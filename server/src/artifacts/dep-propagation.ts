@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { AppDatabase } from '../db/database.js';
-import type { ArtifactRecord, ArtifactScopeKind } from '../types.js';
+import type { ArtifactRecord, ArtifactScopeKind, SyncEventEnvelope } from '../types.js';
 import type { SyncHub } from '../sync/hub.js';
 import type { PerUserBlobManager } from './blob-store.js';
 import { scanArtifactDependencies } from './dependency-manifest.js';
@@ -19,6 +19,9 @@ export interface DepPropagationHost {
     rootDir: string;
     relPath: string;
   }): boolean;
+  syncProjectMetadataInTx(artifact: ArtifactRecord, now: number): SyncEventEnvelope | null;
+  onArtifactUpdated(artifact: ArtifactRecord): void;
+  runGcForUser(userId: string): void;
 }
 
 /**
@@ -127,6 +130,7 @@ export async function drainDepPropagationQueue(host: DepPropagationHost): Promis
             // Store parent & dependency blobs under lease before DB commit;
             // always record liveSha256/liveSizeBytes matching the actual stored blob.
             const leases = [];
+            let committed = false;
             try {
               const parentLease = host.blobManager.putBlobWithLease(userId, buf);
               leases.push(parentLease);
@@ -136,7 +140,9 @@ export async function drainDepPropagationQueue(host: DepPropagationHost): Promis
 
               const nextRev = parent.revision + 1;
               const now = Date.now();
-              let envelope;
+              let envelope: SyncEventEnvelope;
+              let projectEnvelope: SyncEventEnvelope | null = null;
+              let updatedParent!: ArtifactRecord;
               host.db.db.exec('BEGIN IMMEDIATE;');
               try {
                 host.db.db
@@ -197,7 +203,8 @@ export async function drainDepPropagationQueue(host: DepPropagationHost): Promis
                     );
                 }
 
-                const updatedParent = host.db.getArtifact(userId, parent.id)!;
+                updatedParent = host.db.getArtifact(userId, parent.id)!;
+                projectEnvelope = host.syncProjectMetadataInTx(updatedParent, now);
                 envelope = host.db.insertSyncEventInTx({
                   userId,
                   eventId: crypto.randomUUID(),
@@ -209,18 +216,24 @@ export async function drainDepPropagationQueue(host: DepPropagationHost): Promis
                 });
 
                 host.db.db.exec('COMMIT;');
+                committed = true;
               } catch (err) {
                 host.db.db.exec('ROLLBACK;');
                 throw err;
               }
 
+              if (projectEnvelope) host.hub.broadcastPersistedEvent(projectEnvelope);
               host.hub.broadcastPersistedEvent(envelope);
+              host.onArtifactUpdated(updatedParent);
               if (!visitedPaths.has(parent.relPath)) {
                 visitedPaths.add(parent.relPath);
                 bfsQueue.push(parent.relPath);
               }
             } finally {
               for (const l of leases) l.release();
+              if (committed) {
+                host.runGcForUser(userId);
+              }
             }
           });
         }

@@ -188,12 +188,30 @@ export class PerUserBlobManager {
       add(r.blob_sha256);
     }
 
-    // 4. Non-completed / ambiguous_quarantined commit journals
+    // 4. Non-completed / ambiguous_quarantined commit journals (including dependency blobs)
     for (const r of db.db
-      .prepare("SELECT prev_blob_sha256, new_blob_sha256 FROM artifact_commit_journal WHERE user_id = ? AND state != 'aborted'")
-      .all(userId) as Array<{ prev_blob_sha256: string | null; new_blob_sha256: string }>) {
+      .prepare(
+        "SELECT prev_blob_sha256, new_blob_sha256, new_deps_json FROM artifact_commit_journal WHERE user_id = ? AND state != 'aborted'"
+      )
+      .all(userId) as Array<{
+      prev_blob_sha256: string | null;
+      new_blob_sha256: string;
+      new_deps_json: string | null;
+    }>) {
       add(r.prev_blob_sha256);
       add(r.new_blob_sha256);
+      if (r.new_deps_json) {
+        try {
+          const deps = JSON.parse(r.new_deps_json) as Array<{ blobSha256?: string | null; blob_sha256?: string | null }>;
+          if (Array.isArray(deps)) {
+            for (const dep of deps) {
+              add(dep?.blobSha256 ?? dep?.blob_sha256);
+            }
+          }
+        } catch {
+          // ignore malformed journal json
+        }
+      }
     }
 
     // 5. In-progress restore batches: all target past revisions & their dependency blobs
@@ -224,8 +242,9 @@ export class PerUserBlobManager {
   /**
    * Synchronous GC pass for a user:
    * 1) Prunes old artifact revisions beyond `keepRevisionsPerArtifact` (always protecting latest revision & in_progress batch targets).
-   * 2) If user blob storage exceeds `maxBytesOverride ?? this.maxBytesPerUser`, prunes oldest non-latest revisions until under budget.
-   * 3) Scans user blobs directory and unlinks ONLY blobs where activeLeases===0 && activePins===0 && DB refs===0.
+   * 2) Reclaims already-unreferenced physical blobs first so orphan blobs do not trigger unnecessary history pruning.
+   * 3) If remaining deduplicated physical blob usage still exceeds `maxBytes`, prunes oldest non-latest revisions based on actual reclaimable physical bytes.
+   * 4) Scans user blobs directory and unlinks ONLY blobs where activeLeases===0 && activePins===0 && DB refs===0.
    */
   runGcForUser(
     userId: string,
@@ -275,7 +294,6 @@ export class PerUserBlobManager {
       }
     }
 
-    // Step 2: Check total disk usage of user blobs and prune oldest non-latest revisions if over budget
     const listBlobFiles = (): Array<{ sha256: string; fullPath: string; size: number }> => {
       const blobsDir = this.getUserBlobsDir(userId);
       if (!fs.existsSync(blobsDir)) return [];
@@ -298,44 +316,187 @@ export class PerUserBlobManager {
       return found;
     };
 
-    let blobFiles = listBlobFiles();
-    let totalBytes = blobFiles.reduce((acc, b) => acc + b.size, 0);
+    let deletedBlobs = 0;
+    let reclaimedBytes = 0;
+    let skippedLeasedOrPinned = 0;
 
-    if (totalBytes > maxBytes) {
-      // Prune oldest non-latest revisions across user's artifacts
+    // Step 2a: Reclaim already-unreferenced physical blobs before evaluating budget eviction
+    const initialDbRefs = this.collectReferencedBlobs(userId, db);
+    const remainingBlobMap = new Map<string, { fullPath: string; size: number }>();
+    let remainingBytes = 0;
+    for (const bf of listBlobFiles()) {
+      if (!initialDbRefs.has(bf.sha256)) {
+        if (this.getActiveLeaseCount(userId, bf.sha256) === 0 && this.getActivePinCount(userId, bf.sha256) === 0) {
+          try {
+            fs.unlinkSync(bf.fullPath);
+            deletedBlobs += 1;
+            reclaimedBytes += bf.size;
+            continue;
+          } catch {
+            // ignore if already removed
+          }
+        }
+      }
+      remainingBlobMap.set(bf.sha256, { fullPath: bf.fullPath, size: bf.size });
+      remainingBytes += bf.size;
+    }
+
+    // Step 2b: If deduplicated physical blob usage still exceeds maxBytes, prune oldest non-latest revisions
+    // tracking exact physical bytes that become reclaimable when a blob's last prunable reference is dropped.
+    if (remainingBytes > maxBytes) {
+      const fixedRefs = new Set<string>();
+      const addFixed = (v: unknown) => {
+        if (typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v)) fixedRefs.add(v.toLowerCase());
+      };
+
+      for (const r of db.db
+        .prepare("SELECT sha256 FROM artifacts WHERE user_id = ? AND lifecycle_state != 'deleted'")
+        .all(userId) as Array<{ sha256: string }>) {
+        addFixed(r.sha256);
+      }
+      for (const r of db.db
+        .prepare(
+          `SELECT r.blob_sha256
+           FROM artifact_revisions r
+           JOIN artifacts a ON a.id = r.artifact_id AND a.revision = r.revision
+           WHERE r.user_id = ? AND r.blob_sha256 IS NOT NULL AND r.blob_available = 1`
+        )
+        .all(userId) as Array<{ blob_sha256: string }>) {
+        addFixed(r.blob_sha256);
+      }
+      for (const r of db.db
+        .prepare(
+          `SELECT d.blob_sha256
+           FROM artifact_revision_deps d
+           JOIN artifacts a ON a.id = d.artifact_id AND a.revision = d.revision
+           WHERE d.user_id = ? AND d.blob_sha256 IS NOT NULL`
+        )
+        .all(userId) as Array<{ blob_sha256: string }>) {
+        addFixed(r.blob_sha256);
+      }
+      for (const r of db.db
+        .prepare(
+          "SELECT prev_blob_sha256, new_blob_sha256, new_deps_json FROM artifact_commit_journal WHERE user_id = ? AND state != 'aborted'"
+        )
+        .all(userId) as Array<{
+        prev_blob_sha256: string | null;
+        new_blob_sha256: string;
+        new_deps_json: string | null;
+      }>) {
+        addFixed(r.prev_blob_sha256);
+        addFixed(r.new_blob_sha256);
+        if (r.new_deps_json) {
+          try {
+            const deps = JSON.parse(r.new_deps_json) as Array<{ blobSha256?: string | null; blob_sha256?: string | null }>;
+            if (Array.isArray(deps)) {
+              for (const dep of deps) addFixed(dep?.blobSha256 ?? dep?.blob_sha256);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      for (const r of db.db
+        .prepare(
+          `SELECT rev.blob_sha256 AS rev_blob, dep.blob_sha256 AS dep_blob
+           FROM artifact_restore_batches b
+           JOIN artifact_restore_batch_items i ON i.batch_id = b.batch_id
+           LEFT JOIN artifact_revisions rev ON rev.artifact_id = i.artifact_id AND rev.revision = i.target_revision
+           LEFT JOIN artifact_revision_deps dep ON dep.artifact_id = i.artifact_id AND dep.revision = i.target_revision
+           WHERE b.user_id = ? AND b.state = 'in_progress'`
+        )
+        .all(userId) as Array<{ rev_blob: string | null; dep_blob: string | null }>) {
+        addFixed(r.rev_blob);
+        addFixed(r.dep_blob);
+      }
+      for (const r of db.db
+        .prepare('SELECT region_image_blob_sha256 FROM ai_edit_requests WHERE user_id = ? AND region_image_blob_sha256 IS NOT NULL')
+        .all(userId) as Array<{ region_image_blob_sha256: string }>) {
+        addFixed(r.region_image_blob_sha256);
+      }
+      for (const sha of remainingBlobMap.keys()) {
+        if (this.getActiveLeaseCount(userId, sha) > 0 || this.getActivePinCount(userId, sha) > 0) {
+          fixedRefs.add(sha);
+        }
+      }
+
       const oldestRevs = db.db
         .prepare(
-          `SELECT r.id, r.artifact_id, r.revision, r.size_bytes
+          `SELECT r.id, r.artifact_id, r.revision, r.blob_sha256
            FROM artifact_revisions r
            JOIN artifacts a ON a.id = r.artifact_id
            WHERE r.user_id = ? AND r.blob_available = 1 AND r.revision < a.revision
            ORDER BY r.created_at ASC, r.revision ASC`
         )
-        .all(userId) as Array<{ id: string; artifact_id: string; revision: number; size_bytes: number }>;
+        .all(userId) as Array<{ id: string; artifact_id: string; revision: number; blob_sha256: string | null }>;
 
-      let estExcess = totalBytes - maxBytes;
+      const depsByRevKey = new Map<string, string[]>();
+      for (const d of db.db
+        .prepare(
+          `SELECT d.artifact_id, d.revision, d.blob_sha256
+           FROM artifact_revision_deps d
+           JOIN artifacts a ON a.id = d.artifact_id
+           WHERE d.user_id = ? AND d.revision < a.revision AND d.blob_sha256 IS NOT NULL`
+        )
+        .all(userId) as Array<{ artifact_id: string; revision: number; blob_sha256: string }>) {
+        const key = `${d.artifact_id}:${d.revision}`;
+        const list = depsByRevKey.get(key) ?? [];
+        list.push(d.blob_sha256.toLowerCase());
+        depsByRevKey.set(key, list);
+      }
+
+      const prunableRevs: Array<{ id: string; artifactId: string; revision: number; shas: Set<string> }> = [];
+      const prunableRefCount = new Map<string, number>();
+
       for (const r of oldestRevs) {
-        if (estExcess <= 0) break;
-        if (protectedBatchTargets.has(`${r.artifact_id}:${r.revision}`)) continue;
+        const key = `${r.artifact_id}:${r.revision}`;
+        const shas = new Set<string>();
+        if (r.blob_sha256 && /^[a-f0-9]{64}$/i.test(r.blob_sha256)) {
+          shas.add(r.blob_sha256.toLowerCase());
+        }
+        for (const depSha of depsByRevKey.get(key) ?? []) {
+          if (/^[a-f0-9]{64}$/i.test(depSha)) shas.add(depSha);
+        }
+        if (protectedBatchTargets.has(key)) {
+          for (const sha of shas) fixedRefs.add(sha);
+          continue;
+        }
+        prunableRevs.push({ id: r.id, artifactId: r.artifact_id, revision: r.revision, shas });
+        for (const sha of shas) {
+          prunableRefCount.set(sha, (prunableRefCount.get(sha) ?? 0) + 1);
+        }
+      }
+
+      for (const r of prunableRevs) {
+        if (remainingBytes <= maxBytes) break;
+        const releasableShas = [...r.shas].filter((sha) => !fixedRefs.has(sha));
+        if (releasableShas.length === 0) continue;
+
         db.db
           .prepare('UPDATE artifact_revisions SET blob_sha256 = NULL, blob_available = 0, operation_payload_json = NULL WHERE id = ?')
           .run(r.id);
         db.db
           .prepare('DELETE FROM artifact_revision_deps WHERE artifact_id = ? AND revision = ?')
-          .run(r.artifact_id, r.revision);
+          .run(r.artifactId, r.revision);
         prunedRevisions += 1;
-        estExcess -= Number(r.size_bytes);
+
+        for (const sha of releasableShas) {
+          const nextCount = (prunableRefCount.get(sha) ?? 1) - 1;
+          prunableRefCount.set(sha, nextCount);
+          if (nextCount <= 0) {
+            const bf = remainingBlobMap.get(sha);
+            if (bf) {
+              remainingBytes -= bf.size;
+              remainingBlobMap.delete(sha);
+            }
+          }
+        }
       }
     }
 
     // Step 3: Synchronous critical section unlink check (leases + pins + all DB references === 0)
     const dbRefs = this.collectReferencedBlobs(userId, db);
-    blobFiles = listBlobFiles();
-    let deletedBlobs = 0;
-    let reclaimedBytes = 0;
-    let skippedLeasedOrPinned = 0;
-
-    for (const bf of blobFiles) {
+    for (const bf of listBlobFiles()) {
       if (dbRefs.has(bf.sha256)) continue;
       if (this.getActiveLeaseCount(userId, bf.sha256) > 0 || this.getActivePinCount(userId, bf.sha256) > 0) {
         skippedLeasedOrPinned += 1;

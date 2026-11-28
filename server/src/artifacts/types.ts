@@ -108,6 +108,7 @@ export interface CommitFinalization {
   sourceBaseRevision?: number | null;
   updateWorkingCopyId?: string;
   responseSummary?: string;
+  dependencyDiff?: Array<{ relPath: string; targetSha256: string | null; currentSha256: string | null }>;
   suppressDependencyPropagation?: boolean;
 }
 

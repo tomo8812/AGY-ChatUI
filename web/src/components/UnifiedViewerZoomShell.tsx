@@ -10,6 +10,8 @@ import { useUnifiedViewerZoom, type DragPanMode } from '../hooks/useUnifiedViewe
 
 export interface UnifiedViewerZoomShellProps {
   resetKey: string;
+  /** Optional revision/content key: re-measures content and clamps scroll bounds without resetting zoom/scroll. */
+  contentKey?: string;
   /** Optional extra class on the scroll container */
   scrollClassName?: string;
   /** Whether the child fills the viewport height (e.g. HTML sandbox iframe) */
@@ -38,6 +40,7 @@ interface IframeGestureBasis {
  */
 export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
   resetKey,
+  contentKey,
   scrollClassName,
   fillViewportHeight = false,
   toolbarLeft,
@@ -108,6 +111,13 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
       setContentSize((prev) =>
         prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
       );
+      const scroller = scrollRef.current;
+      if (scroller) {
+        const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+        const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        if (scroller.scrollLeft > maxLeft) scroller.scrollLeft = maxLeft;
+        if (scroller.scrollTop > maxTop) scroller.scrollTop = maxTop;
+      }
     };
     measure();
     if (typeof ResizeObserver !== 'undefined') {
@@ -115,7 +125,7 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
       ro.observe(inner);
       return () => ro.disconnect();
     }
-  }, [resetKey]);
+  }, [resetKey, contentKey]);
 
   const handleCommitScale = useCallback((nextScale: number) => {
     iframeGestureBasisRef.current = null;

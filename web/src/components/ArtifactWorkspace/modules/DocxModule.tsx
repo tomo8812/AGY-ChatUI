@@ -46,11 +46,13 @@ interface WordChunkProps {
   index:number;
   count:number;
   blocks?:WordBlock[];
+  error?:string;
+  onRetry?:()=>void;
   onVisibility:(index:number,visible:boolean)=>void;
   renderBlock:(block:WordBlock)=>React.ReactNode;
 }
 
-function WordChunk({index,count,blocks,onVisibility,renderBlock}:WordChunkProps){
+function WordChunk({index,count,blocks,error,onRetry,onVisibility,renderBlock}:WordChunkProps){
   const container=useRef<HTMLDivElement>(null);
   const content=useRef<HTMLDivElement>(null);
   const measured=useRef<number|undefined>(undefined);
@@ -70,6 +72,7 @@ function WordChunk({index,count,blocks,onVisibility,renderBlock}:WordChunkProps)
   },[Boolean(blocks)]);
   return <div ref={container} data-word-chunk={index}>
     {blocks?<div ref={content}>{blocks.map(renderBlock)}</div>:
+      error?<TargetInspectionErrorBanner message={error} onRetry={onRetry}/>:
       <div aria-hidden="true" style={{height:measured.current??count*42}}/>}
   </div>;
 }
@@ -96,6 +99,8 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
 
   const [visibleChunks,setVisibleChunks]=useState<ReadonlySet<number>>(()=>new Set([0]));
   const [loaded,setLoaded]=useState<{revisionKey:string;chunks:Map<number,WordBlock[]>}>({revisionKey,chunks:new Map()});
+  const [chunkErrors,setChunkErrors]=useState<{revisionKey:string;errors:Map<number,string>}>({revisionKey,errors:new Map()});
+  const [chunkRetryTick,setChunkRetryTick]=useState(0);
   const cache=useMemo(()=>new ByteLruCache<number,WordBlock[]>({
     maxEntries:6,maxBytes:4*1024*1024,sizeOf:blocks=>2*JSON.stringify(blocks).length,
   }),[revisionKey]);
@@ -121,6 +126,15 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   const retained=useMemo(()=>new Set([...visibleChunks,selectedChunk,targetChunk]),[visibleChunks,selectedChunk,targetChunk]);
   const displayed=!useHtml&&(mode!=='view'||reading!=='page'||!canRender)&&!!resource.data;
   const activeChunks=loaded.revisionKey===revisionKey?loaded.chunks:undefined;
+  const activeChunkErrors=chunkErrors.revisionKey===revisionKey?chunkErrors.errors:undefined;
+  const retryChunk=useCallback((index:number)=>{
+    setChunkErrors(previous=>{
+      const errors=new Map(previous.revisionKey===revisionKey?previous.errors:undefined);
+      errors.delete(index);
+      return {revisionKey,errors};
+    });
+    setChunkRetryTick(tick=>tick+1);
+  },[revisionKey]);
   const onVisibility=useCallback((index:number,visible:boolean)=>{
     setVisibleChunks(current=>{
       if(current.has(index)===visible)return current;
@@ -144,15 +158,28 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       for(const index of chunks.keys())if(!displayed||!retained.has(index)||index>=totalChunks)chunks.delete(index);
       return {revisionKey,chunks};
     });
+    setChunkErrors(previous=>{
+      const errors=new Map(previous.revisionKey===revisionKey?previous.errors:undefined);
+      for(const index of errors.keys())if(!displayed||!retained.has(index)||index>=totalChunks)errors.delete(index);
+      return {revisionKey,errors};
+    });
     if(!displayed||!resource.ready)return;
     const currentArtifact=latest.current.artifact;
     for(const index of retained){
-      if(index<=0||index>=totalChunks||current.has(index))continue;
-      const publish=(blocks:WordBlock[])=>setLoaded(previous=>{
-        const chunks=new Map(previous.revisionKey===revisionKey?previous.chunks:undefined);
-        chunks.set(index,blocks);
-        return {revisionKey,chunks};
-      });
+      if(index<=0||index>=totalChunks||current.has(index)||activeChunkErrors?.has(index))continue;
+      const publish=(blocks:WordBlock[])=>{
+        setLoaded(previous=>{
+          const chunks=new Map(previous.revisionKey===revisionKey?previous.chunks:undefined);
+          chunks.set(index,blocks);
+          return {revisionKey,chunks};
+        });
+        setChunkErrors(previous=>{
+          if(previous.revisionKey!==revisionKey||!previous.errors.has(index))return previous;
+          const errors=new Map(previous.errors);
+          errors.delete(index);
+          return {revisionKey,errors};
+        });
+      };
       const cached=cache.get(index);
       if(cached){publish(cached);continue}
       const controller=new AbortController();
@@ -163,11 +190,19 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           if(controller.signal.aborted||latest.current.revisionKey!==revisionKey)return;
           cache.set(index,data.blocks);
           publish(data.blocks);
-        }).catch(()=>{}).finally(()=>{
+        }).catch(err=>{
+          if(controller.signal.aborted||latest.current.revisionKey!==revisionKey)return;
+          const message=err instanceof Error&&err.message?err.message:'この範囲を読み込めませんでした。';
+          setChunkErrors(previous=>{
+            const errors=new Map(previous.revisionKey===revisionKey?previous.errors:undefined);
+            errors.set(index,message);
+            return {revisionKey,errors};
+          });
+        }).finally(()=>{
           if(current.get(index)===controller)current.delete(index);
         });
     }
-  },[retained,totalChunks,revisionKey,resource.ready,displayed,cache]);
+  },[retained,totalChunks,revisionKey,resource.ready,displayed,cache,activeChunkErrors,chunkRetryTick]);
 
   const revealHeading=useCallback((index:number)=>{
     const element=canvas.current?.querySelector<HTMLElement>('[data-word-block="'+index+'"]');
@@ -208,6 +243,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     capabilities,
     beginWorkspaceSelection:beginTargetSelection,
     scope:String(selected),
+    jumpTarget,
   });
   async function pinParagraph(selectedBlock:WordBlock){
     if(artifact.revision===undefined||selectedBlock.type!=='p')return;
@@ -334,14 +370,14 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
 
   const downloadUrl=buildArtifactContentUrl(artifact,{download:true});
 
-  if(useHtml)return <UnifiedViewerZoomShell resetKey={revisionKey}>
+  if(useHtml)return <UnifiedViewerZoomShell resetKey={artifact.id+':docx-html'} contentKey={revisionKey}>
     {resource.error||html.error?<PreviewUnavailableFallback filename={artifact.filename} downloadUrl={downloadUrl} reason={resource.error||html.error} onRetry={()=>{resource.retry();html.retry()}}/>:
       html.data!=null?<div className="docx-preview" dangerouslySetInnerHTML={{__html:html.data}}/>:<div className="workspace-loading">読み込み中…</div>}
   </UnifiedViewerZoomShell>;
 
   if(mode==='view'&&reading==='page'&&canRender)return <div className="workspace-page-view">
     <div className="workspace-toolbar"><button className="btn btn-secondary btn-xs" type="button" onClick={()=>setReading('text')}>読取表示</button></div>
-    <PdfCanvasViewer enhancedNavigation documentKey={artifact.id} filename={artifact.filename} url={buildArtifactContentUrl(artifact,{convertedPdf:true})}/>
+    <PdfCanvasViewer enhancedNavigation documentKey={artifact.id} filename={artifact.filename} url={buildArtifactContentUrl(artifact,{convertedPdf:true})} downloadUrl={downloadUrl}/>
   </div>;
 
   const renderBlock=(b:WordBlock)=>{
@@ -420,6 +456,8 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         index={index}
         count={Math.min(CHUNK_SIZE,Math.max(0,blockCount-index*CHUNK_SIZE))}
         blocks={totalChunks===1||retained.has(index)?(index===0?resource.data?.blocks:activeChunks?.get(index)):undefined}
+        error={index>0?activeChunkErrors?.get(index):undefined}
+        onRetry={index>0?()=>retryChunk(index):undefined}
         onVisibility={onVisibility}
         renderBlock={renderBlock}
       />)}

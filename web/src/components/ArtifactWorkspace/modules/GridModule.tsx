@@ -417,7 +417,7 @@ export function GridModule(props:WorkspaceModuleProps){
       target.axis==='col'?{row:0,col:Number(target.start)}:jumpTarget?.selector.kind==='xlsx_sheet'?{row:0,col:0}:
       {row:Number(target.startRow),col:Number(target.startCol)};
     const last=parts?parseAddress(parts[1]??parts[0]):target.axis==='row'?{row:Number(target.end),col:colCount-1}:
-      target.axis==='col'?{row:rowCount-1,col:Number(target.end)}:jumpTarget?.selector.kind==='xlsx_sheet'?first:
+      target.axis==='col'?{row:rowCount-1,col:Number(target.end)}:jumpTarget?.selector.kind==='xlsx_sheet'?{row:Math.max(0,rowCount-1),col:Math.max(0,colCount-1)}:
       {row:Number(target.endRow),col:Number(target.endCol)};
     if(!first||!last||![first.row,first.col,last.row,last.col].every(Number.isSafeInteger)||
       first.row<0||first.col<0||last.row<first.row||last.col<first.col||last.row>=rowCount||last.col>=colCount)return;
@@ -432,6 +432,7 @@ export function GridModule(props:WorkspaceModuleProps){
     capabilities,
     beginWorkspaceSelection:beginTargetSelection,
     scope:JSON.stringify([sheet?.id,selectedRange]),
+    jumpTarget,
   });
   const activeGridMode=pinState.activeModeId;
   async function pin(){

@@ -302,8 +302,7 @@ export function buildArtifactContentUrl(
 }
 
 export function buildArtifactSandboxUrl(artifact: ArtifactContentVersion): string {
-  // The existing HTML sandbox route serves the live workspace; do not invent historical sandbox support.
-  const suffix = versionQuery(artifact, false).toString();
+  const suffix = versionQuery(artifact, true).toString();
   return `/api/files/${artifact.id}/sandbox${suffix ? `?${suffix}` : ''}`;
 }
 

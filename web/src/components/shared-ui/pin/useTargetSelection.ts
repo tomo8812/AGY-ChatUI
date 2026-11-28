@@ -86,6 +86,41 @@ export interface RegisteredPinState {
  * Registry (`shared/target-selection-registry.ts`). Eliminates format-local
  * mode lists, allowlists, transport flags, and duplicate error/invalidation plumbing.
  */
+export interface JumpTargetModeHint {
+  selector?: Record<string, unknown> & { kind?: string };
+  coords?: Record<string, unknown>;
+  range?: Record<string, unknown>;
+}
+
+export function resolveRegisteredModeForJump(
+  modes: readonly RegisteredUiMode[],
+  jump?: JumpTargetModeHint,
+): RegisteredUiMode | undefined {
+  const selector = jump?.selector;
+  const kind = selector?.kind;
+  if (!kind) return undefined;
+  const matching = modes.filter((m) => m.selectorKind === kind);
+  if (matching.length === 0) return undefined;
+  if (matching.length === 1) return matching[0];
+  if (kind === 'pptx_slide') {
+    const hasPoint = Boolean(
+      selector.pointPt ||
+      (typeof jump?.coords?.xPt === 'number' && typeof jump?.coords?.yPt === 'number'),
+    );
+    return matching.find((m) => (hasPoint ? m.primitive === 'point' : m.primitive === 'whole')) ?? matching[0];
+  }
+  const axis =
+    typeof selector.axis === 'string'
+      ? selector.axis
+      : typeof jump?.range?.axis === 'string'
+        ? jump.range.axis
+        : undefined;
+  if (axis === 'row' || axis === 'col') {
+    return matching.find((m) => m.id === axis) ?? matching[0];
+  }
+  return matching[0];
+}
+
 export function useRegisteredPinModes(params: {
   format: TargetSelectionFormat;
   filename?: string;
@@ -95,6 +130,8 @@ export function useRegisteredPinModes(params: {
   beginWorkspaceSelection: () => () => boolean;
   /** Additional scope key (e.g. active slide/sheet/selection) that invalidates pending captures. */
   scope?: string;
+  /** Optional active jump target whose selector kind synchronizes the active registered mode. */
+  jumpTarget?: JumpTargetModeHint;
 }): RegisteredPinState {
   const allowedSelectorKinds = useMemo(
     () => extractSupportedSelectorKinds(params.capabilities?.operations),
@@ -125,6 +162,19 @@ export function useRegisteredPinModes(params: {
       setSelectedId(activeModeId);
     }
   }, [activeModeId, selectedId]);
+
+  const appliedJumpRef = useRef<JumpTargetModeHint | undefined>(undefined);
+  useEffect(() => {
+    if (!params.jumpTarget || appliedJumpRef.current === params.jumpTarget) return;
+    const matched = resolveRegisteredModeForJump(modes, params.jumpTarget);
+    if (matched) {
+      appliedJumpRef.current = params.jumpTarget;
+      if (matched.id !== selectedId) {
+        setPinError('');
+        setSelectedId(matched.id);
+      }
+    }
+  }, [params.jumpTarget, modes, selectedId]);
 
   const selection = useTargetSelection(
     params.beginWorkspaceSelection,

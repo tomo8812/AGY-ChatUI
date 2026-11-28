@@ -414,3 +414,23 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 - **共通エラー処理（§4.2 / §5.2 / PERF-01）**: 共通シェル（`WorkspaceShell.tsx`）に `WorkspaceErrorBoundary` を集約し、PR3A 全対象形式（PPTX・PDF・DOCX・XLSX・CSV/TSV・Markdown・Code）でプレビュー不可時は `PreviewUnavailableFallback`（ダウンロード導線＋判明時のみの簡潔な理由＋再試行）、対象解析のみの失敗時はプレビューを維持したまま `TargetInspectionErrorBanner`（再試行・再選択・閉じる）へ統一。DOCX の対象解析エラーと画像エラーを分離し、破損・暗号化・容量超過等に対する形式別の特殊表示を撤去。
 - **検証区分**: 実ファイル・SQLite・実 HTTP MCP・実ビルド・33 MiB 超ファイル対象解析・レジストリ単一情報源整合（UI モード導出・能力フィルタ連動）・廃止方式拒否/履歴保持・`pptx_region`・アーキテクチャ適合性検査は `VERIFIED (REAL RUNTIME)`。Playwright 実ブラウザ E2E（本環境は Playwright ブラウザ未導入）・実 `agy acp`・物理 iPhone・実機低 RAM 負荷試験は `UNVERIFIED (REQUIRES PLAYWRIGHT BROWSER / REAL AGY / PHYSICAL IPHONE)`。
 
+## 13. PR #38 設計適合性監査 統合修正（A01〜A10・B01・C01〜C05）
+
+- **PR1 共通基盤・永続化・依存管理（A01〜A10）**:
+  - **A01（履歴 GC）**: `commitFileMutation`・`ingestWorkspaceFile`・`recordExternalSyncOnRecovery`・`dep-propagation` のリース解放後に `PerUserBlobManager.runGcForUser` を接続。未参照ブロブの先行回収、重複排除済み物理ブロブの実解放量に基づく保持上限適用、非完了/`ambiguous_quarantined` ジャーナル `new_deps_json` 依存ブロブの保護を実装。
+  - **A02（相対依存抽出）**: `dependency-manifest.ts` で HTML の非引用 `src`/`href`/`poster`/`srcset`、Markdown 参照形式画像（フル・省略・ショートカット）、CSS `@import url(...)` を対応し、CSS 登録状態と最小探索深さ（`exploredCssMinDepth`）＋循環ガード（`activeCssStack`）を分離。
+  - **A03〜A05（外部同期・依存伝播・プロジェクト同期・編集依頼再検証）**: `syncWorkspaceChangesAsArtifacts` で開始時存在・終了時消失パスを検出し `ArtifactService.syncExternalDeletionIfTracked` へ接続。`recordExternalSyncOnRecovery`・`recordExternalDeletion` で同一トランザクション内に永続伝播キュー登録と `syncProjectMetadataInTx` を統合し、編集競合で拒否された場合も確定済み `external_sync` の伝播を `finally` で実行。`dep-propagation.ts` へ `syncProjectMetadataInTx`・`onArtifactUpdated`・`runGcForUser` を接続し、`dependency_sync` 後に `project_files`/`context_version`/`project.updated` の同期および `applied_unverified` 編集依頼の `needs_review` 再検証を実行。
+  - **A06（一括復元）**: `batch-restore.ts` および `ArtifactService.restoreDependencyBlobLocked` で対象過去 Revision の依存マニフェスト `blob_sha256` を直接根拠とし、未登録・削除済み・個別履歴欠落の依存ファイルも統一保存経路で復元（ブロブ欠損時は `422 REVISION_SNAPSHOT_UNAVAILABLE` で明示失敗）。
+  - **A07（単一復元冪等性）**: `ArtifactService.restoreRevision` で `(artifactId, targetRevision, actor)` 由来の固定指紋を生成し、過去ブロブ読取・依存差分計算の前に `IdempotencyFlightCoordinator.execute` を実行。Stage T6 の `finalization_json` へ `dependencyDiff` を永続化し、GC 後・版進行後の再送でも確定応答を正しく再返却。
+  - **A08（ファイルリンク安定読取）**: `link-resolver.ts` と `ingestWorkspaceFile` を単一 FD の `readContainedRegularFileNoFollowStable` へ統一し、`/api/chats/:chatId/resolve-link` で `409 EXTERNAL_CONCURRENT_WRITE` を 404 へ変換せず透過返却。
+  - **A09〜A10（旧 URL・HTML サンドボックス・PPTX 変換整合・隔離契約）**: 旧未固定 `/api/files/:id/content`・`/sandbox` で外部ディスク変更を `syncExternalIfChangedForLegacyRead` で確定 Revision へ同期したうえで不変スナップショットから配信し、`ETag`・`X-Artifact-Revision`・`Content-Location`・`If-Range`・Range・PPTX→PDF キャッシュキーを完全一致化。`/sandbox?rev=<rev>` および `buildArtifactSandboxUrl` の Revision 固定を追加。`RenderCacheManager` へ `DocWorkerSandbox` を接続し、`bwrap` 利用可能時は隔離ワーカーで PPTX→PDF 変換を実行、`auto`/`off` の非 `bwrap` 環境では既存の読み取り専用ホスト LibreOffice 互換を維持。
+- **PR2 描画キャッシュ（B01）**: `ArtifactService.renderPng` を `RenderCacheManager.getOrRender`（Single-Flight・原子公開・LRU・`fontConfigHash`/`engineVersion`/`renderOptions` キー・`rethrowErrors: true`）へ統合。
+- **PR3A UI・対象指定（C01〜C05）**:
+  - **C01**: `PdfModule.tsx` から `inspectTarget` 失敗時の例外握り潰しとクライアント側ハッシュ/ダイジェスト捏造フォールバックを撤去し、プロトタイプモック（`e2e/pr3a-prototype.spec.ts`）を正式メタデータ契約へ適合。
+  - **C02**: `WorkspaceShell.tsx` で新規対象選択時に旧 `jumpTarget` を解除し、`useTargetSelection.ts`（`resolveRegisteredModeForJump`）で移動先セレクターに対応する登録済み選択モードへ自動切替。`PdfCanvasCore.tsx` の非選択モード時強調表示と `GridModule.tsx` の `xlsx_sheet` シート全体範囲復元を修正。
+  - **C03**: `PdfCanvasCore.tsx` に `downloadUrl` を分離追加し、`PptxModule.tsx`・`DocxModule.tsx`・`PdfModule.tsx`・`ArtifactViewerModal.tsx` から原本ダウンロード URL を接続。
+  - **C04**: `UnifiedViewerZoomShell.tsx` に `contentKey` を追加し、`DocxModule.tsx` HTML フォールバックで同一 Artifact の Revision 更新時に倍率とスクロール位置を維持（必要時のみ範囲クランプ）。
+  - **C05**: `DocxModule.tsx` 後続チャンク取得の `.catch(()=>{})` を撤去し、Revision スコープのチャンクエラー状態と `TargetInspectionErrorBanner` による再試行導線を接続。
+- **検証区分**: `npm run typecheck`、`npm run build`、`server/tests/pr38-audit-conformance-fixes.test.ts`（15/15）、`streamed-file-links.test.ts`、`files-and-projects.test.ts`、`artifact-core-durability.test.ts`、`pr38-history-and-target-regressions.test.ts`、`pr3a-conformance-gaps.test.ts`、`frontend-architecture-conformance.test.ts` 等サーバー Vitest スイートは `VERIFIED (REAL RUNTIME)`。Playwright 実ブラウザ E2E（本環境は Playwright ブラウザ未導入）・実 `agy acp`・物理 iPhone は `UNVERIFIED (REQUIRES PLAYWRIGHT BROWSER / REAL AGY / PHYSICAL IPHONE)`。
+
+

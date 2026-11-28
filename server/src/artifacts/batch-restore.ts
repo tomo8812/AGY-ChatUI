@@ -25,20 +25,38 @@ export interface BatchRestoreHost {
     suppressDependencyPropagation: boolean;
     alreadyLocked: boolean;
   }): Promise<{ artifact: ArtifactRecord }>;
+  restoreDependencyBlobLocked(params: {
+    userId: string;
+    scopeKind: ArtifactScopeKind;
+    chatId: string | null;
+    projectId: string | null;
+    artifactId: string;
+    relPath: string;
+    blobSha256: string;
+    mimeType: string | null;
+    actorKind: ActorKind;
+    actorId: string | null;
+    batchId: string;
+    batchSeq: number;
+    suppressDependencyPropagation: boolean;
+    alreadyLocked: boolean;
+  }): Promise<{ artifact: ArtifactRecord }>;
   drainDepPropagationQueue(): Promise<number>;
 }
 
 interface PlannedRestoreItem {
+  kind: 'dep' | 'parent';
   artifactId: string;
   relPath: string;
   targetRevision: number;
   blobSha256: string;
+  mimeType: string | null;
 }
 
 /**
  * Plans and executes `artifact_restore_bundle` (parent + referenced dependencies) with:
  * - Pre-pinning of all target past revision & dependency blobs against GC
- * - Deadlock-free lexicographical locking on `T` (`artifactId ASC`)
+ * - Deadlock-free lexicographical locking on `T` (`artifactId ASC` + path locks)
  * - Sequential commits with `suppressDependencyPropagation: true`
  * - On partial failure or crash recovery (`failed_partial`), un-restored (`pending`/`failed`) parent artifacts
  *   (including inside `T`) are NOT excluded from `artifact_dep_propagation_queue` so BOTH un-restored parents
@@ -71,7 +89,12 @@ export async function executeRestoreBundle(
     | { blob_sha256: string | null; blob_available: number }
     | undefined;
 
-  if (!parentRevRow || !parentRevRow.blob_available || !parentRevRow.blob_sha256) {
+  if (
+    !parentRevRow ||
+    !parentRevRow.blob_available ||
+    !parentRevRow.blob_sha256 ||
+    !host.blobManager.hasBlob(params.userId, parentRevRow.blob_sha256)
+  ) {
     throw new ArtifactError(
       'REVISION_SNAPSHOT_UNAVAILABLE',
       `Revision ${params.targetRevision} のスナップショットは復元できません。`,
@@ -81,7 +104,7 @@ export async function executeRestoreBundle(
 
   const depRows = host.db.db
     .prepare(
-      `SELECT rel_path, status, sha256, blob_sha256
+      `SELECT rel_path, status, sha256, blob_sha256, mime_type
        FROM artifact_revision_deps
        WHERE artifact_id = ? AND revision = ? AND user_id = ?
        ORDER BY rel_path ASC`
@@ -91,6 +114,7 @@ export async function executeRestoreBundle(
     status: string;
     sha256: string | null;
     blob_sha256: string | null;
+    mime_type: string | null;
   }>;
 
   const planned: PlannedRestoreItem[] = [];
@@ -98,14 +122,7 @@ export async function executeRestoreBundle(
 
   try {
     for (const dep of depRows) {
-      if (dep.status !== 'present' || !dep.sha256) continue;
-      const depArt =
-        parent.scopeKind === 'chat' && parent.chatId
-          ? host.db.findArtifactByRelPath(params.userId, parent.chatId, dep.rel_path)
-          : parent.scopeKind === 'project' && parent.projectId
-            ? host.db.findProjectArtifactByRelPath(params.userId, parent.projectId, dep.rel_path)
-            : null;
-      if (!depArt) continue;
+      if (dep.status !== 'present') continue;
 
       if (params.sharedPolicy === 'skip_shared') {
         const otherParents = host.db.db
@@ -134,39 +151,66 @@ export async function executeRestoreBundle(
         }
       }
 
-      // Find matching past revision of dependency artifact with the target sha256
-      const depRev = host.db.db
-        .prepare(
-          `SELECT revision, blob_sha256
-           FROM artifact_revisions
-           WHERE artifact_id = ? AND user_id = ? AND sha256 = ? AND blob_available = 1 AND blob_sha256 IS NOT NULL
-           ORDER BY revision DESC LIMIT 1`
-        )
-        .get(depArt.id, params.userId, dep.sha256) as { revision: number; blob_sha256: string } | undefined;
+      const depArt =
+        parent.scopeKind === 'chat' && parent.chatId
+          ? host.db.findArtifactByRelPath(params.userId, parent.chatId, dep.rel_path)
+          : parent.scopeKind === 'project' && parent.projectId
+            ? host.db.findProjectArtifactByRelPath(params.userId, parent.projectId, dep.rel_path)
+            : null;
 
-      if (!depRev) {
+      // Prefer the dependency blob saved in the parent revision's manifest directly,
+      // falling back to a matching individual revision blob if available.
+      let resolvedBlobSha256: string | null =
+        dep.blob_sha256 && host.blobManager.hasBlob(params.userId, dep.blob_sha256)
+          ? dep.blob_sha256
+          : null;
+      let matchedDepRev = 0;
+
+      if (depArt && dep.sha256) {
+        const depRev = host.db.db
+          .prepare(
+            `SELECT revision, blob_sha256
+             FROM artifact_revisions
+             WHERE artifact_id = ? AND user_id = ? AND sha256 = ? AND blob_available = 1 AND blob_sha256 IS NOT NULL
+             ORDER BY revision DESC LIMIT 1`
+          )
+          .get(depArt.id, params.userId, dep.sha256) as { revision: number; blob_sha256: string } | undefined;
+        if (depRev) {
+          matchedDepRev = depRev.revision;
+          if (!resolvedBlobSha256 && host.blobManager.hasBlob(params.userId, depRev.blob_sha256)) {
+            resolvedBlobSha256 = depRev.blob_sha256;
+          }
+        }
+      }
+
+      if (!resolvedBlobSha256) {
         throw new ArtifactError(
           'REVISION_SNAPSHOT_UNAVAILABLE',
           `依存ファイル ${dep.rel_path} の対象版スナップショットが利用できません。`,
           422
         );
       }
-      pinReleasers.push(host.blobManager.pinBlob(params.userId, depRev.blob_sha256));
+
+      pinReleasers.push(host.blobManager.pinBlob(params.userId, resolvedBlobSha256));
       planned.push({
-        artifactId: depArt.id,
-        relPath: depArt.relPath,
-        targetRevision: depRev.revision,
-        blobSha256: depRev.blob_sha256,
+        kind: 'dep',
+        artifactId: depArt?.id ?? crypto.randomUUID(),
+        relPath: dep.rel_path,
+        targetRevision: matchedDepRev,
+        blobSha256: resolvedBlobSha256,
+        mimeType: dep.mime_type,
       });
     }
 
     // Restore dependencies first, parent last (so failure on parent tests un-restored parent propagation cleanly!)
     pinReleasers.push(host.blobManager.pinBlob(params.userId, parentRevRow.blob_sha256));
     planned.push({
+      kind: 'parent',
       artifactId: parent.id,
       relPath: parent.relPath,
       targetRevision: params.targetRevision,
       blobSha256: parentRevRow.blob_sha256,
+      mimeType: parent.mimeType,
     });
 
     const batchId = crypto.randomUUID();
@@ -205,7 +249,11 @@ export async function executeRestoreBundle(
       throw err;
     }
 
-    const lockKeys = planned.map((p) => `artifact:${p.artifactId}`);
+    const scopeId = parent.scopeKind === 'chat' ? (parent.chatId ?? '') : (parent.projectId ?? '');
+    const lockKeys = planned.flatMap((p) => [
+      `artifact:${p.artifactId}`,
+      `path:${params.userId}:${parent.scopeKind}:${scopeId}:${p.relPath}`,
+    ]);
     let failed = false;
     const committedItems: Array<{ artifactId: string; relPath: string; committedRevision: number }> = [];
 
@@ -221,20 +269,47 @@ export async function executeRestoreBundle(
             throw new ArtifactError('INJECTED_BATCH_FAILURE', 'Injected mid-batch failure for testing.', 409);
           }
 
-          const res = await host.restoreSingleArtifactLocked({
-            userId: params.userId,
-            artifactId: item.artifactId,
-            targetRevision: item.targetRevision,
-            actorKind: params.actorKind,
-            actorId: params.actorId,
-            batchId,
-            batchSeq: seq,
-            suppressDependencyPropagation: true,
-            alreadyLocked: true,
-          });
-          // artifact_restore_batch_items(committed) was already updated atomically inside Stage T6.
+          const res =
+            item.kind === 'parent'
+              ? await host.restoreSingleArtifactLocked({
+                  userId: params.userId,
+                  artifactId: item.artifactId,
+                  targetRevision: item.targetRevision,
+                  actorKind: params.actorKind,
+                  actorId: params.actorId,
+                  batchId,
+                  batchSeq: seq,
+                  suppressDependencyPropagation: true,
+                  alreadyLocked: true,
+                })
+              : await host.restoreDependencyBlobLocked({
+                  userId: params.userId,
+                  scopeKind: parent.scopeKind,
+                  chatId: parent.chatId,
+                  projectId: parent.projectId,
+                  artifactId: item.artifactId,
+                  relPath: item.relPath,
+                  blobSha256: item.blobSha256,
+                  mimeType: item.mimeType,
+                  actorKind: params.actorKind,
+                  actorId: params.actorId,
+                  batchId,
+                  batchSeq: seq,
+                  suppressDependencyPropagation: true,
+                  alreadyLocked: true,
+                });
+
+          // If the restore was a no-op (disk already matched target bytes), mark item committed now.
+          host.db.db
+            .prepare(
+              `UPDATE artifact_restore_batch_items
+               SET status = 'committed', artifact_id = ?, committed_revision = ?
+               WHERE batch_id = ? AND seq = ? AND status = 'pending'`
+            )
+            .run(res.artifact.id, res.artifact.revision, batchId, seq);
+
           committedItems.push({
-            artifactId: item.artifactId,
+            artifactId: res.artifact.id,
             relPath: item.relPath,
             committedRevision: res.artifact.revision,
           });

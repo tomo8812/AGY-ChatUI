@@ -230,6 +230,19 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
             }}
           />
         )}
+        {!selectionMode && highlightedArea && (
+          <span
+            aria-hidden="true"
+            className={`shared-pin-mark ${highlightedArea.width === 0 && highlightedArea.height === 0 ? 'is-point' : 'is-rect'}`}
+            style={{
+              left: `${highlightedArea.x * 100}%`,
+              top: `${highlightedArea.y * 100}%`,
+              ...(highlightedArea.width > 0 && highlightedArea.height > 0
+                ? { width: `${highlightedArea.width * 100}%`, height: `${highlightedArea.height * 100}%` }
+                : {}),
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -243,6 +256,8 @@ interface PdfPageFocalAnchor {
 
 export const PdfCanvasViewer: React.FC<{
   url: string;
+  /** Optional original download URL when preview URL is a converted rendition (e.g. PPTX -> PDF). */
+  downloadUrl?: string;
   /** Optional filename used by the common preview-unavailable download fallback. */
   filename?: string;
   /** Stable identity enables page/zoom/scroll restoration on a newer revision. */
@@ -252,7 +267,7 @@ export const PdfCanvasViewer: React.FC<{
   jumpLocation?:Record<string,unknown>;
   selectionMode?:LocationSelection;
   onSelectLocation?:(location:PdfLocation,readPage:()=>Promise<string>)=>void;
-}> = React.memo(({ url, filename, documentKey = url, onSelectPage, enhancedNavigation=false, selectionMode, onSelectLocation, jumpLocation }) => {
+}> = React.memo(({ url, downloadUrl, filename, documentKey = url, onSelectPage, enhancedNavigation=false, selectionMode, onSelectLocation, jumpLocation }) => {
   const [navigation,setNavigation]=useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
@@ -1139,7 +1154,7 @@ export const PdfCanvasViewer: React.FC<{
     return (
       <PreviewUnavailableFallback
         filename={filename ?? 'document.pdf'}
-        downloadUrl={url}
+        downloadUrl={downloadUrl ?? url}
         reason={error}
       />
     );

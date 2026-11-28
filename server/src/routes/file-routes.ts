@@ -141,18 +141,22 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     const body = z.object({ reference: z.string().min(1) }).safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
 
-    const resolved = await resolveAuthorizedChatFileReference({
-      artifactService,
-      db,
-      userId: session.user.id,
-      chatId,
-      reference: body.data.reference,
-      builtinSkillsDir: config.builtinSkillsDir,
-    });
-    if (!resolved) {
-      return reply.code(404).send({ error: 'LINK_NOT_FOUND', message: '対象ファイルが見つからないか権限がありません。' });
+    try {
+      const resolved = await resolveAuthorizedChatFileReference({
+        artifactService,
+        db,
+        userId: session.user.id,
+        chatId,
+        reference: body.data.reference,
+        builtinSkillsDir: config.builtinSkillsDir,
+      });
+      if (!resolved) {
+        return reply.code(404).send({ error: 'LINK_NOT_FOUND', message: '対象ファイルが見つからないか権限がありません。' });
+      }
+      return resolved;
+    } catch (err) {
+      return sendArtifactError(reply, err);
     }
-    return resolved;
   });
 
   app.post('/api/chats/:chatId/artifacts', async (req, reply) => {
@@ -219,11 +223,12 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     revNum: number;
     query: { download?: string; converted?: string; v?: string; d?: string };
     immutableByPath: boolean;
+    legacyUnpinned?: boolean;
   }) => {
-    const { req, reply, userId, artifactId, revNum, query, immutableByPath } = params;
+    const { req, reply, userId, artifactId, revNum, query, immutableByPath, legacyUnpinned } = params;
     const { artifact, revision, blobPath, sizeBytes } = artifactService.getRevisionContentBlob(userId, artifactId, revNum);
     const forceDownload = query.download === '1' || query.download === 'true';
-    const workerPdf = artifact.previewKind === 'docx' || /\.xlsx$/i.test(artifact.filename);
+    const workerPdf = !legacyUnpinned && (artifact.previewKind === 'docx' || /\.xlsx$/i.test(artifact.filename));
     const isConvertedPdf = query.converted === 'pdf' && (artifact.previewKind === 'pptx' || workerPdf);
 
     let serveAbsPath = blobPath;
@@ -235,14 +240,14 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
       const convertedPath = workerPdf
         ? await artifactService.renderOfficePreviewPdf(userId, artifact.id, revision.revision)
         : await convertPresentationToPdfCached({
-        artifactService,
-        artifactId: artifact.id,
-        revision: revision.revision,
-        sourceAbsPath: blobPath,
-        sourceFilename: artifact.filename,
-        sourceSha256: revision.sha256,
-        dependencyManifestHash: revision.dependencyManifestHash,
-      });
+            artifactService,
+            artifactId: artifact.id,
+            revision: revision.revision,
+            sourceAbsPath: blobPath,
+            sourceFilename: artifact.filename,
+            sourceSha256: revision.sha256,
+            dependencyManifestHash: revision.dependencyManifestHash,
+          });
       if (!convertedPath) {
         return reply.code(422).send({
           error: 'CONVERSION_UNAVAILABLE',
@@ -259,7 +264,9 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     const expectedV = revision.sha256.slice(0, 12);
     const expectedD = revision.dependencyManifestHash ? revision.dependencyManifestHash.slice(0, 8) : null;
     const depMatches = !expectedD || query.d === expectedD;
-    const isImmutable = !forceDownload && (immutableByPath ? depMatches : Boolean(query.v && query.v === expectedV && depMatches));
+    const hasMatchingVersion = Boolean(query.v && query.v === expectedV && !forceDownload && depMatches);
+    const isImmutable =
+      !legacyUnpinned && !forceDownload && (immutableByPath ? depMatches : hasMatchingVersion);
     const variant = isConvertedPdf ? 'pdf' : forceDownload ? 'dl' : 'inline';
     const etag = computeStrongEtag([
       artifact.id,
@@ -284,7 +291,11 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     reply.header('Last-Modified', formatHttpDate(revision.createdAt));
     reply.header(
       'Cache-Control',
-      isImmutable ? 'private, max-age=31536000, immutable' : 'private, max-age=0, must-revalidate'
+      isImmutable
+        ? 'private, max-age=31536000, immutable'
+        : legacyUnpinned && hasMatchingVersion
+          ? 'private, max-age=300, stale-while-revalidate=3600'
+          : 'private, max-age=0, must-revalidate'
     );
     reply.header('Accept-Ranges', 'bytes');
 
@@ -342,9 +353,6 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
       return reply.code(404).send({ error: 'NOT_FOUND', message: 'ファイルが存在しないかアクセス権がありません。' });
     }
 
-    const forceDownload = query.download === '1' || query.download === 'true';
-    const isConvertedPdf = query.converted === 'pdf' && artifact.previewKind === 'pptx';
-
     // Revision-pinned immutable blob serving (`?rev=<rev>&v=<sha12>[&d=<dep8>][&converted=pdf]`)
     if (query.rev) {
       const revNum = Number.parseInt(query.rev, 10);
@@ -366,136 +374,101 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
       }
     }
 
-    const file = resolveArtifactHostPath(deps, session.user.id, artifact);
-    if (!file) return reply.code(403).send({ error: 'FORBIDDEN' });
-    let absPath = file.absPath;
-
-    let serveMime = artifact.mimeType;
-    let serveFilename = artifact.filename;
-
-    if (isConvertedPdf) {
-      const convertedPath = await convertPresentationToPdfCached({
-        artifactService,
-        artifactId: artifact.id,
-        revision: artifact.revision,
-        sourceAbsPath: absPath,
-        sourceFilename: artifact.filename,
-        sourceSha256: artifact.sha256,
-        dependencyManifestHash: artifact.dependencyManifestHash,
+    // Legacy unpinned URL: synchronize any external disk change into a committed revision first,
+    // then serve that immutable revision snapshot so headers, ETag, If-Range, Range, and PPTX->PDF
+    // cache keys strictly match the delivered bytes.
+    try {
+      const hostFile = resolveArtifactHostPath(deps, session.user.id, artifact);
+      const latest = await artifactService.syncExternalIfChangedForLegacyRead({
+        userId: session.user.id,
+        artifactId,
+        hostAbsPath: hostFile?.absPath ?? null,
       });
-      if (!convertedPath) {
-        return reply.code(422).send({
-          error: 'CONVERSION_UNAVAILABLE',
-          message: 'この環境にはプレゼン変換用のLibreOfficeが導入されていないため、原本ダウンロードをご利用ください。',
-        });
-      }
-      absPath = convertedPath;
-      serveMime = 'application/pdf';
-      serveFilename = `${artifact.filename}.pdf`;
+      return await servePinnedRevisionContent({
+        req,
+        reply,
+        userId: session.user.id,
+        artifactId,
+        revNum: latest.revision,
+        query,
+        immutableByPath: false,
+        legacyUnpinned: true,
+      });
+    } catch (err) {
+      return sendArtifactError(reply, err);
     }
-
-    const stat = await fs.promises.stat(absPath);
-    const totalSize = stat.size;
-    const expectedV = artifact.sha256 ? artifact.sha256.slice(0, 12) : '';
-    const diskMatchesArtifact =
-      isConvertedPdf || (stat.size === artifact.sizeBytes && Math.floor(stat.mtimeMs) <= artifact.updatedAt);
-    // Disallow long-term cache on legacy unpinned `?v=` URLs when artifact has relative dependencies
-    const depCheckOk = !artifact.dependencyManifestHash || query.d === artifact.dependencyManifestHash.slice(0, 8);
-    const hasMatchingVersion = Boolean(
-      query.v && expectedV && query.v === expectedV && !forceDownload && diskMatchesArtifact && depCheckOk
-    );
-
-    const variant = isConvertedPdf ? 'pdf' : forceDownload ? 'dl' : 'inline';
-    const etag = computeStrongEtag([
-      artifact.id,
-      artifact.revision,
-      artifact.sha256,
-      variant,
-      totalSize,
-      Math.round(stat.mtimeMs * 1000),
-    ]);
-
-    reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('X-Artifact-Revision', String(artifact.revision));
-    reply.header('Content-Location', `/api/files/${artifact.id}/revisions/${artifact.revision}/content`);
-    reply.header('Vary', 'Cookie');
-    reply.header('ETag', etag);
-    reply.header('Last-Modified', formatHttpDate(stat.mtimeMs));
-    reply.header(
-      'Cache-Control',
-      hasMatchingVersion ? 'private, max-age=300, stale-while-revalidate=3600' : 'private, max-age=0, must-revalidate'
-    );
-    reply.header('Accept-Ranges', 'bytes');
-
-    // Never allow inline HTML/SVG script execution directly on the same origin `/content` URL
-    if (!forceDownload && (serveMime === 'text/html' || serveMime === 'image/svg+xml')) {
-      reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline';");
-    }
-
-    if (forceDownload) {
-      reply.header('Content-Type', 'application/octet-stream');
-      reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(serveFilename)}`);
-    } else {
-      reply.header('Content-Type', serveMime);
-      reply.header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(serveFilename)}`);
-    }
-
-    if (isFreshRequest(req.headers, etag, stat.mtimeMs)) {
-      return reply.code(304).send();
-    }
-
-    return sendByteRangeOrFull({ req, reply, absPath, totalSize, etag, forceDownload });
   });
 
   app.get('/api/files/:artifactId/sandbox', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;
     const { artifactId } = req.params as { artifactId: string };
-    const query = req.query as { v?: string; d?: string };
+    const query = req.query as { v?: string; d?: string; rev?: string };
 
     const artifact = db.getArtifact(session.user.id, artifactId);
     if (!artifact || artifact.previewKind !== 'html') {
       return reply.code(404).send({ error: 'NOT_FOUND' });
     }
 
-    const file = resolveArtifactHostPath(deps, session.user.id, artifact);
-    if (!file) return reply.code(404).send({ error: 'FILE_MISSING' });
-    const { absPath } = file;
-    const stat = await fs.promises.stat(absPath);
-
-    const expectedV = artifact.sha256 ? artifact.sha256.slice(0, 12) : '';
-    const diskMatchesArtifact =
-      stat.size === artifact.sizeBytes && Math.floor(stat.mtimeMs) <= artifact.updatedAt;
-    const depCheckOk = !artifact.dependencyManifestHash || query.d === artifact.dependencyManifestHash.slice(0, 8);
-    const hasMatchingVersion = Boolean(query.v && expectedV && query.v === expectedV && diskMatchesArtifact && depCheckOk);
-
-    const etag = computeStrongEtag([
-      'sandbox-v2',
-      artifact.id,
-      artifact.revision,
-      artifact.sha256,
-      stat.size,
-      Math.round(stat.mtimeMs * 1000),
-    ]);
-
-    reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('X-Artifact-Revision', String(artifact.revision));
-    reply.header('Vary', 'Cookie');
-    reply.header('ETag', etag);
-    reply.header('Last-Modified', formatHttpDate(stat.mtimeMs));
-    reply.header(
-      'Cache-Control',
-      hasMatchingVersion ? 'private, max-age=300, stale-while-revalidate=3600' : 'private, max-age=0, must-revalidate'
-    );
-    reply.header('Content-Security-Policy', HTML_SANDBOX_CSP);
-    reply.header('Content-Type', 'text/html; charset=utf-8');
-
-    if (isFreshRequest(req.headers, etag, stat.mtimeMs)) {
-      return reply.code(304).send();
+    let revNum: number;
+    if (query.rev) {
+      revNum = Number.parseInt(query.rev, 10);
+      if (!Number.isInteger(revNum) || revNum < 1) {
+        return reply.code(400).send({ error: 'INVALID_REVISION' });
+      }
+    } else {
+      const hostFile = resolveArtifactHostPath(deps, session.user.id, artifact);
+      const latest = await artifactService.syncExternalIfChangedForLegacyRead({
+        userId: session.user.id,
+        artifactId,
+        hostAbsPath: hostFile?.absPath ?? null,
+      });
+      revNum = latest.revision;
     }
 
-    const html = await fs.promises.readFile(absPath, 'utf8');
-    return reply.send(injectSandboxZoomBridge(html));
+    try {
+      const { revision, blobPath } = artifactService.getRevisionContentBlob(session.user.id, artifactId, revNum);
+      const expectedV = revision.sha256.slice(0, 12);
+      const expectedD = revision.dependencyManifestHash ? revision.dependencyManifestHash.slice(0, 8) : null;
+      const depCheckOk = !expectedD || query.d === expectedD;
+      const hasMatchingVersion = Boolean(query.v && query.v === expectedV && depCheckOk);
+      const isImmutable = Boolean(query.rev && hasMatchingVersion);
+
+      const etag = computeStrongEtag([
+        'sandbox-v2',
+        artifact.id,
+        revision.revision,
+        revision.sha256,
+        revision.dependencyManifestHash ?? '',
+      ]);
+
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('X-Artifact-Revision', String(revision.revision));
+      reply.header('X-Artifact-Sha256', revision.sha256);
+      reply.header('Content-Location', `/api/files/${artifact.id}/sandbox?rev=${revision.revision}`);
+      reply.header('Vary', 'Cookie');
+      reply.header('ETag', etag);
+      reply.header('Last-Modified', formatHttpDate(revision.createdAt));
+      reply.header(
+        'Cache-Control',
+        isImmutable
+          ? 'private, max-age=31536000, immutable'
+          : hasMatchingVersion
+            ? 'private, max-age=300, stale-while-revalidate=3600'
+            : 'private, max-age=0, must-revalidate'
+      );
+      reply.header('Content-Security-Policy', HTML_SANDBOX_CSP);
+      reply.header('Content-Type', 'text/html; charset=utf-8');
+
+      if (isFreshRequest(req.headers, etag, revision.createdAt)) {
+        return reply.code(304).send();
+      }
+
+      const html = await fs.promises.readFile(blobPath, 'utf8');
+      return reply.send(injectSandboxZoomBridge(html));
+    } catch (err) {
+      return sendArtifactError(reply, err);
+    }
   });
 
   app.post('/api/files/:artifactId/copy-to-project', async (req, reply) => {

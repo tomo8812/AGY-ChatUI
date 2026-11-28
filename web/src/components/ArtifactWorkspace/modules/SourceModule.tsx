@@ -35,6 +35,7 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
     capabilities,
     beginWorkspaceSelection:beginTargetSelection,
     scope:mode,
+    jumpTarget,
   });
   const editor=useRef<SourceEditorHandle|null>(null);
   useLayoutEffect(()=>{

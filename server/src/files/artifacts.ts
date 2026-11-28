@@ -145,6 +145,21 @@ export async function syncWorkspaceChangesAsArtifacts(params: {
       params.onError?.(relPath, err);
     }
   }
+
+  for (const prevRelPath of params.before.keys()) {
+    if (currentMap.has(prevRelPath)) continue;
+    try {
+      await params.artifactService.syncExternalDeletionIfTracked({
+        userId: params.userId,
+        chatId: params.chatId,
+        workspaceDir: rootReal,
+        relPath: prevRelPath,
+      });
+    } catch (err) {
+      params.onError?.(prevRelPath, err);
+    }
+  }
+
   return registered;
 }
 

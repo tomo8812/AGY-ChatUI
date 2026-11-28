@@ -7,6 +7,8 @@ import type { AppConfig } from '../config.js';
 import { fsyncDir } from '../files/workspace.js';
 import { canonicalJson } from './idempotency-coordinator.js';
 
+import type { DocWorkerSandbox } from './sandbox-worker.js';
+
 const execFileAsync = promisify(execFile);
 
 export interface RenderCacheKeyInput {
@@ -38,14 +40,34 @@ export type PptxPdfConverterFn = (params: {
 
 /**
  * Single-flight, atomic-rename, LRU-bounded render cache manager (`ARCH-08`, `ARCH-13`).
- * Also preserves existing read-only PPTX->PDF viewing conversion even when `bwrap` is absent in `auto`/`off` mode.
+ * Uses bwrap sandboxed worker for PPTX->PDF conversion when bwrap is available (`Full`/`Compact` Runtime),
+ * and preserves existing read-only host LibreOffice viewing compatibility when `bwrap` is absent in `auto`/`off` mode.
  */
 export class RenderCacheManager {
   private readonly inFlight = new Map<string, Promise<string | null>>();
   private pptxConverterOverride: PptxPdfConverterFn | null = null;
+  private readonly fontConfigHash: string;
 
-  constructor(private readonly config: AppConfig) {
+  constructor(
+    private readonly config: AppConfig,
+    private readonly sandboxWorker?: DocWorkerSandbox
+  ) {
     fs.mkdirSync(config.artifactsCacheRoot, { recursive: true, mode: 0o700 });
+    this.fontConfigHash = crypto
+      .createHash('sha256')
+      .update(
+        canonicalJson({
+          fontconfigFile: process.env.FONTCONFIG_FILE ?? null,
+          fontconfigPath: process.env.FONTCONFIG_PATH ?? null,
+          docRuntimeDir: config.docRuntimeDir,
+        })
+      )
+      .digest('hex')
+      .slice(0, 16);
+  }
+
+  getFontConfigHash(): string {
+    return this.fontConfigHash;
   }
 
   /**
@@ -72,7 +94,7 @@ export class RenderCacheManager {
           viewportH: input.viewportH ?? null,
           theme: input.theme ?? null,
           engineVersion: input.engineVersion ?? 'v1',
-          fontConfigHash: input.fontConfigHash ?? 'default',
+          fontConfigHash: input.fontConfigHash ?? this.fontConfigHash,
           renderOptions: input.renderOptions ?? {},
         })
       )
@@ -88,6 +110,7 @@ export class RenderCacheManager {
     keyInput: RenderCacheKeyInput;
     ext: string;
     produce: (tmpTargetPath: string) => Promise<boolean>;
+    rethrowErrors?: boolean;
   }): Promise<string | null> {
     const cacheKey = this.computeCacheKey(params.keyInput);
     const finalPath = this.getCacheEntryPath(cacheKey, params.ext);
@@ -120,8 +143,9 @@ export class RenderCacheManager {
         fsyncDir(parentDir);
         this.enforceLruBudget();
         return finalPath;
-      } catch {
+      } catch (err) {
         fs.rmSync(tmpPath, { force: true });
+        if (params.rethrowErrors) throw err;
         return null;
       }
     })();
@@ -135,9 +159,9 @@ export class RenderCacheManager {
   }
 
   /**
-   * Read-only PPTX->PDF viewing conversion preserving existing compatibility on hosts without bwrap (`ARCH-08`, `ARCH-13`).
-   * When `sourceAbsPath` is a revision-pinned immutable `.blob` file, stages a copy with the original `.pptx` extension
-   * inside the temporary conversion directory so LibreOffice reliably identifies the presentation format.
+   * Read-only PPTX->PDF viewing conversion (`ARCH-08`, `ARCH-13`, `SEC-04`).
+   * Uses bwrap-isolated `DocWorkerSandbox` whenever bwrap is available (`Full`/`Compact` Runtime),
+   * and preserves host LibreOffice read-only viewing compatibility in `auto`/`off` mode when bwrap is absent.
    */
   async renderPresentationToPdf(params: {
     artifactId: string;
@@ -154,10 +178,12 @@ export class RenderCacheManager {
       dependencyManifestHash: params.dependencyManifestHash ?? null,
       variant: 'pptx_view_pdf',
       engineVersion: 'libreoffice-view-v1',
+      fontConfigHash: this.fontConfigHash,
     };
     const cacheKey = this.computeCacheKey(keyInput);
     const rawName = path.basename(params.sourceFilename || params.sourceAbsPath).replace(/[^a-zA-Z0-9._-]/g, '_');
     const stagedName = /\.(pptx|ppt|odp)$/i.test(rawName) ? rawName : `${rawName || 'presentation'}.pptx`;
+    const expectedPdfName = `${path.basename(stagedName, path.extname(stagedName))}.pdf`;
 
     return this.getOrRender({
       keyInput,
@@ -185,6 +211,35 @@ export class RenderCacheManager {
             });
           }
 
+          if (this.sandboxWorker && this.sandboxWorker.getIsolationStatus() === 'bwrap') {
+            const sandboxRes = await this.sandboxWorker.run({
+              kind: 'libreoffice',
+              command: this.config.libreOfficeBin,
+              args: [
+                '-env:UserInstallation=file:///tmp/lo-profile',
+                '--headless',
+                '--norestore',
+                '--convert-to',
+                'pdf',
+                '--outdir',
+                '/out',
+                `/in/${stagedName}`,
+              ],
+              inputFiles: [{ hostPath: stagedInputPath, sandboxName: stagedName }],
+              expectedOutputRelPath: expectedPdfName,
+              env: { SAL_USE_VCLPLUGIN: 'svp', HOME: '/tmp' },
+            });
+            if (sandboxRes.exitCode !== 0 || !sandboxRes.outputBuffer || sandboxRes.outputBuffer.length === 0) {
+              return false;
+            }
+            fs.writeFileSync(tmpTargetPath, sandboxRes.outputBuffer);
+            return true;
+          }
+
+          if (this.config.sandboxMode === 'strict' && !this.config.allowUnsandboxedDocWorkers) {
+            return false;
+          }
+
           await execFileAsync(
             this.config.libreOfficeBin,
             [
@@ -202,8 +257,7 @@ export class RenderCacheManager {
               env: { ...process.env, SAL_USE_VCLPLUGIN: 'svp' },
             }
           );
-          const base = path.basename(stagedInputPath, path.extname(stagedInputPath));
-          const expected = path.join(workDir, `${base}.pdf`);
+          const expected = path.join(workDir, expectedPdfName);
           const found = fs.existsSync(expected)
             ? expected
             : (() => {

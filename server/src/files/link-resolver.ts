@@ -4,10 +4,17 @@ import { pathToFileURL } from 'node:url';
 import mime from 'mime-types';
 import { getChatBrainHostDir, SANDBOX_HOME_MOUNT, SANDBOX_WORKSPACE_MOUNT } from '../acp/env-isolation.js';
 import type { ArtifactService } from '../artifacts/artifact-service.js';
+import { ArtifactError } from '../artifacts/errors.js';
 import type { AppDatabase } from '../db/database.js';
 import { resolveActiveBuiltinSkillsForProfile } from '../skills/builtin-skills.js';
 import type { ArtifactRecord, ChatRecord } from '../types.js';
-import { detectMimeAndPreviewKind, normalizeRelPath, resolveContainedExistingPath, sha256File } from './workspace.js';
+import {
+  detectMimeAndPreviewKind,
+  ExternalConcurrentWriteError,
+  normalizeRelPath,
+  resolveContainedExistingPath,
+  sha256File,
+} from './workspace.js';
 
 export interface ResolvedWorkspaceLink {
   artifact: ArtifactRecord;
@@ -405,7 +412,7 @@ export async function resolveAuthorizedChatFileReference(params: {
       chatId,
       workspaceDir: chat.workspaceDir,
       relPath,
-      absPath,
+      absPath: path.isAbsolute(relPath) ? absPath : undefined,
       filename,
       mimeType,
       previewKind,
@@ -414,7 +421,10 @@ export async function resolveAuthorizedChatFileReference(params: {
       runId: params.runId ?? existing?.runId ?? null,
     });
     return { artifact, ...buildArtifactUrls(artifact) };
-  } catch {
+  } catch (err) {
+    if (err instanceof ExternalConcurrentWriteError || err instanceof ArtifactError) {
+      throw err;
+    }
     return null;
   }
 }

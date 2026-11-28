@@ -904,7 +904,7 @@ export const ArtifactViewerModal: React.FC<ArtifactViewerModalProps> = ({
       }
 
       case 'pdf':
-        return <PdfCanvasViewer url={contentUrl} />;
+        return <PdfCanvasViewer url={contentUrl} downloadUrl={downloadUrl} filename={artifact.filename} />;
 
       case 'pptx':
         return (
@@ -912,7 +912,7 @@ export const ArtifactViewerModal: React.FC<ArtifactViewerModalProps> = ({
             <div className="info-banner">
               プレゼンファイル (.pptx) を確認するには、PDF変換表示または原本ダウンロードをご利用ください。
             </div>
-            <PdfCanvasViewer url={convertedPdfUrl} />
+            <PdfCanvasViewer url={convertedPdfUrl} downloadUrl={downloadUrl} filename={artifact.filename} />
           </div>
         );
 

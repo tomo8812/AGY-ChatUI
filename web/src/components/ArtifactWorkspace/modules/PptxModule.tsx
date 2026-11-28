@@ -183,6 +183,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     capabilities,
     beginWorkspaceSelection:beginTargetSelection,
     scope:JSON.stringify([slideId,selected,baseShape]),
+    jumpTarget,
   });
   const activePrimitive=pinState.activeMode?.primitive;
   const layered=mode!=='view';
@@ -592,6 +593,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           documentKey={artifact.id}
           filename={artifact.filename}
           url={buildArtifactContentUrl(artifact, { convertedPdf: true })}
+          downloadUrl={downloadUrl}
           selectionMode={mode === 'pin' && (activePrimitive === 'point' || activePrimitive === 'rect') ? (activePrimitive === 'rect' ? 'region' : 'pin') : undefined}
           onSelectLocation={mode === 'pin' ? (location) => {
             const clicked = slides[location.pageIndex];

@@ -205,7 +205,7 @@ export class ArtifactService {
     this.governor = new ResourceGovernor(config);
     this.sandboxWorker = new DocWorkerSandbox(config, this.governor);
     this.documentWorker = new DocumentWorker(config, this.governor, this.sandboxWorker);
-    this.renderCache = new RenderCacheManager(config);
+    this.renderCache = new RenderCacheManager(config, this.sandboxWorker);
     this.undoService = new ArtifactUndoService(db);
     this.stagingIsolationOverride = opts.stagingIsolationOverride;
     this.sameFsCheckOverride = opts.sameFsCheckOverride;
@@ -305,6 +305,60 @@ export class ArtifactService {
     };
   }
 
+  private runGcSafe(userId: string): void {
+    try {
+      this.blobManager.runGcForUser(userId, this.db);
+    } catch {
+      // non-fatal GC error
+    }
+  }
+
+  private syncProjectMetadataInTx(artifact: ArtifactRecord, now: number): SyncEventEnvelope | null {
+    if (artifact.scopeKind !== 'project' || !artifact.projectId) return null;
+    if (artifact.deletedOnDisk || artifact.lifecycleState === 'deleted') {
+      this.db.db
+        .prepare('DELETE FROM project_files WHERE project_id = ? AND rel_path = ? AND user_id = ?')
+        .run(artifact.projectId, artifact.relPath, artifact.userId);
+      this.db.db
+        .prepare('UPDATE projects SET context_version = context_version + 1, updated_at = ? WHERE id = ? AND user_id = ?')
+        .run(now, artifact.projectId, artifact.userId);
+    } else {
+      const existingPf = this.db.db
+        .prepare('SELECT id FROM project_files WHERE project_id = ? AND rel_path = ? AND user_id = ?')
+        .get(artifact.projectId, artifact.relPath, artifact.userId) as { id: string } | undefined;
+      this.db.upsertProjectFileInTx(
+        {
+          id: existingPf?.id ?? crypto.randomUUID(),
+          projectId: artifact.projectId,
+          userId: artifact.userId,
+          artifactId: artifact.id,
+          relPath: artifact.relPath,
+          filename: artifact.filename,
+          mimeType: artifact.mimeType,
+          sizeBytes: artifact.sizeBytes,
+          sha256: artifact.sha256,
+          createdAt: now,
+        },
+        now
+      );
+    }
+    const latestProj = this.db.getProject(artifact.userId, artifact.projectId);
+    if (!latestProj) return null;
+    return this.db.insertSyncEventInTx({
+      userId: artifact.userId,
+      eventId: crypto.randomUUID(),
+      type: 'project.updated',
+      projectId: artifact.projectId,
+      payload: {
+        project: {
+          ...latestProj,
+          files: this.db.listProjectFiles(artifact.userId, artifact.projectId),
+        },
+      },
+      createdAt: now,
+    });
+  }
+
   async drainDepPropagationQueue(): Promise<number> {
     return drainDepPropagationQueue({
       db: this.db,
@@ -314,6 +368,9 @@ export class ArtifactService {
       resolveScopeRootDir: (u, sk, cid, pid) => this.resolveScopeRootDir(u, sk, cid, pid),
       readActiveArtifactBytes: (a) => this.readActiveArtifactBytes(a),
       syncExternalChangeLocked: (p) => this.recordExternalSyncOnRecovery(p),
+      syncProjectMetadataInTx: (a, now) => this.syncProjectMetadataInTx(a, now),
+      onArtifactUpdated: (a) => this.notifyUpdateListeners(a),
+      runGcForUser: (u) => this.runGcSafe(u),
     });
   }
 
@@ -469,7 +526,9 @@ export class ArtifactService {
     const now = Date.now();
     let read: ReturnType<typeof readContainedRegularFileNoFollowStable>;
     try {
-      read = readContainedRegularFileNoFollowStable(params.rootDir, params.relPath);
+      read = path.isAbsolute(params.relPath)
+        ? readContainedRegularFileNoFollowStable(path.dirname(params.relPath), path.basename(params.relPath))
+        : readContainedRegularFileNoFollowStable(params.rootDir, params.relPath);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         if (params.strict) throw err;
@@ -497,6 +556,7 @@ export class ArtifactService {
       }
 
       const leases: BlobLease[] = [];
+      let committed = false;
       try {
         const lease = this.blobManager.putBlobWithLease(params.userId, read.buffer);
         leases.push(lease);
@@ -506,6 +566,8 @@ export class ArtifactService {
 
         const nextRev = artifact.revision + 1;
         let env: SyncEventEnvelope;
+        let projectEnv: SyncEventEnvelope | null = null;
+        let updated!: ArtifactRecord;
         this.db.db.exec('BEGIN IMMEDIATE;');
         try {
           this.db.db
@@ -560,7 +622,29 @@ export class ArtifactService {
                 dep.mimeType
               );
           }
-          const updated = this.db.getArtifact(params.userId, artifact.id)!;
+          if (!path.isAbsolute(artifact.relPath)) {
+            this.db.db
+              .prepare(
+                `INSERT INTO artifact_dep_propagation_queue (
+                   id, user_id, scope_kind, chat_id, project_id, changed_rel_path,
+                   source_artifact_id, source_revision, batch_id, exclude_artifact_ids_json, state, created_at, updated_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', 'pending', ?, ?)`
+              )
+              .run(
+                crypto.randomUUID(),
+                params.userId,
+                artifact.scopeKind,
+                artifact.chatId,
+                artifact.projectId,
+                artifact.relPath,
+                artifact.id,
+                nextRev,
+                now,
+                now
+              );
+          }
+          updated = this.db.getArtifact(params.userId, artifact.id)!;
+          projectEnv = this.syncProjectMetadataInTx(updated, now);
           env = this.db.insertSyncEventInTx({
             userId: params.userId,
             eventId: crypto.randomUUID(),
@@ -571,14 +655,20 @@ export class ArtifactService {
             createdAt: now,
           });
           this.db.db.exec('COMMIT;');
+          committed = true;
         } catch (err) {
           this.db.db.exec('ROLLBACK;');
           throw err;
         }
+        if (projectEnv) this.hub.broadcastPersistedEvent(projectEnv);
         this.hub.broadcastPersistedEvent(env);
+        this.notifyUpdateListeners(updated);
         return true;
       } finally {
         for (const l of leases) l.release();
+        if (committed) {
+          this.runGcSafe(params.userId);
+        }
       }
     } catch (err) {
       if (params.strict) throw err;
@@ -589,14 +679,39 @@ export class ArtifactService {
   private recordExternalDeletion(artifact: ArtifactRecord, now: number): boolean {
     if (artifact.deletedOnDisk) return false;
     let envelope: SyncEventEnvelope;
+    let projectEnv: SyncEventEnvelope | null = null;
+    let updated!: ArtifactRecord;
     this.db.db.exec('BEGIN IMMEDIATE;');
     try {
       this.db.db.prepare('UPDATE artifacts SET deleted_on_disk = 1, updated_at = ? WHERE id = ? AND user_id = ?')
         .run(now, artifact.id, artifact.userId);
+      if (!path.isAbsolute(artifact.relPath)) {
+        this.db.db
+          .prepare(
+            `INSERT INTO artifact_dep_propagation_queue (
+               id, user_id, scope_kind, chat_id, project_id, changed_rel_path,
+               source_artifact_id, source_revision, batch_id, exclude_artifact_ids_json, state, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', 'pending', ?, ?)`
+          )
+          .run(
+            crypto.randomUUID(),
+            artifact.userId,
+            artifact.scopeKind,
+            artifact.chatId,
+            artifact.projectId,
+            artifact.relPath,
+            artifact.id,
+            artifact.revision,
+            now,
+            now
+          );
+      }
+      updated = this.db.getArtifact(artifact.userId, artifact.id)!;
+      projectEnv = this.syncProjectMetadataInTx(updated, now);
       envelope = this.db.insertSyncEventInTx({
         userId: artifact.userId, eventId: crypto.randomUUID(), type: 'artifact.updated',
         chatId: artifact.chatId, projectId: artifact.projectId,
-        payload: { artifact: this.db.getArtifact(artifact.userId, artifact.id), reason: 'external_sync' },
+        payload: { artifact: updated, reason: 'external_sync' },
         createdAt: now,
       });
       this.db.db.exec('COMMIT;');
@@ -604,7 +719,9 @@ export class ArtifactService {
       this.db.db.exec('ROLLBACK;');
       throw error;
     }
+    if (projectEnv) this.hub.broadcastPersistedEvent(projectEnv);
     this.hub.broadcastPersistedEvent(envelope);
+    this.notifyUpdateListeners(updated);
     return true;
   }
 
@@ -820,46 +937,12 @@ export class ArtifactService {
 
     // Sync project_files metadata + projects.context_version in same tx when project scope
     if (journal.scopeKind === 'project' && journal.projectId) {
-      const existingPf = this.db.db
-        .prepare('SELECT id FROM project_files WHERE project_id = ? AND rel_path = ? AND user_id = ?')
-        .get(journal.projectId, journal.relPath, journal.userId) as { id: string } | undefined;
-      this.db.upsertProjectFileInTx(
-        {
-          id: existingPf?.id ?? crypto.randomUUID(),
-          projectId: journal.projectId,
-          userId: journal.userId,
-          artifactId: artifact.id,
-          relPath: artifact.relPath,
-          filename: artifact.filename,
-          mimeType: artifact.mimeType,
-          sizeBytes: artifact.sizeBytes,
-          sha256: artifact.sha256,
-          createdAt: now,
-        },
-        now
-      );
       if (fields?.updateWorkingCopyId) {
         const event = this.updateReflectedWorkingCopyInTx(artifact, fields.updateWorkingCopyId, now);
         if (event) envelopes.push(event);
       }
-      const latestProj = this.db.getProject(journal.userId, journal.projectId);
-      if (latestProj) {
-        envelopes.push(
-          this.db.insertSyncEventInTx({
-            userId: journal.userId,
-            eventId: crypto.randomUUID(),
-            type: 'project.updated',
-            projectId: journal.projectId,
-            payload: {
-              project: {
-                ...latestProj,
-                files: this.db.listProjectFiles(journal.userId, journal.projectId),
-              },
-            },
-            createdAt: now,
-          })
-        );
-      }
+      const projectEnv = this.syncProjectMetadataInTx(artifact, now);
+      if (projectEnv) envelopes.push(projectEnv);
     }
 
     // Outbox artifact event
@@ -877,9 +960,15 @@ export class ArtifactService {
 
     // Finalize idempotency row inside same tx
     if (journal.idempotencyScopeKey && journal.idempotencyKey) {
-      const respObj = { artifact, noOp: false,
+      const respObj = {
+        artifact,
+        noOp: false,
         ...(journal.operationType === 'edit' || journal.operationType === 'batch_edit'
-          ? { summary: fields?.responseSummary ?? journal.operationSummary } : {}),
+          ? { summary: fields?.responseSummary ?? journal.operationSummary }
+          : {}),
+        ...(journal.operationType === 'restore' && fields?.dependencyDiff !== undefined
+          ? { dependencyDiff: fields.dependencyDiff }
+          : {}),
       };
       const completed = this.db.db
         .prepare(
@@ -972,6 +1061,7 @@ export class ArtifactService {
     operationType: string;
     operationSummary: string;
     responseSummary?: string;
+    dependencyDiff?: Array<{ relPath: string; targetSha256: string | null; currentSha256: string | null }>;
     operationPayload?: Record<string, unknown> | null;
     batchId?: string | null;
     batchSeq?: number | null;
@@ -1076,6 +1166,7 @@ export class ArtifactService {
       sourceArtifactId: params.sourceArtifactId, sourceBaseRevision: params.sourceBaseRevision,
       updateWorkingCopyId: params.updateWorkingCopyId,
       responseSummary: params.responseSummary,
+      dependencyDiff: params.dependencyDiff,
       suppressDependencyPropagation: params.suppressDependencyPropagation,
     };
     const diffPatch = maybeTextDiff(normalizedRel, params.prevBuffer, params.newBuffer);
@@ -1092,6 +1183,7 @@ export class ArtifactService {
 
     const leases: BlobLease[] = [];
     let journalInserted = false;
+    let committed = false;
 
     try {
       // ---- T0: putBlobWithLease for prev_blob, new_blob, and dependency blobs ----
@@ -1418,6 +1510,7 @@ export class ArtifactService {
       await this.commitFaultHook?.('after_T7', faultCtx);
 
       this.notifyUpdateListeners(committedArtifact);
+      committed = true;
       return { artifact: committedArtifact, noOp: false };
     } catch (err) {
       // If we failed cleanly BEFORE replacing (journal is still 'prepared'), clean up stage & abort
@@ -1456,6 +1549,9 @@ export class ArtifactService {
       throw err;
     } finally {
       for (const l of leases) l.release();
+      if (committed) {
+        this.runGcSafe(params.userId);
+      }
     }
   }
 
@@ -1744,23 +1840,14 @@ export class ArtifactService {
       const mimeType = params.mimeType && existing?.source !== 'attachment' ? params.mimeType : detected.mimeType;
       const previewKind = params.previewKind ?? detected.previewKind;
 
-      let buf: Buffer;
-      let sha256: string;
-      let sizeBytes: number;
-      let mtimeMs = Date.now();
-      if (params.absPath) {
-        const st = fs.statSync(params.absPath);
-        buf = fs.readFileSync(params.absPath);
-        sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-        sizeBytes = st.size;
-        mtimeMs = st.mtimeMs;
-      } else {
-        const read = readContainedRegularFileNoFollowStable(params.workspaceDir, params.relPath);
-        buf = read.buffer;
-        sha256 = read.sha256;
-        sizeBytes = read.sizeBytes;
-        mtimeMs = Number(read.fingerprint.mtimeNs / 1_000_000n);
-      }
+      const read =
+        params.absPath && path.isAbsolute(params.relPath)
+          ? readContainedRegularFileNoFollowStable(path.dirname(params.absPath), path.basename(params.absPath))
+          : readContainedRegularFileNoFollowStable(params.workspaceDir, params.relPath);
+      const buf = read.buffer;
+      const sha256 = read.sha256;
+      const sizeBytes = read.sizeBytes;
+      const mtimeMs = Number(read.fingerprint.mtimeNs / 1_000_000n);
 
       const depScan = !path.isAbsolute(params.relPath)
         ? scanArtifactDependencies({
@@ -1921,6 +2008,9 @@ export class ArtifactService {
         return { artifact: finalArt, created: !existing, changed: contentChanged };
       } finally {
         for (const l of leases) l.release();
+        if (contentChanged) {
+          this.runGcSafe(params.userId);
+        }
       }
     };
 
@@ -1944,6 +2034,109 @@ export class ArtifactService {
       await this.drainDepPropagationQueue();
     }
     return outcome;
+  }
+
+  /**
+   * Synchronize a file that existed before an ACP turn/background sync and vanished afterward.
+   * Marks tracked artifacts as deleted_on_disk and enqueues dependency propagation (even for untracked dependency files).
+   */
+  async syncExternalDeletionIfTracked(params: {
+    userId: string;
+    chatId: string;
+    workspaceDir: string;
+    relPath: string;
+  }): Promise<boolean> {
+    const relPath = normalizeRelPath(params.relPath);
+    const pathLockKey = `path:${params.userId}:chat:${params.chatId}:${relPath}`;
+    const existing = this.db.findArtifactByRelPath(params.userId, params.chatId, relPath);
+    const lockKeys = existing ? [`artifact:${existing.id}`, pathLockKey] : [pathLockKey];
+
+    const changed = await this.lockManager.withLocks(lockKeys, async () => {
+      const current = this.db.findArtifactByRelPath(params.userId, params.chatId, relPath);
+      if (current) {
+        return this.recordExternalSyncOnRecovery({
+          userId: params.userId,
+          artifactId: current.id,
+          rootDir: params.workspaceDir,
+          relPath,
+        });
+      }
+      // Even if the vanished file was never registered as its own artifact row,
+      // propagate deletion if any active artifact in this chat references it as a dependency.
+      try {
+        readContainedRegularFileNoFollowStable(params.workspaceDir, relPath);
+        return false; // file exists again
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+      }
+      const hasParent = this.db.db
+        .prepare(
+          `SELECT 1
+           FROM artifact_revision_deps d
+           JOIN artifacts a ON a.id = d.artifact_id AND a.revision = d.revision
+           WHERE d.user_id = ? AND d.scope_kind = 'chat' AND d.chat_id = ? AND d.rel_path = ?
+             AND d.status = 'present' AND a.lifecycle_state = 'active'
+           LIMIT 1`
+        )
+        .get(params.userId, params.chatId, relPath);
+      if (!hasParent) return false;
+      const now = Date.now();
+      this.inImmediateTransaction(() => {
+        this.db.db
+          .prepare(
+            `INSERT INTO artifact_dep_propagation_queue (
+               id, user_id, scope_kind, chat_id, project_id, changed_rel_path,
+               source_artifact_id, source_revision, batch_id, exclude_artifact_ids_json, state, created_at, updated_at
+             ) VALUES (?, ?, 'chat', ?, NULL, ?, '', 0, NULL, '[]', 'pending', ?, ?)`
+          )
+          .run(crypto.randomUUID(), params.userId, params.chatId, relPath, now, now);
+      });
+      return true;
+    });
+
+    if (changed) {
+      await this.drainDepPropagationQueue();
+    }
+    return changed;
+  }
+
+  /**
+   * Synchronize external disk changes before serving a legacy unpinned URL (`/content` or `/sandbox` without `?rev=`)
+   * so delivered bytes, X-Artifact-Revision, ETag, Content-Location, and PPTX render cache keys always match a single committed revision.
+   */
+  async syncExternalIfChangedForLegacyRead(params: {
+    userId: string;
+    artifactId: string;
+    hostAbsPath?: string | null;
+  }): Promise<ArtifactRecord> {
+    const initial = this.db.getArtifact(params.userId, params.artifactId);
+    if (!initial) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
+    const rootDir = path.isAbsolute(initial.relPath)
+      ? (params.hostAbsPath ? path.dirname(params.hostAbsPath) : path.dirname(initial.relPath))
+      : this.resolveScopeRootDir(params.userId, initial.scopeKind, initial.chatId, initial.projectId);
+    if (!rootDir) return initial;
+
+    const relPath = path.isAbsolute(initial.relPath)
+      ? (params.hostAbsPath ?? initial.relPath)
+      : initial.relPath;
+
+    let synced = false;
+    const updated = await this.lockManager.withLock(`artifact:${initial.id}`, async () => {
+      const current = this.db.getArtifact(params.userId, initial.id);
+      if (!current) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
+      const migrated = this.ensureLegacyHistoryMigrated(current);
+      synced = this.recordExternalSyncOnRecovery({
+        userId: params.userId,
+        artifactId: migrated.id,
+        rootDir,
+        relPath,
+      });
+      return this.db.getArtifact(params.userId, migrated.id) ?? migrated;
+    });
+    if (synced) {
+      await this.drainDepPropagationQueue();
+    }
+    return updated;
   }
 
   /**
@@ -3820,6 +4013,7 @@ export class ArtifactService {
         ? params.requestedProjectRevision ?? null : params.expectedRevision,
     });
 
+    let externalSynced = false;
     const executeLocked = async () => {
       let current = this.db.getArtifact(params.userId, params.artifactId);
       if (!current) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
@@ -3842,12 +4036,16 @@ export class ArtifactService {
 
       // If disk diverged externally before edit started, ingest external_sync first
       if (prevRead && prevRead.sha256 !== current.sha256) {
-        this.recordExternalSyncOnRecovery({
-          userId: params.userId,
-          artifactId: current.id,
-          rootDir,
-          relPath: current.relPath,
-        });
+        if (
+          this.recordExternalSyncOnRecovery({
+            userId: params.userId,
+            artifactId: current.id,
+            rootDir,
+            relPath: current.relPath,
+          })
+        ) {
+          externalSynced = true;
+        }
         current = this.db.getArtifact(params.userId, params.artifactId)!;
       }
 
@@ -3909,31 +4107,38 @@ export class ArtifactService {
       });
     };
 
-    const outcome = await this.idempotency.execute<{ artifact: ArtifactRecord; noOp: boolean }>({
-      userId: params.userId,
-      scopeKey,
-      idempotencyKey: params.idempotencyKey,
-      actorKind: params.actorKind,
-      actorId: params.actorId,
-      fingerprint,
-      reverifyAuth,
-      run: async () => {
-        const out = params.alreadyLocked
-          ? await executeLocked()
-          : await this.lockManager.withLocks([
-            `artifact:${params.artifactId}`,
-            ...(params.updateWorkingCopyId ? [`artifact:${params.updateWorkingCopyId}`] : []),
-            ...(params.sourceArtifactId ? [`artifact:${params.sourceArtifactId}`] : []),
-          ], executeLocked);
-        return {
-          result: out,
-          alreadyCommittedInTx: !out.noOp,
-          artifactId: out.artifact.id,
-          committedRevision: out.artifact.revision,
-          noOp: out.noOp,
-        };
-      },
-    });
+    let outcome: { artifact: ArtifactRecord; noOp: boolean } | undefined;
+    try {
+      outcome = await this.idempotency.execute<{ artifact: ArtifactRecord; noOp: boolean }>({
+        userId: params.userId,
+        scopeKey,
+        idempotencyKey: params.idempotencyKey,
+        actorKind: params.actorKind,
+        actorId: params.actorId,
+        fingerprint,
+        reverifyAuth,
+        run: async () => {
+          const out = params.alreadyLocked
+            ? await executeLocked()
+            : await this.lockManager.withLocks([
+              `artifact:${params.artifactId}`,
+              ...(params.updateWorkingCopyId ? [`artifact:${params.updateWorkingCopyId}`] : []),
+              ...(params.sourceArtifactId ? [`artifact:${params.sourceArtifactId}`] : []),
+            ], executeLocked);
+          return {
+            result: out,
+            alreadyCommittedInTx: !out.noOp,
+            artifactId: out.artifact.id,
+            committedRevision: out.artifact.revision,
+            noOp: out.noOp,
+          };
+        },
+      });
+    } finally {
+      if (externalSynced && !params.alreadyLocked && !params.suppressDependencyPropagation && (!outcome || outcome.noOp)) {
+        await this.drainDepPropagationQueue();
+      }
+    }
 
     if (!outcome.noOp && !params.suppressDependencyPropagation) {
       await this.drainDepPropagationQueue();
@@ -3982,38 +4187,45 @@ export class ArtifactService {
       baseRevision: params.expectedRevision,
     });
 
-    const outcome = await this.idempotency.execute<{ artifact: ArtifactRecord; noOp: boolean; summary: string }>({
-      userId: params.userId,
-      scopeKey,
-      idempotencyKey: params.idempotencyKey,
-      actorKind: params.actorKind,
-      actorId: params.actorId ?? null,
-      fingerprint,
-      reverifyAuth,
-      run: async () => {
-        const out = await this.lockManager.withLock(`artifact:${params.artifactId}`, async () => {
-          let current = this.db.getArtifact(params.userId, params.artifactId);
-          if (!current) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
-          if (params.actorKind === 'ai' && current.scopeKind === 'project') {
-            throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本への書き込みは禁止されています。', 403);
-          }
-          current = this.ensureLegacyHistoryMigrated(current);
+    let externalSynced = false;
+    let outcome: { artifact: ArtifactRecord; noOp: boolean; summary: string } | undefined;
+    try {
+      outcome = await this.idempotency.execute<{ artifact: ArtifactRecord; noOp: boolean; summary: string }>({
+        userId: params.userId,
+        scopeKey,
+        idempotencyKey: params.idempotencyKey,
+        actorKind: params.actorKind,
+        actorId: params.actorId ?? null,
+        fingerprint,
+        reverifyAuth,
+        run: async () => {
+          const out = await this.lockManager.withLock(`artifact:${params.artifactId}`, async () => {
+            let current = this.db.getArtifact(params.userId, params.artifactId);
+            if (!current) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
+            if (params.actorKind === 'ai' && current.scopeKind === 'project') {
+              throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本への書き込みは禁止されています。', 403);
+            }
+            current = this.ensureLegacyHistoryMigrated(current);
 
-          const rootDir = this.resolveScopeRootDir(current.userId, current.scopeKind, current.chatId, current.projectId);
-          if (!rootDir) throw new ArtifactError('NOT_FOUND', '作業ディレクトリが見つかりません。', 404);
+            const rootDir = this.resolveScopeRootDir(current.userId, current.scopeKind, current.chatId, current.projectId);
+            if (!rootDir) throw new ArtifactError('NOT_FOUND', '作業ディレクトリが見つかりません。', 404);
 
-          const adapter = this.registry.resolve(current.filename, current.previewKind);
-          const maxBytes = isDocumentFormat(adapter.format) ? DOCUMENT_WORKER_MAX_INPUT_BYTES : undefined;
-          const prevRead = readContainedRegularFileNoFollowStable(rootDir, current.relPath, { maxBytes });
-          if (prevRead.sha256 !== current.sha256) {
-            this.recordExternalSyncOnRecovery({
-              userId: params.userId,
-              artifactId: current.id,
-              rootDir,
-              relPath: current.relPath,
-            });
-            current = this.db.getArtifact(params.userId, params.artifactId)!;
-          }
+            const adapter = this.registry.resolve(current.filename, current.previewKind);
+            const maxBytes = isDocumentFormat(adapter.format) ? DOCUMENT_WORKER_MAX_INPUT_BYTES : undefined;
+            const prevRead = readContainedRegularFileNoFollowStable(rootDir, current.relPath, { maxBytes });
+            if (prevRead.sha256 !== current.sha256) {
+              if (
+                this.recordExternalSyncOnRecovery({
+                  userId: params.userId,
+                  artifactId: current.id,
+                  rootDir,
+                  relPath: current.relPath,
+                })
+              ) {
+                externalSynced = true;
+              }
+              current = this.db.getArtifact(params.userId, params.artifactId)!;
+            }
 
           if (current.revision !== params.expectedRevision) {
             throw artifactConflictError(
@@ -4092,15 +4304,20 @@ export class ArtifactService {
             summary: editResult.summary,
           };
         });
-        return {
-          result: out,
-          alreadyCommittedInTx: !out.noOp,
-          artifactId: out.artifact.id,
-          committedRevision: out.artifact.revision,
-          noOp: out.noOp,
-        };
-      },
-    });
+          return {
+            result: out,
+            alreadyCommittedInTx: !out.noOp,
+            artifactId: out.artifact.id,
+            committedRevision: out.artifact.revision,
+            noOp: out.noOp,
+          };
+        },
+      });
+    } finally {
+      if (externalSynced && (!outcome || outcome.noOp)) {
+        await this.drainDepPropagationQueue();
+      }
+    }
 
     if (!outcome.noOp) {
       await this.drainDepPropagationQueue();
@@ -5002,12 +5219,42 @@ export class ArtifactService {
       throw artifactConflictError('描画対象の版が変更されました。', { artifactId, expectedRevision });
     }
     const source = snapshot.bytes;
-    const dependencies = isWebRenderFormat(format) || format === 'svg'
-      ? this.readRenderDependencies(snapshot.artifact, snapshot.revision.revision, DOCUMENT_WORKER_MAX_INPUT_BYTES - source.length)
-      : [];
-    const png = artifact.mimeType === 'image/png' && !this.documentWorker.available && !options.region
-      ? source
-      : await this.documentWorker.run(format, artifact.filename, source, { action: 'render', ...options }, [], { entry: artifact.relPath, dependencies });
+    const cachedPath = await this.renderCache.getOrRender({
+      keyInput: {
+        artifactId: snapshot.artifact.id,
+        revision: snapshot.revision.revision,
+        sha256: snapshot.revision.sha256,
+        dependencyManifestHash: snapshot.revision.dependencyManifestHash,
+        variant: options.variant ? `png_${options.variant}` : 'png',
+        pageOrSlide: options.pageIndex ?? (options.timeSeconds !== undefined ? `t:${options.timeSeconds}` : null),
+        engineVersion: `doc-worker-${format}-v1`,
+        fontConfigHash: this.renderCache.getFontConfigHash(),
+        renderOptions: {
+          shapeId: options.shapeId ?? null,
+          cropSprite: options.cropSprite ?? false,
+          region: options.region ?? null,
+          frameSample: options.frameSample ?? null,
+          timeSeconds: options.timeSeconds ?? null,
+        },
+      },
+      ext: '.png',
+      rethrowErrors: true,
+      produce: async (tmpTargetPath) => {
+        const dependencies = isWebRenderFormat(format) || format === 'svg'
+          ? this.readRenderDependencies(snapshot.artifact, snapshot.revision.revision, DOCUMENT_WORKER_MAX_INPUT_BYTES - source.length)
+          : [];
+        const rendered = artifact.mimeType === 'image/png' && !this.documentWorker.available && !options.region
+          ? source
+          : await this.documentWorker.run(format, artifact.filename, source, { action: 'render', ...options }, [], { entry: artifact.relPath, dependencies });
+        this.assertRenderPng(rendered);
+        fs.writeFileSync(tmpTargetPath, rendered);
+        return true;
+      },
+    });
+    if (!cachedPath) {
+      throw new ArtifactError('INVALID_RENDER_IMAGE', 'PNG rendering failed.', 422);
+    }
+    const png = fs.readFileSync(cachedPath);
     this.assertRenderPng(png);
     return { png, revision: snapshot.revision.revision, sha256: snapshot.revision.sha256 };
   }
@@ -5392,81 +5639,379 @@ export class ArtifactService {
     alreadyLocked?: boolean;
     assertAuthorized?: () => void | Promise<void>;
   }): Promise<{ artifact: ArtifactRecord; dependencyDiff: Array<{ relPath: string; targetSha256: string | null; currentSha256: string | null }> }> {
-    await params.assertAuthorized?.();
-    let artifact = this.db.getArtifact(params.userId, params.artifactId);
-    if (!artifact) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
-    if (params.actorKind === 'ai' && artifact.scopeKind === 'project') {
-      throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本を復元することは禁止されています。', 403);
-    }
-    artifact = this.ensureLegacyHistoryMigrated(artifact);
+    const scopeKey = `artifact:${params.artifactId}`;
+    const reverifyAuth = async () => {
+      await params.assertAuthorized?.();
+      const art = this.db.getArtifact(params.userId, params.artifactId);
+      if (!art) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
+      if (art.scopeKind === 'chat' && (!art.chatId || !this.db.getChat(params.userId, art.chatId))) {
+        throw new ArtifactError('NOT_FOUND', '対象チャットが見つからないか権限がありません。', 404);
+      }
+      if (art.scopeKind === 'project' && (!art.projectId || !this.db.getProject(params.userId, art.projectId))) {
+        throw new ArtifactError('NOT_FOUND', '対象プロジェクトが見つからないか権限がありません。', 404);
+      }
+      if (params.actorKind === 'ai' && art.scopeKind === 'project') {
+        throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本を復元することは禁止されています。', 403);
+      }
+    };
 
-    const revRow = this.db.db
-      .prepare(
-        `SELECT blob_sha256, blob_available
-         FROM artifact_revisions
-         WHERE artifact_id = ? AND user_id = ? AND revision = ?`
-      )
-      .get(artifact.id, params.userId, params.targetRevision) as
-      | { blob_sha256: string | null; blob_available: number }
-      | undefined;
-
-    if (!revRow) {
-      throw new ArtifactError('NOT_FOUND', `Revision ${params.targetRevision} が見つかりません。`, 404);
-    }
-    if (!revRow.blob_available || !revRow.blob_sha256) {
-      throw new ArtifactError(
-        'REVISION_SNAPSHOT_UNAVAILABLE',
-        `Revision ${params.targetRevision} のスナップショットは復元できません。`,
-        422
-      );
-    }
-
-    const blobBuf = this.blobManager.readBlob(params.userId, revRow.blob_sha256);
-    if (!blobBuf) {
-      throw new ArtifactError(
-        'REVISION_SNAPSHOT_UNAVAILABLE',
-        `Revision ${params.targetRevision} のスナップショットブロブが利用できません。`,
-        422
-      );
-    }
-
-    // Compute dependency diff between target revision and current revision
-    const targetDeps = this.db.db
-      .prepare('SELECT rel_path, sha256 FROM artifact_revision_deps WHERE artifact_id = ? AND revision = ?')
-      .all(artifact.id, params.targetRevision) as Array<{ rel_path: string; sha256: string | null }>;
-    const currentDeps = this.db.db
-      .prepare('SELECT rel_path, sha256 FROM artifact_revision_deps WHERE artifact_id = ? AND revision = ?')
-      .all(artifact.id, artifact.revision) as Array<{ rel_path: string; sha256: string | null }>;
-    const curMap = new Map(currentDeps.map((d) => [d.rel_path, d.sha256]));
-    const targetMap = new Map(targetDeps.map((d) => [d.rel_path, d.sha256]));
-    const dependencyPaths = new Set([...targetMap.keys(), ...curMap.keys()]);
-    const dependencyDiff = [...dependencyPaths].sort()
-      .filter((relPath) => targetMap.get(relPath) !== curMap.get(relPath))
-      .map((relPath) => ({
-        relPath,
-        targetSha256: targetMap.get(relPath) ?? null,
-        currentSha256: curMap.get(relPath) ?? null,
-      }));
-
-    const res = await this.replaceArtifactBytes({
-      userId: params.userId,
-      artifactId: artifact.id,
-      expectedRevision: artifact.revision,
-      newBuffer: blobBuf,
+    const fingerprint = computeRequestFingerprint({
       actorKind: params.actorKind,
       actorId: params.actorId ?? null,
       operationType: 'restore',
-      operationSummary: `Restored from revision ${params.targetRevision}`,
-      operationPayload: { restoredFromRevision: params.targetRevision },
-      batchId: params.batchId ?? null,
-      batchSeq: params.batchSeq ?? null,
-      suppressDependencyPropagation: params.suppressDependencyPropagation,
-      idempotencyKey: params.idempotencyKey,
-      alreadyLocked: params.alreadyLocked,
-      assertAuthorized: params.assertAuthorized,
+      target: { artifactId: params.artifactId },
+      operations: { targetRevision: params.targetRevision },
+      baseRevision: null,
     });
 
-    return { artifact: res.artifact, dependencyDiff };
+    let externalSynced = false;
+    let committedNonNoOp = false;
+
+    const executeLocked = async () => {
+      let current = this.db.getArtifact(params.userId, params.artifactId);
+      if (!current) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
+      if (params.actorKind === 'ai' && current.scopeKind === 'project') {
+        throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本を復元することは禁止されています。', 403);
+      }
+      current = this.ensureLegacyHistoryMigrated(current);
+
+      const rootDir = this.resolveScopeRootDir(current.userId, current.scopeKind, current.chatId, current.projectId);
+      if (!rootDir) throw new ArtifactError('NOT_FOUND', '作業ディレクトリが見つかりません。', 404);
+
+      let prevRead: ReturnType<typeof readContainedRegularFileNoFollowStable> | null = null;
+      try {
+        prevRead = readContainedRegularFileNoFollowStable(rootDir, current.relPath);
+      } catch (err) {
+        if (err instanceof ExternalConcurrentWriteError) throw err;
+        prevRead = null;
+      }
+
+      if (prevRead && prevRead.sha256 !== current.sha256) {
+        if (
+          this.recordExternalSyncOnRecovery({
+            userId: params.userId,
+            artifactId: current.id,
+            rootDir,
+            relPath: current.relPath,
+          })
+        ) {
+          externalSynced = true;
+        }
+        current = this.db.getArtifact(params.userId, params.artifactId)!;
+      }
+
+      const revRow = this.db.db
+        .prepare(
+          `SELECT blob_sha256, blob_available
+           FROM artifact_revisions
+           WHERE artifact_id = ? AND user_id = ? AND revision = ?`
+        )
+        .get(current.id, params.userId, params.targetRevision) as
+        | { blob_sha256: string | null; blob_available: number }
+        | undefined;
+
+      if (!revRow) {
+        throw new ArtifactError('NOT_FOUND', `Revision ${params.targetRevision} が見つかりません。`, 404);
+      }
+      if (!revRow.blob_available || !revRow.blob_sha256) {
+        throw new ArtifactError(
+          'REVISION_SNAPSHOT_UNAVAILABLE',
+          `Revision ${params.targetRevision} のスナップショットは復元できません。`,
+          422
+        );
+      }
+
+      const blobBuf = this.blobManager.readBlob(params.userId, revRow.blob_sha256);
+      if (!blobBuf) {
+        throw new ArtifactError(
+          'REVISION_SNAPSHOT_UNAVAILABLE',
+          `Revision ${params.targetRevision} のスナップショットブロブが利用できません。`,
+          422
+        );
+      }
+
+      // Compute dependency diff between target revision and current revision
+      const targetDeps = this.db.db
+        .prepare('SELECT rel_path, sha256 FROM artifact_revision_deps WHERE artifact_id = ? AND revision = ?')
+        .all(current.id, params.targetRevision) as Array<{ rel_path: string; sha256: string | null }>;
+      const currentDeps = this.db.db
+        .prepare('SELECT rel_path, sha256 FROM artifact_revision_deps WHERE artifact_id = ? AND revision = ?')
+        .all(current.id, current.revision) as Array<{ rel_path: string; sha256: string | null }>;
+      const curMap = new Map(currentDeps.map((d) => [d.rel_path, d.sha256]));
+      const targetMap = new Map(targetDeps.map((d) => [d.rel_path, d.sha256]));
+      const dependencyPaths = new Set([...targetMap.keys(), ...curMap.keys()]);
+      const dependencyDiff = [...dependencyPaths]
+        .sort()
+        .filter((relPath) => targetMap.get(relPath) !== curMap.get(relPath))
+        .map((relPath) => ({
+          relPath,
+          targetSha256: targetMap.get(relPath) ?? null,
+          currentSha256: curMap.get(relPath) ?? null,
+        }));
+
+      const committed = await this.commitFileMutation({
+        userId: params.userId,
+        scopeKind: current.scopeKind,
+        chatId: current.chatId,
+        projectId: current.projectId,
+        rootDir,
+        relPath: current.relPath,
+        filename: current.filename,
+        mimeType: current.mimeType,
+        previewKind: current.previewKind,
+        source: current.source,
+        isCreate: false,
+        artifactId: current.id,
+        parentRevision: current.revision,
+        targetRevision: current.revision + 1,
+        expectedPrevSha256: prevRead?.sha256 ?? current.sha256,
+        expectedPrevFingerprint: prevRead?.fingerprint ?? null,
+        prevBuffer: prevRead?.buffer ?? null,
+        prevDepHash: current.dependencyManifestHash,
+        newBuffer: blobBuf,
+        actorKind: params.actorKind,
+        actorId: params.actorId ?? null,
+        operationType: 'restore',
+        operationSummary: `Restored from revision ${params.targetRevision}`,
+        dependencyDiff,
+        operationPayload: { restoredFromRevision: params.targetRevision },
+        batchId: params.batchId ?? null,
+        batchSeq: params.batchSeq ?? null,
+        idempotencyScopeKey: params.idempotencyKey ? scopeKey : null,
+        idempotencyKey: params.idempotencyKey ?? null,
+        requestFingerprint: fingerprint,
+        suppressDependencyPropagation: params.suppressDependencyPropagation,
+        assertAuthorizedBeforeCommit: reverifyAuth,
+      });
+
+      if (!committed.noOp) {
+        committedNonNoOp = true;
+      }
+      return {
+        artifact: committed.artifact,
+        dependencyDiff,
+        noOp: committed.noOp,
+      };
+    };
+
+    type RestorePayload = {
+      artifact: ArtifactRecord;
+      dependencyDiff?: Array<{ relPath: string; targetSha256: string | null; currentSha256: string | null }>;
+    };
+
+    let outcome: RestorePayload | undefined;
+    try {
+      outcome = await this.idempotency.execute<RestorePayload>({
+        userId: params.userId,
+        scopeKey,
+        idempotencyKey: params.idempotencyKey,
+        actorKind: params.actorKind,
+        actorId: params.actorId ?? null,
+        fingerprint,
+        reverifyAuth,
+        run: async () => {
+          const out = params.alreadyLocked
+            ? await executeLocked()
+            : await this.lockManager.withLock(`artifact:${params.artifactId}`, executeLocked);
+          return {
+            result: { artifact: out.artifact, dependencyDiff: out.dependencyDiff },
+            alreadyCommittedInTx: !out.noOp,
+            artifactId: out.artifact.id,
+            committedRevision: out.artifact.revision,
+            noOp: out.noOp,
+          };
+        },
+      });
+    } finally {
+      if ((committedNonNoOp || externalSynced) && !params.alreadyLocked && !params.suppressDependencyPropagation) {
+        await this.drainDepPropagationQueue();
+      }
+    }
+
+    return {
+      artifact: outcome.artifact,
+      dependencyDiff: outcome.dependencyDiff ?? [],
+    };
+  }
+
+  private async restoreDependencyBlobLocked(params: {
+    userId: string;
+    scopeKind: ArtifactScopeKind;
+    chatId: string | null;
+    projectId: string | null;
+    artifactId: string;
+    relPath: string;
+    blobSha256: string;
+    mimeType: string | null;
+    actorKind: ActorKind;
+    actorId: string | null;
+    batchId: string;
+    batchSeq: number;
+    suppressDependencyPropagation: boolean;
+    alreadyLocked: boolean;
+    assertAuthorized?: () => void | Promise<void>;
+  }): Promise<{ artifact: ArtifactRecord }> {
+    const relPath = normalizeRelPath(params.relPath);
+    const rootDir = this.resolveScopeRootDir(params.userId, params.scopeKind, params.chatId, params.projectId);
+    if (!rootDir) throw new ArtifactError('NOT_FOUND', '作業ディレクトリが見つかりません。', 404);
+
+    const blobBuf = this.blobManager.readBlob(params.userId, params.blobSha256);
+    if (!blobBuf) {
+      throw new ArtifactError(
+        'REVISION_SNAPSHOT_UNAVAILABLE',
+        `依存ファイル ${relPath} のスナップショットブロブが利用できません。`,
+        422
+      );
+    }
+
+    const existing =
+      params.scopeKind === 'chat' && params.chatId
+        ? this.db.findArtifactByRelPath(params.userId, params.chatId, relPath)
+        : params.scopeKind === 'project' && params.projectId
+          ? this.db.findProjectArtifactByRelPath(params.userId, params.projectId, relPath)
+          : null;
+
+    if (existing) {
+      const res = await this.replaceArtifactBytes({
+        userId: params.userId,
+        artifactId: existing.id,
+        expectedRevision: existing.revision,
+        newBuffer: blobBuf,
+        actorKind: params.actorKind,
+        actorId: params.actorId,
+        operationType: 'restore',
+        operationSummary: `Restored dependency ${relPath} from bundle`,
+        batchId: params.batchId,
+        batchSeq: params.batchSeq,
+        suppressDependencyPropagation: params.suppressDependencyPropagation,
+        alreadyLocked: true,
+        assertAuthorized: params.assertAuthorized,
+      });
+      return { artifact: res.artifact };
+    }
+
+    const filename = path.basename(relPath);
+    const detected = detectMimeAndPreviewKind(filename, params.mimeType);
+    const reverifyAuth = async () => {
+      await params.assertAuthorized?.();
+      if (!this.resolveScopeRootDir(params.userId, params.scopeKind, params.chatId, params.projectId)) {
+        throw new ArtifactError('NOT_FOUND', '対象スコープが見つからないか権限がありません。', 404);
+      }
+      if (params.actorKind === 'ai' && params.scopeKind === 'project') {
+        throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本を復元することは禁止されています。', 403);
+      }
+    };
+
+    // If an unregistered file currently exists on disk at relPath, register it in DB first
+    // so we can atomically replace it via rename(2) instead of failing link(2) with EEXIST.
+    let diskRead: ReturnType<typeof readContainedRegularFileNoFollowStable> | null = null;
+    try {
+      diskRead = readContainedRegularFileNoFollowStable(rootDir, relPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+
+    if (diskRead) {
+      const lease = this.blobManager.putBlobWithLease(params.userId, diskRead.buffer);
+      try {
+        const now = Date.now();
+        this.inImmediateTransaction(() => {
+          this.db.db
+            .prepare(
+              `INSERT INTO artifacts (
+                 id, user_id, scope_kind, chat_id, project_id, message_id, run_id,
+                 rel_path, filename, mime_type, size_bytes, sha256, source, preview_kind,
+                 diff_patch, lifecycle_state, deleted_on_disk, revision, dependency_manifest_hash,
+                 source_artifact_id, source_base_revision, created_at, updated_at
+               ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', 0, 1, NULL, NULL, NULL, ?, ?)`
+            )
+            .run(
+              params.artifactId,
+              params.userId,
+              params.scopeKind,
+              params.chatId,
+              params.projectId,
+              relPath,
+              filename,
+              detected.mimeType,
+              diskRead!.sizeBytes,
+              diskRead!.sha256,
+              params.scopeKind === 'project' ? 'project_upload' : 'user_edit',
+              detected.previewKind,
+              now,
+              now
+            );
+          this.db.db
+            .prepare(
+              `INSERT INTO artifact_revisions (
+                 id, artifact_id, user_id, chat_id, project_id, revision, parent_revision,
+                 sha256, dependency_manifest_hash, size_bytes, blob_sha256, blob_available,
+                 actor_kind, actor_id, operation_type, operation_summary, created_at
+               ) VALUES (?, ?, ?, ?, ?, 1, NULL, ?, NULL, ?, ?, 1, 'system', NULL, 'external_sync', 'Registered existing dependency before bundle restore', ?)`
+            )
+            .run(
+              crypto.randomUUID(),
+              params.artifactId,
+              params.userId,
+              params.chatId,
+              params.projectId,
+              diskRead!.sha256,
+              diskRead!.sizeBytes,
+              lease.sha256,
+              now
+            );
+        });
+      } finally {
+        lease.release();
+      }
+      const res = await this.replaceArtifactBytes({
+        userId: params.userId,
+        artifactId: params.artifactId,
+        expectedRevision: 1,
+        newBuffer: blobBuf,
+        actorKind: params.actorKind,
+        actorId: params.actorId,
+        operationType: 'restore',
+        operationSummary: `Restored dependency ${relPath} from bundle`,
+        batchId: params.batchId,
+        batchSeq: params.batchSeq,
+        suppressDependencyPropagation: params.suppressDependencyPropagation,
+        alreadyLocked: true,
+        assertAuthorized: params.assertAuthorized,
+      });
+      return { artifact: res.artifact };
+    }
+
+    const created = await this.commitFileMutation({
+      userId: params.userId,
+      scopeKind: params.scopeKind,
+      chatId: params.chatId,
+      projectId: params.projectId,
+      rootDir,
+      relPath,
+      filename,
+      mimeType: detected.mimeType,
+      previewKind: detected.previewKind,
+      source: params.scopeKind === 'project' ? 'project_upload' : params.actorKind === 'ai' ? 'mcp' : 'user_edit',
+      isCreate: true,
+      artifactId: params.artifactId,
+      parentRevision: null,
+      targetRevision: 1,
+      expectedPrevSha256: null,
+      expectedPrevFingerprint: null,
+      prevBuffer: null,
+      prevDepHash: null,
+      newBuffer: blobBuf,
+      actorKind: params.actorKind,
+      actorId: params.actorId,
+      operationType: 'restore',
+      operationSummary: `Restored dependency ${relPath} from bundle`,
+      batchId: params.batchId,
+      batchSeq: params.batchSeq,
+      suppressDependencyPropagation: params.suppressDependencyPropagation,
+      assertAuthorizedBeforeCommit: reverifyAuth,
+    });
+    return { artifact: created.artifact };
   }
 
   async restoreBundle(params: {
@@ -5493,6 +6038,8 @@ export class ArtifactService {
         lockManager: this.lockManager,
         restoreSingleArtifactLocked: (p) =>
           this.restoreRevision({ ...p, assertAuthorized: params.assertAuthorized }),
+        restoreDependencyBlobLocked: (p) =>
+          this.restoreDependencyBlobLocked({ ...p, assertAuthorized: params.assertAuthorized }),
         drainDepPropagationQueue: () => this.drainDepPropagationQueue(),
       },
       {

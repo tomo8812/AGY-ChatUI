@@ -6,9 +6,7 @@ import {
   useRegisteredPinModes,
 } from '../../shared-ui/pin';
 import { buildArtifactContentUrl } from '../../../utils/viewerCache';
-import { sha256Hex } from '../../../utils/sha256';
-import { workspaceApi, type WorkspaceTarget } from '../../../api/workspace';
-import { assertRevision } from '../useRevisionResource';
+import type { WorkspaceTarget } from '../../../api/workspace';
 import type { WorkspaceModuleProps } from '../types';
 
 interface PdfTargetMetaResponse {
@@ -31,9 +29,10 @@ export function PdfModule({ artifact, mode, capabilities, onTarget, beginTargetS
     previewKind: artifact.previewKind,
     capabilities,
     beginWorkspaceSelection: beginTargetSelection,
+    jumpTarget,
   });
 
-  async function capture(pageIndex: number, pageCount: number, readPage?: () => Promise<string>, location?: PdfLocation) {
+  async function capture(pageIndex: number, location?: PdfLocation) {
     if (artifact.revision === undefined) return;
     const isCurrent = pin.selection.begin();
     pin.clearPinError();
@@ -47,28 +46,14 @@ export function PdfModule({ artifact, mode, capabilities, onTarget, beginTargetS
             location.height * location.pageHeight,
           ]
         : undefined;
-      let pageHash: string | undefined;
-      let regionDigest: string | undefined;
-      let resolvedPageCount = pageCount;
-      let snippet: string | undefined;
-      let meta: (PdfTargetMetaResponse & { revision?: number; sha256?: string }) | null = null;
-      try {
-        meta = await pin.inspectTarget<PdfTargetMetaResponse & { revision?: number; sha256?: string }>(artifact, {
-          pageIndex,
-          ...(rectPt ? { rectPt: JSON.stringify(rectPt) } : {}),
-        });
-      } catch {
-        // Fall back to client-side HTTP-safe hashing if metadata endpoint is unavailable in mock harness.
+      const meta = await pin.inspectTarget<PdfTargetMetaResponse & { revision?: number; sha256?: string }>(artifact, {
+        pageIndex,
+        ...(rectPt ? { rectPt: JSON.stringify(rectPt) } : {}),
+      });
+      if (!meta.target || !meta.target.pageContentHash) {
+        throw Error('ページの構造を確認できません。');
       }
-      if (meta && !meta.target) throw Error('ページの構造を確認できません。');
-      if (meta?.target) {
-        pageHash = meta.target.pageContentHash;
-        regionDigest = meta.target.regionDigest;
-        resolvedPageCount = meta.target.pageCount;
-        snippet = meta.target.text;
-      }
-      if (!pageHash && readPage) pageHash = await readPage();
-      if (!pageHash) throw Error('ページの内容を識別できません。');
+      const { pageContentHash: pageHash, regionDigest, pageCount: resolvedPageCount, text: snippet } = meta.target;
       const selector: WorkspaceTarget['selector'] = {
         kind: 'pdf_page',
         pageIndex,
@@ -77,10 +62,12 @@ export function PdfModule({ artifact, mode, capabilities, onTarget, beginTargetS
       };
       let contentCoords: Record<string, unknown> | undefined;
       if (location && rectPt) {
+        if (!regionDigest) {
+          throw Error('指定領域の識別情報を取得できませんでした。再度選択してください。');
+        }
         selector.kind = isPoint ? 'pdf_pin' : 'pdf_region';
         contentCoords = { pageIndex, unit: 'pt', ...(isPoint ? { xPt: rectPt[0], yPt: rectPt[1] } : { rectPt }) };
-        const digest = regionDigest ?? sha256Hex(JSON.stringify([pageHash, rectPt]));
-        Object.assign(selector, isPoint ? { xPt: rectPt[0], yPt: rectPt[1] } : { rectPt }, { expectedRegionDigest: digest });
+        Object.assign(selector, isPoint ? { xPt: rectPt[0], yPt: rectPt[1] } : { rectPt }, { expectedRegionDigest: regionDigest });
       }
       if (!isCurrent()) return;
       onTarget({
@@ -119,12 +106,13 @@ export function PdfModule({ artifact, mode, capabilities, onTarget, beginTargetS
       <PdfCanvasViewer
         jumpLocation={jumpTarget?.coords}
         url={buildArtifactContentUrl(artifact)}
+        downloadUrl={buildArtifactContentUrl(artifact, { download: true })}
         filename={artifact.filename}
         documentKey={artifact.id}
         enhancedNavigation
         selectionMode={spatialSelectionMode}
-        onSelectLocation={mode === 'pin' ? (location, readPage) => void capture(location.pageIndex, location.pageCount, readPage, location) : undefined}
-        onSelectPage={mode === 'pin' && pin.activeMode?.primitive === 'whole' ? (index, count, readPage) => void capture(index, count, readPage) : undefined}
+        onSelectLocation={mode === 'pin' ? (location) => void capture(location.pageIndex, location) : undefined}
+        onSelectPage={mode === 'pin' && pin.activeMode?.primitive === 'whole' ? (index) => void capture(index) : undefined}
       />
     </div>
   );
