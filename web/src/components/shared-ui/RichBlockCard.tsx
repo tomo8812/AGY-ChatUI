@@ -88,8 +88,8 @@ function collectRichTargets(doc: RichBlockRecord['document']): SelectableRichTar
       } else if (node.type === 'data_table') {
         const resolvedRows = Array.isArray(node.rows)
           ? node.rows
-          : node.rows && typeof node.rows === 'object' && '$expr' in node.rows
-            ? safeEval(String(node.rows.$expr))
+          : node.rows && typeof node.rows === 'object' && 'expr' in node.rows
+            ? safeEval(String(node.rows.expr))
             : [];
         const rows = Array.isArray(resolvedRows) ? resolvedRows : [];
         const rowLimit = Math.min(rows.length, 10);
