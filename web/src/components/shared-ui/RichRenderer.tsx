@@ -425,7 +425,7 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
       }
       case 'data_table':{const rows=safeArray<Record<string,RichPrimitive|RichCellObject>>(v(node.rows),cycle,Math.max(1,node.columns?.length??1));body=<RichDataTable node={node} rows={rows} sources={doc.sources} onSelect={node.selectedRowBind||node.onRowSelect?.length?(row,index)=>select(node.selectedRowBind,index,node.onRowSelect,{...c,item:row,index}):undefined}/>;break}
       case 'source_attribution':body=<SourceAttribution compact={node.compact} sources={(doc.sources??[]).filter(s=>!node.sourceIds||node.sourceIds.includes(s.id))}/>;break;
-      case 'mermaid':body=<MermaidBlock code={label(v(node.code))} strictRich richSvgAccounting={{accounting,scopePath:path+':mmd',deps:keys}}/>;break;
+      case 'mermaid':body=<MermaidBlock code={label(v(node.code))} strictRich richSvgAccounting={{accounting,scopePath:path+':lazy',deps:keys}}/>;break;
       case 'svg_scene':body=<SvgScene args={[node,c,cycle,unique,dispatch]} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
       case 'node_edge_diagram':body=<NodeEdgeDiagram args={[node,c,cycle,select,unique]} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
       case 'chart':body=<RichChart node={node} sources={doc.sources} context={c} cycle={cycle} select={select} clipId={unique+'-clip'} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;

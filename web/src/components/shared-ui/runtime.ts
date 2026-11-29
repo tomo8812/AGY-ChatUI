@@ -73,6 +73,31 @@ export class BlockRenderAccounting {
     };
   }
 
+  private invalidationVersion = 0;
+  private readonly invalidationListeners = new Set<() => void>();
+
+  hasScope(scopePath: string): boolean {
+    return this.scopes.has(scopePath);
+  }
+
+  getInvalidationVersion(): number {
+    return this.invalidationVersion;
+  }
+
+  subscribeInvalidation(listener: () => void): () => void {
+    this.invalidationListeners.add(listener);
+    return () => {
+      this.invalidationListeners.delete(listener);
+    };
+  }
+
+  private notifyInvalidation(): void {
+    this.invalidationVersion += 1;
+    for (const listener of [...this.invalidationListeners]) {
+      listener();
+    }
+  }
+
   removeScope(scopePath: string): void {
     const prev = this.scopes.get(scopePath);
     if (!prev) return;
@@ -161,6 +186,7 @@ export class BlockRenderAccounting {
       return false;
     };
 
+    let removedAny = false;
     for (const [scopePath, slot] of [...this.scopes.entries()]) {
       if (!this.scopes.has(scopePath)) continue;
       if (!hasChangedDep(slot.deps)) continue;
@@ -183,12 +209,14 @@ export class BlockRenderAccounting {
           }
         }
         this.removeScope(scopePath);
+        removedAny = true;
         if (!staysVisible) {
           this.removeSubtree(parentPrefix);
         }
       } else if (scopePath.endsWith(':repeat')) {
         const repeatPrefix = scopePath.slice(0, -':repeat'.length) + ':r/';
         this.removeScope(scopePath);
+        removedAny = true;
         for (const [childKey, childSlot] of [...this.scopes.entries()]) {
           if (!childKey.startsWith(repeatPrefix)) continue;
           if (childSlot.paused) {
@@ -199,6 +227,7 @@ export class BlockRenderAccounting {
         }
       } else {
         this.removeScope(scopePath);
+        removedAny = true;
         const lazyKey = scopePath + ':lazy';
         const lazySlot = this.scopes.get(lazyKey);
         if (lazySlot) {
@@ -209,6 +238,9 @@ export class BlockRenderAccounting {
           }
         }
       }
+    }
+    if (removedAny) {
+      this.notifyInvalidation();
     }
   }
 

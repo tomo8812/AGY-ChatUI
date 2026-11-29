@@ -191,6 +191,74 @@ test('C02: svg_scene tooltip <title> and Mermaid SVG elements share the 2,000 SV
   await expect(page.locator('[data-rich-node-id="mmd"] .mermaid-svg-wrap')).toHaveCount(0);
 });
 
+test('C02 (state update): Mermaid SVG accounting re-registers when state changes but evaluated Mermaid code stays identical', async ({ page }, info) => {
+  test.skip(info.project.name !== 'pc-chromium');
+
+  await mountRich(
+    page,
+    [
+      {
+        id: 'mmd-direct',
+        type: 'mermaid',
+        code: { expr: '$state.flag ? "flowchart LR\\nA[One] --> B[Two]" : "flowchart LR\\nA[One] --> B[Two]"' },
+      },
+      {
+        id: 'mmd-md',
+        type: 'markdown',
+        content: {
+          expr: '$state.flag ? "```mermaid\\nflowchart LR\\nC[Three] --> D[Four]\\n```" : "```mermaid\\nflowchart LR\\nC[Three] --> D[Four]\\n```"',
+        },
+      },
+      {
+        id: 'btn-flip',
+        type: 'button',
+        label: 'Flip Flag',
+        onClick: [{ type: 'set_state', key: 'flag', valueExpr: '!$state.flag' }],
+      },
+      {
+        id: 'btn-expand',
+        type: 'button',
+        label: 'Show Heavy Scene',
+        onClick: [{ type: 'set_state', key: 'showHeavy', valueExpr: 'true' }],
+      },
+      {
+        id: 'heavy-scene',
+        type: 'svg_scene',
+        visibleWhen: '$state.showHeavy',
+        viewBox: '0 0 100 100',
+        elements: [
+          {
+            id: 'r',
+            tag: 'rect',
+            repeat: { itemsExpr: '$state.items', as: 'it', keyField: 'id' },
+            attrs: { x: 0, y: 0, width: 1, height: 1 },
+            tooltip: { expr: '"tip " + it.id' },
+          },
+        ],
+      },
+    ],
+    {
+      flag: false,
+      showHeavy: false,
+      items: Array.from({ length: 995 }, (_, i) => ({ id: String(i) })),
+    },
+  );
+
+  // Both direct and Markdown-embedded Mermaid SVGs render initially
+  await expect(page.locator('[data-rich-node-id="mmd-direct"] .mermaid-svg-wrap svg')).toBeVisible();
+  await expect(page.locator('[data-rich-node-id="mmd-md"] .mermaid-svg-wrap svg')).toBeVisible();
+
+  // Flip flag: invalidateKeys removes both Mermaid scopes while evaluated code strings remain identical
+  await page.getByRole('button', { name: 'Flip Flag' }).click();
+  await expect(page.locator('[data-rich-node-id="mmd-direct"] .mermaid-svg-wrap svg')).toBeVisible();
+  await expect(page.locator('[data-rich-node-id="mmd-md"] .mermaid-svg-wrap svg')).toBeVisible();
+
+  // Now show the 1,990-element svg_scene: because both Mermaids re-registered their SVG counts,
+  // the combined total exceeds 2,000 and must trigger the shared SVG limit fallback (cannot coexist)
+  await page.getByRole('button', { name: 'Show Heavy Scene' }).click();
+  await expect(page.locator('[data-rich-node-id="heavy-scene"] svg')).toHaveCount(0);
+});
+
 test('C04 & C05: Markdown workspace resolves parent-relative pinned dependency images and opens linked relative files', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 

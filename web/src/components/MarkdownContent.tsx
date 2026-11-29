@@ -1,6 +1,6 @@
 import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
-import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
@@ -159,12 +159,27 @@ export const MermaidBlock: React.FC<{
     const theme = useSyncExternalStore(subscribeTheme, getEffectiveTheme);
     const cacheKey = `${strictRich ? 'strict-rich' : 'normal'}:${theme}:${fastTextHash(trimmed)}`;
     const accountingScopePath = richSvgAccounting?.scopePath;
+    const accountingInstance = richSvgAccounting?.accounting;
     const accountingRef = useRef(richSvgAccounting);
     accountingRef.current = richSvgAccounting;
+
+    const subscribeAccounting = useCallback(
+      (cb: () => void) =>
+        strictRich && accountingInstance ? accountingInstance.subscribeInvalidation(cb) : () => {},
+      [strictRich, accountingInstance]
+    );
+    const getAccountingVersion = useCallback(
+      () => (strictRich && accountingInstance ? accountingInstance.getInvalidationVersion() : 0),
+      [strictRich, accountingInstance]
+    );
+    const accountingVersion = useSyncExternalStore(subscribeAccounting, getAccountingVersion);
 
     // When strictRich accounting is active, never bypass accounting via initial cache state.
     const [svgHtml, setSvgHtml] = useState<string | null>(() =>
       strictRich && richSvgAccounting ? null : (mermaidSvgCache.get(cacheKey) ?? null)
+    );
+    const renderedCacheKeyRef = useRef<string | null>(
+      strictRich && richSvgAccounting ? null : (mermaidSvgCache.has(cacheKey) ? cacheKey : null)
     );
     const [showSource, setShowSource] = useState(false);
     const [renderError, setRenderError] = useState<string | null>(null);
@@ -179,10 +194,30 @@ export const MermaidBlock: React.FC<{
       };
     }, [accountingScopePath]);
 
+    // Re-register SVG accounting if BlockRenderAccounting invalidated our scope on a state update
+    // while the evaluated Mermaid code (and therefore cacheKey/svgHtml) remained identical.
+    useLayoutEffect(() => {
+      const hook = accountingRef.current;
+      if (!strictRich || !hook || !svgHtml || renderedCacheKeyRef.current !== cacheKey) return;
+      if (hook.accounting.hasScope(hook.scopePath)) return;
+      const elementCount = countSanitizedSvgMarkupElements(svgHtml);
+      try {
+        const cycle = hook.accounting.beginScope(hook.scopePath, hook.deps);
+        addSvgElements(cycle, elementCount);
+      } catch {
+        hook.accounting.removeScope(hook.scopePath);
+        renderedCacheKeyRef.current = null;
+        setSvgHtml(null);
+        setRenderError('SVG要素数の上限を超過したため図を表示できません。');
+        hook.onExceeded?.();
+      }
+    }, [strictRich, accountingScopePath, cacheKey, svgHtml, accountingVersion]);
+
     useEffect(() => {
       const commitSvgWithAccounting = (safeSvg: string): boolean => {
         const hook = accountingRef.current;
         if (!strictRich || !hook) {
+          renderedCacheKeyRef.current = cacheKey;
           setSvgHtml(safeSvg);
           setRenderError(null);
           return true;
@@ -193,11 +228,13 @@ export const MermaidBlock: React.FC<{
           addSvgElements(cycle, elementCount);
         } catch {
           hook.accounting.removeScope(hook.scopePath);
+          renderedCacheKeyRef.current = null;
           setSvgHtml(null);
           setRenderError('SVG要素数の上限を超過したため図を表示できません。');
           hook.onExceeded?.();
           return false;
         }
+        renderedCacheKeyRef.current = cacheKey;
         setSvgHtml(safeSvg);
         setRenderError(null);
         return true;
@@ -211,6 +248,7 @@ export const MermaidBlock: React.FC<{
       if (!trimmed) {
         const hook = accountingRef.current;
         if (hook) hook.accounting.removeScope(hook.scopePath);
+        renderedCacheKeyRef.current = null;
         setSvgHtml(null);
         return;
       }
@@ -251,6 +289,7 @@ export const MermaidBlock: React.FC<{
             const hook = accountingRef.current;
             if (hook) hook.accounting.removeScope(hook.scopePath);
             if (!streaming) {
+              renderedCacheKeyRef.current = null;
               setSvgHtml(null);
               setRenderError(err instanceof Error ? err.message : 'Mermaidの描画に失敗しました');
             }

@@ -677,6 +677,170 @@ with zipfile.ZipFile(b04_rej_in) as pkg:
     except worker.UnsupportedStructuralMutation:
         rejected = True
 assert rejected, "Chart referencing target sheet must still raise UnsupportedStructuralMutation"
+
+# --- Item 01(a): 3D sheet range SUM(Sheet1:Sheet3!A1) expands Sheet2!A1 and unparseable refs return fully_parsed=False ---
+deps_3d, ok_3d, is_3d = worker._extract_formula_dependencies("SUM(Sheet1:Sheet3!A1)", "summary", ["sheet1", "sheet2", "sheet3", "summary"])
+assert ok_3d and is_3d, f"3D ref should parse cleanly: {(deps_3d, ok_3d, is_3d)}"
+assert set(deps_3d) == {("sheet1", 1, 1, 1, 1), ("sheet2", 1, 1, 1, 1), ("sheet3", 1, 1, 1, 1)}, f"Unexpected 3D deps: {deps_3d}"
+
+_, ok_ext, _ = worker._extract_formula_dependencies("[1]Sheet1!A1", "sheet1", ["sheet1"])
+assert not ok_ext, "External ref must not be marked fully_parsed=True"
+_, ok_struct, _ = worker._extract_formula_dependencies("SUM(Table1[Amount])", "sheet1", ["sheet1"])
+assert not ok_struct, "Structured table ref must not be marked fully_parsed=True"
+_, ok_dyn_colon, _ = worker._extract_formula_dependencies("SUM(A1:INDEX(B1:B5,2))", "sheet1", ["sheet1"])
+assert not ok_dyn_colon, "Dynamic range colon operator must not be marked fully_parsed=True"
+
+def make_3d_and_struct_xlsx(include_3d=True, with_table_on_s1=False, with_drawing_on_s1=False, with_array_on_s2=False, with_array_on_s1=False):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        ct_extra = ""
+        if with_table_on_s1:
+            ct_extra += '<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>'
+        if with_drawing_on_s1:
+            ct_extra += '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>'
+        z.writestr("[Content_Types].xml", f"""<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  {ct_extra}
+</Types>""")
+        z.writestr("_rels/.rels", """<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>""")
+        z.writestr("xl/workbook.xml", """<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Sheet1" sheetId="1" r:id="rId1"/>
+    <sheet name="Sheet2" sheetId="2" r:id="rId2"/>
+    <sheet name="Sheet3" sheetId="3" r:id="rId3"/>
+    <sheet name="Summary" sheetId="4" r:id="rId4"/>
+  </sheets>
+</workbook>""")
+        z.writestr("xl/_rels/workbook.xml.rels", """<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/>
+</Relationships>""")
+        s1_extra = ""
+        s1_rels = []
+        if with_table_on_s1:
+            s1_extra += '<tableParts count="1"><tablePart r:id="rIdTbl1"/></tableParts>'
+            s1_rels.append('<Relationship Id="rIdTbl1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>')
+            z.writestr("xl/tables/table1.xml", """<?xml version="1.0" encoding="UTF-8"?>
+<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Table1" displayName="Table1" ref="A1:C3">
+  <tableColumns count="3"><tableColumn id="1" name="A"/><tableColumn id="2" name="B"/><tableColumn id="3" name="C"/></tableColumns>
+</table>""")
+        if with_drawing_on_s1:
+            s1_extra += '<drawing r:id="rIdDrw1"/>'
+            s1_rels.append('<Relationship Id="rIdDrw1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>')
+            z.writestr("xl/drawings/drawing1.xml", """<?xml version="1.0" encoding="UTF-8"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing">
+  <xdr:twoCellAnchor>
+    <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+    <xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+</xdr:wsDr>""")
+        if s1_rels:
+            z.writestr("xl/worksheets/_rels/sheet1.xml.rels", f"""<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{"".join(s1_rels)}</Relationships>""")
+        s1_arr = '<row r="2"><c r="A2"><f t="array" ref="A2:A2">B1:B1*2</f><v>10</v></c></row>' if with_array_on_s1 else ''
+        z.writestr("xl/worksheets/sheet1.xml", f"""<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetData>
+    <row r="1"><c r="A1"><v>10</v></c><c r="B1"><v>5</v></c></row>
+    {s1_arr}
+    <row r="10"><c r="A10"><v>99</v></c></row>
+  </sheetData>
+  {s1_extra}
+</worksheet>""")
+        s2_arr = '<row r="2"><c r="A2"><f t="array" ref="A2:A2">B1:B1*3</f><v>21</v></c></row>' if with_array_on_s2 else ''
+        z.writestr("xl/worksheets/sheet2.xml", f"""<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1"><v>20</v></c><c r="B1"><v>7</v></c></row>
+    {s2_arr}
+  </sheetData>
+</worksheet>""")
+        z.writestr("xl/worksheets/sheet3.xml", """<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1"><v>30</v></c><c r="B1"><f>A1*2</f><v>60</v></c></row>
+  </sheetData>
+</worksheet>""")
+        summary_a1 = '<c r="A1"><f>SUM(Sheet1:Sheet3!A1)</f><v>60</v></c>' if include_3d else '<c r="A1"><f>SUM(Sheet1!A1:A15)</f><v>109</v></c>'
+        z.writestr("xl/worksheets/sheet4.xml", f"""<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      {summary_a1}
+      <c r="B1"><f>Sheet3!A1*10</f><v>300</v></c>
+    </row>
+  </sheetData>
+</worksheet>""")
+    return buf.getvalue()
+
+# Item 01(a): Edit Sheet2!A1 -> Summary!A1 (3D ref SUM(Sheet1:Sheet3!A1)) MUST be invalidated, Summary!B1 MUST stay cached_existing=300
+f3d_in = Path(${JSON.stringify(tmp)}) / "item01_3d_in.xlsx"
+f3d_out = Path(${JSON.stringify(tmp)}) / "item01_3d_out.xlsx"
+f3d_in.write_bytes(make_3d_and_struct_xlsx(include_3d=True))
+with zipfile.ZipFile(f3d_in) as pkg:
+    worker.edit_workbook(pkg, [{"op": "xlsx.set_cell", "sheetPart": "xl/worksheets/sheet2.xml", "address": "A1", "value": 999}], f3d_out)
+with zipfile.ZipFile(f3d_out) as pkg:
+    summary = {c["address"]: c for c in worker.read_workbook_range(pkg, {"sheetId": "4", "rangeA1": "A1:B1"})["cells"]}
+    assert summary["A1"]["formulaStatus"] == "unevaluated_unsupported", f"3D SUM must be invalidated on Sheet2!A1 edit: {summary['A1']}"
+    assert summary["B1"]["formulaStatus"] == "cached_existing" and summary["B1"]["value"] == "300", f"Unrelated Summary!B1 must stay cached: {summary['B1']}"
+
+# Item 01(b): Row mutation on Sheet1 at row 10 MUST invalidate dependent Summary!A1 (=SUM(Sheet1!A1:A15)) while preserving unrelated Sheet3!B1 (60) and Summary!B1 (300)
+f01b_in = Path(${JSON.stringify(tmp)}) / "item01_b_in.xlsx"
+f01b_out = Path(${JSON.stringify(tmp)}) / "item01_b_out.xlsx"
+f01b_in.write_bytes(make_3d_and_struct_xlsx(include_3d=False))
+with zipfile.ZipFile(f01b_in) as pkg:
+    worker.edit_workbook(pkg, [{"op": "xlsx.mutate_rows", "sheetId": "1", "mode": "insert", "index": 10, "count": 1}], f01b_out)
+with zipfile.ZipFile(f01b_out) as pkg:
+    s3 = {c["address"]: c for c in worker.read_workbook_range(pkg, {"sheetId": "3", "rangeA1": "A1:B1"})["cells"]}
+    assert s3["B1"]["formulaStatus"] == "cached_existing" and s3["B1"]["value"] == "60", f"Unrelated Sheet3!B1 must keep cached value on Sheet1 row edit: {s3['B1']}"
+    summary = {c["address"]: c for c in worker.read_workbook_range(pkg, {"sheetId": "4", "rangeA1": "A1:B1"})["cells"]}
+    assert summary["A1"]["formulaStatus"] == "unevaluated_unsupported", f"Affected Summary!A1 must be invalidated: {summary['A1']}"
+    assert summary["B1"]["formulaStatus"] == "cached_existing" and summary["B1"]["value"] == "300", f"Unrelated Summary!B1 must keep cached value on Sheet1 row edit: {summary['B1']}"
+
+# Item 02(a): Independent array formula on Sheet2 MUST NOT block row mutation on Sheet1
+f02a_in = Path(${JSON.stringify(tmp)}) / "item02_arr_s2_in.xlsx"
+f02a_out = Path(${JSON.stringify(tmp)}) / "item02_arr_s2_out.xlsx"
+f02a_in.write_bytes(make_3d_and_struct_xlsx(include_3d=False, with_array_on_s2=True))
+with zipfile.ZipFile(f02a_in) as pkg:
+    worker.edit_workbook(pkg, [{"op": "xlsx.mutate_rows", "sheetId": "1", "mode": "insert", "index": 10, "count": 1}], f02a_out)
+
+# Item 02(b): Table (A1:C3) and Drawing (rows 1..3) and Array formula (A2:A2) on Sheet1 allow row edit at row 10, reject at row 2
+for label, kwargs in [
+    ("table", {"with_table_on_s1": True}),
+    ("drawing", {"with_drawing_on_s1": True}),
+    ("array_s1", {"with_array_on_s1": True}),
+]:
+    f_in = Path(${JSON.stringify(tmp)}) / f"item02_{label}_in.xlsx"
+    f_ok = Path(${JSON.stringify(tmp)}) / f"item02_{label}_ok.xlsx"
+    f_bad = Path(${JSON.stringify(tmp)}) / f"item02_{label}_bad.xlsx"
+    f_in.write_bytes(make_3d_and_struct_xlsx(include_3d=False, **kwargs))
+    # Row 10 is strictly below rows 1..3 -> MUST succeed
+    with zipfile.ZipFile(f_in) as pkg:
+        worker.edit_workbook(pkg, [{"op": "xlsx.mutate_rows", "sheetId": "1", "mode": "insert", "index": 10, "count": 1}], f_ok)
+    # Row 2 intersects rows 1..3 -> MUST raise UnsupportedStructuralMutation
+    rej = False
+    with zipfile.ZipFile(f_in) as pkg:
+        try:
+            worker.edit_workbook(pkg, [{"op": "xlsx.mutate_rows", "sheetId": "1", "mode": "insert", "index": 2, "count": 1}], f_bad)
+        except worker.UnsupportedStructuralMutation:
+            rej = True
+    assert rej, f"Intersecting {label} at row 2 must raise UnsupportedStructuralMutation"
+
 print("XLSX_B03_B04_OK")
 `;
     const pyBin = fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3';
