@@ -22,6 +22,7 @@ import { newRequestId } from '../../utils/requestId';
 import { RequestRevisionComparison } from './RequestRevisionComparison';
 import { EditRequestPanel } from './EditRequestPanel';
 import { ConflictResolverDialog, type ConflictDialogState } from './ConflictResolverDialog';
+import { workspaceModuleFor } from './modules/registry';
 import { PreviewUnavailableFallback } from '../shared-ui/pin';
 import './workspace.css';
 
@@ -118,6 +119,7 @@ function WorkspaceShellInner({
   const [target, setTarget] = useState<WorkspaceTarget | null>(null);
   const [jumpTarget, setJumpTarget] = useState<{ revisionKey: string; target: WorkspaceJump } | null>(null);
   const [comparison, setComparison] = useState<EditRequestRecord | null>(null);
+  const [linkedArtifact, setLinkedArtifact] = useState<ArtifactRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [canRedoHint, setCanRedoHint] = useState(false);
 
@@ -838,7 +840,8 @@ function WorkspaceShellInner({
                   jumpTarget={mode === 'pin' && jumpTarget?.revisionKey === revisionKey ? jumpTarget.target : undefined}
                   onOpenArtifact={(nextArt) => {
                     setError(null);
-                    onOpenArtifact?.(nextArt);
+                    if (onOpenArtifact) onOpenArtifact(nextArt);
+                    else setLinkedArtifact(nextArt);
                   }}
                   onResolveError={(msg) => setError(msg)}
                 />
@@ -1132,7 +1135,7 @@ function WorkspaceShellInner({
             artifact={artifact}
             request={comparison}
             onClose={() => setComparison(null)}
-            onOpenVersion={onOpenArtifact ? (snap) => onOpenArtifact(snap) : undefined}
+            onOpenVersion={(snap) => (onOpenArtifact ? onOpenArtifact(snap) : setLinkedArtifact(snap))}
           />
         )}
 
@@ -1235,6 +1238,18 @@ function WorkspaceShellInner({
             onSaveToProject={
               conflictDialog.kind === 'project_reflect' ? (projectId) => void copyToProject(projectId) : undefined
             }
+          />
+        )}
+        {linkedArtifact && (
+          <WorkspaceShell
+            artifact={linkedArtifact}
+            module={workspaceModuleFor(linkedArtifact)}
+            projects={projects}
+            activeChatId={activeChatId}
+            onClose={() => setLinkedArtifact(null)}
+            onArtifactChanged={onArtifactChanged}
+            onOpenArtifact={onOpenArtifact}
+            onCopiedToProject={onCopiedToProject}
           />
         )}
       </div>

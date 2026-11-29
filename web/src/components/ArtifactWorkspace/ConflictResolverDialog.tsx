@@ -81,7 +81,7 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
               disabled={busy}
               onClick={onReloadLatest}
             >
-              変更を破棄して最新を読み込む
+              最新を読み直す
             </button>
             {onForceApply && (
               <button

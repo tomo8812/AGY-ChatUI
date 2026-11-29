@@ -251,6 +251,8 @@ test.describe('PDF & Viewer Zoom Performance Verification', () => {
     expect(duringCommitSettle.maxFrameMs, 'Commit-settle max frame interval must avoid stall (< 220ms in CI)').toBeLessThan(220);
 
     // 4. Repeated long-PDF scroll + zoom stress test across distant pages (25 -> 60 -> 100)
+    await page.locator('.pdf-zoom-group button', { hasText: '画面に合わせる' }).click();
+    await expect(page.locator('.pdf-canvas-scroll')).toHaveAttribute('data-fit-mode', 'auto');
     for (const targetPage of [25, 60, 100]) {
       const slot = page.locator(`.pdf-page-slot[data-page-number="${targetPage}"]`);
       await slot.scrollIntoViewIfNeeded();

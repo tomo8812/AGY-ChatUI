@@ -146,6 +146,19 @@ function PdfPageTextLayer({ doc, pageNumber }: { doc: PdfJsTypes.PDFDocumentProx
       container.style.setProperty('--pdf-user-unit', String(page.userUnit));
       layer = new pdfjs.TextLayer({ container, textContentSource: textContent, viewport });
       await layer.render();
+      if (canceled) return;
+      let offset = 0;
+      for (let i = 0; i < layer.textDivs.length; i += 1) {
+        const span = layer.textDivs[i];
+        const raw = layer.textContentItemsStr[i] ?? '';
+        const trimmed = raw.trim();
+        if (!span || !trimmed) continue;
+        const trimStart = raw.indexOf(trimmed);
+        span.dataset.pdfTextStart = String(offset);
+        span.dataset.pdfTextTrim = String(trimStart >= 0 ? trimStart : 0);
+        span.dataset.pdfTextLength = String(trimmed.length);
+        offset += trimmed.length + 1;
+      }
     })().catch(() => { if (!canceled) container.replaceChildren(); });
     return () => { canceled = true; layer?.cancel(); container.replaceChildren(); };
   }, [doc, pageNumber]);
