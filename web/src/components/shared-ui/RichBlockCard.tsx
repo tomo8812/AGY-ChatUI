@@ -4,6 +4,13 @@ import type { ArtifactRecord } from '../../types';
 import { workspaceApi, notifyEditRequestsChanged, type WorkspaceTarget } from '../../api/workspace';
 import { newRequestId } from '../../utils/requestId';
 import { RichRenderer } from './RichRenderer';
+import {
+  compileRichDynamicPlan,
+  createRichEvalBudget,
+  evaluateRichDynamicState,
+  evaluateRichExpr,
+  type RichEvalContext,
+} from './RichExprEvaluator';
 import type { RichActionHost } from './RichActionRunner';
 
 interface SelectableRichTarget {
@@ -16,14 +23,53 @@ function collectRichTargets(doc: RichBlockRecord['document']): SelectableRichTar
   const out: SelectableRichTarget[] = [
     { id: 'block', label: `ブロック全体 (${doc.title || '無題'})`, payload: { kind: 'rich_block' } },
   ];
+  const baseState = (doc.state ?? {}) as Record<string, unknown>;
+  let computed: Record<string, unknown> = {};
+  if (doc.computed && Object.keys(doc.computed).length > 0) {
+    try {
+      const plan = compileRichDynamicPlan(doc);
+      computed = evaluateRichDynamicState(plan, { state: baseState }).computed;
+    } catch {
+      computed = {};
+    }
+  }
+  const evalCtx: RichEvalContext = {
+    state: baseState,
+    computed,
+  };
+  const budget = createRichEvalBudget();
+  const safeEval = (expr: string): unknown => {
+    try {
+      return evaluateRichExpr(expr, evalCtx, budget);
+    } catch {
+      return undefined;
+    }
+  };
   const visit = (node: RichNode, inRepeat: boolean) => {
+    if (out.length >= 80) return;
     const hasRepeat = Boolean(node.repeat);
-    if (hasRepeat && node.id) {
-      out.push({
-        id: `repeat:${node.id}:0`,
-        label: `繰り返し項目: ${node.id} (#1)`,
-        payload: { kind: 'rich_repeat_item', repeatNodeId: node.id, itemIndex: 0 },
-      });
+    if (hasRepeat && node.id && node.repeat) {
+      const evaluated = safeEval(node.repeat.itemsExpr);
+      const items = Array.isArray(evaluated) ? evaluated : [];
+      const limit = Math.min(items.length, 20);
+      for (let i = 0; i < limit && out.length < 80; i += 1) {
+        const rawItem = items[i];
+        const rawKey =
+          node.repeat.keyField && rawItem && typeof rawItem === 'object'
+            ? (rawItem as Record<string, unknown>)[node.repeat.keyField]
+            : undefined;
+        const itemKey = typeof rawKey === 'string' || typeof rawKey === 'number' ? String(rawKey) : undefined;
+        out.push({
+          id: `repeat:${node.id}:${i}`,
+          label: `繰り返し項目: ${node.id} (#${i + 1}${itemKey ? ` / ${itemKey}` : ''})`,
+          payload: {
+            kind: 'rich_repeat_item',
+            repeatNodeId: node.id,
+            itemIndex: i,
+            ...(itemKey !== undefined ? { itemKey } : {}),
+          },
+        });
+      }
     } else if (!inRepeat && node.id) {
       out.push({
         id: `node:${node.id}`,
@@ -32,6 +78,7 @@ function collectRichTargets(doc: RichBlockRecord['document']): SelectableRichTar
       });
       if (node.type === 'chart') {
         for (const s of node.series) {
+          if (out.length >= 80) break;
           out.push({
             id: `chart:${node.id}:${s.key}`,
             label: `グラフ系列: ${s.key}`,
@@ -39,13 +86,23 @@ function collectRichTargets(doc: RichBlockRecord['document']): SelectableRichTar
           });
         }
       } else if (node.type === 'data_table') {
-        const firstCol = node.columns[0];
-        if (firstCol) {
-          out.push({
-            id: `table:${node.id}:0:${firstCol.key}`,
-            label: `表セル: 行1・${firstCol.label || firstCol.key}`,
-            payload: { kind: 'rich_table_cell', tableNodeId: node.id, row: 0, col: firstCol.key },
-          });
+        const resolvedRows = Array.isArray(node.rows)
+          ? node.rows
+          : node.rows && typeof node.rows === 'object' && '$expr' in node.rows
+            ? safeEval(String(node.rows.$expr))
+            : [];
+        const rows = Array.isArray(resolvedRows) ? resolvedRows : [];
+        const rowLimit = Math.min(rows.length, 10);
+        const cols = node.columns.slice(0, 8);
+        for (let r = 0; r < rowLimit && out.length < 80; r += 1) {
+          for (const col of cols) {
+            if (out.length >= 80) break;
+            out.push({
+              id: `table:${node.id}:${r}:${col.key}`,
+              label: `表セル: 行${r + 1}・${col.label || col.key}`,
+              payload: { kind: 'rich_table_cell', tableNodeId: node.id, row: r, col: col.key },
+            });
+          }
         }
       }
     }
