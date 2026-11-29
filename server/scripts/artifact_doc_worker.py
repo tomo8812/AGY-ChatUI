@@ -617,14 +617,24 @@ def invalidate_calculation(
 
     sheets = workbook_sheets(package, replacements, additions)
     sheet_roots = {}
+    name_to_part = {}
     for s in sheets:
         part = s["part"]
         sheet_roots[part] = load_edit_part(package, replacements, additions, part)
+        name_to_part[s["name"].lower()] = part
 
-    initial_regions = set(changed_regions or ())
+    def _to_sheet_key(sheet_ref):
+        if sheet_ref in sheet_roots:
+            return sheet_ref
+        return name_to_part.get(sheet_ref.lower(), sheet_ref.lower())
+
+    initial_regions = set()
+    for reg in (changed_regions or ()):
+        s_ref, r1, c1, r2, c2 = reg
+        initial_regions.add((_to_sheet_key(s_ref), r1, c1, r2, c2))
     if changed_cells is not None:
-        for s_lower, r, c in changed_cells:
-            initial_regions.add((s_lower, r, c, r, c))
+        for s_ref, r, c in changed_cells:
+            initial_regions.add((_to_sheet_key(s_ref), r, c, r, c))
 
     use_full = bool(full_invalidate) or (changed_cells is None and changed_regions is None)
     if not use_full:
@@ -634,7 +644,7 @@ def invalidate_calculation(
             if dn.get("name")
         }
         ordered_sheets_lower = [s["name"].lower() for s in sheets]
-        formula_nodes = []  # (part, sheet_lower, row, col, cell_elem, deps, fully_parsed, has_3d)
+        formula_nodes = []  # (part, row, col, cell_elem, part_deps, fully_parsed, has_3d)
 
         for s in sheets:
             part = s["part"]
@@ -653,7 +663,7 @@ def invalidate_calculation(
                     use_full = True
                     break
                 if f_elem.get("t") not in (None, "normal") or not f_elem.text:
-                    formula_nodes.append((part, s_lower, r, c, cell, [], False, False))
+                    formula_nodes.append((part, r, c, cell, [], False, False))
                     continue
                 if defined_names:
                     cleaned = _strip_formula_strings(f_elem.text).upper()
@@ -661,36 +671,37 @@ def invalidate_calculation(
                         use_full = True
                         break
                 deps, parsed_ok, has_3d = _extract_formula_dependencies(f_elem.text, s_lower, ordered_sheets_lower)
-                formula_nodes.append((part, s_lower, r, c, cell, deps, parsed_ok, has_3d))
+                part_deps = [(_to_sheet_key(dep_sheet), r1, c1, r2, c2) for dep_sheet, r1, c1, r2, c2 in deps]
+                formula_nodes.append((part, r, c, cell, part_deps, parsed_ok, has_3d))
             if use_full:
                 break
 
         if not use_full:
             affected_regions = list(initial_regions)
             affected_cells = set()
-            for part, s_lower, r, c, cell, deps, parsed_ok, has_3d in formula_nodes:
-                cell_rect = (s_lower, r, c, r, c)
+            for part, r, c, cell, part_deps, parsed_ok, has_3d in formula_nodes:
+                cell_rect = (part, r, c, r, c)
                 if not parsed_ok or (invalidate_3d_formulas and has_3d) or any(_rects_intersect(cell_rect, reg) for reg in affected_regions):
-                    affected_cells.add((s_lower, r, c))
+                    affected_cells.add((part, r, c))
                     affected_regions.append(cell_rect)
 
             # Fixpoint propagation to find all downstream dependent formulas
             progressed = True
             while progressed:
                 progressed = False
-                for part, s_lower, r, c, cell, deps, parsed_ok, has_3d in formula_nodes:
-                    key = (s_lower, r, c)
+                for part, r, c, cell, part_deps, parsed_ok, has_3d in formula_nodes:
+                    key = (part, r, c)
                     if key in affected_cells:
                         continue
-                    for dep_rect in deps:
+                    for dep_rect in part_deps:
                         if any(_rects_intersect(dep_rect, reg) for reg in affected_regions):
                             affected_cells.add(key)
-                            affected_regions.append((s_lower, r, c, r, c))
+                            affected_regions.append((part, r, c, r, c))
                             progressed = True
                             break
 
-            for part, s_lower, r, c, cell, deps, parsed_ok, has_3d in formula_nodes:
-                if (s_lower, r, c) in affected_cells:
+            for part, r, c, cell, part_deps, parsed_ok, has_3d in formula_nodes:
+                if (part, r, c) in affected_cells:
                     value = cell.find(tag(SPREADSHEET, "v"))
                     if value is not None:
                         cell.remove(value)
@@ -1504,6 +1515,7 @@ def edit_workbook(package, operations, output):
     invalidate_3d_formulas = False
     changed_cells = set()
     changed_regions = set()
+    removed_sheet_names = set()
     for operation in operations:
         op = operation["op"]
         draft_sheet = operation.get("draftSheetKey")
@@ -1550,7 +1562,12 @@ def edit_workbook(package, operations, output):
             elif op in {"xlsx.remove_sheet", "xlsx.remove_empty_sheet"}:
                 invalidate_3d_formulas = True
                 if removed_sheet_name is not None:
+                    removed_sheet_names.add(removed_sheet_name)
                     changed_regions.add((removed_sheet_name, 1, 1, 1048576, 16384))
+            elif op in {"xlsx.add_sheet", "xlsx.duplicate_sheet"} and created_sheet is not None:
+                new_name_lower = str(operation.get("name", "")).lower()
+                if new_name_lower in removed_sheet_names:
+                    changed_regions.add((created_sheet[1], 1, 1, 1048576, 16384))
             continue
         if op in {"xlsx.set_merge", "xlsx.add_conditional_format", "xlsx.set_data_validation", "xlsx.set_auto_filter",
                   "xlsx.set_page_setup", "xlsx.set_column_width", "xlsx.set_row_height", "xlsx.set_freeze_panes"}:
@@ -1563,11 +1580,10 @@ def edit_workbook(package, operations, output):
         else:
             update_workbook_cell(package, operation, replacements, additions)
             if op in {"xlsx.set_cell", "xlsx.set_formula"} and not full_invalidate:
-                sheets_now = workbook_sheets(package, replacements, additions)
-                target_sheet = next((s for s in sheets_now if s["part"] == operation.get("sheetPart")), None)
-                if target_sheet is not None and operation.get("address"):
+                sheet_part = operation.get("sheetPart")
+                if sheet_part and operation.get("address"):
                     r, c = cell_coordinates(operation["address"])
-                    changed_cells.add((target_sheet["name"].lower(), r, c))
+                    changed_cells.add((sheet_part, r, c))
                 else:
                     full_invalidate = True
     if changes_cells:
@@ -2736,7 +2752,7 @@ class GridMutation:
         return ":".join(changed)
 
 
-def rewrite_workbook_formula(expression, current_sheet, target_sheet, mutation):
+def rewrite_workbook_formula(expression, current_sheet, target_sheet, mutation, ordered_sheets_lower=None):
     from openpyxl.formula import Tokenizer
     from openpyxl.formula.tokenizer import TokenizerError
 
@@ -2746,6 +2762,7 @@ def rewrite_workbook_formula(expression, current_sheet, target_sheet, mutation):
         tokens = Tokenizer("=" + expression).items
     except TokenizerError as error:
         raise UnsupportedStructuralMutation("Workbook contains an unsupported formula") from error
+    target_lower = target_sheet.casefold()
     rewritten = []
     for token in tokens:
         value = token.value
@@ -2754,9 +2771,21 @@ def rewrite_workbook_formula(expression, current_sheet, target_sheet, mutation):
         if token.type == "OPERAND" and token.subtype == "RANGE":
             prefix, delimiter, reference = value.rpartition("!")
             qualifier = prefix.removeprefix("'").removesuffix("'").replace("''", "'") if delimiter else current_sheet
-            if delimiter and ("[" in qualifier or "]" in qualifier or ":" in qualifier):
-                raise UnsupportedStructuralMutation("External and three-dimensional references cannot be shifted safely")
-            if qualifier and qualifier.casefold() == target_sheet.casefold():
+            if delimiter and ("[" in prefix or "]" in prefix):
+                raise UnsupportedStructuralMutation("External references cannot be shifted safely")
+            if delimiter and (":" in prefix or ":" in qualifier):
+                if not ordered_sheets_lower:
+                    raise UnsupportedStructuralMutation("Three-dimensional references cannot be shifted safely")
+                ref_sheets, _ = _resolve_sheet_qualifier(prefix, ordered_sheets_lower)
+                if not ref_sheets:
+                    raise UnsupportedStructuralMutation("Three-dimensional references cannot be shifted safely")
+                if target_lower in ref_sheets:
+                    ref_rect = _parse_a1_rect(reference)
+                    if _rect_affected_by_mutation(ref_rect, mutation):
+                        raise UnsupportedStructuralMutation("Three-dimensional reference intersects the mutated grid range")
+                rewritten.append(value)
+                continue
+            if qualifier and qualifier.casefold() == target_lower:
                 if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", reference) or MUTATION_ADDRESS.fullmatch(reference):
                     relocated = mutation.reference(reference)
                     value = prefix + delimiter + relocated if relocated else "#REF!"
@@ -2906,9 +2935,9 @@ def mutate_workbook_grid(package, operation, replacements, additions):
 
     affected_regions = set()
     if mutation.axis == 0:
-        affected_regions.add((target_lower, mutation.index, 1, 1048576, 16384))
+        affected_regions.add((target["part"], mutation.index, 1, 1048576, 16384))
     else:
-        affected_regions.add((target_lower, 1, mutation.index, 1048576, 16384))
+        affected_regions.add((target["part"], 1, mutation.index, 1048576, 16384))
 
     for sheet in sheets:
         part = sheet["part"]
@@ -2937,14 +2966,14 @@ def mutate_workbook_grid(package, operation, replacements, additions):
                         raise UnsupportedStructuralMutation("Shared, table, or array formula references the mutated grid range")
                 continue
             old_text = formula.text
-            new_text = rewrite_workbook_formula(old_text, sheet["name"], target["name"], mutation)
+            new_text = rewrite_workbook_formula(old_text, sheet["name"], target["name"], mutation, ordered_sheets_lower)
             if new_text != old_text:
                 formula.text = new_text
                 sheet_modified = True
                 addr = cell.get("r")
                 if addr:
                     r, c = cell_coordinates(addr)
-                    affected_regions.add((s_lower, r, c, r, c))
+                    affected_regions.add((part, r, c, r, c))
         if sheet == target:
             shift_worksheet_grid(root, mutation)
             sheet_modified = True
@@ -2960,7 +2989,7 @@ def mutate_workbook_grid(package, operation, replacements, additions):
         if not sheet_name and name.text and "!" not in name.text and re.search(r"[A-Z][0-9]", name.text):
             raise UnsupportedStructuralMutation("Unqualified workbook-level defined name cannot be shifted safely")
         old_dn = name.text
-        new_dn = rewrite_workbook_formula(old_dn, sheet_name, target["name"], mutation)
+        new_dn = rewrite_workbook_formula(old_dn, sheet_name, target["name"], mutation, ordered_sheets_lower)
         if new_dn != old_dn:
             name.text = new_dn
             workbook_modified = True

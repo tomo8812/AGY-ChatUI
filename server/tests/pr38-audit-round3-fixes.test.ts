@@ -841,6 +841,52 @@ for label, kwargs in [
             rej = True
     assert rej, f"Intersecting {label} at row 2 must raise UnsupportedStructuralMutation"
 
+# --- Batch rename_sheet + cell/grid edit invalidation (stable sheet identity) ---
+f_ren_in = Path(${JSON.stringify(tmp)}) / "item_rename_batch_in.xlsx"
+f_ren_out = Path(${JSON.stringify(tmp)}) / "item_rename_batch_out.xlsx"
+f_ren_in.write_bytes(make_3d_and_struct_xlsx(include_3d=False))
+with zipfile.ZipFile(f_ren_in) as pkg:
+    worker.edit_workbook(
+        pkg,
+        [
+            {"op": "xlsx.set_cell", "sheetPart": "xl/worksheets/sheet1.xml", "address": "A1", "value": 555},
+            {"op": "xlsx.rename_sheet", "sheetId": "1", "name": "Data"},
+        ],
+        f_ren_out,
+    )
+with zipfile.ZipFile(f_ren_out) as pkg:
+    summary = {c["address"]: c for c in worker.read_workbook_range(pkg, {"sheetId": "4", "rangeA1": "A1:B1"})["cells"]}
+    assert summary["A1"]["formula"] in ("SUM(Data!A1:A15)", "SUM('Data'!A1:A15)"), f"Formula should be rewritten to Data: {summary['A1']}"
+    assert summary["A1"]["formulaStatus"] == "unevaluated_unsupported", f"Downstream formula must be invalidated after set_cell+rename_sheet batch: {summary['A1']}"
+    assert summary["B1"]["formulaStatus"] == "cached_existing" and summary["B1"]["value"] == "300", f"Unrelated Summary!B1 must stay cached: {summary['B1']}"
+    s3 = {c["address"]: c for c in worker.read_workbook_range(pkg, {"sheetId": "3", "rangeA1": "A1:B1"})["cells"]}
+    assert s3["B1"]["formulaStatus"] == "cached_existing" and s3["B1"]["value"] == "60", f"Unrelated Sheet3!B1 must stay cached: {s3['B1']}"
+
+# --- Non-interfering 3D ref allows grid mutation on unrelated sheet or non-intersecting row, rejects intersecting row ---
+f_3d_mut_in = Path(${JSON.stringify(tmp)}) / "item_3d_mut_in.xlsx"
+f_3d_mut_s4 = Path(${JSON.stringify(tmp)}) / "item_3d_mut_s4.xlsx"
+f_3d_mut_s2_r10 = Path(${JSON.stringify(tmp)}) / "item_3d_mut_s2_r10.xlsx"
+f_3d_mut_s2_r1 = Path(${JSON.stringify(tmp)}) / "item_3d_mut_s2_r1.xlsx"
+f_3d_mut_in.write_bytes(make_3d_and_struct_xlsx(include_3d=True))
+# Summary (sheetId=4) is outside Sheet1:Sheet3 -> row insert at row 2 MUST succeed
+with zipfile.ZipFile(f_3d_mut_in) as pkg:
+    worker.edit_workbook(pkg, [{"op": "xlsx.mutate_rows", "sheetId": "4", "mode": "insert", "index": 2, "count": 1}], f_3d_mut_s4)
+with zipfile.ZipFile(f_3d_mut_s4) as pkg:
+    summary = {c["address"]: c for c in worker.read_workbook_range(pkg, {"sheetId": "4", "rangeA1": "A1:B1"})["cells"]}
+    assert summary["A1"]["formula"] == "SUM(Sheet1:Sheet3!A1)"
+    assert summary["A1"]["formulaStatus"] == "cached_existing" and summary["A1"]["value"] == "60"
+# Sheet2 (in Sheet1:Sheet3) row insert at row 10 (does not shift A1) -> MUST succeed
+with zipfile.ZipFile(f_3d_mut_in) as pkg:
+    worker.edit_workbook(pkg, [{"op": "xlsx.mutate_rows", "sheetId": "2", "mode": "insert", "index": 10, "count": 1}], f_3d_mut_s2_r10)
+# Sheet2 (in Sheet1:Sheet3) row insert at row 1 (would shift A1!) -> MUST reject
+rej_3d = False
+with zipfile.ZipFile(f_3d_mut_in) as pkg:
+    try:
+        worker.edit_workbook(pkg, [{"op": "xlsx.mutate_rows", "sheetId": "2", "mode": "insert", "index": 1, "count": 1}], f_3d_mut_s2_r1)
+    except worker.UnsupportedStructuralMutation:
+        rej_3d = True
+assert rej_3d, "Interfering 3D ref shift at row 1 on Sheet2 must raise UnsupportedStructuralMutation"
+
 print("XLSX_B03_B04_OK")
 `;
     const pyBin = fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3';
