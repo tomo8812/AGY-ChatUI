@@ -133,9 +133,14 @@ export function MediaModule({
   }
 
   const canTrim = supportsOperation(capabilities, 'media.trim');
+  const trimValid =
+    Number.isFinite(startSec) &&
+    Number.isFinite(endSec) &&
+    startSec >= 0 &&
+    endSec > startSec &&
+    (durationSec <= 0 || endSec <= durationSec);
   const applyTrim = () => {
-    if (artifact.revision === undefined || editingLocked || !canTrim) return;
-    if (endSec <= startSec) return;
+    if (artifact.revision === undefined || editingLocked || !canTrim || !trimValid) return;
     onDraft(
       artifact.revision,
       {
@@ -200,7 +205,7 @@ export function MediaModule({
                       min={0}
                       max={durationSec || undefined}
                       step={0.1}
-                      value={startSec}
+                      value={Number.isFinite(startSec) ? startSec : ''}
                       disabled={editingLocked}
                       onChange={(e) => setStartSec(e.target.valueAsNumber)}
                     />
@@ -212,7 +217,7 @@ export function MediaModule({
                       min={0}
                       max={durationSec || undefined}
                       step={0.1}
-                      value={endSec}
+                      value={Number.isFinite(endSec) ? endSec : ''}
                       disabled={editingLocked}
                       onChange={(e) => setEndSec(e.target.valueAsNumber)}
                     />
@@ -220,7 +225,7 @@ export function MediaModule({
                   <button
                     type="button"
                     className="btn btn-secondary btn-xs"
-                    disabled={editingLocked || endSec <= startSec}
+                    disabled={editingLocked || !trimValid}
                     onClick={applyTrim}
                   >
                     トリミングを追加

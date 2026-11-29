@@ -37,21 +37,32 @@ function parseDiffLines(patch: string): ParsedDiffLine[] {
   const out: ParsedDiffLine[] = [];
   let oldNum = 0;
   let newNum = 0;
+  let oldRem = 0;
+  let newRem = 0;
   for (const line of raw) {
-    if (line.startsWith('@@')) {
-      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    const inHunk = oldRem > 0 || newRem > 0;
+    if (!inHunk && line.startsWith('@@')) {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
       if (m) {
         oldNum = Number(m[1]);
-        newNum = Number(m[2]);
+        oldRem = m[2] !== undefined ? Number(m[2]) : 1;
+        newNum = Number(m[3]);
+        newRem = m[4] !== undefined ? Number(m[4]) : 1;
       }
       out.push({ kind: 'hunk', text: line });
-    } else if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') || line.startsWith('index ')) {
+    } else if (!inHunk && (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') || line.startsWith('index '))) {
       out.push({ kind: 'header', text: line });
+    } else if (inHunk && line.startsWith('\\')) {
+      out.push({ kind: 'ctx', text: line });
     } else if (line.startsWith('+')) {
+      if (newRem > 0) newRem--;
       out.push({ kind: 'add', text: line, newNum: newNum++ });
     } else if (line.startsWith('-')) {
+      if (oldRem > 0) oldRem--;
       out.push({ kind: 'del', text: line, oldNum: oldNum++ });
     } else {
+      if (oldRem > 0) oldRem--;
+      if (newRem > 0) newRem--;
       out.push({ kind: 'ctx', text: line, oldNum: oldNum++, newNum: newNum++ });
     }
   }
