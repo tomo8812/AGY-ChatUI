@@ -4,14 +4,14 @@ import { scaleLinear, scaleBand } from 'd3-scale';
 import { arc as d3Arc, line as d3Line, area as d3Area } from 'd3-shape';
 import { resolveRichChartPoint, richChartAxisPosition } from '../../../../../shared/rich-chart-display';
 import { countChartSvgElements } from '../../../../../shared/rich-svg-accounting';
-import type { RichChartNode, RichChartDatum, RichSourceEntry } from '../../../../../shared/rich-schema';
+import type { RichChartNode, RichChartDatum, RichColorToken, RichSourceEntry } from '../../../../../shared/rich-schema';
 import type { RichEvalContext } from '../RichExprEvaluator';
 import { formatDisplayDate, parseDisplayDate } from '../display/formatDate';
 import { toneClass } from '../display/RichBadge';
 import { addSvgElements, color, evaluate, num, safeArray, text, type RenderCycle, type SelectValue } from '../runtime';
 
 interface Point { x: string | number; y: number | null; label?: string; sourceId?: string; asOf?: string; missingReason?: string }
-interface Series { key: string; label: string; color: string; type: 'line' | 'bar' | 'area' | 'scatter'; right: boolean; points: Point[]; unit?: string; sourceId?: string; asOf?: string }
+interface Series { key: string; label: string; color: string; colorToken?: RichColorToken; type: 'line' | 'bar' | 'area' | 'scatter'; right: boolean; points: Point[]; unit?: string; sourceId?: string; asOf?: string }
 const W = 640;
 const H = 310;
 const L = 62;
@@ -73,7 +73,7 @@ export function renderRichChart({ node, context, cycle, select, clipId, sources 
   const formatRight = axisFormatter(node.yAxisRight);
   const categories = safeArray<string | number>(val(node.categories), cycle);
   const series: Series[] = node.series.map((s, index) => ({
-    key: s.key, label: text(val(s.label), s.key), color: color(s.colorToken, index),
+    key: s.key, label: text(val(s.label), s.key), color: color(s.colorToken, index), colorToken: s.colorToken,
     type: node.chartType === 'combo' ? s.type ?? 'line' :
       node.chartType === 'scatter' ? 'scatter' : node.chartType.includes('area') ? 'area' :
       node.chartType.includes('bar') ? 'bar' : 'line',
@@ -137,10 +137,11 @@ export function renderRichChart({ node, context, cycle, select, clipId, sources 
       if (p.y === null || p.y <= 0) return null;
       const start = angle;
       angle += p.y / total * Math.PI * 2;
+      const sliceColor = color(s.colorToken, j);
       return <path key={s.key + ':' + i} d={slicePath({outerRadius:128,innerRadius:node.chartType==='donut'?78:0,startAngle:start,endAngle:angle})??undefined} transform={'translate('+W/2+' '+H/2+')'}
-        fill={color(undefined, j)} stroke="var(--bg-surface)" strokeWidth="1" {...activate(s, p, i)}><title>{details(s, p)}</title></path>;
+        fill={sliceColor} stroke="var(--bg-surface)" strokeWidth="1" {...activate(s, p, i)}><title>{details(s, p)}</title></path>;
     }) : <text x={W/2} y={H/2} textAnchor="middle" fill="currentColor">表示できる値がありません</text>;
-    legend = slices.map(({s,p,i},j) => <span key={s.key+':'+i}><i style={{background: color(undefined,j)}} />{p.label ?? p.x} · {p.y === null ? '—' : fmt(p.y)}</span>);
+    legend = slices.map(({s,p,i},j) => <span key={s.key+':'+i}><i style={{background: color(s.colorToken, j)}} />{p.label ?? p.x} · {p.y === null ? '—' : fmt(p.y)}</span>);
   } else {
     const stacked = node.chartType === 'stacked_bar' || node.chartType === 'stacked_area';
     const horizontal = node.chartType === 'hbar';

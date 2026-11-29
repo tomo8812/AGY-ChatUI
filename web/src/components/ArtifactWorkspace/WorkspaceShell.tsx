@@ -9,6 +9,7 @@ import type { DraftEntry,WorkspaceDraft,WorkspaceMode,WorkspaceModule, Workspace
 import { newRequestId } from '../../utils/requestId';
 import { RequestRevisionComparison } from './RequestRevisionComparison';
 import { EditRequestPanel } from './EditRequestPanel';
+import { ArtifactViewerModal } from '../ArtifactViewerModal';
 import { PreviewUnavailableFallback } from '../shared-ui/pin';
 import './workspace.css';
 
@@ -42,7 +43,7 @@ class WorkspaceErrorBoundary extends React.Component<
   }
 }
 
-export interface WorkspaceShellProps {artifact:ArtifactRecord;module:WorkspaceModule;onClose:()=>void;onArtifactChanged?:(artifact:ArtifactRecord)=>void}
+export interface WorkspaceShellProps {artifact:ArtifactRecord;module:WorkspaceModule;onClose:()=>void;onArtifactChanged?:(artifact:ArtifactRecord)=>void;onOpenArtifact?:(artifact:ArtifactRecord)=>void}
 const inspectorLabels={details:'ファイル詳細',verify:'品質検証',history:'バージョン履歴',export:'エクスポート',diff:'差分'} as const;
 
 function historicalArtifact(artifact:ArtifactRecord,version:WorkspaceRevision):ArtifactRecord{
@@ -50,7 +51,8 @@ function historicalArtifact(artifact:ArtifactRecord,version:WorkspaceRevision):A
   return {...artifact,revision,sha256,sizeBytes,dependencyManifestHash};
 }
 export function WorkspaceShell(props:WorkspaceShellProps){return <WorkspaceShellInner key={props.artifact.userId+':'+props.artifact.id} {...props}/>}
-function WorkspaceShellInner({artifact:incoming,module,onClose,onArtifactChanged}:WorkspaceShellProps){
+function WorkspaceShellInner({artifact:incoming,module,onClose,onArtifactChanged,onOpenArtifact}:WorkspaceShellProps){
+  const [linkedArtifact,setLinkedArtifact]=useState<ArtifactRecord|null>(null);
   const [local,setLocal]=useState(incoming);
   const artifact=isStaleArtifactVersion(local,incoming)?local:incoming;
   const revisionKey=artifactVersionKey(artifact);
@@ -64,10 +66,17 @@ function WorkspaceShellInner({artifact:incoming,module,onClose,onArtifactChanged
   const [jumpTarget,setJumpTarget]=useState<{revisionKey:string;target:WorkspaceJump}|null>(null);
   const [comparison,setComparison]=useState<EditRequestRecord|null>(null);
   const targetGeneration=useRef(0);
-  useLayoutEffect(()=>()=>{targetGeneration.current++},[revisionKey,mode]);
+  useLayoutEffect(()=>{
+    targetGeneration.current++;
+    setTarget(null);
+    setJumpTarget(null);
+    return()=>{targetGeneration.current++};
+  },[revisionKey,mode]);
   const clearTarget=()=>{targetGeneration.current++;setTarget(null);setJumpTarget(null)};
   const beginTargetSelection=()=>{
     const generation=++targetGeneration.current;
+    setTarget(null);
+    setJumpTarget(null);
     return ()=>mode==='pin'&&generation===targetGeneration.current;
   };
   const jumpToRequest=async(request:EditRequestRecord)=>{
@@ -250,7 +259,7 @@ function WorkspaceShellInner({artifact:incoming,module,onClose,onArtifactChanged
       {changed&&<div className="warn-banner workspace-conflict-banner">ファイルが別の操作で更新されました。未保存の変更は保持されています。 <button type="button" className="btn btn-secondary btn-xs" onClick={()=>setConflict(true)}>確認</button></div>}
       {error&&<div className="error-box" role="alert">{error}<button type="button" className="btn btn-ghost btn-xs" onClick={()=>setError(null)}>閉じる</button></div>}
       <div className="workspace-main">
-        <div className="workspace-canvas"><WorkspaceErrorBoundary resetKey={revisionKey} filename={artifact.filename} downloadUrl={buildArtifactContentUrl(artifact,{download:true})}><Suspense fallback={<p role="status">読み込み中…</p>}><Module artifact={artifact} mode={mode} capabilities={caps} draft={mode==='pin'?null:draft} editingLocked={busy||changed||!canEdit||!capsReady} onDraft={onDraft} target={target} onTarget={next=>{setJumpTarget(null);setTarget(next)}} beginTargetSelection={beginTargetSelection} jumpTarget={mode==='pin'&&jumpTarget?.revisionKey===revisionKey?jumpTarget.target:undefined}/></Suspense></WorkspaceErrorBoundary></div>
+        <div className="workspace-canvas"><WorkspaceErrorBoundary resetKey={revisionKey} filename={artifact.filename} downloadUrl={buildArtifactContentUrl(artifact,{download:true})}><Suspense fallback={<p role="status">読み込み中…</p>}><Module artifact={artifact} mode={mode} capabilities={caps} draft={mode==='pin'?null:draft} editingLocked={busy||changed||!canEdit||!capsReady} onDraft={onDraft} target={target} onTarget={next=>{setJumpTarget(null);setTarget(next)}} beginTargetSelection={beginTargetSelection} jumpTarget={mode==='pin'&&jumpTarget?.revisionKey===revisionKey?jumpTarget.target:undefined} onOpenArtifact={nextArt=>{setError(null);if(onOpenArtifact)onOpenArtifact(nextArt);else setLinkedArtifact(nextArt)}} onResolveError={msg=>setError(msg)}/></Suspense></WorkspaceErrorBoundary></div>
         {(mode==='pin'||inspector)&&<aside className="workspace-inspector">
           {mode==='pin'?<EditRequestPanel artifact={artifact} target={target} onClear={clearTarget} onJump={request=>void jumpToRequest(request)} onCompare={setComparison}/>:<><div className="row-between"><strong>{inspector&&inspectorLabels[inspector]}</strong><button type="button" className="icon-btn" aria-label="パネルを閉じる" onClick={()=>{setInspector(null);setPreviewVersion(null);setPreviewText(null);setDiffRevision(null)}}><CloseIcon/></button></div>{inspector==='details'?<dl><dt>名前</dt><dd>{artifact.filename}</dd><dt>種類</dt><dd>{artifact.mimeType}</dd><dt>サイズ</dt><dd>{artifact.sizeBytes.toLocaleString()} B</dd><dt>バージョン</dt><dd>{artifact.revision??'—'}</dd></dl>:inspector==='diff'?<pre className="workspace-history-source">{artifact.diffPatch}</pre>:inspector==='history'?<>
             {historyError?<p role="alert">{historyError}</p>:!history?<p role="status">読み込み中…</p>:history.length===0?<p>履歴がありません。</p>:
@@ -291,6 +300,7 @@ function WorkspaceShellInner({artifact:incoming,module,onClose,onArtifactChanged
         {draft&&<><button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={discard}>破棄</button><button type="button" className="btn btn-primary btn-xs" disabled={busy||(!changed&&(!capsReady||!canEdit))} onClick={()=>changed?setConflict(true):void save()}>保存</button></>}
       </footer>
       {comparison&&<RequestRevisionComparison artifact={artifact} request={comparison} onClose={()=>setComparison(null)}/>}
+      {linkedArtifact&&<ArtifactViewerModal artifact={linkedArtifact} projects={[]} onClose={()=>setLinkedArtifact(null)} onOpenArtifact={nextArt=>setLinkedArtifact(nextArt)}/>}
       {chooseRequestVersion&&<ModalDialog label="依頼するバージョン" size="workspace-request-version" onClose={()=>{if(!busy)setChooseRequestVersion(false)}}>
         <div><h3>依頼するバージョン</h3><p>保存済みのバージョン {artifact.revision} に依頼する場合も、未保存の変更は保持されます。</p>
           <div className="row-actions">

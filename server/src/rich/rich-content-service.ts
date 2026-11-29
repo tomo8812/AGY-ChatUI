@@ -701,6 +701,7 @@ export class RichContentService {
     idempotencyKey?: string;
     assertAuthorized?: () => void | Promise<void>;
   }): Promise<{ artifact: ArtifactRecord; noOp?: boolean }> {
+    await params.assertAuthorized?.();
     if (!this.artifactGateway) {
       throw new RichContentError('ARTIFACT_GATEWAY_UNAVAILABLE', 'ArtifactService is not configured.', 500);
     }

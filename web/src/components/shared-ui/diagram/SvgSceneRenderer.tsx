@@ -5,7 +5,8 @@ import {
   SVG_ATTRS, SVG_TAGS, isSvgDefinition, svgDefinitionElementCount, svgLocalRef,
   svgRoleMatchesActions, validateSvgAttrValue, validSvgViewBox,
 } from '../../../../../server/src/rich/rich-svg-contract';
-import { addNode, evaluate, expression, repeatContexts, text, type RenderCycle } from '../runtime';
+import { countSvgSceneElement } from '../../../../../shared/rich-svg-accounting';
+import { addNode, addSvgElements, evaluate, expression, repeatContexts, text, type RenderCycle } from '../runtime';
 type Scene = Extract<RichDiagramNode, { type: 'svg_scene' }>;
 
 function safeValue(name:string,value:unknown,prefix:string,defIds:Set<string>): string|number|undefined {
@@ -43,7 +44,8 @@ export function renderSvgScene(node:Scene,context:RichEvalContext,cycle:RenderCy
   function render(el:RichSvgElement,c:RichEvalContext,key:string,repeat=true):React.ReactNode{
     if(repeat&&el.repeat)return repeatContexts(el.repeat,c,cycle).map(r=>render(el,r.context,key+':'+r.key,false));
     if(el.visibleWhen&&!expression(el.visibleWhen,c,cycle))return null;
-    addNode(cycle,true);
+    addNode(cycle,false);
+    addSvgElements(cycle,countSvgSceneElement(el));
     if(!SVG_TAGS.has(el.tag))throw Error('図形の種類が無効です。');
     const interactive=node.interactiveRole==='interactive'&&Boolean(el.onClick?.length);
     const props={...attributes(el.attrs,c),key,...(el.id?{'data-rich-svg-element':el.id}:{}),...(interactive?{

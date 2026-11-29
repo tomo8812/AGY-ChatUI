@@ -6,6 +6,7 @@ import {
 } from '../../../../shared/target-selection-registry.js';
 import { selectorHasDirectUi, selectorsForFormat } from '../target-selector-schema.js';
 import { describeImageRegion, readImageDimensions } from './image-target.js';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { PreviewKind } from '../../types.js';
 import { ArtifactError, unsupportedOperationError } from '../errors.js';
@@ -22,7 +23,7 @@ import type {
   TargetResolutionResult,
   TargetSelector,
 } from '../types.js';
-import { isSha256, sha256Buffer, type AdapterCapabilityContext, type AdapterFileMeta, type FormatAdapter } from './base.js';
+import { isSha256, sha256Buffer, type AdapterCapabilityContext, type AdapterFileMeta, type FormatAdapter, type ImageAnimationInspection } from './base.js';
 import { BinaryAdapter } from './binary-adapter.js';
 import { CodeAdapter } from './code-adapter.js';
 import { CsvAdapter } from './csv-adapter.js';
@@ -102,65 +103,147 @@ const LIMITED_OPERATIONS: Record<string, string> = {
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-export function isAnimatedImage(content: Buffer): boolean {
-  if (content.length >= 13) {
+export function inspectImageAnimationFromBuffer(content: Buffer, truncated = false): ImageAnimationInspection {
+  if (content.length >= 6) {
     const header = content.toString('ascii', 0, 6);
     if (header === 'GIF87a' || header === 'GIF89a') {
+      if (content.length < 13) return 'indeterminate';
       const packed = content[10];
       let pos = 13 + ((packed & 0x80) !== 0 ? 3 * (1 << ((packed & 0x07) + 1)) : 0);
       let frames = 0;
       while (pos < content.length) {
         const introducer = content[pos++];
-        if (introducer === 0x3b) break;
+        if (introducer === 0x3b) return frames >= 2 ? 'animated' : 'static';
         if (introducer === 0x2c) {
-          if (++frames >= 2) return true;
-          if (pos + 9 > content.length) break;
+          if (++frames >= 2) return 'animated';
+          if (pos + 9 > content.length) return 'indeterminate';
           const imgPacked = content[pos + 8];
           pos += 9 + ((imgPacked & 0x80) !== 0 ? 3 * (1 << ((imgPacked & 0x07) + 1)) : 0);
-          if (pos >= content.length) break;
+          if (pos >= content.length) return 'indeterminate';
           pos += 1; // LZW minimum code size
+          let sawTerminator = false;
           while (pos < content.length) {
             const subLen = content[pos++];
-            if (subLen === 0) break;
+            if (subLen === 0) {
+              sawTerminator = true;
+              break;
+            }
+            if (pos + subLen > content.length) return 'indeterminate';
             pos += subLen;
           }
+          if (!sawTerminator) return 'indeterminate';
         } else if (introducer === 0x21) {
-          if (pos >= content.length) break;
+          if (pos >= content.length) return 'indeterminate';
           pos += 1; // extension label
+          let sawTerminator = false;
           while (pos < content.length) {
             const subLen = content[pos++];
-            if (subLen === 0) break;
+            if (subLen === 0) {
+              sawTerminator = true;
+              break;
+            }
+            if (pos + subLen > content.length) return 'indeterminate';
             pos += subLen;
           }
+          if (!sawTerminator) return 'indeterminate';
         } else {
-          break;
+          return truncated ? 'indeterminate' : 'indeterminate';
         }
       }
-      return false;
+      // Reached end of buffer without 0x3b trailer: if truncated or incomplete, never misclassify as static
+      return truncated ? 'indeterminate' : frames === 1 ? 'static' : 'indeterminate';
     }
   }
-  if (content.length >= 24 && content.subarray(0, 8).equals(PNG_SIGNATURE)) {
+  if (content.length >= 8 && content.subarray(0, 8).equals(PNG_SIGNATURE)) {
     let pos = 8;
     while (pos + 12 <= content.length) {
       const length = content.readUInt32BE(pos);
       const type = content.toString('ascii', pos + 4, pos + 8);
-      if (type === 'IDAT' || type === 'IEND') break;
+      if (type === 'IDAT' || type === 'IEND') return 'static';
       if (type === 'acTL' && length >= 4 && pos + 12 <= content.length) {
-        return content.readUInt32BE(pos + 8) > 1;
+        return content.readUInt32BE(pos + 8) > 1 ? 'animated' : 'static';
       }
       pos += 12 + length;
     }
-    return false;
+    return truncated ? 'indeterminate' : 'static';
   }
   if (
-    content.length >= 30 &&
+    content.length >= 12 &&
     content.toString('ascii', 0, 4) === 'RIFF' &&
-    content.toString('ascii', 8, 12) === 'WEBP' &&
-    content.toString('ascii', 12, 16) === 'VP8X'
+    content.toString('ascii', 8, 12) === 'WEBP'
   ) {
-    return (content[20] & 0x02) !== 0;
+    if (content.length < 30) return truncated ? 'indeterminate' : 'static';
+    if (content.toString('ascii', 12, 16) === 'VP8X') {
+      return (content[20] & 0x02) !== 0 ? 'animated' : 'static';
+    }
+    return 'static';
   }
-  return false;
+  return 'static';
+}
+
+/**
+ * O(1)-memory GIF frame scanner over an open file descriptor.
+ * Scans sub-blocks using positional reads without buffering the entire file in memory.
+ */
+export function inspectGifAnimationFd(fd: number): ImageAnimationInspection {
+  const stat = fs.fstatSync(fd);
+  const fileSize = stat.size;
+  if (fileSize < 13) return 'indeterminate';
+
+  const headerBuf = Buffer.allocUnsafe(13);
+  if (fs.readSync(fd, headerBuf, 0, 13, 0) < 13) return 'indeterminate';
+  const sig = headerBuf.toString('ascii', 0, 6);
+  if (sig !== 'GIF87a' && sig !== 'GIF89a') return 'indeterminate';
+
+  const packed = headerBuf[10];
+  let pos = 13 + ((packed & 0x80) !== 0 ? 3 * (1 << ((packed & 0x07) + 1)) : 0);
+  const tiny = Buffer.allocUnsafe(10);
+  let frames = 0;
+
+  const readByte = (): number | null => {
+    if (pos >= fileSize) return null;
+    if (fs.readSync(fd, tiny, 0, 1, pos) !== 1) return null;
+    pos += 1;
+    return tiny[0];
+  };
+
+  const skipSubBlocks = (): boolean => {
+    while (pos < fileSize) {
+      const subLen = readByte();
+      if (subLen === null) return false;
+      if (subLen === 0) return true;
+      if (pos + subLen > fileSize) return false;
+      pos += subLen;
+    }
+    return false;
+  };
+
+  while (pos < fileSize) {
+    const introducer = readByte();
+    if (introducer === null) break;
+    if (introducer === 0x3b) return frames >= 2 ? 'animated' : 'static';
+    if (introducer === 0x2c) {
+      if (++frames >= 2) return 'animated';
+      if (pos + 9 > fileSize) return 'indeterminate';
+      if (fs.readSync(fd, tiny, 0, 9, pos) < 9) return 'indeterminate';
+      const imgPacked = tiny[8];
+      pos += 9 + ((imgPacked & 0x80) !== 0 ? 3 * (1 << ((imgPacked & 0x07) + 1)) : 0);
+      if (pos >= fileSize) return 'indeterminate';
+      pos += 1; // LZW minimum code size
+      if (!skipSubBlocks()) return 'indeterminate';
+    } else if (introducer === 0x21) {
+      if (pos >= fileSize) return 'indeterminate';
+      pos += 1; // extension label
+      if (!skipSubBlocks()) return 'indeterminate';
+    } else {
+      return 'indeterminate';
+    }
+  }
+  return frames === 1 ? 'static' : 'indeterminate';
+}
+
+export function isAnimatedImage(content: Buffer): boolean {
+  return inspectImageAnimationFromBuffer(content, false) === 'animated';
 }
 
 export function documentFormatConstraint(
@@ -168,7 +251,8 @@ export function documentFormatConstraint(
   filename: string,
   operation: string,
   previewKind?: PreviewKind,
-  content?: Buffer
+  content?: Buffer,
+  imageAnimation?: ImageAnimationInspection
 ): string | undefined {
   const extension = path.extname(filename).toLowerCase();
   if (format === 'xlsx' && extension === '.xls' && operation !== 'structure') {
@@ -190,8 +274,15 @@ export function documentFormatConstraint(
   if (format === 'image' && operation === 'create' && extension && !['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) {
     return '画像の新規作成は PNG、JPEG、WebP に対応します。';
   }
-  if (format === 'image' && content && isAnimatedImage(content) && (operation === 'input_edit' || operation.startsWith('image.'))) {
-    return 'アニメーション画像（GIF / APNG / WebP）の編集は非対応です。';
+  if (format === 'image' && (operation === 'input_edit' || operation.startsWith('image.'))) {
+    const animState: ImageAnimationInspection | undefined =
+      imageAnimation ?? (content ? inspectImageAnimationFromBuffer(content, false) : undefined);
+    if (animState === 'animated') {
+      return 'アニメーション画像（GIF / APNG / WebP）の編集は非対応です。';
+    }
+    if (animState === 'indeterminate') {
+      return '画像のアニメーション有無を確定できなかったため編集できません。';
+    }
   }
 }
 
@@ -207,14 +298,23 @@ class DocumentFormatAdapter implements FormatAdapter {
 
   getOperations(ctx: AdapterCapabilityContext): OperationCapability[] {
     const workerReady = ctx.runtimeProfile !== 'base_chatui' && ctx.sandboxAvailable;
-    const metadataOnly = Boolean(documentFormatConstraint(this.format, ctx.filename ?? '', 'input', ctx.previewKind, ctx.content));
+    const metadataOnly = Boolean(
+      documentFormatConstraint(this.format, ctx.filename ?? '', 'input', ctx.previewKind, ctx.content, ctx.imageAnimation)
+    );
     const operations: OperationCapability[] = [
       { operation: 'view', availability: 'supported', scope: 'ui_view_only' },
       ...DOCUMENT_ACTIONS[this.format].map((operation): OperationCapability => {
         const workspaceExport = operation.startsWith('export:') && ['pptx', 'docx', 'xlsx', 'pdf'].includes(this.format);
         const scope = DIRECT_EDITOR_OPERATIONS.has(operation) || operation === 'structure' || operation === 'read_range' || workspaceExport
           ? 'mcp_and_ui' : 'mcp_only';
-        const constraint = documentFormatConstraint(this.format, ctx.filename ?? '', operation, ctx.previewKind, ctx.content);
+        const constraint = documentFormatConstraint(
+          this.format,
+          ctx.filename ?? '',
+          operation,
+          ctx.previewKind,
+          ctx.content,
+          ctx.imageAnimation
+        );
         if (constraint) return { operation, availability: 'unsupported_by_format', scope, notes: constraint };
         const notes = LIMITED_OPERATIONS[operation];
         if (!workerReady && this.hasOfficeReadFallback(ctx.filename ?? '') && ['structure', 'read_range'].includes(operation)) {
@@ -809,12 +909,13 @@ export class FormatAdapterRegistry {
     sandboxIsolation: SandboxIsolationKind;
     stagingIsolation: StagingIsolationKind;
     content?: Buffer;
+    imageAnimation?: ImageAnimationInspection;
   }): ArtifactCapabilitiesResponse {
     const adapter = this.resolve(params.filename, params.previewKind);
     const directEditSupported =
       adapter.directEditUiSupported &&
-      !documentFormatConstraint(adapter.format, params.filename, 'input', params.previewKind, params.content) &&
-      !documentFormatConstraint(adapter.format, params.filename, 'input_edit', params.previewKind, params.content) &&
+      !documentFormatConstraint(adapter.format, params.filename, 'input', params.previewKind, params.content, params.imageAnimation) &&
+      !documentFormatConstraint(adapter.format, params.filename, 'input_edit', params.previewKind, params.content, params.imageAnimation) &&
       (!adapter.requiresExternalWorker || (params.runtimeProfile !== 'base_chatui' && params.sandboxIsolation !== 'sandbox_required_blocked'));
     const supported = adapter.targetPinSupported
       ? selectorsForFormat(adapter.format, params.filename, params.previewKind)
@@ -831,6 +932,7 @@ export class FormatAdapterRegistry {
       sandboxAvailable: params.sandboxIsolation !== 'sandbox_required_blocked',
       strictSandbox: params.sandboxIsolation === 'bwrap',
       content: params.content,
+      imageAnimation: params.imageAnimation,
     }).filter(entry => entry.operation !== 'target_pin' || !adapter.targetPinSupported);
     if (adapter.targetPinSupported) {
       operations.push({

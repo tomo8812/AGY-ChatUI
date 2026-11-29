@@ -7,7 +7,7 @@ import type {
   TargetResolutionResult,
   TargetSelector,
 } from '../types.js';
-import { browserVerifyCapability, sha256Buffer, splitLines, type AdapterCapabilityContext, type AdapterFileMeta, type FormatAdapter } from './base.js';
+import { browserVerifyCapability, literalSearchReplace, sha256Buffer, splitLines, type AdapterCapabilityContext, type AdapterFileMeta, type FormatAdapter } from './base.js';
 import { verifySvg } from './svg-verifier.js';
 
 import { editMarkup, elementMetadata, markupCapabilities, markupElements } from './markup-edit.js';
@@ -107,10 +107,7 @@ export class SvgAdapter implements FormatAdapter {
       if (op.op === 'replace_source' && typeof op.content === 'string') {
         text = op.content;
       } else if (op.op === 'search_replace' && typeof op.search === 'string' && typeof op.replace === 'string') {
-        if (!text.includes(op.search)) {
-          throw new ArtifactError('SEARCH_NOT_FOUND', 'SVG search target not found.', 409);
-        }
-        text = text.replace(op.search, op.replace);
+        text = literalSearchReplace(text, op.search, op.replace, Boolean(op.all));
       } else {
         const edited = editMarkup(text, op, 'svg');
         if (edited !== undefined) {

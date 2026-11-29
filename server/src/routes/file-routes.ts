@@ -344,6 +344,43 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     }
   });
 
+  // Immutable revision-pinned dependency blob endpoint (serves saved dependency blobs even without a standalone image artifact)
+  app.get('/api/files/:artifactId/revisions/:rev/dep', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { artifactId, rev: revParam } = req.params as { artifactId: string; rev: string };
+    const query = req.query as { path?: string; d?: string };
+    const revNum = Number.parseInt(revParam, 10);
+    if (!Number.isInteger(revNum) || revNum < 1) {
+      return reply.code(400).send({ error: 'INVALID_REVISION' });
+    }
+    if (!query.path || typeof query.path !== 'string') {
+      return reply.code(400).send({ error: 'INVALID_PATH', message: '依存パスが指定されていません。' });
+    }
+    try {
+      const dep = artifactService.getRevisionDependencyBlob(session.user.id, artifactId, revNum, query.path);
+      const expectedD = dep.dependencyManifestHash ? dep.dependencyManifestHash.slice(0, 8) : null;
+      const immutable = !expectedD || !query.d || query.d === expectedD;
+      const etag = `"dep-${dep.sha256.slice(0, 24)}"`;
+      reply.header('ETag', etag);
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('X-Artifact-Revision', String(revNum));
+      reply.header('X-Artifact-Sha256', dep.sha256);
+      reply.header('X-Artifact-Dependency-Path', dep.relPath);
+      if (dep.mimeType === 'image/svg+xml' || dep.mimeType === 'text/html') {
+        reply.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+      }
+      reply.header('Cache-Control', immutable ? 'private, max-age=31536000, immutable' : 'private, no-cache');
+      if (req.headers['if-none-match'] === etag) {
+        return reply.code(304).send();
+      }
+      reply.type(dep.mimeType);
+      return reply.send(fs.createReadStream(dep.blobPath));
+    } catch (err) {
+      return sendArtifactError(reply, err);
+    }
+  });
+
   app.get('/api/files/:artifactId/content', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;

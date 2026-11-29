@@ -80,8 +80,11 @@ export const SpatialPinOverlay: React.FC<SpatialPinOverlayProps> = ({
     const y = Math.min(from.y, to.y);
     const width = Math.abs(from.x - to.x);
     const height = Math.abs(from.y - to.y);
-    if (mode === 'region' && (width < 0.002 || height < 0.002)) return;
-    setSelection({ start: from, end: to });
+    if (mode === 'region' && (width < 0.002 || height < 0.002)) {
+      setSelection(null);
+      return;
+    }
+    setSelection(null);
     onCommit(mode === 'pin' ? { x: to.x, y: to.y, width: 0, height: 0 } : { x, y, width, height });
   };
 

@@ -23,6 +23,8 @@ export interface WorkspaceModuleProps {
   onTarget:(target:WorkspaceTarget|null)=>void;
   jumpTarget?:WorkspaceJump;
   beginTargetSelection:()=>()=>boolean;
+  onOpenArtifact?:(artifact:ArtifactRecord)=>void;
+  onResolveError?:(message:string)=>void;
 }
 export interface WorkspaceModule {
   Component:ComponentType<WorkspaceModuleProps>;

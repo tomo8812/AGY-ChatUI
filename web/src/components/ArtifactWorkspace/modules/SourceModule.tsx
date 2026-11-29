@@ -16,7 +16,7 @@ import { workspaceApi } from '../../../api/workspace';
 import { assertRevision } from '../useRevisionResource';
 import {SourceEditor,type SourceEditorHandle} from '../../shared-ui/editor/SourceEditor';
 
-export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onDraft,onTarget,beginTargetSelection,jumpTarget}:WorkspaceModuleProps){
+export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onDraft,onTarget,beginTargetSelection,jumpTarget,onOpenArtifact,onResolveError}:WorkspaceModuleProps){
   const resource=useRevisionResource(artifact,'source',async signal=>{
     const response=await fetch(buildArtifactContentUrl(artifact),{credentials:'include',signal});
     if(!response.ok)throw Error('ファイルを取得できませんでした。');
@@ -130,7 +130,7 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
     )}
     {resource.data!==null&&<div className={'workspace-source'+(markdown&&mode==='edit'?' split':'')}>
       {mode!=='view'?<SourceEditor onSelectionChange={pin.selection.invalidate} editorRef={editor} language={language} value={mode==='pin'?text:value} readOnly={mode!=='edit'||editingLocked||!resource.ready} onChange={content=>{if(artifact.revision!==undefined)onDraft(artifact.revision,content===text?null:{key:'source',label:'ソースの変更',operation:{op:'replace_source',content}},'source')}}/>:null}
-      {(mode==='view'||markdown&&mode==='edit')&&<div className="workspace-source-preview" ref={preview}>{markdown?<MarkdownContent content={previewValue} chatId={artifact.chatId}/>:<CodeBlock code={value} language={language}/>}</div>}
+      {(mode==='view'||markdown&&mode==='edit')&&<div className="workspace-source-preview" ref={preview}>{markdown?<MarkdownContent content={previewValue} chatId={artifact.chatId} artifactContext={{artifactId:artifact.id,scopeKind:artifact.chatId?'chat':'project',relPath:artifact.relPath,revision:artifact.revision??1,dependencyManifestHash:artifact.dependencyManifestHash??null}} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError}/>:<CodeBlock code={value} language={language}/>}</div>}
     </div>}
   </UnifiedViewerZoomShell>
 }

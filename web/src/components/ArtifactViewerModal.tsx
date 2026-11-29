@@ -41,6 +41,7 @@ interface ArtifactViewerModalProps {
   onClose: () => void;
   onCopiedToProject?: (project: ProjectRecord, filename: string) => void;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
+  pinnedRevision?: boolean;
 }
 
 interface MediaZoomViewerProps {
@@ -616,6 +617,7 @@ export const ArtifactViewerModal: React.FC<ArtifactViewerModalProps> = ({
   onClose,
   onCopiedToProject,
   onOpenArtifact,
+  pinnedRevision = false,
 }) => {
   const versionKey = artifactVersionKey(artifact);
   const contentUrl = useMemo(
@@ -954,6 +956,14 @@ export const ArtifactViewerModal: React.FC<ArtifactViewerModalProps> = ({
           <MarkdownContent
             content={textContent ?? ''}
             chatId={artifact.chatId}
+            artifactContext={{
+              artifactId: artifact.id,
+              scopeKind: artifact.chatId ? 'chat' : 'project',
+              relPath: artifact.relPath,
+              revision: artifact.revision ?? 1,
+              dependencyManifestHash: artifact.dependencyManifestHash ?? null,
+              pinnedRevision,
+            }}
             onOpenArtifact={(nextArt) => {
               setLinkError(null);
               onOpenArtifact?.(nextArt);

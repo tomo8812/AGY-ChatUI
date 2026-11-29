@@ -33,7 +33,7 @@ function stripQueryAndHash(raw: string): string {
   return raw.split('#')[0].split('?')[0].trim();
 }
 
-function resolveRelativeFrom(baseRelPath: string, rawRef: string): string | null {
+export function resolveRelativeFrom(baseRelPath: string, rawRef: string): string | null {
   if (!isRelativeAssetRef(rawRef)) return null;
   let clean: string;
   try {
@@ -41,10 +41,12 @@ function resolveRelativeFrom(baseRelPath: string, rawRef: string): string | null
   } catch {
     return null;
   }
-  if (!clean || /[\\\0]/.test(clean)) return null;
+  if (!clean || /[\\\0]/.test(clean) || path.posix.isAbsolute(clean)) return null;
   const baseDir = path.posix.dirname(baseRelPath);
-  const joined = baseDir === '.' ? clean : path.posix.join(baseDir, clean);
-  if (joined.startsWith('..') || path.posix.isAbsolute(joined)) return null;
+  const joined = baseDir === '.' ? path.posix.normalize(clean) : path.posix.normalize(path.posix.join(baseDir, clean));
+  if (!joined || joined === '.' || joined === '..' || joined.startsWith('../') || path.posix.isAbsolute(joined)) {
+    return null;
+  }
   try {
     return normalizeRelPath(joined);
   } catch {
@@ -99,11 +101,51 @@ function getElementText(el: HtmlTree.Element): string {
 }
 
 function extractSrcsetUrls(val: string): string[] {
-  if (!val || val.includes('data:')) return [];
-  return val
-    .split(',')
-    .map((candidate) => candidate.trim().split(/\s+/)[0])
-    .filter(Boolean);
+  if (!val) return [];
+  const urls: string[] = [];
+  const len = val.length;
+  let pos = 0;
+  const isWs = (ch: string) => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+
+  while (pos < len) {
+    // 1. Skip leading whitespace and commas
+    while (pos < len && (isWs(val[pos]) || val[pos] === ',')) pos++;
+    if (pos >= len) break;
+
+    // 2. Collect URL token (non-whitespace sequence)
+    const start = pos;
+    while (pos < len && !isWs(val[pos])) pos++;
+    let url = val.slice(start, pos);
+
+    // Per HTML spec: if URL ends with ',', strip trailing commas and move directly to next candidate
+    if (url.endsWith(',')) {
+      url = url.replace(/,+$/, '');
+      if (url && !/^data:/i.test(url)) {
+        urls.push(url);
+      }
+      continue;
+    }
+
+    if (url && !/^data:/i.test(url)) {
+      urls.push(url);
+    }
+
+    // 3. Skip descriptors until next unparenthesized comma
+    let inParens = false;
+    while (pos < len) {
+      const ch = val[pos];
+      if (ch === '(') {
+        inParens = true;
+      } else if (ch === ')') {
+        inParens = false;
+      } else if (ch === ',' && !inParens) {
+        pos++;
+        break;
+      }
+      pos++;
+    }
+  }
+  return urls;
 }
 
 function extractHtmlRefs(text: string): string[] {
@@ -258,9 +300,7 @@ export function scanArtifactDependencies(params: {
       if (!entries.has(resolvedRel)) {
         const { mimeType } = detectMimeAndPreviewKind(path.basename(resolvedRel));
         try {
-          const read = readContainedRegularFileNoFollowStable(params.rootDir, resolvedRel, {
-            maxBytes: 25 * 1024 * 1024,
-          });
+          const read = readContainedRegularFileNoFollowStable(params.rootDir, resolvedRel);
           entries.set(resolvedRel, {
             relPath: resolvedRel,
             status: 'present',
@@ -270,15 +310,20 @@ export function scanArtifactDependencies(params: {
             mimeType,
           });
           depBuffers.set(resolvedRel, read.buffer);
-        } catch {
-          entries.set(resolvedRel, {
-            relPath: resolvedRel,
-            status: 'missing',
-            sha256: null,
-            blobSha256: null,
-            sizeBytes: 0,
-            mimeType,
-          });
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code === 'ENOENT' || code === 'ENOTDIR') {
+            entries.set(resolvedRel, {
+              relPath: resolvedRel,
+              status: 'missing',
+              sha256: null,
+              blobSha256: null,
+              sizeBytes: 0,
+              mimeType,
+            });
+          } else {
+            throw err;
+          }
         }
       }
 

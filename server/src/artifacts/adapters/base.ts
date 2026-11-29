@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { PreviewKind } from '../../types.js';
+import { ArtifactError } from '../errors.js';
 import type {
   AdapterEditResult,
   AdapterExportResult,
@@ -22,6 +23,8 @@ export interface AdapterFileMeta {
   dependencies?: Array<{ relPath: string; status: 'present' | 'missing' | 'outside_root' }>;
 }
 
+export type ImageAnimationInspection = 'static' | 'animated' | 'indeterminate';
+
 export interface AdapterCapabilityContext {
   runtimeProfile: RuntimeProfile;
   sandboxAvailable: boolean;
@@ -29,6 +32,7 @@ export interface AdapterCapabilityContext {
   filename?: string;
   previewKind?: PreviewKind;
   content?: Buffer;
+  imageAnimation?: ImageAnimationInspection;
 }
 
 export interface FormatAdapter {
@@ -73,6 +77,53 @@ export function sha256Buffer(buf: Buffer): string {
 
 export function splitLines(text: string): string[] {
   return text.replace(/\r\n/g, '\n').split('\n');
+}
+
+/**
+ * Performs literal string replacement without JavaScript `$&` / `$$` / `$1` replacement-pattern expansion.
+ * Matches single-occurrence and all-occurrences behavior consistently.
+ */
+export function literalSearchReplace(text: string, search: string, replace: string, all = false): string {
+  if (!search || !text.includes(search)) {
+    throw new ArtifactError('SEARCH_NOT_FOUND', 'Search target not found in file.', 409);
+  }
+  if (all) {
+    return text.split(search).join(replace);
+  }
+  const idx = text.indexOf(search);
+  return text.slice(0, idx) + replace + text.slice(idx + search.length);
+}
+
+/**
+ * Replaces logical 1-based line range [startLine, endLine] while preserving all bytes and
+ * CRLF/LF/mixed line endings outside the specified range.
+ */
+export function replaceLineRangePreservingLineEndings(
+  text: string,
+  startLineRaw: number,
+  endLineRaw: number,
+  replacementContent: string
+): string {
+  const spans: Array<{ start: number; contentEnd: number }> = [];
+  let lineStart = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === 13 /* \r */ && text.charCodeAt(i + 1) === 10 /* \n */) {
+      spans.push({ start: lineStart, contentEnd: i });
+      i += 1;
+      lineStart = i + 1;
+    } else if (ch === 10 /* \n */) {
+      spans.push({ start: lineStart, contentEnd: i });
+      lineStart = i + 1;
+    }
+  }
+  spans.push({ start: lineStart, contentEnd: text.length });
+
+  const startLine = Math.max(1, Number.isFinite(startLineRaw) ? Math.trunc(startLineRaw) : 1);
+  const endLine = Math.min(spans.length, Math.max(startLine, Number.isFinite(endLineRaw) ? Math.trunc(endLineRaw) : startLine));
+  const replaceStart = spans[startLine - 1].start;
+  const replaceEnd = spans[endLine - 1].contentEnd;
+  return text.slice(0, replaceStart) + replacementContent + text.slice(replaceEnd);
 }
 
 export function isSha256(value: unknown): value is string {

@@ -552,15 +552,28 @@ export class AcpClientManager {
    */
   resolveUnambiguousTurnForMcp(workerKey: string): { assistantMessageId: string; runId: string } | null {
     const worker = this.workers.get(workerKey);
-    if (!worker || !worker.activeTurn) return null;
-    if (worker.backgroundBridge && worker.backgroundBridge !== worker.activeTurn) return null;
-    if (worker.activeTurn.backgroundWorkCount > 0) return null;
-    for (const sub of worker.activeTurn.subagents.values()) {
-      if (sub.state === 'running' || sub.state === 'requires_action') return null;
+    const activeTurn = worker?.activeTurn;
+    if (!worker || !activeTurn || !activeTurn.assistantMessageId || activeTurn.initialPromptDone) {
+      return null;
+    }
+    if (this.db.getRun(worker.userId, activeTurn.runId)?.status === 'cancelled') {
+      return null;
+    }
+    if (activeTurn.backgroundWorkCount > 0) return null;
+    for (const sub of activeTurn.subagents.values()) {
+      if (sub.state === 'running' || sub.state === 'requires_action' || sub.state === 'unknown') {
+        return null;
+      }
+    }
+    // Reject if any other bridge (including a cancelled turn with residual in-flight work or a background bridge) is still busy.
+    // Settled historical bridges (even if cancelled in the past) do not create ambiguity for a new sole turn.
+    for (const bridge of this.getBridgesNewestFirst(worker)) {
+      if (bridge === activeTurn) continue;
+      if (this.isBridgeBusy(bridge)) return null;
     }
     return {
-      assistantMessageId: worker.activeTurn.assistantMessageId,
-      runId: worker.activeTurn.runId,
+      assistantMessageId: activeTurn.assistantMessageId,
+      runId: activeTurn.runId,
     };
   }
 
@@ -2112,12 +2125,8 @@ export class AcpClientManager {
           chatId,
           tentativeTurn: () => {
             if (!workerRef) return null;
-            const turn = this.resolveBridgeForElicitation(workerRef);
-            if (!turn || !turn.assistantMessageId || turn.initialPromptDone || this.getBridgesNewestFirst(workerRef).some((bridge) =>
-              this.db.getRun(userId, bridge.runId)?.status === 'cancelled' ||
-              [...bridge.subagents.values()].some(({ state }) =>
-                state === 'running' || state === 'requires_action' || state === 'unknown'))) return null;
-            return { messageId: turn.assistantMessageId, runId: turn.runId };
+            const resolved = this.resolveUnambiguousTurnForMcp(`${userId}:${chatId}`);
+            return resolved ? { messageId: resolved.assistantMessageId, runId: resolved.runId } : null;
           },
         }, mcpServers).catch((error) => {
           console.warn('[acp] Built-in MCP listener could not start:', error);

@@ -475,7 +475,7 @@ export class CsvAdapter implements FormatAdapter {
       }
     }
 
-    const out = serializeCsvRows(rows, delimiter) + '\n';
+    const out = rows.length > 0 ? serializeCsvRows(rows, delimiter) + '\n' : '';
     return {
       buffer: Buffer.from(out, 'utf8'),
       summary: `Updated CSV (${operations.length} op${operations.length === 1 ? '' : 's'})`,

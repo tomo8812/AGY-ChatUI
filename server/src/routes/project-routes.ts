@@ -172,6 +172,46 @@ export async function registerProjectRoutes(app: FastifyInstance, deps: ProjectR
     return reply.code(201).send({ project: full, uploaded });
   });
 
+  app.patch('/api/projects/:projectId/files/:fileId', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { projectId, fileId } = req.params as { projectId: string; fileId: string };
+    const parsed = z
+      .object({
+        relPath: z.string().min(1).max(500).optional(),
+        filename: z.string().min(1).max(255).optional(),
+        expectedRevision: z.number().int().positive().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      })
+      .refine((v) => v.relPath !== undefined || v.filename !== undefined, {
+        message: 'relPath または filename の指定が必要です。',
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', message: '入力値が不正です。' });
+    }
+    try {
+      const result = await artifactService.renameProjectFile({
+        userId: session.user.id,
+        projectId,
+        fileId,
+        newRelPath: parsed.data.relPath,
+        newFilename: parsed.data.filename,
+        expectedRevision: parsed.data.expectedRevision,
+        idempotencyKey: parsed.data.idempotencyKey,
+        actorKind: 'user',
+        actorId: session.user.id,
+        assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
+      });
+      return result;
+    } catch (err) {
+      if (isArtifactError(err)) {
+        return reply.code(err.statusCode).send({ error: err.code, message: err.message, details: err.details });
+      }
+      throw err;
+    }
+  });
+
   app.delete('/api/projects/:projectId/files/:fileId', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;

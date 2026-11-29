@@ -46,12 +46,29 @@ export interface CommitRecoveryHost {
   finalizeDeleteStageT6InTx?(journal: ArtifactCommitJournalRow): {
     envelopes: ReturnType<AppDatabase['insertSyncEventInTx']>[];
   };
+  inspectRenameTarget?(journal: ArtifactCommitJournalRow): {
+    status: 'not_started' | 'linked_both' | 'renamed' | 'indeterminate';
+    detail: string;
+  };
+  completeRenameUnlinkOld?(journal: ArtifactCommitJournalRow): { ok: true } | { ok: false; reason: string };
+  finalizeRenameStageT6InTx?(journal: ArtifactCommitJournalRow): {
+    artifact: ArtifactRecord;
+    envelopes: ReturnType<AppDatabase['insertSyncEventInTx']>[];
+  };
   recordExternalSyncOnRecovery(params: {
     userId: string;
     artifactId: string;
     rootDir: string;
     relPath: string;
     strict?: boolean;
+  }): boolean;
+  ingestExternalCreatedFileOnRecovery?(params: {
+    userId: string;
+    scopeKind: ArtifactScopeKind;
+    chatId: string | null;
+    projectId: string | null;
+    rootDir: string;
+    relPath: string;
   }): boolean;
 }
 
@@ -192,6 +209,17 @@ export function recoverPendingCommits(host: CommitRecoveryHost): RecoveryReport 
 
   const syncExternal = (j: ArtifactCommitJournalRow, rootDir: string | null) => {
     if (!rootDir) throw new Error('Cannot resolve scope for commit recovery');
+    if (j.isCreate) {
+      host.ingestExternalCreatedFileOnRecovery?.({
+        userId: j.userId,
+        scopeKind: j.scopeKind,
+        chatId: j.chatId,
+        projectId: j.projectId,
+        rootDir,
+        relPath: j.relPath,
+      });
+      return;
+    }
     host.recordExternalSyncOnRecovery({
       userId: j.userId, artifactId: j.artifactId, rootDir, relPath: j.relPath, strict: true,
     });
@@ -208,7 +236,7 @@ export function recoverPendingCommits(host: CommitRecoveryHost): RecoveryReport 
 
   const markTerminal = (j: ArtifactCommitJournalRow, state: 'aborted' | 'ambiguous_quarantined',
     note: string, syncExternalAfter: boolean) => {
-    const needsExternalSync = syncExternalAfter && !j.isCreate;
+    const needsExternalSync = syncExternalAfter;
     const now = Date.now();
     host.db.db.exec('BEGIN IMMEDIATE;');
     try {
@@ -434,6 +462,75 @@ export function recoverPendingCommits(host: CommitRecoveryHost): RecoveryReport 
         }
       }
 
+      // 1c. Journaled project file rename (rename_project_file)
+      if (j.operationType === 'rename_project_file' && host.finalizeRenameStageT6InTx) {
+        const inspection = host.inspectRenameTarget
+          ? host.inspectRenameTarget(j)
+          : { status: 'indeterminate' as const, detail: 'no_rename_inspector' };
+
+        const rollForwardRenameToT6 = (unlinkOldFirst: boolean) => {
+          if (unlinkOldFirst) {
+            if (!host.completeRenameUnlinkOld) {
+              markQuarantined(j, 'rename_unlink_old_unavailable');
+              return;
+            }
+            const cleaned = host.completeRenameUnlinkOld(j);
+            if (!cleaned.ok) {
+              markQuarantined(j, `rename_unlink_old_aborted:${cleaned.reason}`);
+              return;
+            }
+          }
+          let envelopes: ReturnType<AppDatabase['insertSyncEventInTx']>[] = [];
+          host.db.db.exec('BEGIN IMMEDIATE;');
+          try {
+            const finalized = host.finalizeRenameStageT6InTx!(j);
+            envelopes = finalized.envelopes;
+            host.db.db.exec('COMMIT;');
+          } catch (err) {
+            host.db.db.exec('ROLLBACK;');
+            throw err;
+          }
+          for (const envelope of envelopes) {
+            host.hub.broadcastPersistedEvent(envelope);
+          }
+          host.db.db.prepare('DELETE FROM artifact_commit_journal WHERE commit_id = ?').run(j.commitId);
+          report.rolledForward += 1;
+        };
+
+        if (j.state === 'prepared') {
+          if (inspection.status === 'not_started') {
+            markAborted(j, 'rename_aborted_before_link');
+          } else {
+            markQuarantined(j, `rename_prepared_${inspection.status}:${inspection.detail}`);
+          }
+          continue;
+        }
+
+        if (j.state === 'replacing') {
+          if (inspection.status === 'not_started') {
+            markAborted(j, 'rename_aborted_source_intact');
+          } else if (inspection.status === 'linked_both') {
+            rollForwardRenameToT6(true);
+          } else if (inspection.status === 'renamed') {
+            rollForwardRenameToT6(false);
+          } else {
+            markQuarantined(j, `rename_replacing_${inspection.status}:${inspection.detail}`);
+          }
+          continue;
+        }
+
+        if (j.state === 'file_replaced') {
+          if (inspection.status === 'renamed') {
+            rollForwardRenameToT6(false);
+          } else if (inspection.status === 'linked_both') {
+            rollForwardRenameToT6(true);
+          } else {
+            markQuarantined(j, `rename_file_replaced_${inspection.status}:${inspection.detail}`);
+          }
+          continue;
+        }
+      }
+
       // ARCH-05 & SEC-10: Use ONLY the isolation mode recorded at commit time (T1).
       // If unknown/null or non_isolated_same_uid, NEVER assume mount isolation.
       const isMountIsolated = j.stagingIsolationMode === 'bwrap_mount_isolated';
@@ -463,7 +560,7 @@ export function recoverPendingCommits(host: CommitRecoveryHost): RecoveryReport 
           markQuarantined(
             j,
             !stageIntact ? 'prepared_stage_tampered_or_missing' : 'prepared_target_changed',
-            !j.isCreate && !targetUnchanged
+            !targetUnchanged
           );
         }
         continue;

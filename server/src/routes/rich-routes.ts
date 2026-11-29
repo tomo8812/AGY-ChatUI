@@ -4,7 +4,7 @@ import type { RichNode, RichStateValue } from '../../../shared/rich-schema.js';
 import { RichExprError } from '../rich/rich-expr-evaluator.js';
 import { isArtifactError } from '../artifacts/errors.js';
 import { RichContentError, type RichContentService } from '../rich/rich-content-service.js';
-import { requireAuth, type RouteDeps } from './auth-routes.js';
+import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
 
 export interface RichRouteDeps extends RouteDeps {
   richContentService: RichContentService;
@@ -206,6 +206,7 @@ export async function registerRichRoutes(app: FastifyInstance, deps: RichRouteDe
         actorKind: 'user',
         actorId: session.user.id,
         idempotencyKey: parsed.data.idempotencyKey,
+        assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
       });
       return reply.code(201).send(saved);
     } catch (err) {

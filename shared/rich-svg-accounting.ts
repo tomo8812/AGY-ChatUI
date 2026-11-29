@@ -21,6 +21,27 @@ export function wrapDiagramLabel(text: string, limit: number): string[] {
   return lines;
 }
 
+export function countSvgSceneElement(el: { tooltip?: unknown }): number {
+  return el.tooltip ? 2 : 1;
+}
+
+export function countSanitizedSvgMarkupElements(svgMarkup: string): number {
+  if (!svgMarkup) return 0;
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const parsed = new DOMParser().parseFromString(svgMarkup, 'image/svg+xml');
+      const root = parsed.documentElement;
+      if (root && root.tagName.toLowerCase() === 'svg') {
+        return root.querySelectorAll('*').length;
+      }
+    } catch {
+      // fall back to tag count
+    }
+  }
+  const matches = svgMarkup.match(/<[a-zA-Z][a-zA-Z0-9:_-]*(?=[\s/>])/g);
+  return matches ? Math.max(0, matches.length - 1) : 0;
+}
+
 export function countDiagramSvgElements(
   vertices: ReadonlyArray<{ label: string; sublabel?: string }>,
   edges: ReadonlyArray<{ label?: string }>,

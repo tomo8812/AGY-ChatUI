@@ -72,6 +72,6 @@ export function RequestRevisionComparison({ artifact, request, onClose }: {
         {patch && <DiffPatchView versionKey={artifact.id + ':' + request.baseRevision + ':' + request.appliedRevision} patch={patch}/>}
       </div>
     </ModalDialog>
-    {preview && <ArtifactViewerModal artifact={preview} projects={[]} onClose={() => setPreview(undefined)}/>}
+    {preview && <ArtifactViewerModal artifact={preview} projects={[]} pinnedRevision onClose={() => setPreview(undefined)}/>}
   </>;
 }

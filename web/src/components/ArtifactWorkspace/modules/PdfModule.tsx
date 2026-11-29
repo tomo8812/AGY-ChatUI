@@ -22,7 +22,7 @@ interface PdfTargetMetaResponse {
   } | null;
 }
 
-export function PdfModule({ artifact, mode, capabilities, onTarget, beginTargetSelection, jumpTarget }: WorkspaceModuleProps) {
+export function PdfModule({ artifact, mode, capabilities, target, onTarget, beginTargetSelection, jumpTarget }: WorkspaceModuleProps) {
   const pin = useRegisteredPinModes({
     format: 'pdf',
     filename: artifact.filename,
@@ -66,7 +66,13 @@ export function PdfModule({ artifact, mode, capabilities, onTarget, beginTargetS
           throw Error('指定領域の識別情報を取得できませんでした。再度選択してください。');
         }
         selector.kind = isPoint ? 'pdf_pin' : 'pdf_region';
-        contentCoords = { pageIndex, unit: 'pt', ...(isPoint ? { xPt: rectPt[0], yPt: rectPt[1] } : { rectPt }) };
+        contentCoords = {
+          pageIndex,
+          unit: 'pt',
+          widthPt: location.pageWidth,
+          heightPt: location.pageHeight,
+          ...(isPoint ? { xPt: rectPt[0], yPt: rectPt[1] } : { rectPt }),
+        };
         Object.assign(selector, isPoint ? { xPt: rectPt[0], yPt: rectPt[1] } : { rectPt }, { expectedRegionDigest: regionDigest });
       }
       if (!isCurrent()) return;
@@ -105,6 +111,7 @@ export function PdfModule({ artifact, mode, capabilities, onTarget, beginTargetS
       )}
       <PdfCanvasViewer
         jumpLocation={jumpTarget?.coords}
+        selectedLocation={mode === 'pin' ? target?.contentCoords : undefined}
         url={buildArtifactContentUrl(artifact)}
         downloadUrl={buildArtifactContentUrl(artifact, { download: true })}
         filename={artifact.filename}

@@ -10,6 +10,8 @@ import type {
   TargetSelector,
 } from '../types.js';
 import {
+  literalSearchReplace,
+  replaceLineRangePreservingLineEndings,
   resolveTextSnippetByContext,
   sha256Text,
   splitLines,
@@ -167,16 +169,11 @@ export class MermaidAdapter implements FormatAdapter {
       if (op.op === 'replace_source' && typeof op.content === 'string') {
         text = op.content;
       } else if (op.op === 'replace_range') {
-        const lines = splitLines(text);
-        const startLine = Math.max(1, Number(op.startLine ?? 1));
-        const endLine = Math.min(lines.length, Math.max(startLine, Number(op.endLine ?? startLine)));
-        lines.splice(startLine - 1, endLine - startLine + 1, ...splitLines(String(op.content ?? '')));
-        text = lines.join('\n');
+        const startLine = Number(op.startLine ?? 1);
+        const endLine = Number(op.endLine ?? startLine);
+        text = replaceLineRangePreservingLineEndings(text, startLine, endLine, String(op.content ?? ''));
       } else if (op.op === 'search_replace' && typeof op.search === 'string' && typeof op.replace === 'string') {
-        if (!text.includes(op.search)) {
-          throw new ArtifactError('SEARCH_NOT_FOUND', 'Mermaid search target not found.', 409);
-        }
-        text = text.replace(op.search, op.replace);
+        text = literalSearchReplace(text, op.search, op.replace, Boolean(op.all));
       } else {
         const edited = editMermaidStructure(text, op);
         if (edited !== undefined) {

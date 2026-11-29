@@ -265,9 +265,10 @@ export const PdfCanvasViewer: React.FC<{
   onSelectPage?: (pageIndex: number, pageCount: number, readPage?:()=>Promise<string>) => void;
   enhancedNavigation?: boolean;
   jumpLocation?:Record<string,unknown>;
+  selectedLocation?:Record<string,unknown>;
   selectionMode?:LocationSelection;
   onSelectLocation?:(location:PdfLocation,readPage:()=>Promise<string>)=>void;
-}> = React.memo(({ url, downloadUrl, filename, documentKey = url, onSelectPage, enhancedNavigation=false, selectionMode, onSelectLocation, jumpLocation }) => {
+}> = React.memo(({ url, downloadUrl, filename, documentKey = url, onSelectPage, enhancedNavigation=false, selectionMode, onSelectLocation, jumpLocation, selectedLocation }) => {
   const [navigation,setNavigation]=useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
@@ -1134,17 +1135,18 @@ export const PdfCanvasViewer: React.FC<{
   };
 
   const highlightedForPage = (spec: { pageNum: number; naturalWidth: number; naturalHeight: number }): NormalizedArea | null => {
-    if (!jumpLocation || jumpLocation.pageIndex !== spec.pageNum - 1) return null;
-    const widthPt = typeof jumpLocation.widthPt === 'number' && jumpLocation.widthPt > 0 ? jumpLocation.widthPt : spec.naturalWidth;
-    const heightPt = typeof jumpLocation.heightPt === 'number' && jumpLocation.heightPt > 0 ? jumpLocation.heightPt : spec.naturalHeight;
-    if (Array.isArray(jumpLocation.rectPt) && jumpLocation.rectPt.length === 4) {
-      const [x, y, w, h] = jumpLocation.rectPt.map(Number);
+    const activeLocation = selectedLocation ?? jumpLocation;
+    if (!activeLocation || activeLocation.pageIndex !== spec.pageNum - 1) return null;
+    const widthPt = typeof activeLocation.widthPt === 'number' && activeLocation.widthPt > 0 ? activeLocation.widthPt : spec.naturalWidth;
+    const heightPt = typeof activeLocation.heightPt === 'number' && activeLocation.heightPt > 0 ? activeLocation.heightPt : spec.naturalHeight;
+    if (Array.isArray(activeLocation.rectPt) && activeLocation.rectPt.length === 4) {
+      const [x, y, w, h] = activeLocation.rectPt.map(Number);
       if ([x, y, w, h].every(Number.isFinite)) {
         return { x: x / widthPt, y: y / heightPt, width: w / widthPt, height: h / heightPt };
       }
     }
-    if (typeof jumpLocation.xPt === 'number' && typeof jumpLocation.yPt === 'number') {
-      return { x: jumpLocation.xPt / widthPt, y: jumpLocation.yPt / heightPt, width: 0, height: 0 };
+    if (typeof activeLocation.xPt === 'number' && typeof activeLocation.yPt === 'number') {
+      return { x: activeLocation.xPt / widthPt, y: activeLocation.yPt / heightPt, width: 0, height: 0 };
     }
     return null;
   };

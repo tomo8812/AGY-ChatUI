@@ -1,6 +1,8 @@
 import { isRichExpressionValue, richCollectionIsValid, visitRichNodeStaticFields, visitRichNodeValues } from './rich-node-contract.js';
 import { isRichChartPoint, resolveRichChartPoint } from '../../../shared/rich-chart-display.js';
-import { countChartSvgElements, countDiagramSvgElements } from '../../../shared/rich-svg-accounting.js';
+import { countChartSvgElements, countDiagramSvgElements, countSvgSceneElement } from '../../../shared/rich-svg-accounting.js';
+import { validateRichMarkdownContent, validateRichMermaidCode } from '../../../shared/rich-content-validation.js';
+export { validateRichMarkdownContent, validateRichMermaidCode };
 import { mapRichNodeChildren } from './rich-node-tree.js';
 import type {
   RichAction,
@@ -173,85 +175,6 @@ export function isValidHttpUrl(raw: string): boolean {
   } catch {
     return false;
   }
-}
-
-export function validateRichMarkdownContent(content: string): string | null {
-  // Rich UI strict markdown mode: forbid raw HTML tags and external/data image URLs
-  if (
-    /<\/?(?:script|iframe|object|embed|svg|foreignobject|img|style|link|meta|form|input|a|base|video|audio|source|button|textarea|select)\b/i.test(
-      content
-    )
-  ) {
-    return 'Raw HTML elements are forbidden inside rich UI markdown nodes.';
-  }
-  if (/\son[a-z]+\s*=/i.test(content)) {
-    return 'Inline event handlers are forbidden inside rich UI markdown nodes.';
-  }
-  const normalizeScheme = (raw: string): string =>
-    raw
-      .replace(/^<|>$/g, '')
-      .replace(/[\x00-\x20]+/g, '')
-      .toLowerCase();
-
-  // Markdown image syntax ![alt](url)
-  const imgMatches = content.matchAll(/!\[[^\]]*\]\(\s*([^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g);
-  for (const m of imgMatches) {
-    const target = normalizeScheme(m[1]);
-    if (
-      target.startsWith('http://') ||
-      target.startsWith('https://') ||
-      target.startsWith('data:') ||
-      target.startsWith('javascript:') ||
-      target.startsWith('vbscript:') ||
-      target.startsWith('//')
-    ) {
-      return `External or data-URI image reference '${m[1]}' is forbidden inside rich UI markdown nodes.`;
-    }
-  }
-  // Inline markdown links [text](url)
-  const linkMatches = content.matchAll(/(?<!!)\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g);
-  for (const m of linkMatches) {
-    const target = normalizeScheme(m[1]);
-    if (target.startsWith('javascript:') || target.startsWith('vbscript:') || target.startsWith('data:')) {
-      return `Forbidden URI scheme in markdown link '${m[1]}'.`;
-    }
-  }
-  // Markdown autolinks <javascript:...> / <data:...> / <vbscript:...>
-  const autoLinkMatches = content.matchAll(/<\s*([a-zA-Z][a-zA-Z0-9+.-]*:[^>]+)>/g);
-  for (const m of autoLinkMatches) {
-    const target = normalizeScheme(m[1]);
-    if (target.startsWith('javascript:') || target.startsWith('vbscript:') || target.startsWith('data:')) {
-      return `Forbidden URI scheme in markdown autolink '${m[1]}'.`;
-    }
-  }
-  // Reference-style markdown links/images [ref]: url
-  const refMatches = content.matchAll(/^\s*\[[^\]]+\]:\s*(\S+)/gm);
-  for (const m of refMatches) {
-    const target = normalizeScheme(m[1]);
-    if (target.startsWith('javascript:') || target.startsWith('vbscript:') || target.startsWith('data:')) {
-      return `Forbidden URI scheme in markdown reference '${m[1]}'.`;
-    }
-  }
-  return null;
-}
-
-export function validateRichMermaidCode(code: string): string | null {
-  const lower = code.toLowerCase();
-  if (
-    lower.includes('<script') ||
-    lower.includes('<foreignobject') ||
-    lower.includes('<image') ||
-    lower.includes('<img') ||
-    lower.includes('javascript:') ||
-    lower.includes('@import') ||
-    /url\s*\(\s*['"]?\s*(?:https?:|data:|javascript:|\/\/)/i.test(code)
-  ) {
-    return 'Forbidden script, HTML image, @import, or external url() inside rich UI mermaid node.';
-  }
-  if (/^\s*%%\{.*(?:['"]?securitylevel['"]?\s*:\s*['"]?loose|['"]?htmllabels['"]?\s*:\s*['"]?true)/im.test(code)) {
-    return 'Mermaid directive attempting to weaken strict security settings is forbidden in rich UI.';
-  }
-  return null;
 }
 
 export function validateSafeFilename(filename: string): boolean {
@@ -706,9 +629,9 @@ export function validateRichDocument(
       issues.push({ code: 'RICH_INVALID_SVG', path: p, message: 'SVG element must be an object.', severity: 'error' });
       return;
     }
-    countStaticSvg(1, p);
-    if (staticSvgElements > RICH_LIMITS.maxStaticSvgElements) return;
     const svgEl = el as Partial<RichSvgElement> & Record<string, unknown>;
+    countStaticSvg(countSvgSceneElement(svgEl), p);
+    if (staticSvgElements > RICH_LIMITS.maxStaticSvgElements) return;
     if (typeof svgEl.tag !== 'string' || !SVG_TAGS.has(svgEl.tag)) {
       issues.push({
         code: 'RICH_FORBIDDEN_SVG_TAG',
@@ -1699,7 +1622,7 @@ export function evaluateRichDynamicState(
         const vis = evaluateRichAst(plan.getAst(el.visibleWhen), ctx, budget);
         if (!vis) return;
       }
-      countExpandedSvg(1);
+      countExpandedSvg(countSvgSceneElement(el));
       for (const field of ['textContent', 'tooltip'] as const) {
         if (el[field] !== undefined && typeof evalRichVal(el[field], ctx) !== 'string') {
           throw new RichExprError('RICH_INVALID_SCHEMA', 'Invalid evaluated SVG value at ' + p + '.' + field);

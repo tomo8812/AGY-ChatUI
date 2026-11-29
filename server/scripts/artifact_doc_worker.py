@@ -389,8 +389,85 @@ def validate_workbook_indices(package, names):
                 bounded_integer(cell.findtext(tag(SPREADSHEET, "v")), 0, shared_count - 1)
 
 
-def invalidate_calculation(package, replacements):
-    """Clear stale cached formula values and remove all calcChain registrations."""
+DYNAMIC_VOLATILE_FUNCTIONS = {
+    "INDIRECT", "OFFSET", "NOW", "TODAY", "RAND", "RANDBETWEEN", "CELL", "INFO", "HYPERLINK",
+}
+
+_FORMULA_REF_RE = re.compile(
+    r"(?:(?:'((?:[^']|'')+)'|([A-Za-z0-9_.\u0080-\uffff]+))!)?"
+    r"(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})?"
+    r"|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}"
+    r"|\$?[1-9][0-9]{0,6}:\$?[1-9][0-9]{0,6})"
+)
+_FORMULA_FUNC_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_.]*)\s*\(")
+
+
+def _strip_formula_strings(expr):
+    """Remove string literals so quoted text is not misparsed as cell refs or function names."""
+    return re.sub(r'"(?:""|[^"])*"', '""', expr)
+
+
+def _formula_is_dynamic(expr):
+    cleaned = _strip_formula_strings(expr)
+    for m in _FORMULA_FUNC_RE.finditer(cleaned):
+        if m.group(1).upper() in DYNAMIC_VOLATILE_FUNCTIONS:
+            return True
+    return False
+
+
+def _extract_formula_dependencies(expr, current_sheet_lower, known_sheets_lower):
+    """Extract (sheet_lower, r1, c1, r2, c2) dependency rects from an Excel formula.
+    Returns (deps, fully_parsed). If fully_parsed is False, caller should conservatively invalidate this formula.
+    """
+    cleaned = _strip_formula_strings(expr)
+    if "[" in cleaned or "]" in cleaned:
+        return [], False
+    deps = []
+    # Strip function names so they are not mistaken for cell refs or named ranges
+    pos = 0
+    for m in _FORMULA_REF_RE.finditer(cleaned):
+        # Skip if immediately followed by '(' (e.g. LOG10( -> looks like cell ref LOG10!)
+        end_pos = m.end()
+        if end_pos < len(cleaned) and cleaned[end_pos] == "(":
+            continue
+        # Skip if preceded by identifier char (part of a longer name)
+        start_pos = m.start()
+        if start_pos > 0 and (cleaned[start_pos - 1].isalnum() or cleaned[start_pos - 1] in ("_", "'", ".")):
+            continue
+        quoted_sheet, bare_sheet, ref = m.group(1), m.group(2), m.group(3)
+        if quoted_sheet is not None:
+            dep_sheet = quoted_sheet.replace("''", "'").lower()
+        elif bare_sheet is not None:
+            dep_sheet = bare_sheet.lower()
+        else:
+            dep_sheet = current_sheet_lower
+        if dep_sheet not in known_sheets_lower:
+            return deps, False
+        clean_ref = ref.replace("$", "")
+        if ":" in clean_ref:
+            left, right = clean_ref.split(":", 1)
+            if left.isalpha() and right.isalpha():
+                c1 = cell_coordinates(f"{left.upper()}1")[1]
+                c2 = cell_coordinates(f"{right.upper()}1")[1]
+                deps.append((dep_sheet, 1, min(c1, c2), 1048576, max(c1, c2)))
+            elif left.isdigit() and right.isdigit():
+                r1, r2 = int(left), int(right)
+                deps.append((dep_sheet, min(r1, r2), 1, max(r1, r2), 16384))
+            else:
+                r1, c1 = cell_coordinates(left.upper())
+                r2, c2 = cell_coordinates(right.upper())
+                deps.append((dep_sheet, min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)))
+        else:
+            r1, c1 = cell_coordinates(clean_ref.upper())
+            deps.append((dep_sheet, r1, c1, r1, c1))
+        pos = end_pos
+    return deps, True
+
+
+def invalidate_calculation(package, replacements, additions=None, changed_cells=None, full_invalidate=True):
+    """Clear stale cached formula values (selectively for normal cell edits, globally for dynamic/structural edits)
+    and remove all calcChain registrations cleanly in all 3 OOXML locations."""
+    additions = additions if additions is not None else {}
     workbook_name = MAIN_PART["xlsx"]
     workbook = replacements.get(workbook_name)
     if workbook is None:
@@ -407,30 +484,112 @@ def invalidate_calculation(package, replacements):
 
     removed = set()
     rel_name = "xl/_rels/workbook.xml.rels"
-    relations = load_edit_part(package, replacements, {}, rel_name)
+    relations = load_edit_part(package, replacements, additions, rel_name)
     for relation in list(relations):
         if relation.get("Type", "").endswith("/calcChain") and relation.get("TargetMode") != "External":
             removed.add(resolve_relationship("xl", relation.attrib["Target"]))
             relations.remove(relation)
     if removed:
         replacements[rel_name] = relations
-        types = load_edit_part(package, replacements, {}, "[Content_Types].xml")
+        types = load_edit_part(package, replacements, additions, "[Content_Types].xml")
         for item in list(types):
             if item.tag == tag(CONTENT_TYPES, "Override") and resolve_relationship("", item.attrib["PartName"]) in removed:
                 types.remove(item)
         replacements["[Content_Types].xml"] = types
 
-    for name in package.namelist():
-        if not re.fullmatch(r"xl/worksheets/[^/]+\.xml", name):
-            continue
-        sheet = replacements.get(name)
-        if sheet is None:
-            sheet = parse_xml(package.read(name))
+    # Determine whether workbook requires full invalidation (dynamic/volatile refs, definedNames, or structural edits)
+    sheets = workbook_sheets(package, replacements, additions)
+    sheet_roots = {}
+    for s in sheets:
+        part = s["part"]
+        sheet_roots[part] = load_edit_part(package, replacements, additions, part)
+
+    use_full = bool(full_invalidate) or changed_cells is None
+    if not use_full:
+        # Workbook-level definedNames can alias arbitrary ranges; if any formula references a definedName, fall back to full
+        defined_names = {
+            (dn.get("name") or "").upper()
+            for dn in workbook.iter(tag(SPREADSHEET, "definedName"))
+            if dn.get("name")
+        }
+        known_sheets_lower = {s["name"].lower() for s in sheets}
+        formula_nodes = []  # (part, sheet_lower, row, col, cell_elem, deps, fully_parsed)
+
+        for s in sheets:
+            part = s["part"]
+            s_lower = s["name"].lower()
+            root = sheet_roots[part]
+            for cell in root.iter(tag(SPREADSHEET, "c")):
+                f_elem = cell.find(tag(SPREADSHEET, "f"))
+                if f_elem is None:
+                    continue
+                if f_elem.get("t") not in (None, "normal") or not f_elem.text:
+                    use_full = True
+                    break
+                if _formula_is_dynamic(f_elem.text):
+                    use_full = True
+                    break
+                if defined_names:
+                    cleaned = _strip_formula_strings(f_elem.text).upper()
+                    if any(re.search(rf"(?<![A-Z0-9_]){re.escape(dn)}(?![A-Z0-9_(])", cleaned) for dn in defined_names):
+                        use_full = True
+                        break
+                addr = cell.get("r")
+                if not addr:
+                    use_full = True
+                    break
+                r, c = cell_coordinates(addr)
+                deps, parsed_ok = _extract_formula_dependencies(f_elem.text, s_lower, known_sheets_lower)
+                formula_nodes.append((part, s_lower, r, c, cell, deps, parsed_ok))
+            if use_full:
+                break
+
+        if not use_full:
+            affected = set(changed_cells)
+            unparseable_cells = set()
+            for part, s_lower, r, c, cell, deps, parsed_ok in formula_nodes:
+                if not parsed_ok:
+                    unparseable_cells.add((s_lower, r, c))
+                    affected.add((s_lower, r, c))
+
+            # Fixpoint propagation to find all downstream dependent formulas
+            progressed = True
+            while progressed:
+                progressed = False
+                for part, s_lower, r, c, cell, deps, parsed_ok in formula_nodes:
+                    key = (s_lower, r, c)
+                    if key in affected:
+                        continue
+                    for dep_sheet, r1, c1, r2, c2 in deps:
+                        if any(
+                            a_sheet == dep_sheet and r1 <= a_r <= r2 and c1 <= a_c <= c2
+                            for a_sheet, a_r, a_c in affected
+                        ):
+                            affected.add(key)
+                            progressed = True
+                            break
+
+            for part, s_lower, r, c, cell, deps, parsed_ok in formula_nodes:
+                if (s_lower, r, c) in affected or (s_lower, r, c) in unparseable_cells:
+                    value = cell.find(tag(SPREADSHEET, "v"))
+                    if value is not None:
+                        cell.remove(value)
+                        if part in additions:
+                            additions[part] = sheet_roots[part]
+                        else:
+                            replacements[part] = sheet_roots[part]
+            return removed
+
+    # Full invalidation path (structural changes, dynamic/volatile formulas, etc.)
+    for part, sheet in sheet_roots.items():
         for cell in sheet.iter(tag(SPREADSHEET, "c")):
             value = cell.find(tag(SPREADSHEET, "v"))
             if value is not None and cell.find(tag(SPREADSHEET, "f")) is not None:
                 cell.remove(value)
-                replacements[name] = sheet
+                if part in additions:
+                    additions[part] = sheet
+                else:
+                    replacements[part] = sheet
     return removed
 
 
@@ -1221,6 +1380,8 @@ def edit_workbook(package, operations, output):
     removed = set()
     draft_sheets = {}
     changes_cells = False
+    full_invalidate = False
+    changed_cells = set()
     for operation in operations:
         op = operation["op"]
         draft_sheet = operation.get("draftSheetKey")
@@ -1241,7 +1402,9 @@ def edit_workbook(package, operations, output):
                     raise ValueError("Draft worksheet was deleted")
                 operation = {**operation, "sheetId": sheet_id, "sheetPart": sheet_part}
         if op.startswith("chart."):
-            changes_cells |= edit_chart(package, "xlsx", operation, replacements)
+            if edit_chart(package, "xlsx", operation, replacements):
+                changes_cells = True
+                full_invalidate = True
             continue
         if op in {"xlsx.add_sheet", "xlsx.reorder_sheet", "xlsx.rename_sheet", "xlsx.remove_empty_sheet",
                   "xlsx.remove_sheet", "xlsx.duplicate_sheet", "xlsx.set_sheet_visibility", "xlsx.set_defined_name"}:
@@ -1252,6 +1415,7 @@ def edit_workbook(package, operations, output):
                 elif op == "xlsx.remove_empty_sheet":
                     del draft_sheets[draft_sheet]
             changes_cells = True
+            full_invalidate = True
             continue
         if op in {"xlsx.set_merge", "xlsx.add_conditional_format", "xlsx.set_data_validation", "xlsx.set_auto_filter",
                   "xlsx.set_page_setup", "xlsx.set_column_width", "xlsx.set_row_height", "xlsx.set_freeze_panes"}:
@@ -1260,10 +1424,25 @@ def edit_workbook(package, operations, output):
         changes_cells |= op != "xlsx.set_cell_style"
         if op in {"xlsx.mutate_rows", "xlsx.mutate_columns"}:
             mutate_workbook_grid(package, operation, replacements, additions)
+            full_invalidate = True
         else:
             update_workbook_cell(package, operation, replacements, additions)
+            if op in {"xlsx.set_cell", "xlsx.set_formula"} and not full_invalidate:
+                sheets_now = workbook_sheets(package, replacements, additions)
+                target_sheet = next((s for s in sheets_now if s["part"] == operation.get("sheetPart")), None)
+                if target_sheet is not None and operation.get("address"):
+                    r, c = cell_coordinates(operation["address"])
+                    changed_cells.add((target_sheet["name"].lower(), r, c))
+                else:
+                    full_invalidate = True
     if changes_cells:
-        removed.update(invalidate_calculation(package, replacements))
+        removed.update(invalidate_calculation(
+            package,
+            replacements,
+            additions=additions,
+            changed_cells=changed_cells,
+            full_invalidate=full_invalidate,
+        ))
     serialize_additions(package, replacements, additions, output, "xlsx", removed)
 
 
@@ -2448,15 +2627,66 @@ def rewrite_workbook_formula(expression, current_sheet, target_sheet, mutation):
     return "".join(rewritten)
 
 
+def _sheet_part_rels_name(sheet_part):
+    directory, filename = sheet_part.rsplit("/", 1)
+    return f"{directory}/_rels/{filename}.rels"
+
+
+def _chart_references_sheet(chart_root, target_sheet_name):
+    target_lower = target_sheet_name.lower()
+    for elem in chart_root.iter():
+        if isinstance(elem.tag, str) and XML.QName(elem).localname == "f" and elem.text:
+            for m in _FORMULA_REF_RE.finditer(_strip_formula_strings(elem.text)):
+                quoted_sheet, bare_sheet = m.group(1), m.group(2)
+                if quoted_sheet is not None:
+                    ref_sheet = quoted_sheet.replace("''", "'").lower()
+                elif bare_sheet is not None:
+                    ref_sheet = bare_sheet.lower()
+                else:
+                    continue
+                if ref_sheet == target_lower:
+                    return True
+    return False
+
+
 def mutate_workbook_grid(package, operation, replacements, additions):
     mutation = GridMutation(operation)
-    if any(name.startswith(("xl/pivot", "xl/tables/", "xl/drawings/", "xl/externalLinks/", "xl/comments"))
-           for name in package.namelist()):
-        raise UnsupportedStructuralMutation("Pivot tables, structured tables, drawings, comments and external links are protected")
+    names = package.namelist()
+    if any(name.startswith("xl/externalLinks/") for name in names):
+        raise UnsupportedStructuralMutation("External links are protected")
     sheets = workbook_sheets(package, replacements, additions)
     target = next((sheet for sheet in sheets if sheet["id"] == str(operation["sheetId"])), None)
     if target is None:
         raise ValueError("Unknown worksheet")
+
+    # Check target sheet's own XML & relationships for protected structures (pivot tables, tables, drawings, comments)
+    target_root = load_edit_part(package, replacements, additions, target["part"])
+    if any(
+        target_root.find(".//" + tag(SPREADSHEET, node_name)) is not None
+        for node_name in ("tableParts", "drawing", "legacyDrawing", "legacyDrawingHF")
+    ):
+        raise UnsupportedStructuralMutation("Target worksheet contains protected tables or drawings")
+
+    target_rels_name = _sheet_part_rels_name(target["part"])
+    if target_rels_name in names or target_rels_name in replacements or target_rels_name in additions:
+        target_rels = load_edit_part(package, replacements, additions, target_rels_name)
+        for rel in target_rels:
+            rel_type = rel.get("Type", "")
+            if rel_type.endswith(("/pivotTable", "/table", "/drawing", "/comments", "/vmlDrawing")):
+                raise UnsupportedStructuralMutation("Target worksheet contains protected pivot tables, tables, drawings, or comments")
+
+    # Check workbook-wide pivot caches and charts only when they actually reference the target sheet
+    for name in names:
+        if re.fullmatch(r"xl/pivotCache/pivotCacheDefinition[^/]*\.xml", name):
+            cache_root = load_edit_part(package, replacements, additions, name)
+            for ws_src in cache_root.iter(tag(SPREADSHEET, "worksheetSource")):
+                if (ws_src.get("sheet") or "").lower() == target["name"].lower():
+                    raise UnsupportedStructuralMutation("A pivot table references the target worksheet")
+        elif re.fullmatch(r"xl/charts/chart[^/]*\.xml", name):
+            chart_root = load_edit_part(package, replacements, additions, name)
+            if _chart_references_sheet(chart_root, target["name"]):
+                raise UnsupportedStructuralMutation("A chart references the target worksheet")
+
     for sheet in sheets:
         part = sheet["part"]
         root = load_edit_part(package, replacements, additions, part)

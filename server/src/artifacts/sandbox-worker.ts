@@ -107,26 +107,37 @@ function wrapCommandWithRlimits(
   };
 }
 
-function readProcessTreeRssMb(rootPid: number): number {
+export function parseProcRssKb(smapsRollup: string | null, status: string | null): number | null {
+  if (smapsRollup) {
+    const rss = /^Rss:\s+(\d+)\s+kB$/m.exec(smapsRollup);
+    if (rss) return Number(rss[1]);
+  }
+  if (status) {
+    const vmRss = /^VmRSS:\s+(\d+)\s+kB$/m.exec(status);
+    if (vmRss) return Number(vmRss[1]);
+  }
+  return null;
+}
+
+export function readProcessTreeRssKb(rootPid: number): number {
   let totalKb = 0;
+  const visited = new Set<number>();
   const readOne = (pid: number) => {
+    if (visited.has(pid)) return;
+    visited.add(pid);
     try {
-      let measured = false;
+      let smapsRollup: string | null = null;
       try {
-        const rollup = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
-        const pss = /^Pss:\s+(\d+)\s+kB$/m.exec(rollup);
-        if (pss) {
-          totalKb += Number(pss[1]);
-          measured = true;
-        }
+        smapsRollup = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
       } catch {
         // smaps_rollup unavailable on older kernels or restricted procfs; fall back to VmRSS
       }
-      if (!measured) {
+      let rssKb = parseProcRssKb(smapsRollup, null);
+      if (rssKb === null) {
         const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
-        const m = /^VmRSS:\s+(\d+)\s+kB$/m.exec(status);
-        if (m) totalKb += Number(m[1]);
+        rssKb = parseProcRssKb(null, status);
       }
+      if (rssKb !== null) totalKb += rssKb;
     } catch {
       // process may have exited
     }
@@ -149,7 +160,7 @@ function readProcessTreeRssMb(rootPid: number): number {
     }
   };
   readOne(rootPid);
-  return Math.floor(totalKb / 1024);
+  return totalKb;
 }
 
 /**
@@ -302,11 +313,12 @@ export class DocWorkerSandbox {
 
             const rssWatchdog = setInterval(() => {
               if (!child.pid) return;
-              const rssMb = readProcessTreeRssMb(child.pid);
-              if (rssMb > rssLimitMb) {
+              const rssKb = readProcessTreeRssKb(child.pid);
+              const rssLimitKb = rssLimitMb * 1024;
+              if (rssKb > rssLimitKb) {
                 killedReason = new ArtifactError(
                   'DOC_WORKER_RSS_EXCEEDED',
-                  `ドキュメント処理がメモリ上限（${rssLimitMb}MB）を超過しました（${rssMb}MB）。`,
+                  `ドキュメント処理がメモリ上限（${rssLimitMb}MB）を超過しました（${(rssKb / 1024).toFixed(1)}MB）。`,
                   503
                 );
                 killWorker();

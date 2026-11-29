@@ -45,7 +45,15 @@ import {
   isWebRenderFormat,
   type DocumentVerifyOptions,
 } from './document-worker.js';
-import { detectArtifactFormat, documentFormatConstraint, DOCUMENT_ACTIONS, FormatAdapterRegistry } from './adapters/registry.js';
+import {
+  detectArtifactFormat,
+  documentFormatConstraint,
+  DOCUMENT_ACTIONS,
+  FormatAdapterRegistry,
+  inspectGifAnimationFd,
+  inspectImageAnimationFromBuffer,
+} from './adapters/registry.js';
+import type { ImageAnimationInspection } from './adapters/base.js';
 import { replayCsvCellEdit } from './adapters/csv-adapter.js';
 import { codeVerificationChecks } from './adapters/code-adapter.js';
 import { HTML_VERIFICATION_CHECKS } from './adapters/html-validator.js';
@@ -292,7 +300,11 @@ export class ArtifactService {
       inspectDeleteTarget: (j) => this.inspectDeleteTarget(j),
       performVerifiedPartialDeleteCleanup: (j) => this.performVerifiedPartialDeleteCleanup(j),
       finalizeDeleteStageT6InTx: (j) => this.finalizeDeleteStageT6InTx(j),
+      inspectRenameTarget: (j) => this.inspectRenameTarget(j),
+      completeRenameUnlinkOld: (j) => this.completeRenameUnlinkOld(j),
+      finalizeRenameStageT6InTx: (j) => this.finalizeRenameStageT6InTx(j),
       recordExternalSyncOnRecovery: (p) => this.recordExternalSyncOnRecovery(p),
+      ingestExternalCreatedFileOnRecovery: (p) => this.ingestExternalCreatedFileOnRecovery(p),
     });
     const staleIdempotencyDeleted = this.idempotency.recoverStaleIdempotency();
     const restoreBatchesRecovered = recoverPendingRestoreBatches(this.db);
@@ -511,6 +523,34 @@ export class ArtifactService {
         AND (state IN ('prepared', 'replacing', 'file_replaced')
              OR (state IN ('aborted', 'ambiguous_quarantined') AND audit_note LIKE '{"recoveryCleanup":%'))
     `).get(artifact.userId, artifact.scopeKind, artifact.chatId, artifact.projectId, artifact.relPath, artifact.relPath));
+  }
+
+  private ingestExternalCreatedFileOnRecovery(params: {
+    userId: string;
+    scopeKind: ArtifactScopeKind;
+    chatId: string | null;
+    projectId: string | null;
+    rootDir: string;
+    relPath: string;
+  }): boolean {
+    try {
+      const res = this.ingestExistingDiskFileLocked({
+        userId: params.userId,
+        scopeKind: params.scopeKind,
+        chatId: params.chatId,
+        projectId: params.projectId,
+        rootDir: params.rootDir,
+        relPath: params.relPath,
+        actorKind: 'system',
+        operationSummary: `External file discovered during create recovery (${path.basename(params.relPath)})`,
+      });
+      return 'artifact' in res && (res.created || res.changed);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        return false;
+      }
+      throw err;
+    }
   }
 
   private recordExternalSyncOnRecovery(params: {
@@ -1343,7 +1383,22 @@ export class ArtifactService {
       await params.assertAuthorizedBeforeCommit();
 
       if (!params.isCreate && params.expectedPrevFingerprint && params.expectedPrevSha256) {
-        const latestDisk = readContainedRegularFileNoFollowStable(params.rootDir, normalizedRel);
+        let latestDisk: ReturnType<typeof readContainedRegularFileNoFollowStable>;
+        try {
+          latestDisk = readContainedRegularFileNoFollowStable(params.rootDir, normalizedRel);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+            if (params.updateWorkingCopyId) {
+              throw artifactConflictError('反映先のプロジェクト原本が削除されているため反映できません。', {
+                conflictKind: 'project_original_deleted',
+                sourceArtifactId: params.artifactId,
+                expectedProjectRevision: params.parentRevision,
+              });
+            }
+            throw new ExternalConcurrentWriteError('保存直前にファイルの外部削除を検出しました。');
+          }
+          throw err;
+        }
         if (
           !fingerprintsMatch(latestDisk.fingerprint, params.expectedPrevFingerprint) ||
           latestDisk.sha256 !== params.expectedPrevSha256
@@ -1658,6 +1713,7 @@ export class ArtifactService {
     actorKind: ActorKind;
     actorId?: string | null;
     idempotencyKey?: string;
+    preclaimedIdempotency?: { scopeKey: string; idempotencyKey: string; fingerprint: string };
     operationSummary?: string;
     enforceCreateCapability?: boolean;
     assertAuthorized?: () => void | Promise<void>;
@@ -1666,7 +1722,7 @@ export class ArtifactService {
     const relPath = normalizeRelPath(params.relPath);
     const filename = params.filename ?? path.basename(relPath);
     const detected = detectMimeAndPreviewKind(filename, params.mimeType);
-    const scopeKey = `create:${params.scopeKind}:${scopeId}`;
+    const scopeKey = params.preclaimedIdempotency?.scopeKey ?? `create:${params.scopeKind}:${scopeId}`;
 
     const reverifyAuth = async () => {
       await params.assertAuthorized?.();
@@ -1716,7 +1772,7 @@ export class ArtifactService {
       throw unsupportedOperationError('create', 'unsupported_by_format', `Cannot create '${adapter.format}'.`);
     }
 
-    const fingerprint = computeRequestFingerprint({
+    const fingerprint = params.preclaimedIdempotency?.fingerprint ?? computeRequestFingerprint({
       actorKind: params.actorKind,
       actorId: params.actorId ?? null,
       operationType: 'create',
@@ -1726,16 +1782,9 @@ export class ArtifactService {
         : { filename, mimeType: detected.mimeType, createParams },
       baseRevision: 0,
     });
+    const effectiveIdempotencyKey = params.preclaimedIdempotency?.idempotencyKey ?? params.idempotencyKey;
 
-    const result = await this.idempotency.execute<{ artifact: ArtifactRecord; noOp: boolean }>({
-      userId: params.userId,
-      scopeKey,
-      idempotencyKey: params.idempotencyKey,
-      actorKind: params.actorKind,
-      actorId: params.actorId ?? null,
-      fingerprint,
-      reverifyAuth,
-      run: async () => {
+    const runCreate = async () => {
         const pathLockKey = `path:${params.userId}:${params.scopeKind}:${scopeId}:${relPath}`;
         const out = await this.lockManager.withLocks([
           pathLockKey,
@@ -1799,8 +1848,8 @@ export class ArtifactService {
             actorId: params.actorId ?? null,
             operationType: 'create',
             operationSummary: params.operationSummary ?? `Created ${filename}`,
-            idempotencyScopeKey: params.idempotencyKey ? scopeKey : null,
-            idempotencyKey: params.idempotencyKey ?? null,
+            idempotencyScopeKey: effectiveIdempotencyKey ? scopeKey : null,
+            idempotencyKey: effectiveIdempotencyKey ?? null,
             requestFingerprint: fingerprint,
             messageId: params.messageId,
             runId: params.runId,
@@ -1816,8 +1865,20 @@ export class ArtifactService {
           committedRevision: out.artifact.revision,
           noOp: out.noOp,
         };
-      },
-    });
+    };
+
+    const result = params.preclaimedIdempotency
+      ? (await runCreate()).result
+      : await this.idempotency.execute<{ artifact: ArtifactRecord; noOp: boolean }>({
+          userId: params.userId,
+          scopeKey,
+          idempotencyKey: effectiveIdempotencyKey,
+          actorKind: params.actorKind,
+          actorId: params.actorId ?? null,
+          fingerprint,
+          reverifyAuth,
+          run: runCreate,
+        });
 
     if (!result.noOp) {
       await this.drainDepPropagationQueue();
@@ -3561,6 +3622,706 @@ export class ArtifactService {
     }
   }
 
+  private parseRenameJournalPayload(journal: ArtifactCommitJournalRow): {
+    kind: 'rename_project_file';
+    fileId: string;
+    storageDir: string;
+    oldRelPath: string;
+    newRelPath: string;
+    newFilename: string;
+    newMimeType: string;
+    newPreviewKind: ArtifactRecord['previewKind'];
+    oldIno: string;
+    sha256: string;
+    sizeBytes: number;
+    blobSha256: string;
+    dependencyManifestHash: string | null;
+    dependencies: ArtifactDependencyEntry[];
+  } | null {
+    if (!journal.operationPayloadJson) return null;
+    try {
+      const parsed = JSON.parse(journal.operationPayloadJson) as Record<string, unknown>;
+      if (parsed.kind !== 'rename_project_file') return null;
+      return parsed as ReturnType<ArtifactService['parseRenameJournalPayload']>;
+    } catch {
+      return null;
+    }
+  }
+
+  private inspectRenameTarget(journal: ArtifactCommitJournalRow): {
+    status: 'not_started' | 'linked_both' | 'renamed' | 'indeterminate';
+    detail: string;
+  } {
+    const payload = this.parseRenameJournalPayload(journal);
+    if (!payload) return { status: 'indeterminate', detail: 'missing_rename_payload' };
+
+    const inspectOne = (relPath: string): { exists: boolean; ino: string | null; sha256: string | null; tampered: boolean } => {
+      try {
+        const { fd, stat } = openContainedRegularFileNoFollow(payload.storageDir, relPath);
+        try {
+          const hashed = sha256Fd(fd);
+          return { exists: true, ino: stat.ino.toString(), sha256: hashed.sha256, tampered: false };
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === 'ENOENT') return { exists: false, ino: null, sha256: null, tampered: false };
+        return { exists: true, ino: null, sha256: null, tampered: true };
+      }
+    };
+
+    const oldState = inspectOne(payload.oldRelPath);
+    const newState = inspectOne(payload.newRelPath);
+    if (oldState.tampered || newState.tampered) {
+      return { status: 'indeterminate', detail: 'unreadable_or_symlink' };
+    }
+    const oldMatches = oldState.exists && oldState.ino === payload.oldIno && oldState.sha256 === payload.sha256;
+    const newMatches = newState.exists && newState.ino === payload.oldIno && newState.sha256 === payload.sha256;
+    if (oldMatches && !newState.exists) {
+      return { status: 'not_started', detail: 'old_intact_new_absent' };
+    }
+    if (oldMatches && newMatches) {
+      return { status: 'linked_both', detail: 'new_linked_old_still_present' };
+    }
+    if (!oldState.exists && newMatches) {
+      return { status: 'renamed', detail: 'new_present_old_absent' };
+    }
+    return { status: 'indeterminate', detail: 'unexpected_old_or_new_state' };
+  }
+
+  private completeRenameUnlinkOld(journal: ArtifactCommitJournalRow): { ok: true } | { ok: false; reason: string } {
+    const payload = this.parseRenameJournalPayload(journal);
+    if (!payload) return { ok: false, reason: 'missing_rename_payload' };
+    try {
+      const { fd, stat } = openContainedRegularFileNoFollow(payload.storageDir, payload.oldRelPath);
+      try {
+        if (stat.ino.toString() !== payload.oldIno) {
+          return { ok: false, reason: 'old_ino_mismatch' };
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+      unlinkContainedRegularFileNoFollow(payload.storageDir, payload.oldRelPath);
+      return { ok: true };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { ok: true };
+      return { ok: false, reason: err instanceof Error ? err.message : 'unlink_failed' };
+    }
+  }
+
+  private finalizeRenameStageT6InTx(journal: ArtifactCommitJournalRow): {
+    artifact: ArtifactRecord;
+    envelopes: SyncEventEnvelope[];
+  } {
+    const payload = this.parseRenameJournalPayload(journal);
+    if (!payload || !journal.projectId) {
+      throw new ArtifactError('INTERNAL_ERROR', 'リネームジャーナル情報が不正です。', 500);
+    }
+    const now = Date.now();
+    const current = this.db.getArtifact(journal.userId, journal.artifactId);
+    if (!current) {
+      throw new ArtifactError('NOT_FOUND', 'リネーム対象の成果物が見つかりません。', 404);
+    }
+
+    const nextRev = journal.targetRevision;
+    this.db.db
+      .prepare(
+        `UPDATE artifacts
+         SET rel_path = ?, filename = ?, mime_type = ?, preview_kind = ?,
+             revision = ?, dependency_manifest_hash = ?, updated_at = ?
+         WHERE id = ? AND user_id = ?`
+      )
+      .run(
+        payload.newRelPath,
+        payload.newFilename,
+        payload.newMimeType,
+        payload.newPreviewKind,
+        nextRev,
+        payload.dependencyManifestHash,
+        now,
+        current.id,
+        journal.userId
+      );
+
+    this.db.db
+      .prepare(
+        `INSERT OR IGNORE INTO artifact_revisions (
+           id, artifact_id, user_id, chat_id, project_id, revision, parent_revision,
+           sha256, dependency_manifest_hash, size_bytes, blob_sha256, blob_available,
+           actor_kind, actor_id, operation_type, operation_summary, diff_patch, created_at
+         ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'rename', ?, NULL, ?)`
+      )
+      .run(
+        crypto.randomUUID(),
+        current.id,
+        journal.userId,
+        journal.projectId,
+        nextRev,
+        journal.parentRevision,
+        payload.sha256,
+        payload.dependencyManifestHash,
+        payload.sizeBytes,
+        payload.blobSha256,
+        journal.actorKind,
+        journal.actorId,
+        journal.operationSummary ?? `Renamed ${payload.oldRelPath} to ${payload.newRelPath}`,
+        now
+      );
+
+    for (const dep of payload.dependencies) {
+      this.db.db
+        .prepare(
+          `INSERT OR REPLACE INTO artifact_revision_deps (
+             artifact_id, revision, user_id, scope_kind, chat_id, project_id,
+             rel_path, status, sha256, blob_sha256, size_bytes, mime_type
+           ) VALUES (?, ?, ?, 'project', NULL, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          current.id,
+          nextRev,
+          journal.userId,
+          journal.projectId,
+          dep.relPath,
+          dep.status,
+          dep.sha256,
+          dep.blobSha256,
+          dep.sizeBytes,
+          dep.mimeType
+        );
+    }
+
+    this.db.db
+      .prepare(
+        `UPDATE project_files
+         SET rel_path = ?, filename = ?, mime_type = ?, size_bytes = ?, sha256 = ?
+         WHERE id = ? AND user_id = ?`
+      )
+      .run(
+        payload.newRelPath,
+        payload.newFilename,
+        payload.newMimeType,
+        payload.sizeBytes,
+        payload.sha256,
+        payload.fileId,
+        journal.userId
+      );
+
+    this.db.db
+      .prepare('UPDATE projects SET context_version = context_version + 1, updated_at = ? WHERE id = ? AND user_id = ?')
+      .run(now, journal.projectId, journal.userId);
+
+    // Enqueue dependency propagation for BOTH old path (missing propagation) and new path (resolved propagation)
+    for (const changedPath of [payload.oldRelPath, payload.newRelPath]) {
+      this.db.db
+        .prepare(
+          `INSERT INTO artifact_dep_propagation_queue (
+             id, user_id, scope_kind, chat_id, project_id, changed_rel_path,
+             source_artifact_id, source_revision, batch_id, exclude_artifact_ids_json, state, created_at, updated_at
+           ) VALUES (?, ?, 'project', NULL, ?, ?, ?, ?, NULL, ?, 'pending', ?, ?)`
+        )
+        .run(
+          crypto.randomUUID(),
+          journal.userId,
+          journal.projectId,
+          changedPath,
+          current.id,
+          nextRev,
+          JSON.stringify([current.id]),
+          now,
+          now
+        );
+    }
+
+    const updatedArt = this.db.getArtifact(journal.userId, current.id)!;
+    const latestProj = this.db.getProject(journal.userId, journal.projectId)!;
+    const updatedFiles = this.db.listProjectFiles(journal.userId, journal.projectId);
+    const updatedPf = updatedFiles.find((f) => f.id === payload.fileId)!;
+    const fullProject = { ...latestProj, files: updatedFiles };
+
+    const envelopes: SyncEventEnvelope[] = [];
+    envelopes.push(
+      this.db.insertSyncEventInTx({
+        userId: journal.userId,
+        eventId: crypto.randomUUID(),
+        type: 'project.updated',
+        projectId: journal.projectId,
+        payload: { project: fullProject },
+        createdAt: now,
+      })
+    );
+    envelopes.push(
+      this.db.insertSyncEventInTx({
+        userId: journal.userId,
+        eventId: crypto.randomUUID(),
+        type: 'artifact.updated',
+        projectId: journal.projectId,
+        payload: { artifact: updatedArt },
+        createdAt: now,
+      })
+    );
+
+    if (journal.idempotencyKey && journal.idempotencyScopeKey) {
+      this.db.db
+        .prepare(
+          `UPDATE artifact_idempotency
+           SET status = 'completed',
+               artifact_id = ?,
+               committed_revision = ?,
+               response_json = ?,
+               updated_at = ?
+           WHERE user_id = ? AND scope_key = ? AND idempotency_key = ?`
+        )
+        .run(
+          updatedArt.id,
+          updatedArt.revision,
+          JSON.stringify({ artifact: updatedArt, file: updatedPf, project: fullProject }),
+          now,
+          journal.userId,
+          journal.idempotencyScopeKey,
+          journal.idempotencyKey
+        );
+    }
+
+    const syncEventSeq = envelopes[0]?.seq ?? null;
+    this.db.db
+      .prepare(
+        `UPDATE artifact_commit_journal
+         SET state = 'db_committed',
+             sync_event_seq = ?,
+             audit_note = ?,
+             updated_at = ?
+         WHERE commit_id = ?`
+      )
+      .run(
+        syncEventSeq,
+        JSON.stringify({ syncEvents: envelopes.map((e) => ({ seq: e.seq, eventId: e.eventId })) }),
+        now,
+        journal.commitId
+      );
+
+    return { artifact: updatedArt, envelopes };
+  }
+
+  async renameProjectFile(params: {
+    userId: string;
+    projectId: string;
+    fileId: string;
+    newRelPath?: string;
+    newFilename?: string;
+    expectedRevision?: number;
+    idempotencyKey?: string;
+    actorKind?: ActorKind;
+    actorId?: string | null;
+    assertAuthorized?: () => void | Promise<void>;
+  }): Promise<{
+    artifact: ArtifactRecord;
+    file: ProjectFileRecord;
+    project: NonNullable<ReturnType<AppDatabase['getProject']>> & { files: ProjectFileRecord[] };
+  }> {
+    const actorKind = params.actorKind ?? 'user';
+    const actorId = params.actorId ?? params.userId;
+    if (actorKind === 'ai') {
+      throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本をリネームすることは禁止されています。', 403);
+    }
+    await params.assertAuthorized?.();
+
+    const initialProj = this.db.getProject(params.userId, params.projectId);
+    if (!initialProj) {
+      throw new ArtifactError('NOT_FOUND', 'プロジェクトが見つかりません。', 404);
+    }
+    const initialPf = this.db.getProjectFileById(params.userId, params.projectId, params.fileId);
+    if (!initialPf) {
+      throw new ArtifactError('NOT_FOUND', 'ファイルが見つかりません。', 404);
+    }
+    const artifactId =
+      initialPf.artifactId ??
+      this.db.findProjectArtifactByRelPath(params.userId, params.projectId, initialPf.relPath)?.id;
+    if (!artifactId) {
+      throw new ArtifactError('NOT_FOUND', 'プロジェクト原本の成果物が見つかりません。', 404);
+    }
+
+    let targetRelPath: string;
+    if (params.newRelPath !== undefined) {
+      const raw = params.newRelPath.trim();
+      if (!raw || raw.startsWith('/') || raw.includes('\0') || raw.includes('\\')) {
+        throw new ArtifactError('INVALID_PATH', 'リネーム先パスが不正です。', 400);
+      }
+      const segments = raw.split('/').filter((s) => s.length > 0);
+      if (segments.length === 0 || segments.some((s) => s === '.' || s === '..')) {
+        throw new ArtifactError('INVALID_PATH', 'リネーム先パスが不正です。', 400);
+      }
+      targetRelPath = normalizeRelPath(segments.join('/'));
+    } else if (params.newFilename !== undefined) {
+      const safeName = sanitizeFileName(params.newFilename.trim());
+      if (!safeName || safeName === '.' || safeName === '..') {
+        throw new ArtifactError('INVALID_PATH', 'リネーム先ファイル名が不正です。', 400);
+      }
+      const parentDir = path.posix.dirname(initialPf.relPath);
+      targetRelPath = parentDir && parentDir !== '.'
+        ? normalizeRelPath(`${parentDir}/${safeName}`)
+        : normalizeRelPath(safeName);
+    } else {
+      throw new ArtifactError('INVALID_INPUT', 'newRelPath または newFilename の指定が必要です。', 400);
+    }
+    const targetFilename = path.posix.basename(targetRelPath);
+
+    const scopeKey = `artifact:${artifactId}`;
+    const reverifyAuth = async () => {
+      await params.assertAuthorized?.();
+      const proj = this.db.getProject(params.userId, params.projectId);
+      if (!proj) throw new ArtifactError('NOT_FOUND', 'プロジェクトが見つからないか権限がありません。', 404);
+      const art = this.db.getArtifact(params.userId, artifactId);
+      if (!art || art.scopeKind !== 'project' || art.projectId !== params.projectId) {
+        throw new ArtifactError('NOT_FOUND', '対象の成果物が見つからないか権限がありません。', 404);
+      }
+    };
+
+    const fingerprint = computeRequestFingerprint({
+      actorKind,
+      actorId,
+      operationType: 'rename_project_file',
+      target: { projectId: params.projectId, fileId: params.fileId, artifactId, targetRelPath },
+      operations: null,
+      baseRevision: params.expectedRevision ?? null,
+    });
+
+    const outcome = await this.idempotency.execute<{
+      artifact: ArtifactRecord;
+      file: ProjectFileRecord;
+      project: NonNullable<ReturnType<AppDatabase['getProject']>> & { files: ProjectFileRecord[] };
+    }>({
+      userId: params.userId,
+      scopeKey,
+      idempotencyKey: params.idempotencyKey,
+      actorKind,
+      actorId,
+      fingerprint,
+      reverifyAuth,
+      run: async () => {
+        const oldPathLockKey = `path:${params.userId}:project:${params.projectId}:${initialPf.relPath}`;
+        const newPathLockKey = `path:${params.userId}:project:${params.projectId}:${targetRelPath}`;
+        const lockKeys = Array.from(new Set([`artifact:${artifactId}`, oldPathLockKey, newPathLockKey]));
+
+        return this.lockManager.withLocks(lockKeys, async () => {
+          await reverifyAuth();
+          const liveProj = this.db.getProject(params.userId, params.projectId)!;
+          const livePf = this.db.getProjectFileById(params.userId, params.projectId, params.fileId);
+          let liveArt = this.db.getArtifact(params.userId, artifactId);
+          if (!livePf || !liveArt || liveArt.deletedOnDisk || liveArt.lifecycleState === 'deleted') {
+            throw artifactConflictError('リネーム対象のプロジェクト原本が削除されています。', {
+              artifactId,
+              fileId: params.fileId,
+            });
+          }
+
+          if (liveArt.relPath === targetRelPath) {
+            if (params.expectedRevision !== undefined && liveArt.revision !== params.expectedRevision) {
+              throw artifactConflictError(
+                `成果物の版が競合しています（期待: ${params.expectedRevision}, 現在: ${liveArt.revision}）。`,
+                { artifactId: liveArt.id, expectedRevision: params.expectedRevision, currentRevision: liveArt.revision }
+              );
+            }
+            const full = { ...liveProj, files: this.db.listProjectFiles(params.userId, params.projectId) };
+            return {
+              result: { artifact: liveArt, file: livePf, project: full },
+              alreadyCommittedInTx: false,
+              artifactId: liveArt.id,
+              committedRevision: liveArt.revision,
+              noOp: true,
+            };
+          }
+
+          // Ensure target path is not already occupied in DB
+          const targetExistingArt = this.db.findProjectArtifactByRelPath(params.userId, params.projectId, targetRelPath);
+          if (targetExistingArt && targetExistingArt.id !== liveArt.id) {
+            throw artifactConflictError('リネーム先パスにすでにファイルが存在します。', {
+              relPath: targetRelPath,
+              existingArtifactId: targetExistingArt.id,
+            });
+          }
+
+          // Read current disk file with O_NOFOLLOW + stability check
+          let prevRead: ReturnType<typeof readContainedRegularFileNoFollowStable>;
+          try {
+            prevRead = readContainedRegularFileNoFollowStable(liveProj.storageDir, liveArt.relPath);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+              throw artifactConflictError('リネーム対象のファイル実体が見つかりません。', {
+                artifactId: liveArt.id,
+                relPath: liveArt.relPath,
+              });
+            }
+            throw err;
+          }
+
+          // If externally modified before rename, ingest external_sync first
+          if (prevRead.sha256 !== liveArt.sha256) {
+            this.recordExternalSyncOnRecovery({
+              userId: params.userId,
+              artifactId: liveArt.id,
+              rootDir: liveProj.storageDir,
+              relPath: liveArt.relPath,
+            });
+            liveArt = this.db.getArtifact(params.userId, liveArt.id)!;
+          }
+
+          if (params.expectedRevision !== undefined && liveArt.revision !== params.expectedRevision) {
+            throw artifactConflictError(
+              `成果物の版が競合しています（期待: ${params.expectedRevision}, 現在: ${liveArt.revision}）。`,
+              { artifactId: liveArt.id, expectedRevision: params.expectedRevision, currentRevision: liveArt.revision }
+            );
+          }
+
+          const detected = detectMimeAndPreviewKind(targetFilename, null);
+          const mainLease = this.blobManager.putBlobWithLease(params.userId, prevRead.buffer);
+          const leases: BlobLease[] = [mainLease];
+          const commitId = crypto.randomUUID();
+          const now = Date.now();
+          let envelopes: SyncEventEnvelope[] = [];
+          let updatedArt: ArtifactRecord;
+
+          try {
+            const depScan = scanArtifactDependencies({
+              rootDir: liveProj.storageDir,
+              relPath: targetRelPath,
+              previewKind: detected.previewKind,
+              contentBuffer: prevRead.buffer,
+            });
+            for (const depBuf of depScan.depBuffers.values()) {
+              leases.push(this.blobManager.putBlobWithLease(params.userId, depBuf));
+            }
+
+            const oldIno = prevRead.fingerprint.ino.toString();
+            const payload = {
+              kind: 'rename_project_file' as const,
+              fileId: livePf.id,
+              storageDir: liveProj.storageDir,
+              oldRelPath: liveArt.relPath,
+              newRelPath: targetRelPath,
+              newFilename: targetFilename,
+              newMimeType: detected.mimeType,
+              newPreviewKind: detected.previewKind,
+              oldIno,
+              sha256: prevRead.sha256,
+              sizeBytes: prevRead.sizeBytes,
+              blobSha256: mainLease.sha256,
+              dependencyManifestHash: depScan.manifestHash,
+              dependencies: depScan.deps,
+            };
+
+            const nextRev = liveArt.revision + 1;
+            const summary = `Renamed ${liveArt.relPath} to ${targetRelPath}`;
+
+            // T1: Insert prepared journal
+            this.db.db.exec('BEGIN IMMEDIATE;');
+            try {
+              this.db.db
+                .prepare(
+                  `INSERT INTO artifact_commit_journal (
+                     commit_id, user_id, scope_kind, chat_id, project_id, artifact_id, rel_path,
+                     is_create, parent_revision, target_revision, expected_prev_sha256, expected_prev_ino, new_sha256,
+                     new_size_bytes, new_blob_sha256, new_dependency_manifest_hash, new_deps_json,
+                     private_stage_path, stage_ino, staging_isolation_mode, state,
+                     actor_kind, actor_id, operation_type, operation_summary, operation_payload_json,
+                     idempotency_scope_key, idempotency_key, request_fingerprint, created_at, updated_at
+                   ) VALUES (?, ?, 'project', NULL, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'prepared', ?, ?, 'rename_project_file', ?, ?, ?, ?, ?, ?, ?)`
+                )
+                .run(
+                  commitId,
+                  params.userId,
+                  params.projectId,
+                  liveArt.id,
+                  targetRelPath,
+                  liveArt.revision,
+                  nextRev,
+                  prevRead.sha256,
+                  oldIno,
+                  prevRead.sha256,
+                  prevRead.sizeBytes,
+                  mainLease.sha256,
+                  depScan.manifestHash,
+                  JSON.stringify(depScan.deps),
+                  '',
+                  this.getStagingIsolation(),
+                  actorKind,
+                  actorId,
+                  summary,
+                  JSON.stringify(payload),
+                  params.idempotencyKey ? scopeKey : null,
+                  params.idempotencyKey ?? null,
+                  fingerprint,
+                  now,
+                  now
+                );
+              if (params.idempotencyKey) {
+                this.db.db
+                  .prepare(
+                    `UPDATE artifact_idempotency
+                     SET commit_id = ?, updated_at = ?
+                     WHERE user_id = ? AND scope_key = ? AND idempotency_key = ?`
+                  )
+                  .run(commitId, now, params.userId, scopeKey, params.idempotencyKey);
+              }
+              this.db.db.exec('COMMIT;');
+            } catch (err) {
+              this.db.db.exec('ROLLBACK;');
+              throw err;
+            }
+
+            // T3: Re-verify live auth + source fingerprint before mutating filesystem
+            await reverifyAuth();
+            const latestDisk = readContainedRegularFileNoFollowStable(liveProj.storageDir, liveArt.relPath);
+            if (
+              !fingerprintsMatch(latestDisk.fingerprint, prevRead.fingerprint) ||
+              latestDisk.sha256 !== prevRead.sha256
+            ) {
+              throw new ExternalConcurrentWriteError('リネーム直前にファイルの外部変更を検出しました。');
+            }
+
+            this.db.db
+              .prepare("UPDATE artifact_commit_journal SET state = 'replacing', updated_at = ? WHERE commit_id = ?")
+              .run(Date.now(), commitId);
+
+            // T4: Atomic no-overwrite link(old, new) + fsync(newDir) + unlink(old) + fsync(oldDir)
+            const oldSegs = liveArt.relPath.split('/');
+            const oldLeaf = oldSegs.pop()!;
+            const oldParentRel = oldSegs.join('/');
+            const newSegs = targetRelPath.split('/');
+            const newLeaf = newSegs.pop()!;
+            const newParentRel = newSegs.join('/');
+
+            const oldDir = ensureContainedDirectoryNoFollow(liveProj.storageDir, oldParentRel, { createMissing: false });
+            let newDir: ReturnType<typeof ensureContainedDirectoryNoFollow> | null = null;
+            try {
+              newDir = ensureContainedDirectoryNoFollow(liveProj.storageDir, newParentRel, { createMissing: true });
+              const oldProcPath = `/proc/self/fd/${oldDir.dirFd}/${oldLeaf}`;
+              const newProcPath = `/proc/self/fd/${newDir.dirFd}/${newLeaf}`;
+              try {
+                fs.linkSync(oldProcPath, newProcPath);
+              } catch (err) {
+                if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
+                  throw artifactConflictError('リネーム先パスにすでにファイルが存在します。', {
+                    relPath: targetRelPath,
+                  });
+                }
+                throw err;
+              }
+              fs.fsyncSync(newDir.dirFd);
+              fs.unlinkSync(oldProcPath);
+              fs.fsyncSync(oldDir.dirFd);
+            } finally {
+              if (newDir) fs.closeSync(newDir.dirFd);
+              fs.closeSync(oldDir.dirFd);
+            }
+
+            // T5: Mark file_replaced
+            this.db.db
+              .prepare("UPDATE artifact_commit_journal SET state = 'file_replaced', updated_at = ? WHERE commit_id = ?")
+              .run(Date.now(), commitId);
+
+            // T6: Transactional DB commit
+            const journalRow = this.db.db
+              .prepare('SELECT * FROM artifact_commit_journal WHERE commit_id = ?')
+              .get(commitId) as Record<string, unknown>;
+            const mappedJournal: ArtifactCommitJournalRow = {
+              commitId: String(journalRow.commit_id),
+              userId: String(journalRow.user_id),
+              scopeKind: journalRow.scope_kind as ArtifactScopeKind,
+              chatId: journalRow.chat_id ? String(journalRow.chat_id) : null,
+              projectId: journalRow.project_id ? String(journalRow.project_id) : null,
+              artifactId: String(journalRow.artifact_id),
+              relPath: String(journalRow.rel_path),
+              isCreate: false,
+              parentRevision: Number(journalRow.parent_revision),
+              targetRevision: Number(journalRow.target_revision),
+              expectedPrevSha256: journalRow.expected_prev_sha256 ? String(journalRow.expected_prev_sha256) : null,
+              expectedPrevIno: oldIno,
+              newSha256: String(journalRow.new_sha256),
+              newSizeBytes: Number(journalRow.new_size_bytes),
+              newBlobSha256: String(journalRow.new_blob_sha256),
+              prevBlobSha256: null,
+              newDependencyManifestHash: journalRow.new_dependency_manifest_hash ? String(journalRow.new_dependency_manifest_hash) : null,
+              newDeps: depScan.deps,
+              diffPatch: null,
+              privateStagePath: '',
+              stageIno: null,
+              stagingIsolationMode: this.getStagingIsolation(),
+              state: 'file_replaced',
+              actorKind,
+              actorId,
+              operationType: 'rename_project_file',
+              operationSummary: summary,
+              operationPayloadJson: JSON.stringify(payload),
+              batchId: null,
+              batchSeq: null,
+              idempotencyScopeKey: params.idempotencyKey ? scopeKey : null,
+              idempotencyKey: params.idempotencyKey ?? null,
+              requestFingerprint: fingerprint,
+              syncEventSeq: null,
+              auditNote: null,
+              createdAt: now,
+              updatedAt: Date.now(),
+            };
+
+            this.db.db.exec('BEGIN IMMEDIATE;');
+            try {
+              const finalized = this.finalizeRenameStageT6InTx(mappedJournal);
+              updatedArt = finalized.artifact;
+              envelopes = finalized.envelopes;
+              this.db.db.exec('COMMIT;');
+            } catch (err) {
+              this.db.db.exec('ROLLBACK;');
+              throw err;
+            }
+
+            for (const env of envelopes) {
+              this.hub.broadcastPersistedEvent(env);
+            }
+            this.db.db.prepare('DELETE FROM artifact_commit_journal WHERE commit_id = ?').run(commitId);
+            this.notifyUpdateListeners(updatedArt);
+
+            const latestProj = this.db.getProject(params.userId, params.projectId)!;
+            const latestFiles = this.db.listProjectFiles(params.userId, params.projectId);
+            const latestPf = latestFiles.find((f) => f.id === livePf.id)!;
+            return {
+              result: {
+                artifact: updatedArt,
+                file: latestPf,
+                project: { ...latestProj, files: latestFiles },
+              },
+              alreadyCommittedInTx: true,
+              artifactId: updatedArt.id,
+              committedRevision: updatedArt.revision,
+              noOp: false,
+            };
+          } catch (err) {
+            // Abort journal if still in prepared/replacing and file wasn't renamed
+            const jState = this.db.db
+              .prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?')
+              .get(commitId) as { state?: string } | undefined;
+            if (jState && (jState.state === 'prepared' || jState.state === 'replacing')) {
+              this.db.db
+                .prepare("UPDATE artifact_commit_journal SET state = 'aborted', audit_note = ?, updated_at = ? WHERE commit_id = ?")
+                .run(err instanceof Error ? err.message : 'rename_aborted', Date.now(), commitId);
+              if (params.idempotencyKey) {
+                this.db.db
+                  .prepare('DELETE FROM artifact_idempotency WHERE commit_id = ? AND user_id = ?')
+                  .run(commitId, params.userId);
+              }
+            }
+            throw err;
+          } finally {
+            for (const l of leases) l.release();
+          }
+        });
+      },
+    });
+
+    await this.drainDepPropagationQueue();
+    return outcome;
+  }
+
   async deleteProjectFile(params: {
     userId: string;
     projectId: string;
@@ -4033,6 +4794,7 @@ export class ArtifactService {
       idempotencyKey: params.idempotencyKey,
       updateWorkingCopyId: workingCopy.id,
       requestedProjectRevision: params.expectedProjectRevision,
+      allowMissingOnDisk: false,
       assertAuthorized: async () => {
         await params.assertAuthorized?.();
         const live = this.db.getArtifact(params.userId, workingCopy.id);
@@ -4068,6 +4830,7 @@ export class ArtifactService {
     sourceBaseRevision?: number | null;
     updateWorkingCopyId?: string;
     requestedProjectRevision?: number;
+    allowMissingOnDisk?: boolean;
     alreadyLocked?: boolean;
     assertAuthorized?: () => void | Promise<void>;
   } & ({
@@ -4113,6 +4876,18 @@ export class ArtifactService {
       if (params.actorKind === 'ai' && current.scopeKind === 'project') {
         throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本への書き込みは禁止されています。', 403);
       }
+      if (params.allowMissingOnDisk === false && (current.deletedOnDisk || current.lifecycleState === 'deleted')) {
+        if (params.updateWorkingCopyId) {
+          throw artifactConflictError('反映先のプロジェクト原本が削除されているため反映できません。', {
+            conflictKind: 'project_original_deleted',
+            sourceArtifactId: current.id,
+            expectedProjectRevision: params.historyDirection ? current.revision : params.expectedRevision,
+          });
+        }
+        throw artifactConflictError('更新対象のファイルが削除されているため更新できません。', {
+          artifactId: current.id,
+        });
+      }
       current = this.ensureLegacyHistoryMigrated(current);
 
       const rootDir = this.resolveScopeRootDir(current.userId, current.scopeKind, current.chatId, current.projectId);
@@ -4124,7 +4899,24 @@ export class ArtifactService {
         prevRead = readContainedRegularFileNoFollowStable(rootDir, current.relPath);
       } catch (err) {
         if (err instanceof ExternalConcurrentWriteError) throw err;
-        prevRead = null;
+        const errCode = (err as NodeJS.ErrnoException)?.code;
+        if (errCode === 'ENOENT') {
+          if (params.allowMissingOnDisk === false) {
+            if (params.updateWorkingCopyId) {
+              throw artifactConflictError('反映先のプロジェクト原本が削除されているため反映できません。', {
+                conflictKind: 'project_original_deleted',
+                sourceArtifactId: current.id,
+                expectedProjectRevision: params.historyDirection ? current.revision : params.expectedRevision,
+              });
+            }
+            throw artifactConflictError('更新対象のファイル実体が見つかりません。', {
+              artifactId: current.id,
+            });
+          }
+          prevRead = null;
+        } else {
+          throw err;
+        }
       }
 
       // If disk diverged externally before edit started, ingest external_sync first
@@ -4350,6 +5142,31 @@ export class ArtifactService {
               }
             : adapter.applyOperations(prevRead.buffer, params.operations, current);
 
+          if (params.actorKind === 'ai' && adapter.format === 'code' && adapter.verify) {
+            const mandatorySyntaxChecks = new Set<string>(
+              codeVerificationChecks(current.filename).filter(
+                (id) => id === 'json_syntax' || id === 'yaml_syntax' || id === 'xml_syntax'
+              )
+            );
+            if (mandatorySyntaxChecks.size > 0) {
+              const verification = adapter.verify(editResult.buffer, current);
+              const failedChecks = (verification.checks ?? []).filter(
+                (c) => mandatorySyntaxChecks.has(c.id) && c.status === 'failed'
+              );
+              if (failedChecks.length > 0) {
+                throw new ArtifactError(
+                  'STRUCTURAL_VALIDATION_FAILED',
+                  `構造構文検証に失敗したため保存を中止しました: ${failedChecks.map((c) => c.evidence).join('; ')}`,
+                  422,
+                  {
+                    checks: failedChecks,
+                    issues: verification.issues.filter((i) => i.severity === 'error'),
+                  }
+                );
+              }
+            }
+          }
+
           const committed = await this.commitFileMutation({
             userId: params.userId,
             scopeKind: current.scopeKind,
@@ -4453,13 +5270,28 @@ export class ArtifactService {
     const format = this.registry.resolve(artifact.filename, artifact.previewKind).format;
     const ext = path.extname(artifact.filename).toLowerCase();
     let content: Buffer | undefined;
+    let imageAnimation: ImageAnimationInspection | undefined;
     if (format === 'mermaid') {
       content = this.readCapabilityInspectionBytes(userId, artifactId, 64 * 1024);
     } else if (format === 'image') {
       if (ext === '.gif' || artifact.mimeType === 'image/gif') {
-        content = this.readCapabilityInspectionBytes(userId, artifactId, 4 * 1024 * 1024);
+        imageAnimation = 'indeterminate';
+        try {
+          const snapshot = this.getCurrentRevisionSnapshot(userId, artifactId);
+          const fd = fs.openSync(snapshot.blobPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+          try {
+            imageAnimation = inspectGifAnimationFd(fd);
+          } finally {
+            fs.closeSync(fd);
+          }
+        } catch {
+          imageAnimation = 'indeterminate';
+        }
       } else if (['.png', '.webp'].includes(ext) || artifact.mimeType === 'image/png' || artifact.mimeType === 'image/webp') {
         content = this.readCapabilityInspectionBytes(userId, artifactId, 64 * 1024);
+        imageAnimation = content
+          ? inspectImageAnimationFromBuffer(content, artifact.sizeBytes > content.length)
+          : 'indeterminate';
       }
     }
     return this.registry.buildCapabilitiesResponse({
@@ -4469,6 +5301,7 @@ export class ArtifactService {
       sandboxIsolation: this.sandboxWorker.getIsolationStatus(),
       stagingIsolation: this.getStagingIsolation(),
       content,
+      imageAnimation,
     });
   }
 
@@ -4477,6 +5310,68 @@ export class ArtifactService {
     if (!current) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
     const artifact = this.ensureLegacyHistoryMigrated(current);
     return this.getRevisionContentBlob(userId, artifactId, artifact.revision);
+  }
+
+  getRevisionDependencyBlob(
+    userId: string,
+    artifactId: string,
+    revision: number,
+    depRelPath: string
+  ): {
+    artifact: ArtifactRecord;
+    relPath: string;
+    sha256: string;
+    blobPath: string;
+    sizeBytes: number;
+    mimeType: string;
+    dependencyManifestHash: string | null;
+  } {
+    const artifact = this.db.getArtifact(userId, artifactId);
+    if (!artifact) {
+      throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
+    }
+    let normalizedDep: string;
+    try {
+      normalizedDep = normalizeRelPath(depRelPath);
+    } catch {
+      throw new ArtifactError('INVALID_PATH', '依存パスが不正です。', 400);
+    }
+    const row = this.db.db
+      .prepare(
+        `SELECT rel_path, status, sha256, blob_sha256, size_bytes, mime_type
+         FROM artifact_revision_deps
+         WHERE user_id = ? AND artifact_id = ? AND revision = ? AND rel_path = ?`
+      )
+      .get(userId, artifactId, revision, normalizedDep) as
+      | {
+          rel_path: string;
+          status: string;
+          sha256: string | null;
+          blob_sha256: string | null;
+          size_bytes: number;
+          mime_type: string;
+        }
+      | undefined;
+
+    if (!row || row.status !== 'present' || !row.blob_sha256 || !row.sha256) {
+      throw new ArtifactError('NOT_FOUND', '指定版の依存ファイルが見つかりません。', 404);
+    }
+    if (!this.blobManager.hasBlob(userId, row.blob_sha256)) {
+      throw new ArtifactError('REVISION_SNAPSHOT_UNAVAILABLE', '依存ファイルのスナップショットが利用できません。', 422);
+    }
+    const revRow = this.db.db
+      .prepare('SELECT dependency_manifest_hash FROM artifact_revisions WHERE artifact_id = ? AND user_id = ? AND revision = ?')
+      .get(artifactId, userId, revision) as { dependency_manifest_hash: string | null } | undefined;
+
+    return {
+      artifact,
+      relPath: row.rel_path,
+      sha256: row.sha256,
+      blobPath: this.blobManager.getBlobPath(userId, row.blob_sha256),
+      sizeBytes: Number(row.size_bytes),
+      mimeType: row.mime_type || detectMimeAndPreviewKind(path.basename(row.rel_path)).mimeType,
+      dependencyManifestHash: revRow?.dependency_manifest_hash ?? null,
+    };
   }
 
   private readCurrentRevision(userId: string, artifactId: string, maxBytes?: number) {
@@ -5491,70 +6386,126 @@ export class ArtifactService {
     idempotencyKey?: string;
     assertAuthorized?: () => void | Promise<void>;
   }): Promise<{ artifact: ArtifactRecord; exported: AdapterExportResult }> {
-    await params.assertAuthorized?.();
-    const src = this.db.getArtifact(params.userId, params.artifactId);
-    if (!src) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
-    if (params.actorKind === 'ai' && src.scopeKind === 'project') {
-      throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本スコープへのエクスポートは禁止されています。', 403);
-    }
-    const adapter = this.registry.resolve(src.filename, src.previewKind);
-    const fmt = adapter.format;
     const target = params.targetFormat.toLowerCase();
-    const maxBytes = isDocumentFormat(fmt) ? DOCUMENT_WORKER_MAX_INPUT_BYTES : undefined;
-    const snapshot = this.readCurrentRevision(params.userId, params.artifactId, maxBytes);
-    const buf = snapshot.bytes;
-    let exported: AdapterExportResult;
-    const workerMarkdownExport = fmt === 'markdown' && (target === 'pdf' || target === 'docx' || target === 'png');
-    const workerMermaidExport = fmt === 'mermaid' && (target === 'svg' || target === 'png');
-    const workerSvgOrHtmlPng = (fmt === 'svg' || fmt === 'html') && target === 'png';
-    if (adapter.exportAs && !workerMarkdownExport) {
-      exported = adapter.exportAs(buf, target, src);
-    } else if (workerMarkdownExport || workerMermaidExport || workerSvgOrHtmlPng) {
-      const filename = `${path.parse(src.filename).name}.${target}`;
-      const dependencies = isWebRenderFormat(fmt) || fmt === 'svg'
-        ? this.readRenderDependencies(snapshot.artifact, snapshot.revision.revision, DOCUMENT_WORKER_MAX_INPUT_BYTES - buf.length)
-        : [];
-      const buffer = fmt === 'svg' && target === 'png'
-        ? await this.documentWorker.run('svg', src.filename, buf, { action: 'render' }, [], { entry: src.relPath, dependencies })
-        : await this.documentWorker.run(fmt, src.filename, buf, { action: 'export', targetFormat: target }, [], { entry: src.relPath, dependencies });
-      exported = {
-        filename,
-        mimeType: detectMimeAndPreviewKind(filename, null).mimeType,
-        buffer,
-      };
-    } else if (isDocumentFormat(fmt) &&
-      DOCUMENT_ACTIONS[fmt].includes(`export:${target}`)) {
-      const filename = `${path.parse(src.filename).name}.${target}`;
-      exported = {
-        filename,
-        mimeType: detectMimeAndPreviewKind(filename, null).mimeType,
-        buffer: await this.documentWorker.run(fmt, src.filename, buf, {
-          action: 'export', targetFormat: target,
-        }),
-      };
-    } else {
-      throw unsupportedOperationError(
-        `export:${target}`, 'unsupported_by_format',
-        `Cannot export '${fmt}' as '${target}'.`
-      );
-    }
-    const outRelPath = params.outputRelPath ? normalizeRelPath(params.outputRelPath) : normalizeRelPath(exported.filename);
-    const created = await this.createArtifact({
-      userId: params.userId,
-      scopeKind: src.scopeKind,
-      chatId: src.chatId,
-      projectId: src.projectId,
-      relPath: outRelPath,
-      filename: path.basename(outRelPath),
-      mimeType: exported.mimeType,
-      content: exported.buffer,
+    const normalizedOutputRelPath = params.outputRelPath ? normalizeRelPath(params.outputRelPath) : null;
+    const scopeKey = `artifact:${params.artifactId}`;
+
+    const reverifyAuth = async () => {
+      await params.assertAuthorized?.();
+      const src = this.db.getArtifact(params.userId, params.artifactId);
+      if (!src) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
+      if (params.actorKind === 'ai' && src.scopeKind === 'project') {
+        throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本スコープへのエクスポートは禁止されています。', 403);
+      }
+      const rootDir = this.resolveScopeRootDir(params.userId, src.scopeKind, src.chatId, src.projectId);
+      if (!rootDir) {
+        throw new ArtifactError('NOT_FOUND', '対象のチャットまたはプロジェクトが見つからないか権限がありません。', 404);
+      }
+    };
+
+    const fingerprint = computeRequestFingerprint({
       actorKind: params.actorKind,
       actorId: params.actorId ?? null,
-      idempotencyKey: params.idempotencyKey,
-      operationSummary: `Exported ${src.filename} to ${target}`,
-      assertAuthorized: params.assertAuthorized,
+      operationType: 'export',
+      target: {
+        artifactId: params.artifactId,
+        targetFormat: target,
+        outputRelPath: normalizedOutputRelPath,
+      },
+      operations: null,
+      baseRevision: null,
     });
-    return { artifact: created.artifact, exported };
+
+    let freshExported: AdapterExportResult | null = null;
+    const outcome = await this.idempotency.execute<{ artifact: ArtifactRecord; noOp: boolean }>({
+      userId: params.userId,
+      scopeKey,
+      idempotencyKey: params.idempotencyKey,
+      actorKind: params.actorKind,
+      actorId: params.actorId ?? null,
+      fingerprint,
+      reverifyAuth,
+      run: async () => {
+        const src = this.db.getArtifact(params.userId, params.artifactId);
+        if (!src) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
+        if (params.actorKind === 'ai' && src.scopeKind === 'project') {
+          throw new ArtifactError('FORBIDDEN', 'AI/内蔵MCPからプロジェクト原本スコープへのエクスポートは禁止されています。', 403);
+        }
+        const adapter = this.registry.resolve(src.filename, src.previewKind);
+        const fmt = adapter.format;
+        const maxBytes = isDocumentFormat(fmt) ? DOCUMENT_WORKER_MAX_INPUT_BYTES : undefined;
+        const snapshot = this.readCurrentRevision(params.userId, params.artifactId, maxBytes);
+        const buf = snapshot.bytes;
+        let exported: AdapterExportResult;
+        const workerMarkdownExport = fmt === 'markdown' && (target === 'pdf' || target === 'docx' || target === 'png');
+        const workerMermaidExport = fmt === 'mermaid' && (target === 'svg' || target === 'png');
+        const workerSvgOrHtmlPng = (fmt === 'svg' || fmt === 'html') && target === 'png';
+        if (adapter.exportAs && !workerMarkdownExport) {
+          exported = adapter.exportAs(buf, target, src);
+        } else if (workerMarkdownExport || workerMermaidExport || workerSvgOrHtmlPng) {
+          const filename = `${path.parse(src.filename).name}.${target}`;
+          const dependencies = isWebRenderFormat(fmt) || fmt === 'svg'
+            ? this.readRenderDependencies(snapshot.artifact, snapshot.revision.revision, DOCUMENT_WORKER_MAX_INPUT_BYTES - buf.length)
+            : [];
+          const buffer = fmt === 'svg' && target === 'png'
+            ? await this.documentWorker.run('svg', src.filename, buf, { action: 'render' }, [], { entry: src.relPath, dependencies })
+            : await this.documentWorker.run(fmt, src.filename, buf, { action: 'export', targetFormat: target }, [], { entry: src.relPath, dependencies });
+          exported = {
+            filename,
+            mimeType: detectMimeAndPreviewKind(filename, null).mimeType,
+            buffer,
+          };
+        } else if (isDocumentFormat(fmt) &&
+          DOCUMENT_ACTIONS[fmt].includes(`export:${target}`)) {
+          const filename = `${path.parse(src.filename).name}.${target}`;
+          exported = {
+            filename,
+            mimeType: detectMimeAndPreviewKind(filename, null).mimeType,
+            buffer: await this.documentWorker.run(fmt, src.filename, buf, {
+              action: 'export', targetFormat: target,
+            }),
+          };
+        } else {
+          throw unsupportedOperationError(
+            `export:${target}`, 'unsupported_by_format',
+            `Cannot export '${fmt}' as '${target}'.`
+          );
+        }
+        const outRelPath = normalizedOutputRelPath ?? normalizeRelPath(exported.filename);
+        const created = await this.createArtifact({
+          userId: params.userId,
+          scopeKind: src.scopeKind,
+          chatId: src.chatId,
+          projectId: src.projectId,
+          relPath: outRelPath,
+          filename: path.basename(outRelPath),
+          mimeType: exported.mimeType,
+          content: exported.buffer,
+          actorKind: params.actorKind,
+          actorId: params.actorId ?? null,
+          preclaimedIdempotency: params.idempotencyKey
+            ? { scopeKey, idempotencyKey: params.idempotencyKey, fingerprint }
+            : undefined,
+          operationSummary: `Exported ${src.filename} to ${target}`,
+          assertAuthorized: reverifyAuth,
+        });
+        freshExported = exported;
+        return {
+          result: created,
+          alreadyCommittedInTx: !created.noOp,
+          artifactId: created.artifact.id,
+          committedRevision: created.artifact.revision,
+          noOp: created.noOp,
+        };
+      },
+    });
+
+    const exported: AdapterExportResult = freshExported ?? {
+      filename: outcome.artifact.filename,
+      mimeType: outcome.artifact.mimeType,
+      buffer: this.readActiveArtifactBytes(outcome.artifact) ?? Buffer.alloc(0),
+    };
+    return { artifact: outcome.artifact, exported };
   }
 
   withArtifactLock<T>(artifactId: string, run: () => T | Promise<T>): Promise<T> {

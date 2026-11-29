@@ -452,5 +452,37 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
   - `VERIFIED (REAL CHROMIUM PLAYWRIGHT)`: `e2e/pr38-audit-round2-ui.spec.ts`（7/7: C01・C02・画面内 2 グラフ 100↔800 切替・画面内/画面外停止グラフ 100↔800 退避＆スクロール復帰・AST 評価ステップ 12k↔軽量式の画面外停止退避＆スクロール復帰・C04・C05）、`e2e/pr38-rich-contract.spec.ts`（5/5）、`e2e/pr38-request-regressions.spec.ts`（1/1）（いずれも `pc-chromium`）。
   - `UNVERIFIED`: `iphone-webkit` プロジェクト、実 `agy acp`、物理 iPhone 実機検証。
 
+## 15. PR #38 第3回統合設計不一致修正（A01〜A09・B01〜B06・C01〜C09）
+
+- **PR1 共通基盤・永続化・基本編集（A01〜A09）**:
+  - **A01（プロジェクト原本リネーム経路）**: `ArtifactService.renameProjectFile` および `PATCH /api/projects/:projectId/files/:fileId`（所有者認可 + ライブセッション再認可）を新設。Artifact ID・履歴を維持したまま旧パス・新パス・Artifact の順序付きロック、T3 検証、`fs.linkSync` + `fsync` + `fs.unlinkSync` + `fsync` による非上書き原子置換、起動復旧（`commit-recovery.ts` `rename_project_file`）、`project_files`・`projects.context_version`・`artifact.updated`・`project.updated`・旧/新両パスの `artifact_dep_propagation_queue` 接続を統合（AI actor は 403、重複/競合は 409）。
+  - **A02（相対依存パス正規化・`srcset` 解析）**: `dependency-manifest.ts` の `resolveRelativeFrom` をルート直下含め全階層で `path.posix.normalize` 適用へ統一（外部脱出・絶対パス拒否維持）。`extractSrcsetUrls` を HTML `srcset` 候補構文解析へ改修し、`data:` URL のみを個別除外して併記された正常相対画像を漏れなく登録。
+  - **A03（実在 >25MiB 依存の `missing` 誤確定解消）**: `scanArtifactDependencies` の一律 25MiB `maxBytes` 上限を撤去し、`ENOENT`/`ENOTDIR` のみを `status: 'missing'` と確定。その他の読取失敗・競合・包含違反は例外として伝播させ、実在依存を欠損として誤確定しない契約へ修正。
+  - **A04（CSV/TSV 最終行削除後の空 1 行復活解消）**: `csv-adapter.ts` で全行削除時（`rows.length === 0`）に 0 バイト（`''`）を書き出すよう修正し、0 行の表と空セル 1 行の表（`'\n'`）を厳密に区別。
+  - **A05（ソース検索置換の `$` 展開・範囲置換の改行破壊解消）**: `adapters/base.ts` に共通 `literalSearchReplace`（単一・全置換とも `$&`/`$$`/`$1` 非展開）と `replaceLineRangePreservingLineEndings`（指定範囲外の CRLF/LF/混在改行とバイト列を完全保持）を実装し、`code`/`markdown`/`html`/`mermaid`/`svg`/`diff` の全 6 アダプターへ適用。
+  - **A06（外部削除済みプロジェクト原本の作業コピー反映再作成防止）**: `replaceArtifactBytes` に `allowMissingOnDisk` を追加し、`reflectWorkingCopyToProject` から `false` を指定。ロック下および T3 直前検証で原本不在を `409 ARTIFACT_CONFLICT`（`project_original_deleted`）として拒否し、非 `ENOENT` 読取失敗の `prevRead = null` 握り潰しを廃止。
+  - **A07（リッチ保存 REST のライブセッション再認可）**: `rich-routes.ts` の `save-as-artifact` から `buildLiveSessionAuthVerifier` を `RichContentService.saveBlockAsArtifact` へ渡し、入口および `ArtifactService` T3・冪等性再認可で失効セッションを拒否。
+  - **A08（`prepared` 作成ジャーナル復旧時の外部作成ファイル取り込み）**: `commit-recovery.ts` で `isCreate` 除外を撤廃し、T3/T4 失敗後の `prepared` 復旧時にターゲットパスの外部実体を `ingestExternalCreatedFileOnRecovery`（共通 `ingestExistingDiskFileLocked`）経由で独立 Artifact として冪等取り込み。
+  - **A09（ワーカー RSS 監視の `Rss:` + kB 比較）**: `sandbox-worker.ts` を `Rss:`（`/proc/<pid>/smaps_rollup`、フォールバック `VmRSS:` in `/proc/<pid>/status`）の kB 合算・`rssKb > rssLimitMb * 1024` 比較へ修正（PSS 誤読および MB 整数切り捨てを解消）。
+- **PR2 形式別アダプター・MCP・出力（B01〜B06）**:
+  - **B01（`exportArtifact` 冪等性スコープ分離）**: `exportArtifact` 入口で変換実行前に `scopeKey = artifact:<artifactId>`・入力パラメータ由来の指紋で `idempotency.execute` を実行し、`createArtifact` の `preclaimedIdempotency` で出力作成と統合。元文書更新後のリプレイでも元応答を返却。
+  - **B02（MCP 構造化ソース編集のコミット前構文検証）**: `ArtifactService.editArtifact` で `actorKind === 'ai'` かつ `format === 'code'` のバッチ適用後バッファに対し JSON/YAML/XML の必須構文検証を実行し、不正構文を `422 STRUCTURAL_VALIDATION_FAILED` でコミット前拒否（正常バッチおよびユーザー直接編集は許可）。
+  - **B03（XLSX 選択的数式キャッシュ無効化）**: `artifact_doc_worker.py` の `invalidate_calculation` / `edit_workbook` で編集セルからの依存閉包のみをキャッシュ無効化し、無関係な正常数式のキャッシュを `cached_existing` として保持。動的/揮発関数・`definedName`・非通常数式・構造編集時は従来通り全無効化しつつ `calcChain` 3 箇所整理と `fullCalcOnLoad="1"` を維持。
+  - **B04（XLSX グリッド構造編集の保護対象シート限定）**: `mutate_workbook_grid` のピボット/テーブル/描画/チャート/コメント保護判定を対象シート自身および対象シートを参照するピボットキャッシュ・チャートのみに限定し、他シートの無関係な描画・チャートによる誤拒否を解消。
+  - **B05（解決済みキャンセル履歴による暫定ターン束縛抑止の解消）**: `AcpClientManager.resolveUnambiguousTurnForMcp` で完了・解決済みの過去キャンセル run を除外しつつ未完了残余作業を持つ旧ブリッジは確実に競合扱いとし、内蔵 MCP の `tentativeTurn` 解決を同メソッドへ統一。
+  - **B06（4MiB 超アニメーション GIF の O(1) メモリ全走査）**: `adapters/registry.ts` に `inspectGifAnimationFd`（FD 位置読み取りでフレームを全走査、`static` / `animated` / `indeterminate` の 3 値）を実装し、`ArtifactService.getCapabilities` から接続。4MiB 以降の 2 フレーム目も確実に `animated` 判定、破損/切詰 GIF は `indeterminate` として編集不可化。
+- **PR3A 共通 UI・軽量リッチ UI（C01〜C09）**:
+  - **C01（ネスト `form` の外側送信防止）**: `RichRenderer.tsx` に `RichFormNestingContext` を導入し、ネスト内 `form` を `<div role="form">` + `type="button"` + 内側スコープ Enter 送信として描画（不正 `<form><form>` を排除し外側 `onSubmit` 誤発火を防止）。
+  - **C02（`svg_scene` tooltip `<title>` および Mermaid SVG の共通 2,000 上限計上）**: `shared/rich-svg-accounting.ts` に `countSvgSceneElement`・`countSanitizedSvgMarkupElements` を追加し、`rich-validator.ts`・`SvgSceneRenderer.tsx`・`MarkdownContent.tsx`（直接 `MermaidBlock` および Markdown 内 `mermaid` コードブロック）の全てを `BlockRenderAccounting` へ接続。
+  - **C03（軽量リッチ Markdown / Mermaid のサーバー・ブラウザ検証規則統一）**: `shared/rich-content-validation.ts` を新設し、Markdown のインライン/参照形式外部画像拒否・外部通常リンク許可・埋め込み `mermaid` 検証・Mermaid 厳格検証（directive/front-matter/v11 画像/`click`/HTML）をサーバーとブラウザで単一実装化。
+  - **C04 / C05（Markdown 親相対・Revision 固定依存画像配信およびリンク解決）**: `GET /api/files/:artifactId/revisions/:rev/dep?path=<relPath>` を追加し、`MarkdownContent.tsx`・`SourceModule.tsx`・`ArtifactViewerModal.tsx`・`RequestRevisionComparison.tsx`・`WorkspaceShell.tsx` へ `artifactContext`・`onOpenArtifact`（フォールバックモーダル含む）・`onResolveError` を接続。
+  - **C06（対象選択・編集依頼パネル・強調表示の状態一貫性）**: `WorkspaceShell.tsx` で新規選択開始・リビジョン/モード切替時に確定済み `target` と `jumpTarget` を即時解除し、`SpatialPinOverlay.tsx` の確定後ローカル残像を除去、`PdfModule.tsx` / `PdfCanvasCore.tsx` へ `selectedLocation` を接続。
+  - **C07 / C08 / C09（KPI `delta=0`・`number_input.unit`・円/ドーナツ `colorToken`）**: `RichRenderer.tsx` で数値 `0` の `delta` をリテラル・式評価とも統一表示し、`number_input` に `unit` を描画。`RichChartRenderer.tsx` で円/ドーナツの各スライスおよび凡例スウォッチへ明示 `colorToken` を適用。
+- **検証区分**:
+  - `VERIFIED (REAL RUNTIME)`: `npm run typecheck`、`npm --workspace=web run build`、`python3 -m py_compile server/scripts/artifact_doc_worker.py`、`server/tests/pr38-audit-round3-fixes.test.ts`（16/16）、`server/tests/pr38-audit-round2-fixes.test.ts`（7/7）、`server/tests/pr38-audit-conformance-fixes.test.ts`（16/16）、`server/tests/artifact-core-durability.test.ts`（24/24）、`server/tests/pr3a-conformance-gaps.test.ts`（24/24）、`server/tests/builtin-artifact-mcp.test.ts`（14/14、skip 3）、`server/tests/pr38-edit-request-contract.test.ts`（11/11）、`server/tests/pr38-history-and-target-regressions.test.ts`（16/16）、`server/tests/adapter-verification.test.ts`（61/61、skip 1）、`server/tests/rich-security-negative.test.ts`（8/8）、`server/tests/rich-state-store.test.ts`（7/7）、`server/tests/pr38-rich-svg-contract.test.ts`（3/3）、`server/tests/files-and-projects.test.ts`（4/4）、`server/tests/frontend-architecture-conformance.test.ts`（4/4）、`server/tests/acp-transparency.test.ts`（11/11）、`server/tests/architecture-conformance.test.ts`（7/7）。
+  - `VERIFIED (REAL CHROMIUM PLAYWRIGHT)`: `e2e/pr38-audit-round3-ui.spec.ts`（5/5: C01・C02・C04/C05・C06・C07/C08/C09）、`e2e/pr38-audit-round2-ui.spec.ts`（7/7）、`e2e/pr38-rich-contract.spec.ts`（5/5）、`e2e/pr38-request-regressions.spec.ts`（1/1）（いずれも `pc-chromium`）。
+  - `UNVERIFIED`: `iphone-webkit` プロジェクト、実 `agy acp`、物理 iPhone 実機検証。
+
+
 
 
