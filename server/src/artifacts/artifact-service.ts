@@ -61,7 +61,7 @@ import { HTML_VERIFICATION_CHECKS } from './adapters/html-validator.js';
 import { SVG_VERIFICATION_CHECKS } from './adapters/svg-verifier.js';
 import { MAX_TEXT_VERIFY_BYTES, MAX_VERIFY_NODES, skippedTextVerification, textVerificationReport } from './adapters/text-verification.js';
 import { executeRestoreBundle, getRestoreBatchRecord, recoverPendingRestoreBatches } from './batch-restore.js';
-import { PerUserBlobManager, type BlobLease } from './blob-store.js';
+import { PerUserBlobManager, type BlobLease, type PerUserBlobManagerOptions } from './blob-store.js';
 import { recoverPendingCommits, removeStageAndSync, type DeleteTargetInspection, type RecoveryReport } from './commit-recovery.js';
 import { scanArtifactDependencies } from './dependency-manifest.js';
 import { drainDepPropagationQueue } from './dep-propagation.js';
@@ -93,6 +93,7 @@ export interface ArtifactServiceOptions {
   serverBootId?: string;
   stagingIsolationOverride?: StagingIsolationKind;
   sameFsCheckOverride?: (pathA: string, pathB: string) => boolean;
+  blobManagerOptions?: PerUserBlobManagerOptions;
 }
 
 const MAX_TEXT_DIFF_BYTES = 256 * 1024;
@@ -203,10 +204,10 @@ export class ArtifactService {
     public readonly hub: SyncHub,
     opts: ArtifactServiceOptions = {}
   ) {
-    fs.mkdirSync(config.artifactHistoryRoot, { recursive: true, mode: 0o700 });
     this.blobManager = new PerUserBlobManager(
       config.artifactHistoryRoot,
-      config.artifactHistoryMaxMb * 1024 * 1024
+      config.artifactHistoryMaxMb * 1024 * 1024,
+      opts.blobManagerOptions
     );
     this.lockManager = new ArtifactLockManager();
     this.idempotency = new IdempotencyFlightCoordinator(db, opts.serverBootId);

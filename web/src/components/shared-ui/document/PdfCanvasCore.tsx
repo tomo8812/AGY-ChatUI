@@ -1148,7 +1148,7 @@ export const PdfCanvasViewer: React.FC<{
     if (typeof activeLocation.xPt === 'number' && typeof activeLocation.yPt === 'number') {
       return { x: activeLocation.xPt / widthPt, y: activeLocation.yPt / heightPt, width: 0, height: 0 };
     }
-    if (activeLocation.wholePage === true || (activeLocation.rectPt === undefined && activeLocation.xPt === undefined && activeLocation.yPt === undefined)) {
+    if (activeLocation.wholePage === true) {
       return { x: 0, y: 0, width: 1, height: 1 };
     }
     return null;

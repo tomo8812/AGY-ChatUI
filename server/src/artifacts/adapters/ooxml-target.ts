@@ -167,6 +167,34 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
   // The slide also supplies inherited color mappings, background and the other
   // shapes that can clip, connect to or overlap the selected element.
   const slideHash = digest(source, relationshipsHash);
+  const parseXfrm = (xfrmEl: (typeof elements)[number] | undefined) => {
+    if (!xfrmEl) return null;
+    const xfrmIdx = elements.indexOf(xfrmEl);
+    const off = child(elements, xfrmIdx, DRAWING, 'off');
+    const ext = child(elements, xfrmIdx, DRAWING, 'ext');
+    if (!off || !ext) return null;
+    const x = Number(off.attrs.x);
+    const y = Number(off.attrs.y);
+    const cx = Number(ext.attrs.cx);
+    const cy = Number(ext.attrs.cy);
+    if (![x, y, cx, cy].every(Number.isFinite) || cx <= 0 || cy <= 0) return null;
+    const chOff = child(elements, xfrmIdx, DRAWING, 'chOff');
+    const chExt = child(elements, xfrmIdx, DRAWING, 'chExt');
+    const chX = chOff ? Number(chOff.attrs.x) : NaN;
+    const chY = chOff ? Number(chOff.attrs.y) : NaN;
+    const chCx = chExt ? Number(chExt.attrs.cx) : NaN;
+    const chCy = chExt ? Number(chExt.attrs.cy) : NaN;
+    return {
+      x,
+      y,
+      cx,
+      cy,
+      ch: [chX, chY, chCx, chCy].every(Number.isFinite) && chCx > 0 && chCy > 0
+        ? { x: chX, y: chY, cx: chCx, cy: chCy }
+        : null,
+    };
+  };
+
   const shapeTypes = new Set(['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp']);
   const shapes = elements.flatMap((element, index) => {
     if (!shapeTypes.has(element.name) || element.namespace !== PRESENTATION || !inside(element, tree)) return [];
@@ -174,17 +202,61 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
       prop.parentIndex !== null && elements[prop.parentIndex].parentIndex === index);
     if (!props?.attrs.id) return [];
     const groups: string[] = [], geometry: string[] = [];
+    const groupXfrms: Array<NonNullable<ReturnType<typeof parseXfrm>>> = [];
     for (let parent = element.parentIndex; parent !== null; parent = elements[parent].parentIndex) {
       if (elements[parent].name !== 'grpSp') continue;
       const groupProperties = child(elements, parent, PRESENTATION, 'nvGrpSpPr');
       const id = groupProperties && child(elements, elements.indexOf(groupProperties), PRESENTATION, 'cNvPr')?.attrs.id;
       if (id) groups.unshift(id);
       const groupGeometry = child(elements, parent, PRESENTATION, 'grpSpPr');
-      if (groupGeometry) geometry.unshift(snippet(source, groupGeometry));
+      if (groupGeometry) {
+        geometry.unshift(snippet(source, groupGeometry));
+        const gXfrm = parseXfrm(child(elements, elements.indexOf(groupGeometry), DRAWING, 'xfrm'));
+        if (gXfrm) groupXfrms.push(gXfrm);
+      }
     }
-    return [{ id: props.attrs.id, name: props.attrs.name || props.attrs.id, type: element.name, groupPath: groups,
+    const ownXfrmEl =
+      element.name === 'graphicFrame'
+        ? child(elements, index, PRESENTATION, 'xfrm')
+        : (() => {
+            const container = child(
+              elements,
+              index,
+              PRESENTATION,
+              element.name === 'grpSp' ? 'grpSpPr' : 'spPr'
+            );
+            return container ? child(elements, elements.indexOf(container), DRAWING, 'xfrm') : undefined;
+          })();
+    const ownXfrm = parseXfrm(ownXfrmEl);
+    let boundsPt: { x: number; y: number; width: number; height: number } | undefined;
+    if (ownXfrm) {
+      let bx = ownXfrm.x;
+      let by = ownXfrm.y;
+      let bw = ownXfrm.cx;
+      let bh = ownXfrm.cy;
+      for (const gx of groupXfrms) {
+        if (gx.ch) {
+          const sx = gx.cx / gx.ch.cx;
+          const sy = gx.cy / gx.ch.cy;
+          bx = gx.x + (bx - gx.ch.x) * sx;
+          by = gx.y + (by - gx.ch.y) * sy;
+          bw *= sx;
+          bh *= sy;
+        }
+      }
+      if ([bx, by, bw, bh].every(Number.isFinite) && bw > 0 && bh > 0) {
+        boundsPt = { x: bx / 12700, y: by / 12700, width: bw / 12700, height: bh / 12700 };
+      }
+    }
+    return [{
+      id: props.attrs.id,
+      name: props.attrs.name || props.attrs.id,
+      type: element.name,
+      groupPath: groups,
       text: textOf(source, elements, element, DRAWING),
-      fingerprint: digest(snippet(source, element), ...geometry, slideHash) }];
+      fingerprint: digest(snippet(source, element), ...geometry, slideHash),
+      ...(boundsPt ? { boundsPt } : {}),
+    }];
   });
   return { slideId: slide.id, shapes, slideHash };
 }

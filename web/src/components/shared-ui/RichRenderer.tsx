@@ -56,7 +56,6 @@ function RichMathBlock({
       strict: 'ignore',
       trust: false,
       maxExpand: 1000,
-      maxSize: 10,
     });
     return DOMPurify.sanitize(raw, {
       USE_PROFILES: { html: true, mathMl: true, svg: true },

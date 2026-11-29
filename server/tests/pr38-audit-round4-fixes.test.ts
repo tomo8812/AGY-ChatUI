@@ -5,6 +5,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PerUserBlobManager } from '../src/artifacts/blob-store.js';
+import { ArtifactService } from '../src/artifacts/artifact-service.js';
+import { readPptxSlideTargets } from '../src/artifacts/adapters/ooxml-target.js';
 import { CsvAdapter, parseCsvDetailed, parseCsvRows, serializeCsvRows } from '../src/artifacts/adapters/csv-adapter.js';
 import { DiffAdapter } from '../src/artifacts/adapters/diff-adapter.js';
 import { SvgAdapter } from '../src/artifacts/adapters/svg-adapter.js';
@@ -790,6 +792,178 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
       const liveCycle = accounting.beginScope('other:lazy', ['y']);
       addSvgElements(liveCycle, 500);
       expect(accounting.getTotals().svgElements).toBe(500);
+    });
+
+    it('03: renders KaTeX dimensions identically to rehypeKatex without custom maxSize clamping', () => {
+      const directHtml = katex.renderToString('\\rule{15em}{1em}', {
+        displayMode: true,
+        throwOnError: false,
+        strict: 'ignore',
+        trust: false,
+        maxExpand: 1000,
+      });
+      const mdHtml = renderToStaticMarkup(
+        React.createElement(MarkdownContent, {
+          content: '$$\n\\rule{15em}{1em}\n$$\n',
+          strictRich: true,
+          richSvgAccounting: { accounting: new BlockRenderAccounting(), scopePath: 'root:md', deps: [] },
+        })
+      );
+      expect(directHtml).toContain('15em');
+      expect(mdHtml).toContain('15em');
+    });
+  });
+
+  describe('Round 4 Follow-up (01 & 02): Real ArtifactService historyRoot durability & PPTX element bounds contract', () => {
+    it('01: fsyncs every newly created multi-level ancestor of artifactHistoryRoot through real ArtifactService and even when pre-created', async () => {
+      const { srv } = await setupUserAndChat();
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-01-real-'));
+      cleanups.push(async () => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+
+      // Case A: multi-level non-existent artifactHistoryRoot
+      const nestedHistoryRoot = path.join(tmpRoot, 'lvl1', 'lvl2', 'artifact-history');
+      const syncedA: string[] = [];
+      const svcA = new ArtifactService(
+        { ...srv.ctx.config, artifactHistoryRoot: nestedHistoryRoot },
+        srv.ctx.db,
+        srv.ctx.hub,
+        { blobManagerOptions: { fsyncDir: (dir) => { syncedA.push(path.resolve(dir)); } } }
+      );
+      expect(fs.existsSync(nestedHistoryRoot)).toBe(true);
+      expect(syncedA).toContain(path.resolve(tmpRoot));
+      expect(syncedA).toContain(path.resolve(tmpRoot, 'lvl1'));
+      expect(syncedA).toContain(path.resolve(tmpRoot, 'lvl1', 'lvl2'));
+      expect(svcA.blobManager).toBeInstanceOf(PerUserBlobManager);
+
+      // Case B: pre-created artifactHistoryRoot still fsyncs its parent directory
+      const preCreatedRoot = path.join(tmpRoot, 'precreated', 'artifact-history');
+      fs.mkdirSync(preCreatedRoot, { recursive: true, mode: 0o700 });
+      const syncedB: string[] = [];
+      new ArtifactService(
+        { ...srv.ctx.config, artifactHistoryRoot: preCreatedRoot },
+        srv.ctx.db,
+        srv.ctx.hub,
+        { blobManagerOptions: { fsyncDir: (dir) => { syncedB.push(path.resolve(dir)); } } }
+      );
+      expect(syncedB).toContain(path.resolve(tmpRoot, 'precreated'));
+    });
+
+    it('02: extracts PPTX shape boundsPt and distinguishes pptx_element from whole-slide pptx_slide in resolveTarget', () => {
+      const presentationXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ` +
+        `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+        `<p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>` +
+        `<p:sldSz cx="12192000" cy="6858000"/>` +
+        `</p:presentation>`;
+      const slideXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ` +
+        `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
+        `<p:cSld><p:spTree>` +
+        `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>` +
+        `<p:sp><p:nvSpPr><p:cNvPr id="2" name="TitleBox"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="127000" y="254000"/><a:ext cx="2540000" cy="1270000"/></a:xfrm></p:spPr>` +
+        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Hello</a:t></a:r></a:p></p:txBody></p:sp>` +
+        `<p:sp><p:nvSpPr><p:cNvPr id="3" name="PlaceholderNoXfrm"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+        `<p:spPr/>` +
+        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Inherited</a:t></a:r></a:p></p:txBody></p:sp>` +
+        `</p:spTree></p:cSld></p:sld>`;
+      const presRels =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>` +
+        `</Relationships>`;
+      const rootRels =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>` +
+        `</Relationships>`;
+      const contentTypes =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+        `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+        `<Default Extension="xml" ContentType="application/xml"/>` +
+        `<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>` +
+        `<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>` +
+        `</Types>`;
+      const pptxBytes = buildMinimalZip([
+        { name: '[Content_Types].xml', data: Buffer.from(contentTypes, 'utf8') },
+        { name: '_rels/.rels', data: Buffer.from(rootRels, 'utf8') },
+        { name: 'ppt/presentation.xml', data: Buffer.from(presentationXml, 'utf8') },
+        { name: 'ppt/_rels/presentation.xml.rels', data: Buffer.from(presRels, 'utf8') },
+        { name: 'ppt/slides/slide1.xml', data: Buffer.from(slideXml, 'utf8') },
+      ]);
+
+      const slideMeta = readPptxSlideTargets(pptxBytes, 'ppt/slides/slide1.xml');
+      const shapeWithBounds = slideMeta.shapes.find((s) => s.id === '2')!;
+      const shapeWithoutBounds = slideMeta.shapes.find((s) => s.id === '3')!;
+      expect(shapeWithBounds.boundsPt).toEqual({ x: 10, y: 20, width: 200, height: 100 });
+      expect(shapeWithoutBounds.boundsPt).toBeUndefined();
+
+      const adapter = new FormatAdapterRegistry().resolve('deck.pptx', 'pptx');
+      const meta = {
+        filename: 'deck.pptx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        previewKind: 'pptx' as const,
+      };
+
+      // Element with bounds -> returns exact rectPt + shapeId, NEVER wholePage
+      const resWithBounds = adapter.resolveTarget(
+        pptxBytes,
+        {
+          kind: 'pptx_element',
+          slideId: '256',
+          shapeId: 2,
+          groupPath: [],
+          expectedElementFingerprint: shapeWithBounds.fingerprint,
+        },
+        meta
+      );
+      expect(resWithBounds.status).toBe('resolved');
+      expect(resWithBounds.resolvedCoords).toEqual({
+        pageIndex: 0,
+        shapeId: 2,
+        unit: 'pt',
+        widthPt: 960,
+        heightPt: 540,
+        rectPt: [10, 20, 200, 100],
+      });
+      expect(resWithBounds.resolvedCoords?.wholePage).toBeUndefined();
+
+      // Element without bounds -> returns { pageIndex, shapeId }, NEVER wholePage
+      const resNoBounds = adapter.resolveTarget(
+        pptxBytes,
+        {
+          kind: 'pptx_element',
+          slideId: '256',
+          shapeId: 3,
+          groupPath: [],
+          expectedElementFingerprint: shapeWithoutBounds.fingerprint,
+        },
+        meta
+      );
+      expect(resNoBounds.status).toBe('resolved');
+      expect(resNoBounds.resolvedCoords).toEqual({ pageIndex: 0, shapeId: 3 });
+      expect(resNoBounds.resolvedCoords?.wholePage).toBeUndefined();
+
+      // Whole slide -> explicitly sets wholePage: true
+      const resWholeSlide = adapter.resolveTarget(
+        pptxBytes,
+        {
+          kind: 'pptx_slide',
+          slideId: '256',
+          expectedSlideHash: slideMeta.slideHash,
+        },
+        meta
+      );
+      expect(resWholeSlide.status).toBe('resolved');
+      expect(resWholeSlide.resolvedCoords).toMatchObject({
+        pageIndex: 0,
+        widthPt: 960,
+        heightPt: 540,
+        wholePage: true,
+      });
     });
   });
 });

@@ -19,7 +19,7 @@ import { assertRevision,useRevisionResource } from '../useRevisionResource';
 import { preparePptxOperations,projectSlides,type ProjectedSlide } from '../pptxDraft';
 import type { DraftEntry, WorkspaceModuleProps } from '../types';
 type Slide={id:string;part:string};
-type TargetSlide={slideId:string;slideHash:string;shapes:{id:string;name:string;text:string;groupPath:string[];fingerprint:string}[]};
+type TargetSlide={slideId:string;slideHash:string;shapes:{id:string;name:string;text:string;groupPath:string[];fingerprint:string;boundsPt?:Bounds}[]};
 type Bounds={x:number;y:number;width:number;height:number};
 type ShapeTransform={geomBoundsPt?:Bounds;rotationDegrees?:number;flipH?:boolean;flipV?:boolean;chOff?:[number,number];chExt?:[number,number]};
 function shapeMatrix(bounds:Bounds,transform?:ShapeTransform){
@@ -420,14 +420,30 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       const isPoint = Boolean(!element && contentCoords && typeof contentCoords.xPt === 'number' && typeof contentCoords.yPt === 'number' && size);
       const resolvedContentCoords =
         contentCoords ??
-        (!element
+        (element
           ? {
+              pageIndex,
+              shapeId: Number(element.id),
+              ...(element.boundsPt && size
+                ? {
+                    unit: 'pt',
+                    widthPt: size.widthPt,
+                    heightPt: size.heightPt,
+                    rectPt: [
+                      element.boundsPt.x,
+                      element.boundsPt.y,
+                      element.boundsPt.width,
+                      element.boundsPt.height,
+                    ],
+                  }
+                : {}),
+            }
+          : {
               pageIndex,
               unit: 'pt',
               ...(size ? { widthPt: size.widthPt, heightPt: size.heightPt } : {}),
               wholePage: true,
-            }
-          : undefined);
+            });
       onTarget({
         baseRevision: artifact.revision,
         label: element ? label + ' / ' + element.name : isPoint ? label + ' / ピン' : label,
@@ -681,7 +697,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
             ? target.contentCoords
             : undefined;
         let slideHighlightArea: NormalizedArea | null = null;
-        if (activeSpatialSource && size.widthPt > 0 && size.heightPt > 0) {
+        if (activeSpatialSource && activeSpatialSource.shapeId === undefined && size.widthPt > 0 && size.heightPt > 0) {
           if (Array.isArray(activeSpatialSource.rectPt) && activeSpatialSource.rectPt.length === 4) {
             const [rx, ry, rw, rh] = activeSpatialSource.rectPt.map(Number);
             if ([rx, ry, rw, rh].every(Number.isFinite)) {

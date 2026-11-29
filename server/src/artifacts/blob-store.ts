@@ -45,14 +45,7 @@ export class PerUserBlobManager {
   ) {
     this.syncDirFn = options?.fsyncDir ?? fsyncDir;
     this.syncFileFn = options?.fsyncFile ?? fsyncFile;
-    const existed = fs.existsSync(historyRoot);
-    fs.mkdirSync(historyRoot, { recursive: true, mode: 0o700 });
-    if (!existed) {
-      const parent = path.dirname(path.resolve(historyRoot));
-      if (parent && parent !== path.resolve(historyRoot) && fs.existsSync(parent)) {
-        this.syncDirFn(parent);
-      }
-    }
+    this.ensureDirWithDurableAncestors(this.historyRoot);
   }
 
   private leaseKey(userId: string, sha256: string): string {
@@ -60,23 +53,54 @@ export class PerUserBlobManager {
   }
 
   /**
-   * Ensure every directory from `historyRoot` down to `targetDir` exists and that each parent
-   * directory containing a newly created or not-yet-synced child directory is fsynced before returning.
+   * Create `targetDir` along with any missing ancestor directories one level at a time,
+   * fsyncing every parent directory whose child was created or has not yet been synced in this process.
+   */
+  private ensureDirWithDurableAncestors(targetDir: string): void {
+    const resolvedTarget = path.resolve(targetDir);
+    const missingChain: string[] = [];
+    let cursor = resolvedTarget;
+    while (!fs.existsSync(cursor)) {
+      missingChain.push(cursor);
+      const parent = path.dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+    missingChain.reverse();
+
+    for (const dir of missingChain) {
+      const parent = path.dirname(dir);
+      try {
+        fs.mkdirSync(dir, { mode: 0o700 });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      }
+      this.syncedDirs.delete(parent);
+      this.syncedDirs.delete(dir);
+      if (parent !== dir && !this.syncedDirs.has(parent)) {
+        this.syncDirFn(parent);
+        this.syncedDirs.add(parent);
+      }
+    }
+
+    const directParent = path.dirname(resolvedTarget);
+    if (directParent !== resolvedTarget && fs.existsSync(directParent) && !this.syncedDirs.has(directParent)) {
+      this.syncDirFn(directParent);
+      this.syncedDirs.add(directParent);
+    }
+  }
+
+  /**
+   * Ensure `historyRoot` (including its parent directory entry) and every directory down to `targetDir`
+   * exist and have their parent directory entries fsynced before returning.
    */
   private ensureDurableDirChain(targetDir: string): void {
     const resolvedRoot = path.resolve(this.historyRoot);
     const resolvedTarget = path.resolve(targetDir);
+    this.ensureDirWithDurableAncestors(resolvedRoot);
+
     const rel = path.relative(resolvedRoot, resolvedTarget);
     const segments = rel ? rel.split(path.sep).filter(Boolean) : [];
-
-    if (!fs.existsSync(resolvedRoot)) {
-      fs.mkdirSync(resolvedRoot, { recursive: true, mode: 0o700 });
-      const rootParent = path.dirname(resolvedRoot);
-      if (rootParent && rootParent !== resolvedRoot && fs.existsSync(rootParent)) {
-        this.syncDirFn(rootParent);
-      }
-      this.syncedDirs.delete(resolvedRoot);
-    }
 
     let current = resolvedRoot;
     for (const seg of segments) {

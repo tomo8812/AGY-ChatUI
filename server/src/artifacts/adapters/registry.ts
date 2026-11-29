@@ -790,7 +790,24 @@ function resolvePptxTarget(buffer: Buffer, selector: TargetSelector): TargetReso
       ? {
         status: 'resolved', resolvedRange: { selector },
         resolvedCoords: element && metadata.shapes.filter(shape => shape.id === element[0].id).length === 1
-          ? { pageIndex, shapeId: Number(element[0].id) } : slideCoords,
+          ? {
+              pageIndex,
+              shapeId: Number(element[0].id),
+              ...(element[0].boundsPt && slideSize
+                ? {
+                    unit: 'pt',
+                    widthPt: slideSize.widthPt,
+                    heightPt: slideSize.heightPt,
+                    rectPt: [
+                      element[0].boundsPt.x,
+                      element[0].boundsPt.y,
+                      element[0].boundsPt.width,
+                      element[0].boundsPt.height,
+                    ],
+                  }
+                : {}),
+            }
+          : slideCoords,
         resolvedSnippet: element ? element[0].text : metadata.shapes.map(shape => shape.text).filter(Boolean).join('\n'),
       }
       : { status: 'needs_review', reason: 'element_fingerprint_changed' };
