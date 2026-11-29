@@ -203,6 +203,64 @@ test('C01/C02: onscreen chart growing (100->800) evicts stale offscreen paused c
   await expect(page.locator('.error-box')).toHaveCount(0);
 });
 
+test('C01/C02: AST step evaluation reclaims stale offscreen paused chart steps (12k<->small) and resumes cleanly on scroll', async ({ page }, info) => {
+  test.skip(info.project.name !== 'pc-chromium');
+  const bigArr = Array.from({ length: 6000 }, () => 1);
+  const smallArr = [1];
+  const spacers: RichNode[] = Array.from({ length: 80 }, (_, i) => ({
+    id: `ast-sp-${i}`,
+    type: 'spacer',
+    size: 'lg',
+  }));
+
+  await mountRich(
+    page,
+    [
+      { id: 'sw', type: 'toggle', label: 'Swap AST Load', bind: 'swap' },
+      {
+        id: 'onscreenAstChart',
+        type: 'chart',
+        chartType: 'line',
+        title: { expr: '$state.swap ? "Big " + (sum($state.bigArr) + sum($state.bigArr)) : "Small " + sum($state.smallArr)' },
+        series: [{ key: 'a', label: 'Onscreen', data: [1, 2, 3] }],
+      },
+      ...spacers,
+      {
+        id: 'offscreenAstChart',
+        type: 'chart',
+        chartType: 'line',
+        title: { expr: '$state.swap ? "Small " + sum($state.smallArr) : "Big " + (sum($state.bigArr) + sum($state.bigArr))' },
+        series: [{ key: 'b', label: 'Offscreen', data: [1, 2, 3] }],
+      },
+    ],
+    {
+      swap: false,
+      bigArr,
+      smallArr,
+    },
+  );
+
+  const onscreenNode = page.locator('[data-rich-node-id="onscreenAstChart"]');
+  const offscreenNode = page.locator('[data-rich-node-id="offscreenAstChart"]');
+  await expect(onscreenNode.locator('figcaption')).toHaveText('Small 1');
+  await expect(offscreenNode.locator('figcaption')).toHaveText('Big 12000');
+  expect(await offscreenNode.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(1000);
+  await expect(page.locator('.error-box')).toHaveCount(0);
+
+  // Toggle while offscreenAstChart is paused: onscreenAstChart evaluates ~12k AST steps,
+  // reclaiming offscreenAstChart's stale ~12k steps + DOM instead of hitting 20k limit.
+  await page.getByRole('switch', { name: 'Swap AST Load' }).click();
+  await expect(onscreenNode.locator('figcaption')).toHaveText('Big 12000');
+  await expect(offscreenNode.locator('.rich-paused-placeholder')).toHaveCount(1);
+  await expect(page.locator('.error-box')).toHaveCount(0);
+
+  // Scroll offscreenAstChart into view: it resumes and renders its fresh "Small 1" title.
+  await offscreenNode.scrollIntoViewIfNeeded();
+  await expect(offscreenNode.locator('figcaption')).toHaveText('Small 1');
+  await expect(offscreenNode.locator('.rich-paused-placeholder')).toHaveCount(0);
+  await expect(page.locator('.error-box')).toHaveCount(0);
+});
+
 test('C05: RichDataTable resolves cell sourceId to source name, asOf, fetchedAt with cell-level timestamp priority', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 

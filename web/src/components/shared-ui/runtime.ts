@@ -240,6 +240,9 @@ export class BlockRenderAccounting {
         if (delta !== 0) {
           slot.steps += delta;
           accounting.totalScopeSteps += delta;
+          if (accounting.baseSteps + accounting.totalScopeSteps > RICH_LIMITS.maxAstSteps) {
+            accounting.reclaimStalePaused('steps', 0);
+          }
         }
       },
       maxSteps: RICH_LIMITS.maxAstSteps,
