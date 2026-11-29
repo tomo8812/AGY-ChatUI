@@ -410,6 +410,86 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(db.findArtifactByRelPath(userId, chatId, 'untracked.css')).not.toBeNull();
   });
 
+  it('A06 (existing unregistered No-Op): restoreBundle registers existing identical dependency through common contract (deps, project_files, context_version, Outbox)', async () => {
+    const { srv, client, userId } = await setupUserAndChat();
+    const { artifactService, db } = srv.ctx;
+
+    const projRes = await client.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'BundleNoOpProj' });
+    const projectId = projRes.data.project.id;
+    const projectDir = db.getProject(userId, projectId)!.storageDir;
+
+    // Place unregistered dependency CSS (which itself depends on bg.png) on disk in project storageDir
+    fs.writeFileSync(path.join(projectDir, 'bg.png'), 'PNG_DATA');
+    fs.writeFileSync(path.join(projectDir, 'existing.css'), '.hero { background: url(bg.png); }\n');
+
+    const html = await artifactService.createArtifact({
+      userId,
+      projectId,
+      scopeKind: 'project',
+      relPath: 'page.html',
+      actorKind: 'user',
+      actorId: userId,
+      content: Buffer.from('<link rel="stylesheet" href="existing.css"><h1>v1</h1>\n', 'utf8'),
+    });
+    await artifactService.replaceArtifactBytes({
+      userId,
+      artifactId: html.artifact.id,
+      expectedRevision: 1,
+      newBuffer: Buffer.from('<link rel="stylesheet" href="existing.css"><h1>v2</h1>\n', 'utf8'),
+      actorKind: 'user',
+      actorId: userId,
+      operationType: 'edit',
+      operationSummary: 'v2',
+    });
+
+    // existing.css is STILL on disk with IDENTICAL bytes, and NOT registered in artifacts or project_files
+    expect(db.findProjectArtifactByRelPath(userId, projectId, 'existing.css')).toBeNull();
+    expect(db.listProjectFiles(userId, projectId).some((f) => f.relPath === 'existing.css')).toBe(false);
+    const ctxBefore = db.getProject(userId, projectId)!.contextVersion;
+    const maxSeqBefore = (
+      db.db.prepare('SELECT COALESCE(MAX(user_seq), 0) AS m FROM sync_events WHERE user_id = ?').get(userId) as { m: number }
+    ).m;
+
+    // Bundle-restore rev 1 -> existing.css matches target bytes (subsequent replaceArtifactBytes is No-Op),
+    // yet initial registration MUST establish dependency manifest, project_files, context_version, and Outbox events!
+    const batch = await artifactService.restoreBundle({
+      userId,
+      parentArtifactId: html.artifact.id,
+      targetRevision: 1,
+      sharedPolicy: 'overwrite_shared',
+      actorKind: 'user',
+      actorId: userId,
+    });
+    expect(batch.state).toBe('completed');
+
+    const cssArt = db.findProjectArtifactByRelPath(userId, projectId, 'existing.css');
+    expect(cssArt).not.toBeNull();
+    expect(cssArt!.revision).toBe(1); // No-Op after initial registration
+    expect(cssArt!.dependencyManifestHash).not.toBeNull();
+
+    const cssDeps = db.db
+      .prepare('SELECT rel_path, status FROM artifact_revision_deps WHERE artifact_id = ? AND revision = 1')
+      .all(cssArt!.id) as Array<{ rel_path: string; status: string }>;
+    expect(cssDeps).toEqual([{ rel_path: 'bg.png', status: 'present' }]);
+
+    const pf = db.listProjectFiles(userId, projectId).find((f) => f.relPath === 'existing.css');
+    expect(pf).toBeDefined();
+    expect(pf!.sha256).toBe(cssArt!.sha256);
+    expect(pf!.sizeBytes).toBe(cssArt!.sizeBytes);
+    expect(db.getProject(userId, projectId)!.contextVersion).toBeGreaterThan(ctxBefore);
+
+    const newEvents = db.db
+      .prepare('SELECT event_type, payload_json FROM sync_events WHERE user_id = ? AND user_seq > ? ORDER BY user_seq ASC')
+      .all(userId, maxSeqBefore) as Array<{ event_type: string; payload_json: string }>;
+    const createdCssEvent = newEvents.find((e) => {
+      if (e.event_type !== 'artifact.created') return false;
+      const payload = JSON.parse(e.payload_json) as { artifact?: { id?: string } };
+      return payload.artifact?.id === cssArt!.id;
+    });
+    expect(createdCssEvent).toBeDefined();
+    expect(newEvents.some((e) => e.event_type === 'project.updated')).toBe(true);
+  });
+
   it('A07: restoreRevision idempotency replays committed response including dependencyDiff even after revision advances and GC', async () => {
     const { srv, userId, chatId } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;

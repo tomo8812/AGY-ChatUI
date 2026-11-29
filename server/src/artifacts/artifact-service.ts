@@ -1799,6 +1799,245 @@ export class ArtifactService {
   }
 
   /**
+   * Unified registration/sync contract for an existing file already on disk (chat or project scope).
+   * Caller must already hold the appropriate ArtifactLockManager lock(s).
+   */
+  private ingestExistingDiskFileLocked(params: {
+    userId: string;
+    scopeKind: ArtifactScopeKind;
+    chatId: string | null;
+    projectId: string | null;
+    rootDir: string;
+    relPath: string;
+    absPath?: string;
+    artifactId?: string;
+    filename?: string;
+    mimeType?: string | null;
+    previewKind?: ArtifactRecord['previewKind'];
+    source?: ArtifactRecord['source'];
+    messageId?: string | null;
+    runId?: string | null;
+    diffPatch?: string | null;
+    sourceArtifactId?: string | null;
+    sourceBaseRevision?: number | null;
+    actorKind?: ActorKind;
+    operationSummary?: string;
+    suppressDependencyPropagation?: boolean;
+    lockedArtifactId?: string | null;
+    requireMatchingLockedArtifactId?: boolean;
+  }): { artifact: ArtifactRecord; created: boolean; changed: boolean } | { retryWithArtifactId: string } {
+    const existing =
+      params.scopeKind === 'chat' && params.chatId
+        ? this.db.findArtifactByRelPath(params.userId, params.chatId, params.relPath)
+        : params.scopeKind === 'project' && params.projectId
+          ? this.db.findProjectArtifactByRelPath(params.userId, params.projectId, params.relPath)
+          : null;
+    if (params.requireMatchingLockedArtifactId && existing && params.lockedArtifactId !== existing.id) {
+      return { retryWithArtifactId: existing.id };
+    }
+
+    const filename =
+      existing?.source === 'attachment'
+        ? existing.filename
+        : params.filename ?? existing?.filename ?? path.basename(params.relPath);
+    const detected = params.mimeType
+      ? detectMimeAndPreviewKind(filename, params.mimeType)
+      : existing
+        ? { mimeType: existing.mimeType, previewKind: existing.previewKind }
+        : detectMimeAndPreviewKind(filename);
+    const mimeType = params.mimeType && existing?.source !== 'attachment' ? params.mimeType : detected.mimeType;
+    const previewKind = params.previewKind ?? detected.previewKind;
+
+    const read =
+      params.absPath && path.isAbsolute(params.relPath)
+        ? readContainedRegularFileNoFollowStable(path.dirname(params.absPath), path.basename(params.absPath))
+        : readContainedRegularFileNoFollowStable(params.rootDir, params.relPath);
+    const buf = read.buffer;
+    const sha256 = read.sha256;
+    const sizeBytes = read.sizeBytes;
+    const mtimeMs = Number(read.fingerprint.mtimeNs / 1_000_000n);
+
+    const depScan = !path.isAbsolute(params.relPath)
+      ? scanArtifactDependencies({
+          rootDir: params.rootDir,
+          relPath: params.relPath,
+          previewKind,
+          contentBuffer: buf,
+        })
+      : { deps: [], depBuffers: new Map<string, Buffer>(), manifestHash: null };
+
+    const contentChanged =
+      !existing ||
+      existing.sha256 !== sha256 ||
+      existing.dependencyManifestHash !== depScan.manifestHash ||
+      existing.sizeBytes !== sizeBytes;
+    const metaChanged =
+      !existing ||
+      existing.filename !== filename ||
+      existing.mimeType !== mimeType ||
+      existing.previewKind !== previewKind ||
+      (params.messageId && existing.messageId !== params.messageId);
+
+    if (existing && !contentChanged && !metaChanged) {
+      return { artifact: existing, created: false, changed: false };
+    }
+
+    const leases: BlobLease[] = [];
+    try {
+      const mainLease = this.blobManager.putBlobWithLease(params.userId, buf);
+      leases.push(mainLease);
+      for (const depBuf of depScan.depBuffers.values()) {
+        leases.push(this.blobManager.putBlobWithLease(params.userId, depBuf));
+      }
+
+      const now = Math.max(Date.now(), Math.ceil(mtimeMs));
+      const nextRev = existing ? (contentChanged ? existing.revision + 1 : existing.revision) : 1;
+      const artifactId = existing?.id ?? params.artifactId ?? crypto.randomUUID();
+      const actorKind = params.actorKind ?? 'ai';
+      let envelope: SyncEventEnvelope | null = null;
+      let projectEnvelope: SyncEventEnvelope | null = null;
+
+      this.db.db.exec('BEGIN IMMEDIATE;');
+      try {
+        const saved = this.db.upsertArtifact({
+          id: artifactId,
+          userId: params.userId,
+          scopeKind: params.scopeKind,
+          chatId: params.scopeKind === 'chat' ? params.chatId : null,
+          projectId: params.scopeKind === 'project' ? params.projectId : null,
+          messageId: params.messageId ?? existing?.messageId ?? null,
+          runId: params.runId ?? existing?.runId ?? null,
+          relPath: params.relPath,
+          filename,
+          mimeType,
+          sizeBytes,
+          sha256,
+          source:
+            params.source ??
+            existing?.source ??
+            (params.scopeKind === 'project'
+              ? 'project_upload'
+              : params.relPath.startsWith('.project-context/')
+                ? 'project_copy'
+                : 'generated'),
+          previewKind,
+          diffPatch: params.diffPatch ?? null,
+          revision: nextRev,
+          dependencyManifestHash: depScan.manifestHash,
+          sourceArtifactId: params.sourceArtifactId ?? existing?.sourceArtifactId ?? null,
+          sourceBaseRevision: params.sourceBaseRevision ?? existing?.sourceBaseRevision ?? null,
+          minUpdatedAt: now,
+        });
+
+        if (!existing || contentChanged) {
+          this.db.db
+            .prepare(
+              `INSERT OR IGNORE INTO artifact_revisions (
+                 id, artifact_id, user_id, chat_id, project_id, revision, parent_revision,
+                 sha256, dependency_manifest_hash, size_bytes, blob_sha256, blob_available,
+                 actor_kind, actor_id, operation_type, operation_summary, diff_patch, created_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, ?, ?, ?, ?)`
+            )
+            .run(
+              crypto.randomUUID(),
+              saved.id,
+              params.userId,
+              saved.chatId,
+              saved.projectId,
+              nextRev,
+              existing ? existing.revision : null,
+              sha256,
+              depScan.manifestHash,
+              sizeBytes,
+              mainLease.sha256,
+              actorKind,
+              existing ? 'workspace_sync' : 'create',
+              params.operationSummary ?? (existing ? `Workspace updated ${filename}` : `Generated ${filename}`),
+              params.diffPatch ?? null,
+              now
+            );
+
+          for (const dep of depScan.deps) {
+            this.db.db
+              .prepare(
+                `INSERT OR REPLACE INTO artifact_revision_deps (
+                   artifact_id, revision, user_id, scope_kind, chat_id, project_id,
+                   rel_path, status, sha256, blob_sha256, size_bytes, mime_type
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              )
+              .run(
+                saved.id,
+                nextRev,
+                params.userId,
+                saved.scopeKind,
+                saved.chatId,
+                saved.projectId,
+                dep.relPath,
+                dep.status,
+                dep.sha256,
+                dep.blobSha256,
+                dep.sizeBytes,
+                dep.mimeType
+              );
+          }
+
+          if (!params.suppressDependencyPropagation && !path.isAbsolute(params.relPath)) {
+            this.db.db
+              .prepare(
+                `INSERT INTO artifact_dep_propagation_queue (
+                   id, user_id, scope_kind, chat_id, project_id, changed_rel_path,
+                   source_artifact_id, source_revision, batch_id, exclude_artifact_ids_json, state, created_at, updated_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', 'pending', ?, ?)`
+              )
+              .run(
+                crypto.randomUUID(),
+                params.userId,
+                saved.scopeKind,
+                saved.chatId,
+                saved.projectId,
+                params.relPath,
+                saved.id,
+                nextRev,
+                now,
+                now
+              );
+          }
+        }
+
+        projectEnvelope = this.syncProjectMetadataInTx(saved, now);
+        envelope = this.db.insertSyncEventInTx({
+          userId: params.userId,
+          eventId: crypto.randomUUID(),
+          type: existing ? 'artifact.updated' : 'artifact.created',
+          chatId: saved.chatId,
+          projectId: saved.projectId,
+          runId: params.runId ?? null,
+          payload: { artifact: saved },
+          createdAt: now,
+        });
+
+        this.db.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.db.exec('ROLLBACK;');
+        throw err;
+      }
+
+      const finalArt = this.db.getArtifact(params.userId, artifactId)!;
+      if (projectEnvelope) this.hub.broadcastPersistedEvent(projectEnvelope);
+      if (envelope) this.hub.broadcastPersistedEvent(envelope);
+      if (contentChanged) {
+        this.notifyUpdateListeners(finalArt);
+      }
+      return { artifact: finalArt, created: !existing, changed: contentChanged };
+    } finally {
+      for (const l of leases) l.release();
+      if (contentChanged) {
+        this.runGcSafe(params.userId);
+      }
+    }
+  }
+
+  /**
    * Unified ingestion for files already created/updated on disk inside a chat workspace (ACP / link-resolver / inline assets).
    * Serialized per-artifact/path via ArtifactLockManager (`ARCH-03` & Section 3.2) without ever restricting external ACP writes.
    */
@@ -1820,206 +2059,33 @@ export class ArtifactService {
   }): Promise<{ artifact: ArtifactRecord; created: boolean; changed: boolean }> {
     const pathLockKey = `path:${params.userId}:chat:${params.chatId}:${params.relPath}`;
 
-    const runIngestLocked = async (
-      lockedArtifactId: string | null
-    ): Promise<{ artifact: ArtifactRecord; created: boolean; changed: boolean } | { retryWithArtifactId: string }> => {
-      const existing = this.db.findArtifactByRelPath(params.userId, params.chatId, params.relPath);
-      if (existing && lockedArtifactId !== existing.id) {
-        return { retryWithArtifactId: existing.id };
-      }
-
-      const filename =
-        existing?.source === 'attachment'
-          ? existing.filename
-          : params.filename ?? existing?.filename ?? path.basename(params.relPath);
-      const detected = params.mimeType
-        ? detectMimeAndPreviewKind(filename, params.mimeType)
-        : existing
-          ? { mimeType: existing.mimeType, previewKind: existing.previewKind }
-          : detectMimeAndPreviewKind(filename);
-      const mimeType = params.mimeType && existing?.source !== 'attachment' ? params.mimeType : detected.mimeType;
-      const previewKind = params.previewKind ?? detected.previewKind;
-
-      const read =
-        params.absPath && path.isAbsolute(params.relPath)
-          ? readContainedRegularFileNoFollowStable(path.dirname(params.absPath), path.basename(params.absPath))
-          : readContainedRegularFileNoFollowStable(params.workspaceDir, params.relPath);
-      const buf = read.buffer;
-      const sha256 = read.sha256;
-      const sizeBytes = read.sizeBytes;
-      const mtimeMs = Number(read.fingerprint.mtimeNs / 1_000_000n);
-
-      const depScan = !path.isAbsolute(params.relPath)
-        ? scanArtifactDependencies({
-            rootDir: params.workspaceDir,
-            relPath: params.relPath,
-            previewKind,
-            contentBuffer: buf,
-          })
-        : { deps: [], depBuffers: new Map<string, Buffer>(), manifestHash: null };
-
-      const contentChanged =
-        !existing ||
-        existing.sha256 !== sha256 ||
-        existing.dependencyManifestHash !== depScan.manifestHash ||
-        existing.sizeBytes !== sizeBytes;
-      const metaChanged =
-        !existing ||
-        existing.filename !== filename ||
-        existing.mimeType !== mimeType ||
-        existing.previewKind !== previewKind ||
-        (params.messageId && existing.messageId !== params.messageId);
-
-      if (existing && !contentChanged && !metaChanged) {
-        return { artifact: existing, created: false, changed: false };
-      }
-
-      const leases: BlobLease[] = [];
-      try {
-        const mainLease = this.blobManager.putBlobWithLease(params.userId, buf);
-        leases.push(mainLease);
-        for (const depBuf of depScan.depBuffers.values()) {
-          leases.push(this.blobManager.putBlobWithLease(params.userId, depBuf));
-        }
-
-        const now = Math.max(Date.now(), Math.ceil(mtimeMs));
-        const nextRev = existing ? (contentChanged ? existing.revision + 1 : existing.revision) : 1;
-        const artifactId = existing?.id ?? crypto.randomUUID();
-        let envelope: SyncEventEnvelope | null = null;
-
-        this.db.db.exec('BEGIN IMMEDIATE;');
-        try {
-          const saved = this.db.upsertArtifact({
-            id: artifactId,
-            userId: params.userId,
-            scopeKind: 'chat',
-            chatId: params.chatId,
-            projectId: null,
-            messageId: params.messageId ?? existing?.messageId ?? null,
-            runId: params.runId ?? existing?.runId ?? null,
-            relPath: params.relPath,
-            filename,
-            mimeType,
-            sizeBytes,
-            sha256,
-            source:
-              params.source ??
-              existing?.source ??
-              (params.relPath.startsWith('.project-context/') ? 'project_copy' : 'generated'),
-            previewKind,
-            diffPatch: params.diffPatch ?? null,
-            revision: nextRev,
-            dependencyManifestHash: depScan.manifestHash,
-            sourceArtifactId: params.sourceArtifactId ?? existing?.sourceArtifactId ?? null,
-            sourceBaseRevision: params.sourceBaseRevision ?? existing?.sourceBaseRevision ?? null,
-            minUpdatedAt: now,
-          });
-
-          if (!existing || contentChanged) {
-            this.db.db
-              .prepare(
-                `INSERT OR IGNORE INTO artifact_revisions (
-                   id, artifact_id, user_id, chat_id, project_id, revision, parent_revision,
-                   sha256, dependency_manifest_hash, size_bytes, blob_sha256, blob_available,
-                   actor_kind, actor_id, operation_type, operation_summary, diff_patch, created_at
-                 ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 1, 'ai', NULL, ?, ?, ?, ?)`
-              )
-              .run(
-                crypto.randomUUID(),
-                saved.id,
-                params.userId,
-                params.chatId,
-                nextRev,
-                existing ? existing.revision : null,
-                sha256,
-                depScan.manifestHash,
-                sizeBytes,
-                mainLease.sha256,
-                existing ? 'workspace_sync' : 'create',
-                existing ? `Workspace updated ${filename}` : `Generated ${filename}`,
-                params.diffPatch ?? null,
-                now
-              );
-
-            for (const dep of depScan.deps) {
-              this.db.db
-                .prepare(
-                  `INSERT OR REPLACE INTO artifact_revision_deps (
-                     artifact_id, revision, user_id, scope_kind, chat_id, project_id,
-                     rel_path, status, sha256, blob_sha256, size_bytes, mime_type
-                   ) VALUES (?, ?, ?, 'chat', ?, NULL, ?, ?, ?, ?, ?, ?)`
-                )
-                .run(
-                  saved.id,
-                  nextRev,
-                  params.userId,
-                  params.chatId,
-                  dep.relPath,
-                  dep.status,
-                  dep.sha256,
-                  dep.blobSha256,
-                  dep.sizeBytes,
-                  dep.mimeType
-                );
-            }
-
-            if (!path.isAbsolute(params.relPath)) {
-              this.db.db
-                .prepare(
-                  `INSERT INTO artifact_dep_propagation_queue (
-                     id, user_id, scope_kind, chat_id, project_id, changed_rel_path,
-                     source_artifact_id, source_revision, batch_id, exclude_artifact_ids_json, state, created_at, updated_at
-                   ) VALUES (?, ?, 'chat', ?, NULL, ?, ?, ?, NULL, '[]', 'pending', ?, ?)`
-                )
-                .run(
-                  crypto.randomUUID(),
-                  params.userId,
-                  params.chatId,
-                  params.relPath,
-                  saved.id,
-                  nextRev,
-                  now,
-                  now
-                );
-            }
-          }
-
-          envelope = this.db.insertSyncEventInTx({
-            userId: params.userId,
-            eventId: crypto.randomUUID(),
-            type: existing ? 'artifact.updated' : 'artifact.created',
-            chatId: params.chatId,
-            runId: params.runId ?? null,
-            payload: { artifact: saved },
-            createdAt: now,
-          });
-
-          this.db.db.exec('COMMIT;');
-        } catch (err) {
-          this.db.db.exec('ROLLBACK;');
-          throw err;
-        }
-
-        const finalArt = this.db.getArtifact(params.userId, artifactId)!;
-        if (envelope) this.hub.broadcastPersistedEvent(envelope);
-        if (contentChanged) {
-          this.notifyUpdateListeners(finalArt);
-        }
-        return { artifact: finalArt, created: !existing, changed: contentChanged };
-      } finally {
-        for (const l of leases) l.release();
-        if (contentChanged) {
-          this.runGcSafe(params.userId);
-        }
-      }
-    };
-
     const initialExisting = this.db.findArtifactByRelPath(params.userId, params.chatId, params.relPath);
     let targetArtifactId = initialExisting?.id ?? null;
     let outcome: { artifact: ArtifactRecord; created: boolean; changed: boolean } | null = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       const lockKeys = targetArtifactId ? [`artifact:${targetArtifactId}`, pathLockKey] : [pathLockKey];
-      const res = await this.lockManager.withLocks(lockKeys, () => runIngestLocked(targetArtifactId));
+      const res = await this.lockManager.withLocks(lockKeys, async () =>
+        this.ingestExistingDiskFileLocked({
+          userId: params.userId,
+          scopeKind: 'chat',
+          chatId: params.chatId,
+          projectId: null,
+          rootDir: params.workspaceDir,
+          relPath: params.relPath,
+          absPath: params.absPath,
+          filename: params.filename,
+          mimeType: params.mimeType,
+          previewKind: params.previewKind,
+          source: params.source,
+          messageId: params.messageId,
+          runId: params.runId,
+          diffPatch: params.diffPatch,
+          sourceArtifactId: params.sourceArtifactId,
+          sourceBaseRevision: params.sourceBaseRevision,
+          lockedArtifactId: targetArtifactId,
+          requireMatchingLockedArtifactId: true,
+        })
+      );
       if ('retryWithArtifactId' in res) {
         targetArtifactId = res.retryWithArtifactId;
         continue;
@@ -5912,62 +5978,30 @@ export class ArtifactService {
     }
 
     if (diskRead) {
-      const lease = this.blobManager.putBlobWithLease(params.userId, diskRead.buffer);
-      try {
-        const now = Date.now();
-        this.inImmediateTransaction(() => {
-          this.db.db
-            .prepare(
-              `INSERT INTO artifacts (
-                 id, user_id, scope_kind, chat_id, project_id, message_id, run_id,
-                 rel_path, filename, mime_type, size_bytes, sha256, source, preview_kind,
-                 diff_patch, lifecycle_state, deleted_on_disk, revision, dependency_manifest_hash,
-                 source_artifact_id, source_base_revision, created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', 0, 1, NULL, NULL, NULL, ?, ?)`
-            )
-            .run(
-              params.artifactId,
-              params.userId,
-              params.scopeKind,
-              params.chatId,
-              params.projectId,
-              relPath,
-              filename,
-              detected.mimeType,
-              diskRead!.sizeBytes,
-              diskRead!.sha256,
-              params.scopeKind === 'project' ? 'project_upload' : 'user_edit',
-              detected.previewKind,
-              now,
-              now
-            );
-          this.db.db
-            .prepare(
-              `INSERT INTO artifact_revisions (
-                 id, artifact_id, user_id, chat_id, project_id, revision, parent_revision,
-                 sha256, dependency_manifest_hash, size_bytes, blob_sha256, blob_available,
-                 actor_kind, actor_id, operation_type, operation_summary, created_at
-               ) VALUES (?, ?, ?, ?, ?, 1, NULL, ?, NULL, ?, ?, 1, 'system', NULL, 'external_sync', 'Registered existing dependency before bundle restore', ?)`
-            )
-            .run(
-              crypto.randomUUID(),
-              params.artifactId,
-              params.userId,
-              params.chatId,
-              params.projectId,
-              diskRead!.sha256,
-              diskRead!.sizeBytes,
-              lease.sha256,
-              now
-            );
-        });
-      } finally {
-        lease.release();
+      await reverifyAuth();
+      const ingested = this.ingestExistingDiskFileLocked({
+        userId: params.userId,
+        scopeKind: params.scopeKind,
+        chatId: params.chatId,
+        projectId: params.projectId,
+        rootDir,
+        relPath,
+        artifactId: params.artifactId,
+        filename,
+        mimeType: detected.mimeType,
+        previewKind: detected.previewKind,
+        source: params.scopeKind === 'project' ? 'project_upload' : 'user_edit',
+        actorKind: 'system',
+        operationSummary: 'Registered existing dependency before bundle restore',
+        suppressDependencyPropagation: params.suppressDependencyPropagation,
+      });
+      if ('retryWithArtifactId' in ingested) {
+        throw new ArtifactError('ARTIFACT_LOCK_CONTENTION', '依存ファイルの登録排他確認に失敗しました。', 409);
       }
       const res = await this.replaceArtifactBytes({
         userId: params.userId,
-        artifactId: params.artifactId,
-        expectedRevision: 1,
+        artifactId: ingested.artifact.id,
+        expectedRevision: ingested.artifact.revision,
         newBuffer: blobBuf,
         actorKind: params.actorKind,
         actorId: params.actorId,
