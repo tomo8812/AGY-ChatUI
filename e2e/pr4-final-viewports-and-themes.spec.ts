@@ -183,9 +183,8 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
     expect(networkCalls).toEqual([]);
 
     // Audit every supported viewport in both light and dark themes (UX-02, UX-03, UX-07, UX-08)
-    for (let idx = 0; idx < viewports.length; idx += 1) {
-      const vp = viewports[idx];
-      const themes: Array<'light' | 'dark'> = idx === 0 || idx === viewports.length - 1 ? ['light', 'dark'] : ['light'];
+    for (const vp of viewports) {
+      const themes: Array<'light' | 'dark'> = ['light', 'dark'];
       await page.setViewportSize({ width: vp.width, height: vp.height });
 
       for (const theme of themes) {
