@@ -321,7 +321,19 @@ function RichHeavyViewport(props: NodeProps) {
   const {node}=props;
   const paintRef=useRef<HTMLDivElement>(null);
   const intersects=useRef(true);
+  const mounted=useRef(true);
+  const evictedHeight=useRef(0);
   const [visible,setVisible]=useState(true);
+  const [evicted,setEvicted]=useState(false);
+  useEffect(()=>{
+    mounted.current=true;
+    return()=>{mounted.current=false};
+  },[]);
+  const evictStale=useMemo(()=>()=>{
+    if(!mounted.current)return;
+    evictedHeight.current=paintRef.current?.getBoundingClientRect().height??0;
+    setEvicted(true);
+  },[]);
   useEffect(()=>{
     const element=paintRef.current;
     if(!element||typeof IntersectionObserver==='undefined')return;
@@ -329,29 +341,33 @@ function RichHeavyViewport(props: NodeProps) {
       const entry=entries.at(-1);
       if(!entry)return;
       intersects.current=entry.isIntersecting;
-      setVisible(entry.isIntersecting||element.contains(document.activeElement));
+      const nextVisible=entry.isIntersecting||element.contains(document.activeElement);
+      setVisible(nextVisible);
+      if(nextVisible)setEvicted(false);
     },{rootMargin:'200px'});
     observer.observe(element);
     return()=>observer.disconnect();
   },[]);
   return <div ref={paintRef} className={'rich-node'+(node.layout?.hideOn?' rich-hide-'+node.layout.hideOn:'')}
-    data-rich-node-id={node.id} style={styleLayout(node.layout)} onFocusCapture={()=>setVisible(true)}
+    data-rich-node-id={node.id} style={styleLayout(node.layout)} onFocusCapture={()=>{setVisible(true);setEvicted(false)}}
     onBlurCapture={event=>{if(!intersects.current&&!event.currentTarget.contains(event.relatedTarget))setVisible(false)}}>
-    <RichNodePaint {...props} insideViewport paused={!visible}/>
+    {evicted
+      ? <div className="rich-paused-placeholder" aria-hidden="true" style={evictedHeight.current>0?{minHeight:evictedHeight.current}:undefined}/>
+      : <RichNodePaint {...props} insideViewport paused={!visible} onEvictStale={evictStale}/>}
   </div>;
 }
 
 const emptyProjection: string[] = [];
-const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environment,insideViewport=false,paused=false,popoverTrigger}:
-  NodeProps&{insideViewport?:boolean;paused?:boolean}){
+const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environment,insideViewport=false,paused=false,onEvictStale,popoverTrigger}:
+  NodeProps&{insideViewport?:boolean;paused?:boolean;onEvictStale?:()=>void}){
   const {store,doc,authorized,prefix,host,accounting,fail,dispatch,select,explicit}=environment;
   const keys=useMemo(()=>richNodeProjection(node),[node]);
   useEffect(()=>()=>{accounting.removeScope(path);accounting.removeScope(path+':lazy');},[accounting,path]);
   const snap=useProjection(store,paused?emptyProjection:keys);
   const lastPaint=useRef<React.ReactElement|null>(null);
   // Keep the mounted subtree and its local controls while releasing live subscriptions.
-  if(paused){accounting.setScopePaused(path,true);return lastPaint.current;}
-  accounting.setScopePaused(path,false);
+  if(paused){accounting.setScopePaused(path,true,onEvictStale);return lastPaint.current;}
+  accounting.setScopePaused(path,false,onEvictStale);
   accounting.setBaseSteps(snap.stats.computedStepsUsed);
   const cycle:RenderCycle=accounting.beginScope(path,keys);
   const c=store.context(local.item,local.index,local.aliases);

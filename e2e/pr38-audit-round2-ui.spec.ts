@@ -146,6 +146,63 @@ test('C01/C02: swapping SVG weight across surviving sibling charts (100<->800) a
   await expect(page.locator('.error-box')).toHaveCount(0);
 });
 
+test('C01/C02: onscreen chart growing (100->800) evicts stale offscreen paused chart DOM (800->100) and resumes cleanly on scroll', async ({ page }, info) => {
+  test.skip(info.project.name !== 'pc-chromium');
+  const small = Array.from({ length: 100 }, (_, i) => i + 1);
+  const large = Array.from({ length: 800 }, (_, i) => i + 1);
+  const spacers: RichNode[] = Array.from({ length: 80 }, (_, i) => ({
+    id: `sp-${i}`,
+    type: 'spacer',
+    size: 'lg',
+  }));
+
+  await mountRich(
+    page,
+    [
+      { id: 'sw', type: 'toggle', label: 'Swap Offscreen', bind: 'swap' },
+      {
+        id: 'onscreenChart',
+        type: 'chart',
+        chartType: 'line',
+        series: [{ key: 'a', label: 'Onscreen', data: { expr: '$state.swap ? $state.large : $state.small' } }],
+      },
+      ...spacers,
+      {
+        id: 'offscreenChart',
+        type: 'chart',
+        chartType: 'line',
+        series: [{ key: 'b', label: 'Offscreen', data: { expr: '$state.swap ? $state.small : $state.large' } }],
+      },
+    ],
+    {
+      swap: false,
+      small,
+      large,
+    },
+  );
+
+  const onscreenNode = page.locator('[data-rich-node-id="onscreenChart"]');
+  const offscreenNode = page.locator('[data-rich-node-id="offscreenChart"]');
+  await expect(onscreenNode.locator('circle')).toHaveCount(100);
+  await expect(offscreenNode.locator('circle')).toHaveCount(800);
+  expect(await offscreenNode.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(1000);
+  await expect(page.locator('.error-box')).toHaveCount(0);
+
+  // Toggle while offscreenChart is paused offscreen: onscreenChart grows to 800,
+  // offscreenChart's stale 800-point DOM is evicted so neither DOM nor accounting exceeds 2,000 SVG elements.
+  await page.getByRole('switch', { name: 'Swap Offscreen' }).click();
+  await expect(onscreenNode.locator('circle')).toHaveCount(800);
+  await expect(offscreenNode.locator('circle')).toHaveCount(0);
+  await expect(offscreenNode.locator('.rich-paused-placeholder')).toHaveCount(1);
+  await expect(page.locator('.error-box')).toHaveCount(0);
+
+  // Scroll offscreenChart into view: it resumes and renders its fresh 100-point chart.
+  await offscreenNode.scrollIntoViewIfNeeded();
+  await expect(offscreenNode.locator('circle')).toHaveCount(100);
+  await expect(offscreenNode.locator('.rich-paused-placeholder')).toHaveCount(0);
+  await expect(page.locator('.error-box')).toHaveCount(0);
+});
+
 test('C05: RichDataTable resolves cell sourceId to source name, asOf, fetchedAt with cell-level timestamp priority', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 

@@ -24,6 +24,8 @@ interface ScopeContribution {
   steps: number;
   deps: ReadonlySet<string>;
   paused: boolean;
+  stale: boolean;
+  onEvict?: () => void;
   visibilityProbe?: () => boolean;
 }
 
@@ -34,9 +36,10 @@ interface ScopeContribution {
  *
  * Each mounted scope (identified by its deterministic node path) owns its own
  * contribution slot. Before React renders a new state version, invalidated
- * scopes whose subscribed projection keys changed are cleared atomically so
- * old and new generation contributions are never mixed during sibling updates,
- * while unaffected or paused scopes retain their valid contributions.
+ * live scopes are cleared atomically so old and new generation contributions
+ * are never mixed during sibling updates. Offscreen paused scopes whose
+ * subscribed keys changed are marked stale and evicted together with their
+ * stale DOM whenever a live update would otherwise exceed a block ceiling.
  */
 export class BlockRenderAccounting {
   private readonly scopes = new Map<string, ScopeContribution>();
@@ -48,6 +51,9 @@ export class BlockRenderAccounting {
 
   setBaseSteps(steps: number): void {
     this.baseSteps = Math.max(0, Number.isFinite(steps) ? Math.floor(steps) : 0);
+    if (this.baseSteps + this.totalScopeSteps > RICH_LIMITS.maxAstSteps) {
+      this.reclaimStalePaused('steps', 0);
+    }
     if (this.baseSteps + this.totalScopeSteps > RICH_LIMITS.maxAstSteps) {
       throw new RichExprError(
         'RICH_EXPR_BUDGET_EXCEEDED',
@@ -97,11 +103,53 @@ export class BlockRenderAccounting {
     }
   }
 
-  setScopePaused(scopePath: string, paused: boolean): void {
+  setScopePaused(scopePath: string, paused: boolean, onEvict?: () => void): void {
     const own = this.scopes.get(scopePath);
-    if (own) own.paused = paused;
+    if (own) {
+      own.paused = paused;
+      if (!paused) own.stale = false;
+      if (onEvict) own.onEvict = onEvict;
+    }
     const lazy = this.scopes.get(scopePath + ':lazy');
-    if (lazy) lazy.paused = paused;
+    if (lazy) {
+      lazy.paused = paused;
+      if (!paused) lazy.stale = false;
+      if (onEvict) lazy.onEvict = onEvict;
+    }
+  }
+
+  reclaimStalePaused(metric: 'nodes' | 'svgElements' | 'dataPoints' | 'steps', incoming: number): void {
+    const limit =
+      metric === 'nodes'
+        ? RICH_LIMITS.maxExpandedNodes
+        : metric === 'svgElements'
+          ? RICH_LIMITS.maxExpandedSvgElements
+          : metric === 'dataPoints'
+            ? RICH_LIMITS.maxArrayPoints
+            : RICH_LIMITS.maxAstSteps;
+    const currentTotal = () =>
+      metric === 'nodes'
+        ? this.totalNodes
+        : metric === 'svgElements'
+          ? this.totalSvgElements
+          : metric === 'dataPoints'
+            ? this.totalDataPoints
+            : this.baseSteps + this.totalScopeSteps;
+
+    if (currentTotal() + incoming <= limit) return;
+
+    for (const [scopePath, slot] of [...this.scopes.entries()]) {
+      if (!this.scopes.has(scopePath)) continue;
+      if (!slot.paused || !slot.stale) continue;
+      const basePath = scopePath.endsWith(':lazy') ? scopePath.slice(0, -':lazy'.length) : scopePath;
+      const onEvict = this.scopes.get(basePath)?.onEvict ?? slot.onEvict;
+      this.removeScope(basePath);
+      this.removeScope(basePath + ':lazy');
+      if (onEvict) {
+        queueMicrotask(onEvict);
+      }
+      if (currentTotal() + incoming <= limit) return;
+    }
   }
 
   invalidateKeys(changedKeys: ReadonlySet<string>): void {
@@ -115,7 +163,14 @@ export class BlockRenderAccounting {
 
     for (const [scopePath, slot] of [...this.scopes.entries()]) {
       if (!this.scopes.has(scopePath)) continue;
-      if (slot.paused || !hasChangedDep(slot.deps)) continue;
+      if (!hasChangedDep(slot.deps)) continue;
+
+      if (slot.paused) {
+        slot.stale = true;
+        const lazySlot = this.scopes.get(scopePath + ':lazy');
+        if (lazySlot && lazySlot.paused) lazySlot.stale = true;
+        continue;
+      }
 
       if (scopePath.endsWith(':visible')) {
         const parentPrefix = scopePath.slice(0, -':visible'.length);
@@ -135,7 +190,10 @@ export class BlockRenderAccounting {
         const repeatPrefix = scopePath.slice(0, -':repeat'.length) + ':r/';
         this.removeScope(scopePath);
         for (const [childKey, childSlot] of [...this.scopes.entries()]) {
-          if (!childSlot.paused && childKey.startsWith(repeatPrefix)) {
+          if (!childKey.startsWith(repeatPrefix)) continue;
+          if (childSlot.paused) {
+            childSlot.stale = true;
+          } else {
             this.removeScope(childKey);
           }
         }
@@ -143,14 +201,22 @@ export class BlockRenderAccounting {
         this.removeScope(scopePath);
         const lazyKey = scopePath + ':lazy';
         const lazySlot = this.scopes.get(lazyKey);
-        if (lazySlot && !lazySlot.paused) {
-          this.removeScope(lazyKey);
+        if (lazySlot) {
+          if (lazySlot.paused) {
+            lazySlot.stale = true;
+          } else {
+            this.removeScope(lazyKey);
+          }
         }
       }
     }
   }
 
   beginScope(scopePath: string, deps?: readonly string[], visibilityProbe?: () => boolean): RenderCycle {
+    const prev = this.scopes.get(scopePath);
+    const parent = scopePath.endsWith(':lazy')
+      ? this.scopes.get(scopePath.slice(0, -':lazy'.length))
+      : undefined;
     this.removeScope(scopePath);
     const slot: ScopeContribution = {
       nodes: 0,
@@ -158,7 +224,9 @@ export class BlockRenderAccounting {
       dataPoints: 0,
       steps: 0,
       deps: new Set(deps ?? []),
-      paused: false,
+      paused: parent ? parent.paused : false,
+      stale: parent ? parent.stale : false,
+      onEvict: parent?.onEvict ?? prev?.onEvict,
       visibilityProbe,
     };
     this.scopes.set(scopePath, slot);
@@ -230,15 +298,26 @@ export function expression(expr: string, context: RichEvalContext, cycle: Render
 }
 export function addNode(cycle: RenderCycle, svg = false): void {
   if (svg) {
+    if (cycle.svgElements + 1 > RICH_LIMITS.maxExpandedSvgElements) {
+      cycle.accounting?.reclaimStalePaused('svgElements', 1);
+    }
     if (++cycle.svgElements > RICH_LIMITS.maxExpandedSvgElements) {
       throw new RichExprError('RICH_EXPANDED_SVG_LIMIT_EXCEEDED', '図の表示上限を超えました。', 422);
     }
-  } else if (++cycle.nodes > RICH_LIMITS.maxExpandedNodes) {
-    throw new RichExprError('RICH_EXPANDED_NODE_LIMIT_EXCEEDED', '表示項目数の上限を超えました。', 422);
+  } else {
+    if (cycle.nodes + 1 > RICH_LIMITS.maxExpandedNodes) {
+      cycle.accounting?.reclaimStalePaused('nodes', 1);
+    }
+    if (++cycle.nodes > RICH_LIMITS.maxExpandedNodes) {
+      throw new RichExprError('RICH_EXPANDED_NODE_LIMIT_EXCEEDED', '表示項目数の上限を超えました。', 422);
+    }
   }
 }
 export function addSvgElements(cycle: RenderCycle, count: number): void {
   if (count <= 0) return;
+  if (cycle.svgElements + count > RICH_LIMITS.maxExpandedSvgElements) {
+    cycle.accounting?.reclaimStalePaused('svgElements', count);
+  }
   const next = cycle.svgElements + count;
   cycle.svgElements = next;
   if (next > RICH_LIMITS.maxExpandedSvgElements) {
@@ -256,6 +335,9 @@ export function formatRichSource(
 }
 export function addDataPoints(cycle: RenderCycle, count: number): void {
   if (count <= 0) return;
+  if ((cycle.dataPoints ?? 0) + count > RICH_LIMITS.maxArrayPoints) {
+    cycle.accounting?.reclaimStalePaused('dataPoints', count);
+  }
   const next = (cycle.dataPoints ?? 0) + count;
   cycle.dataPoints = next;
   if (next > RICH_LIMITS.maxArrayPoints) {
