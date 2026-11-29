@@ -1,7 +1,7 @@
 import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type * as PdfJsTypes from 'pdfjs-dist';
 import {PdfNavigationPanel} from './PdfNavigationPanel';
-import {PreviewUnavailableFallback,SpatialPinOverlay,type NormalizedArea} from '../pin';
+import {PreviewUnavailableFallback,SpatialPinOverlay,buildPinMarkPresentation,type NormalizedArea} from '../pin';
 import {useUnifiedViewerZoom,type ZoomAnchorAdapter} from '../../../hooks/useUnifiedViewerZoom';
 import {computeStepZoomScale} from '../../../utils/contentZoom';
 import {computePdfAutoFitScale,findActivePdfPage,PDF_MANUAL_MAX_SCALE,PDF_MANUAL_MIN_SCALE} from '../../../utils/pdfFit';
@@ -230,19 +230,16 @@ const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
             }}
           />
         )}
-        {!selectionMode && highlightedArea && (
-          <span
-            aria-hidden="true"
-            className={`shared-pin-mark ${highlightedArea.width === 0 && highlightedArea.height === 0 ? 'is-point' : 'is-rect'}`}
-            style={{
-              left: `${highlightedArea.x * 100}%`,
-              top: `${highlightedArea.y * 100}%`,
-              ...(highlightedArea.width > 0 && highlightedArea.height > 0
-                ? { width: `${highlightedArea.width * 100}%`, height: `${highlightedArea.height * 100}%` }
-                : {}),
-            }}
-          />
-        )}
+        {!selectionMode && highlightedArea && (() => {
+          const mark = buildPinMarkPresentation(highlightedArea);
+          return (
+            <span
+              aria-hidden="true"
+              className={`shared-pin-mark ${mark.kindClass}`}
+              style={mark.style}
+            />
+          );
+        })()}
       </div>
     );
   }
@@ -1141,7 +1138,7 @@ export const PdfCanvasViewer: React.FC<{
     const heightPt = typeof activeLocation.heightPt === 'number' && activeLocation.heightPt > 0 ? activeLocation.heightPt : spec.naturalHeight;
     if (Array.isArray(activeLocation.rectPt) && activeLocation.rectPt.length === 4) {
       const [x, y, w, h] = activeLocation.rectPt.map(Number);
-      if ([x, y, w, h].every(Number.isFinite)) {
+      if ([x, y, w, h].every(Number.isFinite) && w >= 0 && h >= 0 && (w > 0 || h > 0)) {
         return { x: x / widthPt, y: y / heightPt, width: w / widthPt, height: h / heightPt };
       }
     }

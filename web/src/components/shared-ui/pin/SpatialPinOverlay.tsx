@@ -173,18 +173,42 @@ export const SpatialPinOverlay: React.FC<SpatialPinOverlayProps> = ({
         setSelection({ start: startRef.current ?? end, end });
       }}
     >
-      {activeBox && (
-        <span
-          aria-hidden="true"
-          className={`shared-pin-mark pdf-location-mark ${activeBox.width === 0 && activeBox.height === 0 ? 'is-point' : 'is-rect'}`}
-          style={{
-            left: `${activeBox.x * 100}%`,
-            top: `${activeBox.y * 100}%`,
-            width: `${activeBox.width * 100}%`,
-            height: `${activeBox.height * 100}%`,
-          }}
-        />
-      )}
+      {activeBox && (() => {
+        const mark = buildPinMarkPresentation(activeBox);
+        return (
+          <span
+            aria-hidden="true"
+            className={`shared-pin-mark pdf-location-mark ${mark.kindClass}`}
+            style={mark.style}
+          />
+        );
+      })()}
     </div>
   );
 };
+
+export function buildPinMarkPresentation(area: NormalizedArea): {
+  kindClass: string;
+  style: React.CSSProperties;
+} {
+  if (area.width === 0 && area.height === 0) {
+    return {
+      kindClass: 'is-point',
+      style: {
+        left: `${area.x * 100}%`,
+        top: `${area.y * 100}%`,
+      },
+    };
+  }
+  const isLineH = area.width > 0 && area.height === 0;
+  const isLineV = area.width === 0 && area.height > 0;
+  return {
+    kindClass: isLineH ? 'is-rect is-line-h' : isLineV ? 'is-rect is-line-v' : 'is-rect',
+    style: {
+      left: `${area.x * 100}%`,
+      top: `${area.y * 100}%`,
+      width: `${area.width * 100}%`,
+      height: `${area.height * 100}%`,
+    },
+  };
+}

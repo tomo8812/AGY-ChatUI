@@ -790,7 +790,15 @@ function resolvePptxTarget(buffer: Buffer, selector: TargetSelector): TargetReso
       return { status: 'needs_review', reason: 'element_fingerprint_changed' };
     }
     if (element) {
-      if (!element[0].boundsPt || !slideSize) {
+      const b = element[0].boundsPt;
+      if (
+        !b ||
+        !slideSize ||
+        ![b.x, b.y, b.width, b.height].every(Number.isFinite) ||
+        b.width < 0 ||
+        b.height < 0 ||
+        (b.width === 0 && b.height === 0)
+      ) {
         return { status: 'needs_review', reason: 'element_bounds_unavailable' };
       }
       return {
@@ -804,12 +812,7 @@ function resolvePptxTarget(buffer: Buffer, selector: TargetSelector): TargetReso
           unit: 'pt',
           widthPt: slideSize.widthPt,
           heightPt: slideSize.heightPt,
-          rectPt: [
-            element[0].boundsPt.x,
-            element[0].boundsPt.y,
-            element[0].boundsPt.width,
-            element[0].boundsPt.height,
-          ],
+          rectPt: [b.x, b.y, b.width, b.height],
         },
         resolvedSnippet: element[0].text,
       };

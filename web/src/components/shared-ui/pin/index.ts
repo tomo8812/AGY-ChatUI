@@ -9,6 +9,7 @@ export {
 } from './useTargetSelection';
 export {
   SpatialPinOverlay,
+  buildPinMarkPresentation,
   type NormalizedArea,
   type NormalizedPoint,
   type SpatialPinOverlayProps,

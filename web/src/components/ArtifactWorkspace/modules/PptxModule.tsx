@@ -11,6 +11,7 @@ import {
   SpatialPinOverlay,
   TargetInspectionErrorBanner,
   WholeTargetControl,
+  buildPinMarkPresentation,
   useRegisteredPinModes,
   type NormalizedArea,
 } from '../../shared-ui/pin';
@@ -417,7 +418,15 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         });
         return;
       }
-      if (element && (!element.boundsPt || !size)) {
+      const eb = element?.boundsPt;
+      const hasValidElementBounds = Boolean(
+        eb &&
+        [eb.x, eb.y, eb.width, eb.height].every(Number.isFinite) &&
+        eb.width >= 0 &&
+        eb.height >= 0 &&
+        (eb.width > 0 || eb.height > 0)
+      );
+      if (element && (!hasValidElementBounds || !size)) {
         throw Error('選択した要素の座標を特定できないため、対象を確定できません。');
       }
       const isPoint = Boolean(!element && contentCoords && typeof contentCoords.xPt === 'number' && typeof contentCoords.yPt === 'number' && size);
@@ -698,7 +707,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         if (activeSpatialSource && activeSpatialSource.shapeId === undefined && size.widthPt > 0 && size.heightPt > 0) {
           if (Array.isArray(activeSpatialSource.rectPt) && activeSpatialSource.rectPt.length === 4) {
             const [rx, ry, rw, rh] = activeSpatialSource.rectPt.map(Number);
-            if ([rx, ry, rw, rh].every(Number.isFinite)) {
+            if ([rx, ry, rw, rh].every(Number.isFinite) && rw >= 0 && rh >= 0 && (rw > 0 || rh > 0)) {
               slideHighlightArea = { x: rx / size.widthPt, y: ry / size.heightPt, width: rw / size.widthPt, height: rh / size.heightPt };
             }
           } else if (typeof activeSpatialSource.xPt === 'number' && typeof activeSpatialSource.yPt === 'number') {
@@ -797,18 +806,16 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
             }}
           />
         )}
-        {!spatialPinActive && slideHighlightArea && (
-          <span
-            aria-hidden="true"
-            className={`shared-pin-mark ${slideHighlightArea.width === 0 && slideHighlightArea.height === 0 ? 'is-point' : 'is-rect'}`}
-            style={{
-              left: `${slideHighlightArea.x * 100}%`,
-              top: `${slideHighlightArea.y * 100}%`,
-              width: `${slideHighlightArea.width * 100}%`,
-              height: `${slideHighlightArea.height * 100}%`,
-            }}
-          />
-        )}
+        {!spatialPinActive && slideHighlightArea && (() => {
+          const mark = buildPinMarkPresentation(slideHighlightArea);
+          return (
+            <span
+              aria-hidden="true"
+              className={`shared-pin-mark ${mark.kindClass}`}
+              style={mark.style}
+            />
+          );
+        })()}
         {mode==='edit'&&canvasText&&shape&&displayBounds(shape)&&<textarea autoFocus className="workspace-slide-text"
           aria-label="キャンバス内の図形テキスト" style={{left:displayBounds(shape)!.x/size.widthPt*100+'%',top:displayBounds(shape)!.y/size.heightPt*100+'%',
           width:displayBounds(shape)!.width/size.widthPt*100+'%',minHeight:displayBounds(shape)!.height/size.heightPt*100+'%'}}

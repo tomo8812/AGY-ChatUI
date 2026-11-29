@@ -982,18 +982,33 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
         `<p:sp><p:nvSpPr><p:cNvPr id="4" name="BodyPlaceholder"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>` +
         `<p:spPr/>` +
         `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Master Body</a:t></a:r></a:p></p:txBody></p:sp>` +
-        // Group 10 (scale 2x, translate (100,50)) containing Shape 5 (90deg rotated + flipH)
+        // Group 10 (scale 2x, translate (100,50)) containing Shape 5 (90deg rotated + flipH) and Line 11 (90deg rotated horizontal line)
         `<p:grpSp>` +
         `<p:nvGrpSpPr><p:cNvPr id="10" name="Group10"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
         `<p:grpSpPr><a:xfrm><a:off x="${emu(100)}" y="${emu(50)}"/><a:ext cx="${emu(400)}" cy="${emu(200)}"/><a:chOff x="0" y="0"/><a:chExt cx="${emu(200)}" cy="${emu(100)}"/></a:xfrm></p:grpSpPr>` +
         `<p:sp><p:nvSpPr><p:cNvPr id="5" name="GroupedRotated"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
         `<p:spPr><a:xfrm rot="5400000" flipH="1"><a:off x="${emu(10)}" y="${emu(20)}"/><a:ext cx="${emu(40)}" cy="${emu(20)}"/></a:xfrm></p:spPr>` +
         `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Rotated</a:t></a:r></a:p></p:txBody></p:sp>` +
+        `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="11" name="GroupedRotatedLine"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>` +
+        `<p:spPr><a:xfrm rot="5400000"><a:off x="${emu(50)}" y="${emu(50)}"/><a:ext cx="${emu(40)}" cy="0"/></a:xfrm></p:spPr></p:cxnSp>` +
         `</p:grpSp>` +
+        // Shape 7: horizontal line (cy = 0)
+        `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="7" name="HorizontalLine"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="${emu(20)}" y="${emu(100)}"/><a:ext cx="${emu(300)}" cy="0"/></a:xfrm></p:spPr></p:cxnSp>` +
+        // Shape 8: vertical line (cx = 0)
+        `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="8" name="VerticalLine"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="${emu(150)}" y="${emu(40)}"/><a:ext cx="0" cy="${emu(180)}"/></a:xfrm></p:spPr></p:cxnSp>` +
+        // Shape 9: diagonal line (cx > 0, cy > 0)
+        `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="9" name="DiagonalLine"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="${emu(30)}" y="${emu(50)}"/><a:ext cx="${emu(120)}" cy="${emu(90)}"/></a:xfrm></p:spPr></p:cxnSp>` +
         // Shape 6: unresolvable geometry (no xfrm and not a placeholder)
         `<p:sp><p:nvSpPr><p:cNvPr id="6" name="NoGeometry"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
         `<p:spPr/>` +
         `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Orphan</a:t></a:r></a:p></p:txBody></p:sp>` +
+        // Shape 12: degenerate 0x0 geometry (both cx=0 and cy=0)
+        `<p:sp><p:nvSpPr><p:cNvPr id="12" name="ZeroSize"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="${emu(10)}" y="${emu(10)}"/><a:ext cx="0" cy="0"/></a:xfrm></p:spPr>` +
+        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Empty</a:t></a:r></a:p></p:txBody></p:sp>` +
         `</p:spTree></p:cSld></p:sld>`;
 
       const rel = (type: string, target: string) =>
@@ -1030,7 +1045,13 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
       expect(byId('4').boundsPt).toEqual({ x: 50, y: 140, width: 500, height: 300 });
       expect(byId('5').groupPath).toEqual(['10']);
       expect(byId('5').boundsPt).toEqual({ x: 140, y: 70, width: 40, height: 80 });
+      expect(byId('7').boundsPt).toEqual({ x: 20, y: 100, width: 300, height: 0 });
+      expect(byId('8').boundsPt).toEqual({ x: 150, y: 40, width: 0, height: 180 });
+      expect(byId('9').boundsPt).toEqual({ x: 30, y: 50, width: 120, height: 90 });
+      expect(byId('11').groupPath).toEqual(['10']);
+      expect(byId('11').boundsPt).toEqual({ x: 240, y: 110, width: 0, height: 80 });
       expect(byId('6').boundsPt).toBeUndefined();
+      expect(byId('12').boundsPt).toBeUndefined();
 
       const adapter = new FormatAdapterRegistry().resolve('deck.pptx', 'pptx');
       const meta = {
@@ -1039,12 +1060,16 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
         previewKind: 'pptx' as const,
       };
 
-      // Direct, layout-inherited, master-inherited, and grouped+rotated elements all resolve with canonical rectPt
+      // Direct, layout/master inherited, grouped+rotated, and horizontal/vertical/diagonal/transformed lines all resolve with canonical rectPt
       for (const [id, expectedRect] of [
         ['2', [10, 20, 200, 100]],
         ['3', [40, 30, 600, 80]],
         ['4', [50, 140, 500, 300]],
         ['5', [140, 70, 40, 80]],
+        ['7', [20, 100, 300, 0]],
+        ['8', [150, 40, 0, 180]],
+        ['9', [30, 50, 120, 90]],
+        ['11', [240, 110, 0, 80]],
       ] as const) {
         const shape = byId(id);
         const res = adapter.resolveTarget(
@@ -1070,19 +1095,21 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
         expect(res.resolvedCoords?.wholePage).toBeUndefined();
       }
 
-      // Shape with genuinely unresolvable bounds fails closed with needs_review (never falsely resolved without coords)
-      const resNoBounds = adapter.resolveTarget(
-        pptxBytes,
-        {
-          kind: 'pptx_element',
-          slideId: '256',
-          shapeId: 6,
-          groupPath: [],
-          expectedElementFingerprint: byId('6').fingerprint,
-        },
-        meta
-      );
-      expect(resNoBounds).toEqual({ status: 'needs_review', reason: 'element_bounds_unavailable' });
+      // Shapes with missing or degenerate 0x0 geometry fail closed with needs_review
+      for (const invalidId of ['6', '12']) {
+        const resInvalid = adapter.resolveTarget(
+          pptxBytes,
+          {
+            kind: 'pptx_element',
+            slideId: '256',
+            shapeId: Number(invalidId),
+            groupPath: [],
+            expectedElementFingerprint: byId(invalidId).fingerprint,
+          },
+          meta
+        );
+        expect(resInvalid).toEqual({ status: 'needs_review', reason: 'element_bounds_unavailable' });
+      }
 
       // Whole slide explicitly sets wholePage: true
       const resWholeSlide = adapter.resolveTarget(
@@ -1101,6 +1128,26 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
         heightPt: 540,
         wholePage: true,
       });
+    });
+
+    it('02b: distinguishes point markers from 1D horizontal/vertical line highlights in shared pin presentation', async () => {
+      const { buildPinMarkPresentation } = await import('../../web/src/components/shared-ui/pin/SpatialPinOverlay.tsx');
+
+      const pointMark = buildPinMarkPresentation({ x: 0.25, y: 0.5, width: 0, height: 0 });
+      expect(pointMark.kindClass).toBe('is-point');
+      expect(pointMark.style).toEqual({ left: '25%', top: '50%' });
+
+      const hLineMark = buildPinMarkPresentation({ x: 0.1, y: 0.2, width: 0.5, height: 0 });
+      expect(hLineMark.kindClass).toBe('is-rect is-line-h');
+      expect(hLineMark.style).toEqual({ left: '10%', top: '20%', width: '50%', height: '0%' });
+
+      const vLineMark = buildPinMarkPresentation({ x: 0.3, y: 0.1, width: 0, height: 0.4 });
+      expect(vLineMark.kindClass).toBe('is-rect is-line-v');
+      expect(vLineMark.style).toEqual({ left: '30%', top: '10%', width: '0%', height: '40%' });
+
+      const rectMark = buildPinMarkPresentation({ x: 0.1, y: 0.2, width: 0.3, height: 0.4 });
+      expect(rectMark.kindClass).toBe('is-rect');
+      expect(rectMark.style).toEqual({ left: '10%', top: '20%', width: '30%', height: '40%' });
     });
   });
 });

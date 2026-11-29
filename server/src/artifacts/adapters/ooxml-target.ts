@@ -227,7 +227,7 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
     if (ext) {
       const cx = Number(ext.attrs.cx);
       const cy = Number(ext.attrs.cy);
-      if (Number.isFinite(cx) && Number.isFinite(cy) && cx > 0 && cy > 0) {
+      if (Number.isFinite(cx) && Number.isFinite(cy) && cx >= 0 && cy >= 0 && (cx > 0 || cy > 0)) {
         out.cx = cx;
         out.cy = cy;
       }
@@ -249,7 +249,7 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
       const chY = Number(chOff.attrs.y);
       const chCx = Number(chExt.attrs.cx);
       const chCy = Number(chExt.attrs.cy);
-      if ([chX, chY, chCx, chCy].every(Number.isFinite) && chCx > 0 && chCy > 0) {
+      if ([chX, chY, chCx, chCy].every(Number.isFinite) && chCx >= 0 && chCy >= 0 && (chCx > 0 || chCy > 0)) {
         out.ch = { x: chX, y: chY, cx: chCx, cy: chCy };
       }
     }
@@ -425,7 +425,9 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
       for (const gx of groupXfrms) {
         if (gx.x !== undefined && gx.y !== undefined && gx.cx !== undefined && gx.cy !== undefined && gx.ch) {
           let gm = boxAffine(gx.x, gx.y, gx.cx, gx.cy, gx.rotDeg ?? 0, gx.flipH ?? false, gx.flipV ?? false);
-          gm = mulAffine(gm, scaleAffine(gx.cx / gx.ch.cx, gx.cy / gx.ch.cy));
+          const sx = gx.ch.cx > 0 ? gx.cx / gx.ch.cx : 1;
+          const sy = gx.ch.cy > 0 ? gx.cy / gx.ch.cy : 1;
+          gm = mulAffine(gm, scaleAffine(sx, sy));
           gm = mulAffine(gm, translateAffine(-gx.ch.x, -gx.ch.y));
           matrix = mulAffine(matrix, gm);
         }
@@ -454,10 +456,11 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
       const maxX = Math.max(...xs);
       const minY = Math.min(...ys);
       const maxY = Math.max(...ys);
-      const w = maxX - minX;
-      const h = maxY - minY;
-      if ([minX, minY, w, h].every(Number.isFinite) && w > 0 && h > 0) {
-        boundsPt = { x: minX / 12700, y: minY / 12700, width: w / 12700, height: h / 12700 };
+      const snapZero = (n: number) => (Math.abs(n) < 1e-9 ? 0 : n);
+      const wPt = snapZero((maxX - minX) / 12700);
+      const hPt = snapZero((maxY - minY) / 12700);
+      if ([minX, minY, wPt, hPt].every(Number.isFinite) && wPt >= 0 && hPt >= 0 && (wPt > 0 || hPt > 0)) {
+        boundsPt = { x: snapZero(minX / 12700), y: snapZero(minY / 12700), width: wPt, height: hPt };
       }
     }
     return [{
