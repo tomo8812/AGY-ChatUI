@@ -786,31 +786,40 @@ function resolvePptxTarget(buffer: Buffer, selector: TargetSelector): TargetReso
         region: { x, y, width: w, height: h, unit: 'pt' as const },
       };
     }
-    return fingerprint && fingerprint === expected
-      ? {
-        status: 'resolved', resolvedRange: { selector },
-        resolvedCoords: element && metadata.shapes.filter(shape => shape.id === element[0].id).length === 1
-          ? {
-              pageIndex,
-              shapeId: Number(element[0].id),
-              ...(element[0].boundsPt && slideSize
-                ? {
-                    unit: 'pt',
-                    widthPt: slideSize.widthPt,
-                    heightPt: slideSize.heightPt,
-                    rectPt: [
-                      element[0].boundsPt.x,
-                      element[0].boundsPt.y,
-                      element[0].boundsPt.width,
-                      element[0].boundsPt.height,
-                    ],
-                  }
-                : {}),
-            }
-          : slideCoords,
-        resolvedSnippet: element ? element[0].text : metadata.shapes.map(shape => shape.text).filter(Boolean).join('\n'),
+    if (!fingerprint || fingerprint !== expected) {
+      return { status: 'needs_review', reason: 'element_fingerprint_changed' };
+    }
+    if (element) {
+      if (!element[0].boundsPt || !slideSize) {
+        return { status: 'needs_review', reason: 'element_bounds_unavailable' };
       }
-      : { status: 'needs_review', reason: 'element_fingerprint_changed' };
+      return {
+        status: 'resolved',
+        resolvedRange: { selector },
+        resolvedCoords: {
+          pageIndex,
+          ...(metadata.shapes.filter(shape => shape.id === element[0].id).length === 1
+            ? { shapeId: Number(element[0].id) }
+            : {}),
+          unit: 'pt',
+          widthPt: slideSize.widthPt,
+          heightPt: slideSize.heightPt,
+          rectPt: [
+            element[0].boundsPt.x,
+            element[0].boundsPt.y,
+            element[0].boundsPt.width,
+            element[0].boundsPt.height,
+          ],
+        },
+        resolvedSnippet: element[0].text,
+      };
+    }
+    return {
+      status: 'resolved',
+      resolvedRange: { selector },
+      resolvedCoords: slideCoords,
+      resolvedSnippet: metadata.shapes.map(shape => shape.text).filter(Boolean).join('\n'),
+    };
   } catch {
     return { status: 'needs_review', reason: 'target_structure_unavailable' };
   }

@@ -815,28 +815,76 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
   });
 
   describe('Round 4 Follow-up (01 & 02): Real ArtifactService historyRoot durability & PPTX element bounds contract', () => {
-    it('01: fsyncs every newly created multi-level ancestor of artifactHistoryRoot through real ArtifactService and even when pre-created', async () => {
+    it('01: guarantees ancestor durability across mid-chain fsync failure retries, multi-level pre-creation, and blob writes through real ArtifactService', async () => {
       const { srv } = await setupUserAndChat();
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-01-real-'));
       cleanups.push(async () => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
-      // Case A: multi-level non-existent artifactHistoryRoot
+      // Case A: Mid-chain fsyncDir failures during multi-level creation, followed by process-restart retries
       const nestedHistoryRoot = path.join(tmpRoot, 'lvl1', 'lvl2', 'artifact-history');
-      const syncedA: string[] = [];
+      const resolvedTmp = path.resolve(tmpRoot);
+      const resolvedLvl1 = path.resolve(tmpRoot, 'lvl1');
+      const resolvedLvl2 = path.resolve(tmpRoot, 'lvl1', 'lvl2');
+
+      // Attempt 1: fail fsyncDir(tmpRoot) right after lvl1 is created
+      expect(() =>
+        new ArtifactService(
+          { ...srv.ctx.config, artifactHistoryRoot: nestedHistoryRoot },
+          srv.ctx.db,
+          srv.ctx.hub,
+          {
+            blobManagerOptions: {
+              fsyncDir: (dir) => {
+                if (path.resolve(dir) === resolvedTmp) {
+                  throw Object.assign(new Error('injected EIO on tmpRoot'), { code: 'EIO' });
+                }
+              },
+            },
+          }
+        )
+      ).toThrow(/injected EIO on tmpRoot/);
+      expect(fs.existsSync(resolvedLvl1)).toBe(true);
+      expect(fs.existsSync(resolvedLvl2)).toBe(false);
+
+      // Attempt 2 (new ArtifactService instance): tmpRoot now succeeds, but fail fsyncDir(lvl1) after lvl2 is created
+      const syncedAttempt2: string[] = [];
+      expect(() =>
+        new ArtifactService(
+          { ...srv.ctx.config, artifactHistoryRoot: nestedHistoryRoot },
+          srv.ctx.db,
+          srv.ctx.hub,
+          {
+            blobManagerOptions: {
+              fsyncDir: (dir) => {
+                const r = path.resolve(dir);
+                if (r === resolvedLvl1) {
+                  throw Object.assign(new Error('injected EIO on lvl1'), { code: 'EIO' });
+                }
+                syncedAttempt2.push(r);
+              },
+            },
+          }
+        )
+      ).toThrow(/injected EIO on lvl1/);
+      expect(syncedAttempt2).toContain(resolvedTmp);
+      expect(fs.existsSync(resolvedLvl2)).toBe(true);
+
+      // Attempt 3 (new ArtifactService instance): succeeds and re-syncs ALL ancestors (tmpRoot, lvl1, lvl2)
+      const syncedAttempt3: string[] = [];
       const svcA = new ArtifactService(
         { ...srv.ctx.config, artifactHistoryRoot: nestedHistoryRoot },
         srv.ctx.db,
         srv.ctx.hub,
-        { blobManagerOptions: { fsyncDir: (dir) => { syncedA.push(path.resolve(dir)); } } }
+        { blobManagerOptions: { fsyncDir: (dir) => { syncedAttempt3.push(path.resolve(dir)); } } }
       );
       expect(fs.existsSync(nestedHistoryRoot)).toBe(true);
-      expect(syncedA).toContain(path.resolve(tmpRoot));
-      expect(syncedA).toContain(path.resolve(tmpRoot, 'lvl1'));
-      expect(syncedA).toContain(path.resolve(tmpRoot, 'lvl1', 'lvl2'));
+      expect(syncedAttempt3).toContain(resolvedTmp);
+      expect(syncedAttempt3).toContain(resolvedLvl1);
+      expect(syncedAttempt3).toContain(resolvedLvl2);
       expect(svcA.blobManager).toBeInstanceOf(PerUserBlobManager);
 
-      // Case B: pre-created artifactHistoryRoot still fsyncs its parent directory
-      const preCreatedRoot = path.join(tmpRoot, 'precreated', 'artifact-history');
+      // Case B: Multi-level pre-created artifactHistoryRoot still fsyncs ALL ancestor directories
+      const preCreatedRoot = path.join(tmpRoot, 'pre1', 'pre2', 'artifact-history');
       fs.mkdirSync(preCreatedRoot, { recursive: true, mode: 0o700 });
       const syncedB: string[] = [];
       new ArtifactService(
@@ -845,40 +893,112 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
         srv.ctx.hub,
         { blobManagerOptions: { fsyncDir: (dir) => { syncedB.push(path.resolve(dir)); } } }
       );
-      expect(syncedB).toContain(path.resolve(tmpRoot, 'precreated'));
+      expect(syncedB).toContain(resolvedTmp);
+      expect(syncedB).toContain(path.resolve(tmpRoot, 'pre1'));
+      expect(syncedB).toContain(path.resolve(tmpRoot, 'pre1', 'pre2'));
+
+      // Case C: Mid-chain fsyncDir failure during putBlobWithLease (blobsDir -> bucketDir) recovers on retry
+      const blobRoot = path.join(tmpRoot, 'blob-retry-history');
+      const syncedBlob: string[] = [];
+      let failOnceOnBlobsDir = true;
+      const svcC = new ArtifactService(
+        { ...srv.ctx.config, artifactHistoryRoot: blobRoot },
+        srv.ctx.db,
+        srv.ctx.hub,
+        {
+          blobManagerOptions: {
+            fsyncDir: (dir) => {
+              const r = path.resolve(dir);
+              if (failOnceOnBlobsDir && path.basename(r) === 'blobs') {
+                failOnceOnBlobsDir = false;
+                throw Object.assign(new Error('injected EIO on blobs dir'), { code: 'EIO' });
+              }
+              syncedBlob.push(r);
+            },
+          },
+        }
+      );
+      const userId = 'u-retry-01';
+      const content = Buffer.from('durable-blob-retry-payload');
+      expect(() => svcC.blobManager.putBlobWithLease(userId, content)).toThrow(/injected EIO on blobs dir/);
+      const lease = svcC.blobManager.putBlobWithLease(userId, content);
+      try {
+        const expectedBlobsDir = path.resolve(blobRoot, userId, 'blobs');
+        const expectedBucketDir = path.resolve(expectedBlobsDir, lease.sha256.slice(0, 2));
+        expect(syncedBlob).toContain(expectedBlobsDir);
+        expect(syncedBlob).toContain(expectedBucketDir);
+        expect(svcC.blobManager.readBlob(userId, lease.sha256).toString('utf8')).toBe('durable-blob-retry-payload');
+      } finally {
+        lease.release();
+      }
     });
 
-    it('02: extracts PPTX shape boundsPt and distinguishes pptx_element from whole-slide pptx_slide in resolveTarget', () => {
+    it('02: resolves PPTX direct, layout/master placeholder-inherited, grouped/scaled/rotated boundsPt and fails closed when bounds are unresolvable', () => {
+      const pNs = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+      const aNs = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+      const rNs = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+      const pkgRelNs = 'http://schemas.openxmlformats.org/package/2006/relationships';
+      const emu = (pt: number) => Math.round(pt * 12700);
+
       const presentationXml =
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-        `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ` +
-        `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+        `<p:presentation xmlns:p="${pNs}" xmlns:r="${rNs}">` +
         `<p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>` +
-        `<p:sldSz cx="12192000" cy="6858000"/>` +
+        `<p:sldSz cx="${emu(960)}" cy="${emu(540)}"/>` +
         `</p:presentation>`;
-      const slideXml =
+
+      const slideMasterXml =
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-        `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ` +
-        `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
+        `<p:sldMaster xmlns:p="${pNs}" xmlns:a="${aNs}">` +
         `<p:cSld><p:spTree>` +
         `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>` +
-        `<p:sp><p:nvSpPr><p:cNvPr id="2" name="TitleBox"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
-        `<p:spPr><a:xfrm><a:off x="127000" y="254000"/><a:ext cx="2540000" cy="1270000"/></a:xfrm></p:spPr>` +
-        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Hello</a:t></a:r></a:p></p:txBody></p:sp>` +
-        `<p:sp><p:nvSpPr><p:cNvPr id="3" name="PlaceholderNoXfrm"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+        `<p:sp><p:nvSpPr><p:cNvPr id="101" name="MasterBody"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="${emu(50)}" y="${emu(140)}"/><a:ext cx="${emu(500)}" cy="${emu(300)}"/></a:xfrm></p:spPr></p:sp>` +
+        `</p:spTree></p:cSld></p:sldMaster>`;
+
+      const slideLayoutXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<p:sldLayout xmlns:p="${pNs}" xmlns:a="${aNs}">` +
+        `<p:cSld><p:spTree>` +
+        `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>` +
+        `<p:sp><p:nvSpPr><p:cNvPr id="201" name="LayoutTitle"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="${emu(40)}" y="${emu(30)}"/><a:ext cx="${emu(600)}" cy="${emu(80)}"/></a:xfrm></p:spPr></p:sp>` +
+        `</p:spTree></p:cSld></p:sldLayout>`;
+
+      const slideXml =
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<p:sld xmlns:p="${pNs}" xmlns:a="${aNs}">` +
+        `<p:cSld><p:spTree>` +
+        `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>` +
+        // Shape 2: direct xfrm
+        `<p:sp><p:nvSpPr><p:cNvPr id="2" name="DirectBox"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="${emu(10)}" y="${emu(20)}"/><a:ext cx="${emu(200)}" cy="${emu(100)}"/></a:xfrm></p:spPr>` +
+        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Direct</a:t></a:r></a:p></p:txBody></p:sp>` +
+        // Shape 3: layout-inherited placeholder (no own xfrm)
+        `<p:sp><p:nvSpPr><p:cNvPr id="3" name="TitlePlaceholder"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>` +
         `<p:spPr/>` +
-        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Inherited</a:t></a:r></a:p></p:txBody></p:sp>` +
+        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Layout Title</a:t></a:r></a:p></p:txBody></p:sp>` +
+        // Shape 4: master-inherited placeholder (no xfrm on slide or layout)
+        `<p:sp><p:nvSpPr><p:cNvPr id="4" name="BodyPlaceholder"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>` +
+        `<p:spPr/>` +
+        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Master Body</a:t></a:r></a:p></p:txBody></p:sp>` +
+        // Group 10 (scale 2x, translate (100,50)) containing Shape 5 (90deg rotated + flipH)
+        `<p:grpSp>` +
+        `<p:nvGrpSpPr><p:cNvPr id="10" name="Group10"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+        `<p:grpSpPr><a:xfrm><a:off x="${emu(100)}" y="${emu(50)}"/><a:ext cx="${emu(400)}" cy="${emu(200)}"/><a:chOff x="0" y="0"/><a:chExt cx="${emu(200)}" cy="${emu(100)}"/></a:xfrm></p:grpSpPr>` +
+        `<p:sp><p:nvSpPr><p:cNvPr id="5" name="GroupedRotated"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+        `<p:spPr><a:xfrm rot="5400000" flipH="1"><a:off x="${emu(10)}" y="${emu(20)}"/><a:ext cx="${emu(40)}" cy="${emu(20)}"/></a:xfrm></p:spPr>` +
+        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Rotated</a:t></a:r></a:p></p:txBody></p:sp>` +
+        `</p:grpSp>` +
+        // Shape 6: unresolvable geometry (no xfrm and not a placeholder)
+        `<p:sp><p:nvSpPr><p:cNvPr id="6" name="NoGeometry"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+        `<p:spPr/>` +
+        `<p:txBody><a:bodyPr/><a:p><a:r><a:t>Orphan</a:t></a:r></a:p></p:txBody></p:sp>` +
         `</p:spTree></p:cSld></p:sld>`;
-      const presRels =
+
+      const rel = (type: string, target: string) =>
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>` +
-        `</Relationships>`;
-      const rootRels =
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>` +
-        `</Relationships>`;
+        `<Relationships xmlns="${pkgRelNs}"><Relationship Id="rId1" Type="${rNs}/${type}" Target="${target}"/></Relationships>`;
       const contentTypes =
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
         `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
@@ -886,20 +1006,31 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
         `<Default Extension="xml" ContentType="application/xml"/>` +
         `<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>` +
         `<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>` +
+        `<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>` +
+        `<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>` +
         `</Types>`;
+
       const pptxBytes = buildMinimalZip([
         { name: '[Content_Types].xml', data: Buffer.from(contentTypes, 'utf8') },
-        { name: '_rels/.rels', data: Buffer.from(rootRels, 'utf8') },
+        { name: '_rels/.rels', data: Buffer.from(rel('officeDocument', 'ppt/presentation.xml'), 'utf8') },
         { name: 'ppt/presentation.xml', data: Buffer.from(presentationXml, 'utf8') },
-        { name: 'ppt/_rels/presentation.xml.rels', data: Buffer.from(presRels, 'utf8') },
+        { name: 'ppt/_rels/presentation.xml.rels', data: Buffer.from(rel('slide', 'slides/slide1.xml'), 'utf8') },
         { name: 'ppt/slides/slide1.xml', data: Buffer.from(slideXml, 'utf8') },
+        { name: 'ppt/slides/_rels/slide1.xml.rels', data: Buffer.from(rel('slideLayout', '../slideLayouts/slideLayout1.xml'), 'utf8') },
+        { name: 'ppt/slideLayouts/slideLayout1.xml', data: Buffer.from(slideLayoutXml, 'utf8') },
+        { name: 'ppt/slideLayouts/_rels/slideLayout1.xml.rels', data: Buffer.from(rel('slideMaster', '../slideMasters/slideMaster1.xml'), 'utf8') },
+        { name: 'ppt/slideMasters/slideMaster1.xml', data: Buffer.from(slideMasterXml, 'utf8') },
       ]);
 
       const slideMeta = readPptxSlideTargets(pptxBytes, 'ppt/slides/slide1.xml');
-      const shapeWithBounds = slideMeta.shapes.find((s) => s.id === '2')!;
-      const shapeWithoutBounds = slideMeta.shapes.find((s) => s.id === '3')!;
-      expect(shapeWithBounds.boundsPt).toEqual({ x: 10, y: 20, width: 200, height: 100 });
-      expect(shapeWithoutBounds.boundsPt).toBeUndefined();
+      const byId = (id: string) => slideMeta.shapes.find((s) => s.id === id)!;
+
+      expect(byId('2').boundsPt).toEqual({ x: 10, y: 20, width: 200, height: 100 });
+      expect(byId('3').boundsPt).toEqual({ x: 40, y: 30, width: 600, height: 80 });
+      expect(byId('4').boundsPt).toEqual({ x: 50, y: 140, width: 500, height: 300 });
+      expect(byId('5').groupPath).toEqual(['10']);
+      expect(byId('5').boundsPt).toEqual({ x: 140, y: 70, width: 40, height: 80 });
+      expect(byId('6').boundsPt).toBeUndefined();
 
       const adapter = new FormatAdapterRegistry().resolve('deck.pptx', 'pptx');
       const meta = {
@@ -908,46 +1039,52 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
         previewKind: 'pptx' as const,
       };
 
-      // Element with bounds -> returns exact rectPt + shapeId, NEVER wholePage
-      const resWithBounds = adapter.resolveTarget(
-        pptxBytes,
-        {
-          kind: 'pptx_element',
-          slideId: '256',
-          shapeId: 2,
-          groupPath: [],
-          expectedElementFingerprint: shapeWithBounds.fingerprint,
-        },
-        meta
-      );
-      expect(resWithBounds.status).toBe('resolved');
-      expect(resWithBounds.resolvedCoords).toEqual({
-        pageIndex: 0,
-        shapeId: 2,
-        unit: 'pt',
-        widthPt: 960,
-        heightPt: 540,
-        rectPt: [10, 20, 200, 100],
-      });
-      expect(resWithBounds.resolvedCoords?.wholePage).toBeUndefined();
+      // Direct, layout-inherited, master-inherited, and grouped+rotated elements all resolve with canonical rectPt
+      for (const [id, expectedRect] of [
+        ['2', [10, 20, 200, 100]],
+        ['3', [40, 30, 600, 80]],
+        ['4', [50, 140, 500, 300]],
+        ['5', [140, 70, 40, 80]],
+      ] as const) {
+        const shape = byId(id);
+        const res = adapter.resolveTarget(
+          pptxBytes,
+          {
+            kind: 'pptx_element',
+            slideId: '256',
+            shapeId: Number(id),
+            groupPath: shape.groupPath,
+            expectedElementFingerprint: shape.fingerprint,
+          },
+          meta
+        );
+        expect(res.status).toBe('resolved');
+        expect(res.resolvedCoords).toEqual({
+          pageIndex: 0,
+          shapeId: Number(id),
+          unit: 'pt',
+          widthPt: 960,
+          heightPt: 540,
+          rectPt: [...expectedRect],
+        });
+        expect(res.resolvedCoords?.wholePage).toBeUndefined();
+      }
 
-      // Element without bounds -> returns { pageIndex, shapeId }, NEVER wholePage
+      // Shape with genuinely unresolvable bounds fails closed with needs_review (never falsely resolved without coords)
       const resNoBounds = adapter.resolveTarget(
         pptxBytes,
         {
           kind: 'pptx_element',
           slideId: '256',
-          shapeId: 3,
+          shapeId: 6,
           groupPath: [],
-          expectedElementFingerprint: shapeWithoutBounds.fingerprint,
+          expectedElementFingerprint: byId('6').fingerprint,
         },
         meta
       );
-      expect(resNoBounds.status).toBe('resolved');
-      expect(resNoBounds.resolvedCoords).toEqual({ pageIndex: 0, shapeId: 3 });
-      expect(resNoBounds.resolvedCoords?.wholePage).toBeUndefined();
+      expect(resNoBounds).toEqual({ status: 'needs_review', reason: 'element_bounds_unavailable' });
 
-      // Whole slide -> explicitly sets wholePage: true
+      // Whole slide explicitly sets wholePage: true
       const resWholeSlide = adapter.resolveTarget(
         pptxBytes,
         {

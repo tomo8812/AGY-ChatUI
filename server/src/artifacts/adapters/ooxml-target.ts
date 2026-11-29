@@ -167,31 +167,213 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
   // The slide also supplies inherited color mappings, background and the other
   // shapes that can clip, connect to or overlap the selected element.
   const slideHash = digest(source, relationshipsHash);
-  const parseXfrm = (xfrmEl: (typeof elements)[number] | undefined) => {
+  interface XfrmData {
+    x?: number;
+    y?: number;
+    cx?: number;
+    cy?: number;
+    rotDeg?: number;
+    flipH?: boolean;
+    flipV?: boolean;
+    ch?: { x: number; y: number; cx: number; cy: number };
+  }
+
+  type Affine2D = readonly [number, number, number, number, number, number];
+  const IDENTITY: Affine2D = [1, 0, 0, 1, 0, 0];
+  const mulAffine = (m1: Affine2D, m2: Affine2D): Affine2D => [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+  ];
+  const applyAffine = (m: Affine2D, x: number, y: number): [number, number] => [
+    m[0] * x + m[2] * y + m[4],
+    m[1] * x + m[3] * y + m[5],
+  ];
+  const translateAffine = (tx: number, ty: number): Affine2D => [1, 0, 0, 1, tx, ty];
+  const scaleAffine = (sx: number, sy: number): Affine2D => [sx, 0, 0, sy, 0, 0];
+  const rotateAffine = (deg: number): Affine2D => {
+    const rad = (deg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return [cos, sin, -sin, cos, 0, 0];
+  };
+  const boxAffine = (x: number, y: number, cx: number, cy: number, rotDeg = 0, flipH = false, flipV = false): Affine2D => {
+    let m = translateAffine(x + cx / 2, y + cy / 2);
+    if (rotDeg) m = mulAffine(m, rotateAffine(rotDeg));
+    if (flipH || flipV) m = mulAffine(m, scaleAffine(flipH ? -1 : 1, flipV ? -1 : 1));
+    return mulAffine(m, translateAffine(-cx / 2, -cy / 2));
+  };
+
+  const parseXfrmFrom = (
+    els: ReturnType<typeof xml>['elements'],
+    xfrmEl: ReturnType<typeof xml>['elements'][number] | undefined
+  ): XfrmData | null => {
     if (!xfrmEl) return null;
-    const xfrmIdx = elements.indexOf(xfrmEl);
-    const off = child(elements, xfrmIdx, DRAWING, 'off');
-    const ext = child(elements, xfrmIdx, DRAWING, 'ext');
-    if (!off || !ext) return null;
-    const x = Number(off.attrs.x);
-    const y = Number(off.attrs.y);
-    const cx = Number(ext.attrs.cx);
-    const cy = Number(ext.attrs.cy);
-    if (![x, y, cx, cy].every(Number.isFinite) || cx <= 0 || cy <= 0) return null;
-    const chOff = child(elements, xfrmIdx, DRAWING, 'chOff');
-    const chExt = child(elements, xfrmIdx, DRAWING, 'chExt');
-    const chX = chOff ? Number(chOff.attrs.x) : NaN;
-    const chY = chOff ? Number(chOff.attrs.y) : NaN;
-    const chCx = chExt ? Number(chExt.attrs.cx) : NaN;
-    const chCy = chExt ? Number(chExt.attrs.cy) : NaN;
+    const xfrmIdx = els.indexOf(xfrmEl);
+    const off = child(els, xfrmIdx, DRAWING, 'off');
+    const ext = child(els, xfrmIdx, DRAWING, 'ext');
+    const out: XfrmData = {};
+    if (off) {
+      const x = Number(off.attrs.x);
+      const y = Number(off.attrs.y);
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        out.x = x;
+        out.y = y;
+      }
+    }
+    if (ext) {
+      const cx = Number(ext.attrs.cx);
+      const cy = Number(ext.attrs.cy);
+      if (Number.isFinite(cx) && Number.isFinite(cy) && cx > 0 && cy > 0) {
+        out.cx = cx;
+        out.cy = cy;
+      }
+    }
+    if (xfrmEl.attrs.rot !== undefined) {
+      const rot = Number(xfrmEl.attrs.rot);
+      if (Number.isFinite(rot)) out.rotDeg = rot / 60000;
+    }
+    if (xfrmEl.attrs.flipH !== undefined) {
+      out.flipH = xfrmEl.attrs.flipH === '1' || xfrmEl.attrs.flipH === 'true';
+    }
+    if (xfrmEl.attrs.flipV !== undefined) {
+      out.flipV = xfrmEl.attrs.flipV === '1' || xfrmEl.attrs.flipV === 'true';
+    }
+    const chOff = child(els, xfrmIdx, DRAWING, 'chOff');
+    const chExt = child(els, xfrmIdx, DRAWING, 'chExt');
+    if (chOff && chExt) {
+      const chX = Number(chOff.attrs.x);
+      const chY = Number(chOff.attrs.y);
+      const chCx = Number(chExt.attrs.cx);
+      const chCy = Number(chExt.attrs.cy);
+      if ([chX, chY, chCx, chCy].every(Number.isFinite) && chCx > 0 && chCy > 0) {
+        out.ch = { x: chX, y: chY, cx: chCx, cy: chCy };
+      }
+    }
+    return out;
+  };
+
+  const readShapeOwnXfrm = (
+    els: ReturnType<typeof xml>['elements'],
+    el: ReturnType<typeof xml>['elements'][number],
+    idx: number
+  ): XfrmData | null => {
+    const ownXfrmEl =
+      el.name === 'graphicFrame'
+        ? child(els, idx, PRESENTATION, 'xfrm')
+        : (() => {
+            const container = child(els, idx, PRESENTATION, el.name === 'grpSp' ? 'grpSpPr' : 'spPr');
+            return container ? child(els, els.indexOf(container), DRAWING, 'xfrm') : undefined;
+          })();
+    return parseXfrmFrom(els, ownXfrmEl);
+  };
+
+  const readPlaceholderKey = (
+    els: ReturnType<typeof xml>['elements'],
+    idx: number
+  ): { type?: string; idx?: string } | null => {
+    const nvPr = els.find(
+      (n) =>
+        n.name === 'nvPr' &&
+        n.namespace === PRESENTATION &&
+        n.parentIndex !== null &&
+        els[n.parentIndex].parentIndex === idx
+    );
+    if (!nvPr) return null;
+    const ph = child(els, els.indexOf(nvPr), PRESENTATION, 'ph');
+    if (!ph) return null;
+    return { type: ph.attrs.type, idx: ph.attrs.idx };
+  };
+
+  const resolveRelTargetBySuffix = (fromPart: string, relBytes: Uint8Array | undefined, typeSuffix: string): string | null => {
+    if (!relBytes) return null;
+    try {
+      const relEls = xml(relBytes, PACKAGE_REL, 'Relationships').elements;
+      const rel = relEls.find(
+        (r) =>
+          r.namespace === PACKAGE_REL &&
+          r.name === 'Relationship' &&
+          r.attrs.TargetMode !== 'External' &&
+          r.attrs.Type?.endsWith(typeSuffix) &&
+          r.attrs.Target
+      );
+      if (!rel?.attrs.Target) return null;
+      return posix.resolve('/', posix.dirname(fromPart), rel.attrs.Target).slice(1);
+    } catch {
+      return null;
+    }
+  };
+
+  const collectPlaceholderXfrms = (partPath: string | null): Array<{ type?: string; idx?: string; xfrm: XfrmData }> => {
+    if (!partPath) return [];
+    const partMap = readParts(bytes, new Set([partPath]));
+    const partBytes = partMap[partPath];
+    if (!partBytes) return [];
+    try {
+      const { elements: pEls } = xml(partBytes, PRESENTATION, partPath.includes('slideMaster') ? 'sldMaster' : 'sldLayout');
+      const pCommon = child(pEls, 0, PRESENTATION, 'cSld');
+      const pTree = pCommon && child(pEls, pEls.indexOf(pCommon), PRESENTATION, 'spTree');
+      if (!pTree) return [];
+      const found: Array<{ type?: string; idx?: string; xfrm: XfrmData }> = [];
+      for (let i = 0; i < pEls.length; i++) {
+        const el = pEls[i];
+        if (el.namespace !== PRESENTATION || !['sp', 'pic', 'graphicFrame'].includes(el.name) || !inside(el, pTree)) continue;
+        const ph = readPlaceholderKey(pEls, i);
+        if (!ph) continue;
+        const xfrm = readShapeOwnXfrm(pEls, el, i);
+        if (xfrm) found.push({ ...ph, xfrm });
+      }
+      return found;
+    } catch {
+      return [];
+    }
+  };
+
+  const layoutPart = resolveRelTargetBySuffix(part, parts[relation], '/slideLayout');
+  const layoutRelBytes = layoutPart ? readParts(bytes, new Set([relationshipsPath(layoutPart)]))[relationshipsPath(layoutPart)] : undefined;
+  const masterPart = layoutPart ? resolveRelTargetBySuffix(layoutPart, layoutRelBytes, '/slideMaster') : null;
+  const layoutPlaceholders = collectPlaceholderXfrms(layoutPart);
+  const masterPlaceholders = collectPlaceholderXfrms(masterPart);
+
+  const matchPlaceholder = (
+    list: Array<{ type?: string; idx?: string; xfrm: XfrmData }>,
+    ph: { type?: string; idx?: string },
+    allowMasterTypeFallback: boolean
+  ): XfrmData | null => {
+    if (ph.idx !== undefined) {
+      const byIdx = list.find((item) => item.idx === ph.idx);
+      if (byIdx) return byIdx.xfrm;
+    }
+    const effectiveType = ph.type ?? 'obj';
+    const byType = list.find((item) => (item.type ?? 'obj') === effectiveType);
+    if (byType) return byType.xfrm;
+    if (allowMasterTypeFallback) {
+      if (effectiveType === 'ctrTitle') {
+        const title = list.find((item) => item.type === 'title');
+        if (title) return title.xfrm;
+      }
+      if (effectiveType === 'obj' || effectiveType === 'subTitle') {
+        const body = list.find((item) => item.type === 'body');
+        if (body) return body.xfrm;
+      }
+    }
+    return null;
+  };
+
+  const mergeXfrm = (primary: XfrmData | null, fallback: XfrmData | null): XfrmData | null => {
+    if (!primary && !fallback) return null;
     return {
-      x,
-      y,
-      cx,
-      cy,
-      ch: [chX, chY, chCx, chCy].every(Number.isFinite) && chCx > 0 && chCy > 0
-        ? { x: chX, y: chY, cx: chCx, cy: chCy }
-        : null,
+      x: primary?.x ?? fallback?.x,
+      y: primary?.y ?? fallback?.y,
+      cx: primary?.cx ?? fallback?.cx,
+      cy: primary?.cy ?? fallback?.cy,
+      rotDeg: primary?.rotDeg ?? fallback?.rotDeg,
+      flipH: primary?.flipH ?? fallback?.flipH,
+      flipV: primary?.flipV ?? fallback?.flipV,
+      ch: primary?.ch ?? fallback?.ch,
     };
   };
 
@@ -202,7 +384,7 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
       prop.parentIndex !== null && elements[prop.parentIndex].parentIndex === index);
     if (!props?.attrs.id) return [];
     const groups: string[] = [], geometry: string[] = [];
-    const groupXfrms: Array<NonNullable<ReturnType<typeof parseXfrm>>> = [];
+    const groupXfrms: XfrmData[] = [];
     for (let parent = element.parentIndex; parent !== null; parent = elements[parent].parentIndex) {
       if (elements[parent].name !== 'grpSp') continue;
       const groupProperties = child(elements, parent, PRESENTATION, 'nvGrpSpPr');
@@ -211,41 +393,71 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
       const groupGeometry = child(elements, parent, PRESENTATION, 'grpSpPr');
       if (groupGeometry) {
         geometry.unshift(snippet(source, groupGeometry));
-        const gXfrm = parseXfrm(child(elements, elements.indexOf(groupGeometry), DRAWING, 'xfrm'));
-        if (gXfrm) groupXfrms.push(gXfrm);
+        const gXfrm = parseXfrmFrom(elements, child(elements, elements.indexOf(groupGeometry), DRAWING, 'xfrm'));
+        if (gXfrm) groupXfrms.unshift(gXfrm); // outermost -> innermost
       }
     }
-    const ownXfrmEl =
-      element.name === 'graphicFrame'
-        ? child(elements, index, PRESENTATION, 'xfrm')
-        : (() => {
-            const container = child(
-              elements,
-              index,
-              PRESENTATION,
-              element.name === 'grpSp' ? 'grpSpPr' : 'spPr'
-            );
-            return container ? child(elements, elements.indexOf(container), DRAWING, 'xfrm') : undefined;
-          })();
-    const ownXfrm = parseXfrm(ownXfrmEl);
+
+    let resolvedXfrm = readShapeOwnXfrm(elements, element, index);
+    if (
+      !resolvedXfrm ||
+      resolvedXfrm.x === undefined ||
+      resolvedXfrm.y === undefined ||
+      resolvedXfrm.cx === undefined ||
+      resolvedXfrm.cy === undefined
+    ) {
+      const ph = readPlaceholderKey(elements, index);
+      if (ph) {
+        resolvedXfrm = mergeXfrm(resolvedXfrm, matchPlaceholder(layoutPlaceholders, ph, false));
+        resolvedXfrm = mergeXfrm(resolvedXfrm, matchPlaceholder(masterPlaceholders, ph, true));
+      }
+    }
+
     let boundsPt: { x: number; y: number; width: number; height: number } | undefined;
-    if (ownXfrm) {
-      let bx = ownXfrm.x;
-      let by = ownXfrm.y;
-      let bw = ownXfrm.cx;
-      let bh = ownXfrm.cy;
+    if (
+      resolvedXfrm &&
+      resolvedXfrm.x !== undefined &&
+      resolvedXfrm.y !== undefined &&
+      resolvedXfrm.cx !== undefined &&
+      resolvedXfrm.cy !== undefined
+    ) {
+      let matrix: Affine2D = IDENTITY;
       for (const gx of groupXfrms) {
-        if (gx.ch) {
-          const sx = gx.cx / gx.ch.cx;
-          const sy = gx.cy / gx.ch.cy;
-          bx = gx.x + (bx - gx.ch.x) * sx;
-          by = gx.y + (by - gx.ch.y) * sy;
-          bw *= sx;
-          bh *= sy;
+        if (gx.x !== undefined && gx.y !== undefined && gx.cx !== undefined && gx.cy !== undefined && gx.ch) {
+          let gm = boxAffine(gx.x, gx.y, gx.cx, gx.cy, gx.rotDeg ?? 0, gx.flipH ?? false, gx.flipV ?? false);
+          gm = mulAffine(gm, scaleAffine(gx.cx / gx.ch.cx, gx.cy / gx.ch.cy));
+          gm = mulAffine(gm, translateAffine(-gx.ch.x, -gx.ch.y));
+          matrix = mulAffine(matrix, gm);
         }
       }
-      if ([bx, by, bw, bh].every(Number.isFinite) && bw > 0 && bh > 0) {
-        boundsPt = { x: bx / 12700, y: by / 12700, width: bw / 12700, height: bh / 12700 };
+      matrix = mulAffine(
+        matrix,
+        boxAffine(
+          resolvedXfrm.x,
+          resolvedXfrm.y,
+          resolvedXfrm.cx,
+          resolvedXfrm.cy,
+          resolvedXfrm.rotDeg ?? 0,
+          resolvedXfrm.flipH ?? false,
+          resolvedXfrm.flipV ?? false
+        )
+      );
+      const corners: Array<[number, number]> = [
+        applyAffine(matrix, 0, 0),
+        applyAffine(matrix, resolvedXfrm.cx, 0),
+        applyAffine(matrix, resolvedXfrm.cx, resolvedXfrm.cy),
+        applyAffine(matrix, 0, resolvedXfrm.cy),
+      ];
+      const xs = corners.map((c) => c[0]);
+      const ys = corners.map((c) => c[1]);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const w = maxX - minX;
+      const h = maxY - minY;
+      if ([minX, minY, w, h].every(Number.isFinite) && w > 0 && h > 0) {
+        boundsPt = { x: minX / 12700, y: minY / 12700, width: w / 12700, height: h / 12700 };
       }
     }
     return [{

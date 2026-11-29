@@ -53,40 +53,53 @@ export class PerUserBlobManager {
   }
 
   /**
-   * Create `targetDir` along with any missing ancestor directories one level at a time,
-   * fsyncing every parent directory whose child was created or has not yet been synced in this process.
+   * Ensure `targetDir` and every ancestor directory from the filesystem root exist and have their
+   * parent directory entries fsynced. Never assumes an already-existing directory is durable until
+   * its parent has been synced in this process, so retries after a mid-chain fsync failure always
+   * re-sync the failed parent.
    */
   private ensureDirWithDurableAncestors(targetDir: string): void {
     const resolvedTarget = path.resolve(targetDir);
-    const missingChain: string[] = [];
+    const chain: string[] = [];
     let cursor = resolvedTarget;
-    while (!fs.existsSync(cursor)) {
-      missingChain.push(cursor);
+    while (true) {
+      chain.push(cursor);
       const parent = path.dirname(cursor);
       if (parent === cursor) break;
       cursor = parent;
     }
-    missingChain.reverse();
+    chain.reverse();
 
-    for (const dir of missingChain) {
-      const parent = path.dirname(dir);
-      try {
-        fs.mkdirSync(dir, { mode: 0o700 });
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    for (let i = 1; i < chain.length; i++) {
+      const parent = chain[i - 1];
+      const dir = chain[i];
+      let created = false;
+      if (!fs.existsSync(dir)) {
+        try {
+          fs.mkdirSync(dir, { mode: 0o700 });
+          created = true;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        }
       }
-      this.syncedDirs.delete(parent);
-      this.syncedDirs.delete(dir);
-      if (parent !== dir && !this.syncedDirs.has(parent)) {
-        this.syncDirFn(parent);
-        this.syncedDirs.add(parent);
+      if (created) {
+        this.syncedDirs.delete(parent);
+        this.syncedDirs.delete(dir);
       }
-    }
-
-    const directParent = path.dirname(resolvedTarget);
-    if (directParent !== resolvedTarget && fs.existsSync(directParent) && !this.syncedDirs.has(directParent)) {
-      this.syncDirFn(directParent);
-      this.syncedDirs.add(directParent);
+      if (!this.syncedDirs.has(parent)) {
+        try {
+          this.syncDirFn(parent);
+          this.syncedDirs.add(parent);
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          // Only tolerate EACCES/EPERM on pre-existing unowned outer system directories we did not create.
+          if (!created && (code === 'EACCES' || code === 'EPERM')) {
+            this.syncedDirs.add(parent);
+          } else {
+            throw err;
+          }
+        }
+      }
     }
   }
 

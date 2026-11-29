@@ -417,33 +417,31 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         });
         return;
       }
+      if (element && (!element.boundsPt || !size)) {
+        throw Error('選択した要素の座標を特定できないため、対象を確定できません。');
+      }
       const isPoint = Boolean(!element && contentCoords && typeof contentCoords.xPt === 'number' && typeof contentCoords.yPt === 'number' && size);
-      const resolvedContentCoords =
-        contentCoords ??
-        (element
-          ? {
-              pageIndex,
-              shapeId: Number(element.id),
-              ...(element.boundsPt && size
-                ? {
-                    unit: 'pt',
-                    widthPt: size.widthPt,
-                    heightPt: size.heightPt,
-                    rectPt: [
-                      element.boundsPt.x,
-                      element.boundsPt.y,
-                      element.boundsPt.width,
-                      element.boundsPt.height,
-                    ],
-                  }
-                : {}),
-            }
-          : {
-              pageIndex,
-              unit: 'pt',
-              ...(size ? { widthPt: size.widthPt, heightPt: size.heightPt } : {}),
-              wholePage: true,
-            });
+      const resolvedContentCoords = element
+        ? {
+            ...(contentCoords ?? {}),
+            pageIndex,
+            shapeId: Number(element.id),
+            unit: 'pt',
+            widthPt: size!.widthPt,
+            heightPt: size!.heightPt,
+            rectPt: [
+              element.boundsPt!.x,
+              element.boundsPt!.y,
+              element.boundsPt!.width,
+              element.boundsPt!.height,
+            ],
+          }
+        : (contentCoords ?? {
+            pageIndex,
+            unit: 'pt',
+            ...(size ? { widthPt: size.widthPt, heightPt: size.heightPt } : {}),
+            wholePage: true,
+          });
       onTarget({
         baseRevision: artifact.revision,
         label: element ? label + ' / ' + element.name : isPoint ? label + ' / ピン' : label,

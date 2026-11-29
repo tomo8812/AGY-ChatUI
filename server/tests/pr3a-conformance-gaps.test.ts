@@ -1231,7 +1231,7 @@ describe('PR 3A target identity and large inputs', () => {
     const build = (color: string) => Buffer.from(zipSync(Object.fromEntries(Object.entries({
       'ppt/presentation.xml': `<p:presentation xmlns:p="${p}" xmlns:r="${r}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/></p:presentation>`,
       'ppt/_rels/presentation.xml.rels': rel('slide', 'slides/slide1.xml'),
-      'ppt/slides/slide1.xml': `<p:sld xmlns:p="${p}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="4"/></p:nvSpPr></p:sp></p:spTree></p:cSld></p:sld>`,
+      'ppt/slides/slide1.xml': `<p:sld xmlns:p="${p}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="4"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm></p:spPr></p:sp></p:spTree></p:cSld></p:sld>`,
       'ppt/slides/_rels/slide1.xml.rels': rel('slideLayout', '../slideLayouts/slideLayout1.xml'),
       'ppt/slideLayouts/slideLayout1.xml': `<p:sldLayout xmlns:p="${p}"/>`,
       'ppt/slideLayouts/_rels/slideLayout1.xml.rels': rel('slideMaster', '../slideMasters/slideMaster1.xml'),
