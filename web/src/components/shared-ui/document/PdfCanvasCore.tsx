@@ -1200,7 +1200,7 @@ export const PdfCanvasViewer: React.FC<{
           >
             次 <ChevronIcon size={14} dir="right" />
           </button>
-          {enhancedNavigation&&<button type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} onClick={()=>setNavigation(v=>!v)}>ナビゲーション</button>}
+          {enhancedNavigation&&<button type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} onClick={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(v=>!v);}}>ナビゲーション</button>}
           {onSelectPage && <button type="button" className="btn btn-secondary btn-xs" disabled={!numPages}
             onClick={() => onSelectPage(pageNumRef.current - 1, numPages, ()=>readPageIdentity(pageNumRef.current-1))}>ページを対象にする</button>}
         </div>
@@ -1234,7 +1234,7 @@ export const PdfCanvasViewer: React.FC<{
           </button>
         </div>
       </div>
-      {enhancedNavigation&&navigation&&pdfDoc&&<PdfNavigationPanel doc={pdfDoc} page={pageNum} onJump={scrollToPage} onClose={()=>setNavigation(false)}/>}
+      {enhancedNavigation&&navigation&&pdfDoc&&<PdfNavigationPanel doc={pdfDoc} page={pageNum} onJump={scrollToPage} onClose={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(false);}}/>}
       {pageRenderErrorCount > 0 && (
         <div className="warn-banner pdf-render-error-banner" role="status">
           <span>一部ページの描画に失敗しました（他のページは閲覧を継続できます）。</span>
