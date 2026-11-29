@@ -1275,7 +1275,7 @@ export const PdfCanvasViewer: React.FC<{
                 selectionMode={selectionMode}
                 highlightedArea={highlightedForPage(spec)}
                 resetKey={documentKey}
-                onLocation={onSelectLocation?location=>onSelectLocation({...location,pageCount:numPages},()=>readPageIdentity(location.pageIndex)):undefined}
+                onLocation={onSelectLocation?location=>{const targetPage=location.pageIndex+1;pageNumRef.current=targetPage;setPageNum(targetPage);programmaticScrollRef.current={targetPage,offsetRatio:0};if(scrollRef.current)rememberScrollPosition(scrollRef.current);onSelectLocation({...location,pageCount:numPages},()=>readPageIdentity(location.pageIndex));}:undefined}
                 registerPageEl={registerPageEl}
               />
             ))}
