@@ -218,8 +218,9 @@ export function HtmlModule({
           ) : mode === 'edit' ? (
             <div className="workspace-html-preview-wrap">
               <iframe
+                key={value !== text ? 'draft' : 'saved'}
                 sandbox="allow-scripts"
-                src={sandboxUrl}
+                {...(value !== text ? { srcDoc: value } : { src: sandboxUrl })}
                 title={artifact.filename}
                 className="html-sandbox-frame"
                 style={{ width: frameWidth, maxWidth: '100%', height: '100%', minHeight: '420px', border: 0 }}
