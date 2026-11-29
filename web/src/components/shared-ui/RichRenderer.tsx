@@ -2,7 +2,7 @@ import React, { createContext, lazy, Suspense, useContext, useEffect, useId, use
 import DOMPurify from 'dompurify';
 import katex from 'katex';
 import type { RichBlockRecord, RichDocumentV1, RichNode, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
-import { countSanitizedSvgMarkupElements } from '../../../../shared/rich-svg-accounting';
+import { countEmbeddedSvgElementsInMarkup } from '../../../../shared/rich-svg-accounting';
 import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
 import { MarkdownContent, MermaidBlock, CodeBlock } from '../MarkdownContent';
@@ -39,6 +39,16 @@ function RichMathBlock({
   scopePath: string;
   deps: readonly string[];
 }) {
+  const subscribeInvalidation = React.useCallback(
+    (cb: () => void) => accounting.subscribeInvalidation(cb),
+    [accounting]
+  );
+  const getInvalidationVersion = React.useCallback(
+    () => accounting.getInvalidationVersion(),
+    [accounting]
+  );
+  useSyncExternalStore(subscribeInvalidation, getInvalidationVersion, getInvalidationVersion);
+
   const renderedHtml = useMemo(() => {
     const raw = katex.renderToString(tex, {
       displayMode,
@@ -54,7 +64,7 @@ function RichMathBlock({
     });
   }, [tex, displayMode]);
 
-  const svgCount = useMemo(() => countSanitizedSvgMarkupElements(renderedHtml), [renderedHtml]);
+  const svgCount = useMemo(() => countEmbeddedSvgElementsInMarkup(renderedHtml), [renderedHtml]);
 
   useEffect(() => () => accounting.removeScope(scopePath), [accounting, scopePath]);
 

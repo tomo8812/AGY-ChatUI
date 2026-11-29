@@ -12,8 +12,16 @@ import { CodeAdapter } from '../src/artifacts/adapters/code-adapter.js';
 import { FormatAdapterRegistry } from '../src/artifacts/adapters/registry.js';
 import { validateDeclaredFormatFilename } from '../src/files/workspace.js';
 import { resolveAuthorizedChatFileReference } from '../src/files/link-resolver.js';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import katex from 'katex';
 import { previewFormulas } from '../../web/src/components/ArtifactWorkspace/formulaPreview.js';
+import { MarkdownContent } from '../../web/src/components/MarkdownContent.js';
 import { BlockRenderAccounting, addSvgElements } from '../../web/src/components/shared-ui/runtime.js';
+import {
+  countEmbeddedSvgElementsInMarkup,
+  countSanitizedSvgMarkupElements,
+} from '../../shared/rich-svg-accounting.js';
 import { createTestServer, seedAuthenticatedMockProfile, TestApiClient } from './helpers/test-harness.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -660,15 +668,118 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('C05: Rich SVG accounting covers sub-scopes (math, md:mmd, draft-md:mmd) and pause/reclaim', () => {
-    it('tracks, pauses, and reclaims :math and :md:mmd child scopes under BlockRenderAccounting', () => {
+  describe('C05: Rich SVG accounting for real KaTeX markup, Markdown/draft math, and sub-scope lifecycle', () => {
+    it('counts 0 SVG elements for non-SVG KaTeX formulas and counts only SVG-namespace elements for SVG-bearing KaTeX formulas', () => {
+      const plainHtml = katex.renderToString('x^2 + y^2 = z^2', { displayMode: true, throwOnError: false });
+      const fracHtml = katex.renderToString('\\frac{a + b}{c + d} = \\sum_{i=1}^{n} i', { displayMode: true, throwOnError: false });
+      // HTML + MathML markup has many tags, but zero <svg> elements
+      expect(plainHtml).not.toContain('<svg');
+      expect(countEmbeddedSvgElementsInMarkup(plainHtml)).toBe(0);
+      expect(countSanitizedSvgMarkupElements(plainHtml)).toBe(0);
+      expect(countEmbeddedSvgElementsInMarkup(fracHtml)).toBe(0);
+
+      // Rendering 100 non-SVG math formulas into BlockRenderAccounting uses 0 SVG budget
+      const accounting = new BlockRenderAccounting();
+      for (let i = 0; i < 100; i++) {
+        const cycle = accounting.beginScope(`root:r/${i}/:math`, []);
+        const svgCount = countEmbeddedSvgElementsInMarkup(plainHtml);
+        if (svgCount > 0) addSvgElements(cycle, svgCount);
+      }
+      expect(accounting.getTotals().svgElements).toBe(0);
+
+      // Stretchy KaTeX formulas that actually emit <svg><path/></svg> count ONLY SVG-namespace elements
+      const sqrtHtml = katex.renderToString('\\sqrt{\\frac{a + b}{c + d}}', { displayMode: true, throwOnError: false });
+      expect(sqrtHtml).toContain('<svg');
+      const sqrtSvgCount = countEmbeddedSvgElementsInMarkup(sqrtHtml);
+      expect(sqrtSvgCount).toBe(2); // 1 <svg> + 1 <path>, NOT HTML/MathML wrapper elements
+      expect(countSanitizedSvgMarkupElements(sqrtHtml)).toBe(2);
+
+      // Standalone Mermaid <svg> counting remains intact
+      expect(countSanitizedSvgMarkupElements('<svg xmlns="http://www.w3.org/2000/svg"><g><rect/><text/></g></svg>')).toBe(3);
+    });
+
+    it('accounts rehypeKatex SVGs in strictRich MarkdownContent (markdown & editable_draft), combines with diagrams, and leaves normal chat unaffected', () => {
+      const accounting = new BlockRenderAccounting();
+
+      // 1) Plain math in strictRich Markdown adds 0 SVG elements even when another diagram uses all 2,000
+      const diagCycle = accounting.beginScope('root-chart:lazy', ['k']);
+      addSvgElements(diagCycle, 2000);
+      const plainMdMarkup = renderToStaticMarkup(
+        React.createElement(MarkdownContent, {
+          content: 'Inline $x^2 + 1$ and block:\n\n$$\n\\frac{a+b}{c+d}\n$$\n',
+          strictRich: true,
+          richSvgAccounting: { accounting, scopePath: 'root-md:md', deps: ['k'] },
+        })
+      );
+      expect(plainMdMarkup).toContain('katex');
+      expect(accounting.getTotals().svgElements).toBe(2000);
+
+      // 2) Stretchy SVG math in strictRich Markdown exceeds 2,000 when combined with the 2,000-element diagram
+      expect(() =>
+        renderToStaticMarkup(
+          React.createElement(MarkdownContent, {
+            content: '$$\n\\sqrt{\\frac{a+b}{c+d}}\n$$\n',
+            strictRich: true,
+            richSvgAccounting: { accounting, scopePath: 'root-md:md', deps: ['k'] },
+          })
+        )
+      ).toThrow(/図の表示上限を超えました/);
+      // Failed scope must be cleaned up so total stays at 2,000
+      expect(accounting.getTotals().svgElements).toBe(2000);
+
+      // 3) Lowering diagram to 1,998 allows the 2-element KaTeX SVG math in Markdown (total = 2,000)
+      const smallerDiag = accounting.beginScope('root-chart:lazy', ['k']);
+      addSvgElements(smallerDiag, 1998);
+      const sqrtMdMarkup = renderToStaticMarkup(
+        React.createElement(MarkdownContent, {
+          content: '$$\n\\sqrt{\\frac{a+b}{c+d}}\n$$\n',
+          strictRich: true,
+          richSvgAccounting: { accounting, scopePath: 'root-draft:draft-md', deps: ['d'] },
+        })
+      );
+      expect(sqrtMdMarkup).toContain('<svg');
+      expect(accounting.getTotals().svgElements).toBe(2000);
+
+      // 4) Updating draft Markdown to non-SVG math immediately releases the :math scope budget
+      renderToStaticMarkup(
+        React.createElement(MarkdownContent, {
+          content: '$$\nx + 1\n$$\n',
+          strictRich: true,
+          richSvgAccounting: { accounting, scopePath: 'root-draft:draft-md', deps: ['d'] },
+        })
+      );
+      expect(accounting.getTotals().svgElements).toBe(1998);
+
+      // 5) strictRich WITHOUT richSvgAccounting fails closed when Markdown contains SVG-generating math
+      expect(() =>
+        renderToStaticMarkup(
+          React.createElement(MarkdownContent, {
+            content: '$$\n\\sqrt{\\frac{a+b}{c+d}}\n$$\n',
+            strictRich: true,
+          })
+        )
+      ).toThrow(/描画会計コンテキスト/);
+
+      // 6) Normal chat MarkdownContent (strictRich=false) renders SVG math without accounting
+      const normalMarkup = renderToStaticMarkup(
+        React.createElement(MarkdownContent, {
+          content: '$$\n\\sqrt{\\frac{a+b}{c+d}}\n$$\n',
+          strictRich: false,
+        })
+      );
+      expect(normalMarkup).toContain('<svg');
+    });
+
+    it('tracks, pauses, and reclaims :math, :md:math, and :md:mmd child scopes under BlockRenderAccounting', () => {
       const accounting = new BlockRenderAccounting();
       const mathCycle = accounting.beginScope('root:math', ['x']);
       addSvgElements(mathCycle, 1200);
       expect(accounting.getTotals().svgElements).toBe(1200);
 
+      const mdMathCycle = accounting.beginScope('root:md:math', ['x']);
+      addSvgElements(mdMathCycle, 100);
       const mdCycle = accounting.beginScope('root:md:mmd:1', ['x']);
-      addSvgElements(mdCycle, 700);
+      addSvgElements(mdCycle, 600);
       expect(accounting.getTotals().svgElements).toBe(1900);
 
       // Pause parent scope -> marks all child scopes paused

@@ -17,7 +17,7 @@ import {
 } from '../utils/viewerCache';
 import { CheckIcon, CopyIcon, DownloadIcon } from './Icons';
 import { isValidHttpUrl, validateRichMermaidCode } from './shared-ui/RichExprEvaluator';
-import { countSanitizedSvgMarkupElements } from '../../../shared/rich-svg-accounting';
+import { countHastSvgElements, countSanitizedSvgMarkupElements } from '../../../shared/rich-svg-accounting';
 import { addSvgElements, type BlockRenderAccounting } from './shared-ui/runtime';
 
 export interface RichSvgAccountingHook {
@@ -938,9 +938,63 @@ export const FileReferenceLink: React.FC<FileLinkProps & { reference: string }> 
   return <FileLinkButton reference={reference} onOpen={onOpen}>{reference}</FileLinkButton>;
 };
 
+function createStrictRichMathSvgRehypePlugin(hook?: RichSvgAccountingHook) {
+  return function rehypeStrictRichMathSvg() {
+    return (tree: HastNode) => {
+      const svgCount = countHastSvgElements(tree);
+      const mathScopePath = hook ? `${hook.scopePath}:math` : undefined;
+      if (svgCount <= 0) {
+        if (hook && mathScopePath) {
+          hook.accounting.removeScope(mathScopePath);
+        }
+        return;
+      }
+      if (!hook || !mathScopePath) {
+        throw new Error('描画会計コンテキストが不足しているため数式SVGを表示できません。');
+      }
+      try {
+        const cycle = hook.accounting.beginScope(mathScopePath, hook.deps);
+        addSvgElements(cycle, svgCount);
+      } catch (err) {
+        hook.accounting.removeScope(mathScopePath);
+        hook.onExceeded?.();
+        throw err;
+      }
+    };
+  };
+}
+
 export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
   ({ content, chatId, messageStatus, artifactContext, richSvgAccounting, onOpenArtifact, onResolveError, strictRich = false }) => {
     const handleWorkspaceHref = useOpenFileReference({ chatId, artifactContext, onOpenArtifact, onResolveError });
+    const accountingInstance = richSvgAccounting?.accounting;
+    const mathScopePath = strictRich && richSvgAccounting ? `${richSvgAccounting.scopePath}:math` : undefined;
+
+    const subscribeAccounting = useCallback(
+      (cb: () => void) =>
+        strictRich && accountingInstance ? accountingInstance.subscribeInvalidation(cb) : () => {},
+      [strictRich, accountingInstance]
+    );
+    const getAccountingVersion = useCallback(
+      () => (strictRich && accountingInstance ? accountingInstance.getInvalidationVersion() : 0),
+      [strictRich, accountingInstance]
+    );
+    const accountingVersion = useSyncExternalStore(subscribeAccounting, getAccountingVersion, getAccountingVersion);
+
+    useEffect(() => {
+      if (!mathScopePath || !accountingInstance) return;
+      return () => {
+        accountingInstance.removeScope(mathScopePath);
+      };
+    }, [accountingInstance, mathScopePath]);
+
+    const rehypePlugins = useMemo(
+      () =>
+        strictRich
+          ? [rehypeKatex, createStrictRichMathSvgRehypePlugin(richSvgAccounting), rehypeUniqueHeadingIds]
+          : REHYPE_PLUGINS,
+      [strictRich, richSvgAccounting, accountingVersion]
+    );
 
     const contextValue = useMemo<MarkdownRenderContextValue>(
       () => ({
@@ -962,7 +1016,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
             skipHtml={strictRich}
             urlTransform={strictRich ? (url, key) => key === 'href' && isValidHttpUrl(url) ? url : '' : markdownUrlTransform}
             remarkPlugins={REMARK_PLUGINS}
-            rehypePlugins={REHYPE_PLUGINS}
+            rehypePlugins={rehypePlugins}
             components={MARKDOWN_COMPONENTS}
           >
             {content}

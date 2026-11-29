@@ -25,6 +25,96 @@ export function countSvgSceneElement(el: { tooltip?: unknown }): number {
   return el.tooltip ? 2 : 1;
 }
 
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+
+/**
+ * Count SVG-namespace elements embedded inside mixed HTML/MathML/SVG markup (e.g. KaTeX output).
+ * HTML and MathML elements outside `<svg>` (and non-SVG content inside `<foreignObject>`) contribute 0.
+ */
+export function countEmbeddedSvgElementsInMarkup(markup: string): number {
+  if (!markup || !/<svg(?=[\s/>])/i.test(markup)) return 0;
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const parsed = new DOMParser().parseFromString(markup, 'text/html');
+      let count = 0;
+      for (const el of parsed.querySelectorAll('*')) {
+        if (el.namespaceURI === SVG_NAMESPACE) {
+          count += 1;
+        }
+      }
+      return count;
+    } catch {
+      // fall through to tag-stack scanner
+    }
+  }
+  const stripped = markup.replace(/<!--[\s\S]*?-->/g, '');
+  const tagPattern = /<(\/?)([a-zA-Z][a-zA-Z0-9:_-]*)(?:[^>"']|"[^"]*"|'[^']*')*?(\/?)>/g;
+  let count = 0;
+  let svgDepth = 0;
+  let foreignObjectDepth = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tagPattern.exec(stripped)) !== null) {
+    const isClose = match[1] === '/';
+    const rawName = match[2].toLowerCase();
+    const localName = rawName.includes(':') ? rawName.slice(rawName.indexOf(':') + 1) : rawName;
+    const selfClosing = match[3] === '/';
+    if (isClose) {
+      if (foreignObjectDepth > 0) {
+        if (localName === 'foreignobject') foreignObjectDepth -= 1;
+      } else if (svgDepth > 0 && localName === 'svg') {
+        svgDepth -= 1;
+      }
+      continue;
+    }
+    if (foreignObjectDepth > 0) {
+      if (localName === 'foreignobject' && !selfClosing) foreignObjectDepth += 1;
+      continue;
+    }
+    if (localName === 'svg') {
+      count += 1;
+      if (!selfClosing) svgDepth += 1;
+    } else if (svgDepth > 0) {
+      count += 1;
+      if (localName === 'foreignobject' && !selfClosing) {
+        foreignObjectDepth += 1;
+      }
+    }
+  }
+  return count;
+}
+
+/**
+ * Count SVG-namespace elements inside a HAST tree (e.g. after rehype-katex).
+ * HTML and MathML elements outside `<svg>` contribute 0.
+ */
+export function countHastSvgElements(tree: unknown): number {
+  let count = 0;
+  const walk = (node: unknown, inSvg: boolean): void => {
+    if (!node || typeof node !== 'object') return;
+    const record = node as { type?: string; tagName?: string; children?: unknown[] };
+    let nextInSvg = inSvg;
+    if (record.type === 'element' && typeof record.tagName === 'string') {
+      const tag = record.tagName.toLowerCase();
+      if (tag === 'svg') {
+        count += 1;
+        nextInSvg = true;
+      } else if (inSvg) {
+        count += 1;
+        if (tag === 'foreignobject') {
+          nextInSvg = false;
+        }
+      }
+    }
+    if (Array.isArray(record.children)) {
+      for (const child of record.children) {
+        walk(child, nextInSvg);
+      }
+    }
+  };
+  walk(tree, false);
+  return count;
+}
+
 export function countSanitizedSvgMarkupElements(svgMarkup: string): number {
   if (!svgMarkup) return 0;
   if (typeof DOMParser !== 'undefined') {
@@ -35,11 +125,15 @@ export function countSanitizedSvgMarkupElements(svgMarkup: string): number {
         return root.querySelectorAll('*').length;
       }
     } catch {
-      // fall back to tag count
+      // fall through
     }
   }
-  const matches = svgMarkup.match(/<[a-zA-Z][a-zA-Z0-9:_-]*(?=[\s/>])/g);
-  return matches ? Math.max(0, matches.length - 1) : 0;
+  const trimmed = svgMarkup.trimStart();
+  if (/^<svg(?=[\s/>])/i.test(trimmed)) {
+    const embedded = countEmbeddedSvgElementsInMarkup(trimmed);
+    return Math.max(0, embedded - 1);
+  }
+  return countEmbeddedSvgElementsInMarkup(svgMarkup);
 }
 
 export function countDiagramSvgElements(
