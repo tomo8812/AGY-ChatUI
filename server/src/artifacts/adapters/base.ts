@@ -124,7 +124,7 @@ export function replaceLineRangePreservingLineEndings(
   }
   spans.push({ start: lineStart, contentEnd: text.length });
 
-  const startLine = Math.max(1, Number.isFinite(startLineRaw) ? Math.trunc(startLineRaw) : 1);
+  const startLine = Math.min(spans.length, Math.max(1, Number.isFinite(startLineRaw) ? Math.trunc(startLineRaw) : 1));
   const endLine = Math.min(spans.length, Math.max(startLine, Number.isFinite(endLineRaw) ? Math.trunc(endLineRaw) : startLine));
   const replaceStart = spans[startLine - 1].start;
   const replaceEnd = spans[endLine - 1].contentEnd;
