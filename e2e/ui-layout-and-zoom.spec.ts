@@ -44,7 +44,7 @@ async function openArtifactByFilename(page: Page, filename: string): Promise<voi
   const card = page.locator('.artifact-pill', { hasText: filename }).first();
   await card.scrollIntoViewIfNeeded();
   await card.click();
-  await page.locator('.artifact-workspace, .modal-card.viewer-modal').first().waitFor({ state: 'visible' });
+  await page.locator('.artifact-workspace').first().waitFor({ state: 'visible' });
 }
 
 async function closeActiveModal(page: Page): Promise<void> {

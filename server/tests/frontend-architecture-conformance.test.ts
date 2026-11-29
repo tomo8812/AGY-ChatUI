@@ -80,22 +80,172 @@ function checkPdfOwnership(sources:Map<string,string>):string[]{
   if(owners.length!==1||owners[0]!==expected)out.push('PDF.js ownership: '+owners.join(', '));
   return out;
 }
-describe('PR3A frontend architecture boundaries',()=>{
-  it('ARCH-11: registry-removal graph has no shell-to-module, cross-format or cyclic runtime dependencies',()=>{
+const LEGACY_CSS_SELECTORS = [
+  '.viewer-modal',
+  '.viewer-body-pdf',
+  '.pptx-viewer-wrap',
+  '.viewer-title-group',
+  '.viewer-footer',
+  '.viewer-footer-actions',
+  '.viewer-search-row',
+  '.viewer-truncation-bar',
+  '.viewer-code-pre',
+  '.viewer-img',
+  '.viewer-video',
+  '.viewer-table-scroll',
+  '.viewer-pagination',
+  '.viewer-image-error',
+  '.viewer-link-error',
+  '.viewer-project-select',
+  '.media-zoom-wrap',
+  '.media-zoom-toolbar',
+  '.media-zoom-scroll',
+  '.media-zoom-canvas',
+  '.code-viewer-controls',
+];
+
+function checkLegacyRemovalAndOwnership(sources: Map<string, string>, cssSources: Map<string, string>): string[] {
+  const violations: string[] = [];
+
+  // 1. Legacy ArtifactViewerModal & PR3A migration shims must not exist or be aliased
+  for (const [file, source] of sources) {
+    if (file.includes('ArtifactViewerModal')) {
+      violations.push(`legacy-file: ${file}`);
+    }
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    function visit(node: ts.Node) {
+      if (ts.isIdentifier(node) && (node.text === 'ArtifactViewerModal' || node.text === 'prototypeModuleFor')) {
+        violations.push(`legacy-symbol: ${file} references/exports ${node.text}`);
+      }
+      // Single canonical UnifiedViewerZoomShell definition
+      if (
+        (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) &&
+        node.name &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'UnifiedViewerZoomShell' &&
+        file !== 'web/src/components/UnifiedViewerZoomShell.tsx'
+      ) {
+        violations.push(`duplicate-zoom-shell: ${file}`);
+      }
+      // Single ownership of shared-ui chart/diagram/editor engines
+      const spec =
+        ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && !node.importClause?.isTypeOnly
+          ? node.moduleSpecifier.text
+          : ts.isCallExpression(node) &&
+              node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+              node.arguments.length === 1 &&
+              ts.isStringLiteral(node.arguments[0])
+            ? node.arguments[0].text
+            : null;
+      if (spec) {
+        if ((spec === 'd3-scale' || spec === 'd3-shape') && !file.startsWith('web/src/components/shared-ui/chart/')) {
+          violations.push(`duplicate-chart-engine: ${file} imports ${spec}`);
+        }
+        if (spec === '@dagrejs/dagre' && !file.startsWith('web/src/components/shared-ui/diagram/')) {
+          violations.push(`duplicate-diagram-engine: ${file} imports ${spec}`);
+        }
+        if (spec.startsWith('@codemirror/') && !file.startsWith('web/src/components/shared-ui/editor/')) {
+          violations.push(`duplicate-editor-engine: ${file} imports ${spec}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(sf);
+  }
+
+  // 2. Legacy ArtifactViewerModal CSS selectors must not remain
+  for (const [file, css] of cssSources) {
+    for (const sel of LEGACY_CSS_SELECTORS) {
+      const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`${escaped}(?![\\w-])`);
+      if (re.test(css)) {
+        violations.push(`legacy-css: ${file} defines ${sel}`);
+      }
+    }
+  }
+
+  return violations;
+}
+
+const UX09_FORBIDDEN_RE =
+  /\b(PR\s*[1-4][AB]?|ARCH-\d+|FUNC-\d+|MCP-\d+|PIN-\d+|RICH-\d+|RICH-ARCH-\d+|UX-\d+|PERF-\d+|SEC-\d+|NEG-\d+|ACP-\d+|artifact_create|artifact_edit|artifact_batch_edit|artifact_restore_bundle|edit_request_get|edit_request_mark_applied|rich_create|rich_update|rich_save_as_artifact)\b/;
+
+function checkUx09OutputBoundary(sources: Map<string, string>): string[] {
+  const violations: string[] = [];
+  for (const [file, source] of sources) {
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    function visit(node: ts.Node) {
+      if (ts.isJsxText(node)) {
+        const text = node.getText(sf).trim();
+        if (text && UX09_FORBIDDEN_RE.test(text)) {
+          violations.push(`ux09-jsx-text: ${file}: "${text.slice(0, 80)}"`);
+        }
+      } else if (ts.isJsxAttribute(node) && node.initializer && ts.isStringLiteral(node.initializer)) {
+        const attrName = node.name.getText(sf);
+        if (attrName === 'title' || attrName === 'aria-label' || attrName === 'placeholder' || attrName === 'alt') {
+          if (UX09_FORBIDDEN_RE.test(node.initializer.text)) {
+            violations.push(`ux09-jsx-attr: ${file} ${attrName}="${node.initializer.text.slice(0, 80)}"`);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(sf);
+  }
+  return violations;
+}
+
+function walkCss(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(dir, entry.name);
+    return entry.isDirectory() ? walkCss(file) : file.endsWith('.css') ? [file] : [];
+  });
+}
+
+describe('PR3A/PR4 frontend architecture boundaries & legacy removal',()=>{
+  it('ARCH-11 / ARCH-12 / RICH-ARCH-01: registry-removal graph, single ownership, and zero legacy modal/CSS/shims',()=>{
     const sources=new Map(walk(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
+    const cssSources=new Map(walkCss(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
     const graph=graphFromSources(sources);
     expect(graph.has(REGISTRY)).toBe(true);
     expect(checkWorkspace(graph)).toEqual([]);
     expect(checkPdfOwnership(sources)).toEqual([]);
+    expect(checkLegacyRemovalAndOwnership(sources, cssSources)).toEqual([]);
+    expect(fs.existsSync(path.join(WEB,'components/ArtifactViewerModal.tsx'))).toBe(false);
   });
-  it('ARCH-11 negative: catches transitive shell bypass, cross-format import and cycle',()=>{
+  it('NEG-04 (ARCH-11 negative): catches transitive shell bypass, cross-format import and cycle',()=>{
     const a=MODULES+'Alpha.tsx',b=MODULES+'Beta.tsx',helper=WORKSPACE+'helper.ts';
     const sources=new Map([[SHELL,"import './helper'"],[helper,"import './modules/Alpha'"],[a,"import './Beta'"],[b,"import '../helper'"],[REGISTRY,"import './Alpha';import './Beta'"]]);
     const violations=checkWorkspace(graphFromSources(sources));
     expect(violations.some(v=>v.includes('reverse/cross dependency')&&v.includes(helper))).toBe(true);
     const cycle=new Map([[SHELL,"import './helper'"],[helper,"import './WorkspaceShell'"],[REGISTRY,'']]);
     expect(checkWorkspace(graphFromSources(cycle)).some(v=>v.startsWith('cycle:'))).toBe(true);
+  });
+  it('NEG-03: detects aliased ArtifactViewerModal, duplicate UnifiedViewerZoomShell, duplicate pdfjs-dist/d3-scale, and legacy CSS',()=>{
     expect(checkPdfOwnership(new Map([['web/src/clone.ts',"import('pdfjs-dist')"]]))).not.toEqual([]);
+    const badSources = new Map([
+      ['web/src/components/LegacyAlias.tsx', 'const Modal = () => null; export { Modal as ArtifactViewerModal };'],
+      ['web/src/components/CopyZoom.tsx', 'export function UnifiedViewerZoomShell() { return null; }'],
+      ['web/src/components/ArtifactWorkspace/modules/BadChart.tsx', "import { scaleLinear } from 'd3-scale'; export const s = scaleLinear;"],
+    ]);
+    const badCss = new Map([
+      ['web/src/styles/leaked.css', '.viewer-modal { max-width: 900px; }'],
+    ]);
+    const violations = checkLegacyRemovalAndOwnership(badSources, badCss);
+    expect(violations.some(v => v.startsWith('legacy-symbol:'))).toBe(true);
+    expect(violations.some(v => v.startsWith('duplicate-zoom-shell:'))).toBe(true);
+    expect(violations.some(v => v.startsWith('duplicate-chart-engine:'))).toBe(true);
+    expect(violations.some(v => v.startsWith('legacy-css:'))).toBe(true);
+  });
+  it('UX-09: enforces output boundary across all web/src TSX files and catches injected internal leaks',()=>{
+    const sources=new Map(walk(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
+    expect(checkUx09OutputBoundary(sources)).toEqual([]);
+    const leaked = new Map([
+      ['web/src/components/Leaked.tsx', 'export const C = () => <div title="PR3B debug">ARCH-01 artifact_create</div>;'],
+    ]);
+    const violations = checkUx09OutputBoundary(leaked);
+    expect(violations.some(v => v.startsWith('ux09-jsx-text:'))).toBe(true);
+    expect(violations.some(v => v.startsWith('ux09-jsx-attr:'))).toBe(true);
   });
   it('NEG-11: production graph rejects test assets but accepts user-facing code and external dependencies',()=>{
     const fixture=path.join(ROOT,'e2e/fixtures/syntheticAssets.ts');

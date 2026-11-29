@@ -3421,16 +3421,7 @@ details[open] > .activity-summary > .activity-chevron {
   background: var(--bg-subtle);
 }
 
-/* Artifact Viewer specifics */
-.viewer-title-group {
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.viewer-footer {
-  padding: 10px 18px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-sidebar);
-}
+/* Shared viewer toolbar & media stage */
 .viewer-toolbar {
   display: flex;
   align-items: center;
@@ -3438,79 +3429,12 @@ details[open] > .activity-summary > .activity-chevron {
   gap: 8px;
   margin-bottom: 10px;
 }
-.viewer-search-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  margin-bottom: 8px;
-}
-.viewer-search-row input {
-  flex: 1;
-  border: none;
-  background: transparent;
-  outline: none;
-  font-size: 13px;
-}
-.viewer-truncation-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  margin-bottom: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-}
-.viewer-code-pre {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
 .media-stage {
   display: flex;
   justify-content: flex-start;
   align-items: flex-start;
   overflow: auto;
   min-height: 220px;
-}
-.viewer-img {
-  max-width: 100%;
-  max-height: 64dvh;
-  border-radius: var(--radius-sm);
-  cursor: zoom-in;
-}
-.viewer-img.zoomed {
-  max-height: none;
-  max-width: none;
-  cursor: zoom-out;
-}
-.viewer-video {
-  max-width: 100%;
-  max-height: 64dvh;
-  border-radius: var(--radius-sm);
-  margin: auto;
-}
-
-.viewer-modal {
-  max-width: min(1240px, calc(100vw - 48px));
-  height: min(90dvh, 960px);
-}
-.viewer-body.viewer-body-pdf {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.pptx-viewer-wrap {
-  flex: 1;
-  min-height: 0;
-  gap: 10px;
-}
-.pptx-viewer-wrap > .info-banner {
-  flex-shrink: 0;
 }
 .pdf-viewer-wrap {
   display: flex;
@@ -3633,27 +3557,6 @@ details[open] > .activity-summary > .activity-chevron {
 }
 .pdf-page-text ::selection {
   background: rgba(45, 100, 255, 0.3);
-}
-
-.viewer-table-scroll {
-  overflow: auto;
-  min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-.viewer-table-scroll thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  box-shadow: inset 0 -1px 0 var(--border);
-}
-.viewer-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding-top: 4px;
 }
 
 .docx-preview {
@@ -3985,10 +3888,7 @@ html[data-layout-mode='mobile'][data-keyboard-open='true'] .modal-backdrop.nativ
 }
 .settings-section[open] summary { margin-bottom: 10px; }
 
-.viewer-table { height: 100%; }
-.viewer-table .viewer-toolbar { flex-wrap: wrap; }
 .sidebar-search:focus-within,
-.viewer-search-row:focus-within,
 .field input:focus-visible,
 .field textarea:focus-visible,
 .compact-select:focus-visible,
@@ -3996,14 +3896,6 @@ html[data-layout-mode='mobile'][data-keyboard-open='true'] .modal-backdrop.nativ
   outline: 2px solid var(--link-color);
   outline-offset: 2px;
 }
-.image-zoom-button {
-  margin: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  max-width: 100%;
-}
-.image-zoom-button img { display: block; }
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .stream-cursor, .spin { animation: none; }
   .sidebar { transition: none; }
@@ -4072,17 +3964,6 @@ html[data-layout-mode='mobile'][data-keyboard-open='true'] .modal-backdrop.nativ
 
 html[data-layout-mode='mobile'] .header-bar {
     grid-template-columns: auto 1fr auto;
-  }
-  html[data-layout-mode='mobile'] .viewer-modal {
-    max-width: 100%;
-    height: min(92dvh, calc(var(--app-vh, 100dvh) - 12px));
-  }
-  html[data-layout-mode='mobile'] .viewer-body.viewer-body-pdf {
-    padding: 12px;
-  }
-  html[data-layout-mode='mobile'] .pptx-viewer-wrap > .info-banner {
-    padding: 8px 10px;
-    font-size: 12px;
   }
 
 .skills-tab-count {
@@ -4627,39 +4508,6 @@ html[data-layout-compact='true'] .mcp-kv-row {
   }
 
 /* File preview zoomed image, error states, and footer project select containment */
-.image-zoom-button {
-  margin: auto;
-  flex-shrink: 0;
-  max-width: 100%;
-}
-.image-zoom-button.is-zoomed {
-  max-width: none;
-}
-.viewer-image-error {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 24px 12px;
-}
-.viewer-link-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.viewer-footer-actions {
-  flex-wrap: wrap;
-  min-width: 0;
-  width: 100%;
-}
-.viewer-project-select {
-  flex: 1 1 180px;
-  min-width: 0;
-  max-width: 100%;
-  text-overflow: ellipsis;
-}
-
 /* ---- Chat Permission Always-Allow Rule Preview ---- */
 .permission-rule-preview {
   display: flex;
@@ -5316,38 +5164,6 @@ html[data-device-class='mobile-touch'] body {
   pointer-events: none;
 }
 
-.media-zoom-wrap {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  gap: 8px;
-}
-
-.media-zoom-toolbar {
-  justify-content: flex-end;
-}
-
-.media-zoom-scroll {
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
-  background: var(--bg-subtle);
-  padding: 12px;
-  border-radius: var(--radius-sm);
-  -webkit-overflow-scrolling: touch;
-}
-
-.media-zoom-canvas {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: fit-content;
-  min-width: 100%;
-  min-height: 100%;
-  margin: 0 auto;
-}
-
 .media-zoom-img {
   display: block;
   border-radius: var(--radius-sm);
@@ -5360,7 +5176,6 @@ html[data-device-class='mobile-touch'] body {
 }
 
 .pdf-viewer-toolbar .btn,
-.media-zoom-toolbar .btn,
 .viewer-zoom-toolbar .btn {
   white-space: nowrap;
   flex-shrink: 0;
@@ -5381,12 +5196,6 @@ html[data-device-class='mobile-touch'] body {
 .viewer-controls-top,
 .viewer-controls-bottom {
   flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.code-viewer-controls {
   display: flex;
   flex-direction: column;
   gap: 8px;

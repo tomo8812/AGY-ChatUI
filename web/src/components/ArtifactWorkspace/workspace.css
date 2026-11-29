@@ -137,7 +137,7 @@
 .workspace-cell-color{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}
 .workspace-draft-shape{position:absolute;display:grid;place-items:center;overflow:hidden;border:1px dashed var(--border-strong);color:#222;pointer-events:none;white-space:pre-wrap}
 
-/* PR3B format modules & conflict dialog */
+/* Format modules & conflict dialog */
 .workspace-stage-center{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px;min-height:240px}
 .workspace-spatial-stage{position:relative;display:inline-block;max-width:100%}
 .workspace-image-preview{display:block;max-width:100%;max-height:70dvh;height:auto;border-radius:6px}

@@ -1,12 +1,11 @@
-# Artifact Platform 機能棚卸し・適合性マトリクス（PR 3A）
+# Artifact Platform 機能棚卸し・適合性マトリクス（PR 4 最終確定版）
 
-本書は設計書 §11.1 の要件トレーサビリティ台帳。PR 1・PR 2 の履歴と PR 3A の実装・検証を収録する。
+本書は設計書 §11.1 の要件トレーサビリティ台帳（最終確定版）。PR 1・PR 2・PR 3A・PR 3B の実装・検証履歴および PR 4 の旧実装撤去・最終アーキテクチャ/E2E/低リソース性能/セキュリティ監査結果を収録する。
 
 ## 1. スコープおよびステータス定義
 
-- **PR 1〜PR 3A**は、Core 基盤、形式別アダプターと内蔵 MCP、共通 UI、基本 Artifact 編集、PR 3A 対象セレクターを含む。
-- **PR 3B**は、残りの形式と詳細セレクター、全起動経路、チャットへのリッチ回答統合を担当する。
-- **PR 4**は、旧モーダル撤去と最終監査を担当する。
+- **PR 1〜PR 3B**: Core 基盤・単一 SQLite・復旧・14 形式アダプター・22 ツール内蔵 MCP・`shared-ui` 共通基盤・全 14 形式 UI・対象指定 13 形式＋リッチ回答・全 4 起動経路移行・チャット統合。
+- **PR 4（本最終確定版）**: 旧 `ArtifactViewerModal.tsx`・旧 CSS・移行シム（`prototypeModuleFor`）完全撤去、全要件適合性検査（`NEG-01`〜`NEG-11`・`UX-09`・`UX-10`）、全対応ビューポート E2E（PC 5 解像度・iPhone 3 解像度・ライト/ダークテーマ）、低リソース構成性能実測（`PERF-01`〜`PERF-06`）、最終提出物（`docs/artifact-platform-architecture.md`・本書）確定。
 - **ステータス 4 区分**:
   - **対応済み**: 設計書の要求仕様通りに実装・動作確認が完了。
   - **部分実装**: コア機能または主要サブセットは実装・検証済みだが、形式固有の構造保護制約（例: SmartArt `chMax` 上限超過やスタブ `layoutDef` の安全拒否、保護ノード非破壊拒否）や後続フェーズの UI 側未実装が残るもの。
@@ -509,3 +508,61 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 
 
 
+
+---
+
+## 17. PR 4 最終監査・旧実装撤去・全要件適合性確定（最終提出物）
+
+### 17.1 旧実装撤去・重複実装 0 件検査（`ARCH-12`, `NEG-03`, `RICH-ARCH-01`, `UX-09`）
+
+- **完全撤去済み**:
+  - `web/src/components/ArtifactViewerModal.tsx` を削除。
+  - `web/src/components/ArtifactWorkspace/modules/registry.ts` および `web/src/components/ArtifactWorkspace/index.tsx` から PR3A 移行シム `prototypeModuleFor` を削除。
+  - `web/src/styles/index.css` から旧 `ArtifactViewerModal` 専用 CSS（`.viewer-modal`, `.viewer-body-pdf`, `.pptx-viewer-wrap`, `.viewer-title-group`, `.viewer-footer`, `.viewer-footer-actions`, `.viewer-search-row`, `.viewer-truncation-bar`, `.viewer-code-pre`, `.viewer-img`, `.viewer-video`, `.viewer-table-scroll`, `.viewer-table`, `.viewer-pagination`, `.image-zoom-button`, `.viewer-image-error`, `.viewer-link-error`, `.viewer-project-select`, `.media-zoom-wrap`, `.media-zoom-toolbar`, `.media-zoom-scroll`, `.media-zoom-canvas`, `.code-viewer-controls`）を削除。
+  - `e2e/ui-layout-and-zoom.spec.ts` および `e2e/helpers/layoutAudit.ts` の旧 `.viewer-modal` / `.viewer-footer-actions` / `.media-zoom-scroll` フォールバックを撤去。
+- **自動適合性・陰性自己テスト（`server/tests/frontend-architecture-conformance.test.ts`）**:
+  - `ARCH-11 / ARCH-12 / RICH-ARCH-01`: コンポジションルート（`modules/registry.ts`）除去グラフで逆依存 0 件・形式モジュール間依存 0 件・循環依存 0 件、`pdfjs-dist`・`UnifiedViewerZoomShell`・`d3-scale`/`d3-shape`・`@dagrejs/dagre`・`@codemirror/*` の単一所有、および旧モーダル/旧 CSS/移行シム 0 件を常時検証。
+  - `NEG-03`: 別名再エクスポート（`export { Modal as ArtifactViewerModal }`）、重複 `UnifiedViewerZoomShell`、重複 `pdfjs-dist`/`d3-scale`、旧 `.viewer-modal` CSS を意図的注入し、検出器が確実に失敗することを確認。
+  - `NEG-04`: 推移的シェル迂回・形式モジュール間参照・循環依存の注入検出を確認。
+  - `UX-09`: 全 `web/src/**/*.{ts,tsx}` の JSX テキストおよび `title`/`aria-label`/`placeholder`/`alt` 属性を AST 走査し、開発フェーズ名・要件 ID・内部 MCP ツール名の露出 0 件を確認（陰性注入テスト含む）。
+
+### 17.2 低リソース構成・性能実測（`PERF-01`〜`PERF-06`、`server/tests/pr4-performance-audit.test.ts`）
+
+| 要件 ID | 実測項目 | 実測結果（`VERIFIED (REAL RUNTIME)`） |
+| --- | --- | --- |
+| **`PERF-01`** | `Base ChatUI`（`INSTALL_DOC_RUNTIME=off`）での Pure-JS Artifact（CSV）作成＋RichBlock 作成、および低 RAM（`MemAvailable=320MB`）時の対象解析安全拒否 | `detectRuntimeProfile === 'base_chatui'`、低 RAM 対象解析は `503 RESOURCE_BUSY` で安全拒否、12GB 環境では適正予算算出。Pure-JS Artifact＋RichBlock 作成を 600ms 以内で完了 |
+| **`PERF-02`** | `ResourceGovernor` 重み付き同時実行予算（budget=2）と低メモリ保護（`MemAvailable=128MB`） | 低メモリ時は `503 RESOURCE_BUSY` で即拒否（重みリーク 0）、`libreoffice`（重み 2）実行中は `python`（重み 1）を待機させ完了・例外双方で重み 0 へ確実解放 |
+| **`PERF-03`** | `web/dist/assets/` 本番ビルドの `React.lazy` コード分割実測 | メインエントリ `index-*.js` は **350.87 kB（gzip 97.51 kB）**（上限 500 kB / gzip 150 kB 未満）。`ArtifactWorkspace`（73.58 kB / gzip 20.90 kB）、`RichBlockCard`（48.71 kB / gzip 16.37 kB）、`DocxModule`（423.22 kB）、`GridModule`（325.62 kB）、`SourceEditor`（538.41 kB）、`PdfCanvasCore`（33.07 kB）がすべて非同期遅延チャンクへ分離 |
+| **`PERF-04`** | `RichStateStore` キー単位購読隔離＋1,000 回連続スライダー更新レイテンシ | 1,000 回連続更新を **~105ms**（~0.1ms/回）で完了、無関係キー（`unrelated`）への通知 **0 回** |
+| **`PERF-05`** | `PerUserBlobManager` SHA-256 重複排除＋リース保護付き同期 GC | 同一 64KB ペイロードの重複排除（同一パス・同一 SHA-256）、リース保持中の GC 非削除、全リース解放後の GC 回収を確認 |
+| **`PERF-06`** | `ByteLruCache` 200 件連続投入メモリ上限制御＋単調増加バージョンガード | 256KB 上限下で 200×32KB 投入後も `entryCount <= 8`・`totalBytes <= 256KB` を維持。旧 Revision による上書きを `isStaleArtifactVersion` が確実に遮断 |
+
+### 17.3 全要件 ID 最終トレーサビリティサマリ（設計書 §11.1 全 111 要件）
+
+| カテゴリ | 要件 ID | 最終ステータス | 主検証スイート | 検証区分（§11.2） |
+| --- | --- | --- | --- | --- |
+| **A. アーキテクチャ・永続化・同期** | `ARCH-01`〜`ARCH-14` | **対応済み** | `architecture-conformance.test.ts`, `frontend-architecture-conformance.test.ts`, `artifact-core-durability.test.ts`, `concurrency-and-sync.test.ts`, `viewer-cache.test.ts`, `web-user-sequence.test.ts`, `pr3b-integration.test.ts` | `VERIFIED (REAL RUNTIME)` |
+| **A. ACP 透過性** | `ARCH-15` | **対応済み** | `acp-transparency.test.ts`, `builtin-artifact-mcp.test.ts`, `scripts/verify-real-agy-artifact-mcp.mjs` | `VERIFIED (MOCK / EMULATION)` ＋ `UNVERIFIED (REQUIRES REAL AGY / PHYSICAL IPHONE)` |
+| **B. 軽量リッチ UI アーキテクチャ** | `RICH-ARCH-01`〜`RICH-ARCH-07` | **対応済み** | `frontend-architecture-conformance.test.ts`, `rich-security-negative.test.ts`, `rich-state-store.test.ts`, `pr4-final-viewports-and-themes.spec.ts` | `VERIFIED (REAL RUNTIME)` ＋ `VERIFIED (MOCK / EMULATION)` |
+| **C. 対象指定型 AI 編集依頼** | `PIN-01`〜`PIN-06` | **対応済み** | `target-selection-registry-conformance.test.ts`, `pr38-edit-request-contract.test.ts`, `artifact-core-durability.test.ts`, `builtin-artifact-mcp.test.ts`, `pr3b-workspace-and-chat.spec.ts` | `VERIFIED (REAL RUNTIME)` ＋ `VERIFIED (MOCK / EMULATION)` |
+| **D. 軽量リッチ UI 表現・相互連動** | `RICH-01`〜`RICH-08` | **対応済み** | `rich-explicit-actions.test.ts`, `pr3a-rich-catalog.spec.ts`, `pr3a-rich.spec.ts`, `pr38-rich-contract.spec.ts`, `pr3b-workspace-and-chat.spec.ts`, `pr4-final-viewports-and-themes.spec.ts` | `VERIFIED (REAL RUNTIME)` ＋ `VERIFIED (MOCK / EMULATION)` |
+| **E. ACP ターン関連付け・透過性** | `ACP-01`〜`ACP-02` | **対応済み** | `acp-transparency.test.ts`, `builtin-artifact-mcp.test.ts`, `rich-security-negative.test.ts`, `pr3b-workspace-and-chat.spec.ts` | `VERIFIED (MOCK / EMULATION)` ＋ `UNVERIFIED (REQUIRES REAL AGY / PHYSICAL IPHONE)` |
+| **F. 形式別機能・実ファイル互換性** | `FUNC-01`〜`FUNC-15` | **対応済み**（形式固有の設計上非対応は `artifact_capabilities` で明示） | `artifact_doc_worker_test.py`, `adapter-verification.test.ts`, `artifact-capabilities.test.ts`, `pr3a-real.spec.ts`, `pr3b-workspace-and-chat.spec.ts` | `VERIFIED (REAL RUNTIME)` ＋ `VERIFIED (MOCK / EMULATION)`（Microsoft Office デスクトップ実機再開封は `UNVERIFIED`） |
+| **G. 内蔵 MCP 22 ツール契約** | `MCP-01`〜`MCP-22` | **対応済み** | `builtin-artifact-mcp.test.ts`, `mcp-management.test.ts`, `scripts/verify-real-agy-artifact-mcp.mjs` | `VERIFIED (REAL RUNTIME)`（実 `agy` 結合は `UNVERIFIED`） |
+| **H. UI/UX・レスポンシブ・情報分離** | `UX-01`〜`UX-10` | **対応済み** | `ui-layout-and-zoom.spec.ts`, `pr4-final-viewports-and-themes.spec.ts`, `pr3b-workspace-and-chat.spec.ts`, `frontend-architecture-conformance.test.ts`, `pr3b-integration.test.ts` | `VERIFIED (MOCK / EMULATION)`（Chromium PC 5 解像度・WebKit iPhone 3 解像度・ライト/ダーク）＋ `VERIFIED (REAL RUNTIME)`（静的監査）＋ `UNVERIFIED (REQUIRES REAL AGY / PHYSICAL IPHONE)`（物理 iPhone 実機） |
+| **I. 性能・低リソース動作** | `PERF-01`〜`PERF-06` | **対応済み** | `pr4-performance-audit.test.ts`, `zoom-performance.spec.ts`, `viewer-cache.test.ts` | `VERIFIED (REAL RUNTIME)` ＋ `VERIFIED (MOCK / EMULATION)` |
+| **J. セキュリティ・隔離** | `SEC-01`〜`SEC-10` | **対応済み** | `auth-and-rbac.test.ts`, `sandbox-and-drafts.test.ts`, `builtin-artifact-mcp.test.ts`, `rich-security-negative.test.ts`, `artifact-core-durability.test.ts`, `artifact_doc_worker_test.py` | `VERIFIED (REAL RUNTIME)` |
+| **K. 陰性自己テスト（CI 常時実行）** | `NEG-01`〜`NEG-11` | **対応済み** | `architecture-conformance.test.ts` (`NEG-01`, `NEG-02`, `NEG-05`, `NEG-11`), `frontend-architecture-conformance.test.ts` (`NEG-03`, `NEG-04`, `NEG-11`), `rich-security-negative.test.ts` (`NEG-06`〜`NEG-09`), `artifact-core-durability.test.ts` (`NEG-10`) | `VERIFIED (REAL RUNTIME)` |
+
+### 17.4 `UNVERIFIED (REQUIRES REAL AGY / PHYSICAL IPHONE)` 実環境再現手順・実機確認チェックリスト
+
+1. **実 `agy acp` 結合確認（実稼働ホスト向け）**:
+   - 実行コマンド: `AGY_REAL_TEST=1 node scripts/verify-real-agy-artifact-mcp.mjs`
+   - 確認観点: (a) 内蔵 MCP 22 ツール認識と権限フロー、(b) `artifact_render` PNG 画像参照、(c) `agy-rich://` リッチ回答と通常 Markdown の混在生成、(d) 外部 MCP サーバー併用時の非干渉、(e) `session/load`・`session/resume` 後の履歴整合、(f) `--disable-telemetry` 付与および応答テキスト非改変。
+2. **物理 iPhone（iOS Safari / PWA）実機確認チェックリスト**:
+   - [ ] iPhone SE / Standard / Pro Max 実機の Safari およびホーム画面追加 PWA モードでヘッダー・コマンドバー・タブ・バッジの折り返しや横欠けがないこと。
+   - [ ] 横長 PDF・画像・Mermaid・HTML ビューアーで二本指ピンチズーム・慣性スクロール・ダブルタップ拡大が破綻しないこと。
+   - [ ] ソフトウェアキーボード表示時にチャット入力欄・対象指定依頼パネル・編集モードのエディタが操作可能領域内に収まること。
+   - [ ] ライト/ダークテーマ切替時に SVG・グラフ・コントラスト・セーフエリア（`env(safe-area-inset-*)`）が適切に描画されること。
+3. **実 Microsoft Office デスクトップアプリ確認（任意・実機向け）**:
+   - [ ] 生成・編集済み PPTX / DOCX / XLSX を Microsoft PowerPoint / Word / Excel で開き、修復警告なしで閲覧・再編集・数式再計算ができること。

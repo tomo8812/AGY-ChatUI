@@ -122,6 +122,3 @@ export function workspaceModuleFor(artifact: ArtifactRecord): WorkspaceModule {
   }
   return { Component: BinaryModule, editOperations: [], canPin: false };
 }
-
-/** Backwards-compatible alias for PR3A callers. */
-export const prototypeModuleFor = workspaceModuleFor;

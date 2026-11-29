@@ -765,7 +765,7 @@ describe('PR #38 PR3A frontend contract fixes (C01-C05)', () => {
     expect(pdfCore).toContain('!selectionMode && highlightedArea');
   });
 
-  it('C03: PdfCanvasViewer separates original downloadUrl from converted preview url across PptxModule, DocxModule, PdfModule, and ArtifactViewerModal', () => {
+  it('C03: PdfCanvasViewer separates original downloadUrl from converted preview url across PptxModule, DocxModule, and PdfModule (and legacy ArtifactViewerModal is removed)', () => {
     const pdfCore = readWeb('components/shared-ui/document/PdfCanvasCore.tsx');
     expect(pdfCore).toContain('downloadUrl?: string;');
     expect(pdfCore).toContain('downloadUrl={downloadUrl ?? url}');
@@ -773,8 +773,8 @@ describe('PR #38 PR3A frontend contract fixes (C01-C05)', () => {
     const pptx = readWeb('components/ArtifactWorkspace/modules/PptxModule.tsx');
     expect(pptx).toContain('downloadUrl={downloadUrl}');
 
-    const modal = readWeb('components/ArtifactViewerModal.tsx');
-    expect(modal).toContain('<PdfCanvasViewer url={convertedPdfUrl} downloadUrl={downloadUrl} filename={artifact.filename} />');
+    const legacyModalPath = path.resolve(import.meta.dirname, '../../web/src/components/ArtifactViewerModal.tsx');
+    expect(fs.existsSync(legacyModalPath)).toBe(false);
   });
 
   it('C04: UnifiedViewerZoomShell separates resetKey from contentKey and DocxModule HTML fallback preserves zoom/scroll across revisions', () => {

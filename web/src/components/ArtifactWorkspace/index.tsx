@@ -4,7 +4,7 @@ import { WorkspaceShell } from './WorkspaceShell';
 import { workspaceModuleFor } from './modules/registry';
 import type { WorkspaceMode } from './types';
 
-export { prototypeModuleFor, workspaceModuleFor } from './modules/registry';
+export { workspaceModuleFor } from './modules/registry';
 
 export interface ArtifactWorkspaceProps {
   artifact: ArtifactRecord;
