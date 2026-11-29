@@ -744,6 +744,55 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}): 
       });
     }
 
+    const csvRows = [
+      ['Screen', 'Viewport', 'ZoomTarget', 'Status'],
+      ['Chat', '1280x720', 'Text', 'PASS'],
+      ['PDF', '375x812', 'Canvas', 'PASS'],
+      ['Table', '1920x1080', 'Text', 'PASS'],
+      ['Diff', '430x932', 'Text', 'PASS'],
+    ];
+
+    if (pathname === `/api/files/${FIXTURE_IDS.tableCsvId}/structure`) {
+      return json({
+        artifactId: FIXTURE_IDS.tableCsvId,
+        revision: FIXTURE_ARTIFACTS[5].revision,
+        sha256: FIXTURE_ARTIFACTS[5].sha256,
+        format: 'csv',
+        sheets: [{ id: 'csv', name: 'Sheet1', rowCount: csvRows.length, colCount: csvRows[0].length }],
+      });
+    }
+
+    if (pathname === `/api/files/${FIXTURE_IDS.tableCsvId}/range`) {
+      return json({
+        artifactId: FIXTURE_IDS.tableCsvId,
+        revision: FIXTURE_ARTIFACTS[5].revision,
+        sha256: FIXTURE_ARTIFACTS[5].sha256,
+        totalRows: csvRows.length,
+        totalCols: csvRows[0].length,
+        startRow: 0,
+        endRow: csvRows.length - 1,
+        startCol: 0,
+        endCol: csvRows[0].length - 1,
+        rows: csvRows.map((cells, r) => cells.map((v, c) => ({ row: r, col: c, value: v }))),
+      });
+    }
+
+    if (pathname === `/api/files/${FIXTURE_IDS.docxId}/range`) {
+      const docxArt = FIXTURE_ARTIFACTS.find((a) => a.id === FIXTURE_IDS.docxId)!;
+      return json({
+        artifactId: FIXTURE_IDS.docxId,
+        revision: docxArt.revision,
+        sha256: docxArt.sha256,
+        start: 0,
+        blockCount: 2,
+        hasMore: false,
+        blocks: [
+          { blockIndex: 0, type: 'heading', headingLevel: 1, text: 'DOCX viewer zoom fixture', editableText: true },
+          { blockIndex: 1, type: 'paragraph', text: 'DOCX viewer zoom fixture paragraph content for layout verification.', editableText: true },
+        ],
+      });
+    }
+
     if (pathname.endsWith('/capabilities') && pathname.startsWith('/api/files/')) {
       const id = pathname.split('/')[3];
       const art = FIXTURE_ARTIFACTS.find((a) => a.id === id);

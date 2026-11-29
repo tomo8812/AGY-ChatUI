@@ -7,6 +7,7 @@ import {
   type RegisteredUiMode,
 } from '../../shared-ui/pin';
 import { ResponsiveCommandBar } from '../../shared-ui/layout/ResponsiveCommandBar';
+import { UnifiedViewerZoomShell } from '../../UnifiedViewerZoomShell';
 import { buildArtifactContentUrl, buildArtifactSandboxUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
@@ -161,9 +162,14 @@ export function HtmlModule({
       />
     );
 
+  const isSandboxView = mode === 'view' && !showSource;
+
   return (
-    <div className="workspace-html-shell">
-      {controls}
+    <UnifiedViewerZoomShell
+      resetKey={`${artifact.id}:html`}
+      controlsTop={controls}
+      fillViewportHeight={isSandboxView}
+    >
       {resource.data !== null && resource.error && (
         <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
       )}
@@ -177,41 +183,51 @@ export function HtmlModule({
           onRetry={resource.retry}
         />
       )}
-      <div className={`workspace-source${mode === 'edit' ? ' split' : ''}`} style={{ flex: 1, minHeight: 0 }}>
-        {mode !== 'view' && resource.data !== null && (
-          <SourceEditor
-            onSelectionChange={pin.selection.invalidate}
-            editorRef={editorRef}
-            language="html"
-            value={mode === 'pin' ? text : value}
-            readOnly={mode !== 'edit' || editingLocked || !resource.ready}
-            onChange={(content) => {
-              if (artifact.revision !== undefined) {
-                onDraft(
-                  artifact.revision,
-                  content === text ? null : { key: 'source', label: 'HTML ソースの変更', operation: { op: 'replace_source', content } },
-                  'source'
-                );
-              }
-            }}
-          />
-        )}
-        {mode === 'view' && showSource ? (
-          <div className="workspace-source-preview">
-            <CodeBlock code={value} language="html" />
-          </div>
-        ) : mode !== 'pin' ? (
-          <div className="workspace-html-preview-wrap">
-            <iframe
-              sandbox="allow-scripts"
-              src={sandboxUrl}
-              title={artifact.filename}
-              className="html-sandbox-frame"
-              style={{ width: frameWidth, maxWidth: '100%', height: '100%', minHeight: '420px', border: 0 }}
+      {isSandboxView ? (
+        <iframe
+          sandbox="allow-scripts"
+          src={sandboxUrl}
+          title={artifact.filename}
+          className="html-sandbox-frame"
+          style={viewport === 'full' ? undefined : { width: frameWidth, maxWidth: '100%', margin: '0 auto', display: 'block' }}
+        />
+      ) : (
+        <div className={`workspace-source${mode === 'edit' ? ' split' : ''}`} style={{ flex: 1, minHeight: 0 }}>
+          {mode !== 'view' && resource.data !== null && (
+            <SourceEditor
+              onSelectionChange={pin.selection.invalidate}
+              editorRef={editorRef}
+              language="html"
+              value={mode === 'pin' ? text : value}
+              readOnly={mode !== 'edit' || editingLocked || !resource.ready}
+              onChange={(content) => {
+                if (artifact.revision !== undefined) {
+                  onDraft(
+                    artifact.revision,
+                    content === text ? null : { key: 'source', label: 'HTML ソースの変更', operation: { op: 'replace_source', content } },
+                    'source'
+                  );
+                }
+              }}
             />
-          </div>
-        ) : null}
-      </div>
-    </div>
+          )}
+          {mode === 'view' && showSource ? (
+            <div className="workspace-source-preview">
+              <CodeBlock code={value} language="html" />
+            </div>
+          ) : mode === 'edit' ? (
+            <div className="workspace-html-preview-wrap">
+              <iframe
+                sandbox="allow-scripts"
+                src={sandboxUrl}
+                title={artifact.filename}
+                className="html-sandbox-frame"
+                style={{ width: frameWidth, maxWidth: '100%', height: '100%', minHeight: '420px', border: 0 }}
+              />
+            </div>
+          ) : null}
+        </div>
+      )}
+    </UnifiedViewerZoomShell>
   );
 }

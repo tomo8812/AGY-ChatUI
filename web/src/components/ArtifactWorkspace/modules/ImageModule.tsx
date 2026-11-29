@@ -349,7 +349,7 @@ export function ImageModule({
             <img
               src={src}
               alt={artifact.filename}
-              className="workspace-image-preview"
+              className="workspace-image-preview media-zoom-img"
               style={{ imageOrientation: 'from-image' }}
               onLoad={(e) => {
                 const el = e.currentTarget;

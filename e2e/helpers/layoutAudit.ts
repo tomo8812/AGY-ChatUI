@@ -275,7 +275,7 @@ export async function auditPageLayout(page: Page, options: AuditOptions): Promis
     // 5. Viewer area adequacy & auto-fit content sizing / margin check
     if (opts.viewerKind) {
       const isPdfLike = opts.viewerKind === 'pdf' || opts.viewerKind === 'pptx';
-      const scrollSel = isPdfLike ? '.pdf-canvas-scroll' : '.media-zoom-scroll';
+      const scrollSel = isPdfLike ? '.pdf-canvas-scroll' : '.viewer-zoom-scroll, .media-zoom-scroll';
       const contentSel = isPdfLike ? '.pdf-page-slot[data-page-number="1"]' : '.media-zoom-img';
       const scrollEl = document.querySelector(scrollSel);
       const contentEl = document.querySelector(contentSel);

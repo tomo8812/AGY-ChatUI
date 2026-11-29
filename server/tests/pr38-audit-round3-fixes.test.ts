@@ -913,7 +913,7 @@ with zipfile.ZipFile(f_dup_out) as pkg:
 
 print("XLSX_B03_B04_OK")
 `;
-    const pyBin = fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3';
+    const pyBin = process.env.ARTIFACT_DOC_PYTHON || (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3');
     const out = execFileSync(pyBin, ['-c', pyScript], { encoding: 'utf8' });
     expect(out.trim()).toBe('XLSX_B03_B04_OK');
   });

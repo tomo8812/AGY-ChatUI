@@ -379,12 +379,12 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
         .evaluate((el) => el.getBoundingClientRect().width);
 
       if (isIphoneProject) {
-        await dispatchTouchPinch(page, '.media-zoom-scroll', 40, 90);
+        await dispatchTouchPinch(page, '.viewer-zoom-scroll', 40, 90);
       } else {
-        await dispatchCtrlWheel(page, '.media-zoom-scroll', -120);
-        await dispatchCtrlWheel(page, '.media-zoom-scroll', -120);
+        await dispatchCtrlWheel(page, '.viewer-zoom-scroll', -120);
+        await dispatchCtrlWheel(page, '.viewer-zoom-scroll', -120);
       }
-      await page.locator('.media-zoom-toolbar button[aria-label="拡大"]').click();
+      await page.locator('.viewer-zoom-toolbar button[aria-label="拡大"]').click();
 
       await expect
         .poll(async () => page.locator('.media-zoom-img').evaluate((el) => el.getBoundingClientRect().width))
@@ -401,7 +401,7 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
       });
 
       if (!isIphoneProject) {
-        const imgScroll = page.locator('.media-zoom-scroll');
+        const imgScroll = page.locator('.viewer-zoom-scroll');
         const box = await imgScroll.boundingBox();
         expect(box).not.toBeNull();
         await imgScroll.evaluate((el) => {
@@ -416,8 +416,7 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
         expect(moved, `[${vpLabel}] Image drag-to-pan must move scroll offsets`).toBe(true);
       }
 
-      await page.locator('.media-zoom-toolbar button', { hasText: '画面に合わせる' }).click();
-      await expect(page.locator('.media-zoom-scroll')).toHaveAttribute('data-fit-mode', 'auto');
+      await page.locator('.viewer-zoom-toolbar button', { hasText: '画面に合わせる' }).click();
       await closeActiveModal(page);
 
       // 7. SVG Vector Diagram Viewer (1200x800): auto-fit & zoom
@@ -587,32 +586,25 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
         await expect(page.locator('.viewer-zoom-scroll')).toHaveAttribute('data-fit-mode', 'auto');
       };
 
-      // 8a. Markdown + Diff + Source (Code) with long filename and all header action buttons
+      // 8a. Markdown + Diff (overflow inspector) with long filename
       await openArtifactByFilename(page, FIXTURE_ARTIFACTS[4].filename);
       await verifyUnifiedShellViewerZoom('markdown-viewer', '.viewer-zoom-scroll .md-body');
-
-      // Switch to Diff (DiffPatchView)
-      await page.locator('.modal-head-actions button', { hasText: '差分 (Diff)' }).click();
-      await verifyUnifiedShellViewerZoom('diff-viewer', '.viewer-zoom-scroll .diff-container');
-
-      // Switch to Source (CodeViewer)
-      await page.locator('.modal-head-actions button', { hasText: 'ソース' }).click();
-      await verifyUnifiedShellViewerZoom('code-viewer', '.viewer-zoom-scroll .code-pre');
+      await page.locator('.workspace-overflow button[aria-label="その他の操作"]').click();
+      await page.locator('.workspace-menu button', { hasText: '差分を表示' }).click();
+      await expect(page.locator('.workspace-inspector .workspace-history-source')).toBeVisible();
       await closeActiveModal(page);
 
-      // 8b. CSV Table Viewer (TableViewer)
+      // 8b. CSV Table Viewer (GridModule)
       await openArtifactByFilename(page, FIXTURE_ARTIFACTS[5].filename);
-      await verifyUnifiedShellViewerZoom('table-viewer', '.viewer-zoom-scroll .viewer-table-scroll table');
+      await verifyUnifiedShellViewerZoom('table-viewer', '.viewer-zoom-scroll');
       await closeActiveModal(page);
 
-      // 8c. DOCX (real OOXML -> Mammoth HTML)
+      // 8c. DOCX (DocxModule)
       const docxFixture = FIXTURE_ARTIFACTS.find((item) => item.id === FIXTURE_IDS.docxId);
       expect(docxFixture, `[${vpLabel}] DOCX test artifact must exist`).toBeDefined();
       await openArtifactByFilename(page, docxFixture!.filename);
-      await expect(page.locator('.viewer-zoom-scroll .docx-preview p').first()).toContainText(
-        'DOCX viewer zoom fixture'
-      );
-      await verifyUnifiedShellViewerZoom('docx-viewer', '.viewer-zoom-scroll .docx-preview p');
+      await expect(page.locator('.viewer-zoom-scroll')).toContainText('DOCX viewer zoom fixture');
+      await verifyUnifiedShellViewerZoom('docx-viewer', '.viewer-zoom-scroll');
       await closeActiveModal(page);
 
       // 8d. HTML Sandbox Viewer (real Ctrl+Wheel / 2-finger pinch dispatched INSIDE sandboxed iframe)

@@ -9,6 +9,7 @@ import {
   type RegisteredUiMode,
 } from '../../shared-ui/pin';
 import { ResponsiveCommandBar } from '../../shared-ui/layout/ResponsiveCommandBar';
+import { UnifiedViewerZoomShell } from '../../UnifiedViewerZoomShell';
 import { buildArtifactContentUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
@@ -235,56 +236,58 @@ export function DiffModule({
 
   const activePinKind = pin.activeMode?.selectorKind;
 
-  return (
-    <div className="workspace-diff-shell">
-      {mode === 'pin' ? (
-        <div className="workspace-toolbar">
-          <PinModeToolbar
-            ariaLabel="差分の対象選択"
-            options={pin.modes}
-            value={pin.activeModeId}
-            onChange={pin.setModeId}
-          />
-          {activePinKind === 'diff_hunk' && (
-            <ElementTargetControl
-              actionLabel="ハンクを対象にする"
-              actionDisabled={!hunks[selectedHunkIdx]}
-              onConfirm={selectHunk}
-            />
-          )}
-          {activePinKind === 'diff_line_range' && (
-            <TextRangeTargetControl
-              modes={pin.modes.filter((m) => m.selectorKind === 'diff_line_range')}
-              disabled={!resource.ready}
-              onSelectMode={(targetMode) => void selectDiffLines(targetMode)}
-            />
-          )}
-        </div>
-      ) : (
-        <ResponsiveCommandBar
-          primary={
-            mode === 'view' ? (
-              <div className="workspace-modes" role="group" aria-label="差分表示形式">
-                <button type="button" aria-pressed={layout === 'unified'} onClick={() => setLayout('unified')}>
-                  統合表示
-                </button>
-                <button type="button" aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
-                  左右比較
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={!resource.ready}
-                onClick={() => editorRef.current?.selectAll()}
-              >
-                全選択
-              </button>
-            )
-          }
+  const controlsTop =
+    mode === 'pin' ? (
+      <div className="workspace-toolbar">
+        <PinModeToolbar
+          ariaLabel="差分の対象選択"
+          options={pin.modes}
+          value={pin.activeModeId}
+          onChange={pin.setModeId}
         />
-      )}
+        {activePinKind === 'diff_hunk' && (
+          <ElementTargetControl
+            actionLabel="ハンクを対象にする"
+            actionDisabled={!hunks[selectedHunkIdx]}
+            onConfirm={selectHunk}
+          />
+        )}
+        {activePinKind === 'diff_line_range' && (
+          <TextRangeTargetControl
+            modes={pin.modes.filter((m) => m.selectorKind === 'diff_line_range')}
+            disabled={!resource.ready}
+            onSelectMode={(targetMode) => void selectDiffLines(targetMode)}
+          />
+        )}
+      </div>
+    ) : (
+      <ResponsiveCommandBar
+        primary={
+          mode === 'view' ? (
+            <div className="workspace-modes" role="group" aria-label="差分表示形式">
+              <button type="button" aria-pressed={layout === 'unified'} onClick={() => setLayout('unified')}>
+                統合表示
+              </button>
+              <button type="button" aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
+                左右比較
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={!resource.ready}
+              onClick={() => editorRef.current?.selectAll()}
+            >
+              全選択
+            </button>
+          )
+        }
+      />
+    );
+
+  return (
+    <UnifiedViewerZoomShell resetKey={`${artifact.id}:diff`} controlsTop={controlsTop}>
 
       {resource.data !== null && resource.error && (
         <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
@@ -387,6 +390,6 @@ export function DiffModule({
           )}
         </div>
       )}
-    </div>
+    </UnifiedViewerZoomShell>
   );
 }

@@ -1,8 +1,5 @@
 import React, { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import DOMPurify from 'dompurify';
-import katex from 'katex';
 import type { RichBlockRecord, RichDocumentV1, RichNode, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
-import { countEmbeddedSvgElementsInMarkup } from '../../../../shared/rich-svg-accounting';
 import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
 import { MarkdownContent, MermaidBlock, CodeBlock } from '../MarkdownContent';
@@ -11,7 +8,7 @@ import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, SearchIc
 import { createRichEvalBudget, evaluateRichExpr, isValidHttpUrl, validateRichMarkdownContent, parseRichExpr, type ExprAst, type RichEvalContext } from './RichExprEvaluator';
 import { RichStateStore, type RichStateSnapshot } from './RichStateStore';
 import { runExplicitRichActions, type RichActionHost } from './RichActionRunner';
-import { BlockRenderAccounting, addNode, addSvgElements, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
+import { BlockRenderAccounting, addNode, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
 import { RichPopover, RichTooltip, originatesInControl, type RichPopoverTrigger } from './display/RichOverlays';
 import { RichBadge, toneClass } from './display/RichBadge';
 import './rich-ui.css';
@@ -39,44 +36,15 @@ function RichMathBlock({
   scopePath: string;
   deps: readonly string[];
 }) {
-  const subscribeInvalidation = React.useCallback(
-    (cb: () => void) => accounting.subscribeInvalidation(cb),
-    [accounting]
-  );
-  const getInvalidationVersion = React.useCallback(
-    () => accounting.getInvalidationVersion(),
-    [accounting]
-  );
-  useSyncExternalStore(subscribeInvalidation, getInvalidationVersion, getInvalidationVersion);
-
-  const renderedHtml = useMemo(() => {
-    const raw = katex.renderToString(tex, {
-      displayMode,
-      throwOnError: false,
-      strict: 'ignore',
-      trust: false,
-      maxExpand: 1000,
-    });
-    return DOMPurify.sanitize(raw, {
-      USE_PROFILES: { html: true, mathMl: true, svg: true },
-      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'foreignObject', 'image', 'use'],
-    });
-  }, [tex, displayMode]);
-
-  const svgCount = useMemo(() => countEmbeddedSvgElementsInMarkup(renderedHtml), [renderedHtml]);
-
-  useEffect(() => () => accounting.removeScope(scopePath), [accounting, scopePath]);
-
-  const cycle = accounting.beginScope(scopePath, deps);
-  if (svgCount > 0) {
-    addSvgElements(cycle, svgCount);
-  }
-
+  const mathMarkdown = displayMode ? `$$\n${tex}\n$$` : `$${tex}$`;
   return (
-    <div
-      className={displayMode ? 'rich-math rich-math-display' : 'rich-math rich-math-inline'}
-      dangerouslySetInnerHTML={{ __html: renderedHtml }}
-    />
+    <div className={displayMode ? 'rich-math rich-math-display' : 'rich-math rich-math-inline'}>
+      <MarkdownContent
+        content={mathMarkdown}
+        strictRich
+        richSvgAccounting={{ accounting, scopePath, deps }}
+      />
+    </div>
   );
 }
 

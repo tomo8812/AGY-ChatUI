@@ -207,7 +207,7 @@ export function SvgModule({
                   <img
                     src={previewBlobUrl}
                     alt={artifact.filename}
-                    className="workspace-image-preview"
+                    className="workspace-image-preview media-zoom-img"
                   />
                 ) : (
                   <p className="muted-xs">プレビューを生成できませんでした。</p>

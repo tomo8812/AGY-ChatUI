@@ -833,10 +833,7 @@ function WorkspaceShellInner({
                   editingLocked={busy || changed || !canEdit || !capsReady}
                   onDraft={onDraft}
                   target={target}
-                  onTarget={(next) => {
-                    setJumpTarget(null);
-                    setTarget(next);
-                  }}
+                  onTarget={next=>{setJumpTarget(null);setTarget(next)}}
                   beginTargetSelection={beginTargetSelection}
                   jumpTarget={mode === 'pin' && jumpTarget?.revisionKey === revisionKey ? jumpTarget.target : undefined}
                   onOpenArtifact={(nextArt) => {
