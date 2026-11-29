@@ -712,12 +712,20 @@ export class RichContentService {
       throw new RichContentError('INVALID_FILENAME', '保存ファイル名が不正です。', 400);
     }
 
-    const contentStr =
-      params.content !== undefined
-        ? params.content
-        : params.format === 'json'
-          ? JSON.stringify(block.document, null, 2)
-          : `# ${block.title || 'Rich Content'}\n\n\`\`\`json\n${JSON.stringify(block.document, null, 2)}\n\`\`\`\n`;
+    let contentStr: string;
+    if (params.content !== undefined) {
+      contentStr = params.content;
+    } else if (params.format === 'json') {
+      contentStr = JSON.stringify(block.document, null, 2);
+    } else if (params.format === 'md') {
+      contentStr = `# ${block.title || 'Rich Content'}\n\n\`\`\`json\n${JSON.stringify(block.document, null, 2)}\n\`\`\`\n`;
+    } else {
+      throw new RichContentError(
+        'CONTENT_REQUIRED',
+        `format='${params.format}' での保存は自動変換に対応していないため、変換済み content を明示指定してください。`,
+        400
+      );
+    }
 
     return this.artifactGateway.createArtifact({
       userId: params.userId,

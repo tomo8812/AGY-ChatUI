@@ -153,7 +153,37 @@ export interface SourceEditorHandle {
   findNext:(query:string)=>boolean;
   getSelection:()=>{startLine:number;endLine:number};
   getCharacterSelection:()=>{startLine:number;startCol:number;endLine:number;endCol:number}|null;
+  getSelectedText:(characters:boolean)=>string|null;
   wrapSelection:(before:string,after:string)=>void;
+}
+function normalizeSourceNewlines(raw:string):string{
+  return raw.replace(/\r\n/g,'\n');
+}
+function extractLineEndings(raw:string):Array<'\r\n'|'\n'>{
+  const endings:Array<'\r\n'|'\n'>=[];
+  for(let i=0;i<raw.length;i++){
+    if(raw[i]==='\r'&&raw[i+1]==='\n'){endings.push('\r\n');i++}
+    else if(raw[i]==='\n'){endings.push('\n')}
+  }
+  return endings;
+}
+function restoreLineEndings(
+  normalized:string,
+  originalRaw:string,
+  originalNormalized:string,
+  originalEndings:ReadonlyArray<'\r\n'|'\n'>,
+):string{
+  if(normalized===originalNormalized)return originalRaw;
+  const hasCrLf=originalEndings.includes('\r\n');
+  const hasLf=originalEndings.includes('\n');
+  if(hasCrLf&&!hasLf)return normalized.replace(/\n/g,'\r\n');
+  if(!hasCrLf)return normalized;
+  const lines=normalized.split('\n');
+  let out=lines[0]??'';
+  for(let i=1;i<lines.length;i++){
+    out+=(originalEndings[i-1]??'\n')+lines[i];
+  }
+  return out;
 }
 interface Props {onSelectionChange?:()=>void;value:string;readOnly:boolean;language:string;onChange:(value:string)=>void;editorRef:React.RefObject<SourceEditorHandle|null>}
 export function SourceEditor({onSelectionChange,value,readOnly,language,onChange,editorRef}:Props){
@@ -162,9 +192,14 @@ export function SourceEditor({onSelectionChange,value,readOnly,language,onChange
   const ro=useRef(new Compartment());
   const selectionCallback=useRef(onSelectionChange);selectionCallback.current=onSelectionChange;
   const callback=useRef(onChange);callback.current=onChange;
-  // CodeMirror's default text model normalizes newlines. Preserve CRLF source
-  // files with the original line-separator setting; avoid silently changing bytes.
-  const separator=useRef(value.includes('\r\n')?'\r\n':'\n');
+  // Separate coordinate representation (LF-normalized logical lines matching server splitLines)
+  // from original file line endings preserved during edit serialization.
+  const originalSource=useRef({
+    raw:value,
+    normalized:normalizeSourceNewlines(value),
+    endings:extractLineEndings(value),
+  });
+  const lastEmitted=useRef<string|null>(null);
   useLayoutEffect(()=>{
     if(!parent.current)return;
     const isMarkdown=/^(md|markdown)$/i.test(language);
@@ -177,14 +212,23 @@ export function SourceEditor({onSelectionChange,value,readOnly,language,onChange
         :hljsLang
           ?createHljsExtension(hljsLang)
           :[];
-    const instance=new EditorView({parent:parent.current,state:EditorState.create({doc:value,extensions:[
-      EditorState.lineSeparator.of(separator.current),lineNumbers(),highlightActiveLineGutter(),highlightActiveLine(),history(),search({top:true}),
+    const instance=new EditorView({parent:parent.current,state:EditorState.create({doc:normalizeSourceNewlines(value),extensions:[
+      EditorState.lineSeparator.of('\n'),lineNumbers(),highlightActiveLineGutter(),highlightActiveLine(),history(),search({top:true}),
       keymap.of([...searchKeymap,...defaultKeymap,...historyKeymap,indentWithTab]),syntaxHighlighting(defaultHighlightStyle,{fallback:true}),lang,
       EditorView.lineWrapping,EditorView.contentAttributes.of({'aria-label':'ソース','aria-multiline':'true',spellcheck:'false'}),
       ro.current.of([EditorState.readOnly.of(readOnly),EditorView.editable.of(true)]),
       EditorView.updateListener.of(update=>{
         if(update.selectionSet)selectionCallback.current?.();
-        if(update.docChanged&&!update.transactions.some(tr=>tr.annotation(externalUpdate)))callback.current(update.state.sliceDoc());
+        if(update.docChanged&&!update.transactions.some(tr=>tr.annotation(externalUpdate))){
+          const next=restoreLineEndings(
+            update.state.doc.toString(),
+            originalSource.current.raw,
+            originalSource.current.normalized,
+            originalSource.current.endings,
+          );
+          lastEmitted.current=next;
+          callback.current(next);
+        }
       }),
     ]})});
     view.current=instance;
@@ -218,6 +262,17 @@ export function SourceEditor({onSelectionChange,value,readOnly,language,onChange
         const first=instance.state.doc.lineAt(from),last=instance.state.doc.lineAt(to);
         return {startLine:first.number,startCol:from-first.from+1,endLine:last.number,endCol:to-last.from+1};
       },
+      getSelectedText:characters=>{
+        const {from,to}=instance.state.selection.main;
+        const {doc}=instance.state;
+        if(characters){
+          if(from===to)return null;
+          return doc.sliceString(from,to);
+        }
+        const startLine=doc.lineAt(from).number;
+        const endLine=doc.lineAt(Math.max(from,to-1)).number;
+        return doc.sliceString(doc.line(startLine).from,doc.line(endLine).to);
+      },
       wrapSelection:(before,after)=>{
         if(instance.state.readOnly)return;
         const {from,to}=instance.state.selection.main;
@@ -232,16 +287,18 @@ export function SourceEditor({onSelectionChange,value,readOnly,language,onChange
     const instance=view.current;
     if(!instance)return;
     if(instance.state.readOnly!==readOnly)instance.dispatch({effects:ro.current.reconfigure([EditorState.readOnly.of(readOnly),EditorView.editable.of(true)])});
-    if(instance.state.sliceDoc()!==value){
+    const next=normalizeSourceNewlines(value);
+    if(value!==lastEmitted.current){
+      originalSource.current={raw:value,normalized:next,endings:extractLineEndings(value)};
+    }
+    const old=instance.state.doc.toString();
+    if(old!==next){
       // Update only the changed interval so that the mapped caret/selection and
       // scroll remain stable across save acknowledgements or live refresh.
-      const old=instance.state.doc.toString(),next=value.replace(/\r\n/g,'\n');
-      if(old!==next){
-        let from=0,end=0;
-        while(from<old.length&&from<next.length&&old[from]===next[from])from++;
-        while(end<old.length-from&&end<next.length-from&&old[old.length-1-end]===next[next.length-1-end])end++;
-        instance.dispatch({changes:{from,to:old.length-end,insert:next.slice(from,next.length-end).replace(/\n/g,separator.current)},annotations:[externalUpdate.of(true),Transaction.addToHistory.of(false)]});
-      }
+      let from=0,end=0;
+      while(from<old.length&&from<next.length&&old[from]===next[from])from++;
+      while(end<old.length-from&&end<next.length-from&&old[old.length-1-end]===next[next.length-1-end])end++;
+      instance.dispatch({changes:{from,to:old.length-end,insert:next.slice(from,next.length-end)},annotations:[externalUpdate.of(true),Transaction.addToHistory.of(false)]});
     }
   },[value,readOnly]);
   return <div ref={parent} className="workspace-cm hljs" data-syntax-language={language}/>;

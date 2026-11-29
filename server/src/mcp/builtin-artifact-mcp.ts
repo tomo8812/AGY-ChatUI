@@ -277,6 +277,7 @@ export class BuiltinArtifactMcpServer {
     }, ({ relPath, content, createParams, idempotencyKey }, authorize) => this.artifacts.createArtifact({
       ...context, ...actor, scopeKind: 'chat', relPath, createParams, idempotencyKey,
       content: content === undefined ? undefined : Buffer.from(content),
+      enforceCreateCapability: true,
       assertAuthorized: authorize,
     }));
     tool('artifact_get_structure', 'Inspect an artifact’s structure.', artifactId, ({ artifactId }) => {

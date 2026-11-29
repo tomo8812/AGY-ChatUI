@@ -8,7 +8,7 @@ import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, SearchIc
 import { isValidHttpUrl, validateRichMarkdownContent, parseRichExpr, type ExprAst, type RichEvalContext } from './RichExprEvaluator';
 import { RichStateStore, type RichStateSnapshot } from './RichStateStore';
 import { runExplicitRichActions, type RichActionHost } from './RichActionRunner';
-import { BlockRenderAccounting, addNode, color, evaluate, expression, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
+import { BlockRenderAccounting, addNode, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
 import { RichPopover, RichTooltip, originatesInControl, type RichPopoverTrigger } from './display/RichOverlays';
 import { RichBadge, toneClass } from './display/RichBadge';
 import './rich-ui.css';
@@ -278,10 +278,12 @@ const RichRepeatView = React.memo(function RichRepeatView({ node, local, path, e
   const snap = useProjection(store, keys);
   accounting.setBaseSteps(snap.stats.computedStepsUsed);
   const cycle = accounting.beginScope(path + ':repeat');
-  useEffect(() => () => accounting.removeScope(path + ':repeat'), [accounting, path]);
+  useEffect(() => () => accounting.removeSubtree(path), [accounting, path]);
   const items = repeatContexts(spec, store.context(local.item, local.index, local.aliases), cycle);
+  const encodedKeys = new Set(items.map(({ key }) => encodeURIComponent(key)));
+  accounting.pruneRepeatChildren(path, encodedKeys);
   return <>{items.map(({key, context}) => <RichNodeView key={key} node={node} repeat={false}
-    local={{item:context.item,index:context.index,aliases:context.aliases}} path={path+'-'+key} environment={environment}/>)}</>;
+    local={{item:context.item,index:context.index,aliases:context.aliases}} path={path+':r/'+encodeURIComponent(key)+'/'} environment={environment}/>)}</>;
 });
 
 const RichVisibilityGate = React.memo(function RichVisibilityGate(props: NodeProps) {
@@ -347,10 +349,7 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
   accounting.setBaseSteps(snap.stats.computedStepsUsed);
   const cycle:RenderCycle=accounting.beginScope(path);
   const c=store.context(local.item,local.index,local.aliases);
-  const source=(id:string|undefined,asOf?:string,fetchedAt?:string)=>{
-    const s=doc.sources?.find(x=>x.id===id);
-    return [s?.name??id,asOf??s?.asOf,fetchedAt??s?.fetchedAt].filter(Boolean).join(' · ');
-  };
+  const source=(id:string|undefined,asOf?:string,fetchedAt?:string)=>formatRichSource(doc.sources,id,asOf,fetchedAt);
     const renderNode=(child:RichNode,_context:RichEvalContext,childPath:string)=><RichNodeView node={child} local={local} path={childPath} environment={environment}/>;
     addNode(cycle);
     const v=<T,>(x:T|{expr:string}|undefined)=>evaluate<T>(x,c,cycle);
@@ -393,7 +392,7 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
         const Tag=node.type==='steps'?'ol':'ul';
         body=<Tag className={'rich-list rich-list-'+node.type}>{items.map((item,i)=>{const itemId=item.id??String(i);const checked=selected?selected.includes(itemId):Boolean(item.checked);return <li key={itemId}><div className="rich-list-row">{node.type==='checklist'&&(node.bindKey?<input type="checkbox" aria-label={item.title} checked={checked} onChange={e=>{const current=(selected??items.map((x,j)=>x.checked?x.id??String(j):null).filter(x=>x!==null));change(node.bindKey!,e.target.checked?[...current,itemId]:current.filter(x=>x!==itemId))}}/>:<span aria-hidden="true">{checked?'✓':'○'}</span>)}<div><strong>{item.title}</strong>{item.description&&<div>{item.description}</div>}<small className="rich-cell-meta">{[item.meta,item.status,source(item.sourceId,item.asOf)].filter(Boolean).join(' · ')}</small></div></div></li>})}{children(node.children)}</Tag>;break;
       }
-      case 'data_table':{const rows=safeArray<Record<string,RichPrimitive|RichCellObject>>(v(node.rows),cycle,Math.max(1,node.columns?.length??1));body=<RichDataTable node={node} rows={rows} onSelect={node.selectedRowBind||node.onRowSelect?.length?(row,index)=>select(node.selectedRowBind,index,node.onRowSelect,{...c,item:row,index}):undefined}/>;break}
+      case 'data_table':{const rows=safeArray<Record<string,RichPrimitive|RichCellObject>>(v(node.rows),cycle,Math.max(1,node.columns?.length??1));body=<RichDataTable node={node} rows={rows} sources={doc.sources} onSelect={node.selectedRowBind||node.onRowSelect?.length?(row,index)=>select(node.selectedRowBind,index,node.onRowSelect,{...c,item:row,index}):undefined}/>;break}
       case 'source_attribution':body=<SourceAttribution compact={node.compact} sources={(doc.sources??[]).filter(s=>!node.sourceIds||node.sourceIds.includes(s.id))}/>;break;
       case 'mermaid':body=<MermaidBlock code={label(v(node.code))} strictRich/>;break;
       case 'svg_scene':body=<SvgScene args={[node,c,cycle,unique,dispatch]} accounting={accounting} scopePath={path+':lazy'}/>;break;

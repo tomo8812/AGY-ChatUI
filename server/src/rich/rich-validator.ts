@@ -1,5 +1,6 @@
 import { isRichExpressionValue, richCollectionIsValid, visitRichNodeStaticFields, visitRichNodeValues } from './rich-node-contract.js';
-import { isRichChartPoint } from '../../../shared/rich-chart-display.js';
+import { isRichChartPoint, resolveRichChartPoint } from '../../../shared/rich-chart-display.js';
+import { countChartSvgElements, countDiagramSvgElements } from '../../../shared/rich-svg-accounting.js';
 import { mapRichNodeChildren } from './rich-node-tree.js';
 import type {
   RichAction,
@@ -1056,6 +1057,11 @@ export function validateRichDocument(
         }
         break;
       }
+      case 'checklist': {
+        if (node.bindKey !== undefined) checkBind(node.bindKey, `${p}.bindKey`, false);
+        if (node.items !== undefined) checkRichValueStatic(node.items, `${p}.items`);
+        break;
+      }
       default: {
         // Common RichValue checks for display/layout nodes
         for (const field of ['content', 'title', 'subtitle', 'label', 'value', 'unit', 'delta', 'code', 'tex', 'oldText', 'newText', 'items']) {
@@ -1901,14 +1907,42 @@ export function evaluateRichDynamicState(
         }
       });
       if (node.type === 'chart') {
-        if (node.categories !== undefined) checkExpandedArray(evalField(node.categories), p + '.categories');
+        const categories = node.categories !== undefined
+          ? (checkExpandedArray(evalField(node.categories), p + '.categories') as Array<string | number>)
+          : [];
         const checkSource = (id: unknown) => id === undefined || registeredSource(id);
+        const countedSeries: Array<{
+          type?: 'line' | 'bar' | 'area' | 'scatter';
+          yAxisId?: 'left' | 'right';
+          points: Array<{ x: string | number; y: number | null }>;
+        }> = [];
         for (const series of node.series) {
-          if (!checkSource(series.sourceId) || !checkExpandedArray(evalField(series.data), p + '.series.data').every(point =>
+          const dataArr = checkExpandedArray(evalField(series.data), p + '.series.data');
+          if (!checkSource(series.sourceId) || !dataArr.every(point =>
                 isRichChartPoint(point) && (!point || typeof point !== 'object' || checkSource(point.sourceId)))) {
             throw new RichExprError('RICH_INVALID_SCHEMA', 'Invalid chart series at ' + p);
           }
+          countedSeries.push({
+            type: series.type,
+            yAxisId: series.yAxisId,
+            points: dataArr.map((point, index) => resolveRichChartPoint(point, categories, index)),
+          });
         }
+        const referenceLineValues = (node.referenceLines ?? []).map((ref) => ({
+          axis: ref.axis,
+          value: evalField(ref.value),
+        }));
+        countExpandedSvg(
+          countChartSvgElements({
+            chartType: node.chartType,
+            categories,
+            series: countedSeries,
+            xAxis: node.xAxis,
+            yAxis: node.yAxis,
+            yAxisRight: node.yAxisRight,
+            referenceLineValues,
+          })
+        );
       } else if (node.type === 'data_table') {
         if (!richCollectionIsValid(node.type, checkExpandedArray(evalField(node.rows), p + '.rows', Math.max(1, node.columns?.length ?? 1)), registeredSource)) {
           throw new RichExprError('RICH_INVALID_SCHEMA', 'Invalid table cell at ' + p);
@@ -1940,6 +1974,12 @@ export function evaluateRichDynamicState(
           }
           if (edge.id !== undefined) edgeIds.add(edge.id);
         }
+        countExpandedSvg(
+          countDiagramSvgElements(
+            vertices as Array<{ label: string; sublabel?: string }>,
+            edges as Array<{ label?: string }>
+          )
+        );
       } else if (node.type === 'list' || node.type === 'checklist' || node.type === 'steps' || node.type === 'timeline') {
         if (node.items !== undefined && !richCollectionIsValid(node.type, checkExpandedArray(evalField(node.items), p + '.items'), registeredSource)) {
           throw new RichExprError('RICH_INVALID_SCHEMA', 'Invalid list item at ' + p);

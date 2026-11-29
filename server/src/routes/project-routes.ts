@@ -4,10 +4,10 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { isArtifactError } from '../artifacts/errors.js';
-import { computeStrongEtag, formatHttpDate, isFreshRequest } from '../files/http-cache.js';
-import { resolveContainedExistingPath, sanitizeFileName } from '../files/workspace.js';
+import { sanitizeFileName } from '../files/workspace.js';
 import type { AcpClientManager } from '../acp/client-manager.js';
 import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
+import { servePinnedRevisionContent } from './file-routes.js';
 
 export interface ProjectRouteDeps extends RouteDeps {
   acp?: AcpClientManager;
@@ -229,38 +229,35 @@ export async function registerProjectRoutes(app: FastifyInstance, deps: ProjectR
     const project = db.getProject(session.user.id, projectId);
     if (!project) return reply.code(404).send({ error: 'NOT_FOUND' });
 
-    const file = db.listProjectFiles(session.user.id, projectId).find((f) => f.id === fileId);
+    const file = db.getProjectFileById(session.user.id, projectId, fileId);
     if (!file) return reply.code(404).send({ error: 'NOT_FOUND' });
 
-    let absPath: string;
+    const projArtId = file.artifactId ?? db.findProjectArtifactByRelPath(session.user.id, projectId, file.relPath)?.id;
+    if (!projArtId) {
+      return reply.code(404).send({ error: 'NOT_FOUND' });
+    }
+
     try {
-      absPath = resolveContainedExistingPath(project.storageDir, file.relPath).absPath;
-    } catch {
-      return reply.code(403).send({ error: 'FORBIDDEN' });
+      const latest = await artifactService.syncExternalIfChangedForLegacyRead({
+        userId: session.user.id,
+        artifactId: projArtId,
+      });
+      return await servePinnedRevisionContent({
+        artifactService,
+        req,
+        reply,
+        userId: session.user.id,
+        artifactId: projArtId,
+        revNum: latest.revision,
+        query: { download: '1' },
+        immutableByPath: false,
+        legacyUnpinned: true,
+      });
+    } catch (err) {
+      if (isArtifactError(err)) {
+        return reply.code(err.statusCode).send({ error: err.code, message: err.message, details: err.details });
+      }
+      throw err;
     }
-
-    const stat = await fs.promises.stat(absPath);
-    const etag = computeStrongEtag([
-      'proj-file',
-      file.id,
-      file.sha256,
-      stat.size,
-      Math.round(stat.mtimeMs * 1000),
-    ]);
-
-    reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Vary', 'Cookie');
-    reply.header('Cache-Control', 'private, max-age=0, must-revalidate');
-    reply.header('ETag', etag);
-    reply.header('Last-Modified', formatHttpDate(stat.mtimeMs));
-    reply.header('Content-Type', file.mimeType);
-    reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
-
-    if (isFreshRequest(req.headers, etag, stat.mtimeMs)) {
-      return reply.code(304).send();
-    }
-
-    reply.header('Content-Length', String(stat.size));
-    return reply.send(fs.createReadStream(absPath));
   });
 }

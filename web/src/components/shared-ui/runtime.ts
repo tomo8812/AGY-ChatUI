@@ -1,4 +1,4 @@
-import type { RichStateAction, RichValue, RichColorToken } from '../../../../shared/rich-schema';
+import type { RichStateAction, RichValue, RichColorToken, RichSourceEntry } from '../../../../shared/rich-schema';
 import {
   createRichEvalBudget,
   evaluateRichExpr,
@@ -82,6 +82,18 @@ export class BlockRenderAccounting {
     }
   }
 
+  pruneRepeatChildren(parentPrefix: string, activeEncodedKeys: ReadonlySet<string>): void {
+    const repeatPrefix = parentPrefix + ':r/';
+    for (const key of [...this.scopes.keys()]) {
+      if (!key.startsWith(repeatPrefix)) continue;
+      const slashIdx = key.indexOf('/', repeatPrefix.length);
+      const encodedKey = slashIdx === -1 ? key.slice(repeatPrefix.length) : key.slice(repeatPrefix.length, slashIdx);
+      if (!activeEncodedKeys.has(encodedKey)) {
+        this.removeScope(key);
+      }
+    }
+  }
+
   beginScope(scopePath: string): RenderCycle {
     this.removeScope(scopePath);
     const slot: ScopeContribution = { nodes: 0, svgElements: 0, dataPoints: 0, steps: 0 };
@@ -160,6 +172,23 @@ export function addNode(cycle: RenderCycle, svg = false): void {
   } else if (++cycle.nodes > RICH_LIMITS.maxExpandedNodes) {
     throw new RichExprError('RICH_EXPANDED_NODE_LIMIT_EXCEEDED', '表示項目数の上限を超えました。', 422);
   }
+}
+export function addSvgElements(cycle: RenderCycle, count: number): void {
+  if (count <= 0) return;
+  const next = cycle.svgElements + count;
+  cycle.svgElements = next;
+  if (next > RICH_LIMITS.maxExpandedSvgElements) {
+    throw new RichExprError('RICH_EXPANDED_SVG_LIMIT_EXCEEDED', '図の表示上限を超えました。', 422);
+  }
+}
+export function formatRichSource(
+  sources: ReadonlyArray<RichSourceEntry> | undefined,
+  id: string | undefined,
+  asOf?: string,
+  fetchedAt?: string,
+): string {
+  const s = id ? sources?.find((x) => x.id === id) : undefined;
+  return [s?.name ?? id, asOf ?? s?.asOf, fetchedAt ?? s?.fetchedAt].filter(Boolean).join(' · ');
 }
 export function addDataPoints(cycle: RenderCycle, count: number): void {
   if (count <= 0) return;

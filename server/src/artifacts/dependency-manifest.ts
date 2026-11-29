@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmFromMarkdown } from 'mdast-util-gfm';
+import { gfm } from 'micromark-extension-gfm';
+import { defaultTreeAdapter, parse as parseHtml, type DefaultTreeAdapterTypes as HtmlTree } from 'parse5';
 import {
   detectMimeAndPreviewKind,
   normalizeRelPath,
@@ -65,88 +69,151 @@ function extractCssUrls(cssText: string): { imports: string[]; urls: string[] } 
   return { imports, urls };
 }
 
-function normalizeMarkdownRefLabel(label: string): string {
-  return label.trim().replace(/\s+/g, ' ').toLowerCase();
+function walkHtmlElements(root: HtmlTree.Document, onElement: (el: HtmlTree.Element) => void): void {
+  const stack: HtmlTree.Node[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (defaultTreeAdapter.isElementNode(node)) {
+      onElement(node);
+      if (node.tagName === 'template') {
+        const content = defaultTreeAdapter.getTemplateContent(node as HtmlTree.Template);
+        if (content) stack.push(content);
+      }
+    }
+    if ('childNodes' in node && Array.isArray(node.childNodes)) {
+      for (let i = node.childNodes.length - 1; i >= 0; i--) {
+        stack.push(node.childNodes[i]);
+      }
+    }
+  }
+}
+
+function getElementText(el: HtmlTree.Element): string {
+  let out = '';
+  for (const child of el.childNodes) {
+    if (defaultTreeAdapter.isTextNode(child)) {
+      out += child.value;
+    }
+  }
+  return out;
+}
+
+function extractSrcsetUrls(val: string): string[] {
+  if (!val || val.includes('data:')) return [];
+  return val
+    .split(',')
+    .map((candidate) => candidate.trim().split(/\s+/)[0])
+    .filter(Boolean);
+}
+
+function extractHtmlRefs(text: string): string[] {
+  const refs: string[] = [];
+  const doc = parseHtml(text);
+  walkHtmlElements(doc, (el) => {
+    const tag = el.tagName.toLowerCase();
+    for (const attr of el.attrs) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value;
+      if (!val) continue;
+      if (tag === 'link' && name === 'href') {
+        refs.push(val);
+      } else if (tag === 'script' && name === 'src') {
+        refs.push(val);
+      } else if ((tag === 'img' || tag === 'source') && name === 'src') {
+        refs.push(val);
+      } else if ((tag === 'img' || tag === 'source') && name === 'srcset') {
+        refs.push(...extractSrcsetUrls(val));
+      } else if (tag === 'video' && name === 'poster') {
+        refs.push(val);
+      } else if (name === 'style') {
+        refs.push(...extractCssUrls(val).urls);
+      }
+    }
+    if (tag === 'style') {
+      const { imports, urls } = extractCssUrls(getElementText(el));
+      refs.push(...imports, ...urls);
+    }
+  });
+  return refs;
+}
+
+function extractSvgRefs(text: string): string[] {
+  const refs: string[] = [];
+  const doc = parseHtml(text);
+  walkHtmlElements(doc, (el) => {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'image') {
+      for (const attr of el.attrs) {
+        const name = attr.name.toLowerCase();
+        if ((name === 'href' || name === 'xlink:href') && attr.value) {
+          refs.push(attr.value);
+        }
+      }
+    } else if (tag === 'style') {
+      const { imports, urls } = extractCssUrls(getElementText(el));
+      refs.push(...imports, ...urls);
+    }
+  });
+  return refs;
+}
+
+function extractMarkdownRefs(text: string): string[] {
+  const tree = fromMarkdown(text, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  });
+  const definitions = new Map<string, string>();
+  const imageUrls: string[] = [];
+  const imageRefIds: string[] = [];
+
+  const stack: Array<{ type: string; url?: string; identifier?: string; children?: unknown[] }> = [
+    tree as unknown as { type: string; children?: unknown[] },
+  ];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node.type === 'definition' && typeof node.identifier === 'string' && typeof node.url === 'string') {
+      if (!definitions.has(node.identifier)) {
+        definitions.set(node.identifier, node.url);
+      }
+    } else if (node.type === 'image' && typeof node.url === 'string' && node.url) {
+      imageUrls.push(node.url);
+    } else if (node.type === 'imageReference' && typeof node.identifier === 'string') {
+      imageRefIds.push(node.identifier);
+    }
+    if (Array.isArray(node.children)) {
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        const child = node.children[i];
+        if (child && typeof child === 'object') {
+          stack.push(child as { type: string; url?: string; identifier?: string; children?: unknown[] });
+        }
+      }
+    }
+  }
+
+  for (const id of imageRefIds) {
+    const url = definitions.get(id);
+    if (url) imageUrls.push(url);
+  }
+  return imageUrls;
 }
 
 function extractRawRefsForText(previewKind: PreviewKind, relPath: string, text: string): string[] {
-  const refs: string[] = [];
   const ext = path.extname(relPath).toLowerCase();
 
   if (previewKind === 'html') {
-    for (const m of text.matchAll(
-      /<(?:link|script|img|source)\b[^>]*\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi
-    )) {
-      const val = m[1] ?? m[2] ?? m[3];
-      if (val) refs.push(val);
-    }
-    for (const m of text.matchAll(
-      /<(?:img|source)\b[^>]*\bsrcset\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi
-    )) {
-      const val = m[1] ?? m[2] ?? m[3] ?? '';
-      if (val && !val.includes('data:')) {
-        refs.push(...val.split(',').map((candidate) => candidate.trim().split(/\s+/)[0]).filter(Boolean));
-      }
-    }
-    for (const m of text.matchAll(/\sstyle\s*=\s*(["'])(.*?)\1/gi)) {
-      refs.push(...extractCssUrls(m[2]).urls);
-    }
-    for (const m of text.matchAll(
-      /<video\b[^>]*\bposter\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi
-    )) {
-      const val = m[1] ?? m[2] ?? m[3];
-      if (val) refs.push(val);
-    }
-    for (const m of text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
-      const { imports, urls } = extractCssUrls(m[1]);
-      refs.push(...imports, ...urls);
-    }
-  } else if (previewKind === 'markdown') {
-    // Inline images: ![alt](url "title") or ![alt](<url>)
-    for (const m of text.matchAll(/!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g)) {
-      const val = m[1] ?? m[2];
-      if (val) refs.push(val);
-    }
-    // Reference-style image definitions: [label]: url "title"
-    const refDefs = new Map<string, string>();
-    for (const m of text.matchAll(
-      /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>]+)>|([^\s]+))(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/gm
-    )) {
-      const label = normalizeMarkdownRefLabel(m[1]);
-      const dest = m[2] ?? m[3];
-      if (label && dest && !refDefs.has(label)) {
-        refDefs.set(label, dest);
-      }
-    }
-    if (refDefs.size > 0) {
-      // Full & collapsed reference images: ![alt][label] and ![label][]
-      for (const m of text.matchAll(/!\[([^\]]*)\]\[([^\]]*)\]/g)) {
-        const rawLabel = m[2].trim() ? m[2] : m[1];
-        const dest = refDefs.get(normalizeMarkdownRefLabel(rawLabel));
-        if (dest) refs.push(dest);
-      }
-      // Shortcut reference images: ![label] (not followed by ( or [)
-      for (const m of text.matchAll(/!\[([^\]]+)\](?![([])/g)) {
-        const dest = refDefs.get(normalizeMarkdownRefLabel(m[1]));
-        if (dest) refs.push(dest);
-      }
-    }
-  } else if (previewKind === 'svg') {
-    for (const m of text.matchAll(
-      /<image\b[^>]*\b(?:xlink:href|href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi
-    )) {
-      const val = m[1] ?? m[2] ?? m[3];
-      if (val) refs.push(val);
-    }
-    for (const m of text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
-      const { imports, urls } = extractCssUrls(m[1]);
-      refs.push(...imports, ...urls);
-    }
-  } else if (ext === '.css') {
-    const { imports, urls } = extractCssUrls(text);
-    refs.push(...imports, ...urls);
+    return extractHtmlRefs(text);
   }
-  return refs;
+  if (previewKind === 'markdown') {
+    return extractMarkdownRefs(text);
+  }
+  if (previewKind === 'svg') {
+    return extractSvgRefs(text);
+  }
+  if (ext === '.css') {
+    const { imports, urls } = extractCssUrls(text);
+    return [...imports, ...urls];
+  }
+  return [];
 }
 
 export interface DependencyScanResult {

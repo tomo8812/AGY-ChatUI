@@ -1659,6 +1659,7 @@ export class ArtifactService {
     actorId?: string | null;
     idempotencyKey?: string;
     operationSummary?: string;
+    enforceCreateCapability?: boolean;
     assertAuthorized?: () => void | Promise<void>;
   }): Promise<{ artifact: ArtifactRecord; noOp: boolean }> {
     const scopeId = params.scopeKind === 'chat' ? params.chatId ?? '' : params.projectId ?? '';
@@ -1681,6 +1682,32 @@ export class ArtifactService {
     };
 
     const adapter = this.registry.resolve(filename, detected.previewKind);
+    if (params.enforceCreateCapability) {
+      const caps = this.registry.buildCapabilitiesResponse({
+        filename,
+        previewKind: detected.previewKind,
+        runtimeProfile: this.governor.getRuntimeProfile(),
+        sandboxIsolation: this.sandboxWorker.getIsolationStatus(),
+        stagingIsolation: this.getStagingIsolation(),
+        content: params.content,
+      });
+      const createCap = caps.operations.find((op) => op.operation === 'create');
+      if (!createCap || createCap.availability === 'unsupported_by_format') {
+        throw unsupportedOperationError(
+          'create',
+          'unsupported_by_format',
+          createCap?.notes ?? `Cannot create '${adapter.format}'.`
+        );
+      }
+      if (createCap.availability === 'disabled_by_resource_tier') {
+        throw unsupportedOperationError(
+          'create',
+          'disabled_by_resource_tier',
+          createCap.notes ?? `Cannot create '${adapter.format}' in current runtime profile.`,
+          createCap.remediation
+        );
+      }
+    }
     const workerCreateFormat = isDocumentFormat(adapter.format) && adapter.format !== 'media' ? adapter.format : null;
     const createParams = params.createParams ?? {};
     const fileMeta = { filename, relPath, mimeType: detected.mimeType };

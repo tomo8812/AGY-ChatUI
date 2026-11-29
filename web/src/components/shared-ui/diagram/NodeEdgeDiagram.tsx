@@ -1,29 +1,12 @@
 import React from 'react';
 import * as dagre from '@dagrejs/dagre';
 import type { RichDiagramNode } from '../../../../../shared/rich-schema';
+import { countDiagramSvgElements, wrapDiagramLabel } from '../../../../../shared/rich-svg-accounting';
 import type { RichEvalContext } from '../RichExprEvaluator';
-import { color, evaluate, safeArray, type RenderCycle, type SelectValue } from '../runtime';
+import { addSvgElements, color, evaluate, safeArray, type RenderCycle, type SelectValue } from '../runtime';
 type Node=Extract<RichDiagramNode,{type:'node_edge_diagram'}>;
 interface Vertex{id:string;label:string;sublabel?:string;tone?:string;x?:number;y?:number}
 interface Edge{id?:string;from:string;to:string;label?:string;style?:'solid'|'dashed';directed?:boolean}
-function wrapLabel(text: string, limit: number) {
-  const lines: string[] = [];
-  for (const paragraph of text.split('\n')) {
-    let line = '', width = 0;
-    for (const char of paragraph) {
-      const size = char.codePointAt(0)! > 0xff ? 2 : 1;
-      if (width + size > limit) {
-        lines.push(line);
-        line = '';
-        width = 0;
-      }
-      line += char;
-      width += size;
-    }
-    lines.push(line);
-  }
-  return lines;
-}
 
 export function renderNodeEdgeDiagram(node:Node,context:RichEvalContext,cycle:RenderCycle,select:SelectValue,prefix:string){
   const vertices=safeArray<Vertex>(evaluate(node.nodes,context,cycle),cycle);
@@ -32,12 +15,13 @@ export function renderNodeEdgeDiagram(node:Node,context:RichEvalContext,cycle:Re
   const ids=new Set<string>();for(const v of vertices){if(ids.has(v.id))throw Error('図の項目が重複しています。');ids.add(v.id)}
   if(edges.some(edge=>!ids.has(edge.from)||!ids.has(edge.to)))throw Error('図の接続先が無効です。');
   const valid=edges;
+  addSvgElements(cycle, countDiagramSvgElements(vertices, valid));
   const labels=new Map(vertices.map(vertex=>{
-    const title=wrapLabel(vertex.label,28),subtitle=vertex.sublabel?wrapLabel(vertex.sublabel,32):[];
+    const title=wrapDiagramLabel(vertex.label,28),subtitle=vertex.sublabel?wrapDiagramLabel(vertex.sublabel,32):[];
     const width=224,height=Math.max(54,20+title.length*16+subtitle.length*14);
     return [vertex.id,{title,subtitle,width,height}];
   }));
-  const edgeLabels=edges.map(edge=>edge.label?wrapLabel(edge.label,30):[]);
+  const edgeLabels=edges.map(edge=>edge.label?wrapDiagramLabel(edge.label,30):[]);
   const maxVertexHeight=Math.max(54,...Array.from(labels.values(),label=>label.height));
   const pos=new Map<string,{x:number;y:number}>();
   const routes=new Map<number,{x:number;y:number}[]>();

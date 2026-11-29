@@ -75,8 +75,19 @@ describe('RichStateStore', () => {
       ] },
     });
     const before=store.getSnapshot();
-    expect(() => store.set('data',Array(6000).fill(1))).toThrow('Expanded data point limit');
+    expect(() => store.set('data',Array(6000).fill(1))).toThrow('Expanded SVG element count exceeded');
     expect(store.getSnapshot()).toBe(before);
+
+    const listStore = new RichStateStore({
+      schemaVersion: 1, state: { items: [] },
+      root: { id:'root', type:'stack', direction:'col', children:[
+        { id:'list1', type:'list', items:{expr:'$state.items'} },
+        { id:'list2', type:'list', items:{expr:'$state.items'} },
+      ] },
+    });
+    const beforeList=listStore.getSnapshot();
+    expect(() => listStore.set('items',Array.from({length:6000},(_,i)=>({title:`Item ${i}`})))).toThrow('Expanded data point limit');
+    expect(listStore.getSnapshot()).toBe(beforeList);
   });
   it('rejects repeat expansion beyond the dynamic node limit', () => {
     const store = new RichStateStore({

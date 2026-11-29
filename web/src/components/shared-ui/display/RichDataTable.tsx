@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {useVirtualizer} from '@tanstack/react-virtual';
-import type { RichCellObject, RichPrimitive, RichDisplayNode } from '../../../../../shared/rich-schema';
-import { text } from '../runtime';
+import type { RichCellObject, RichPrimitive, RichDisplayNode, RichSourceEntry } from '../../../../../shared/rich-schema';
+import { formatRichSource, text } from '../runtime';
 import { RichBadge, toneClass } from './RichBadge';
 import { formatDisplayDate, parseDisplayDate } from './formatDate';
 type Node = Extract<RichDisplayNode,{type:'data_table'}>;
@@ -25,7 +25,7 @@ function cellText(c:RichPrimitive|RichCellObject|undefined,column:Node['columns'
   }
   return text(v)+(column.unit&&column.format!=='currency'?column.unit:'');
 }
-export function RichDataTable({node,rows,onSelect}:{node:Node;rows:Row[];onSelect?:(row:Row,index:number)=>void}){
+export function RichDataTable({node,rows,sources,onSelect}:{node:Node;rows:Row[];sources?:ReadonlyArray<RichSourceEntry>;onSelect?:(row:Row,index:number)=>void}){
   const [search,setSearch]=useState('');
   const [sort,setSort]=useState<{key:string;desc:boolean}|null>(null);
   const [page,setPage]=useState(0);
@@ -72,7 +72,8 @@ export function RichDataTable({node,rows,onSelect}:{node:Node;rows:Row[];onSelec
       {...(onSelect?{onClick:()=>onSelect(row,index),tabIndex:0,onKeyDown:(e:React.KeyboardEvent)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(row,index)}}}:{})}>
       {node.columns.map(c=>{
         const cell=row[c.key];const meta=cell!==null&&typeof cell==='object'?cell:undefined;
-        return <td key={c.key} style={{textAlign:c.align}}>{c.format==='badge'&&cellValue(cell)!=null?<RichBadge tone={meta?.tone}>{cellText(cell,c)}</RichBadge>:<span className={toneClass(meta?.tone)}>{cellText(cell,c)}</span>}{meta&&<small className="rich-cell-meta">{[meta.missingReason,meta.sourceId,meta.asOf,meta.fetchedAt].filter(Boolean).join(' · ')}</small>}</td>;
+        const metaText=meta?[meta.missingReason,formatRichSource(sources,meta.sourceId,meta.asOf,meta.fetchedAt)].filter(Boolean).join(' · '):'';
+        return <td key={c.key} style={{textAlign:c.align}}>{c.format==='badge'&&cellValue(cell)!=null?<RichBadge tone={meta?.tone}>{cellText(cell,c)}</RichBadge>:<span className={toneClass(meta?.tone)}>{cellText(cell,c)}</span>}{metaText&&<small className="rich-cell-meta">{metaText}</small>}</td>;
       })}
     </tr>)}
     {virtual&&bottom>0&&<tr aria-hidden="true"><td colSpan={node.columns.length} className="rich-table-spacer" style={{height:bottom}}/></tr>}

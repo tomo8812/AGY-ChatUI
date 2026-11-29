@@ -97,6 +97,108 @@ function sendByteRangeOrFull(params: {
   return reply.send(fs.createReadStream(absPath));
 }
 
+export async function servePinnedRevisionContent(params: {
+  artifactService: RouteDeps['artifactService'];
+  req: { headers: Record<string, string | string[] | undefined> };
+  reply: FastifyReply;
+  userId: string;
+  artifactId: string;
+  revNum: number;
+  query: { download?: string; converted?: string; v?: string; d?: string };
+  immutableByPath: boolean;
+  legacyUnpinned?: boolean;
+}) {
+  const { artifactService, req, reply, userId, artifactId, revNum, query, immutableByPath, legacyUnpinned } = params;
+  const { artifact, revision, blobPath, sizeBytes } = artifactService.getRevisionContentBlob(userId, artifactId, revNum);
+  const forceDownload = query.download === '1' || query.download === 'true';
+  const workerPdf = !legacyUnpinned && (artifact.previewKind === 'docx' || /\.xlsx$/i.test(artifact.filename));
+  const isConvertedPdf = query.converted === 'pdf' && (artifact.previewKind === 'pptx' || workerPdf);
+
+  let serveAbsPath = blobPath;
+  let serveSize = sizeBytes;
+  let serveMime = artifact.mimeType;
+  let serveFilename = artifact.filename;
+
+  if (isConvertedPdf) {
+    const convertedPath = workerPdf
+      ? await artifactService.renderOfficePreviewPdf(userId, artifact.id, revision.revision)
+      : await convertPresentationToPdfCached({
+          artifactService,
+          artifactId: artifact.id,
+          revision: revision.revision,
+          sourceAbsPath: blobPath,
+          sourceFilename: artifact.filename,
+          sourceSha256: revision.sha256,
+          dependencyManifestHash: revision.dependencyManifestHash,
+        });
+    if (!convertedPath) {
+      return reply.code(422).send({
+        error: 'CONVERSION_UNAVAILABLE',
+        message: 'この環境にはプレゼン変換用のLibreOfficeが導入されていないため、原本ダウンロードをご利用ください。',
+      });
+    }
+    const stat = await fs.promises.stat(convertedPath);
+    serveAbsPath = convertedPath;
+    serveSize = stat.size;
+    serveMime = 'application/pdf';
+    serveFilename = `${artifact.filename}.pdf`;
+  }
+
+  const expectedV = revision.sha256.slice(0, 12);
+  const expectedD = revision.dependencyManifestHash ? revision.dependencyManifestHash.slice(0, 8) : null;
+  const depMatches = !expectedD || query.d === expectedD;
+  const hasMatchingVersion = Boolean(query.v && query.v === expectedV && !forceDownload && depMatches);
+  const isImmutable =
+    !legacyUnpinned && !forceDownload && (immutableByPath ? depMatches : hasMatchingVersion);
+  const variant = isConvertedPdf ? 'pdf' : forceDownload ? 'dl' : 'inline';
+  const etag = computeStrongEtag([
+    artifact.id,
+    'rev',
+    revision.revision,
+    revision.sha256,
+    revision.dependencyManifestHash ?? '',
+    variant,
+  ]);
+
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('X-Artifact-Revision', String(revision.revision));
+  reply.header('X-Artifact-Sha256', revision.sha256);
+  reply.header(
+    'Content-Location',
+    isConvertedPdf
+      ? `/api/files/${artifact.id}/revisions/${revision.revision}/content?converted=pdf`
+      : `/api/files/${artifact.id}/revisions/${revision.revision}/content`
+  );
+  reply.header('Vary', 'Cookie');
+  reply.header('ETag', etag);
+  reply.header('Last-Modified', formatHttpDate(revision.createdAt));
+  reply.header(
+    'Cache-Control',
+    isImmutable
+      ? 'private, max-age=31536000, immutable'
+      : legacyUnpinned && hasMatchingVersion
+        ? 'private, max-age=300, stale-while-revalidate=3600'
+        : 'private, max-age=0, must-revalidate'
+  );
+  reply.header('Accept-Ranges', 'bytes');
+
+  if (!forceDownload && (serveMime === 'text/html' || serveMime === 'image/svg+xml')) {
+    reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline';");
+  }
+  if (forceDownload) {
+    reply.header('Content-Type', 'application/octet-stream');
+    reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(serveFilename)}`);
+  } else {
+    reply.header('Content-Type', serveMime);
+    reply.header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(serveFilename)}`);
+  }
+
+  if (isFreshRequest(req.headers, etag, revision.createdAt)) {
+    return reply.code(304).send();
+  }
+  return sendByteRangeOrFull({ req, reply, absPath: serveAbsPath, totalSize: serveSize, etag, forceDownload });
+}
+
 export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps): Promise<void> {
   const { config, db, artifactService } = deps;
 
@@ -215,107 +317,6 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     return { artifact };
   });
 
-  const servePinnedRevisionContent = async (params: {
-    req: { headers: Record<string, string | string[] | undefined> };
-    reply: FastifyReply;
-    userId: string;
-    artifactId: string;
-    revNum: number;
-    query: { download?: string; converted?: string; v?: string; d?: string };
-    immutableByPath: boolean;
-    legacyUnpinned?: boolean;
-  }) => {
-    const { req, reply, userId, artifactId, revNum, query, immutableByPath, legacyUnpinned } = params;
-    const { artifact, revision, blobPath, sizeBytes } = artifactService.getRevisionContentBlob(userId, artifactId, revNum);
-    const forceDownload = query.download === '1' || query.download === 'true';
-    const workerPdf = !legacyUnpinned && (artifact.previewKind === 'docx' || /\.xlsx$/i.test(artifact.filename));
-    const isConvertedPdf = query.converted === 'pdf' && (artifact.previewKind === 'pptx' || workerPdf);
-
-    let serveAbsPath = blobPath;
-    let serveSize = sizeBytes;
-    let serveMime = artifact.mimeType;
-    let serveFilename = artifact.filename;
-
-    if (isConvertedPdf) {
-      const convertedPath = workerPdf
-        ? await artifactService.renderOfficePreviewPdf(userId, artifact.id, revision.revision)
-        : await convertPresentationToPdfCached({
-            artifactService,
-            artifactId: artifact.id,
-            revision: revision.revision,
-            sourceAbsPath: blobPath,
-            sourceFilename: artifact.filename,
-            sourceSha256: revision.sha256,
-            dependencyManifestHash: revision.dependencyManifestHash,
-          });
-      if (!convertedPath) {
-        return reply.code(422).send({
-          error: 'CONVERSION_UNAVAILABLE',
-          message: 'この環境にはプレゼン変換用のLibreOfficeが導入されていないため、原本ダウンロードをご利用ください。',
-        });
-      }
-      const stat = await fs.promises.stat(convertedPath);
-      serveAbsPath = convertedPath;
-      serveSize = stat.size;
-      serveMime = 'application/pdf';
-      serveFilename = `${artifact.filename}.pdf`;
-    }
-
-    const expectedV = revision.sha256.slice(0, 12);
-    const expectedD = revision.dependencyManifestHash ? revision.dependencyManifestHash.slice(0, 8) : null;
-    const depMatches = !expectedD || query.d === expectedD;
-    const hasMatchingVersion = Boolean(query.v && query.v === expectedV && !forceDownload && depMatches);
-    const isImmutable =
-      !legacyUnpinned && !forceDownload && (immutableByPath ? depMatches : hasMatchingVersion);
-    const variant = isConvertedPdf ? 'pdf' : forceDownload ? 'dl' : 'inline';
-    const etag = computeStrongEtag([
-      artifact.id,
-      'rev',
-      revision.revision,
-      revision.sha256,
-      revision.dependencyManifestHash ?? '',
-      variant,
-    ]);
-
-    reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('X-Artifact-Revision', String(revision.revision));
-    reply.header('X-Artifact-Sha256', revision.sha256);
-    reply.header(
-      'Content-Location',
-      isConvertedPdf
-        ? `/api/files/${artifact.id}/revisions/${revision.revision}/content?converted=pdf`
-        : `/api/files/${artifact.id}/revisions/${revision.revision}/content`
-    );
-    reply.header('Vary', 'Cookie');
-    reply.header('ETag', etag);
-    reply.header('Last-Modified', formatHttpDate(revision.createdAt));
-    reply.header(
-      'Cache-Control',
-      isImmutable
-        ? 'private, max-age=31536000, immutable'
-        : legacyUnpinned && hasMatchingVersion
-          ? 'private, max-age=300, stale-while-revalidate=3600'
-          : 'private, max-age=0, must-revalidate'
-    );
-    reply.header('Accept-Ranges', 'bytes');
-
-    if (!forceDownload && (serveMime === 'text/html' || serveMime === 'image/svg+xml')) {
-      reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline';");
-    }
-    if (forceDownload) {
-      reply.header('Content-Type', 'application/octet-stream');
-      reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(serveFilename)}`);
-    } else {
-      reply.header('Content-Type', serveMime);
-      reply.header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(serveFilename)}`);
-    }
-
-    if (isFreshRequest(req.headers, etag, revision.createdAt)) {
-      return reply.code(304).send();
-    }
-    return sendByteRangeOrFull({ req, reply, absPath: serveAbsPath, totalSize: serveSize, etag, forceDownload });
-  };
-
   // Immutable revision-pinned content endpoint (supports raw & `?converted=pdf` from immutable blob)
   app.get('/api/files/:artifactId/revisions/:rev/content', async (req, reply) => {
     const session = requireAuth(req, reply, db);
@@ -329,6 +330,7 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
 
     try {
       return await servePinnedRevisionContent({
+        artifactService,
         req,
         reply,
         userId: session.user.id,
@@ -361,6 +363,7 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
       }
       try {
         return await servePinnedRevisionContent({
+          artifactService,
           req,
           reply,
           userId: session.user.id,
@@ -385,6 +388,7 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
         hostAbsPath: hostFile?.absPath ?? null,
       });
       return await servePinnedRevisionContent({
+        artifactService,
         req,
         reply,
         userId: session.user.id,

@@ -3,11 +3,12 @@ import { extent, sum } from 'd3-array';
 import { scaleLinear, scaleBand } from 'd3-scale';
 import { arc as d3Arc, line as d3Line, area as d3Area } from 'd3-shape';
 import { resolveRichChartPoint, richChartAxisPosition } from '../../../../../shared/rich-chart-display';
+import { countChartSvgElements } from '../../../../../shared/rich-svg-accounting';
 import type { RichChartNode, RichChartDatum, RichSourceEntry } from '../../../../../shared/rich-schema';
 import type { RichEvalContext } from '../RichExprEvaluator';
 import { formatDisplayDate, parseDisplayDate } from '../display/formatDate';
 import { toneClass } from '../display/RichBadge';
-import { color, evaluate, num, safeArray, text, type RenderCycle, type SelectValue } from '../runtime';
+import { addSvgElements, color, evaluate, num, safeArray, text, type RenderCycle, type SelectValue } from '../runtime';
 
 interface Point { x: string | number; y: number | null; label?: string; sourceId?: string; asOf?: string; missingReason?: string }
 interface Series { key: string; label: string; color: string; type: 'line' | 'bar' | 'area' | 'scatter'; right: boolean; points: Point[]; unit?: string; sourceId?: string; asOf?: string }
@@ -79,6 +80,20 @@ export function renderRichChart({ node, context, cycle, select, clipId, sources 
     right: s.yAxisId === 'right', unit: s.unit, sourceId: s.sourceId, asOf: text(val(s.asOf)),
     points: safeArray<number | null | RichChartDatum>(val(s.data), cycle)
       .map((point, index) => resolveRichChartPoint(point, categories, index)),
+  }));
+  const referenceLineValues = (node.referenceLines ?? []).map(ref => ({ axis: ref.axis, value: val(ref.value) }));
+  addSvgElements(cycle, countChartSvgElements({
+    chartType: node.chartType,
+    categories,
+    series: series.map((s, index) => ({
+      type: node.series[index]?.type,
+      yAxisId: s.right ? 'right' : 'left',
+      points: s.points,
+    })),
+    xAxis: node.xAxis,
+    yAxis: node.yAxis,
+    yAxisRight: node.yAxisRight,
+    referenceLineValues,
   }));
   const interactive = Boolean(node.selectedPointBind || node.onPointSelect?.length);
   const choose = (s: Series, p: Point, i: number) => {

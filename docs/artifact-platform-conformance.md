@@ -433,4 +433,24 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
   - **C05**: `DocxModule.tsx` 後続チャンク取得の `.catch(()=>{})` を撤去し、Revision スコープのチャンクエラー状態と `TargetInspectionErrorBanner` による再試行導線を接続。
 - **検証区分**: `npm run typecheck`、`npm run build`、`server/tests/pr38-audit-conformance-fixes.test.ts`（16/16）、`streamed-file-links.test.ts`、`files-and-projects.test.ts`、`artifact-core-durability.test.ts`、`pr38-history-and-target-regressions.test.ts`、`pr3a-conformance-gaps.test.ts`、`frontend-architecture-conformance.test.ts` 等サーバー Vitest スイートは `VERIFIED (REAL RUNTIME)`。Playwright 実ブラウザ E2E（本環境は Playwright ブラウザ未導入）・実 `agy acp`・物理 iPhone は `UNVERIFIED (REQUIRES PLAYWRIGHT BROWSER / REAL AGY / PHYSICAL IPHONE)`。
 
+## 14. PR #38 第2回統合設計不一致修正（A01〜A02・B01〜B02・C01〜C05）
+
+- **PR1 基盤・依存管理（A01〜A02）**:
+  - **A01（HTML・Markdown 相対依存の構文解析）**: `server/src/artifacts/dependency-manifest.ts` を `parse5`（HTML/SVG の実タグ・実属性解析、`data-src`/`data-href` 等別属性を除外）および `mdast-util-from-markdown` + `mdast-util-gfm`（Markdown インライン画像・バランスの取れた括弧 URL・参照形式画像定義の AST 解決）へ移行。引用・非引用属性、CSS 再帰深さ・循環ガード、依存マニフェスト・伝播・一括復元（`restoreBundle`）の整合を検証。
+  - **A02（プロジェクト資料の不変ブロブ配信統合）**: `server/src/routes/file-routes.ts` の `servePinnedRevisionContent` を共通エクスポート化し、`server/src/routes/project-routes.ts` の `GET /api/projects/:projectId/files/:fileId/content` から `project_file` に対応する project スコープ Artifact を解決、`syncExternalIfChangedForLegacyRead` による外部変更同期後に確定 Revision の不変ブロブを配信。`ETag`・`Content-Length`・`X-Artifact-Revision`・`X-Artifact-Sha256`・`Content-Location` を同一スナップショットに統一しつつ、既存 URL・所有者認可・添付ダウンロード・304 キャッシュ互換を維持。
+- **PR2 MCP・制作契約（B01〜B02）**:
+  - **B01（MCP `artifact_create` 形式別 create 能力強制）**: `ArtifactService.createArtifact` に `enforceCreateCapability` オプションを追加し、`builtin-artifact-mcp.ts` の `artifact_create` から有効化。直接 `content` の有無にかかわらず `registry.buildCapabilitiesResponse` の `create` 能力を適用し、`binary`/`media` を `unsupported_by_format` として拒否。ユーザーアップロードや内部取り込み等の汎用バイト列保存は制限しない。
+  - **B02（`rich_save_as_artifact` 形式整合契約）**: `RichContentService.saveBlockAsArtifact`（REST・MCP 共通）で明示 `content` 受け取りを維持しつつ、`content` 省略時は自動変換可能な `json`（ドキュメント JSON）・`md`（Markdown）のみを生成し、自動変換未提供形式（`csv`/`svg`/`txt`/`code`）は `400 CONTENT_REQUIRED` で拒否して Markdown 暗黙保存を廃止。
+- **PR3A 共通 UI・軽量リッチ UI（C01〜C05）**:
+  - **C01（`repeat` 項目入替時の描画会計重複解消）**: `web/src/components/shared-ui/runtime.ts`（`BlockRenderAccounting.pruneRepeatChildren`）および `RichRenderer.tsx`（`RichRepeatView`）で、各 `repeat` 項目パスを `:r/<encodedKey>/` で衝突なく管理し、新項目描画前に消滅項目のサブツリー寄与（ノード数・SVG 要素・配列点数・AST ステップ）を一括除去。残存項目の状態と上限判定を維持しつつ、1,100 件同士の非重複データセット切替を正常動作化。
+  - **C02（グラフ・図解生成 SVG 要素の共通上限計上）**: `shared/rich-svg-accounting.ts`（`countChartSvgElements`・`countDiagramSvgElements`・`wrapDiagramLabel`）を新設し、サーバー動的検証（`server/src/rich/rich-validator.ts`）とブラウザ描画（`RichChartRenderer.tsx`・`NodeEdgeDiagram.tsx`・`runtime.ts` `addSvgElements`）の双方で `chart`/`node_edge_diagram` が生成する SVG 要素数を共通 `maxExpandedSvgElements`（2,000）へ計上。
+  - **C03（`checklist.bindKey` 宣言済み状態キー検証）**: `server/src/rich/rich-validator.ts` で `checklist.bindKey` 指定時に既存 `checkBind` を呼び出し、未宣言キーを `RICH_UNDECLARED_STATE_KEY` として拒否。宣言済みキーの対話型チェックリストおよび `bindKey` 省略の静的チェックリストを維持。
+  - **C04（混在改行での座標統一・内容照合）**: `web/src/components/shared-ui/editor/SourceEditor.tsx` で CodeMirror 内部表現をサーバー `splitLines` と同一の `\n` 論理行へ統一しつつ、編集・保存時のみ原本の LF/CRLF/混在改行を復元保持。`SourceModule.tsx` で `inspectTarget` 応答の `text` と画面上の選択ソース内容（`getSelectedText`）を照合し、不一致対象を確定しない契約へ強化。
+  - **C05（表セル `sourceId` 出典解決）**: `runtime.ts` に共通 `formatRichSource` を抽出し、`RichRenderer.tsx` から `RichDataTable.tsx` へ `doc.sources` を受け渡してセル `sourceId` を出典名・`asOf`・`fetchedAt` へ解決（セル固有日時を優先、欠損値 `null`・`missingReason` 表示を維持）。
+- **検証区分**:
+  - `VERIFIED (REAL RUNTIME)`: `npm run typecheck`、`npm run build`、`server/tests/pr38-audit-round2-fixes.test.ts`（7/7）、`server/tests/rich-state-store.test.ts`（7/7）、`server/tests/pr38-audit-conformance-fixes.test.ts`（16/16）、`server/tests/files-and-projects.test.ts`（4/4）、`server/tests/builtin-artifact-mcp.test.ts`（17/17、skip 3）、`server/tests/rich-security-negative.test.ts`（8/8）、`server/tests/pr38-rich-svg-contract.test.ts`（3/3）、`server/tests/pr38-history-and-target-regressions.test.ts`（16/16）。
+  - `VERIFIED (REAL CHROMIUM PLAYWRIGHT)`: `e2e/pr38-audit-round2-ui.spec.ts`（4/4: C01・C02・C04・C05）、`e2e/pr38-rich-contract.spec.ts` + `e2e/pr38-request-regressions.spec.ts`（6/6）（いずれも `pc-chromium`）。
+  - `UNVERIFIED`: `iphone-webkit` プロジェクト、実 `agy acp`、物理 iPhone 実機検証。
+
+
 
