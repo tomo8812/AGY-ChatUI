@@ -22,6 +22,9 @@ interface ScopeContribution {
   svgElements: number;
   dataPoints: number;
   steps: number;
+  deps: ReadonlySet<string>;
+  paused: boolean;
+  visibilityProbe?: () => boolean;
 }
 
 /**
@@ -30,10 +33,10 @@ interface ScopeContribution {
  * RichChart, NodeEdgeDiagram) inside a single RichRenderer block.
  *
  * Each mounted scope (identified by its deterministic node path) owns its own
- * contribution slot. Re-rendering a scope replaces only its own previous
- * contribution while preserving all sibling scopes, preventing both:
- *   1. Cross-node/cross-lazy budget evasion (total <= block ceilings), and
- *   2. False drift from React StrictMode double-renders or partial slider updates.
+ * contribution slot. Before React renders a new state version, invalidated
+ * scopes whose subscribed projection keys changed are cleared atomically so
+ * old and new generation contributions are never mixed during sibling updates,
+ * while unaffected or paused scopes retain their valid contributions.
  */
 export class BlockRenderAccounting {
   private readonly scopes = new Map<string, ScopeContribution>();
@@ -94,9 +97,70 @@ export class BlockRenderAccounting {
     }
   }
 
-  beginScope(scopePath: string): RenderCycle {
+  setScopePaused(scopePath: string, paused: boolean): void {
+    const own = this.scopes.get(scopePath);
+    if (own) own.paused = paused;
+    const lazy = this.scopes.get(scopePath + ':lazy');
+    if (lazy) lazy.paused = paused;
+  }
+
+  invalidateKeys(changedKeys: ReadonlySet<string>): void {
+    if (changedKeys.size === 0) return;
+    const hasChangedDep = (deps: ReadonlySet<string>): boolean => {
+      for (const dep of deps) {
+        if (changedKeys.has(dep)) return true;
+      }
+      return false;
+    };
+
+    for (const [scopePath, slot] of [...this.scopes.entries()]) {
+      if (!this.scopes.has(scopePath)) continue;
+      if (slot.paused || !hasChangedDep(slot.deps)) continue;
+
+      if (scopePath.endsWith(':visible')) {
+        const parentPrefix = scopePath.slice(0, -':visible'.length);
+        let staysVisible = true;
+        if (slot.visibilityProbe) {
+          try {
+            staysVisible = slot.visibilityProbe();
+          } catch {
+            staysVisible = false;
+          }
+        }
+        this.removeScope(scopePath);
+        if (!staysVisible) {
+          this.removeSubtree(parentPrefix);
+        }
+      } else if (scopePath.endsWith(':repeat')) {
+        const repeatPrefix = scopePath.slice(0, -':repeat'.length) + ':r/';
+        this.removeScope(scopePath);
+        for (const [childKey, childSlot] of [...this.scopes.entries()]) {
+          if (!childSlot.paused && childKey.startsWith(repeatPrefix)) {
+            this.removeScope(childKey);
+          }
+        }
+      } else {
+        this.removeScope(scopePath);
+        const lazyKey = scopePath + ':lazy';
+        const lazySlot = this.scopes.get(lazyKey);
+        if (lazySlot && !lazySlot.paused) {
+          this.removeScope(lazyKey);
+        }
+      }
+    }
+  }
+
+  beginScope(scopePath: string, deps?: readonly string[], visibilityProbe?: () => boolean): RenderCycle {
     this.removeScope(scopePath);
-    const slot: ScopeContribution = { nodes: 0, svgElements: 0, dataPoints: 0, steps: 0 };
+    const slot: ScopeContribution = {
+      nodes: 0,
+      svgElements: 0,
+      dataPoints: 0,
+      steps: 0,
+      deps: new Set(deps ?? []),
+      paused: false,
+      visibilityProbe,
+    };
     this.scopes.set(scopePath, slot);
     const accounting = this;
     const budget: RichEvalBudget = {

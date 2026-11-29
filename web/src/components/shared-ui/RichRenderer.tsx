@@ -1,11 +1,11 @@
-import React, { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import type { RichBlockRecord, RichDocumentV1, RichNode, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
 import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
 import { MarkdownContent, MermaidBlock, CodeBlock } from '../MarkdownContent';
 import { UnifiedViewerZoomShell } from '../UnifiedViewerZoomShell';
 import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, SearchIcon, SettingsIcon, PlusIcon, CloseIcon, FolderIcon, GaugeIcon, ShieldIcon } from '../Icons';
-import { isValidHttpUrl, validateRichMarkdownContent, parseRichExpr, type ExprAst, type RichEvalContext } from './RichExprEvaluator';
+import { createRichEvalBudget, evaluateRichExpr, isValidHttpUrl, validateRichMarkdownContent, parseRichExpr, type ExprAst, type RichEvalContext } from './RichExprEvaluator';
 import { RichStateStore, type RichStateSnapshot } from './RichStateStore';
 import { runExplicitRichActions, type RichActionHost } from './RichActionRunner';
 import { BlockRenderAccounting, addNode, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
@@ -21,21 +21,21 @@ function CodeDraft({ language, value, onChange }: { language?: string; value: st
   </Suspense>;
 }
 const RichChart=lazy(()=>import('./chart/RichChartRenderer').then(({renderRichChart})=>({
-  default:(props:Parameters<typeof renderRichChart>[0]&{accounting:BlockRenderAccounting;scopePath:string})=>{
-    const cycle=props.accounting.beginScope(props.scopePath);
+  default:(props:Parameters<typeof renderRichChart>[0]&{accounting:BlockRenderAccounting;scopePath:string;deps:readonly string[]})=>{
+    const cycle=props.accounting.beginScope(props.scopePath,props.deps);
     return renderRichChart({...props,cycle});
   },
 })));
 const SvgScene=lazy(()=>import('./diagram/SvgSceneRenderer').then(({renderSvgScene})=>({
-  default:(props:{args:Parameters<typeof renderSvgScene>;accounting:BlockRenderAccounting;scopePath:string})=>{
-    const cycle=props.accounting.beginScope(props.scopePath);
+  default:(props:{args:Parameters<typeof renderSvgScene>;accounting:BlockRenderAccounting;scopePath:string;deps:readonly string[]})=>{
+    const cycle=props.accounting.beginScope(props.scopePath,props.deps);
     const [node,c,_unusedCycle,prefix,dispatch]=props.args;
     return renderSvgScene(node,c,cycle,prefix,dispatch);
   },
 })));
 const NodeEdgeDiagram=lazy(()=>import('./diagram/NodeEdgeDiagram').then(({renderNodeEdgeDiagram})=>({
-  default:(props:{args:Parameters<typeof renderNodeEdgeDiagram>;accounting:BlockRenderAccounting;scopePath:string})=>{
-    const cycle=props.accounting.beginScope(props.scopePath);
+  default:(props:{args:Parameters<typeof renderNodeEdgeDiagram>;accounting:BlockRenderAccounting;scopePath:string;deps:readonly string[]})=>{
+    const cycle=props.accounting.beginScope(props.scopePath,props.deps);
     const [node,c,_unusedCycle,select,prefix]=props.args;
     return renderNodeEdgeDiagram(node,c,cycle,select,prefix);
   },
@@ -217,7 +217,7 @@ function RichTitle({value,store,accounting}:{value:RichDocumentV1['title'];store
   const snap=useProjection(store,keys);
   useEffect(()=>()=>accounting.removeScope('title'),[accounting]);
   accounting.setBaseSteps(snap.stats.computedStepsUsed);
-  const cycle=accounting.beginScope('title');
+  const cycle=accounting.beginScope('title',keys);
   return value?<div className="rich-document-title">{text(evaluate(value,store.context(),cycle))}</div>:null;
 }
 function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,actions=noActions,uiStateSnapshot}:RichRendererProps){
@@ -229,6 +229,7 @@ function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,act
   const snapshotKey=useMemo(()=>JSON.stringify(uiStateSnapshot??null),[uiStateSnapshot]);
   const store=useMemo(()=>new RichStateStore(JSON.parse(docKey) as RichDocumentV1,JSON.parse(authKey) as string[],theme,JSON.parse(snapshotKey)),[docKey,authKey,userId,chatId,snapshotKey]);
   const accounting=useMemo(()=>new BlockRenderAccounting(),[store]);
+  useLayoutEffect(()=>store.subscribeBeforeNotify(changedKeys=>accounting.invalidateKeys(changedKeys)),[store,accounting]);
   const [error,setError]=useState<string|null>(null);
   const [copied,setCopied]=useState(false);
   const activeAction=useRef<AbortController|null>(null);
@@ -277,7 +278,7 @@ const RichRepeatView = React.memo(function RichRepeatView({ node, local, path, e
   }, [spec]);
   const snap = useProjection(store, keys);
   accounting.setBaseSteps(snap.stats.computedStepsUsed);
-  const cycle = accounting.beginScope(path + ':repeat');
+  const cycle = accounting.beginScope(path + ':repeat', keys);
   useEffect(() => () => accounting.removeSubtree(path), [accounting, path]);
   const items = repeatContexts(spec, store.context(local.item, local.index, local.aliases), cycle);
   const encodedKeys = new Set(items.map(({ key }) => encodeURIComponent(key)));
@@ -297,7 +298,11 @@ const RichVisibilityGate = React.memo(function RichVisibilityGate(props: NodePro
   const snap = useProjection(store, keys);
   accounting.setBaseSteps(snap.stats.computedStepsUsed);
   const scope = path + ':visible';
-  const cycle = accounting.beginScope(scope);
+  const cycle = accounting.beginScope(
+    scope,
+    keys,
+    () => Boolean(evaluateRichExpr(condition, store.context(local.item, local.index, local.aliases), createRichEvalBudget())),
+  );
   useEffect(() => () => accounting.removeScope(scope), [accounting, scope]);
   if (expression(condition, store.context(local.item, local.index, local.aliases), cycle)) {
     return <RichVisibleNode {...props}/>;
@@ -345,9 +350,10 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
   const snap=useProjection(store,paused?emptyProjection:keys);
   const lastPaint=useRef<React.ReactElement|null>(null);
   // Keep the mounted subtree and its local controls while releasing live subscriptions.
-  if(paused)return lastPaint.current;
+  if(paused){accounting.setScopePaused(path,true);return lastPaint.current;}
+  accounting.setScopePaused(path,false);
   accounting.setBaseSteps(snap.stats.computedStepsUsed);
-  const cycle:RenderCycle=accounting.beginScope(path);
+  const cycle:RenderCycle=accounting.beginScope(path,keys);
   const c=store.context(local.item,local.index,local.aliases);
   const source=(id:string|undefined,asOf?:string,fetchedAt?:string)=>formatRichSource(doc.sources,id,asOf,fetchedAt);
     const renderNode=(child:RichNode,_context:RichEvalContext,childPath:string)=><RichNodeView node={child} local={local} path={childPath} environment={environment}/>;
@@ -395,9 +401,9 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
       case 'data_table':{const rows=safeArray<Record<string,RichPrimitive|RichCellObject>>(v(node.rows),cycle,Math.max(1,node.columns?.length??1));body=<RichDataTable node={node} rows={rows} sources={doc.sources} onSelect={node.selectedRowBind||node.onRowSelect?.length?(row,index)=>select(node.selectedRowBind,index,node.onRowSelect,{...c,item:row,index}):undefined}/>;break}
       case 'source_attribution':body=<SourceAttribution compact={node.compact} sources={(doc.sources??[]).filter(s=>!node.sourceIds||node.sourceIds.includes(s.id))}/>;break;
       case 'mermaid':body=<MermaidBlock code={label(v(node.code))} strictRich/>;break;
-      case 'svg_scene':body=<SvgScene args={[node,c,cycle,unique,dispatch]} accounting={accounting} scopePath={path+':lazy'}/>;break;
-      case 'node_edge_diagram':body=<NodeEdgeDiagram args={[node,c,cycle,select,unique]} accounting={accounting} scopePath={path+':lazy'}/>;break;
-      case 'chart':body=<RichChart node={node} sources={doc.sources} context={c} cycle={cycle} select={select} clipId={unique+'-clip'} accounting={accounting} scopePath={path+':lazy'}/>;break;
+      case 'svg_scene':body=<SvgScene args={[node,c,cycle,unique,dispatch]} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
+      case 'node_edge_diagram':body=<NodeEdgeDiagram args={[node,c,cycle,select,unique]} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
+      case 'chart':body=<RichChart node={node} sources={doc.sources} context={c} cycle={cycle} select={select} clipId={unique+'-clip'} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
       case 'button':{
         const Icon=richIcon(node.icon);
         body=<button type="button" ref={popoverTrigger?.ref} aria-expanded={popoverTrigger?.expanded} aria-controls={popoverTrigger?.controls}

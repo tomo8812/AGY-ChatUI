@@ -40,6 +40,7 @@ export class RichStateStore {
   private readonly listeners = new Set<Listener>();
   private readonly keyListeners = new Map<string, Set<Listener>>();
   private readonly projectionListeners = new Map<string, Set<Listener>>();
+  private readonly beforeNotifyListeners = new Set<(changedKeys: ReadonlySet<string>) => void>();
   private snapshot: RichStateSnapshot;
   private subtreeCache: RichSubtreeCache | undefined;
   private computedStepsByKey: Map<string, number> | undefined;
@@ -108,6 +109,12 @@ export class RichStateStore {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
+
+  /** Subscribe to changed projection keys synchronously before React listeners trigger re-renders. */
+  subscribeBeforeNotify(listener: (changedKeys: ReadonlySet<string>) => void): () => void {
+    this.beforeNotifyListeners.add(listener);
+    return () => { this.beforeNotifyListeners.delete(listener); };
+  }
 
   /** Subscribe to one state key; unrelated state writes do not notify this listener. */
   subscribeKey(key: string, listener: Listener): () => void {
@@ -213,8 +220,10 @@ export class RichStateStore {
     });
 
     this.snapshot = nextSnapshot;
+    const changedKeys = new Set<string>();
     const pending = new Set<Listener>();
     const notify = (key: string) => {
+      changedKeys.add(key);
       for (const listener of this.projectionListeners.get(key) ?? []) pending.add(listener);
     };
     for (const key of Object.keys(frozenState)) {
@@ -230,6 +239,9 @@ export class RichStateStore {
       }
     }
     if (previous.theme !== theme) notify('theme');
+    if (changedKeys.size > 0) {
+      for (const listener of [...this.beforeNotifyListeners]) listener(changedKeys);
+    }
     for (const listener of pending) listener();
     for (const [key, listeners] of this.keyListeners) {
       if (!Object.is(previous.state[key], frozenState[key])) {

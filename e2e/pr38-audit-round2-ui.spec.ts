@@ -98,6 +98,54 @@ test('C02: browser renderer enforces shared 2,000 SVG element ceiling on chart a
   await expect(page.locator('.error-box')).toHaveCount(1);
 });
 
+test('C01/C02: swapping SVG weight across surviving sibling charts (100<->800) and visibleWhen subtrees does not mix old and new generations', async ({ page }, info) => {
+  test.skip(info.project.name !== 'pc-chromium');
+  const small = Array.from({ length: 100 }, (_, i) => i + 1);
+  const large = Array.from({ length: 800 }, (_, i) => i + 1);
+
+  await mountRich(
+    page,
+    [
+      { id: 'sw', type: 'toggle', label: 'Swap Charts', bind: 'swap' },
+      {
+        id: 'chartA',
+        type: 'chart',
+        chartType: 'line',
+        series: [{ key: 'a', label: 'Chart A', data: { expr: '$state.swap ? $state.large : $state.small' } }],
+      },
+      {
+        id: 'chartB',
+        type: 'chart',
+        chartType: 'line',
+        series: [{ key: 'b', label: 'Chart B', data: { expr: '$state.swap ? $state.small : $state.large' } }],
+      },
+    ],
+    {
+      swap: false,
+      small,
+      large,
+    },
+  );
+
+  const chartA = page.locator('[data-rich-node-id="chartA"] circle');
+  const chartB = page.locator('[data-rich-node-id="chartB"] circle');
+  await expect(chartA).toHaveCount(100);
+  await expect(chartB).toHaveCount(800);
+  await expect(page.locator('.error-box')).toHaveCount(0);
+
+  // Swap: chartA grows 100->800 while chartB shrinks 800->100 simultaneously
+  await page.getByRole('switch', { name: 'Swap Charts' }).click();
+  await expect(chartA).toHaveCount(800);
+  await expect(chartB).toHaveCount(100);
+  await expect(page.locator('.error-box')).toHaveCount(0);
+
+  // Swap back: chartA shrinks 800->100 while chartB grows 100->800
+  await page.getByRole('switch', { name: 'Swap Charts' }).click();
+  await expect(chartA).toHaveCount(100);
+  await expect(chartB).toHaveCount(800);
+  await expect(page.locator('.error-box')).toHaveCount(0);
+});
+
 test('C05: RichDataTable resolves cell sourceId to source name, asOf, fetchedAt with cell-level timestamp priority', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
