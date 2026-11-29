@@ -887,6 +887,30 @@ with zipfile.ZipFile(f_3d_mut_in) as pkg:
         rej_3d = True
 assert rej_3d, "Interfering 3D ref shift at row 1 on Sheet2 must raise UnsupportedStructuralMutation"
 
+# --- Batch set_cell + duplicate_sheet: duplicated sheet MUST invalidate downstream formulas of edited cell while keeping unrelated caches ---
+f_dup_in = Path(${JSON.stringify(tmp)}) / "item_dup_batch_in.xlsx"
+f_dup_out = Path(${JSON.stringify(tmp)}) / "item_dup_batch_out.xlsx"
+f_dup_in.write_bytes(make_xlsx())
+with zipfile.ZipFile(f_dup_in) as pkg:
+    worker.edit_workbook(
+        pkg,
+        [
+            {"op": "xlsx.set_cell", "sheetPart": "xl/worksheets/sheet1.xml", "address": "A1", "value": 99},
+            {"op": "xlsx.duplicate_sheet", "sheetId": "1", "name": "Sheet1Copy"},
+        ],
+        f_dup_out,
+    )
+with zipfile.ZipFile(f_dup_out) as pkg:
+    sheets_after = worker.workbook_sheets(pkg, {}, {})
+    copy_sheet = next(s for s in sheets_after if s["name"] == "Sheet1Copy")
+    copy_cells = {c["address"]: c for c in worker.read_workbook_range(pkg, {"sheetId": copy_sheet["id"], "rangeA1": "A1:C2"})["cells"]}
+    assert copy_cells["A1"]["value"] == "99", f"Copied A1 should have new value 99: {copy_cells['A1']}"
+    assert copy_cells["A2"]["formulaStatus"] == "unevaluated_unsupported", f"Copied A2 (=A1*2) must be invalidated after set_cell+duplicate_sheet: {copy_cells['A2']}"
+    assert copy_cells["C1"]["formulaStatus"] == "cached_existing" and copy_cells["C1"]["value"] == "10", f"Unrelated copied C1 (=B1+5) must keep cached value 10: {copy_cells['C1']}"
+    orig_cells = {c["address"]: c for c in worker.read_workbook_range(pkg, {"sheetId": "1", "rangeA1": "A1:C2"})["cells"]}
+    assert orig_cells["A2"]["formulaStatus"] == "unevaluated_unsupported"
+    assert orig_cells["C1"]["formulaStatus"] == "cached_existing" and orig_cells["C1"]["value"] == "10"
+
 print("XLSX_B03_B04_OK")
 `;
     const pyBin = fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3';

@@ -1178,7 +1178,7 @@ def update_sheet_metadata(package, replacements, additions, removed, operation):
         sheet_id = max([0] + [int(s.attrib["sheetId"]) for s in sheets]) + 1
         node = XML.SubElement(sheets, tag(SPREADSHEET, "sheet"), name=new_name, sheetId=str(sheet_id))
         node.set(tag(OFFICE_REL, "id"), rid)
-        return
+        return str(sheet_id), target
     if op in {"xlsx.remove_empty_sheet", "xlsx.remove_sheet"}:
         if len(sheets) == 1 or not any(node is not sheet and node.get("state", "visible") == "visible" for node in sheets):
             raise ValueError("One worksheet must remain visible")
@@ -1544,10 +1544,14 @@ def edit_workbook(package, operations, output):
                   "xlsx.remove_sheet", "xlsx.duplicate_sheet", "xlsx.set_sheet_visibility", "xlsx.set_defined_name"}:
             sheets_before = workbook_sheets(package, replacements, additions)
             removed_sheet_name = None
-            if op in {"xlsx.remove_sheet", "xlsx.remove_empty_sheet"}:
+            source_sheet_part = None
+            if op in {"xlsx.remove_sheet", "xlsx.remove_empty_sheet", "xlsx.duplicate_sheet"}:
                 found_before = next((s for s in sheets_before if s["id"] == str(operation.get("sheetId"))), None)
                 if found_before is not None:
-                    removed_sheet_name = found_before["name"].lower()
+                    if op == "xlsx.duplicate_sheet":
+                        source_sheet_part = found_before["part"]
+                    else:
+                        removed_sheet_name = found_before["name"].lower()
             created_sheet = update_sheet_metadata(package, replacements, additions, removed, operation)
             if draft_sheet is not None:
                 if created_sheet is not None:
@@ -1565,9 +1569,17 @@ def edit_workbook(package, operations, output):
                     removed_sheet_names.add(removed_sheet_name)
                     changed_regions.add((removed_sheet_name, 1, 1, 1048576, 16384))
             elif op in {"xlsx.add_sheet", "xlsx.duplicate_sheet"} and created_sheet is not None:
+                dup_part = created_sheet[1]
+                if op == "xlsx.duplicate_sheet" and source_sheet_part is not None:
+                    for s_part, r, c in list(changed_cells):
+                        if s_part == source_sheet_part:
+                            changed_cells.add((dup_part, r, c))
+                    for s_part, r1, c1, r2, c2 in list(changed_regions):
+                        if s_part == source_sheet_part:
+                            changed_regions.add((dup_part, r1, c1, r2, c2))
                 new_name_lower = str(operation.get("name", "")).lower()
                 if new_name_lower in removed_sheet_names:
-                    changed_regions.add((created_sheet[1], 1, 1, 1048576, 16384))
+                    changed_regions.add((dup_part, 1, 1, 1048576, 16384))
             continue
         if op in {"xlsx.set_merge", "xlsx.add_conditional_format", "xlsx.set_data_validation", "xlsx.set_auto_filter",
                   "xlsx.set_page_setup", "xlsx.set_column_width", "xlsx.set_row_height", "xlsx.set_freeze_panes"}:
