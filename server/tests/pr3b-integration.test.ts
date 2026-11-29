@@ -3,6 +3,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TARGET_SELECTOR_REGISTRY } from '../../shared/target-selection-registry.js';
 import type { RichDocumentV1 } from '../../shared/rich-schema.js';
+import { ArtifactError } from '../src/artifacts/errors.js';
+import { replaceLineRangePreservingLineEndings } from '../src/artifacts/adapters/base.js';
 import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -444,6 +446,35 @@ describe('PR3B Full Format Expansion, Target Selection, Project Working Copy & C
       // Strip single-line and block comments so technical comments aren't flagged
       const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
       expect(codeOnly, `${relPath} must not expose internal IDs/tools/phase names in UI`).not.toMatch(forbiddenUserStrings);
+    }
+  });
+
+  it('rejects out-of-bounds or invalid line ranges in replaceLineRangePreservingLineEndings without mutating the last line', () => {
+    const doc = 'alpha\r\nbeta\ngamma';
+    expect(replaceLineRangePreservingLineEndings(doc, 2, 2, 'BETA')).toBe('alpha\r\nBETA\ngamma');
+    expect(replaceLineRangePreservingLineEndings(doc, 1, 3, 'ALL')).toBe('ALL');
+
+    const invalidCases: Array<[number, number]> = [
+      [4, 4],   // startLine > lineCount (must NOT silently clamp to line 3)
+      [10, 12], // both beyond EOF
+      [2, 4],   // endLine > lineCount
+      [0, 1],   // startLine < 1
+      [-1, 2],  // negative startLine
+      [3, 2],   // endLine < startLine
+      [Number.NaN, 1],
+      [1, Number.POSITIVE_INFINITY],
+      [1.5, 2],
+    ];
+    for (const [startLine, endLine] of invalidCases) {
+      let caught: unknown;
+      try {
+        replaceLineRangePreservingLineEndings(doc, startLine, endLine, 'SHOULD_NOT_APPLY');
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(ArtifactError);
+      expect((caught as ArtifactError).code).toBe('INVALID_LINE_RANGE');
+      expect((caught as ArtifactError).statusCode).toBe(400);
     }
   });
 });

@@ -124,10 +124,22 @@ export function replaceLineRangePreservingLineEndings(
   }
   spans.push({ start: lineStart, contentEnd: text.length });
 
-  const startLine = Math.max(1, Number.isFinite(startLineRaw) ? Math.trunc(startLineRaw) : 1);
-  const endLine = Math.min(spans.length, Math.max(startLine, Number.isFinite(endLineRaw) ? Math.trunc(endLineRaw) : startLine));
-  const replaceStart = spans[startLine - 1].start;
-  const replaceEnd = spans[endLine - 1].contentEnd;
+  if (
+    !Number.isInteger(startLineRaw) ||
+    !Number.isInteger(endLineRaw) ||
+    startLineRaw < 1 ||
+    endLineRaw < startLineRaw ||
+    startLineRaw > spans.length ||
+    endLineRaw > spans.length
+  ) {
+    throw new ArtifactError(
+      'INVALID_LINE_RANGE',
+      `Line range [${startLineRaw}, ${endLineRaw}] is out of bounds for document with ${spans.length} line(s).`,
+      400
+    );
+  }
+  const replaceStart = spans[startLineRaw - 1].start;
+  const replaceEnd = spans[endLineRaw - 1].contentEnd;
   return text.slice(0, replaceStart) + replacementContent + text.slice(replaceEnd);
 }
 

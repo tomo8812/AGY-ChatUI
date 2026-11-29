@@ -1,5 +1,8 @@
 import React, { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import DOMPurify from 'dompurify';
+import katex from 'katex';
 import type { RichBlockRecord, RichDocumentV1, RichNode, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
+import { countEmbeddedSvgElementsInMarkup } from '../../../../shared/rich-svg-accounting';
 import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
 import { MarkdownContent, MermaidBlock, CodeBlock } from '../MarkdownContent';
@@ -8,7 +11,7 @@ import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, SearchIc
 import { createRichEvalBudget, evaluateRichExpr, isValidHttpUrl, validateRichMarkdownContent, parseRichExpr, type ExprAst, type RichEvalContext } from './RichExprEvaluator';
 import { RichStateStore, type RichStateSnapshot } from './RichStateStore';
 import { runExplicitRichActions, type RichActionHost } from './RichActionRunner';
-import { BlockRenderAccounting, addNode, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
+import { BlockRenderAccounting, addNode, addSvgElements, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
 import { RichPopover, RichTooltip, originatesInControl, type RichPopoverTrigger } from './display/RichOverlays';
 import { RichBadge, toneClass } from './display/RichBadge';
 import './rich-ui.css';
@@ -21,6 +24,92 @@ function isSubmittableInput(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement) || target.tagName !== 'INPUT') return false;
   const inputType = (target.getAttribute('type') ?? '').toLowerCase();
   return SUBMITTABLE_INPUT_TYPES.has(inputType);
+}
+
+const FORBIDDEN_MATH_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'foreignobject', 'image', 'use']);
+const SVG_ATTR_MAP: Record<string, string> = {
+  viewbox: 'viewBox',
+  preserveaspectratio: 'preserveAspectRatio',
+  'stroke-width': 'strokeWidth',
+  'stroke-linecap': 'strokeLinecap',
+  'stroke-linejoin': 'strokeLinejoin',
+  'stroke-dasharray': 'strokeDasharray',
+  'stroke-dashoffset': 'strokeDashoffset',
+  'fill-rule': 'fillRule',
+  'clip-rule': 'clipRule',
+  'fill-opacity': 'fillOpacity',
+  'stroke-opacity': 'strokeOpacity',
+  'font-size': 'fontSize',
+  'font-family': 'fontFamily',
+  'font-weight': 'fontWeight',
+  'text-anchor': 'textAnchor',
+  'dominant-baseline': 'dominantBaseline',
+  'xlink:href': 'xlinkHref',
+  tabindex: 'tabIndex',
+};
+
+function parseInlineCssStyle(styleText: string): React.CSSProperties {
+  const result: Record<string, string> = {};
+  for (const decl of styleText.split(';')) {
+    const colon = decl.indexOf(':');
+    if (colon <= 0) continue;
+    const rawProp = decl.slice(0, colon).trim();
+    const rawVal = decl.slice(colon + 1).trim();
+    if (!rawProp || !rawVal || /expression|url\s*\(|javascript:/i.test(rawVal)) continue;
+    const prop = rawProp.startsWith('--')
+      ? rawProp
+      : rawProp.toLowerCase().replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+    result[prop] = rawVal;
+  }
+  return result as React.CSSProperties;
+}
+
+function domNodeToReact(node: Node, key: string): React.ReactNode {
+  if (node.nodeType === 3) {
+    return node.textContent;
+  }
+  if (node.nodeType !== 1) return null;
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+  if (FORBIDDEN_MATH_TAGS.has(tag)) return null;
+
+  const props: Record<string, unknown> = { key };
+  for (const attr of Array.from(el.attributes)) {
+    const lower = attr.name.toLowerCase();
+    if (lower.startsWith('on')) continue;
+    if ((lower === 'href' || lower === 'xlink:href') && /^\s*(?:javascript|vbscript|data):/i.test(attr.value)) continue;
+    if (lower === 'class') {
+      props.className = attr.value;
+    } else if (lower === 'style') {
+      props.style = parseInlineCssStyle(attr.value);
+    } else if (lower.startsWith('aria-') || lower.startsWith('data-')) {
+      props[lower] = attr.value;
+    } else if (SVG_ATTR_MAP[lower]) {
+      props[SVG_ATTR_MAP[lower]] = attr.value;
+    } else {
+      props[attr.name] = attr.value;
+    }
+  }
+  const children: React.ReactNode[] = [];
+  let idx = 0;
+  for (const child of Array.from(el.childNodes)) {
+    const rendered = domNodeToReact(child, `${key}.${idx++}`);
+    if (rendered !== null && rendered !== undefined) {
+      children.push(rendered);
+    }
+  }
+  return React.createElement(tag, props, children.length > 0 ? children : undefined);
+}
+
+function renderSanitizedMathToReact(html: string): React.ReactNode {
+  if (!html) return null;
+  if (typeof DOMParser === 'undefined') return html;
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return Array.from(doc.body.childNodes).map((child, i) => domNodeToReact(child, `m${i}`));
+  } catch {
+    return null;
+  }
 }
 
 function RichMathBlock({
@@ -36,14 +125,43 @@ function RichMathBlock({
   scopePath: string;
   deps: readonly string[];
 }) {
-  const mathMarkdown = displayMode ? `$$\n${tex}\n$$` : `$${tex}$`;
+  const subscribeInvalidation = React.useCallback(
+    (cb: () => void) => accounting.subscribeInvalidation(cb),
+    [accounting]
+  );
+  const getInvalidationVersion = React.useCallback(
+    () => accounting.getInvalidationVersion(),
+    [accounting]
+  );
+  useSyncExternalStore(subscribeInvalidation, getInvalidationVersion, getInvalidationVersion);
+
+  const renderedHtml = useMemo(() => {
+    const raw = katex.renderToString(tex, {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+      maxExpand: 1000,
+    });
+    return DOMPurify.sanitize(raw, {
+      USE_PROFILES: { html: true, mathMl: true, svg: true },
+      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'foreignObject', 'image', 'use'],
+    });
+  }, [tex, displayMode]);
+
+  const svgCount = useMemo(() => countEmbeddedSvgElementsInMarkup(renderedHtml), [renderedHtml]);
+  const renderedNodes = useMemo(() => renderSanitizedMathToReact(renderedHtml), [renderedHtml]);
+
+  useEffect(() => () => accounting.removeScope(scopePath), [accounting, scopePath]);
+
+  const cycle = accounting.beginScope(scopePath, deps);
+  if (svgCount > 0) {
+    addSvgElements(cycle, svgCount);
+  }
+
   return (
     <div className={displayMode ? 'rich-math rich-math-display' : 'rich-math rich-math-inline'}>
-      <MarkdownContent
-        content={mathMarkdown}
-        strictRich
-        richSvgAccounting={{ accounting, scopePath, deps }}
-      />
+      {renderedNodes}
     </div>
   );
 }

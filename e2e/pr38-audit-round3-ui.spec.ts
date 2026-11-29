@@ -533,3 +533,103 @@ test('C06: jumping to a saved edit request clears previous confirmed target in E
   await expect(page.locator('.workspace-inspector')).not.toContainText('1–3 行');
 });
 
+test('C05 (real browser): KaTeX SVG-only accounting distinguishes HTML/MathML from SVG across math_block, markdown, and diagrams', async ({ page }, info) => {
+  test.skip(info.project.name !== 'pc-chromium');
+
+  // 1) Multiple SVG-free math_block formulas + SVG-free Markdown math + 2,000-element svg_scene (1,000 rects * 2 with tooltip)
+  // Must ALL render cleanly because HTML/MathML KaTeX elements do NOT consume SVG budget.
+  await mountRich(
+    page,
+    [
+      {
+        id: 'scene-2000',
+        type: 'svg_scene',
+        viewBox: '0 0 100 100',
+        elements: [
+          {
+            id: 'r',
+            tag: 'rect',
+            repeat: { itemsExpr: '$state.items', as: 'it', keyField: 'id' },
+            attrs: { x: 0, y: 0, width: 1, height: 1 },
+            tooltip: { expr: '"tip " + it.id' },
+          },
+        ],
+      },
+      {
+        id: 'plain-math',
+        type: 'math_block',
+        repeat: { itemsExpr: '$state.plainFormulas', as: 'f', keyField: 'id' },
+        tex: { expr: 'f.tex' },
+      },
+      {
+        id: 'plain-md',
+        type: 'markdown',
+        content: 'Inline $x^2 + y^2 = z^2$ and block:\n\n$$\n\\frac{a+b}{c+d}\n$$\n',
+      },
+    ],
+    {
+      items: Array.from({ length: 1000 }, (_, i) => ({ id: String(i) })),
+      plainFormulas: Array.from({ length: 8 }, (_, i) => ({
+        id: `eq-${i}`,
+        tex: `x_${i}^2 + y_${i}^2 = \\frac{${i + 1}}{2}`,
+      })),
+    },
+  );
+
+  await expect(page.locator('[data-rich-node-id="scene-2000"] svg')).toBeVisible();
+  await expect(page.locator('.rich-math .katex')).toHaveCount(8);
+  await expect(page.locator('[data-rich-node-id="plain-md"] .katex')).toHaveCount(2);
+
+  // 2) SVG-bearing math_block (\sqrt{\frac{a+b}{c+d}} -> 2 SVG elements) + 1,998-element svg_scene = 2,000 (allowed)
+  // Enabling SVG-bearing Markdown math (+2 SVG elements -> 2,002) exceeds the shared 2,000 ceiling!
+  await mountRich(
+    page,
+    [
+      {
+        id: 'scene-1998',
+        type: 'svg_scene',
+        viewBox: '0 0 100 100',
+        elements: [
+          {
+            id: 'r',
+            tag: 'rect',
+            repeat: { itemsExpr: '$state.items', as: 'it', keyField: 'id' },
+            attrs: { x: 0, y: 0, width: 1, height: 1 },
+            tooltip: { expr: '"tip " + it.id' },
+          },
+        ],
+      },
+      {
+        id: 'svg-math',
+        type: 'math_block',
+        tex: '\\sqrt{\\frac{a+b}{c+d}}',
+      },
+      {
+        id: 'btn-add-md-svg',
+        type: 'button',
+        label: 'Enable Markdown SVG Math',
+        onClick: [{ type: 'set_state', key: 'showMdSvg', valueExpr: 'true' }],
+      },
+      {
+        id: 'md-svg-math',
+        type: 'markdown',
+        visibleWhen: '$state.showMdSvg',
+        content: '$$\n\\sqrt{\\frac{x+y}{z+w}}\n$$\n',
+      },
+    ],
+    {
+      items: Array.from({ length: 999 }, (_, i) => ({ id: String(i) })),
+      showMdSvg: false,
+    },
+  );
+
+  await expect(page.locator('[data-rich-node-id="scene-1998"] svg')).toBeVisible();
+  await expect(page.locator('[data-rich-node-id="svg-math"] .rich-math svg')).toHaveCount(1);
+
+  // Toggling SVG-bearing Markdown math pushes total to 2,002 > 2,000 -> fails closed
+  await page.getByRole('button', { name: 'Enable Markdown SVG Math' }).click();
+  await expect(page.locator('[data-rich-node-id="md-svg-math"] svg')).toHaveCount(0);
+  await expect(page.locator('[role="alert"]')).toContainText('このコンテンツを表示できません。');
+});
+
+
