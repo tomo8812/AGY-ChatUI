@@ -138,6 +138,13 @@ export class CodeAdapter implements FormatAdapter {
     };
   }
 
+  getMandatoryStructuralChecks(meta: AdapterFileMeta): string[] {
+    const syntax = codeVerificationChecks(meta.filename).filter(
+      (id) => id === 'json_syntax' || id === 'yaml_syntax' || id === 'xml_syntax'
+    );
+    return syntax.length > 0 ? ['code_encoding', ...syntax] : [];
+  }
+
   verify(buffer: Buffer, meta: AdapterFileMeta): AdapterVerifyResult {
     const ids = codeVerificationChecks(meta.filename);
     const input = decodeVerificationText(buffer, ids);

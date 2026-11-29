@@ -399,7 +399,7 @@ export interface XlsxRangeTargetResult {
   expectedRangeValuesHash: string;
   targetContextHash: string;
   expectedOrderKeysHash: string;
-  cells: Array<{ address: string; value: string; formula?: string; type?: string }>;
+  cells: Array<{ address: string; value: string; formula?: string; type?: string; hasCachedValue?: boolean }>;
   snippet: string;
 }
 
@@ -573,6 +573,7 @@ export function readXlsxRangeTarget(
     v: string;
     f: string | null;
     fAttrs: string;
+    hasV: boolean;
   }
   const rangeHash = createHash('sha256').update(`range:${sheet.id}:${parsedRange.canonical}\n`);
   const contextHash = createHash('sha256').update(`context:${sheet.id}:${parsedRange.canonical}\n`);
@@ -594,7 +595,12 @@ export function readXlsxRangeTarget(
       orderKeysHash.update(JSON.stringify([row, entry?.v ?? '', entry?.f ?? null])).update('\n');
     }
     if (entry && snippetCells.length < 1000) {
-      snippetCells.push({ address: a1, value: entry.v, ...(entry.f !== null ? { formula: entry.f } : {}), type: entry.t });
+      snippetCells.push({
+        address: a1,
+        value: entry.v,
+        ...(entry.f !== null ? { formula: entry.f, hasCachedValue: entry.hasV } : {}),
+        type: entry.t,
+      });
     }
   };
   const rangeCells = new Map<string, CellEntry>();
@@ -623,6 +629,7 @@ export function readXlsxRangeTarget(
   let fAttrs = '';
   let sharedFormulaId: string | null = null;
   let hasFormula = false;
+  let hasV = false;
   let isBuf = '';
 
   const attrStr = (attrs: Record<string, { value: string }>, key: string) => attrs[key]?.value ?? '';
@@ -675,6 +682,7 @@ export function readXlsxRangeTarget(
       fAttrs = '';
       sharedFormulaId = null;
       hasFormula = false;
+      hasV = false;
       isBuf = '';
     } else if (inCell && local === 'f') {
       const kind = attrStr(attrs, 't');
@@ -692,6 +700,7 @@ export function readXlsxRangeTarget(
     } else if (inCell && (cellInRange || cellInContext)) {
       if (local === 'v') {
         inV = true;
+        hasV = true;
       } else if (local === 'is') {
         inIs = true;
       } else if (inIs && local === 't') {
@@ -733,6 +742,7 @@ export function readXlsxRangeTarget(
           v: resolvedValue,
           f: hasFormula ? fBuf : null,
           fAttrs: hasFormula ? fAttrs : '',
+          hasV,
         };
         if (cellInContext) contextHash.update(JSON.stringify([cellRow, cellCol, entry])).update('\n');
         if (!cellInRange) {

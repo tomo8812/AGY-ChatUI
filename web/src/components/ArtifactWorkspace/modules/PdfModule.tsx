@@ -60,7 +60,13 @@ export function PdfModule({ artifact, mode, capabilities, target, onTarget, begi
         expectedPageCount: resolvedPageCount,
         expectedPageContentHash: pageHash,
       };
-      let contentCoords: Record<string, unknown> | undefined;
+      let contentCoords: Record<string, unknown> = {
+        pageIndex,
+        unit: 'pt',
+        widthPt: meta.target.widthPt,
+        heightPt: meta.target.heightPt,
+        wholePage: true,
+      };
       if (location && rectPt) {
         if (!regionDigest) {
           throw Error('指定領域の識別情報を取得できませんでした。再度選択してください。');

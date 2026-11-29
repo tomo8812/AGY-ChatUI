@@ -123,6 +123,10 @@ export class SvgAdapter implements FormatAdapter {
     };
   }
 
+  getMandatoryStructuralChecks(_meta: AdapterFileMeta): string[] {
+    return ['svg_encoding', 'svg_xml_syntax'];
+  }
+
   verify(buffer: Buffer, _meta: AdapterFileMeta): AdapterVerifyResult {
     return verifySvg(buffer);
   }

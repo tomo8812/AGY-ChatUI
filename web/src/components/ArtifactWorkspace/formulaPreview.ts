@@ -64,10 +64,32 @@ export async function previewFormulas(options: {
     const cell = await loadCell(sheet, ref.row - 1, ref.col - 1);
     if (cell?.formula === undefined) {
       if (cell?.type === 'e') throw Error('Invalid source cell');
-      const numeric = cell?.type === 'n' || cell?.type == null && typeof cell?.value === 'number';
-      const value = !cell ? null : cell.type === 'b' ? String(cell.value) === '1' :
-        numeric ? Number(cell.value) : String(cell.value ?? '');
-      if (typeof value === 'number' && !Number.isFinite(value)) throw Error('Invalid numeric cell');
+      if (!cell || cell.value === null || cell.value === undefined) {
+        values.set(identity, null);
+        return null;
+      }
+      let value: Primitive;
+      if (cell.type === 'b' || typeof cell.value === 'boolean') {
+        if (typeof cell.value === 'boolean') {
+          value = cell.value;
+        } else if (typeof cell.value === 'number') {
+          value = cell.value !== 0;
+        } else {
+          const normalized = String(cell.value).trim().toLowerCase();
+          if (normalized === '1' || normalized === 'true') value = true;
+          else if (normalized === '0' || normalized === 'false') value = false;
+          else throw Error('Invalid boolean cell');
+        }
+      } else if (
+        cell.type === 'n' ||
+        ((cell.type == null || cell.type === '') &&
+          (typeof cell.value === 'number' || (typeof cell.value === 'string' && cell.value.trim() !== '' && Number.isFinite(Number(cell.value)))))
+      ) {
+        value = Number(cell.value);
+        if (!Number.isFinite(value)) throw Error('Invalid numeric cell');
+      } else {
+        value = String(cell.value);
+      }
       values.set(identity, value);
       return value;
     }

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AppDatabase } from '../db/database.js';
-import { fsyncDir } from '../files/workspace.js';
+import { fsyncDir, fsyncFile } from '../files/workspace.js';
 
 export interface BlobLease {
   sha256: string;
@@ -18,6 +18,11 @@ export interface GcRunSummary {
   skippedLeasedOrPinned: number;
 }
 
+export interface PerUserBlobManagerOptions {
+  fsyncDir?: (dirPath: string) => void;
+  fsyncFile?: (filePath: string) => void;
+}
+
 const DEFAULT_KEEP_REVISIONS_PER_ARTIFACT = 50;
 
 /**
@@ -28,16 +33,74 @@ const DEFAULT_KEEP_REVISIONS_PER_ARTIFACT = 50;
 export class PerUserBlobManager {
   private readonly activeLeases = new Map<string, number>();
   private readonly activePins = new Map<string, number>();
+  private readonly syncedDirs = new Set<string>();
+  private readonly durableBlobs = new Set<string>();
+  private readonly syncDirFn: (dirPath: string) => void;
+  private readonly syncFileFn: (filePath: string) => void;
 
   constructor(
     private readonly historyRoot: string,
-    private readonly maxBytesPerUser: number
+    private readonly maxBytesPerUser: number,
+    options?: PerUserBlobManagerOptions
   ) {
+    this.syncDirFn = options?.fsyncDir ?? fsyncDir;
+    this.syncFileFn = options?.fsyncFile ?? fsyncFile;
+    const existed = fs.existsSync(historyRoot);
     fs.mkdirSync(historyRoot, { recursive: true, mode: 0o700 });
+    if (!existed) {
+      const parent = path.dirname(path.resolve(historyRoot));
+      if (parent && parent !== path.resolve(historyRoot) && fs.existsSync(parent)) {
+        this.syncDirFn(parent);
+      }
+    }
   }
 
   private leaseKey(userId: string, sha256: string): string {
     return `${userId}:${sha256}`;
+  }
+
+  /**
+   * Ensure every directory from `historyRoot` down to `targetDir` exists and that each parent
+   * directory containing a newly created or not-yet-synced child directory is fsynced before returning.
+   */
+  private ensureDurableDirChain(targetDir: string): void {
+    const resolvedRoot = path.resolve(this.historyRoot);
+    const resolvedTarget = path.resolve(targetDir);
+    const rel = path.relative(resolvedRoot, resolvedTarget);
+    const segments = rel ? rel.split(path.sep).filter(Boolean) : [];
+
+    if (!fs.existsSync(resolvedRoot)) {
+      fs.mkdirSync(resolvedRoot, { recursive: true, mode: 0o700 });
+      const rootParent = path.dirname(resolvedRoot);
+      if (rootParent && rootParent !== resolvedRoot && fs.existsSync(rootParent)) {
+        this.syncDirFn(rootParent);
+      }
+      this.syncedDirs.delete(resolvedRoot);
+    }
+
+    let current = resolvedRoot;
+    for (const seg of segments) {
+      const parent = current;
+      const next = path.join(parent, seg);
+      let created = false;
+      if (!fs.existsSync(next)) {
+        try {
+          fs.mkdirSync(next, { mode: 0o700 });
+          created = true;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        }
+      }
+      if (created) {
+        this.syncedDirs.delete(parent);
+        this.syncedDirs.delete(next);
+      }
+      if (!this.syncedDirs.has(parent)) {
+        this.syncDirFn(parent);
+        this.syncedDirs.add(parent);
+      }
+      current = next;
+    }
   }
 
   getUserRoot(userId: string): string {
@@ -50,7 +113,7 @@ export class PerUserBlobManager {
 
   getUserStagingDir(userId: string): string {
     const dir = path.join(this.historyRoot, userId, 'staging');
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    this.ensureDurableDirChain(dir);
     return dir;
   }
 
@@ -100,14 +163,14 @@ export class PerUserBlobManager {
   /**
    * Write blob to `.writing-<uuid>` + fsync, then in a synchronous critical section:
    *   1) Acquire activeLease (+1) FIRST
-   *   2) Publish via rename + fsync(bucketDir)
+   *   2) Publish via rename + fsync(bucketDir) (or verify durability on reuse after prior fsync failure/restart)
    * Caller MUST call `lease.release()` ONLY after Stage T6 DB reference commit (or on abort cleanup).
    */
   putBlobWithLease(userId: string, data: Buffer): BlobLease {
     const sha256 = crypto.createHash('sha256').update(data).digest('hex');
     const finalPath = this.getBlobPath(userId, sha256);
     const bucketDir = path.dirname(finalPath);
-    fs.mkdirSync(bucketDir, { recursive: true, mode: 0o700 });
+    this.ensureDurableDirChain(bucketDir);
 
     const tmpPath = path.join(bucketDir, `.writing-${crypto.randomUUID()}`);
     const fd = fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
@@ -129,10 +192,16 @@ export class PerUserBlobManager {
       if (fs.existsSync(finalPath)) {
         fs.rmSync(tmpPath, { force: true });
         tmpCleaned = true;
+        if (!this.durableBlobs.has(key)) {
+          this.syncFileFn(finalPath);
+          this.syncDirFn(bucketDir);
+          this.durableBlobs.add(key);
+        }
       } else {
         fs.renameSync(tmpPath, finalPath);
         tmpCleaned = true;
-        fsyncDir(bucketDir);
+        this.syncDirFn(bucketDir);
+        this.durableBlobs.add(key);
       }
     } catch (err) {
       // Release lease on failure
@@ -504,6 +573,7 @@ export class PerUserBlobManager {
       }
       try {
         fs.unlinkSync(bf.fullPath);
+        this.durableBlobs.delete(this.leaseKey(userId, bf.sha256));
         deletedBlobs += 1;
         reclaimedBytes += bf.size;
       } catch {

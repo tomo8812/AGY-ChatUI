@@ -151,6 +151,27 @@ export function fsyncDir(dirPath: string): void {
   }
 }
 
+export function fsyncFile(filePath: string): void {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY);
+    fs.fsyncSync(fd);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'EINVAL' && code !== 'EBADF' && code !== 'EROFS') {
+      throw err;
+    }
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
 export function checkSameFilesystem(pathA: string, pathB: string): boolean {
   const statA = fs.statSync(pathA, { bigint: true });
   const statB = fs.statSync(pathB, { bigint: true });
@@ -771,6 +792,79 @@ export function syncProjectFilesToWorkspace(params: {
   return syncedPaths;
 }
 
+export const CODE_OR_TEXT_EXTENSIONS = new Set([
+  '.txt', '.log', '.json', '.jsonc', '.yaml', '.yml', '.toml', '.xml', '.ini', '.env', '.conf',
+  '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.sh', '.bash', '.zsh', '.sql', '.css',
+  '.scss', '.less', '.rs', '.go', '.java', '.kt', '.c', '.cpp', '.h', '.hpp', '.rb', '.php',
+  '.swift', '.dockerfile', '.gitignore',
+]);
+
+const DECLARED_FORMAT_RULES: Record<string, { extensions: string[]; mimeType: string; previewKind: PreviewKind }> = {
+  svg: { extensions: ['.svg'], mimeType: 'image/svg+xml', previewKind: 'svg' },
+  md: { extensions: ['.md', '.markdown', '.mdx'], mimeType: 'text/markdown', previewKind: 'markdown' },
+  markdown: { extensions: ['.md', '.markdown', '.mdx'], mimeType: 'text/markdown', previewKind: 'markdown' },
+  txt: { extensions: ['.txt', '.log'], mimeType: 'text/plain', previewKind: 'code' },
+  csv: { extensions: ['.csv'], mimeType: 'text/csv', previewKind: 'table' },
+  tsv: { extensions: ['.tsv'], mimeType: 'text/tab-separated-values', previewKind: 'table' },
+  json: { extensions: ['.json', '.jsonc'], mimeType: 'application/json', previewKind: 'code' },
+  html: { extensions: ['.html', '.htm'], mimeType: 'text/html', previewKind: 'html' },
+  pdf: { extensions: ['.pdf'], mimeType: 'application/pdf', previewKind: 'pdf' },
+  docx: {
+    extensions: ['.docx'],
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    previewKind: 'docx',
+  },
+  xlsx: {
+    extensions: ['.xlsx'],
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    previewKind: 'table',
+  },
+  pptx: {
+    extensions: ['.pptx'],
+    mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    previewKind: 'pptx',
+  },
+  png: { extensions: ['.png'], mimeType: 'image/png', previewKind: 'image' },
+  jpeg: { extensions: ['.jpg', '.jpeg'], mimeType: 'image/jpeg', previewKind: 'image' },
+  jpg: { extensions: ['.jpg', '.jpeg'], mimeType: 'image/jpeg', previewKind: 'image' },
+  webp: { extensions: ['.webp'], mimeType: 'image/webp', previewKind: 'image' },
+  mermaid: { extensions: ['.mmd', '.mermaid'], mimeType: 'text/plain', previewKind: 'mermaid' },
+  mmd: { extensions: ['.mmd', '.mermaid'], mimeType: 'text/plain', previewKind: 'mermaid' },
+  diff: { extensions: ['.diff', '.patch'], mimeType: 'text/x-diff', previewKind: 'diff' },
+};
+
+export function validateDeclaredFormatFilename(
+  declaredFormat: string,
+  filenameOrRelPath: string
+): { ok: true; mimeType: string; previewKind: PreviewKind } | { ok: false; message: string } {
+  const fmt = declaredFormat.trim().toLowerCase();
+  const base = path.basename(filenameOrRelPath);
+  const ext = path.extname(base).toLowerCase();
+
+  if (fmt === 'code') {
+    if (ext && !CODE_OR_TEXT_EXTENSIONS.has(ext)) {
+      return {
+        ok: false,
+        message: `宣言形式 'code' に対してファイル拡張子 '${ext}' は一致しません。`,
+      };
+    }
+    const detected = detectMimeAndPreviewKind(base, ext ? null : 'text/plain');
+    return { ok: true, mimeType: detected.mimeType, previewKind: 'code' };
+  }
+
+  const rule = DECLARED_FORMAT_RULES[fmt];
+  if (!rule) {
+    return { ok: false, message: `未対応の宣言形式 '${declaredFormat}' です。` };
+  }
+  if (!ext || !rule.extensions.includes(ext)) {
+    return {
+      ok: false,
+      message: `宣言形式 '${fmt}' に対してファイル名 '${base}' の拡張子（${ext || 'なし'}）が一致しません（許可: ${rule.extensions.join(', ')}）。`,
+    };
+  }
+  return { ok: true, mimeType: rule.mimeType, previewKind: rule.previewKind };
+}
+
 export function detectMimeAndPreviewKind(filename: string, providedMime?: string | null): {
   mimeType: string;
   previewKind: PreviewKind;
@@ -789,13 +883,7 @@ export function detectMimeAndPreviewKind(filename: string, providedMime?: string
   if (ext === '.mmd' || ext === '.mermaid') return { mimeType: 'text/plain', previewKind: 'mermaid' };
   if (ext === '.diff' || ext === '.patch') return { mimeType: 'text/x-diff', previewKind: 'diff' };
   if (ext === '.md' || ext === '.markdown' || ext === '.mdx') return { mimeType: 'text/markdown', previewKind: 'markdown' };
-  const codeOrTextExts = new Set([
-    '.txt', '.log', '.json', '.jsonc', '.yaml', '.yml', '.toml', '.xml', '.ini', '.env', '.conf',
-    '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.sh', '.bash', '.zsh', '.sql', '.css',
-    '.scss', '.less', '.rs', '.go', '.java', '.kt', '.c', '.cpp', '.h', '.hpp', '.rb', '.php',
-    '.swift', '.dockerfile', '.gitignore',
-  ]);
-  if (codeOrTextExts.has(ext)) {
+  if (CODE_OR_TEXT_EXTENSIONS.has(ext)) {
     const resolvedMime =
       ext === '.ts' || ext === '.tsx'
         ? 'text/typescript'

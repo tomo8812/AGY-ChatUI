@@ -48,6 +48,11 @@ export interface FormatAdapter {
   readRange(buffer: Buffer, range: Record<string, unknown>, meta: AdapterFileMeta): Record<string, unknown>;
   applyOperations(buffer: Buffer, operations: AdapterOperation[], meta: AdapterFileMeta): AdapterEditResult;
   verify(buffer: Buffer, meta: AdapterFileMeta): AdapterVerifyResult;
+  /**
+   * Verification check IDs that enforce mandatory structural well-formedness before saving AI/MCP edits.
+   * Optional quality/lint checks must not be returned here.
+   */
+  getMandatoryStructuralChecks?(meta: AdapterFileMeta): string[];
   exportAs?(buffer: Buffer, targetFormat: string, meta: AdapterFileMeta): AdapterExportResult;
   resolveTarget(buffer: Buffer, selector: TargetSelector, meta: AdapterFileMeta): TargetResolutionResult;
 }

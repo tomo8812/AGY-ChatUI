@@ -174,12 +174,12 @@ export const MermaidBlock: React.FC<{
     );
     const accountingVersion = useSyncExternalStore(subscribeAccounting, getAccountingVersion);
 
-    // When strictRich accounting is active, never bypass accounting via initial cache state.
+    // When strictRich is active, never bypass accounting via initial cache state.
     const [svgHtml, setSvgHtml] = useState<string | null>(() =>
-      strictRich && richSvgAccounting ? null : (mermaidSvgCache.get(cacheKey) ?? null)
+      strictRich ? null : (mermaidSvgCache.get(cacheKey) ?? null)
     );
     const renderedCacheKeyRef = useRef<string | null>(
-      strictRich && richSvgAccounting ? null : (mermaidSvgCache.has(cacheKey) ? cacheKey : null)
+      strictRich ? null : (mermaidSvgCache.has(cacheKey) ? cacheKey : null)
     );
     const [showSource, setShowSource] = useState(false);
     const [renderError, setRenderError] = useState<string | null>(null);
@@ -198,7 +198,13 @@ export const MermaidBlock: React.FC<{
     // while the evaluated Mermaid code (and therefore cacheKey/svgHtml) remained identical.
     useLayoutEffect(() => {
       const hook = accountingRef.current;
-      if (!strictRich || !hook || !svgHtml || renderedCacheKeyRef.current !== cacheKey) return;
+      if (!strictRich || !svgHtml || renderedCacheKeyRef.current !== cacheKey) return;
+      if (!hook) {
+        renderedCacheKeyRef.current = null;
+        setSvgHtml(null);
+        setRenderError('描画会計コンテキストが不足しているため図を表示できません。');
+        return;
+      }
       if (hook.accounting.hasScope(hook.scopePath)) return;
       const elementCount = countSanitizedSvgMarkupElements(svgHtml);
       try {
@@ -216,11 +222,17 @@ export const MermaidBlock: React.FC<{
     useEffect(() => {
       const commitSvgWithAccounting = (safeSvg: string): boolean => {
         const hook = accountingRef.current;
-        if (!strictRich || !hook) {
+        if (!strictRich) {
           renderedCacheKeyRef.current = cacheKey;
           setSvgHtml(safeSvg);
           setRenderError(null);
           return true;
+        }
+        if (!hook) {
+          renderedCacheKeyRef.current = null;
+          setSvgHtml(null);
+          setRenderError('描画会計コンテキストが不足しているため図を表示できません。');
+          return false;
         }
         const elementCount = countSanitizedSvgMarkupElements(safeSvg);
         try {

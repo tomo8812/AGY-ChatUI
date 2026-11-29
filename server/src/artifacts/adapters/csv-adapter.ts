@@ -244,49 +244,139 @@ function buildXlsxFromRows(rows: string[][], sheetTitle: string): Buffer {
   ]);
 }
 
-export function parseCsvRows(text: string, delimiter: string): string[][] {
+export interface CsvQuoteSyntaxError {
+  code: 'CSV_UNCLOSED_QUOTE' | 'CSV_UNEXPECTED_CHAR_AFTER_QUOTE' | 'CSV_UNESCAPED_QUOTE_IN_FIELD';
+  message: string;
+  row: number;
+  col: number;
+}
+
+export interface CsvParseResult {
+  rows: string[][];
+  quoteErrors: CsvQuoteSyntaxError[];
+}
+
+export function parseCsvDetailed(text: string, delimiter: string): CsvParseResult {
   const rows: string[][] = [];
+  const quoteErrors: CsvQuoteSyntaxError[] = [];
   let row: string[] = [];
   let field = '';
   let fieldStarted = false;
-  let inQuotes = false;
-  const s = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  let state: 'field_start' | 'in_quoted' | 'after_closing_quote' | 'in_unquoted' = 'field_start';
+  let expectLfAfterCr = false;
+  const s = text.startsWith('\uFEFF') ? text.slice(1) : text;
+
+  const pushField = () => {
+    row.push(field);
+    field = '';
+    fieldStarted = false;
+    state = 'field_start';
+  };
+
+  const pushRow = () => {
+    pushField();
+    rows.push(row);
+    row = [];
+  };
 
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
-    if (inQuotes) {
+    if (expectLfAfterCr) {
+      expectLfAfterCr = false;
+      if (ch === '\n') continue;
+    }
+
+    if (state === 'in_quoted') {
       if (ch === '"') {
-        if (s[i + 1] === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
+        state = 'after_closing_quote';
       } else {
         field += ch;
       }
-    } else if (ch === '"') {
-      inQuotes = true;
-      fieldStarted = true;
+      continue;
+    }
+
+    if (state === 'after_closing_quote') {
+      if (ch === '"') {
+        field += '"';
+        state = 'in_quoted';
+      } else if (ch === delimiter) {
+        pushField();
+      } else if (ch === '\r') {
+        pushRow();
+        expectLfAfterCr = true;
+      } else if (ch === '\n') {
+        pushRow();
+      } else {
+        quoteErrors.push({
+          code: 'CSV_UNEXPECTED_CHAR_AFTER_QUOTE',
+          message: `Unexpected character after closing quote at row ${rows.length + 1}, column ${row.length + 1}.`,
+          row: rows.length + 1,
+          col: row.length + 1,
+        });
+        field += ch;
+        state = 'in_unquoted';
+      }
+      continue;
+    }
+
+    if (state === 'field_start') {
+      if (ch === '"') {
+        state = 'in_quoted';
+        fieldStarted = true;
+      } else if (ch === delimiter) {
+        pushField();
+      } else if (ch === '\r') {
+        pushRow();
+        expectLfAfterCr = true;
+      } else if (ch === '\n') {
+        pushRow();
+      } else {
+        field += ch;
+        fieldStarted = true;
+        state = 'in_unquoted';
+      }
+      continue;
+    }
+
+    // state === 'in_unquoted'
+    if (ch === '"') {
+      quoteErrors.push({
+        code: 'CSV_UNESCAPED_QUOTE_IN_FIELD',
+        message: `Unescaped double quote in unquoted field at row ${rows.length + 1}, column ${row.length + 1}.`,
+        row: rows.length + 1,
+        col: row.length + 1,
+      });
+      field += ch;
     } else if (ch === delimiter) {
-      row.push(field);
-      field = '';
-      fieldStarted = false;
-    } else if (ch === '\n' || ch === '\r') {
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = '';
-      fieldStarted = false;
+      pushField();
+    } else if (ch === '\r') {
+      pushRow();
+      expectLfAfterCr = true;
+    } else if (ch === '\n') {
+      pushRow();
     } else {
       field += ch;
     }
   }
+
+  if (state === 'in_quoted') {
+    quoteErrors.push({
+      code: 'CSV_UNCLOSED_QUOTE',
+      message: `Unclosed quoted field at row ${rows.length + 1}, column ${row.length + 1}.`,
+      row: rows.length + 1,
+      col: row.length + 1,
+    });
+  }
+
   if (fieldStarted || field.length > 0 || row.length > 0) {
     row.push(field);
     rows.push(row);
   }
-  return rows;
+  return { rows, quoteErrors };
+}
+
+export function parseCsvRows(text: string, delimiter: string): string[][] {
+  return parseCsvDetailed(text, delimiter).rows;
 }
 
 export function serializeCsvRows(rows: string[][], delimiter: string): string {
@@ -412,27 +502,36 @@ export class CsvAdapter implements FormatAdapter {
     const touchedRegions = new Set<string>();
     let structural = false;
 
+    const requireNonNegativeInt = (raw: unknown, fieldName: string, opName: string): number => {
+      if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0) {
+        throw new ArtifactError('INVALID_OPERATION', `${opName} requires non-negative integer ${fieldName}.`, 400);
+      }
+      return raw;
+    };
+
     for (const op of operations) {
-      if (op.op === 'replace_all' && typeof op.content === 'string') {
+      if (op.op === 'replace_all') {
+        if (typeof op.content !== 'string') {
+          throw new ArtifactError('INVALID_OPERATION', 'replace_all requires string content.', 400);
+        }
         rows = parseCsvRows(op.content, delimiter);
         structural = true;
       } else if (op.op === 'set_cell') {
-        const r = Number(op.row);
-        const c = Number(op.col);
-        if (!Number.isInteger(r) || r < 0 || !Number.isInteger(c) || c < 0) {
-          throw new ArtifactError('INVALID_OPERATION', 'set_cell requires non-negative integer row and col.', 400);
-        }
+        const r = requireNonNegativeInt(op.row, 'row', 'set_cell');
+        const c = requireNonNegativeInt(op.col, 'col', 'set_cell');
         structural ||= r === 0 || r >= rows.length || c >= rows[r].length;
         while (rows.length <= r) rows.push([]);
         while (rows[r].length <= c) rows[r].push('');
         rows[r][c] = String(op.value ?? '');
         touchedRegions.add(`r${r}c${c}`);
-      } else if (op.op === 'set_range' && Array.isArray(op.values)) {
-        const startRow = Number(op.startRow ?? 0);
-        const startCol = Number(op.startCol ?? 0);
+      } else if (op.op === 'set_range') {
+        if (!Array.isArray(op.values) || !op.values.every((srcRow) => Array.isArray(srcRow))) {
+          throw new ArtifactError('INVALID_OPERATION', 'set_range requires values as a 2D array of rows.', 400);
+        }
+        const startRow = op.startRow === undefined ? 0 : requireNonNegativeInt(op.startRow, 'startRow', 'set_range');
+        const startCol = op.startCol === undefined ? 0 : requireNonNegativeInt(op.startCol, 'startCol', 'set_range');
         for (let dr = 0; dr < op.values.length; dr++) {
-          const srcRow = op.values[dr];
-          if (!Array.isArray(srcRow)) continue;
+          const srcRow = op.values[dr] as unknown[];
           const r = startRow + dr;
           structural ||= r === 0 || r >= rows.length || startCol + srcRow.length > rows[r].length;
           while (rows.length <= r) rows.push([]);
@@ -444,18 +543,25 @@ export class CsvAdapter implements FormatAdapter {
           }
         }
       } else if (op.op === 'insert_row') {
-        const idx = Math.max(0, Math.min(rows.length, Number(op.index ?? rows.length)));
+        const rawIdx = op.index === undefined ? rows.length : requireNonNegativeInt(op.index, 'index', 'insert_row');
+        if (op.values !== undefined && !Array.isArray(op.values)) {
+          throw new ArtifactError('INVALID_OPERATION', 'insert_row values must be an array.', 400);
+        }
+        const idx = Math.min(rows.length, rawIdx);
         const values = Array.isArray(op.values) ? op.values.map((v) => String(v ?? '')) : [];
         rows.splice(idx, 0, values);
         structural = true;
       } else if (op.op === 'delete_row') {
-        const idx = Number(op.index);
-        if (Number.isInteger(idx) && idx >= 0 && idx < rows.length) {
+        const idx = requireNonNegativeInt(op.index, 'index', 'delete_row');
+        if (idx < rows.length) {
           rows.splice(idx, 1);
           structural = true;
         }
       } else if (op.op === 'insert_col') {
-        const idx = Math.max(0, Number(op.index ?? 0));
+        const idx = op.index === undefined ? 0 : requireNonNegativeInt(op.index, 'index', 'insert_col');
+        if (op.values !== undefined && !Array.isArray(op.values)) {
+          throw new ArtifactError('INVALID_OPERATION', 'insert_col values must be an array.', 400);
+        }
         const values = Array.isArray(op.values) ? op.values.map((v) => String(v ?? '')) : [];
         rows.forEach((row, ri) => {
           while (row.length < idx) row.push('');
@@ -463,13 +569,11 @@ export class CsvAdapter implements FormatAdapter {
         });
         structural = true;
       } else if (op.op === 'delete_col') {
-        const idx = Number(op.index);
-        if (Number.isInteger(idx) && idx >= 0) {
-          rows.forEach((row) => {
-            if (idx < row.length) row.splice(idx, 1);
-          });
-          structural = true;
-        }
+        const idx = requireNonNegativeInt(op.index, 'index', 'delete_col');
+        rows.forEach((row) => {
+          if (idx < row.length) row.splice(idx, 1);
+        });
+        structural = true;
       } else {
         throw unsupportedOperationError(op.op, 'unsupported_by_format', `CSV adapter does not support op '${op.op}'.`);
       }
@@ -486,13 +590,17 @@ export class CsvAdapter implements FormatAdapter {
     };
   }
 
+  getMandatoryStructuralChecks(_meta: AdapterFileMeta): string[] {
+    return ['csv_encoding', 'csv_quotes'];
+  }
+
   verify(buffer: Buffer, meta: AdapterFileMeta): AdapterVerifyResult {
     const delimiter = detectDelimiter(meta.filename);
     const issues: AdapterVerifyIssue[] = [];
     const checks: AdapterVerifyCheck[] = [];
 
     let validUtf8 = true;
-    let hasBom = buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
+    const hasBom = buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
     let text: string;
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
@@ -534,22 +642,24 @@ export class CsvAdapter implements FormatAdapter {
           : `Detected ${encodingProblems.join(' and ')}.`,
     });
 
-    // Detect unbalanced quotes
-    let quoteCount = 0;
-    for (let i = 0; i < text.length; i++) {
-      if (text[i] === '"') quoteCount += 1;
-    }
-    const unbalancedQuotes = quoteCount % 2 !== 0;
-    if (unbalancedQuotes) {
-      issues.push({ severity: 'error', code: 'CSV_UNBALANCED_QUOTES', message: 'Unbalanced double quotes detected.' });
+    const { rows, quoteErrors } = parseCsvDetailed(text, delimiter);
+    for (const qErr of quoteErrors) {
+      issues.push({
+        severity: 'error',
+        code: qErr.code,
+        message: qErr.message,
+        location: `row:${qErr.row}:col:${qErr.col}`,
+      });
     }
     checks.push({
       id: 'csv_quotes',
-      status: unbalancedQuotes ? 'failed' : 'passed',
-      evidence: unbalancedQuotes ? `Odd number of double quotes (${quoteCount}).` : 'Quotes are balanced.',
+      status: quoteErrors.length > 0 ? 'failed' : 'passed',
+      evidence:
+        quoteErrors.length > 0
+          ? `Detected ${quoteErrors.length} quote syntax error(s) (first: ${quoteErrors[0].code} at row ${quoteErrors[0].row}, col ${quoteErrors[0].col}).`
+          : 'Quotes are syntactically valid.',
     });
 
-    const rows = parseCsvRows(text, delimiter);
     const expectedCols = rows[0]?.length ?? 0;
     let mismatchedRows = 0;
     for (let i = 1; i < rows.length; i++) {

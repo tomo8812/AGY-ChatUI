@@ -24,6 +24,16 @@ const HUNK_OPS = ['replace_hunk', 'remove_hunk'] as const;
 const hunkHeader = (h: ReturnType<typeof parsePatch>[number]['hunks'][number]) =>
   `@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`;
 
+function resolveDiffFilePath(file: { oldFileName?: string; newFileName?: string }): string {
+  const raw =
+    file.newFileName && file.newFileName !== '/dev/null'
+      ? file.newFileName
+      : file.oldFileName && file.oldFileName !== '/dev/null'
+        ? file.oldFileName
+        : file.newFileName || file.oldFileName || '';
+  return raw.replace(/^[ab]\//, '');
+}
+
 function editHunk(source: string, op: AdapterOperation, remove: boolean): string {
   const parsed = parsePatch(source);
   const headers = [...source.matchAll(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@[^\r\n]*(?:\r?\n|$)/gm)];
@@ -33,7 +43,7 @@ function editHunk(source: string, op: AdapterOperation, remove: boolean): string
   })));
   const matches = candidates.filter(({ file, fileIndex, hunk, hunkIndex }) => (
     (op.fileIndex === undefined || fileIndex === op.fileIndex) &&
-    (op.filePath === undefined || (file.newFileName || file.oldFileName || '').replace(/^[ab]\//, '') === op.filePath) &&
+    (op.filePath === undefined || resolveDiffFilePath(file) === op.filePath) &&
     (op.hunkIndex !== undefined ? hunkIndex === op.hunkIndex : typeof op.hunkHeader === 'string' && hunkHeader(hunk) === op.hunkHeader)
   ));
   if (matches.length !== 1 || !matches[0].location ||
@@ -108,6 +118,7 @@ export class DiffAdapter implements FormatAdapter {
       lineCount: splitLines(text).length,
       files: parsed.map((f, fileIndex) => ({
         fileIndex,
+        filePath: resolveDiffFilePath(f),
         oldFileName: f.oldFileName,
         newFileName: f.newFileName,
         hunks: f.hunks.map((h, hunkIndex) => ({
@@ -155,6 +166,10 @@ export class DiffAdapter implements FormatAdapter {
     };
   }
 
+  getMandatoryStructuralChecks(_meta: AdapterFileMeta): string[] {
+    return ['diff_syntax'];
+  }
+
   verify(buffer: Buffer, _meta: AdapterFileMeta): AdapterVerifyResult {
     const text = buffer.toString('utf8');
     const issues: AdapterVerifyIssue[] = [];
@@ -170,7 +185,18 @@ export class DiffAdapter implements FormatAdapter {
         message: err instanceof Error ? err.message : 'Failed to parse diff.',
       });
     }
-    return { ok: !issues.some((i) => i.severity === 'error'), issues };
+    const ok = !issues.some((i) => i.severity === 'error');
+    return {
+      ok,
+      checks: [
+        {
+          id: 'diff_syntax',
+          status: ok ? 'passed' : 'failed',
+          evidence: ok ? 'Valid unified diff syntax.' : issues.map((i) => i.message).join('; '),
+        },
+      ],
+      issues,
+    };
   }
 
   resolveTarget(buffer: Buffer, selector: TargetSelector, _meta: AdapterFileMeta): TargetResolutionResult {
@@ -183,7 +209,7 @@ export class DiffAdapter implements FormatAdapter {
         const parsed = parsePatch(text);
         const matches: string[] = [];
         for (const f of parsed) {
-          const fname = (f.newFileName || f.oldFileName || '').replace(/^[ab]\//, '');
+          const fname = resolveDiffFilePath(f);
           if (filePath && fname !== filePath) continue;
           for (const h of f.hunks) {
             const hdr = `@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`;
@@ -209,8 +235,7 @@ export class DiffAdapter implements FormatAdapter {
         const hunks = parsePatch(text).flatMap(file => file.hunks.map(hunk => ({ file, hunk })));
         if (headers.length !== hunks.length) return { status: 'needs_review', reason: 'diff_parse_error' };
         const matches = hunks.flatMap(({ file, hunk }, index) => {
-          const filePath = (file.newFileName === '/dev/null' ? file.oldFileName : file.newFileName || file.oldFileName || '')
-            ?.replace(/^[ab]\//, '');
+          const filePath = resolveDiffFilePath(file);
           const header = headers[index];
           return filePath === selector.filePath && (hunkHeader(hunk) === selector.hunkHeader || header.line === selector.hunkHeader)
             ? [{ start: header.lineNumber + 1, end: header.lineNumber + hunk.lines.length }] : [];

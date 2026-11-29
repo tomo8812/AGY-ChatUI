@@ -34,14 +34,16 @@ export function PdfNavigationPanel({doc,page,onJump,onClose}:{doc:PDFDocumentPro
   const [outline,setOutline]=useState<OutlineItem[]|null>(null);
   const [text,setText]=useState('');
   const [textLoading,setTextLoading]=useState(false);
+  const SEARCH_RESULTS_PAGE_SIZE = 100;
   const [query,setQuery]=useState('');
   const [hits,setHits]=useState<SearchHit[]>([]);
-  const [scan,setScan]=useState<{done:number;running:boolean;truncated:boolean;errors:number}>({done:0,running:false,truncated:false,errors:0});
+  const [resultsPage,setResultsPage]=useState(0);
+  const [scan,setScan]=useState<{done:number;running:boolean;stopped:boolean;errors:number}>({done:0,running:false,stopped:false,errors:0});
   const [error,setError]=useState('');
   const task=useRef<AbortController|null>(null);
   useEffect(()=>setJump(String(page)),[page]);
   useEffect(()=>{
-    setOutline(null);setHits([]);setText('');setScan({done:0,running:false,truncated:false,errors:0});setError('');
+    setOutline(null);setHits([]);setResultsPage(0);setText('');setScan({done:0,running:false,stopped:false,errors:0});setError('');
     return()=>task.current?.abort();
   },[doc]);
   useEffect(()=>{
@@ -81,10 +83,10 @@ export function PdfNavigationPanel({doc,page,onJump,onClose}:{doc:PDFDocumentPro
   async function search(){
     const q=query.trim().toLocaleLowerCase();if(!q)return;
     task.current?.abort();const controller=new AbortController();task.current=controller;
-    setHits([]);setError('');setScan({done:0,running:true,truncated:false,errors:0});
+    setHits([]);setResultsPage(0);setError('');setScan({done:0,running:true,stopped:false,errors:0});
     let errors=0;const found:SearchHit[]=[];
-    // Scan sequentially, without retaining the entire document in memory.
-    // A bounded result list prevents huge documents from flooding the DOM.
+    // Scan all pages sequentially without retaining full document text in memory.
+    // Results are paginated in the UI so all matching pages remain reachable with bounded DOM size.
     for(let p=1;p<=doc.numPages;p++){
       if(controller.signal.aborted)return;
       try{
@@ -93,11 +95,16 @@ export function PdfNavigationPanel({doc,page,onJump,onClose}:{doc:PDFDocumentPro
         if(i>=0)found.push({page:p,excerpt:value.slice(Math.max(0,i-42),i+q.length+60)});
       }catch{errors++}
       if(controller.signal.aborted)return;
-      const truncated=found.length>=500&&p<doc.numPages;
-      if(p%8===0||p===doc.numPages||truncated){setHits([...found]);setScan({done:p,running:p<doc.numPages&&!truncated,truncated,errors});}
-      if(truncated)break;
+      if(p%8===0||p===doc.numPages){
+        setHits([...found]);
+        setScan({done:p,running:p<doc.numPages,stopped:false,errors});
+      }
     }
   }
+  const totalResultPages = Math.max(1, Math.ceil(hits.length / SEARCH_RESULTS_PAGE_SIZE));
+  const safeResultsPage = Math.min(resultsPage, totalResultPages - 1);
+  const pageStartIdx = safeResultsPage * SEARCH_RESULTS_PAGE_SIZE;
+  const visibleHits = hits.slice(pageStartIdx, pageStartIdx + SEARCH_RESULTS_PAGE_SIZE);
   const first=Math.max(1,Math.min(page-2,doc.numPages-4));
   const numbers=Array.from({length:Math.min(5,doc.numPages)},(_,i)=>first+i);
   return <section className="pdf-navigation-panel" aria-label="PDFナビゲーション">
@@ -107,9 +114,16 @@ export function PdfNavigationPanel({doc,page,onJump,onClose}:{doc:PDFDocumentPro
     {tab==='pages'&&<div className="pdf-thumbnail-list">{numbers.map(n=><Thumbnail key={n} doc={doc} page={n} active={page===n} onClick={()=>onJump(n)}/>)}</div>}
     {tab==='outline'&&<div className="pdf-panel-results">{outline===null?<p className="muted-xs">読み込み中…</p>:!outline.length?<p className="muted-xs">目次はありません。</p>:outline.map((item,i)=><button key={i} type="button" disabled={item.page===undefined} onClick={()=>item.page!==undefined&&onJump(item.page)} style={{paddingInlineStart:8+item.depth*10}}>{item.title}{item.page!==undefined&&' · '+item.page}</button>)}</div>}
     {tab==='search'&&<>
-      <form className="pdf-panel-search" onSubmit={e=>{e.preventDefault();void search()}}><input type="search" aria-label="PDF全文検索" value={query} maxLength={200} onChange={e=>setQuery(e.target.value)}/><button type="submit" className="btn btn-secondary btn-xs" disabled={!query.trim()}>検索実行</button>{scan.running&&<button className="btn btn-ghost btn-xs" type="button" onClick={()=>{task.current?.abort();setScan(s=>({...s,running:false,truncated:true}))}}>停止</button>}</form>
-      <p className="muted-xs" role="status">{scan.done} / {doc.numPages} ページ · {hits.length} 件{scan.truncated?'（途中まで）':''}{scan.errors?' · 読取不可 '+scan.errors+' ページ':''}</p>
-      <div className="pdf-panel-results">{hits.map(hit=><button key={hit.page} type="button" onClick={()=>onJump(hit.page)}><strong>ページ {hit.page}</strong><span>{hit.excerpt}</span></button>)}</div>
+      <form className="pdf-panel-search" onSubmit={e=>{e.preventDefault();void search()}}><input type="search" aria-label="PDF全文検索" value={query} maxLength={200} onChange={e=>setQuery(e.target.value)}/><button type="submit" className="btn btn-secondary btn-xs" disabled={!query.trim()}>検索実行</button>{scan.running&&<button className="btn btn-ghost btn-xs" type="button" onClick={()=>{task.current?.abort();setScan(s=>({...s,running:false,stopped:true}))}}>停止</button>}</form>
+      <p className="muted-xs" role="status">{scan.done} / {doc.numPages} ページ · {hits.length} 件{scan.stopped?'（停止済み）':''}{scan.errors?' · 読取不可 '+scan.errors+' ページ':''}</p>
+      {hits.length > SEARCH_RESULTS_PAGE_SIZE && (
+        <div className="pdf-panel-pagination" role="navigation" aria-label="検索結果ページ移動">
+          <button type="button" className="btn btn-ghost btn-xs" disabled={safeResultsPage === 0} onClick={() => setResultsPage(p => Math.max(0, p - 1))}>前へ</button>
+          <span className="muted-xs">{pageStartIdx + 1}–{Math.min(hits.length, pageStartIdx + SEARCH_RESULTS_PAGE_SIZE)} / {hits.length}</span>
+          <button type="button" className="btn btn-ghost btn-xs" disabled={safeResultsPage >= totalResultPages - 1} onClick={() => setResultsPage(p => Math.min(totalResultPages - 1, p + 1))}>次へ</button>
+        </div>
+      )}
+      <div className="pdf-panel-results">{visibleHits.map(hit=><button key={hit.page} type="button" onClick={()=>onJump(hit.page)}><strong>ページ {hit.page}</strong><span>{hit.excerpt}</span></button>)}</div>
     </>}
     {tab==='text'&&<><p className="muted-xs">ページ {page} の本文</p><textarea aria-label="ページ本文" readOnly value={text} placeholder={textLoading?'読み込み中…':'テキストがありません。'} rows={6}/></>}
   </section>;

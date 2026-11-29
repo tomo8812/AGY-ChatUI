@@ -129,17 +129,12 @@ export class BlockRenderAccounting {
   }
 
   setScopePaused(scopePath: string, paused: boolean, onEvict?: () => void): void {
-    const own = this.scopes.get(scopePath);
-    if (own) {
-      own.paused = paused;
-      if (!paused) own.stale = false;
-      if (onEvict) own.onEvict = onEvict;
-    }
-    const lazy = this.scopes.get(scopePath + ':lazy');
-    if (lazy) {
-      lazy.paused = paused;
-      if (!paused) lazy.stale = false;
-      if (onEvict) lazy.onEvict = onEvict;
+    for (const [key, slot] of this.scopes.entries()) {
+      if (key === scopePath || key.startsWith(scopePath + ':')) {
+        slot.paused = paused;
+        if (!paused) slot.stale = false;
+        if (onEvict) slot.onEvict = onEvict;
+      }
     }
   }
 
@@ -166,10 +161,10 @@ export class BlockRenderAccounting {
     for (const [scopePath, slot] of [...this.scopes.entries()]) {
       if (!this.scopes.has(scopePath)) continue;
       if (!slot.paused || !slot.stale) continue;
-      const basePath = scopePath.endsWith(':lazy') ? scopePath.slice(0, -':lazy'.length) : scopePath;
+      const suffixMatch = scopePath.match(/^(.+?)(?::(?:lazy|math|md|draft-md)(?::.*)?)$/);
+      const basePath = suffixMatch ? suffixMatch[1] : scopePath;
       const onEvict = this.scopes.get(basePath)?.onEvict ?? slot.onEvict;
-      this.removeScope(basePath);
-      this.removeScope(basePath + ':lazy');
+      this.removeSubtree(basePath);
       if (onEvict) {
         queueMicrotask(onEvict);
       }

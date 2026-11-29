@@ -418,6 +418,16 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         return;
       }
       const isPoint = Boolean(!element && contentCoords && typeof contentCoords.xPt === 'number' && typeof contentCoords.yPt === 'number' && size);
+      const resolvedContentCoords =
+        contentCoords ??
+        (!element
+          ? {
+              pageIndex,
+              unit: 'pt',
+              ...(size ? { widthPt: size.widthPt, heightPt: size.heightPt } : {}),
+              wholePage: true,
+            }
+          : undefined);
       onTarget({
         baseRevision: artifact.revision,
         label: element ? label + ' / ' + element.name : isPoint ? label + ' / ピン' : label,
@@ -445,7 +455,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
                 : {}),
             },
         selectedContentSnapshot: (element ? element.text : metadata.shapes.map((item) => item.text).filter(Boolean).join('\n')).slice(0, 50_000),
-        contentCoords,
+        contentCoords: resolvedContentCoords,
       });
     } catch (e) {
       if (isCurrent()) pinState.setPinError(e instanceof Error ? e.message : '対象を識別できません。');
@@ -590,6 +600,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         )}
         <PdfCanvasViewer
           jumpLocation={jumpTarget?.coords}
+          selectedLocation={mode === 'pin' ? target?.contentCoords : undefined}
           documentKey={artifact.id}
           filename={artifact.filename}
           url={buildArtifactContentUrl(artifact, { convertedPdf: true })}
@@ -611,6 +622,8 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
               void pin(clicked, undefined, {
                 pageIndex: location.pageIndex,
                 unit: 'pt',
+                widthPt,
+                heightPt,
                 xPt: location.x * widthPt,
                 yPt: location.y * heightPt,
               });
@@ -676,6 +689,8 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
             }
           } else if (typeof activeSpatialSource.xPt === 'number' && typeof activeSpatialSource.yPt === 'number') {
             slideHighlightArea = { x: activeSpatialSource.xPt / size.widthPt, y: activeSpatialSource.yPt / size.heightPt, width: 0, height: 0 };
+          } else if (activeSpatialSource.wholePage === true) {
+            slideHighlightArea = { x: 0, y: 0, width: 1, height: 1 };
           }
         }
         return <div className="workspace-slide" ref={stage} style={{aspectRatio:size.widthPt+'/'+size.heightPt,'--slide-ratio':size.widthPt/size.heightPt} as React.CSSProperties} data-slide-canvas="true" data-slide-id={slide?.id} data-scene-ready={sceneReady} data-preview-ready={previewReady?'true':'false'}>

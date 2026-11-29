@@ -51,21 +51,28 @@ export function renderNodeEdgeDiagram(node:Node,context:RichEvalContext,cycle:Re
   const arrow=prefix+'-arrow';
   const lineColor='var(--text-muted)';
   const edgeText=(index:number,x:number,y:number)=><text x={x} y={y-(edgeLabels[index].length-1)*7.5} textAnchor="middle" fill="currentColor" fontSize="12">{edgeLabels[index].map((line,i)=><tspan key={i} x={x} dy={i?15:0}>{line}</tspan>)}</text>;
+  const edgeStrokeProps = (e: Edge) => ({
+    stroke: lineColor,
+    strokeWidth: '1.5',
+    strokeDasharray: e.style === 'dashed' ? '4 3' : undefined,
+    markerEnd: e.directed === false ? undefined : 'url(#' + arrow + ')',
+  });
   return <><svg className="rich-svg-scene" viewBox={[minX,minY,maxX-minX,maxY-minY].join(' ')} role={interactive?'group':'img'} aria-label="関係図" style={{width:'100%',maxHeight:600}}>
     <defs><marker id={arrow} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill={lineColor}/></marker></defs>
     {valid.map((e,i)=>{
       const a=pos.get(e.from)!,b=pos.get(e.to)!;
       const route=routes.get(i);
+      const strokeProps = edgeStrokeProps(e);
       if(route&&route.length>1){
         const mid=labelPositions.get(i)??route[Math.floor(route.length/2)];
-        return <g key={e.id??i}><path d={route.map((p,j)=>(j?'L ':'M ')+p.x+' '+p.y).join(' ')} fill="none" stroke={lineColor} strokeWidth="1.5" strokeDasharray={e.style==='dashed'?'4 3':undefined} markerEnd={e.directed===false?undefined:'url(#'+arrow+')'}/>{e.label&&edgeText(i,mid.x,mid.y)}</g>;
+        return <g key={e.id??i}><path d={route.map((p,j)=>(j?'L ':'M ')+p.x+' '+p.y).join(' ')} fill="none" {...strokeProps}/>{e.label&&edgeText(i,mid.x,mid.y)}</g>;
       }
       const from=labels.get(e.from)!,to=labels.get(e.to)!;
-      if(e.from===e.to)return <g key={e.id??i}><path d={`M ${a.x+from.width/2-4} ${a.y-12} q 40 -52 5 0`} fill="none" stroke={lineColor} markerEnd={e.directed===false?undefined:'url(#'+arrow+')'}/>{e.label&&edgeText(i,a.x,a.y-from.height/2-20)}</g>;
+      if(e.from===e.to)return <g key={e.id??i}><path d={`M ${a.x+from.width/2-4} ${a.y-12} q 40 -52 5 0`} fill="none" {...strokeProps}/>{e.label&&edgeText(i,a.x,a.y-from.height/2-20)}</g>;
       const dx=b.x-a.x,dy=b.y-a.y;
       const f=1/Math.max(Math.abs(dx)/(from.width/2),Math.abs(dy)/(from.height/2),1);
       const g=1/Math.max(Math.abs(dx)/(to.width/2),Math.abs(dy)/(to.height/2),1);
-      return <g key={e.id??i}><line x1={a.x+dx*f} y1={a.y+dy*f} x2={b.x-dx*g} y2={b.y-dy*g} stroke={lineColor} strokeWidth="1.5" strokeDasharray={e.style==='dashed'?'4 3':undefined} markerEnd={e.directed===false?undefined:'url(#'+arrow+')'}/>{e.label&&edgeText(i,(a.x+b.x)/2,(a.y+b.y)/2-4)}</g>
+      return <g key={e.id??i}><line x1={a.x+dx*f} y1={a.y+dy*f} x2={b.x-dx*g} y2={b.y-dy*g} {...strokeProps}/>{e.label&&edgeText(i,(a.x+b.x)/2,(a.y+b.y)/2-4)}</g>
     })}
     {vertices.map((v,i)=>{
       const p=pos.get(v.id)!,label=labels.get(v.id)!;const choose=()=>select(node.selectedNodeBind,v.id,node.onNodeSelect,{...context,item:v,index:i});

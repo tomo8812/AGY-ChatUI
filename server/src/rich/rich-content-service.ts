@@ -12,6 +12,7 @@ import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
 import type { SyncHub } from '../sync/hub.js';
 import type { ArtifactRecord } from '../types.js';
+import { validateDeclaredFormatFilename } from '../files/workspace.js';
 import { RICH_PERMITTED_FUNCTIONS } from './rich-expr-evaluator.js';
 import {
   RICH_LIMITS,
@@ -42,6 +43,7 @@ export interface RichArtifactSaveGateway {
     scopeKind: 'chat';
     chatId: string;
     relPath: string;
+    mimeType?: string | null;
     content: Buffer;
     actorKind: 'user' | 'ai' | 'system';
     actorId?: string | null;
@@ -728,11 +730,20 @@ export class RichContentService {
       );
     }
 
+    const formatCheck = validateDeclaredFormatFilename(params.format, params.filename);
+    if (!formatCheck.ok) {
+      throw new RichContentError('FORMAT_FILENAME_MISMATCH', formatCheck.message, 400, {
+        format: params.format,
+        filename: params.filename,
+      });
+    }
+
     return this.artifactGateway.createArtifact({
       userId: params.userId,
       scopeKind: 'chat',
       chatId: params.chatId,
       relPath: params.filename,
+      mimeType: formatCheck.mimeType,
       content: Buffer.from(contentStr, 'utf8'),
       actorKind: params.actorKind ?? 'user',
       actorId: params.actorId ?? params.userId,

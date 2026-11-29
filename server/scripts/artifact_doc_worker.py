@@ -3150,7 +3150,9 @@ def read_workbook_range(package, options, max_cells=1000):
                     if not (first_row <= row <= last_row and first_column <= column <= last_column):
                         continue
                     formula = cell.find(tag(SPREADSHEET, "f"))
-                    value = cell.findtext(tag(SPREADSHEET, "v"))
+                    v_el = cell.find(tag(SPREADSHEET, "v"))
+                    has_v = v_el is not None
+                    value = (v_el.text or "") if has_v else None
                     cell_type = cell.get("t")
                     ss_idx = None
                     if cell_type == "s" and value is not None:
@@ -3158,7 +3160,7 @@ def read_workbook_range(package, options, max_cells=1000):
                         needed_ss.add(ss_idx)
                     elif cell_type == "inlineStr":
                         value = text_content(cell, SPREADSHEET)
-                    raw_cells.append((address, value, cell_type, ss_idx, (formula.text or "") if formula is not None else None, int(cell.get("s", "0"))))
+                    raw_cells.append((address, value, cell_type, ss_idx, (formula.text or "") if formula is not None else None, int(cell.get("s", "0")), has_v))
             row_el.clear()
             parent = row_el.getparent()
             if parent is not None:
@@ -3216,16 +3218,21 @@ def read_workbook_range(package, options, max_cells=1000):
                     style["horizontal"] = alignment.get("horizontal")
                 cell_styles[idx] = style
     cells = []
-    for address, value, cell_type, ss_idx, formula_text, style_index in raw_cells:
+    for address, value, cell_type, ss_idx, formula_text, style_index, has_v in raw_cells:
         if ss_idx is not None:
             value = ss_lookup[ss_idx]
         record = {"address": address, "value": value, "type": cell_type, "bold": False,
                   **cell_styles.get(style_index, {})}
         if formula_text is not None:
-            record.update(formula=formula_text, formulaStatus=(
-                "unevaluated_unsupported" if value in (None, "") else
-                "error_formula" if cell_type == "e" else "cached_existing"
-            ))
+            has_cached = has_v and (cell_type == "str" or value not in (None, ""))
+            if cell_type == "e" and has_cached:
+                f_status = "error_formula"
+            elif has_cached:
+                f_status = "cached_existing"
+            else:
+                f_status = "unevaluated_unsupported"
+                record["value"] = None
+            record.update(formula=formula_text, formulaStatus=f_status)
         cells.append(record)
     return {"sheetId": sheet["id"], "rangeA1": options.get("rangeA1", "A1"), "cells": cells}
 
@@ -3303,6 +3310,7 @@ def evaluate_workbook_range(package, source, options, result, max_cells=1000):
         state = evaluated["formulaStatus"]
         if state in {"cached_existing", "error_formula"}:
             cell["value"] = evaluated["value"]
+            cell["type"] = evaluated["type"]
             cell["formulaStatus"] = "evaluated_lo" if state == "cached_existing" else "error_formula"
     return result
 

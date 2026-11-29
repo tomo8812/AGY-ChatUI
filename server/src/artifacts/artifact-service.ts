@@ -27,6 +27,7 @@ import {
   sanitizeFileName,
   sha256Fd,
   unlinkContainedRegularFileNoFollow,
+  validateDeclaredFormatFilename,
   type FileFingerprint,
 } from '../files/workspace.js';
 import type { SyncHub } from '../sync/hub.js';
@@ -1132,9 +1133,10 @@ export class ArtifactService {
       contentBuffer: params.newBuffer,
     });
 
-    // No-Op edit detection (Section 3.2)
+    // No-Op edit detection (Section 3.2) — only valid when file actually exists on disk
     if (
       !params.isCreate &&
+      params.expectedPrevFingerprint &&
       params.expectedPrevSha256 &&
       newSha256 === params.expectedPrevSha256 &&
       depScan.manifestHash === params.prevDepHash
@@ -2307,23 +2309,74 @@ export class ArtifactService {
     runId?: string | null;
   }): Promise<{ artifact: ArtifactRecord }> {
     const normalizedRel = normalizeRelPath(params.relPath);
+    const chat = this.db.getChat(params.userId, params.chatId);
+    if (!chat) {
+      throw new ArtifactError('NOT_FOUND', '対象チャットが見つかりません。', 404);
+    }
     const existing = this.db.findArtifactByRelPath(params.userId, params.chatId, normalizedRel);
     const hash = crypto.createHash('sha256').update(params.data).digest('hex');
-    if (existing && existing.sha256 === hash) {
-      return { artifact: existing };
-    }
     if (existing) {
-      const updated = await this.replaceArtifactBytes({
-        userId: params.userId,
-        artifactId: existing.id,
-        expectedRevision: existing.revision,
-        newBuffer: params.data,
-        actorKind: 'ai',
-        actorId: null,
-        operationType: 'workspace_sync',
-        operationSummary: `Updated generated asset ${params.filename}`,
+      let needsDrain = false;
+      const resolved = await this.lockManager.withLocks([`artifact:${existing.id}`], async () => {
+        let current = this.db.getArtifact(params.userId, existing.id);
+        if (!current) return null;
+
+        let diskRead: ReturnType<typeof readContainedRegularFileNoFollowStable> | null = null;
+        try {
+          diskRead = readContainedRegularFileNoFollowStable(chat.workspaceDir, normalizedRel);
+        } catch (err) {
+          if (err instanceof ExternalConcurrentWriteError) throw err;
+          if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+          diskRead = null;
+        }
+
+        if (diskRead && !current.deletedOnDisk && diskRead.sha256 === hash && current.sha256 === hash) {
+          return current;
+        }
+
+        if (diskRead && (diskRead.sha256 !== current.sha256 || current.deletedOnDisk)) {
+          if (
+            this.recordExternalSyncOnRecovery({
+              userId: params.userId,
+              artifactId: current.id,
+              rootDir: chat.workspaceDir,
+              relPath: current.relPath,
+            })
+          ) {
+            needsDrain = true;
+          }
+          current = this.db.getArtifact(params.userId, current.id)!;
+          if (!current.deletedOnDisk && current.sha256 === hash) {
+            return current;
+          }
+        }
+
+        const updated = await this.replaceArtifactBytes({
+          userId: params.userId,
+          artifactId: current.id,
+          expectedRevision: current.revision,
+          newBuffer: params.data,
+          actorKind: 'ai',
+          actorId: null,
+          operationType: 'workspace_sync',
+          operationSummary: diskRead
+            ? `Updated generated asset ${params.filename}`
+            : `Regenerated missing asset ${params.filename}`,
+          allowMissingOnDisk: true,
+          alreadyLocked: true,
+        });
+        if (!updated.noOp) {
+          needsDrain = true;
+        }
+        return updated.artifact;
       });
-      return { artifact: updated.artifact };
+
+      if (needsDrain) {
+        await this.drainDepPropagationQueue();
+      }
+      if (resolved) {
+        return { artifact: resolved };
+      }
     }
     try {
       const created = await this.createArtifact({
@@ -5025,7 +5078,7 @@ export class ArtifactService {
       }
     }
 
-    if (!outcome.noOp && !params.suppressDependencyPropagation) {
+    if (!outcome.noOp && !params.alreadyLocked && !params.suppressDependencyPropagation) {
       await this.drainDepPropagationQueue();
     }
     return outcome;
@@ -5142,12 +5195,8 @@ export class ArtifactService {
               }
             : adapter.applyOperations(prevRead.buffer, params.operations, current);
 
-          if (params.actorKind === 'ai' && adapter.format === 'code' && adapter.verify) {
-            const mandatorySyntaxChecks = new Set<string>(
-              codeVerificationChecks(current.filename).filter(
-                (id) => id === 'json_syntax' || id === 'yaml_syntax' || id === 'xml_syntax'
-              )
-            );
+          if (params.actorKind === 'ai' && adapter.getMandatoryStructuralChecks && adapter.verify) {
+            const mandatorySyntaxChecks = new Set<string>(adapter.getMandatoryStructuralChecks(current));
             if (mandatorySyntaxChecks.size > 0) {
               const verification = adapter.verify(editResult.buffer, current);
               const failedChecks = (verification.checks ?? []).filter(
@@ -5671,7 +5720,9 @@ export class ArtifactService {
     const stream = fs.createReadStream(blobPath, { highWaterMark: 64 * 1024 });
     const decoder = new StringDecoder('utf8');
     let rowIndex = 0, observedMaxCols = 0, fieldCount = 0;
-    let field = '', fieldHasValue = false, inQuotes = false, pendingQuote = false, pendingCr = false;
+    let field = '', fieldHasValue = false;
+    let csvState: 'field_start' | 'in_quoted' | 'after_closing_quote' | 'in_unquoted' = 'field_start';
+    let expectLfAfterCr = false;
     let currentRow: string[] = [];
     const cellChunks: string[] = [];
     let cellText: string | null = null;
@@ -5790,32 +5841,77 @@ export class ArtifactService {
       return !stoppedEarly;
     }
     function feed(ch: string): boolean {
-      if (pendingQuote) {
-        pendingQuote = false;
-        if (ch === '"') { append('"'); return true; }
-        inQuotes = false;
+      if (expectLfAfterCr) {
+        expectLfAfterCr = false;
+        if (ch === '\n') return !stoppedEarly;
       }
-      if (inQuotes) {
-        if (ch === '"') pendingQuote = true;
-        else append(ch);
-      } else if (ch === '"') { inQuotes = true; fieldHasValue = true; }
-      else if (ch === delimiter) commitField();
-      else if (ch === '\n' || ch === '\r') return commitRow();
-      else append(ch);
+      if (csvState === 'in_quoted') {
+        if (ch === '"') {
+          csvState = 'after_closing_quote';
+        } else {
+          append(ch);
+        }
+        return !stoppedEarly;
+      }
+      if (csvState === 'after_closing_quote') {
+        if (ch === '"') {
+          append('"');
+          csvState = 'in_quoted';
+        } else if (ch === delimiter) {
+          commitField();
+          csvState = 'field_start';
+        } else if (ch === '\r') {
+          csvState = 'field_start';
+          expectLfAfterCr = true;
+          return commitRow();
+        } else if (ch === '\n') {
+          csvState = 'field_start';
+          return commitRow();
+        } else {
+          append(ch);
+          csvState = 'in_unquoted';
+        }
+        return !stoppedEarly;
+      }
+      if (csvState === 'field_start') {
+        if (ch === '"') {
+          csvState = 'in_quoted';
+          fieldHasValue = true;
+        } else if (ch === delimiter) {
+          commitField();
+        } else if (ch === '\r') {
+          expectLfAfterCr = true;
+          return commitRow();
+        } else if (ch === '\n') {
+          return commitRow();
+        } else {
+          append(ch);
+          csvState = 'in_unquoted';
+        }
+        return !stoppedEarly;
+      }
+      // csvState === 'in_unquoted'
+      if (ch === delimiter) {
+        commitField();
+        csvState = 'field_start';
+      } else if (ch === '\r') {
+        csvState = 'field_start';
+        expectLfAfterCr = true;
+        return commitRow();
+      } else if (ch === '\n') {
+        csvState = 'field_start';
+        return commitRow();
+      } else {
+        append(ch);
+      }
       return !stoppedEarly;
     }
-    // Match CsvAdapter's CRLF normalization, including inside quoted cells.
+    // Preserve quoted CR/LF/CRLF verbatim while treating unquoted CR/LF/CRLF as record delimiters.
     // Count skipped rows/columns without retaining their values, even in huge files.
     function processText(text: string): boolean {
       for (const ch of text) {
         if (firstChar) { firstChar = false; if (ch === '\uFEFF') continue; }
-        if (pendingCr) {
-          pendingCr = false;
-          if (ch === '\n') { if (!feed('\n')) return false; continue; }
-          if (!feed('\r')) return false;
-        }
-        if (ch === '\r') pendingCr = true;
-        else if (!feed(ch)) return false;
+        if (!feed(ch)) return false;
       }
       return true;
     }
@@ -5828,7 +5924,6 @@ export class ArtifactService {
     }
     if (!stoppedEarly) {
       processText(decoder.end());
-      if (!stoppedEarly && pendingCr) { pendingCr = false; feed('\r'); }
       if (!stoppedEarly && (fieldHasValue || fieldCount > 0)) commitRow();
     }
     if (hashOnly) return {
@@ -6388,6 +6483,15 @@ export class ArtifactService {
   }): Promise<{ artifact: ArtifactRecord; exported: AdapterExportResult }> {
     const target = params.targetFormat.toLowerCase();
     const normalizedOutputRelPath = params.outputRelPath ? normalizeRelPath(params.outputRelPath) : null;
+    if (normalizedOutputRelPath) {
+      const formatCheck = validateDeclaredFormatFilename(target, normalizedOutputRelPath);
+      if (!formatCheck.ok) {
+        throw new ArtifactError('FORMAT_FILENAME_MISMATCH', formatCheck.message, 400, {
+          targetFormat: target,
+          outputRelPath: normalizedOutputRelPath,
+        });
+      }
+    }
     const scopeKey = `artifact:${params.artifactId}`;
 
     const reverifyAuth = async () => {

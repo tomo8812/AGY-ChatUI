@@ -1,5 +1,8 @@
 import React, { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import DOMPurify from 'dompurify';
+import katex from 'katex';
 import type { RichBlockRecord, RichDocumentV1, RichNode, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
+import { countSanitizedSvgMarkupElements } from '../../../../shared/rich-svg-accounting';
 import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
 import { MarkdownContent, MermaidBlock, CodeBlock } from '../MarkdownContent';
@@ -8,12 +11,65 @@ import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, SearchIc
 import { createRichEvalBudget, evaluateRichExpr, isValidHttpUrl, validateRichMarkdownContent, parseRichExpr, type ExprAst, type RichEvalContext } from './RichExprEvaluator';
 import { RichStateStore, type RichStateSnapshot } from './RichStateStore';
 import { runExplicitRichActions, type RichActionHost } from './RichActionRunner';
-import { BlockRenderAccounting, addNode, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
+import { BlockRenderAccounting, addNode, addSvgElements, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
 import { RichPopover, RichTooltip, originatesInControl, type RichPopoverTrigger } from './display/RichOverlays';
 import { RichBadge, toneClass } from './display/RichBadge';
 import './rich-ui.css';
 
 const RichFormNestingContext = createContext(false);
+
+const SUBMITTABLE_INPUT_TYPES = new Set(['', 'text', 'number', 'date', 'search', 'email', 'url', 'tel', 'password']);
+
+function isSubmittableInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement) || target.tagName !== 'INPUT') return false;
+  const inputType = (target.getAttribute('type') ?? '').toLowerCase();
+  return SUBMITTABLE_INPUT_TYPES.has(inputType);
+}
+
+function RichMathBlock({
+  tex,
+  displayMode,
+  accounting,
+  scopePath,
+  deps,
+}: {
+  tex: string;
+  displayMode: boolean;
+  accounting: BlockRenderAccounting;
+  scopePath: string;
+  deps: readonly string[];
+}) {
+  const renderedHtml = useMemo(() => {
+    const raw = katex.renderToString(tex, {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+      maxExpand: 1000,
+      maxSize: 10,
+    });
+    return DOMPurify.sanitize(raw, {
+      USE_PROFILES: { html: true, mathMl: true, svg: true },
+      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'foreignObject', 'image', 'use'],
+    });
+  }, [tex, displayMode]);
+
+  const svgCount = useMemo(() => countSanitizedSvgMarkupElements(renderedHtml), [renderedHtml]);
+
+  useEffect(() => () => accounting.removeScope(scopePath), [accounting, scopePath]);
+
+  const cycle = accounting.beginScope(scopePath, deps);
+  if (svgCount > 0) {
+    addSvgElements(cycle, svgCount);
+  }
+
+  return (
+    <div
+      className={displayMode ? 'rich-math rich-math-display' : 'rich-math rich-math-inline'}
+      dangerouslySetInnerHTML={{ __html: renderedHtml }}
+    />
+  );
+}
 
 const DraftCodeEditor = lazy(() => import('./editor/SourceEditor').then(({ SourceEditor }) => ({ default: SourceEditor })));
 function CodeDraft({ language, value, onChange }: { language?: string; value: string; onChange: (value: string) => void }) {
@@ -482,9 +538,9 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
       }
       case 'form':{
         if(inForm){
-          body=<div role="form" className="rich-form rich-form-nested" onKeyDown={e=>{if(e.key==='Enter'&&(e.target as HTMLElement)?.tagName==='INPUT'){e.preventDefault();e.stopPropagation();explicit(node.onSubmit,c)}}}>{children(node.children)}<button className="btn btn-primary" type="button" onClick={e=>{e.preventDefault();e.stopPropagation();explicit(node.onSubmit,c)}}>送信</button></div>;
+          body=<div role="form" className="rich-form rich-form-nested" onKeyDown={e=>{if(e.key==='Enter'&&(e.target as HTMLElement)?.tagName==='INPUT'){e.preventDefault();e.stopPropagation();if(isSubmittableInput(e.target))explicit(node.onSubmit,c)}}}>{children(node.children)}<button className="btn btn-primary" type="button" onClick={e=>{e.preventDefault();e.stopPropagation();explicit(node.onSubmit,c)}}>送信</button></div>;
         }else{
-          body=<form className="rich-form" onSubmit={e=>{e.preventDefault();e.stopPropagation();explicit(node.onSubmit,c)}}><RichFormNestingContext.Provider value={true}>{children(node.children)}</RichFormNestingContext.Provider><button className="btn btn-primary" type="submit">送信</button></form>;
+          body=<form className="rich-form" onKeyDown={e=>{if(e.key==='Enter'&&(e.target as HTMLElement)?.tagName==='INPUT'&&!isSubmittableInput(e.target)){e.preventDefault()}}} onSubmit={e=>{e.preventDefault();e.stopPropagation();explicit(node.onSubmit,c)}}><RichFormNestingContext.Provider value={true}>{children(node.children)}</RichFormNestingContext.Provider><button className="btn btn-primary" type="submit">送信</button></form>;
         }
         break;
       }
@@ -493,7 +549,7 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
         :<label className="field">{label(v(node.label))}<textarea rows={6} value={label(read(node.bind))} onChange={e=>change(node.bind,e.target.value)}/></label>}{node.format==='markdown'&&<MarkdownContent content={label(read(node.bind))} strictRich richSvgAccounting={{accounting,scopePath:path+':draft-md',deps:keys}}/>}{node.saveAction&&<button type="button" className="btn btn-secondary" onClick={()=>{if(node.saveAction?.type==='save_to_artifact')explicit([node.saveAction],c);else fail()}}>ファイルに保存</button>}</div>;break;
       case 'code_block':body=<CodeBlock code={label(v(node.code))} language={node.language??''} copyable={node.copyable}/>;break;
       case 'diff_block':body=<div className="rich-diff"><div><span className="muted-sm">変更前</span><CodeBlock code={label(v(node.oldText))} language={node.language??''}/></div><div><span className="muted-sm">変更後</span><CodeBlock code={label(v(node.newText))} language={node.language??''}/></div></div>;break;
-      case 'math_block':{const tex=label(v(node.tex));body=<MarkdownContent strictRich content={node.displayMode===false?'$'+tex+'$':'$$\n'+tex+'\n$$'}/>;break}
+      case 'math_block':{const tex=label(v(node.tex));body=<RichMathBlock tex={tex} displayMode={node.displayMode!==false} accounting={accounting} scopePath={path+':math'} deps={keys}/>;break}
       case 'media_asset':{const alt=label(v(node.alt));let media:ReactNode;if(node.sourceKind==='inline_svg'&&node.svgScene)media=<RichNodeView node={node.svgScene} local={local} path={path+':svgScene'} environment={environment}/>;else{const artifact=authorized.get(label(v(node.artifactId)));if(!artifact)throw Error('ファイルを表示できません。');const src=buildArtifactContentUrl(artifact);media=artifact.previewKind==='image'||artifact.previewKind==='svg'?<img alt={alt} src={src} loading="lazy"/>:artifact.previewKind==='video'?<video controls playsInline preload="metadata" src={src} aria-label={alt}/>:artifact.previewKind==='audio'?<audio controls preload="metadata" src={src} aria-label={alt}/>:<button type="button" className="btn btn-secondary" disabled={!host.openArtifact} onClick={()=>{void Promise.resolve(host.openArtifact?.(artifact.id)).catch(fail)}}>{artifact.filename}</button>}body=<figure className="rich-media">{media}{node.caption&&<figcaption>{label(v(node.caption))}</figcaption>}</figure>;break}
       default:body=<div className="error-box">この項目は表示できません。</div>;
     }

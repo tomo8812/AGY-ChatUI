@@ -295,9 +295,10 @@ describe('PR 3A Conformance Gap Fixes', () => {
       const service = server.ctx.artifactService;
       const caps = service.getCapabilities(userId, artId);
       expect(caps).toMatchObject({ runtimeProfile: 'base_chatui', sandboxIsolation: 'sandbox_required_blocked', directEditUiSupported: false, targetPinSupported: true });
-      for (const operation of ['view', 'structure', 'read_range', 'target_pin:xlsx_range', 'target_pin:xlsx_row_col', 'target_pin:xlsx_sheet']) {
+      for (const operation of ['view', 'structure', 'target_pin:xlsx_range', 'target_pin:xlsx_row_col', 'target_pin:xlsx_sheet']) {
         expect(caps.operations).toContainEqual(expect.objectContaining({ operation, availability: 'supported' }));
       }
+      expect(caps.operations).toContainEqual(expect.objectContaining({ operation: 'read_range', availability: 'partial' }));
       expect(caps.operations).toEqual(expect.arrayContaining([
         expect.objectContaining({ operation: 'target_pin', availability: 'supported', scope: 'mcp_and_ui' }),
         expect.objectContaining({ operation: 'xlsx.set_cell', availability: 'disabled_by_resource_tier' }),
@@ -314,9 +315,17 @@ describe('PR 3A Conformance Gap Fixes', () => {
         actorKind: 'user', actorId: userId,
       })).artifact;
       expect(service.getCapabilities(userId, docx.id)).toMatchObject({ directEditUiSupported: false, targetPinSupported: true,
-        operations: expect.arrayContaining(['view', 'structure', 'read_range', 'target_pin:docx_paragraph'].map(operation =>
-          expect.objectContaining({ operation, availability: 'supported' }))) });
-      expect(await service.getStructure(userId, docx.id)).toMatchObject({ format: 'docx', blockCount: expect.any(Number) });
+        operations: expect.arrayContaining([
+          ...['view', 'read_range', 'target_pin:docx_paragraph'].map(operation =>
+            expect.objectContaining({ operation, availability: 'supported' })),
+          expect.objectContaining({ operation: 'structure', availability: 'partial' }),
+        ]) });
+      expect(await service.getStructure(userId, docx.id)).toMatchObject({
+        format: 'docx',
+        blockCount: expect.any(Number),
+        blocks: expect.arrayContaining([expect.objectContaining({ blockIndex: 0, text: 'First paragraph' })]),
+        paragraphs: expect.arrayContaining([expect.objectContaining({ blockIndex: 1, text: 'Second paragraph' })]),
+      });
       expect(await service.readRange(userId, docx.id, { start: 1, count: 1 })).toMatchObject({
         blocks: [{ blockIndex: 1, type: 'p', text: 'Second paragraph' }],
       });

@@ -1,0 +1,684 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PerUserBlobManager } from '../src/artifacts/blob-store.js';
+import { CsvAdapter, parseCsvDetailed, parseCsvRows, serializeCsvRows } from '../src/artifacts/adapters/csv-adapter.js';
+import { DiffAdapter } from '../src/artifacts/adapters/diff-adapter.js';
+import { SvgAdapter } from '../src/artifacts/adapters/svg-adapter.js';
+import { CodeAdapter } from '../src/artifacts/adapters/code-adapter.js';
+import { FormatAdapterRegistry } from '../src/artifacts/adapters/registry.js';
+import { validateDeclaredFormatFilename } from '../src/files/workspace.js';
+import { resolveAuthorizedChatFileReference } from '../src/files/link-resolver.js';
+import { previewFormulas } from '../../web/src/components/ArtifactWorkspace/formulaPreview.js';
+import { BlockRenderAccounting, addSvgElements } from '../../web/src/components/shared-ui/runtime.js';
+import { createTestServer, seedAuthenticatedMockProfile, TestApiClient } from './helpers/test-harness.js';
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  while (cleanups.length) {
+    await cleanups.pop()!();
+  }
+});
+
+async function setupUserAndChat(extraEnv: Record<string, string> = {}) {
+  const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0', ...extraEnv });
+  cleanups.push(srv.cleanup);
+  const client = new TestApiClient(srv.baseUrl);
+  const reg = await client.request<{ user: { id: string } }>('POST', '/api/auth/register', {
+    username: `audit4_${crypto.randomUUID().slice(0, 6)}`,
+    displayName: 'Audit4 User',
+    password: 'password123',
+  });
+  const userId = reg.data.user.id;
+  seedAuthenticatedMockProfile(srv.ctx, userId);
+  const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Audit4 Chat' });
+  const chatId = chatRes.data.chat.id;
+  const workspaceDir = srv.ctx.db.getChat(userId, chatId)!.workspaceDir;
+  return { srv, client, userId, chatId, workspaceDir };
+}
+
+function buildMinimalZip(entries: Array<{ name: string; data: Buffer }>): Buffer {
+  const crcTable = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[i] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const e of entries) {
+    const nameBuf = Buffer.from(e.name, 'utf8');
+    const comp = zlib.deflateRawSync(e.data);
+    const crc = crc32(e.data);
+    const lh = Buffer.alloc(30 + nameBuf.length);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(0x0800, 6);
+    lh.writeUInt16LE(8, 8);
+    lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(comp.length, 18);
+    lh.writeUInt32LE(e.data.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(lh, 30);
+    locals.push(lh, comp);
+
+    const ch = Buffer.alloc(46 + nameBuf.length);
+    ch.writeUInt32LE(0x02014b50, 0);
+    ch.writeUInt16LE(20, 4);
+    ch.writeUInt16LE(20, 6);
+    ch.writeUInt16LE(0x0800, 8);
+    ch.writeUInt16LE(8, 10);
+    ch.writeUInt32LE(crc, 16);
+    ch.writeUInt32LE(comp.length, 20);
+    ch.writeUInt32LE(e.data.length, 24);
+    ch.writeUInt16LE(nameBuf.length, 28);
+    ch.writeUInt32LE(offset, 42);
+    nameBuf.copy(ch, 46);
+    centrals.push(ch);
+    offset += lh.length + comp.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+
+function buildMinimalDocx(paragraphs: Array<{ paraId?: string; text: string }>): Buffer {
+  const body = paragraphs
+    .map(
+      (p) =>
+        `<w:p${p.paraId ? ` w14:paraId="${p.paraId}"` : ''}><w:r><w:t>${p.text}</w:t></w:r></w:p>`
+    )
+    .join('');
+  const docXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ` +
+    `xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:body>${body}<w:sectPr/></w:body></w:document>`;
+  const contentTypes =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+    `<Default Extension="xml" ContentType="application/xml"/>` +
+    `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+    `</Types>`;
+  const rels =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
+    `</Relationships>`;
+  return buildMinimalZip([
+    { name: '[Content_Types].xml', data: Buffer.from(contentTypes, 'utf8') },
+    { name: '_rels/.rels', data: Buffer.from(rels, 'utf8') },
+    { name: 'word/document.xml', data: Buffer.from(docXml, 'utf8') },
+  ]);
+}
+
+function buildMinimalXlsx(cellsXml: string): Buffer {
+  const sheetXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    `<sheetData><row r="1">${cellsXml}</row></sheetData></worksheet>`;
+  const workbookXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ` +
+    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    `<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`;
+  const wbRels =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
+    `</Relationships>`;
+  const rootRels =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+    `</Relationships>`;
+  const contentTypes =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+    `<Default Extension="xml" ContentType="application/xml"/>` +
+    `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+    `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+    `</Types>`;
+  return buildMinimalZip([
+    { name: '[Content_Types].xml', data: Buffer.from(contentTypes, 'utf8') },
+    { name: '_rels/.rels', data: Buffer.from(rootRels, 'utf8') },
+    { name: 'xl/workbook.xml', data: Buffer.from(workbookXml, 'utf8') },
+    { name: 'xl/_rels/workbook.xml.rels', data: Buffer.from(wbRels, 'utf8') },
+    { name: 'xl/worksheets/sheet1.xml', data: Buffer.from(sheetXml, 'utf8') },
+  ]);
+}
+
+describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
+  describe('A01: Blob store directory chain fsync & reuse/retry durability', () => {
+    it('fsyncs newly created parent directory chain and retries fsync on blob reuse after prior fsync failure', () => {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-a01-'));
+      cleanups.push(async () => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+      const historyRoot = path.join(tmpRoot, 'history');
+      const syncedDirs: string[] = [];
+      const syncedFiles: string[] = [];
+      let failNextBucketFsync = true;
+
+      const manager = new PerUserBlobManager(historyRoot, 10 * 1024 * 1024, {
+        fsyncDir: (dir) => {
+          syncedDirs.push(path.resolve(dir));
+          if (failNextBucketFsync && path.basename(path.dirname(dir)) === 'blobs') {
+            failNextBucketFsync = false;
+            throw Object.assign(new Error('Simulated EIO on bucket fsync'), { code: 'EIO' });
+          }
+        },
+        fsyncFile: (file) => {
+          syncedFiles.push(path.resolve(file));
+        },
+      });
+
+      const payload = Buffer.from('durable-blob-payload-a01', 'utf8');
+      const sha = crypto.createHash('sha256').update(payload).digest('hex');
+      const expectedBucket = path.resolve(historyRoot, 'u1', 'blobs', sha.slice(0, 2));
+      const expectedBlobsDir = path.resolve(historyRoot, 'u1', 'blobs');
+      const expectedUserDir = path.resolve(historyRoot, 'u1');
+
+      // First call fails on bucketDir fsync AFTER rename
+      expect(() => manager.putBlobWithLease('u1', payload)).toThrow(/Simulated EIO/);
+      expect(manager.getActiveLeaseCount('u1', sha)).toBe(0);
+      expect(syncedDirs).toContain(path.resolve(historyRoot));
+      expect(syncedDirs).toContain(expectedUserDir);
+      expect(syncedDirs).toContain(expectedBlobsDir);
+      expect(fs.existsSync(path.join(expectedBucket, sha))).toBe(true);
+
+      // Retry hits existing-blob reuse path and MUST fsync both file and bucketDir before succeeding
+      const syncedDirsBeforeRetry = syncedDirs.length;
+      const lease = manager.putBlobWithLease('u1', payload);
+      expect(manager.getActiveLeaseCount('u1', sha)).toBe(1);
+      expect(syncedFiles).toContain(path.resolve(expectedBucket, sha));
+      expect(syncedDirs.slice(syncedDirsBeforeRetry)).toContain(expectedBucket);
+      lease.release();
+      expect(manager.getActiveLeaseCount('u1', sha)).toBe(0);
+    });
+  });
+
+  describe('A02: Inline generated asset regeneration after external deletion or modification', () => {
+    it('regenerates an externally deleted inline asset with identical hash and restores link resolution', async () => {
+      const { srv, userId, chatId, workspaceDir } = await setupUserAndChat();
+      const data = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>', 'utf8');
+      const relPath = 'generated/chart-abc.svg';
+
+      const first = await srv.ctx.artifactService.saveInlineGeneratedAsset({
+        userId,
+        chatId,
+        relPath,
+        filename: 'chart.svg',
+        mimeType: 'image/svg+xml',
+        data,
+      });
+      const absPath = path.join(workspaceDir, relPath);
+      expect(fs.existsSync(absPath)).toBe(true);
+      expect(first.artifact.revision).toBe(1);
+
+      // Externally delete the generated file from workspace
+      fs.unlinkSync(absPath);
+      expect(fs.existsSync(absPath)).toBe(false);
+
+      // Saving the same inline asset again MUST recreate it on disk instead of returning stale DB row
+      const second = await srv.ctx.artifactService.saveInlineGeneratedAsset({
+        userId,
+        chatId,
+        relPath,
+        filename: 'chart.svg',
+        mimeType: 'image/svg+xml',
+        data,
+      });
+      expect(fs.existsSync(absPath)).toBe(true);
+      expect(fs.readFileSync(absPath)).toEqual(data);
+      expect(second.artifact.deletedOnDisk).toBe(false);
+      expect(second.artifact.revision).toBeGreaterThan(first.artifact.revision);
+
+      // Link resolution must succeed again
+      const link = await resolveAuthorizedChatFileReference({
+        artifactService: srv.ctx.artifactService,
+        db: srv.ctx.db,
+        userId,
+        chatId,
+        reference: relPath,
+      });
+      expect(link).not.toBeNull();
+      expect(link?.artifact.id).toBe(second.artifact.id);
+    });
+
+    it('reconciles externally modified inline asset and restores expected bytes', async () => {
+      const { srv, userId, chatId, workspaceDir } = await setupUserAndChat();
+      const data = Buffer.from('original inline bytes', 'utf8');
+      const relPath = 'generated/note-123.txt';
+
+      const first = await srv.ctx.artifactService.saveInlineGeneratedAsset({
+        userId,
+        chatId,
+        relPath,
+        filename: 'note.txt',
+        mimeType: 'text/plain',
+        data,
+      });
+      const absPath = path.join(workspaceDir, relPath);
+      fs.writeFileSync(absPath, 'tampered externally', 'utf8');
+
+      const second = await srv.ctx.artifactService.saveInlineGeneratedAsset({
+        userId,
+        chatId,
+        relPath,
+        filename: 'note.txt',
+        mimeType: 'text/plain',
+        data,
+      });
+      expect(fs.readFileSync(absPath, 'utf8')).toBe('original inline bytes');
+      expect(second.artifact.revision).toBeGreaterThan(first.artifact.revision);
+    });
+  });
+
+  describe('A03: Deleted diff hunk editing and target resolution', () => {
+    const deletedDiff = [
+      'diff --git a/src/old.ts b/src/old.ts',
+      'deleted file mode 100644',
+      '--- a/src/old.ts',
+      '+++ /dev/null',
+      '@@ -1,2 +0,0 @@',
+      '-const a = 1;',
+      '-const b = 2;',
+      '',
+    ].join('\n');
+
+    it('exposes real filePath in getStructure, resolves diff_hunk, and edits deleted diff hunks by filePath', () => {
+      const adapter = new DiffAdapter();
+      const meta = { filename: 'remove.diff', mimeType: 'text/x-diff', previewKind: 'diff' as const };
+      const buf = Buffer.from(deletedDiff, 'utf8');
+
+      const struct = adapter.getStructure(buf, meta) as {
+        files: Array<{ filePath: string; hunks: Array<{ header: string; hunkHash: string }> }>;
+      };
+      expect(struct.files[0].filePath).toBe('src/old.ts');
+
+      const resolved = adapter.resolveTarget(
+        buf,
+        {
+          kind: 'diff_hunk',
+          filePath: 'src/old.ts',
+          hunkHeader: struct.files[0].hunks[0].header,
+          expectedHunkHash: struct.files[0].hunks[0].hunkHash,
+        },
+        meta
+      );
+      expect(resolved.status).toBe('resolved');
+
+      const edited = adapter.applyOperations(
+        buf,
+        [
+          {
+            op: 'diff.replace_hunk',
+            filePath: 'src/old.ts',
+            hunkIndex: 0,
+            expectedHunkHash: struct.files[0].hunks[0].hunkHash,
+            lines: ['-const a = 1;'],
+          },
+        ],
+        meta
+      );
+      expect(edited.buffer.toString('utf8')).toContain('-const a = 1;');
+      expect(edited.buffer.toString('utf8')).not.toContain('-const b = 2;');
+    });
+  });
+
+  describe('A04, A05, A06: Unified CSV/TSV parsing, coordinate validation, quoted CRLF, and quote syntax', () => {
+    const adapter = new CsvAdapter();
+    const meta = { filename: 'data.csv', mimeType: 'text/csv', previewKind: 'table' as const };
+
+    it('A04: rejects invalid set_range coordinates and malformed values atomically without partial save', () => {
+      const buf = Buffer.from('a,b\n1,2\n', 'utf8');
+      expect(() =>
+        adapter.applyOperations(
+          buf,
+          [
+            { op: 'set_cell', row: 1, col: 0, value: 'ok' },
+            { op: 'set_range', startRow: -1, startCol: 0, values: [['bad']] },
+          ],
+          meta
+        )
+      ).toThrow(/non-negative integer/);
+      expect(() =>
+        adapter.applyOperations(buf, [{ op: 'set_range', startRow: 1.5, startCol: 0, values: [['bad']] }], meta)
+      ).toThrow(/non-negative integer/);
+      expect(() =>
+        adapter.applyOperations(buf, [{ op: 'set_range', startRow: 0, startCol: 0, values: ['not-a-row'] as unknown[] }], meta)
+      ).toThrow(/2D array/);
+
+      // Normal range expansion still works
+      const expanded = adapter.applyOperations(
+        buf,
+        [{ op: 'set_range', startRow: 2, startCol: 1, values: [['x', 'y']] }],
+        meta
+      );
+      expect(parseCsvRows(expanded.buffer.toString('utf8'), ',')).toEqual([
+        ['a', 'b'],
+        ['1', '2'],
+        ['', 'x', 'y'],
+      ]);
+    });
+
+    it('A05: preserves quoted CRLF/CR/LF verbatim while distinguishing unquoted CRLF record delimiters and empty vs 1-cell', async () => {
+      const raw = 'col1,col2\r\n"line1\r\nline2","plain"\r\n"cr\ronly","lf\nonly"\r\n';
+      const rows = parseCsvRows(raw, ',');
+      expect(rows).toEqual([
+        ['col1', 'col2'],
+        ['line1\r\nline2', 'plain'],
+        ['cr\ronly', 'lf\nonly'],
+      ]);
+      // Round-trip through serializeCsvRows preserves quoted CRLF
+      expect(parseCsvRows(serializeCsvRows(rows, ','), ',')).toEqual(rows);
+      // 0 rows vs 1 empty cell preserved
+      expect(parseCsvRows('', ',')).toEqual([]);
+      expect(parseCsvRows('""', ',')).toEqual([['']]);
+
+      // Streaming CSV reader in ArtifactService must match parseCsvRows identically
+      const { srv, userId, chatId } = await setupUserAndChat();
+      const created = await srv.ctx.artifactService.createArtifact({
+        userId,
+        scopeKind: 'chat',
+        chatId,
+        relPath: 'crlf.csv',
+        content: Buffer.from(raw, 'utf8'),
+        actorKind: 'user',
+        actorId: userId,
+      });
+      const range = (await srv.ctx.artifactService.readRange(userId, created.artifact.id, {
+        startRow: 0,
+        endRow: 5,
+        startCol: 0,
+        endCol: 2,
+      })) as { rows: string[][] };
+      expect(range.rows).toEqual(rows);
+    });
+
+    it('A06: detects malformed quote syntax even when total quote count is even', () => {
+      // Even number of quotes (2), but trailing chars after closing quote
+      const afterClose = parseCsvDetailed('a,b\n"hello"world,2\n', ',');
+      expect(afterClose.quoteErrors.some((e) => e.code === 'CSV_UNEXPECTED_CHAR_AFTER_QUOTE')).toBe(true);
+
+      // Even number of quotes (2), but unescaped quotes inside unquoted field
+      const unescaped = parseCsvDetailed('a,b\nhe"ll"o,2\n', ',');
+      expect(unescaped.quoteErrors.some((e) => e.code === 'CSV_UNESCAPED_QUOTE_IN_FIELD')).toBe(true);
+
+      // Unclosed quote
+      const unclosed = parseCsvDetailed('a,b\n"hello,2\n', ',');
+      expect(unclosed.quoteErrors.some((e) => e.code === 'CSV_UNCLOSED_QUOTE')).toBe(true);
+
+      const verifyRes = adapter.verify(Buffer.from('a,b\n"hello"world,2\n', 'utf8'), meta);
+      expect(verifyRes.ok).toBe(false);
+      expect(verifyRes.checks?.find((c) => c.id === 'csv_quotes')?.status).toBe('failed');
+    });
+  });
+
+  describe('B01: Mandatory pre-save structural validation via common FormatAdapter contract', () => {
+    it('rejects malformed SVG XML and non-svg root on AI/MCP single and batch edits while allowing valid drafts', async () => {
+      const { srv, userId, chatId } = await setupUserAndChat();
+      const created = await srv.ctx.artifactService.createArtifact({
+        userId,
+        scopeKind: 'chat',
+        chatId,
+        relPath: 'icon.svg',
+        content: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>', 'utf8'),
+        actorKind: 'ai',
+        actorId: null,
+      });
+
+      // Malformed XML rejected
+      await expect(
+        srv.ctx.artifactService.editArtifact({
+          userId,
+          artifactId: created.artifact.id,
+          expectedRevision: 1,
+          actorKind: 'ai',
+          operations: [{ op: 'replace_source', content: '<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>' }],
+        })
+      ).rejects.toMatchObject({ code: 'STRUCTURAL_VALIDATION_FAILED', statusCode: 422 });
+
+      // Non-svg root rejected
+      await expect(
+        srv.ctx.artifactService.editArtifact({
+          userId,
+          artifactId: created.artifact.id,
+          expectedRevision: 1,
+          actorKind: 'ai',
+          operations: [{ op: 'replace_source', content: '<html><body>not svg</body></html>' }],
+        })
+      ).rejects.toMatchObject({ code: 'STRUCTURAL_VALIDATION_FAILED', statusCode: 422 });
+
+      // Valid SVG draft without viewBox is allowed (viewBox is optional quality check, not mandatory)
+      const valid = await srv.ctx.artifactService.editArtifact({
+        userId,
+        artifactId: created.artifact.id,
+        expectedRevision: 1,
+        actorKind: 'ai',
+        operations: [{ op: 'replace_source', content: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>' }],
+      });
+      expect(valid.artifact.revision).toBe(2);
+
+      // Verify adapters declare mandatory checks via common interface
+      expect(new SvgAdapter().getMandatoryStructuralChecks({ filename: 'a.svg', mimeType: 'image/svg+xml', previewKind: 'svg' })).toEqual([
+        'svg_encoding',
+        'svg_xml_syntax',
+      ]);
+      expect(new CodeAdapter().getMandatoryStructuralChecks({ filename: 'a.json', mimeType: 'application/json', previewKind: 'code' })).toContain(
+        'json_syntax'
+      );
+      expect(new CodeAdapter().getMandatoryStructuralChecks({ filename: 'a.ts', mimeType: 'text/typescript', previewKind: 'code' })).toEqual([]);
+    });
+  });
+
+  describe('B02: Base environment DOCX structure retrieval & capability alignment', () => {
+    it('returns paragraph IDs and blocks in Base DOCX structure and declares partial availability', () => {
+      const registry = new FormatAdapterRegistry();
+      const docxBytes = buildMinimalDocx([
+        { paraId: '11111111', text: 'First heading' },
+        { paraId: '22222222', text: 'Body paragraph' },
+      ]);
+      const caps = registry.buildCapabilitiesResponse({
+        filename: 'report.docx',
+        previewKind: 'docx',
+        runtimeProfile: 'base_chatui',
+        sandboxIsolation: 'sandbox_required_blocked',
+        stagingIsolation: 'non_isolated_same_uid',
+      });
+      const structCap = caps.operations.find((o) => o.operation === 'structure');
+      expect(structCap?.availability).toBe('partial');
+
+      const adapter = registry.resolve('report.docx', 'docx');
+      const structure = adapter.getStructure(docxBytes, {
+        filename: 'report.docx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        previewKind: 'docx',
+      }) as {
+        format: string;
+        blockCount: number;
+        blocks: Array<{ blockIndex: number; paraId?: string; text: string }>;
+        paragraphs: Array<{ blockIndex: number; paraId?: string; text: string }>;
+      };
+
+      expect(structure.format).toBe('docx');
+      expect(structure.blockCount).toBe(3);
+      expect(structure.blocks).toHaveLength(3);
+      expect(structure.paragraphs).toHaveLength(2);
+      expect(structure.blocks[0]).toMatchObject({ blockIndex: 0, paraId: '11111111', text: 'First heading' });
+      expect(structure.paragraphs[1]).toMatchObject({ blockIndex: 1, paraId: '22222222', text: 'Body paragraph' });
+    });
+  });
+
+  describe('B03 & C07: XLSX empty string formula result vs unevaluated & boolean preview normalization', () => {
+    it('B03: distinguishes t=str with empty <v/> (cached_existing) from missing <v> (unevaluated_unsupported) in Pure-JS', () => {
+      const xlsxBytes = buildMinimalXlsx(
+        [
+          '<c r="A1" t="str"><f>IF(TRUE,"","x")</f><v></v></c>',
+          '<c r="B1"><f>1+1</f></c>',
+          '<c r="C1" t="b"><f>FALSE</f><v>0</v></c>',
+          '<c r="D1"><f>0</f><v>0</v></c>',
+          '<c r="E1" t="e"><f>1/0</f><v>#DIV/0!</v></c>',
+        ].join('')
+      );
+      const registry = new FormatAdapterRegistry();
+      const adapter = registry.resolve('calc.xlsx', 'table');
+      const range = adapter.readRange(
+        xlsxBytes,
+        { rangeA1: 'A1:E1' },
+        {
+          filename: 'calc.xlsx',
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          previewKind: 'table',
+        }
+      ) as { cells: Array<{ address: string; value: unknown; formulaStatus?: string }> };
+
+      const byAddr = new Map(range.cells.map((c) => [c.address, c]));
+      expect(byAddr.get('A1')).toMatchObject({ value: '', formulaStatus: 'cached_existing' });
+      expect(byAddr.get('B1')).toMatchObject({ value: null, formulaStatus: 'unevaluated_unsupported' });
+      expect(byAddr.get('C1')).toMatchObject({ value: '0', formulaStatus: 'cached_existing' });
+      expect(byAddr.get('D1')).toMatchObject({ value: '0', formulaStatus: 'cached_existing' });
+      expect(byAddr.get('E1')).toMatchObject({ value: '#DIV/0!', formulaStatus: 'error_formula' });
+    });
+
+    it('C07: evaluates staged JS boolean true/false and OOXML 1/0 identically in formulaPreview', async () => {
+      const sheet = { id: '1', name: 'Sheet1', part: 'xl/worksheets/sheet1.xml' };
+      const controller = new AbortController();
+      const cells = new Map<string, { value: unknown; type?: string | null; formula?: string }>([
+        ['A1', { value: true, type: 'b' }],
+        ['A2', { value: false, type: 'b' }],
+        ['A3', { value: '1', type: 'b' }],
+        ['A4', { value: '0', type: 'b' }],
+        ['B1', { value: null, formula: 'IF(A1=TRUE,"yes","no")' }],
+        ['B2', { value: null, formula: 'IF(A2=TRUE,"yes","no")' }],
+        ['B3', { value: null, formula: 'IF(A3=TRUE,"yes","no")' }],
+        ['B4', { value: null, formula: 'IF(A4=TRUE,"yes","no")' }],
+        ['B5', { value: null, formula: 'IF(A1=TRUE,"","fallback")' }],
+        ['B6', { value: null, formula: 'AND(A1,A3)' }],
+        ['B7', { value: null, formula: 'NOT(A1)' }],
+      ]);
+
+      const preview = await previewFormulas({
+        rootSheet: sheet,
+        sheets: [sheet],
+        formulas: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7'],
+        signal: controller.signal,
+        loadCell: async (_s, r, c) => cells.get(`${String.fromCharCode(65 + c)}${r + 1}`),
+      });
+
+      expect(preview.get('B1')).toBe('yes');
+      expect(preview.get('B2')).toBe('no');
+      expect(preview.get('B3')).toBe('yes');
+      expect(preview.get('B4')).toBe('no');
+      expect(preview.get('B5')).toBe('');
+      expect(preview.get('B6')).toBe('true');
+      expect(preview.get('B7')).toBe('false');
+    });
+  });
+
+  describe('B04 & B05: Declared format consistency for Rich save and Artifact export', () => {
+    it('rejects mismatched format/filename in rich save and export while allowing matching formats', async () => {
+      expect(validateDeclaredFormatFilename('csv', 'result.pdf').ok).toBe(false);
+      expect(validateDeclaredFormatFilename('json', 'out.pdf').ok).toBe(false);
+      expect(validateDeclaredFormatFilename('code', 'fake.pdf').ok).toBe(false);
+      expect(validateDeclaredFormatFilename('code', 'script.ts').ok).toBe(true);
+      expect(validateDeclaredFormatFilename('csv', 'result.csv').ok).toBe(true);
+
+      const { srv, userId, chatId } = await setupUserAndChat();
+
+      // B04: Rich save with mismatched extension rejected
+      const { block } = srv.ctx.richContentService.createBlock({
+        userId,
+        chatId,
+        title: 'Test',
+        document: {
+          schemaVersion: 1,
+          title: 'Test',
+          root: { id: 'r1', type: 'text', content: 'hello' },
+        },
+      });
+      await expect(
+        srv.ctx.richContentService.saveBlockAsArtifact({
+          userId,
+          chatId,
+          blockId: block.id,
+          filename: 'result.pdf',
+          format: 'csv',
+          content: 'a,b\n1,2\n',
+        })
+      ).rejects.toMatchObject({ code: 'FORMAT_FILENAME_MISMATCH', statusCode: 400 });
+
+      const savedCsv = await srv.ctx.richContentService.saveBlockAsArtifact({
+        userId,
+        chatId,
+        blockId: block.id,
+        filename: 'result.csv',
+        format: 'csv',
+        content: 'a,b\n1,2\n',
+      });
+      expect(savedCsv.artifact.previewKind).toBe('table');
+      expect(savedCsv.artifact.mimeType).toBe('text/csv');
+
+      // B05: Export with mismatched outputRelPath rejected
+      await expect(
+        srv.ctx.artifactService.exportArtifact({
+          userId,
+          artifactId: savedCsv.artifact.id,
+          targetFormat: 'json',
+          outputRelPath: 'result.pdf',
+          actorKind: 'user',
+          actorId: userId,
+        })
+      ).rejects.toMatchObject({ code: 'FORMAT_FILENAME_MISMATCH', statusCode: 400 });
+
+      const exportedJson = await srv.ctx.artifactService.exportArtifact({
+        userId,
+        artifactId: savedCsv.artifact.id,
+        targetFormat: 'json',
+        outputRelPath: 'exported/result.json',
+        actorKind: 'user',
+        actorId: userId,
+      });
+      expect(exportedJson.artifact.previewKind).toBe('code');
+      expect(exportedJson.artifact.mimeType).toBe('application/json');
+    });
+  });
+
+  describe('C05: Rich SVG accounting covers sub-scopes (math, md:mmd, draft-md:mmd) and pause/reclaim', () => {
+    it('tracks, pauses, and reclaims :math and :md:mmd child scopes under BlockRenderAccounting', () => {
+      const accounting = new BlockRenderAccounting();
+      const mathCycle = accounting.beginScope('root:math', ['x']);
+      addSvgElements(mathCycle, 1200);
+      expect(accounting.getTotals().svgElements).toBe(1200);
+
+      const mdCycle = accounting.beginScope('root:md:mmd:1', ['x']);
+      addSvgElements(mdCycle, 700);
+      expect(accounting.getTotals().svgElements).toBe(1900);
+
+      // Pause parent scope -> marks all child scopes paused
+      accounting.setScopePaused('root', true);
+      accounting.invalidateKeys(new Set(['x']));
+
+      // Adding 500 elements in a new live scope reclaims stale paused child scopes instead of failing
+      const liveCycle = accounting.beginScope('other:lazy', ['y']);
+      addSvgElements(liveCycle, 500);
+      expect(accounting.getTotals().svgElements).toBe(500);
+    });
+  });
+});

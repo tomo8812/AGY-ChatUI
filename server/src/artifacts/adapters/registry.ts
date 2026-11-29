@@ -318,8 +318,23 @@ class DocumentFormatAdapter implements FormatAdapter {
         if (constraint) return { operation, availability: 'unsupported_by_format', scope, notes: constraint };
         const notes = LIMITED_OPERATIONS[operation];
         if (!workerReady && this.hasOfficeReadFallback(ctx.filename ?? '') && ['structure', 'read_range'].includes(operation)) {
-          return { operation, availability: 'supported', scope, notes: this.format === 'xlsx' && operation === 'read_range'
-            ? 'セルと保存済みの計算結果を取得できます。再計算にはドキュメントランタイムが必要です。' : undefined };
+          if (this.format === 'docx' && operation === 'structure') {
+            return {
+              operation,
+              availability: 'partial',
+              scope,
+              notes: '段落・ブロック構造（blockIndex・paraId・テキスト）を取得できます。スタイル・見出し・ヘッダー/フッター・脚注の完全解析にはドキュメントランタイムが必要です。',
+            };
+          }
+          if (this.format === 'xlsx' && operation === 'read_range') {
+            return {
+              operation,
+              availability: 'partial',
+              scope,
+              notes: 'セルと保存済みの計算結果を取得できます。再計算にはドキュメントランタイムが必要です。',
+            };
+          }
+          return { operation, availability: 'supported', scope };
         }
         if (!workerReady || metadataOnly) {
           if (operation === 'structure' && (this.format === 'image' || this.format === 'media')) {
@@ -361,8 +376,33 @@ class DocumentFormatAdapter implements FormatAdapter {
       ...readImageDimensions(buffer), sha256: sha256Buffer(buffer) };
     if (this.hasOfficeReadFallback(meta.filename)) {
       if (this.format === 'xlsx') return readXlsxWorkbookTargets(buffer);
-      const { totalBlocks } = readDocxAllParagraphTargets(buffer);
-      return { format: 'docx', blockCount: totalBlocks };
+      const maxStructureBlocks = 500;
+      const { totalBlocks, blocks, paragraphs, byBlockIndex } = readDocxAllParagraphTargets(buffer, {
+        start: 0,
+        count: maxStructureBlocks,
+      });
+      return {
+        format: 'docx',
+        blockCount: totalBlocks,
+        hasMore: blocks.length < totalBlocks,
+        blocks: blocks.map((b) => {
+          const p = byBlockIndex.get(b.blockIndex);
+          return {
+            blockIndex: b.blockIndex,
+            type: b.type,
+            text: b.text,
+            ...(p?.paraId ? { paraId: p.paraId } : {}),
+          };
+        }),
+        paragraphs: paragraphs.slice(0, maxStructureBlocks).map((p) => ({
+          blockIndex: p.blockIndex,
+          ...(p.paraId ? { paraId: p.paraId } : {}),
+          text: p.text,
+          fingerprint: p.fingerprint,
+          occurrenceIndex: p.occurrenceIndex,
+          duplicateCount: p.duplicateCount,
+        })),
+      };
     }
     return {
       format: this.format,
@@ -402,9 +442,17 @@ class DocumentFormatAdapter implements FormatAdapter {
         if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(count) || count < 1 || count > 100) {
           throw new ArtifactError('INVALID_INPUT', '文書の読取範囲が無効です。', 400);
         }
-        const { totalBlocks, blocks } = readDocxAllParagraphTargets(buffer, { start, count });
+        const { totalBlocks, blocks, byBlockIndex } = readDocxAllParagraphTargets(buffer, { start, count });
         if (start > totalBlocks) throw new ArtifactError('INVALID_INPUT', '文書の読取範囲が無効です。', 400);
-        return { start, blockCount: totalBlocks, blocks, hasMore: start + count < totalBlocks };
+        return {
+          start,
+          blockCount: totalBlocks,
+          blocks: blocks.map((b) => {
+            const p = byBlockIndex.get(b.blockIndex);
+            return p?.paraId ? { ...b, paraId: p.paraId } : b;
+          }),
+          hasMore: start + count < totalBlocks,
+        };
       }
       const sheetId = String(range.sheetId ?? range.sheetName ?? range.sheetPart ?? readXlsxWorkbookTargets(buffer).sheets[0].id);
       if (typeof range.gridSearch === 'string') {
@@ -417,10 +465,15 @@ class DocumentFormatAdapter implements FormatAdapter {
       }
       const result = readXlsxRangeTarget(buffer, sheetId, a1);
       if (!result) throw new ArtifactError('INVALID_INPUT', 'シートが見つかりません。', 400);
-      return { sheetId: result.sheetId, rangeA1: result.rangeA1, cells: result.cells.map(cell => {
+      return { sheetId: result.sheetId, rangeA1: result.rangeA1, cells: result.cells.map(({ hasCachedValue, ...cell }) => {
         if (cell.formula === undefined) return cell;
-        const formulaStatus = cell.value === '' ? 'unevaluated_unsupported' : cell.type === 'e' ? 'error_formula' : 'cached_existing';
-        return { ...cell, formulaStatus };
+        const hasCache = hasCachedValue === true && (cell.type === 'str' || cell.value !== '');
+        const formulaStatus = cell.type === 'e' && hasCache
+          ? 'error_formula'
+          : hasCache
+            ? 'cached_existing'
+            : 'unevaluated_unsupported';
+        return { ...cell, value: hasCache ? cell.value : null, formulaStatus };
       }) };
     }
     if (this.format === 'pdf' && isTargetMeta && range.pageIndex !== undefined) {
@@ -546,7 +599,7 @@ function resolvePdfTarget(buffer: Buffer, selector: TargetSelector): TargetResol
   if (selector.kind === 'pdf_page') {
     return {
       status: 'resolved',
-      resolvedCoords: { pageIndex, widthPt: page.widthPt, heightPt: page.heightPt, rotate: page.rotate },
+      resolvedCoords: { pageIndex, widthPt: page.widthPt, heightPt: page.heightPt, rotate: page.rotate, wholePage: true },
       resolvedSnippet: page.text,
     };
   }
@@ -703,6 +756,7 @@ function resolvePptxTarget(buffer: Buffer, selector: TargetSelector): TargetReso
     let slideCoords: Record<string, unknown> = {
       pageIndex,
       ...(selector.kind === 'pptx_slide' || selector.kind === 'pptx_region' ? slideSize : undefined),
+      ...(selector.kind === 'pptx_slide' && selector.pointPt === undefined ? { wholePage: true } : undefined),
     };
     if (selector.kind === 'pptx_slide' && selector.pointPt !== undefined) {
       const { xPt, yPt, widthPt, heightPt } = selector.pointPt as Record<string, number>;
