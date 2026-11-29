@@ -26,6 +26,91 @@ function isSubmittableInput(target: EventTarget | null): boolean {
   return SUBMITTABLE_INPUT_TYPES.has(inputType);
 }
 
+const FORBIDDEN_MATH_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'foreignobject', 'image', 'use']);
+const SVG_ATTR_MAP: Record<string, string> = {
+  viewbox: 'viewBox',
+  preserveaspectratio: 'preserveAspectRatio',
+  'stroke-width': 'strokeWidth',
+  'stroke-linecap': 'strokeLinecap',
+  'stroke-linejoin': 'strokeLinejoin',
+  'stroke-dasharray': 'strokeDasharray',
+  'stroke-dashoffset': 'strokeDashoffset',
+  'fill-rule': 'fillRule',
+  'clip-rule': 'clipRule',
+  'fill-opacity': 'fillOpacity',
+  'stroke-opacity': 'strokeOpacity',
+  'font-size': 'fontSize',
+  'font-family': 'fontFamily',
+  'font-weight': 'fontWeight',
+  'text-anchor': 'textAnchor',
+  'dominant-baseline': 'dominantBaseline',
+  'xlink:href': 'xlinkHref',
+  tabindex: 'tabIndex',
+};
+
+function parseInlineCssStyle(styleText: string): React.CSSProperties {
+  const result: Record<string, string> = {};
+  for (const decl of styleText.split(';')) {
+    const colon = decl.indexOf(':');
+    if (colon <= 0) continue;
+    const rawProp = decl.slice(0, colon).trim();
+    const rawVal = decl.slice(colon + 1).trim();
+    if (!rawProp || !rawVal || /expression|url\s*\(|javascript:/i.test(rawVal)) continue;
+    const prop = rawProp.startsWith('--')
+      ? rawProp
+      : rawProp.toLowerCase().replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+    result[prop] = rawVal;
+  }
+  return result as React.CSSProperties;
+}
+
+function domNodeToReact(node: Node, key: string): React.ReactNode {
+  if (node.nodeType === 3) {
+    return node.textContent;
+  }
+  if (node.nodeType !== 1) return null;
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+  if (FORBIDDEN_MATH_TAGS.has(tag)) return null;
+
+  const props: Record<string, unknown> = { key };
+  for (const attr of Array.from(el.attributes)) {
+    const lower = attr.name.toLowerCase();
+    if (lower.startsWith('on')) continue;
+    if (lower === 'class') {
+      props.className = attr.value;
+    } else if (lower === 'style') {
+      props.style = parseInlineCssStyle(attr.value);
+    } else if (lower.startsWith('aria-') || lower.startsWith('data-')) {
+      props[lower] = attr.value;
+    } else if (SVG_ATTR_MAP[lower]) {
+      props[SVG_ATTR_MAP[lower]] = attr.value;
+    } else {
+      props[attr.name] = attr.value;
+    }
+  }
+  const children: React.ReactNode[] = [];
+  let idx = 0;
+  for (const child of Array.from(el.childNodes)) {
+    const rendered = domNodeToReact(child, `${key}.${idx++}`);
+    if (rendered !== null && rendered !== undefined) {
+      children.push(rendered);
+    }
+  }
+  return React.createElement(tag, props, children.length > 0 ? children : undefined);
+}
+
+function renderSanitizedMathToReact(html: string): React.ReactNode {
+  if (!html) return null;
+  if (typeof DOMParser === 'undefined') return html;
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return Array.from(doc.body.childNodes).map((child, i) => domNodeToReact(child, `m${i}`));
+  } catch {
+    return null;
+  }
+}
+
 function RichMathBlock({
   tex,
   displayMode,
@@ -64,6 +149,7 @@ function RichMathBlock({
   }, [tex, displayMode]);
 
   const svgCount = useMemo(() => countEmbeddedSvgElementsInMarkup(renderedHtml), [renderedHtml]);
+  const renderedNodes = useMemo(() => renderSanitizedMathToReact(renderedHtml), [renderedHtml]);
 
   useEffect(() => () => accounting.removeScope(scopePath), [accounting, scopePath]);
 
@@ -73,10 +159,9 @@ function RichMathBlock({
   }
 
   return (
-    <div
-      className={displayMode ? 'rich-math rich-math-display' : 'rich-math rich-math-inline'}
-      dangerouslySetInnerHTML={{ __html: renderedHtml }}
-    />
+    <div className={displayMode ? 'rich-math rich-math-display' : 'rich-math rich-math-inline'}>
+      {renderedNodes}
+    </div>
   );
 }
 
