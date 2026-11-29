@@ -33,10 +33,9 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
   it('PERF-01: Base ChatUI runs Pure-JS artifacts + Rich UI without doc runtime and safely rejects low-RAM target inspection', async () => {
     const tmp = makeTempDir('agy-pr4-perf01-');
     const config = loadConfig({
-      DATA_DIR: path.join(tmp, 'data'),
-      USERS_ROOT: path.join(tmp, 'users'),
-      INSTALL_DOC_RUNTIME: 'off',
-      DOC_RUNTIME_DIR: path.join(tmp, 'nonexistent-runtime'),
+      dataRoot: path.join(tmp, 'data'),
+      installDocRuntime: 'off',
+      docRuntimeDir: path.join(tmp, 'nonexistent-runtime'),
     });
     expect(detectRuntimeProfile(config)).toBe('base_chatui');
 
@@ -121,10 +120,9 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
   it('PERF-02: ResourceGovernor enforces weighted concurrency budget, queues bursts, and releases on completion/error', async () => {
     const tmp = makeTempDir('agy-pr4-perf02-');
     const config = loadConfig({
-      DATA_DIR: path.join(tmp, 'data'),
-      USERS_ROOT: path.join(tmp, 'users'),
-      DOC_WORKER_BUDGET: '2',
-      MIN_MEM_AVAILABLE_MB: '256',
+      dataRoot: path.join(tmp, 'data'),
+      docWorkerBudget: 2,
+      minMemAvailableMb: 256,
     });
 
     // Rejects when MemAvailable is below reserve
@@ -134,6 +132,7 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
 
     // Enforces weighted slot exclusivity (libreoffice weight=2 blocks python weight=1 until released)
     const governor = new ResourceGovernor(config, () => 4096);
+    expect(governor.maxWeightBudget).toBe(2);
     const events: string[] = [];
     let releaseFirst!: () => void;
     const firstDone = governor.runWithBudget('libreoffice', async () => {
@@ -171,9 +170,7 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
 
   it('PERF-03: Web production bundle uses React.lazy code splitting to keep initial entry chunk bounded', () => {
     const assetsDir = path.join(REPO_ROOT, 'web', 'dist', 'assets');
-    if (!fs.existsSync(assetsDir)) {
-      return;
-    }
+    expect(fs.existsSync(assetsDir), 'web/dist/assets must exist (run npm run build before running PERF-03)').toBe(true);
     const files = fs.readdirSync(assetsDir).filter((f) => f.endsWith('.js'));
     const entry = files.find((f) => /^index-[^.]+\.js$/.test(f));
     expect(entry, 'main index-*.js entry chunk must exist').toBeTruthy();
@@ -242,8 +239,7 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
   it('PERF-05: PerUserBlobManager deduplicates identical blobs and protects active leases during GC', () => {
     const tmp = makeTempDir('agy-pr4-perf05-');
     const config = loadConfig({
-      DATA_DIR: path.join(tmp, 'data'),
-      USERS_ROOT: path.join(tmp, 'users'),
+      dataRoot: path.join(tmp, 'data'),
     });
     const db = new AppDatabase(path.join(tmp, 'data', 'app.db'));
     const user = db.createUser({

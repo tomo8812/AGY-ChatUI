@@ -131,7 +131,6 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
       userId,
       chatId,
       document: richDoc,
-      bindingState: 'unattached',
       tentativeMessageId: null,
     });
     server.ctx.db.createMessage({
@@ -180,6 +179,7 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
     const slider = richCard.locator('input[type="range"]').first();
     await slider.fill('4');
     await expect(richCard).toContainText('100 pts');
+    await page.waitForTimeout(250);
     expect(networkCalls).toEqual([]);
 
     // Audit every supported viewport in both light and dark themes (UX-02, UX-03, UX-07, UX-08)
