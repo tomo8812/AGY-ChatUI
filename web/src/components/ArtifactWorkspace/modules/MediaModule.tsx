@@ -42,11 +42,23 @@ export function MediaModule({
     jumpTarget,
   });
 
+  const latestPlaybackRef = useRef<{ time: number; wasPlaying: boolean }>({ time: 0, wasPlaying: false });
+  const prevSrcRef = useRef(src);
+
+  const recordPlayback = () => {
+    const el = mediaRef.current;
+    if (!el || !Number.isFinite(el.currentTime)) return;
+    latestPlaybackRef.current = { time: el.currentTime, wasPlaying: !el.paused && !el.ended };
+  };
+
   // Preserve playback position across realtime revision updates (UX-05 state #8).
   useEffect(() => {
-    const el = mediaRef.current;
-    if (el && Number.isFinite(el.currentTime) && el.currentTime > 0) {
-      savedPlaybackRef.current = { time: el.currentTime, wasPlaying: !el.paused };
+    if (prevSrcRef.current !== src) {
+      prevSrcRef.current = src;
+      const latest = latestPlaybackRef.current;
+      if (latest.time > 0 || latest.wasPlaying) {
+        savedPlaybackRef.current = { ...latest };
+      }
     }
     setLoadError(null);
   }, [src]);
@@ -259,6 +271,10 @@ export function MediaModule({
               src={src}
               className="workspace-video-player"
               onLoadedMetadata={handleLoadedMetadata}
+              onTimeUpdate={recordPlayback}
+              onPlay={recordPlayback}
+              onPause={recordPlayback}
+              onSeeked={recordPlayback}
               onError={() => setLoadError('動画を再生できませんでした。')}
             />
           ) : (
@@ -273,6 +289,10 @@ export function MediaModule({
                 src={src}
                 className="workspace-audio-player"
                 onLoadedMetadata={handleLoadedMetadata}
+                onTimeUpdate={recordPlayback}
+                onPlay={recordPlayback}
+                onPause={recordPlayback}
+                onSeeked={recordPlayback}
                 onError={() => setLoadError('音声を再生できませんでした。')}
               />
             </div>
