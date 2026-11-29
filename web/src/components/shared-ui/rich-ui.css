@@ -113,3 +113,17 @@
 .rich-svg-scene[data-diagram-role='wireframe']{border:1px dashed var(--border)}
 .rich-svg-scene[data-diagram-role='interactive']{outline:1px solid var(--link-color);outline-offset:-1px}
 .rich-svg-scene[data-diagram-role='interactive'] [role='button']:focus-visible{outline:2px solid var(--link-color);outline-offset:2px}
+
+/* RichBlockCard chat container */
+.rich-block-card{margin:10px 0;border:1px solid var(--border-subtle,rgba(128,128,128,0.25));border-radius:12px;background:var(--bg-elevated,var(--bg-surface,#fff));overflow:hidden}
+.rich-block-card.rich-block-past-ref{border-style:dashed;background:var(--bg-subtle,rgba(128,128,128,0.06))}
+.rich-block-card-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border-subtle,rgba(128,128,128,0.16));min-width:0}
+.rich-block-card-title{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:13.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rich-block-card-actions{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
+.rich-past-badge{display:inline-flex;align-items:center;padding:2px 6px;border-radius:999px;font-size:11px;font-weight:500;background:var(--bg-subtle,rgba(128,128,128,0.16));color:var(--text-muted);white-space:nowrap}
+.rich-block-card-body{padding:12px}
+.rich-block-pin-panel{display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:var(--bg-subtle,rgba(128,128,128,0.08));border-bottom:1px solid var(--border-subtle,rgba(128,128,128,0.16))}
+.rich-block-pin-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rich-block-pin-row > input,.rich-block-pin-row > select{flex:1 1 180px;min-width:0}
+.rich-block-ref-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;border:1px solid var(--border-subtle,rgba(128,128,128,0.3));background:var(--bg-subtle,rgba(128,128,128,0.1));font-size:12px;cursor:pointer;vertical-align:middle}
+.rich-block-unauth-notice{display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;font-size:12px;color:var(--text-muted);background:var(--bg-subtle,rgba(128,128,128,0.1))}

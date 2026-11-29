@@ -1,3 +1,4 @@
+import type { RichBlockRecord, RichStateValue } from '../../../shared/rich-schema';
 import type {
   AgyLoginFlowState,
   AgyProfile,
@@ -319,6 +320,37 @@ export const api = {
     apiFetch<{ project: ProjectRecord; file: ProjectFileRecord }>(
       `/api/files/${artifactId}/copy-to-project`,
       { method: 'POST', body: { projectId } }
+    ),
+
+  createProjectWorkingCopy: (projectId: string, fileId: string, chatId: string) =>
+    apiFetch<{ artifact: ArtifactRecord; created: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/working-copy`,
+      { method: 'POST', body: { chatId } }
+    ),
+
+  // Lightweight Rich UI blocks
+  listRichBlocks: (chatId: string) =>
+    apiFetch<{ blocks: RichBlockRecord[] }>(`/api/chats/${encodeURIComponent(chatId)}/rich-blocks`),
+
+  getRichBlock: (chatId: string, blockId: string) =>
+    apiFetch<{ block: RichBlockRecord }>(
+      `/api/chats/${encodeURIComponent(chatId)}/rich-blocks/${encodeURIComponent(blockId)}`
+    ),
+
+  updateRichBlockUiState: (chatId: string, blockId: string, uiState: Record<string, RichStateValue>) =>
+    apiFetch<{ block: RichBlockRecord }>(
+      `/api/chats/${encodeURIComponent(chatId)}/rich-blocks/${encodeURIComponent(blockId)}/ui-state`,
+      { method: 'PUT', body: { uiState } }
+    ),
+
+  saveRichBlockAsArtifact: (
+    chatId: string,
+    blockId: string,
+    payload: { format: string; filename?: string; idempotencyKey?: string }
+  ) =>
+    apiFetch<{ artifact: ArtifactRecord }>(
+      `/api/chats/${encodeURIComponent(chatId)}/rich-blocks/${encodeURIComponent(blockId)}/save-as-artifact`,
+      { method: 'POST', body: payload }
     ),
 
   // Agent Skills

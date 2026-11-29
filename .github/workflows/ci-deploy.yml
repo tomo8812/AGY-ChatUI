@@ -9,6 +9,7 @@ on:
       - main
       - feat/artifact-platform-pr1
       - feat/artifact-platform-pr2
+      - feat/artifact-platform-pr3a-chat
   workflow_dispatch:
     inputs:
       bump:

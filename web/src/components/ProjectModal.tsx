@@ -1,7 +1,7 @@
 import { ModalDialog } from './ModalDialog';
 import React, { useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
-import type { ProjectRecord } from '../types';
+import type { ArtifactRecord, ProjectRecord } from '../types';
 import { CloseIcon, DownloadIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
 import { McpModal } from './McpModal';
 import { SkillsModal } from './SkillsModal';
@@ -17,6 +17,7 @@ interface ProjectModalProps {
   onDeleted?: (projectId: string) => void;
   onStartChatInProject?: (projectId: string) => void;
   onSkillsChanged?: () => void;
+  onOpenArtifact?: (artifact: ArtifactRecord) => void;
 }
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({
@@ -28,6 +29,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   onDeleted,
   onStartChatInProject,
   onSkillsChanged,
+  onOpenArtifact,
 }) => {
   const [currentProject, setCurrentProject] = useState<ProjectRecord | null>(project);
   const [activeTab, setActiveTab] = useState<ProjectSettingsTab>('general');
@@ -335,9 +337,29 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                     <div key={f.id} className="project-file-row">
                       <div className="project-file-main">
                         <FileIcon size={15} />
-                        <span className="truncate" title={f.filename}>
-                          {f.filename}
-                        </span>
+                        {onOpenArtifact && f.artifactId ? (
+                          <button
+                            type="button"
+                            className="btn-link truncate"
+                            title={`${f.filename} を開く`}
+                            disabled={busy}
+                            onClick={async () => {
+                              setError(null);
+                              try {
+                                const { artifact } = await api.getArtifact(f.artifactId!);
+                                onOpenArtifact(artifact);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'ファイルを開けませんでした。');
+                              }
+                            }}
+                          >
+                            {f.filename}
+                          </button>
+                        ) : (
+                          <span className="truncate" title={f.filename}>
+                            {f.filename}
+                          </span>
+                        )}
                         <span className="muted-xs project-file-size">
                           ({Math.max(1, Math.round(f.sizeBytes / 1024))} KB)
                         </span>

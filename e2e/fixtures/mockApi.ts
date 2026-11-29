@@ -744,6 +744,25 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}): 
       });
     }
 
+    if (pathname.endsWith('/capabilities') && pathname.startsWith('/api/files/')) {
+      const id = pathname.split('/')[3];
+      const art = FIXTURE_ARTIFACTS.find((a) => a.id === id);
+      const fmt =
+        art?.previewKind === 'table'
+          ? art.filename.endsWith('.xlsx') ? 'xlsx' : 'csv'
+          : (art?.previewKind ?? 'binary');
+      return json({
+        format: fmt,
+        directEditUiSupported: fmt !== 'pdf' && fmt !== 'binary',
+        targetPinSupported: fmt !== 'binary',
+        operations: [],
+      });
+    }
+
+    if (pathname.endsWith('/rich-blocks') && pathname.startsWith('/api/chats/')) {
+      return json({ blocks: [] });
+    }
+
     if (pathname === '/api/health') {
       return json({ ok: true, buildId: 'test-build-001' });
     }

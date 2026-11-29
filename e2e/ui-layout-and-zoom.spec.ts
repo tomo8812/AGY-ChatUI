@@ -23,7 +23,7 @@ const IPHONE_VIEWPORTS = [
 ] as const;
 
 const APP_CHROME_SELECTORS = ['.header-bar', '.sidebar', '.composer-dock'] as const;
-const VIEWER_CHROME_SELECTORS = ['.modal-head', '.pdf-viewer-toolbar', '.viewer-footer'] as const;
+const VIEWER_CHROME_SELECTORS = ['.workspace-header', '.pdf-viewer-toolbar', '.workspace-status'] as const;
 
 async function openChatAndWaitReady(page: Page, isMobile: boolean): Promise<void> {
   await page.goto('/');
@@ -44,11 +44,11 @@ async function openArtifactByFilename(page: Page, filename: string): Promise<voi
   const card = page.locator('.artifact-pill', { hasText: filename }).first();
   await card.scrollIntoViewIfNeeded();
   await card.click();
-  await page.locator('.modal-card.viewer-modal').waitFor({ state: 'visible' });
+  await page.locator('.artifact-workspace, .modal-card.viewer-modal').first().waitFor({ state: 'visible' });
 }
 
 async function closeActiveModal(page: Page): Promise<void> {
-  await page.locator('.modal-card .modal-head button[aria-label="閉じる"]').first().click();
+  await page.locator('.modal-card button[aria-label="閉じる"]').first().click();
   await page.locator('.modal-card').waitFor({ state: 'hidden' });
 }
 
@@ -439,11 +439,11 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
 
       // 8. Unified shell viewers: Markdown + Diff + Code (Source) + CSV Table + DOCX + HTML
       const UNIFIED_VIEWER_CHROME = [
-        '.modal-head',
+        '.workspace-header',
         '.viewer-zoom-toolbar',
         '.viewer-controls-top',
         '.viewer-controls-bottom',
-        '.viewer-footer',
+        '.workspace-status',
       ] as const;
 
       const verifyUnifiedShellViewerZoom = async (

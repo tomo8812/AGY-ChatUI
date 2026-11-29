@@ -5,6 +5,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import type { RichBlockRecord } from '../../../shared/rich-schema';
 import type { ArtifactRecord, MessageRecord } from '../types';
 import {
   codeHighlightCache,
@@ -93,9 +94,49 @@ function enqueueMermaid<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
+const AGY_RICH_URI_RE = /agy-rich:\/\/([A-Za-z0-9_-]+)/g;
+
+export function extractAgyRichBlockIds(markdown: string): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  if (!markdown || !markdown.includes('agy-rich://')) return ids;
+  let match: RegExpExecArray | null;
+  const re = new RegExp(AGY_RICH_URI_RE.source, 'g');
+  while ((match = re.exec(markdown)) !== null) {
+    const id = match[1];
+    if (!seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function preprocessRichMarkdown(markdown: string): string {
+  if (!markdown || !markdown.includes('agy-rich://')) return markdown;
+  const counts = new Map<string, number>();
+  const nextHref = (id: string) => {
+    const occ = counts.get(id) ?? 0;
+    counts.set(id, occ + 1);
+    return `agy-rich://${id}#occ=${occ}`;
+  };
+  // Preserve fenced code blocks and inline code spans untouched
+  return markdown.replace(
+    /(```[\s\S]*?```|`[^`\n]*`)|(\[[^\]]*\]\()agy-rich:\/\/([A-Za-z0-9_-]+)(\))|(<)agy-rich:\/\/([A-Za-z0-9_-]+)(>)|\bagy-rich:\/\/([A-Za-z0-9_-]+)/g,
+    (full, code, linkPrefix, linkId, linkSuffix, angleL, angleId, angleR, bareId) => {
+      if (code) return code;
+      if (linkId) return `${linkPrefix}${nextHref(linkId)}${linkSuffix}`;
+      if (angleId) return `[${angleId}](${nextHref(angleId)})`;
+      if (bareId) return `[${bareId}](${nextHref(bareId)})`;
+      return full;
+    }
+  );
+}
+
 const markdownUrlTransform = (url: string): string => {
-  if (/^file:\/\//i.test(url.trim())) {
-    return url.trim();
+  const trimmed = url.trim();
+  if (/^(?:file|agy-rich):\/\//i.test(trimmed)) {
+    return trimmed;
   }
   return defaultUrlTransform(url);
 };
@@ -744,12 +785,21 @@ const WorkspaceImage: React.FC<{
   );
 });
 
+export interface RichMarkdownContext {
+  userId: string;
+  chatId: string;
+  messageId: string;
+  richBlocks: ReadonlyMap<string, RichBlockRecord>;
+  renderRichBlock: (block: RichBlockRecord, variant: 'inline' | 'past_reference') => React.ReactNode;
+}
+
 interface MarkdownRenderContextValue {
   strictRich?: boolean;
   chatId?: string;
   messageStatus?: MessageRecord['status'];
   artifactContext?: MarkdownArtifactContext;
   richSvgAccounting?: RichSvgAccountingHook;
+  richContext?: RichMarkdownContext;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
   onWorkspaceHref: (href: string) => void;
 }
@@ -803,8 +853,48 @@ const FileLinkButton: React.FC<{
 );
 
 const MarkdownLink: React.FC<{ href?: string; children?: React.ReactNode }> = React.memo(({ href, children }) => {
-  const { onWorkspaceHref, strictRich } = useContext(MarkdownRenderContext);
+  const { onWorkspaceHref, strictRich, richContext } = useContext(MarkdownRenderContext);
   const rawHref = (href ?? '').trim();
+  if (/^agy-rich:\/\//i.test(rawHref)) {
+    if (strictRich || !richContext) {
+      return <span className="rich-block-unauth-notice">参照ブロックを表示できません。</span>;
+    }
+    const stripped = rawHref.replace(/^agy-rich:\/\//i, '');
+    const [blockId, hashPart] = stripped.split('#');
+    const occMatch = /^occ=(\d+)$/.exec(hashPart ?? '');
+    const occ = occMatch ? Number(occMatch[1]) : 0;
+    const block = richContext.richBlocks.get(blockId);
+    if (!block || block.userId !== richContext.userId || block.chatId !== richContext.chatId) {
+      return (
+        <span className="rich-block-unauth-notice" data-rich-ref-rejected={blockId}>
+          このチャットでは表示できない参照です。
+        </span>
+      );
+    }
+    if (occ > 0) {
+      return (
+        <button
+          type="button"
+          className="rich-block-ref-chip"
+          data-rich-ref-chip={block.id}
+          onClick={() => {
+            const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(block.id) : block.id;
+            document.querySelector(`[data-rich-block-id="${escaped}"]`)?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'center',
+            });
+          }}
+        >
+          {typeof block.document?.title === 'string' && block.document.title.trim()
+            ? block.document.title
+            : block.title || '参照ブロック'}
+        </button>
+      );
+    }
+    const isPastRef =
+      block.bindingState === 'confirmed_by_tool_call' && block.confirmedMessageId !== richContext.messageId;
+    return <>{richContext.renderRichBlock(block, isPastRef ? 'past_reference' : 'inline')}</>;
+  }
   if (strictRich && !isValidHttpUrl(rawHref)) return <span>{children}</span>;
   if (rawHref.startsWith('#')) {
     const rawTarget = rawHref.slice(1);
@@ -891,6 +981,7 @@ export interface MarkdownContentProps {
   messageStatus?: MessageRecord['status'];
   artifactContext?: MarkdownArtifactContext;
   richSvgAccounting?: RichSvgAccountingHook;
+  richContext?: RichMarkdownContext;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
   onResolveError?: (message: string) => void;
 }
@@ -965,7 +1056,7 @@ function createStrictRichMathSvgRehypePlugin(hook?: RichSvgAccountingHook) {
 }
 
 export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
-  ({ content, chatId, messageStatus, artifactContext, richSvgAccounting, onOpenArtifact, onResolveError, strictRich = false }) => {
+  ({ content, chatId, messageStatus, artifactContext, richSvgAccounting, richContext, onOpenArtifact, onResolveError, strictRich = false }) => {
     const handleWorkspaceHref = useOpenFileReference({ chatId, artifactContext, onOpenArtifact, onResolveError });
     const accountingInstance = richSvgAccounting?.accounting;
     const mathScopePath = strictRich && richSvgAccounting ? `${richSvgAccounting.scopePath}:math` : undefined;
@@ -996,17 +1087,23 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
       [strictRich, richSvgAccounting, accountingVersion]
     );
 
+    const renderedContent = useMemo(
+      () => (strictRich ? content : preprocessRichMarkdown(content)),
+      [content, strictRich]
+    );
+
     const contextValue = useMemo<MarkdownRenderContextValue>(
       () => ({
         chatId,
         messageStatus,
         artifactContext,
         richSvgAccounting,
+        richContext: strictRich ? undefined : richContext,
         onOpenArtifact,
         onWorkspaceHref: handleWorkspaceHref,
         strictRich,
       }),
-      [chatId, messageStatus, artifactContext, richSvgAccounting, onOpenArtifact, handleWorkspaceHref, strictRich]
+      [chatId, messageStatus, artifactContext, richSvgAccounting, richContext, onOpenArtifact, handleWorkspaceHref, strictRich]
     );
 
     return (
@@ -1019,7 +1116,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
             rehypePlugins={rehypePlugins}
             components={MARKDOWN_COMPONENTS}
           >
-            {content}
+            {renderedContent}
           </ReactMarkdown>
         </MarkdownRenderContext.Provider>
       </div>

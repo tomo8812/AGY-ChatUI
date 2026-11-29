@@ -132,7 +132,7 @@ async function inspect(job: InspectionJob) {
   const { startLine, endLine, kind } = job.selector;
   if (job.baseSnapshot && (snippetHint === undefined || sha256Text(snippetHint) !== job.selector.expectedSnippetHash) &&
       (kind === 'code_line_range' || kind === 'code_char_range' || kind === 'md_text_range' ||
-       kind === 'html_source_range' || kind === 'mermaid_source_range') &&
+       kind === 'html_source_range' || kind === 'mermaid_source_range' || kind === 'diff_line_range') &&
       typeof startLine === 'number' && typeof endLine === 'number' &&
       Number.isSafeInteger(startLine) && Number.isSafeInteger(endLine) && startLine > 0 && endLine >= startLine) {
     try {

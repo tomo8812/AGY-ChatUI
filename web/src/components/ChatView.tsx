@@ -1,6 +1,7 @@
 import { copyTextToClipboard } from '../utils/clipboard';
-import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import type { RichBlockRecord } from '../../../shared/rich-schema';
 import { ApiError, api } from '../api/client';
 import type {
   ArtifactRecord,
@@ -39,7 +40,17 @@ import {
   StopIcon,
   TerminalIcon,
 } from './Icons';
-import { FileReferenceLink, MarkdownContent, type FileLinkProps } from './MarkdownContent';
+import {
+  FileReferenceLink,
+  MarkdownContent,
+  extractAgyRichBlockIds,
+  type FileLinkProps,
+  type RichMarkdownContext,
+} from './MarkdownContent';
+
+const LazyRichBlockCard = lazy(() =>
+  import('./shared-ui/RichBlockCard').then((m) => ({ default: m.RichBlockCard }))
+);
 
 type ChatViewMessage = MessageRecord & { optimisticPop?: true };
 
@@ -80,6 +91,14 @@ interface ChatViewProps {
   onElicitationUpdated: (elicit: PendingElicitationRecord) => void;
   onOpenSkills?: () => void;
   externalDraftCommand?: { slug: string; token: number } | null;
+  userId?: string;
+  richBlocks?: readonly RichBlockRecord[];
+  onSaveRichAsArtifact?: (args: {
+    blockId: string;
+    format: string;
+    filename?: string;
+    content?: string;
+  }) => Promise<void> | void;
 }
 
 interface LongPressMenuState {
@@ -1158,6 +1177,7 @@ const MessageRow: React.FC<{
   onElicitationUpdated: (elicit: PendingElicitationRecord) => void;
   onResolveError: (msg: string) => void;
   onOpenLongPressMenu: (menu: LongPressMenuState) => void;
+  richContext?: RichMarkdownContext;
 }> = React.memo(
   ({
     msg,
@@ -1175,6 +1195,7 @@ const MessageRow: React.FC<{
     onElicitationUpdated,
     onResolveError,
     onOpenLongPressMenu,
+    richContext,
   }) => {
     const [copied, setCopied] = useState(false);
     const [isTouchPress, setIsTouchPress] = useState(false);
@@ -1400,6 +1421,7 @@ const MessageRow: React.FC<{
                 content={answer}
                 chatId={chatId}
                 messageStatus={msg.status}
+                richContext={richContext}
                 onOpenArtifact={onOpenArtifact}
                 onResolveError={onResolveError}
               />
@@ -1412,6 +1434,31 @@ const MessageRow: React.FC<{
           ) : msg.status === 'cancelled' ? (
             <div className="muted-sm">（生成がキャンセルされました）</div>
           ) : null}
+
+          {richContext && (msg.richBlockIds?.length ?? 0) > 0 && (() => {
+            const embedded = new Set(extractAgyRichBlockIds(msg.contentText));
+            const unembedded = (msg.richBlockIds ?? [])
+              .filter((id) => !embedded.has(id))
+              .map((id) => richContext.richBlocks.get(id))
+              .filter(
+                (block): block is RichBlockRecord =>
+                  Boolean(
+                    block &&
+                      block.bindingState === 'confirmed_by_tool_call' &&
+                      block.confirmedMessageId === msg.id &&
+                      block.userId === richContext.userId &&
+                      block.chatId === richContext.chatId
+                  )
+              );
+            if (unembedded.length === 0) return null;
+            return (
+              <div className="assistant-rich-blocks">
+                {unembedded.map((block) => (
+                  <React.Fragment key={block.id}>{richContext.renderRichBlock(block, 'inline')}</React.Fragment>
+                ))}
+              </div>
+            );
+          })()}
 
           {msg.errorMessage && <div className="error-box">{msg.errorMessage}</div>}
 
@@ -2162,7 +2209,35 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   onElicitationUpdated,
   onOpenSkills,
   externalDraftCommand,
+  userId,
+  richBlocks,
+  onSaveRichAsArtifact,
 }) => {
+  const richBlocksMap = useMemo(() => {
+    const map = new Map<string, RichBlockRecord>();
+    for (const block of richBlocks ?? []) map.set(block.id, block);
+    return map;
+  }, [richBlocks]);
+  const openArtifactById = useCallback(
+    (artifactId: string) => {
+      const hit = artifacts.find((a) => a.id === artifactId);
+      if (hit) {
+        onOpenArtifact(hit);
+        return;
+      }
+      void api
+        .getArtifact(artifactId)
+        .then((res) => onOpenArtifact(res.artifact))
+        .catch(() => {});
+    },
+    [artifacts, onOpenArtifact]
+  );
+  const sendRichChatMessage = useCallback(
+    async (text: string) => {
+      await onSendPrompt(text, []);
+    },
+    [onSendPrompt]
+  );
   const [syncingProj, setSyncingProj] = useState(false);
   const [longPressMenu, setLongPressMenu] = useState<LongPressMenuState | null>(null);
   const menuPointerDownRef = useRef(false);
@@ -2631,6 +2706,30 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 onElicitationUpdated={onElicitationUpdated}
                 onResolveError={handleResolveError}
                 onOpenLongPressMenu={handleOpenLongPressMenu}
+                richContext={
+                  chat?.id && userId
+                    ? {
+                        userId,
+                        chatId: chat.id,
+                        messageId: msg.id,
+                        richBlocks: richBlocksMap,
+                        renderRichBlock: (block, variant) => (
+                          <Suspense fallback={<span className="muted-xs">読み込み中…</span>}>
+                            <LazyRichBlockCard
+                              block={block}
+                              userId={userId}
+                              chatId={chat.id}
+                              artifacts={artifacts}
+                              variant={variant}
+                              onOpenArtifact={openArtifactById}
+                              onSaveAsArtifact={onSaveRichAsArtifact}
+                              onSendChatMessage={sendRichChatMessage}
+                            />
+                          </Suspense>
+                        ),
+                      }
+                    : undefined
+                }
               />
             ))
           )}

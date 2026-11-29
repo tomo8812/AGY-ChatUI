@@ -1,0 +1,381 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  PinModeToolbar,
+  PreviewUnavailableFallback,
+  SpatialPinOverlay,
+  TargetInspectionErrorBanner,
+  useRegisteredPinModes,
+  type NormalizedArea,
+} from '../../shared-ui/pin';
+import { ResponsiveCommandBar } from '../../shared-ui/layout/ResponsiveCommandBar';
+import { UnifiedViewerZoomShell } from '../../UnifiedViewerZoomShell';
+import { buildArtifactContentUrl } from '../../../utils/viewerCache';
+import { supportsOperation } from '../../../api/workspace';
+import type { WorkspaceModuleProps } from '../types';
+
+interface ImageTargetMeta {
+  expectedImageSha256: string;
+  expectedWidthPx: number;
+  expectedHeightPx: number;
+  expectedRegionSha256: string;
+  region: { x: number; y: number; width: number; height: number; unit: 'px' };
+}
+
+export function ImageModule({
+  artifact,
+  capabilities,
+  mode,
+  draft,
+  editingLocked,
+  onDraft,
+  target,
+  onTarget,
+  beginTargetSelection,
+  jumpTarget,
+}: WorkspaceModuleProps) {
+  const src = useMemo(() => buildArtifactContentUrl(artifact), [artifact]);
+  const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
+  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [rotateDeg, setRotateDeg] = useState<number>(90);
+  const [resizeW, setResizeW] = useState<string>('');
+  const [resizeH, setResizeH] = useState<string>('');
+  const [cropBox, setCropBox] = useState<{ x: string; y: string; w: string; h: string }>({
+    x: '0',
+    y: '0',
+    w: '',
+    h: '',
+  });
+
+  useEffect(() => {
+    setLoadError(null);
+  }, [src]);
+
+  useEffect(() => {
+    if (!naturalSize) return;
+    setResizeW((prev) => (prev ? prev : String(naturalSize.w)));
+    setResizeH((prev) => (prev ? prev : String(naturalSize.h)));
+    setCropBox((prev) => (prev.w ? prev : { x: '0', y: '0', w: String(naturalSize.w), h: String(naturalSize.h) }));
+  }, [naturalSize]);
+
+  const pin = useRegisteredPinModes({
+    format: 'image',
+    filename: artifact.filename,
+    previewKind: artifact.previewKind,
+    capabilities,
+    beginWorkspaceSelection: beginTargetSelection,
+    scope: mode,
+    jumpTarget,
+  });
+
+  const activePinMode = pin.activeMode;
+  const spatialMode: 'pin' | 'region' = activePinMode?.primitive === 'rect' ? 'region' : 'pin';
+
+  const highlightedArea = useMemo<NormalizedArea | null>(() => {
+    const sel = jumpTarget?.selector ?? target?.selector;
+    if (!sel) return null;
+    if (sel.kind === 'image_pin' && typeof sel.xNorm === 'number' && typeof sel.yNorm === 'number') {
+      return { x: sel.xNorm, y: sel.yNorm, width: 0, height: 0 };
+    }
+    if (
+      sel.kind === 'image_rect' &&
+      typeof sel.xNorm === 'number' &&
+      typeof sel.yNorm === 'number' &&
+      typeof sel.wNorm === 'number' &&
+      typeof sel.hNorm === 'number'
+    ) {
+      return { x: sel.xNorm, y: sel.yNorm, width: sel.wNorm, height: sel.hNorm };
+    }
+    return null;
+  }, [jumpTarget, target]);
+
+  async function commitSpatial(area: NormalizedArea) {
+    if (artifact.revision === undefined || !activePinMode) return;
+    const kind = activePinMode.selectorKind;
+    const isRect = kind === 'image_rect';
+    const params: Record<string, string | number | boolean> = isRect
+      ? { kind, xNorm: area.x, yNorm: area.y, wNorm: area.width, hNorm: area.height }
+      : { kind, xNorm: area.x, yNorm: area.y };
+    const isCurrent = pin.selection.begin();
+    try {
+      const result = await pin.inspectTarget<{ target: ImageTargetMeta | null; revision?: number; sha256?: string }>(
+        artifact,
+        params,
+        activePinMode
+      );
+      if (!isCurrent()) return;
+      if (!result.target) throw new Error('画像の対象情報を取得できませんでした。');
+      const meta = result.target;
+      const selector = isRect
+        ? {
+            kind: 'image_rect',
+            xNorm: area.x,
+            yNorm: area.y,
+            wNorm: area.width,
+            hNorm: area.height,
+            expectedWidthPx: meta.expectedWidthPx,
+            expectedHeightPx: meta.expectedHeightPx,
+            expectedImageSha256: meta.expectedImageSha256,
+            expectedRegionSha256: meta.expectedRegionSha256,
+          }
+        : {
+            kind: 'image_pin',
+            xNorm: area.x,
+            yNorm: area.y,
+            expectedWidthPx: meta.expectedWidthPx,
+            expectedHeightPx: meta.expectedHeightPx,
+            expectedImageSha256: meta.expectedImageSha256,
+            expectedRegionSha256: meta.expectedRegionSha256,
+          };
+      const label = isRect
+        ? `矩形領域 (${meta.region.x}, ${meta.region.y}, ${meta.region.width}×${meta.region.height}px)`
+        : `ピン (${meta.region.x}, ${meta.region.y}px)`;
+      onTarget({
+        baseRevision: artifact.revision,
+        label,
+        selector,
+        contentCoords: { region: meta.region },
+        selectedContentSnapshot: `${artifact.filename} ${label}`,
+      });
+      pin.clearPinError();
+    } catch {
+      if (isCurrent()) pin.setPinError('選択対象の識別情報を作成できませんでした。');
+    }
+  }
+
+  const canRotate = supportsOperation(capabilities, 'image.rotate');
+  const canResize = supportsOperation(capabilities, 'image.resize');
+  const canCrop = supportsOperation(capabilities, 'image.crop');
+
+  const applyRotate = () => {
+    if (artifact.revision === undefined || editingLocked || !canRotate) return;
+    onDraft(
+      artifact.revision,
+      {
+        key: 'image-rotate',
+        label: `${rotateDeg}° 回転`,
+        operation: { op: 'image.rotate', angle: rotateDeg },
+      },
+      'image-rotate'
+    );
+  };
+
+  const applyResize = () => {
+    if (artifact.revision === undefined || editingLocked || !canResize) return;
+    const width = Math.round(Number(resizeW));
+    const height = Math.round(Number(resizeH));
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return;
+    onDraft(
+      artifact.revision,
+      {
+        key: 'image-resize',
+        label: `リサイズ (${width}×${height}px)`,
+        operation: { op: 'image.resize', width, height },
+      },
+      'image-resize'
+    );
+  };
+
+  const applyCrop = () => {
+    if (artifact.revision === undefined || editingLocked || !canCrop) return;
+    const x = Math.max(0, Math.round(Number(cropBox.x)));
+    const y = Math.max(0, Math.round(Number(cropBox.y)));
+    const width = Math.round(Number(cropBox.w));
+    const height = Math.round(Number(cropBox.h));
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return;
+    onDraft(
+      artifact.revision,
+      {
+        key: 'image-crop',
+        label: `切り抜き (${x}, ${y}, ${width}×${height}px)`,
+        operation: { op: 'image.crop', x, y, width, height },
+      },
+      'image-crop'
+    );
+  };
+
+  const controlsTop =
+    mode === 'pin' ? (
+      <PinModeToolbar
+        ariaLabel="画像の対象選択"
+        options={pin.modes}
+        value={pin.activeModeId}
+        onChange={pin.setModeId}
+      />
+    ) : mode === 'edit' ? (
+      <ResponsiveCommandBar
+        primary={
+          <>
+            {canRotate && (
+              <>
+                <select
+                  aria-label="回転角度"
+                  className="workspace-command-input"
+                  style={{ width: 'auto' }}
+                  value={rotateDeg}
+                  disabled={editingLocked}
+                  onChange={(e) => setRotateDeg(Number(e.target.value))}
+                >
+                  <option value={90}>90°</option>
+                  <option value={180}>180°</option>
+                  <option value={270}>270°</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={editingLocked}
+                  onClick={applyRotate}
+                >
+                  回転を追加
+                </button>
+              </>
+            )}
+            {canResize && (
+              <>
+                <label className="workspace-bound">
+                  幅
+                  <input
+                    type="number"
+                    min={1}
+                    aria-label="リサイズ幅"
+                    value={resizeW}
+                    disabled={editingLocked}
+                    onChange={(e) => setResizeW(e.target.value)}
+                  />
+                </label>
+                <label className="workspace-bound">
+                  高さ
+                  <input
+                    type="number"
+                    min={1}
+                    aria-label="リサイズ高さ"
+                    value={resizeH}
+                    disabled={editingLocked}
+                    onChange={(e) => setResizeH(e.target.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={editingLocked}
+                  onClick={applyResize}
+                >
+                  リサイズを追加
+                </button>
+              </>
+            )}
+          </>
+        }
+        secondary={
+          canCrop ? (
+            <>
+              <label className="workspace-bound">
+                X
+                <input
+                  type="number"
+                  min={0}
+                  aria-label="切り抜きX"
+                  value={cropBox.x}
+                  disabled={editingLocked}
+                  onChange={(e) => setCropBox((p) => ({ ...p, x: e.target.value }))}
+                />
+              </label>
+              <label className="workspace-bound">
+                Y
+                <input
+                  type="number"
+                  min={0}
+                  aria-label="切り抜きY"
+                  value={cropBox.y}
+                  disabled={editingLocked}
+                  onChange={(e) => setCropBox((p) => ({ ...p, y: e.target.value }))}
+                />
+              </label>
+              <label className="workspace-bound">
+                幅
+                <input
+                  type="number"
+                  min={1}
+                  aria-label="切り抜き幅"
+                  value={cropBox.w}
+                  disabled={editingLocked}
+                  onChange={(e) => setCropBox((p) => ({ ...p, w: e.target.value }))}
+                />
+              </label>
+              <label className="workspace-bound">
+                高さ
+                <input
+                  type="number"
+                  min={1}
+                  aria-label="切り抜き高さ"
+                  value={cropBox.h}
+                  disabled={editingLocked}
+                  onChange={(e) => setCropBox((p) => ({ ...p, h: e.target.value }))}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                disabled={editingLocked}
+                onClick={applyCrop}
+              >
+                切り抜きを追加
+              </button>
+            </>
+          ) : null
+        }
+      />
+    ) : naturalSize ? (
+      <div className="workspace-toolbar">
+        <span className="muted-xs">
+          {naturalSize.w} × {naturalSize.h} px
+        </span>
+      </div>
+    ) : null;
+
+  return (
+    <UnifiedViewerZoomShell resetKey={`${artifact.id}:image`} controlsTop={controlsTop}>
+      {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
+      {loadError ? (
+        <PreviewUnavailableFallback
+          filename={artifact.filename}
+          downloadUrl={downloadUrl}
+          reason={loadError}
+          onRetry={() => setLoadError(null)}
+        />
+      ) : (
+        <div className="workspace-stage-center">
+          <div className="workspace-spatial-stage">
+            <img
+              src={src}
+              alt={artifact.filename}
+              className="workspace-image-preview"
+              style={{ imageOrientation: 'from-image' }}
+              onLoad={(e) => {
+                const el = e.currentTarget;
+                if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                  setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
+                }
+              }}
+              onError={() => setLoadError('画像を読み込めませんでした。')}
+            />
+            {mode === 'pin' && activePinMode && (
+              <SpatialPinOverlay
+                mode={spatialMode}
+                ariaLabel={`${artifact.filename} の画像領域`}
+                highlightedArea={highlightedArea}
+                resetKey={`${artifact.id}:${artifact.revision ?? 0}:${activePinMode.id}`}
+                onCommit={(area) => void commitSpatial(area)}
+              />
+            )}
+          </div>
+          {draft && draft.entries.length > 0 && mode === 'edit' && (
+            <div className="workspace-draft-summary muted-xs">
+              予定の編集: {draft.entries.map((entry) => entry.label).join(' / ')}
+            </div>
+          )}
+        </div>
+      )}
+    </UnifiedViewerZoomShell>
+  );
+}

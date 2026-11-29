@@ -307,3 +307,160 @@ export function resolveRichBlockTarget(block: RichBlockRecord, selector: TargetS
 
   return { status: 'needs_review', reason: 'unsupported_rich_selector_kind' };
 }
+
+export interface InspectRichTargetInput {
+  kind: 'rich_block' | 'rich_node' | 'rich_repeat_item' | 'rich_chart_series' | 'rich_table_cell';
+  nodeId?: string;
+  repeatNodeId?: string;
+  itemIndex?: number;
+  chartNodeId?: string;
+  seriesKey?: string;
+  dataIndex?: number;
+  tableNodeId?: string;
+  row?: number;
+  col?: string;
+  state?: Record<string, unknown>;
+  theme?: 'light' | 'dark';
+}
+
+export interface InspectRichTargetResult {
+  selector: TargetSelector;
+  baseRevision: number;
+  label: string;
+  selectedContentSnapshot: string;
+}
+
+/**
+ * Inspects a live RichBlockRecord to build a canonical, hash-verified TargetSelector
+ * that is guaranteed to match `resolveRichBlockTarget` at the current revision.
+ */
+export function inspectRichBlockTarget(
+  block: RichBlockRecord,
+  input: InspectRichTargetInput,
+  authorizedArtifactIds?: Set<string>,
+): InspectRichTargetResult | null {
+  const theme: 'light' | 'dark' = input.theme === 'dark' ? 'dark' : 'light';
+  const viewState = input.state ?? block.uiStateSnapshot ?? {};
+  const state = mergeRichState(block.document.state, viewState);
+  const plan = compileRichDynamicPlan(block.document, undefined);
+  const evaluation = evaluateRichDynamicState(plan, { state, theme, authorizedArtifactIds });
+  if (!evaluation.valid) return null;
+  const context = { state, computed: evaluation.computed, theme };
+
+  const finalize = (selector: TargetSelector, label: string): InspectRichTargetResult | null => {
+    const res = resolveRichBlockTarget(block, selector, { state: viewState, theme }, authorizedArtifactIds);
+    if (res.status !== 'resolved') return null;
+    const fp = (res.resolvedRange as Record<string, unknown> | undefined)?.displayFingerprint;
+    const finalSelector: TargetSelector =
+      typeof fp === 'string' && selector.kind !== 'rich_block'
+        ? { ...selector, expectedDisplayFingerprint: fp }
+        : selector;
+    return {
+      selector: finalSelector,
+      baseRevision: block.revision,
+      label,
+      selectedContentSnapshot: (res.resolvedSnippet ?? '').slice(0, 50_000),
+    };
+  };
+
+  if (input.kind === 'rich_block') {
+    const selector: TargetSelector = {
+      kind: 'rich_block',
+      baseRevision: block.revision,
+      blockId: block.id,
+      expectedDocHash: sha256(block.document),
+    };
+    const titleLabel = typeof block.document.title === 'string' && block.document.title.trim() ? block.document.title : 'ブロック全体';
+    return finalize(selector, titleLabel);
+  }
+
+  if (input.kind === 'rich_node' && input.nodeId) {
+    const found = findRichNodeById(block.document.root, input.nodeId);
+    if (!found) return null;
+    const selector: TargetSelector = {
+      kind: 'rich_node',
+      baseRevision: block.revision,
+      blockId: block.id,
+      nodeId: input.nodeId,
+      expectedNodeType: found.node.type,
+      expectedNodeFingerprint: sha256(found.node),
+    };
+    return finalize(selector, `要素 (${found.node.type}: ${input.nodeId})`);
+  }
+
+  if (input.kind === 'rich_repeat_item' && input.repeatNodeId && typeof input.itemIndex === 'number') {
+    const found = findRichNodeById(block.document.root, input.repeatNodeId);
+    if (!found || !found.node.repeat) return null;
+    const items = evaluateRichExpr(found.node.repeat.itemsExpr, context);
+    if (!Array.isArray(items) || input.itemIndex < 0 || input.itemIndex >= items.length) return null;
+    const keyField = found.node.repeat.keyField;
+    const keyOf = (item: unknown) => {
+      if (!keyField || !item || typeof item !== 'object' || !Object.hasOwn(item, keyField)) return null;
+      const key = (item as Record<string, unknown>)[keyField];
+      return typeof key === 'string' || typeof key === 'number' ? String(key) : null;
+    };
+    const item = items[input.itemIndex];
+    const itemKey = keyOf(item);
+    const orderKeys = items.map((it, idx) => keyOf(it) ?? `__idx_${idx}:${sha256(it)}`);
+    const selector: TargetSelector = {
+      kind: 'rich_repeat_item',
+      baseRevision: block.revision,
+      blockId: block.id,
+      repeatNodeId: input.repeatNodeId,
+      itemIndex: input.itemIndex,
+      ...(itemKey !== null ? { itemKey } : {}),
+      expectedItemHash: sha256(item),
+      expectedListOrderHash: sha256(orderKeys),
+    };
+    return finalize(selector, `繰り返し項目 #${input.itemIndex + 1}${itemKey ? ` (${itemKey})` : ''}`);
+  }
+
+  if (input.kind === 'rich_chart_series' && input.chartNodeId && input.seriesKey) {
+    const found = findRichNodeById(block.document.root, input.chartNodeId);
+    if (!found || found.node.type !== 'chart') return null;
+    const series = found.node.series.find((s) => s.key === input.seriesKey);
+    if (!series) return null;
+    const data = Array.isArray(series.data) ? series.data : evaluateRichExpr(series.data.expr, context);
+    if (!Array.isArray(data)) return null;
+    const selector: TargetSelector = {
+      kind: 'rich_chart_series',
+      baseRevision: block.revision,
+      blockId: block.id,
+      chartNodeId: input.chartNodeId,
+      seriesKey: input.seriesKey,
+      ...(typeof input.dataIndex === 'number' ? { dataIndex: input.dataIndex } : {}),
+      expectedSeriesFingerprint: sha256({ ...series, data }),
+    };
+    const ptLabel = typeof input.dataIndex === 'number' ? ` #${input.dataIndex + 1}` : '';
+    return finalize(selector, `系列 ${input.seriesKey}${ptLabel}`);
+  }
+
+  if (input.kind === 'rich_table_cell' && input.tableNodeId && typeof input.row === 'number' && input.col) {
+    const found = findRichNodeById(block.document.root, input.tableNodeId);
+    if (!found || found.node.type !== 'data_table') return null;
+    const rows = Array.isArray(found.node.rows) ? found.node.rows : evaluateRichExpr(found.node.rows.expr, context);
+    if (!Array.isArray(rows) || input.row < 0 || input.row >= rows.length) return null;
+    const rowObj = rows[input.row];
+    const cell = rowObj?.[input.col] ?? null;
+    const ids = rows.map((candidate) => candidate?.id);
+    const uniqueKeys =
+      new Set(ids).size === ids.length && ids.every((id) => typeof id === 'string' || typeof id === 'number');
+    const rowOrderHash = sha256(uniqueKeys ? ids : rows.map((candidate) => sha256(candidate)));
+    const rowKey = uniqueKeys && (typeof rowObj?.id === 'string' || typeof rowObj?.id === 'number') ? rowObj.id : undefined;
+    const selector: TargetSelector = {
+      kind: 'rich_table_cell',
+      baseRevision: block.revision,
+      blockId: block.id,
+      tableNodeId: input.tableNodeId,
+      row: input.row,
+      col: input.col,
+      expectedCellHash: sha256(cell),
+      expectedRowHash: sha256(rowObj),
+      expectedRowOrderHash: rowOrderHash,
+      ...(rowKey !== undefined ? { expectedRowKey: rowKey } : {}),
+    };
+    return finalize(selector, `表セル 行${input.row + 1}・${input.col}`);
+  }
+
+  return null;
+}

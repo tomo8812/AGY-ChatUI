@@ -90,7 +90,28 @@ export class SvgAdapter implements FormatAdapter {
   }
 
   readRange(buffer: Buffer, range: Record<string, unknown>, _meta: AdapterFileMeta): Record<string, unknown> {
-    const lines = splitLines(buffer.toString('utf8'));
+    const text = buffer.toString('utf8');
+    if (range.targetMetadata === true || range.targetMetadata === 'true') {
+      let viewBox: string | undefined;
+      try {
+        viewBox = markupElements(text, 'svg')[0]?.attrs.viewBox;
+      } catch {
+        return { target: null };
+      }
+      if (!viewBox) return { target: null };
+      const bounds = viewBox.trim().split(/[\s,]+/).map(Number);
+      if (bounds.length !== 4 || !bounds.every(Number.isFinite) || bounds[2] <= 0 || bounds[3] <= 0) {
+        return { target: null };
+      }
+      return {
+        target: {
+          expectedViewBox: viewBox,
+          viewBoxRect: [bounds[0], bounds[1], bounds[2], bounds[3]],
+          expectedSvgSha256: sha256Buffer(buffer),
+        },
+      };
+    }
+    const lines = splitLines(text);
     const startLine = Math.max(1, Number(range.startLine ?? 1));
     const endLine = Math.min(lines.length, Math.max(startLine, Number(range.endLine ?? lines.length)));
     return {

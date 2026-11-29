@@ -131,7 +131,33 @@ export class DiffAdapter implements FormatAdapter {
   }
 
   readRange(buffer: Buffer, range: Record<string, unknown>, _meta: AdapterFileMeta): Record<string, unknown> {
-    const lines = splitLines(buffer.toString('utf8'));
+    const text = buffer.toString('utf8');
+    const lines = splitLines(text);
+    if (range.targetMetadata === true || range.targetMetadata === 'true') {
+      try {
+        const headers = lines.flatMap((line, index) =>
+          /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(line) ? [{ line, lineNumber: index + 1 }] : []);
+        const parsed = parsePatch(text);
+        const flat = parsed.flatMap(file => file.hunks.map(hunk => ({ file, hunk })));
+        if (headers.length !== flat.length) return { hunks: [] };
+        const hunks = flat.map(({ file, hunk }, index) => {
+          const header = headers[index];
+          const body = hunk.lines.join('\n');
+          return {
+            filePath: resolveDiffFilePath(file),
+            hunkHeader: hunkHeader(hunk),
+            expectedHunkHash: sha256Text(body),
+            headerLine: header.lineNumber,
+            startLine: header.lineNumber + 1,
+            endLine: header.lineNumber + hunk.lines.length,
+            content: `${hunkHeader(hunk)}\n${body}`,
+          };
+        });
+        return { hunks };
+      } catch {
+        return { hunks: [] };
+      }
+    }
     const startLine = Math.max(1, Number(range.startLine ?? 1));
     const endLine = Math.min(lines.length, Math.max(startLine, Number(range.endLine ?? lines.length)));
     return {

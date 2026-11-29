@@ -5,6 +5,7 @@ import { RichExprError } from '../rich/rich-expr-evaluator.js';
 import { isArtifactError } from '../artifacts/errors.js';
 import { RichContentError, type RichContentService } from '../rich/rich-content-service.js';
 import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
+import { inspectRichBlockTarget } from '../edit-requests/target-resolver.js';
 
 export interface RichRouteDeps extends RouteDeps {
   richContentService: RichContentService;
@@ -212,5 +213,37 @@ export async function registerRichRoutes(app: FastifyInstance, deps: RichRouteDe
     } catch (err) {
       return sendRichError(reply, err);
     }
+  });
+
+  app.post('/api/chats/:chatId/rich-blocks/:blockId/inspect-target', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { chatId, blockId } = req.params as { chatId: string; blockId: string };
+    const parsed = z
+      .object({
+        kind: z.enum(['rich_block', 'rich_node', 'rich_repeat_item', 'rich_chart_series', 'rich_table_cell']),
+        nodeId: z.string().min(1).optional(),
+        repeatNodeId: z.string().min(1).optional(),
+        itemIndex: z.number().int().min(0).optional(),
+        chartNodeId: z.string().min(1).optional(),
+        seriesKey: z.string().min(1).optional(),
+        dataIndex: z.number().int().min(0).optional(),
+        tableNodeId: z.string().min(1).optional(),
+        row: z.number().int().min(0).optional(),
+        col: z.string().min(1).optional(),
+        state: z.record(z.string(), z.unknown()).optional(),
+        theme: z.enum(['light', 'dark']).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
+
+    const block = richContentService.getBlock(session.user.id, chatId, blockId);
+    if (!block) return reply.code(404).send({ error: 'NOT_FOUND', message: 'ブロックが見つかりません。' });
+    const authorizedArtifactIds = new Set(db.listArtifactsForChat(session.user.id, chatId).map((a) => a.id));
+    const target = inspectRichBlockTarget(block, parsed.data, authorizedArtifactIds);
+    if (!target) {
+      return reply.code(422).send({ error: 'TARGET_INSPECTION_FAILED', message: '選択対象の識別情報を作成できませんでした。' });
+    }
+    return { target };
   });
 }

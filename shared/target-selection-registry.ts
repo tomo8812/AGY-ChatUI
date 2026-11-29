@@ -338,7 +338,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: 'ピン',
     supportedViews: ['base', 'compact', 'full', 'canvas'],
     inspection: WORKER_TARGET_META,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'pin', primitive: 'point', label: 'ピン', hint: 'クリック・タップ、または矢印キーと Enter で位置を指定' },
     ],
@@ -350,7 +350,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: '矩形領域',
     supportedViews: ['base', 'compact', 'full', 'canvas'],
     inspection: WORKER_TARGET_META,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'region', primitive: 'rect', label: '矩形領域', hint: 'ドラッグ、または矢印キーと Enter で範囲を指定' },
     ],
@@ -363,8 +363,8 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     primitive: 'rect',
     label: '矩形領域',
     supportedViews: ['base', 'compact', 'full', 'canvas'],
-    inspection: WORKER_SOURCE_HASHES,
-    uiAvailable: false,
+    inspection: WORKER_TARGET_META,
+    uiAvailable: true,
     uiModes: [
       { id: 'region', primitive: 'rect', label: '矩形領域', hint: 'ドラッグ、または矢印キーと Enter で範囲を指定' },
     ],
@@ -378,7 +378,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: 'ソース行範囲',
     supportedViews: ['base', 'compact', 'full', 'source'],
     inspection: WORKER_SOURCE_HASHES,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'line_range', primitive: 'text_range', label: 'ソース行範囲', actionLabel: '選択行を対象にする' },
     ],
@@ -431,8 +431,8 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     primitive: 'element',
     label: 'ハンク',
     supportedViews: ['base', 'compact', 'full', 'source'],
-    inspection: WORKER_SOURCE_HASHES,
-    uiAvailable: false,
+    inspection: WORKER_TARGET_META,
+    uiAvailable: true,
     uiModes: [
       { id: 'hunk', primitive: 'element', label: 'ハンク', actionLabel: 'ハンクを対象にする' },
     ],
@@ -444,7 +444,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: '行範囲',
     supportedViews: ['base', 'compact', 'full', 'source'],
     inspection: WORKER_SOURCE_HASHES,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'line_range', primitive: 'text_range', label: '行範囲', actionLabel: '選択行を対象にする' },
     ],
@@ -458,7 +458,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: 'ソース行範囲',
     supportedViews: ['base', 'compact', 'full', 'source'],
     inspection: WORKER_SOURCE_HASHES,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'line_range', primitive: 'text_range', label: 'ソース行範囲', actionLabel: '選択行を対象にする' },
     ],
@@ -473,7 +473,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: '時間区間',
     supportedViews: ['base', 'compact', 'full', 'player'],
     inspection: WORKER_TARGET_META,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'time_range', primitive: 'time_range', label: '時間区間', actionLabel: '時間区間を対象にする' },
     ],
@@ -486,7 +486,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: '時間区間',
     supportedViews: ['base', 'compact', 'full', 'player'],
     inspection: WORKER_TARGET_META,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'time_range', primitive: 'time_range', label: '時間区間', actionLabel: '時間区間を対象にする' },
     ],
@@ -500,7 +500,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: 'ブロック全体',
     supportedViews: ['base', 'compact', 'full', 'rich_card'],
     inspection: RICH_BLOCK_STATE,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'block', primitive: 'whole', label: 'ブロック全体', actionLabel: 'ブロック全体を対象にする' },
     ],
@@ -512,7 +512,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: '表示要素',
     supportedViews: ['base', 'compact', 'full', 'rich_card'],
     inspection: RICH_BLOCK_STATE,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'node', primitive: 'element', label: '表示要素', actionLabel: '要素を対象にする' },
     ],
@@ -524,7 +524,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: '繰り返し項目',
     supportedViews: ['base', 'compact', 'full', 'rich_card'],
     inspection: RICH_BLOCK_STATE,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'repeat_item', primitive: 'element', label: '繰り返し項目', actionLabel: '項目を対象にする' },
     ],
@@ -536,7 +536,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: 'グラフ系列・データ点',
     supportedViews: ['base', 'compact', 'full', 'rich_card'],
     inspection: RICH_BLOCK_STATE,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'chart_series', primitive: 'element', label: 'グラフ系列・データ点', actionLabel: '系列・データ点を対象にする' },
     ],
@@ -548,7 +548,7 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     label: '表セル',
     supportedViews: ['base', 'compact', 'full', 'rich_card'],
     inspection: RICH_BLOCK_STATE,
-    uiAvailable: false,
+    uiAvailable: true,
     uiModes: [
       { id: 'table_cell', primitive: 'grid', label: '表セル', actionLabel: 'セルを対象にする' },
     ],

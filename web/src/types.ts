@@ -116,6 +116,7 @@ export interface ProjectFileRecord {
   id: string;
   projectId: string;
   userId: string;
+  artifactId?: string | null;
   relPath: string;
   filename: string;
   mimeType: string;
@@ -260,6 +261,7 @@ export interface MessageRecord {
   sessionMessages?: SessionMessageItem[];
   attachments: AttachmentRef[];
   artifactIds: string[];
+  richBlockIds?: string[];
   status: 'queued' | 'streaming' | 'completed' | 'cancelled' | 'error';
   runId: string | null;
   errorMessage: string | null;
@@ -375,7 +377,9 @@ export interface PendingElicitationRecord {
 export interface ArtifactRecord {
   id: string;
   userId: string;
+  scopeKind?: 'chat' | 'project';
   chatId: string;
+  projectId?: string | null;
   messageId: string | null;
   runId: string | null;
   relPath: string;
@@ -386,6 +390,8 @@ export interface ArtifactRecord {
   /** Optional for legacy client-side records; current server records always carry these. */
   revision?: number;
   dependencyManifestHash?: string | null;
+  sourceArtifactId?: string | null;
+  sourceBaseRevision?: number | null;
   source: 'attachment' | 'generated' | 'project_copy' | 'project_upload' | 'user_edit' | 'mcp';
   previewKind: PreviewKind;
   diffPatch: string | null;

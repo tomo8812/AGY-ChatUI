@@ -1,0 +1,392 @@
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  ElementTargetControl,
+  PinModeToolbar,
+  PreviewUnavailableFallback,
+  TargetInspectionErrorBanner,
+  TextRangeTargetControl,
+  useRegisteredPinModes,
+  type RegisteredUiMode,
+} from '../../shared-ui/pin';
+import { ResponsiveCommandBar } from '../../shared-ui/layout/ResponsiveCommandBar';
+import { buildArtifactContentUrl } from '../../../utils/viewerCache';
+import { useRevisionResource } from '../useRevisionResource';
+import type { WorkspaceModuleProps } from '../types';
+import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
+
+interface DiffHunkMeta {
+  filePath: string;
+  hunkHeader: string;
+  expectedHunkHash: string;
+  headerLine: number;
+  startLine: number;
+  endLine: number;
+  content: string;
+}
+
+interface ParsedDiffLine {
+  kind: 'header' | 'hunk' | 'add' | 'del' | 'ctx';
+  text: string;
+  oldNum?: number;
+  newNum?: number;
+}
+
+function parseDiffLines(patch: string): ParsedDiffLine[] {
+  const raw = patch.split(/\r?\n/);
+  const out: ParsedDiffLine[] = [];
+  let oldNum = 0;
+  let newNum = 0;
+  for (const line of raw) {
+    if (line.startsWith('@@')) {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (m) {
+        oldNum = Number(m[1]);
+        newNum = Number(m[2]);
+      }
+      out.push({ kind: 'hunk', text: line });
+    } else if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') || line.startsWith('index ')) {
+      out.push({ kind: 'header', text: line });
+    } else if (line.startsWith('+')) {
+      out.push({ kind: 'add', text: line, newNum: newNum++ });
+    } else if (line.startsWith('-')) {
+      out.push({ kind: 'del', text: line, oldNum: oldNum++ });
+    } else {
+      out.push({ kind: 'ctx', text: line, oldNum: oldNum++, newNum: newNum++ });
+    }
+  }
+  return out;
+}
+
+interface SplitDiffRow {
+  left?: { num?: number; text: string; kind: 'del' | 'ctx' | 'header' | 'hunk' };
+  right?: { num?: number; text: string; kind: 'add' | 'ctx' | 'header' | 'hunk' };
+}
+
+function buildSplitRows(lines: ParsedDiffLine[]): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.kind === 'header' || line.kind === 'hunk') {
+      rows.push({
+        left: { text: line.text, kind: line.kind },
+        right: { text: line.text, kind: line.kind },
+      });
+      i++;
+    } else if (line.kind === 'ctx') {
+      rows.push({
+        left: { num: line.oldNum, text: line.text, kind: 'ctx' },
+        right: { num: line.newNum, text: line.text, kind: 'ctx' },
+      });
+      i++;
+    } else {
+      const dels: ParsedDiffLine[] = [];
+      const adds: ParsedDiffLine[] = [];
+      while (i < lines.length && lines[i].kind === 'del') dels.push(lines[i++]);
+      while (i < lines.length && lines[i].kind === 'add') adds.push(lines[i++]);
+      const maxLen = Math.max(dels.length, adds.length);
+      for (let k = 0; k < maxLen; k++) {
+        rows.push({
+          left: dels[k] ? { num: dels[k].oldNum, text: dels[k].text, kind: 'del' } : undefined,
+          right: adds[k] ? { num: adds[k].newNum, text: adds[k].text, kind: 'add' } : undefined,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+export function DiffModule({
+  artifact,
+  capabilities,
+  mode,
+  draft,
+  editingLocked,
+  onDraft,
+  onTarget,
+  beginTargetSelection,
+  jumpTarget,
+}: WorkspaceModuleProps) {
+  const resource = useRevisionResource(artifact, 'diff-source', async (signal) => {
+    const response = await fetch(buildArtifactContentUrl(artifact), { credentials: 'include', signal });
+    if (!response.ok) throw new Error('差分ファイルを取得できませんでした。');
+    return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
+  });
+  const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
+  const [layout, setLayout] = useState<'unified' | 'split'>('unified');
+  const [selectedHunkIdx, setSelectedHunkIdx] = useState<number>(0);
+  const editorRef = useRef<SourceEditorHandle | null>(null);
+
+  const pin = useRegisteredPinModes({
+    format: 'diff',
+    filename: artifact.filename,
+    previewKind: artifact.previewKind,
+    capabilities,
+    beginWorkspaceSelection: beginTargetSelection,
+    scope: mode,
+    jumpTarget,
+  });
+
+  const hunkMode = useMemo(() => pin.modes.find((m) => m.selectorKind === 'diff_hunk') ?? null, [pin.modes]);
+  const hunksResource = useRevisionResource(artifact, 'diff-hunks', async (signal) => {
+    if (!hunkMode) return [] as DiffHunkMeta[];
+    const res = await pin.inspectTarget<{ hunks?: DiffHunkMeta[]; revision?: number; sha256?: string }>(artifact, {}, hunkMode);
+    if (signal.aborted) return [] as DiffHunkMeta[];
+    return res.hunks ?? [];
+  });
+  const hunks = hunksResource.data ?? [];
+
+  useLayoutEffect(() => {
+    if (!resource.ready || !jumpTarget) return;
+    const sel = jumpTarget.selector;
+    if (sel.kind === 'diff_hunk') {
+      const idx = hunks.findIndex(
+        (h) => h.filePath === sel.filePath && h.hunkHeader === sel.hunkHeader
+      );
+      if (idx >= 0) setSelectedHunkIdx(idx);
+    } else if (sel.kind === 'diff_line_range') {
+      const range = jumpTarget.range;
+      if (typeof range?.startLine === 'number' && typeof range.endLine === 'number') {
+        editorRef.current?.selectLines(range.startLine, range.endLine);
+      }
+    }
+  }, [jumpTarget, resource.ready, hunks]);
+
+  const text = resource.data ?? '';
+  const value = String(draft?.entries.find((e) => e.key === 'source')?.operation.content ?? text);
+  const parsedLines = useMemo(() => parseDiffLines(value), [value]);
+  const splitRows = useMemo(() => (layout === 'split' ? buildSplitRows(parsedLines) : []), [layout, parsedLines]);
+
+  function selectHunk() {
+    if (artifact.revision === undefined) return;
+    const hunk = hunks[selectedHunkIdx];
+    if (!hunk) {
+      pin.setPinError('対象にするハンクを選択してください。');
+      return;
+    }
+    onTarget({
+      baseRevision: artifact.revision,
+      label: `${hunk.filePath} ${hunk.hunkHeader}`,
+      selector: {
+        kind: 'diff_hunk',
+        filePath: hunk.filePath,
+        hunkHeader: hunk.hunkHeader,
+        expectedHunkHash: hunk.expectedHunkHash,
+      },
+      range: { startLine: hunk.startLine, endLine: hunk.endLine },
+      selectedContentSnapshot: hunk.content.slice(0, 50_000),
+    });
+    pin.clearPinError();
+  }
+
+  async function selectDiffLines(targetMode: RegisteredUiMode) {
+    if (!resource.ready || artifact.revision === undefined || !editorRef.current) return;
+    const bounds = editorRef.current.getSelection();
+    const selectedText = editorRef.current.getSelectedText(false);
+    if (!bounds || selectedText === null) {
+      pin.setPinError('ハンク内の対象行を選択してください。');
+      return;
+    }
+    const containing = hunks.find((h) => bounds.startLine >= h.startLine && bounds.endLine <= h.endLine);
+    if (!containing) {
+      pin.setPinError('単一のハンク内の行範囲を選択してください。');
+      return;
+    }
+    const isCurrent = pin.selection.begin();
+    try {
+      const result = await pin.inspectTarget<{
+        text: string;
+        before: string;
+        after: string;
+        expectedSnippetHash: string;
+        contextBeforeHash: string;
+        contextAfterHash: string;
+        occurrenceIndex: number;
+        revision?: number;
+        sha256?: string;
+      }>(artifact, { ...bounds }, targetMode);
+      if (!isCurrent()) return;
+      if (!Number.isInteger(result.occurrenceIndex) || result.occurrenceIndex < 0) {
+        throw new Error('Invalid occurrenceIndex');
+      }
+      onTarget({
+        baseRevision: artifact.revision,
+        label: `${containing.filePath} (${bounds.startLine}–${bounds.endLine} 行)`,
+        selector: {
+          kind: 'diff_line_range',
+          filePath: containing.filePath,
+          hunkHeader: containing.hunkHeader,
+          startLine: bounds.startLine,
+          endLine: bounds.endLine,
+          expectedSnippetHash: result.expectedSnippetHash,
+          contextBeforeHash: result.contextBeforeHash,
+          contextAfterHash: result.contextAfterHash,
+          occurrenceIndex: result.occurrenceIndex,
+        },
+        range: { startLine: bounds.startLine, endLine: bounds.endLine },
+        selectedContentSnapshot: result.text.slice(0, 50_000),
+        surroundingContext: `${result.before}\n---\n${result.after}`.slice(0, 20_000),
+      });
+      pin.clearPinError();
+    } catch {
+      if (isCurrent()) pin.setPinError('選択対象の識別情報を作成できませんでした。');
+    }
+  }
+
+  const activePinKind = pin.activeMode?.selectorKind;
+
+  return (
+    <div className="workspace-diff-shell">
+      {mode === 'pin' ? (
+        <div className="workspace-toolbar">
+          <PinModeToolbar
+            ariaLabel="差分の対象選択"
+            options={pin.modes}
+            value={pin.activeModeId}
+            onChange={pin.setModeId}
+          />
+          {activePinKind === 'diff_hunk' && (
+            <ElementTargetControl
+              actionLabel="ハンクを対象にする"
+              actionDisabled={!hunks[selectedHunkIdx]}
+              onConfirm={selectHunk}
+            />
+          )}
+          {activePinKind === 'diff_line_range' && (
+            <TextRangeTargetControl
+              modes={pin.modes.filter((m) => m.selectorKind === 'diff_line_range')}
+              disabled={!resource.ready}
+              onSelectMode={(targetMode) => void selectDiffLines(targetMode)}
+            />
+          )}
+        </div>
+      ) : (
+        <ResponsiveCommandBar
+          primary={
+            mode === 'view' ? (
+              <div className="workspace-modes" role="group" aria-label="差分表示形式">
+                <button type="button" aria-pressed={layout === 'unified'} onClick={() => setLayout('unified')}>
+                  統合表示
+                </button>
+                <button type="button" aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
+                  左右比較
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                disabled={!resource.ready}
+                onClick={() => editorRef.current?.selectAll()}
+              >
+                全選択
+              </button>
+            )
+          }
+        />
+      )}
+
+      {resource.data !== null && resource.error && (
+        <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
+      )}
+      {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
+      {resource.loading && <p className="muted-xs">読み込み中…</p>}
+      {resource.data === null && !resource.loading && resource.error && (
+        <PreviewUnavailableFallback
+          filename={artifact.filename}
+          downloadUrl={downloadUrl}
+          reason={resource.error}
+          onRetry={resource.retry}
+        />
+      )}
+
+      {resource.data !== null && mode === 'edit' && (
+        <div className="workspace-source" style={{ flex: 1, minHeight: 0 }}>
+          <SourceEditor
+            editorRef={editorRef}
+            language="diff"
+            value={value}
+            readOnly={editingLocked || !resource.ready}
+            onChange={(content) => {
+              if (artifact.revision !== undefined) {
+                onDraft(
+                  artifact.revision,
+                  content === text ? null : { key: 'source', label: '差分ソースの変更', operation: { op: 'replace_source', content } },
+                  'source'
+                );
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {resource.data !== null && mode === 'pin' && activePinKind === 'diff_line_range' && (
+        <div className="workspace-source" style={{ flex: 1, minHeight: 0 }}>
+          <SourceEditor
+            onSelectionChange={pin.selection.invalidate}
+            editorRef={editorRef}
+            language="diff"
+            value={text}
+            readOnly
+            onChange={() => {}}
+          />
+        </div>
+      )}
+
+      {resource.data !== null && mode === 'pin' && activePinKind === 'diff_hunk' && (
+        <div className="workspace-diff-hunk-list" role="listbox" aria-label="差分ハンク一覧">
+          {hunks.length === 0 ? (
+            <p className="muted-sm">選択可能なハンクが見つかりません。</p>
+          ) : (
+            hunks.map((hunk, idx) => (
+              <button
+                key={`${hunk.filePath}:${hunk.headerLine}`}
+                type="button"
+                role="option"
+                aria-selected={selectedHunkIdx === idx}
+                className={`workspace-diff-hunk-item${selectedHunkIdx === idx ? ' active' : ''}`}
+                onClick={() => setSelectedHunkIdx(idx)}
+              >
+                <div className="workspace-diff-hunk-title">
+                  <strong>{hunk.filePath}</strong> <code>{hunk.hunkHeader}</code>
+                </div>
+                <pre className="workspace-diff-hunk-preview">{hunk.content.slice(0, 600)}</pre>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+
+      {resource.data !== null && mode === 'view' && (
+        <div className="workspace-diff-view">
+          {layout === 'unified' ? (
+            <div className="diff-patch-view">
+              {parsedLines.map((line, i) => (
+                <div key={i} className={`diff-line diff-line-${line.kind}`}>
+                  <span className="diff-ln">{line.oldNum ?? ''}</span>
+                  <span className="diff-ln">{line.newNum ?? ''}</span>
+                  <span className="diff-text">{line.text || ' '}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="workspace-diff-split">
+              {splitRows.map((row, i) => (
+                <div key={i} className="workspace-diff-split-row">
+                  <div className={`workspace-diff-cell diff-line-${row.left?.kind ?? 'empty'}`}>
+                    <span className="diff-ln">{row.left?.num ?? ''}</span>
+                    <span className="diff-text">{row.left?.text ?? ''}</span>
+                  </div>
+                  <div className={`workspace-diff-cell diff-line-${row.right?.kind ?? 'empty'}`}>
+                    <span className="diff-ln">{row.right?.num ?? ''}</span>
+                    <span className="diff-text">{row.right?.text ?? ''}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

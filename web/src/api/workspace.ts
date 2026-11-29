@@ -113,9 +113,26 @@ export const workspaceApi={
   },
   resolveRequest:(chatId:string,id:string)=>apiFetch<{request:EditRequestRecord}>('/api/chats/'+encodeURIComponent(chatId)+'/edit-requests/'+encodeURIComponent(id)+'/resolve',{method:'POST',body:{}}),
   deleteRequest:(chatId:string,id:string)=>apiFetch<{ok:boolean}>('/api/chats/'+encodeURIComponent(chatId)+'/edit-requests/'+encodeURIComponent(id),{method:'DELETE'}),
+  listRichRequests:(chatId:string,richBlockId:string,signal?:AbortSignal)=>apiFetch<{requests:EditRequestRecord[]}>('/api/chats/'+encodeURIComponent(chatId)+'/edit-requests?'+new URLSearchParams({richBlockId}),{signal}),
+  inspectRichTarget:(chatId:string,richBlockId:string,payload:{kind:'rich_block'|'rich_node'|'rich_repeat_item'|'rich_chart_series'|'rich_table_cell';nodeId?:string;repeatNodeId?:string;itemIndex?:number;chartNodeId?:string;seriesKey?:string;dataIndex?:number;tableNodeId?:string;row?:number;col?:string;state?:Record<string,unknown>;theme?:'light'|'dark'})=>apiFetch<{target:WorkspaceTarget}>('/api/chats/'+encodeURIComponent(chatId)+'/rich-blocks/'+encodeURIComponent(richBlockId)+'/inspect-target',{method:'POST',body:payload}),
+  createRichRequest:(chatId:string,richBlockId:string,target:WorkspaceTarget,instruction:string)=>apiFetch<{request:EditRequestRecord}>('/api/chats/'+encodeURIComponent(chatId)+'/edit-requests',{method:'POST',body:{
+    targetKind:'rich_block',richBlockId,...requestTarget(target),instruction,
+  }}),
   history:(id:string,signal?:AbortSignal)=>apiFetch<{revisions:WorkspaceRevision[]}>(path(id,'history'),{signal}),
   restore:(id:string,targetRevision:number,idempotencyKey:string)=>apiFetch<{artifact:ArtifactRecord}>(
     path(id,'restore'),{method:'POST',body:{targetRevision,idempotencyKey}},
+  ),
+  restoreBundle:(id:string,targetRevision:number,sharedPolicy:'overwrite_shared'|'skip_shared'='overwrite_shared')=>apiFetch<{batch:{id:string;status:string;parentArtifactId:string;items?:Array<{artifactId:string;status:string;error?:string}>}}>(
+    path(id,'restore-bundle'),{method:'POST',body:{targetRevision,sharedPolicy}},
+  ),
+  undo:(id:string,idempotencyKey:string)=>apiFetch<{artifact:ArtifactRecord;undoneRevision?:number;summary?:string}>(
+    path(id,'undo'),{method:'POST',body:{idempotencyKey}},
+  ),
+  redo:(id:string,idempotencyKey:string)=>apiFetch<{artifact:ArtifactRecord;redoneRevision?:number;summary?:string}>(
+    path(id,'redo'),{method:'POST',body:{idempotencyKey}},
+  ),
+  reflectToProject:(id:string,expectedProjectRevision?:number,idempotencyKey?:string)=>apiFetch<{projectArtifact:ArtifactRecord;workingCopy:ArtifactRecord}>(
+    path(id,'reflect-to-project'),{method:'POST',body:{...(expectedProjectRevision!==undefined?{expectedProjectRevision}:{}),...(idempotencyKey?{idempotencyKey}:{})}},
   ),
   exportArtifact:(id:string,targetFormat:string,idempotencyKey:string)=>apiFetch<{artifact:ArtifactRecord}>(
     path(id,'export'),{method:'POST',body:{targetFormat,idempotencyKey}},

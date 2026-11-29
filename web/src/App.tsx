@@ -5,8 +5,11 @@ import { SyncSocketClient, type WsConnectionStatus } from './api/ws';
 import { AgyOnboarding } from './components/AgyOnboarding';
 import { AuthScreen } from './components/AuthScreen';
 
-const ArtifactViewerModal = React.lazy(() =>
-  import('./components/ArtifactViewerModal').then((m) => ({ default: m.ArtifactViewerModal }))
+import type { RichBlockRecord } from '../../shared/rich-schema';
+import type { WorkspaceMode } from './components/ArtifactWorkspace/types';
+
+const ArtifactWorkspace = React.lazy(() =>
+  import('./components/ArtifactWorkspace').then((m) => ({ default: m.ArtifactWorkspace }))
 );
 import { ChatView } from './components/ChatView';
 import { HeaderBar } from './components/HeaderBar';
@@ -180,6 +183,8 @@ export const App: React.FC = () => {
     undefined
   );
   const [viewerArtifact, setViewerArtifact] = useState<ArtifactRecord | null>(null);
+  const [viewerInitialMode, setViewerInitialMode] = useState<WorkspaceMode>('view');
+  const [richBlocks, setRichBlocks] = useState<RichBlockRecord[]>([]);
 
   const activeChatIdRef = useRef<string | null>(null);
   activeChatIdRef.current = activeChatId;
@@ -1428,8 +1433,9 @@ export const App: React.FC = () => {
         const art = p.artifact as ArtifactRecord | undefined;
         if (art) {
           notifyArtifactUpdated(art);
+          setViewerArtifact((cur) => (cur?.id === art.id && !isStaleArtifactVersion(cur, art) ? art : cur));
         }
-        if (art && evt.chatId === curChatId) {
+        if (art && art.scopeKind !== 'project' && evt.chatId === curChatId) {
           setArtifacts((prev) => {
             const idx = prev.findIndex((x) => x.id === art.id);
             if (idx >= 0) {
@@ -1440,7 +1446,34 @@ export const App: React.FC = () => {
             }
             return [art, ...prev];
           });
-          setViewerArtifact((cur) => (cur?.id === art.id && !isStaleArtifactVersion(cur, art) ? art : cur));
+        }
+        break;
+      }
+      case 'rich_block.created':
+      case 'rich_block.updated': {
+        const block = p.block as RichBlockRecord | undefined;
+        if (block && evt.chatId === curChatId) {
+          setRichBlocks((prev) => {
+            const idx = prev.findIndex((b) => b.id === block.id);
+            if (idx >= 0) {
+              if (prev[idx].revision > block.revision) return prev;
+              const copy = [...prev];
+              copy[idx] = block;
+              return copy;
+            }
+            return [...prev, block];
+          });
+          if (block.bindingState === 'confirmed_by_tool_call' && block.confirmedMessageId) {
+            const targetMsgId = block.confirmedMessageId;
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== targetMsgId) return m;
+                const existing = m.richBlockIds ?? [];
+                if (existing.includes(block.id)) return m;
+                return { ...m, richBlockIds: [...existing, block.id] };
+              })
+            );
+          }
         }
         break;
       }
@@ -1549,8 +1582,15 @@ export const App: React.FC = () => {
           invalidateChatViewerCache(chat.id);
           seedChatArtifacts(chat.id, byChat.get(chat.id) ?? []);
         }
-        setViewerArtifact(cur => cur ? snapshot.artifacts.find(item => item.id === cur.id) ?? null : cur);
-        if (chatId) notifyEditRequestsChanged(chatId);
+        setViewerArtifact((cur) =>
+          cur ? (snapshot.artifacts.find((item) => item.id === cur.id) ?? (cur.scopeKind === 'project' ? cur : null)) : cur
+        );
+        if (chatId) {
+          notifyEditRequestsChanged(chatId);
+          void api.listRichBlocks(chatId).then((res) => {
+            if (activeChatIdRef.current === chatId) setRichBlocks(res.blocks);
+          }).catch(() => {});
+        }
         const detail = snapshot.activeChatDetail;
         if (detail && chatId === detail.chat.id) {
           setChatLoadError(null);
@@ -1667,13 +1707,38 @@ export const App: React.FC = () => {
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [effectiveSessionOptions?.availableCommands, skillsState]);
 
-  const openAndTrackArtifact = useCallback((art: ArtifactRecord) => {
+  useEffect(() => {
+    if (!activeChatId) {
+      setRichBlocks([]);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listRichBlocks(activeChatId)
+      .then((res) => {
+        if (!cancelled && activeChatIdRef.current === activeChatId) {
+          setRichBlocks(res.blocks);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRichBlocks([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChatId]);
+
+  const openAndTrackArtifact = useCallback((art: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => {
     notifyArtifactUpdated(art);
+    setViewerInitialMode(options?.initialMode ?? 'view');
     setViewerArtifact(art);
+    if (art.scopeKind === 'project' || (art.chatId && art.chatId !== activeChatIdRef.current)) {
+      return;
+    }
     setArtifacts((prev) => {
       const idx = prev.findIndex((x) => x.id === art.id);
       if (idx >= 0) {
-        if (prev[idx].sha256 === art.sha256 && prev[idx].updatedAt === art.updatedAt) {
+        if (prev[idx].sha256 === art.sha256 && prev[idx].updatedAt === art.updatedAt && prev[idx].revision === art.revision) {
           return prev;
         }
         const copy = [...prev];
@@ -1683,6 +1748,19 @@ export const App: React.FC = () => {
       return [art, ...prev];
     });
   }, []);
+
+  const handleSaveRichAsArtifact = useCallback(
+    async ({ blockId, format, filename }: { blockId: string; format: string; filename?: string; content?: string }) => {
+      const chatId = activeChatIdRef.current;
+      if (!chatId) return;
+      const res = await api.saveRichBlockAsArtifact(chatId, blockId, {
+        format,
+        filename,
+      });
+      openAndTrackArtifact(res.artifact);
+    },
+    [openAndTrackArtifact]
+  );
 
   const activeModelOption = effectiveSessionOptions?.configOptions.find(
     (o) => o.id === effectiveSessionOptions.modelOptionId || o.category === 'model'
@@ -2339,6 +2417,9 @@ export const App: React.FC = () => {
             onElicitationUpdated={handleElicitationUpdated}
             onOpenSkills={handleOpenSkills}
             externalDraftCommand={externalDraftCommand}
+            userId={user.id}
+            richBlocks={richBlocks}
+            onSaveRichAsArtifact={handleSaveRichAsArtifact}
           />
 
         </div>
@@ -2414,6 +2495,7 @@ export const App: React.FC = () => {
           onSkillsChanged={() => {
             void loadSkillsList(effectiveProjectIdRef.current, activeChatIdRef.current);
           }}
+          onOpenArtifact={openAndTrackArtifact}
         />
       )}
 
@@ -2427,10 +2509,13 @@ export const App: React.FC = () => {
             </div>
           }
         >
-          <ArtifactViewerModal
+          <ArtifactWorkspace
             artifact={viewerArtifact}
             projects={projects}
+            activeChatId={activeChatId}
+            initialMode={viewerInitialMode}
             onClose={handleCloseViewer}
+            onArtifactChanged={(updated) => openAndTrackArtifact(updated, { initialMode: viewerInitialMode })}
             onCopiedToProject={handleCopiedToProject}
             onOpenArtifact={openAndTrackArtifact}
           />

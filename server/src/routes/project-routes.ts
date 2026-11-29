@@ -240,7 +240,11 @@ export async function registerProjectRoutes(app: FastifyInstance, deps: ProjectR
     if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
 
     const pf = db.getProjectFileById(session.user.id, projectId, fileId);
-    const projArtId = pf?.artifactId ?? db.findProjectArtifactByRelPath(session.user.id, projectId, pf?.relPath ?? '')?.id;
+    const directArt = !pf ? db.getArtifact(session.user.id, fileId) : null;
+    const projArtId =
+      pf?.artifactId ??
+      (directArt && directArt.scopeKind === 'project' && directArt.projectId === projectId ? directArt.id : null) ??
+      db.findProjectArtifactByRelPath(session.user.id, projectId, pf?.relPath ?? '')?.id;
     if (!projArtId) {
       return reply.code(404).send({ error: 'NOT_FOUND', message: 'プロジェクト原本ファイルが見つかりません。' });
     }
