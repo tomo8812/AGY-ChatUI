@@ -4,7 +4,7 @@ import { createTestServer, seedAuthenticatedMockProfile, TestApiClient } from '.
 test('LAN HTTP submits the latest target and compares applied revisions', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
   test.setTimeout(90_000);
-  const server = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const client = new TestApiClient(server.baseUrl);
     const { data: { user } } = await client.request<{ user: { id: string } }>('POST', '/api/auth/register', {

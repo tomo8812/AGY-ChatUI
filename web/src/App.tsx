@@ -185,6 +185,7 @@ export const App: React.FC = () => {
   const [viewerArtifact, setViewerArtifact] = useState<ArtifactRecord | null>(null);
   const [viewerInitialMode, setViewerInitialMode] = useState<WorkspaceMode>('view');
   const [richBlocks, setRichBlocks] = useState<RichBlockRecord[]>([]);
+  const richBlockEventSeqRef = useRef<Map<string, number>>(new Map());
 
   const activeChatIdRef = useRef<string | null>(null);
   activeChatIdRef.current = activeChatId;
@@ -1453,11 +1454,13 @@ export const App: React.FC = () => {
       case 'rich_block.updated': {
         const block = p.block as RichBlockRecord | undefined;
         if (block && evt.chatId === curChatId) {
+          const lastSeq = richBlockEventSeqRef.current.get(block.id);
+          if (lastSeq !== undefined && evt.seq <= lastSeq) break;
+          richBlockEventSeqRef.current.set(block.id, evt.seq);
           setRichBlocks((prev) => {
             const idx = prev.findIndex((b) => b.id === block.id);
             if (idx >= 0) {
               if (prev[idx].bindingState === 'confirmed_by_tool_call' && block.bindingState !== 'confirmed_by_tool_call') return prev;
-              if (prev[idx].updatedAt > block.updatedAt && prev[idx].bindingState === block.bindingState) return prev;
               const copy = [...prev];
               copy[idx] = block;
               return copy;
@@ -1709,6 +1712,7 @@ export const App: React.FC = () => {
   }, [effectiveSessionOptions?.availableCommands, skillsState]);
 
   useEffect(() => {
+    richBlockEventSeqRef.current.clear();
     if (!activeChatId) {
       setRichBlocks([]);
       return;

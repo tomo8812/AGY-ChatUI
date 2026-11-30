@@ -63,7 +63,7 @@ test('C01: switching between two disjoint 1,100-item repeat datasets succeeds wi
   await expect(page.locator('.error-box')).toHaveCount(0);
 });
 
-test('C02: browser renderer enforces shared 2,000 SVG element ceiling on chart and node_edge_diagram', async ({ page }, info) => {
+test('C02: browser renderer enforces shared 10,000 SVG element ceiling on chart and node_edge_diagram', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   await mountRich(
@@ -86,14 +86,14 @@ test('C02: browser renderer enforces shared 2,000 SVG element ceiling on chart a
     {
       oversized: false,
       small: [1, 2, 3, 4, 5],
-      big: Array.from({ length: 1050 }, (_, i) => i),
+      big: Array.from({ length: 5050 }, (_, i) => i),
     },
   );
 
   await expect(page.locator('figure.rich-chart')).toHaveCount(1);
   await expect(page.locator('.error-box')).toHaveCount(0);
 
-  // Toggling to 1,050 points (>2,100 SVG elements) must trigger the block error boundary
+  // Toggling to 5,050 points (>10,100 SVG elements) must trigger the block error boundary
   await page.getByRole('switch', { name: 'Show Oversized Chart' }).click();
   await expect(page.locator('.error-box')).toHaveCount(1);
 });
@@ -146,10 +146,10 @@ test('C01/C02: swapping SVG weight across surviving sibling charts (100<->800) a
   await expect(page.locator('.error-box')).toHaveCount(0);
 });
 
-test('C01/C02: onscreen chart growing (100->800) evicts stale offscreen paused chart DOM (800->100) and resumes cleanly on scroll', async ({ page }, info) => {
+test('C01/C02: onscreen chart growing (100->3000) evicts stale offscreen paused chart DOM (3000->100) and resumes cleanly on scroll', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
   const small = Array.from({ length: 100 }, (_, i) => i + 1);
-  const large = Array.from({ length: 800 }, (_, i) => i + 1);
+  const large = Array.from({ length: 3000 }, (_, i) => i + 1);
   const spacers: RichNode[] = Array.from({ length: 80 }, (_, i) => ({
     id: `sp-${i}`,
     type: 'spacer',
@@ -184,14 +184,14 @@ test('C01/C02: onscreen chart growing (100->800) evicts stale offscreen paused c
   const onscreenNode = page.locator('[data-rich-node-id="onscreenChart"]');
   const offscreenNode = page.locator('[data-rich-node-id="offscreenChart"]');
   await expect(onscreenNode.locator('circle')).toHaveCount(100);
-  await expect(offscreenNode.locator('circle')).toHaveCount(800);
+  await expect(offscreenNode.locator('circle')).toHaveCount(3000);
   expect(await offscreenNode.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(1000);
   await expect(page.locator('.error-box')).toHaveCount(0);
 
-  // Toggle while offscreenChart is paused offscreen: onscreenChart grows to 800,
-  // offscreenChart's stale 800-point DOM is evicted so neither DOM nor accounting exceeds 2,000 SVG elements.
+  // Toggle while offscreenChart is paused offscreen: onscreenChart grows to 3,000 (~6,000 SVG elements),
+  // offscreenChart's stale 3,000-point DOM is evicted so neither DOM nor accounting exceeds 10,000 SVG elements.
   await page.getByRole('switch', { name: 'Swap Offscreen' }).click();
-  await expect(onscreenNode.locator('circle')).toHaveCount(800);
+  await expect(onscreenNode.locator('circle')).toHaveCount(3000);
   await expect(offscreenNode.locator('circle')).toHaveCount(0);
   await expect(offscreenNode.locator('.rich-paused-placeholder')).toHaveCount(1);
   await expect(page.locator('.error-box')).toHaveCount(0);
@@ -203,9 +203,9 @@ test('C01/C02: onscreen chart growing (100->800) evicts stale offscreen paused c
   await expect(page.locator('.error-box')).toHaveCount(0);
 });
 
-test('C01/C02: AST step evaluation reclaims stale offscreen paused chart steps (12k<->small) and resumes cleanly on scroll', async ({ page }, info) => {
+test('C01/C02: AST step evaluation reclaims stale offscreen paused chart steps (60k<->small) and resumes cleanly on scroll', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
-  const bigArr = Array.from({ length: 6000 }, () => 1);
+  const bigArr = Array.from({ length: 15000 }, () => 1);
   const smallArr = [1];
   const spacers: RichNode[] = Array.from({ length: 80 }, (_, i) => ({
     id: `ast-sp-${i}`,
@@ -221,7 +221,7 @@ test('C01/C02: AST step evaluation reclaims stale offscreen paused chart steps (
         id: 'onscreenAstChart',
         type: 'chart',
         chartType: 'line',
-        title: { expr: '$state.swap ? "Big " + (sum($state.bigArr) + sum($state.bigArr)) : "Small " + sum($state.smallArr)' },
+        title: { expr: '$state.swap ? "Big " + (sum($state.bigArr) + sum($state.bigArr) + sum($state.bigArr) + sum($state.bigArr)) : "Small " + sum($state.smallArr)' },
         series: [{ key: 'a', label: 'Onscreen', data: [1, 2, 3] }],
       },
       ...spacers,
@@ -229,7 +229,7 @@ test('C01/C02: AST step evaluation reclaims stale offscreen paused chart steps (
         id: 'offscreenAstChart',
         type: 'chart',
         chartType: 'line',
-        title: { expr: '$state.swap ? "Small " + sum($state.smallArr) : "Big " + (sum($state.bigArr) + sum($state.bigArr))' },
+        title: { expr: '$state.swap ? "Small " + sum($state.smallArr) : "Big " + (sum($state.bigArr) + sum($state.bigArr) + sum($state.bigArr) + sum($state.bigArr))' },
         series: [{ key: 'b', label: 'Offscreen', data: [1, 2, 3] }],
       },
     ],
@@ -243,14 +243,14 @@ test('C01/C02: AST step evaluation reclaims stale offscreen paused chart steps (
   const onscreenNode = page.locator('[data-rich-node-id="onscreenAstChart"]');
   const offscreenNode = page.locator('[data-rich-node-id="offscreenAstChart"]');
   await expect(onscreenNode.locator('figcaption')).toHaveText('Small 1');
-  await expect(offscreenNode.locator('figcaption')).toHaveText('Big 12000');
+  await expect(offscreenNode.locator('figcaption')).toHaveText('Big 60000');
   expect(await offscreenNode.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(1000);
   await expect(page.locator('.error-box')).toHaveCount(0);
 
-  // Toggle while offscreenAstChart is paused: onscreenAstChart evaluates ~12k AST steps,
-  // reclaiming offscreenAstChart's stale ~12k steps + DOM instead of hitting 20k limit.
+  // Toggle while offscreenAstChart is paused: onscreenAstChart evaluates ~60k AST steps,
+  // reclaiming offscreenAstChart's stale ~60k steps + DOM instead of hitting 100k limit.
   await page.getByRole('switch', { name: 'Swap AST Load' }).click();
-  await expect(onscreenNode.locator('figcaption')).toHaveText('Big 12000');
+  await expect(onscreenNode.locator('figcaption')).toHaveText('Big 60000');
   await expect(offscreenNode.locator('.rich-paused-placeholder')).toHaveCount(1);
   await expect(page.locator('.error-box')).toHaveCount(0);
 
@@ -323,7 +323,7 @@ test('C05: RichDataTable resolves cell sourceId to source name, asOf, fetchedAt 
 test('C04: mixed LF+CRLF source selection, edit request creation, and jump-back match line 4 (D) for both line and char ranges', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
   test.setTimeout(90_000);
-  const server = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const client = new TestApiClient(server.baseUrl);
     const { data: { user } } = await client.request<{ user: { id: string } }>('POST', '/api/auth/register', {

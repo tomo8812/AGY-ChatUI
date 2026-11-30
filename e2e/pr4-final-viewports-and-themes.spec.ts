@@ -32,7 +32,7 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
   const isMobileProject = info.project.name === 'iphone-webkit';
   const viewports = isMobileProject ? IPHONE_VIEWPORTS : PC_VIEWPORTS;
 
-  const server = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const client = new TestApiClient(server.baseUrl);
     const {

@@ -154,10 +154,10 @@ test('C07, C08, C09: KPI delta=0 renders identically for literal/expr, number_in
   expect(bg1).toContain('var(--danger)');
 });
 
-test('C02: svg_scene tooltip <title> and Mermaid SVG elements share the 2,000 SVG element ceiling', async ({ page }, info) => {
+test('C02: svg_scene tooltip <title> and Mermaid SVG elements share the 10,000 SVG element ceiling', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
-  // 995 rects with tooltips = 1,990 SVG elements; adding a Mermaid diagram (>10 SVG elements) exceeds 2,000!
+  // 4,995 rects with tooltips = 9,990 SVG elements; adding a Mermaid diagram (>10 SVG elements) exceeds 10,000!
   await mountRich(
     page,
     [
@@ -182,11 +182,11 @@ test('C02: svg_scene tooltip <title> and Mermaid SVG elements share the 2,000 SV
       },
     ],
     {
-      items: Array.from({ length: 995 }, (_, i) => ({ id: String(i) })),
+      items: Array.from({ length: 4995 }, (_, i) => ({ id: String(i) })),
     },
   );
 
-  // Wait for Mermaid to attempt render and be blocked by the shared 2,000 SVG ceiling before DOM insertion
+  // Wait for Mermaid to attempt render and be blocked by the shared 10,000 SVG ceiling before DOM insertion
   await expect(page.locator('[data-rich-node-id="mmd"] .mermaid-warn')).toContainText('SVG要素数の上限');
   await expect(page.locator('[data-rich-node-id="mmd"] .mermaid-svg-wrap')).toHaveCount(0);
 });
@@ -240,7 +240,7 @@ test('C02 (state update): Mermaid SVG accounting re-registers when state changes
     {
       flag: false,
       showHeavy: false,
-      items: Array.from({ length: 995 }, (_, i) => ({ id: String(i) })),
+      items: Array.from({ length: 4995 }, (_, i) => ({ id: String(i) })),
     },
   );
 
@@ -253,8 +253,8 @@ test('C02 (state update): Mermaid SVG accounting re-registers when state changes
   await expect(page.locator('[data-rich-node-id="mmd-direct"] .mermaid-svg-wrap svg')).toBeVisible();
   await expect(page.locator('[data-rich-node-id="mmd-md"] .mermaid-svg-wrap svg')).toBeVisible();
 
-  // Now show the 1,990-element svg_scene: because both Mermaids re-registered their SVG counts,
-  // the combined total exceeds 2,000 and must trigger the shared SVG limit fallback (cannot coexist)
+  // Now show the 9,990-element svg_scene: because both Mermaids re-registered their SVG counts,
+  // the combined total exceeds 10,000 and must trigger the shared SVG limit fallback (cannot coexist)
   await page.getByRole('button', { name: 'Show Heavy Scene' }).click();
   await expect(page.locator('[data-rich-node-id="heavy-scene"] svg')).toHaveCount(0);
 });
@@ -536,13 +536,13 @@ test('C06: jumping to a saved edit request clears previous confirmed target in E
 test('C05 (real browser): KaTeX SVG-only accounting distinguishes HTML/MathML from SVG across math_block, markdown, and diagrams', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
-  // 1) Multiple SVG-free math_block formulas + SVG-free Markdown math + 2,000-element svg_scene (1,000 rects * 2 with tooltip)
+  // 1) Multiple SVG-free math_block formulas + SVG-free Markdown math + 10,000-element svg_scene (5,000 rects * 2 with tooltip)
   // Must ALL render cleanly because HTML/MathML KaTeX elements do NOT consume SVG budget.
   await mountRich(
     page,
     [
       {
-        id: 'scene-2000',
+        id: 'scene-10000',
         type: 'svg_scene',
         viewBox: '0 0 100 100',
         elements: [
@@ -568,7 +568,7 @@ test('C05 (real browser): KaTeX SVG-only accounting distinguishes HTML/MathML fr
       },
     ],
     {
-      items: Array.from({ length: 1000 }, (_, i) => ({ id: String(i) })),
+      items: Array.from({ length: 5000 }, (_, i) => ({ id: String(i) })),
       plainFormulas: Array.from({ length: 8 }, (_, i) => ({
         id: `eq-${i}`,
         tex: `x_${i}^2 + y_${i}^2 = \\frac{${i + 1}}{2}`,
@@ -576,17 +576,17 @@ test('C05 (real browser): KaTeX SVG-only accounting distinguishes HTML/MathML fr
     },
   );
 
-  await expect(page.locator('[data-rich-node-id="scene-2000"] svg')).toBeVisible();
+  await expect(page.locator('[data-rich-node-id="scene-10000"] svg')).toBeVisible();
   await expect(page.locator('.rich-math .katex')).toHaveCount(8);
   await expect(page.locator('[data-rich-node-id="plain-md"] .katex')).toHaveCount(2);
 
-  // 2) SVG-bearing math_block (\sqrt{\frac{a+b}{c+d}} -> 2 SVG elements) + 1,998-element svg_scene = 2,000 (allowed)
-  // Enabling SVG-bearing Markdown math (+2 SVG elements -> 2,002) exceeds the shared 2,000 ceiling!
+  // 2) SVG-bearing math_block (\sqrt{\frac{a+b}{c+d}} -> 2 SVG elements) + 9,998-element svg_scene = 10,000 (allowed)
+  // Enabling SVG-bearing Markdown math (+2 SVG elements -> 10,002) exceeds the shared 10,000 ceiling!
   await mountRich(
     page,
     [
       {
-        id: 'scene-1998',
+        id: 'scene-9998',
         type: 'svg_scene',
         viewBox: '0 0 100 100',
         elements: [
@@ -618,15 +618,15 @@ test('C05 (real browser): KaTeX SVG-only accounting distinguishes HTML/MathML fr
       },
     ],
     {
-      items: Array.from({ length: 999 }, (_, i) => ({ id: String(i) })),
+      items: Array.from({ length: 4999 }, (_, i) => ({ id: String(i) })),
       showMdSvg: false,
     },
   );
 
-  await expect(page.locator('[data-rich-node-id="scene-1998"] svg')).toBeVisible();
+  await expect(page.locator('[data-rich-node-id="scene-9998"] svg')).toBeVisible();
   await expect(page.locator('[data-rich-node-id="svg-math"] .rich-math svg')).toHaveCount(1);
 
-  // Toggling SVG-bearing Markdown math pushes total to 2,002 > 2,000 -> fails closed
+  // Toggling SVG-bearing Markdown math pushes total to 10,002 > 10,000 -> fails closed
   await page.getByRole('button', { name: 'Enable Markdown SVG Math' }).click();
   await expect(page.locator('[data-rich-node-id="md-svg-math"] svg')).toHaveCount(0);
   await expect(page.locator('[role="alert"]')).toContainText('このコンテンツを表示できません。');

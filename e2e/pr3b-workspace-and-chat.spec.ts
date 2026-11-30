@@ -57,7 +57,7 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
   test.skip(info.project.name !== 'pc-chromium');
   test.setTimeout(120_000);
 
-  const server = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const client = new TestApiClient(server.baseUrl);
     const {
