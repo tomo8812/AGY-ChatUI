@@ -14,7 +14,7 @@ import type { PreviewKind } from '../types.js';
 import type { ArtifactDependencyEntry } from './types.js';
 import { canonicalJson } from './idempotency-coordinator.js';
 
-const MAX_CSS_RECURSION_DEPTH = 5;
+const MAX_CSS_RECURSION_DEPTH = 20;
 
 function isRelativeAssetRef(raw: string): boolean {
   const s = raw.trim();
@@ -265,7 +265,7 @@ export interface DependencyScanResult {
 }
 
 /**
- * Computes relative file dependencies for HTML, CSS (recursive depth 5, cycle-safe), Markdown, and SVG.
+ * Computes relative file dependencies for HTML, CSS (recursive depth 20, cycle-safe), Markdown, and SVG.
  */
 export function scanArtifactDependencies(params: {
   rootDir: string;
@@ -327,7 +327,7 @@ export function scanArtifactDependencies(params: {
         }
       }
 
-      // Recurse into CSS up to depth 5 with cycle guard, tracking minimum explored depth separately from registration
+      // Recurse into CSS up to depth 20 with cycle guard, tracking minimum explored depth separately from registration
       if (
         path.extname(resolvedRel).toLowerCase() === '.css' &&
         cssDepth < MAX_CSS_RECURSION_DEPTH &&

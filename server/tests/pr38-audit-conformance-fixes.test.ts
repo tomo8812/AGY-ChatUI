@@ -202,13 +202,30 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     });
     expect(mdScan.deps.map((d) => d.relPath)).toEqual(['a.png', 'b.png', 'c.png']);
 
-    // CSS reached first at depth 5 (not recursed), then reached at depth 1 (MUST recurse into leaf.png!)
-    fs.writeFileSync(path.join(workspaceDir, 'd1.css'), '@import "d2.css";');
-    fs.writeFileSync(path.join(workspaceDir, 'd2.css'), '@import "d3.css";');
-    fs.writeFileSync(path.join(workspaceDir, 'd3.css'), '@import "d4.css";');
-    fs.writeFileSync(path.join(workspaceDir, 'd4.css'), '@import "shared.css";');
+    // CSS chain of 20 levels: d1..d20 are traversed (at-depth-20.png is included),
+    // while shared.css reached at depth 20 is NOT recursed (leaf.png excluded) unless reached at shallower depth 1.
+    for (let i = 1; i <= 19; i += 1) {
+      fs.writeFileSync(path.join(workspaceDir, `d${i}.css`), `@import "d${i + 1}.css";`);
+    }
+    fs.writeFileSync(
+      path.join(workspaceDir, 'd20.css'),
+      '@import "shared.css"; .d20 { background: url(at-depth-20.png); }'
+    );
+    fs.writeFileSync(path.join(workspaceDir, 'at-depth-20.png'), 'd20');
     fs.writeFileSync(path.join(workspaceDir, 'shared.css'), '.bg { background: url(leaf.png); }');
     fs.writeFileSync(path.join(workspaceDir, 'leaf.png'), 'leaf');
+
+    const deepOnlyScan = scanArtifactDependencies({
+      rootDir: workspaceDir,
+      relPath: 'deep-only.html',
+      previewKind: 'html',
+      contentBuffer: Buffer.from('<link rel="stylesheet" href="d1.css">', 'utf8'),
+    });
+    const deepOnlyPaths = deepOnlyScan.deps.map((d) => d.relPath);
+    expect(deepOnlyPaths).toContain('at-depth-20.png');
+    expect(deepOnlyPaths).toContain('shared.css');
+    expect(deepOnlyPaths).not.toContain('leaf.png');
+
     const cssRootHtml = Buffer.from(
       '<link rel="stylesheet" href="d1.css"><link rel="stylesheet" href="shared.css">',
       'utf8'
