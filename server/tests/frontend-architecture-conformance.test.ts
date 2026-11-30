@@ -168,7 +168,35 @@ function checkLegacyRemovalAndOwnership(sources: Map<string, string>, cssSources
 }
 
 const UX09_FORBIDDEN_RE =
-  /\b(PR\s*[1-4][AB]?|ARCH-\d+|FUNC-\d+|MCP-\d+|PIN-\d+|RICH-\d+|RICH-ARCH-\d+|UX-\d+|PERF-\d+|SEC-\d+|NEG-\d+|ACP-\d+|artifact_create|artifact_edit|artifact_batch_edit|artifact_restore_bundle|edit_request_get|edit_request_mark_applied|rich_create|rich_update|rich_save_as_artifact)\b/;
+  /\b(PR\s*[1-4][AB]?|ARCH-\d+|FUNC-\d+|MCP-\d+|PIN-\d+|RICH-\d+|RICH-ARCH-\d+|UX-\d+|PERF-\d+|SEC-\d+|NEG-\d+|ACP-\d+|artifact_list|artifact_capabilities|artifact_create|artifact_get_structure|artifact_read_range|artifact_edit|artifact_batch_edit|artifact_render|artifact_verify|artifact_export|artifact_history|artifact_restore|artifact_restore_bundle|edit_request_list|edit_request_get|edit_request_mark_applied|rich_capabilities|rich_validate|rich_create|rich_get|rich_update|rich_save_as_artifact|agy_artifact)\b/;
+
+function collectRenderedStrings(expr: ts.Node, out: string[]): void {
+  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+    out.push(expr.text);
+    return;
+  }
+  if (ts.isTemplateExpression(expr)) {
+    out.push(expr.head.text);
+    for (const span of expr.templateSpans) {
+      collectRenderedStrings(span.expression, out);
+      out.push(span.literal.text);
+    }
+    return;
+  }
+  if (ts.isConditionalExpression(expr)) {
+    collectRenderedStrings(expr.whenTrue, out);
+    collectRenderedStrings(expr.whenFalse, out);
+    return;
+  }
+  if (ts.isBinaryExpression(expr) && (expr.operatorToken.kind === ts.SyntaxKind.BarBarToken || expr.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || expr.operatorToken.kind === ts.SyntaxKind.PlusToken)) {
+    collectRenderedStrings(expr.left, out);
+    collectRenderedStrings(expr.right, out);
+    return;
+  }
+  if (ts.isParenthesizedExpression(expr)) {
+    collectRenderedStrings(expr.expression, out);
+  }
+}
 
 function checkUx09OutputBoundary(sources: Map<string, string>): string[] {
   const violations: string[] = [];
@@ -180,11 +208,29 @@ function checkUx09OutputBoundary(sources: Map<string, string>): string[] {
         if (text && UX09_FORBIDDEN_RE.test(text)) {
           violations.push(`ux09-jsx-text: ${file}: "${text.slice(0, 80)}"`);
         }
-      } else if (ts.isJsxAttribute(node) && node.initializer && ts.isStringLiteral(node.initializer)) {
+      } else if (ts.isJsxExpression(node) && node.expression && !ts.isJsxAttribute(node.parent)) {
+        const strings: string[] = [];
+        collectRenderedStrings(node.expression, strings);
+        for (const text of strings) {
+          if (UX09_FORBIDDEN_RE.test(text)) {
+            violations.push(`ux09-jsx-expr: ${file}: "${text.slice(0, 80)}"`);
+          }
+        }
+      } else if (ts.isJsxAttribute(node) && node.initializer) {
         const attrName = node.name.getText(sf);
         if (attrName === 'title' || attrName === 'aria-label' || attrName === 'placeholder' || attrName === 'alt') {
-          if (UX09_FORBIDDEN_RE.test(node.initializer.text)) {
-            violations.push(`ux09-jsx-attr: ${file} ${attrName}="${node.initializer.text.slice(0, 80)}"`);
+          if (ts.isStringLiteral(node.initializer)) {
+            if (UX09_FORBIDDEN_RE.test(node.initializer.text)) {
+              violations.push(`ux09-jsx-attr: ${file} ${attrName}="${node.initializer.text.slice(0, 80)}"`);
+            }
+          } else if (ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+            const strings: string[] = [];
+            collectRenderedStrings(node.initializer.expression, strings);
+            for (const text of strings) {
+              if (UX09_FORBIDDEN_RE.test(text)) {
+                violations.push(`ux09-jsx-attr-expr: ${file} ${attrName}="${text.slice(0, 80)}"`);
+              }
+            }
           }
         }
       }
@@ -212,6 +258,9 @@ describe('PR3A/PR4 frontend architecture boundaries & legacy removal',()=>{
     expect(checkPdfOwnership(sources)).toEqual([]);
     expect(checkLegacyRemovalAndOwnership(sources, cssSources)).toEqual([]);
     expect(fs.existsSync(path.join(WEB,'components/ArtifactViewerModal.tsx'))).toBe(false);
+    // F01: deprecated convertPresentationToPdfCached wrapper must be removed from server/src
+    const legacyArtifactsSrc = fs.readFileSync(path.join(ROOT, 'server/src/files/artifacts.ts'), 'utf8');
+    expect(legacyArtifactsSrc).not.toContain('convertPresentationToPdfCached');
   });
   it('NEG-04 (ARCH-11 negative): catches transitive shell bypass, cross-format import and cycle',()=>{
     const a=MODULES+'Alpha.tsx',b=MODULES+'Beta.tsx',helper=WORKSPACE+'helper.ts';
@@ -221,12 +270,14 @@ describe('PR3A/PR4 frontend architecture boundaries & legacy removal',()=>{
     const cycle=new Map([[SHELL,"import './helper'"],[helper,"import './WorkspaceShell'"],[REGISTRY,'']]);
     expect(checkWorkspace(graphFromSources(cycle)).some(v=>v.startsWith('cycle:'))).toBe(true);
   });
-  it('NEG-03: detects aliased ArtifactViewerModal, duplicate UnifiedViewerZoomShell, duplicate pdfjs-dist/d3-scale, and legacy CSS',()=>{
+  it('NEG-03: detects aliased ArtifactViewerModal, duplicate UnifiedViewerZoomShell, duplicate pdfjs-dist/d3-scale/codemirror/dagre, and legacy CSS',()=>{
     expect(checkPdfOwnership(new Map([['web/src/clone.ts',"import('pdfjs-dist')"]]))).not.toEqual([]);
     const badSources = new Map([
       ['web/src/components/LegacyAlias.tsx', 'const Modal = () => null; export { Modal as ArtifactViewerModal };'],
       ['web/src/components/CopyZoom.tsx', 'export function UnifiedViewerZoomShell() { return null; }'],
       ['web/src/components/ArtifactWorkspace/modules/BadChart.tsx', "import { scaleLinear } from 'd3-scale'; export const s = scaleLinear;"],
+      ['web/src/components/ArtifactWorkspace/modules/BadEditor.tsx', "import { EditorView } from '@codemirror/view'; export const v = EditorView;"],
+      ['web/src/components/ArtifactWorkspace/modules/BadDiagram.tsx', "import dagre from '@dagrejs/dagre'; export const d = dagre;"],
     ]);
     const badCss = new Map([
       ['web/src/styles/leaked.css', '.viewer-modal { max-width: 900px; }'],
@@ -235,17 +286,21 @@ describe('PR3A/PR4 frontend architecture boundaries & legacy removal',()=>{
     expect(violations.some(v => v.startsWith('legacy-symbol:'))).toBe(true);
     expect(violations.some(v => v.startsWith('duplicate-zoom-shell:'))).toBe(true);
     expect(violations.some(v => v.startsWith('duplicate-chart-engine:'))).toBe(true);
+    expect(violations.some(v => v.startsWith('duplicate-editor-engine:'))).toBe(true);
+    expect(violations.some(v => v.startsWith('duplicate-diagram-engine:'))).toBe(true);
     expect(violations.some(v => v.startsWith('legacy-css:'))).toBe(true);
   });
-  it('UX-09: enforces output boundary across all web/src TSX files and catches injected internal leaks',()=>{
+  it('UX-09: enforces output boundary across all web/src TSX files and catches injected internal leaks (static & dynamic)',()=>{
     const sources=new Map(walk(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
     expect(checkUx09OutputBoundary(sources)).toEqual([]);
     const leaked = new Map([
-      ['web/src/components/Leaked.tsx', 'export const C = () => <div title="PR3B debug">ARCH-01 artifact_create</div>;'],
+      ['web/src/components/Leaked.tsx', 'export const C = ({ ok }: { ok: boolean }) => <div title="PR3B debug" aria-label={ok ? "rich_capabilities" : "ok"}>ARCH-01 {`tool: ${"artifact_list"}`}</div>;'],
     ]);
     const violations = checkUx09OutputBoundary(leaked);
     expect(violations.some(v => v.startsWith('ux09-jsx-text:'))).toBe(true);
     expect(violations.some(v => v.startsWith('ux09-jsx-attr:'))).toBe(true);
+    expect(violations.some(v => v.startsWith('ux09-jsx-attr-expr:'))).toBe(true);
+    expect(violations.some(v => v.startsWith('ux09-jsx-expr:'))).toBe(true);
   });
   it('NEG-11: production graph rejects test assets but accepts user-facing code and external dependencies',()=>{
     const fixture=path.join(ROOT,'e2e/fixtures/syntheticAssets.ts');

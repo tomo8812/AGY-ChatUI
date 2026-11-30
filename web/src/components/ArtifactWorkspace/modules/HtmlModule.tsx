@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   PreviewUnavailableFallback,
   TargetInspectionErrorBanner,
@@ -8,6 +8,7 @@ import {
 } from '../../shared-ui/pin';
 import { ResponsiveCommandBar } from '../../shared-ui/layout/ResponsiveCommandBar';
 import { UnifiedViewerZoomShell } from '../../UnifiedViewerZoomShell';
+import { apiFetch } from '../../../api/client';
 import { buildArtifactContentUrl, buildArtifactSandboxUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
@@ -56,6 +57,39 @@ export function HtmlModule({
 
   const text = resource.data ?? '';
   const value = String(draft?.entries.find((e) => e.key === 'source')?.operation.content ?? text);
+  const [draftPreviewToken, setDraftPreviewToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'edit' || value === text) {
+      setDraftPreviewToken(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void apiFetch<{ previewToken: string }>(
+        `/api/files/${encodeURIComponent(artifact.id)}/sandbox-preview`,
+        { method: 'POST', body: { html: value } }
+      )
+        .then((res) => {
+          if (!cancelled) setDraftPreviewToken(res.previewToken);
+        })
+        .catch(() => {
+          // keep previous preview token if transient failure occurs
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [artifact.id, mode, text, value]);
+
+  const editPreviewSrc = useMemo(() => {
+    if (value !== text && draftPreviewToken) {
+      const sep = sandboxUrl.includes('?') ? '&' : '?';
+      return `${sandboxUrl}${sep}draftToken=${encodeURIComponent(draftPreviewToken)}`;
+    }
+    return sandboxUrl;
+  }, [draftPreviewToken, sandboxUrl, text, value]);
 
   async function selectLines(targetMode: RegisteredUiMode) {
     if (!resource.ready || artifact.revision === undefined || !editorRef.current) return;
@@ -218,9 +252,9 @@ export function HtmlModule({
           ) : mode === 'edit' ? (
             <div className="workspace-html-preview-wrap">
               <iframe
-                key={value !== text ? 'draft' : 'saved'}
+                key={editPreviewSrc}
                 sandbox="allow-scripts"
-                {...(value !== text ? { srcDoc: value } : { src: sandboxUrl })}
+                src={editPreviewSrc}
                 title={artifact.filename}
                 className="html-sandbox-frame"
                 style={{ width: frameWidth, maxWidth: '100%', height: '100%', minHeight: '420px', border: 0 }}

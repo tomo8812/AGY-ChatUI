@@ -3,6 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { detectMimeAndPreviewKind } from '../files/workspace.js';
+import {
+  sanitizeLegacyRichDocument,
+  type RichBindingState,
+  type RichBlockRecord,
+  type RichDocumentV1,
+  type RichStateValue,
+} from '../../../shared/rich-schema.js';
 import type {
   AgyAuthMethod,
   AgyAuthStatus,
@@ -2632,6 +2639,36 @@ export class AppDatabase {
   /**
    * Single read transaction returning consistent snapshotUserSeq and entity state for full WS resync.
    */
+  listRichBlocksForChat(userId: string, chatId: string): RichBlockRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM rich_blocks
+         WHERE user_id = ? AND chat_id = ?
+         ORDER BY created_seq ASC, created_at ASC, id ASC`
+      )
+      .all(userId, chatId) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      userId: String(r.user_id),
+      chatId: String(r.chat_id),
+      confirmedMessageId: r.confirmed_message_id ? String(r.confirmed_message_id) : null,
+      tentativeMessageId: r.tentative_message_id ? String(r.tentative_message_id) : null,
+      runId: r.run_id ? String(r.run_id) : null,
+      toolCallId: r.tool_call_id ? String(r.tool_call_id) : null,
+      bindingState: String(r.binding_state) as RichBindingState,
+      createdSeq: Number(r.created_seq),
+      schemaVersion: Number(r.schema_version),
+      title: String(r.title ?? ''),
+      document: sanitizeLegacyRichDocument(JSON.parse(String(r.document_json)) as RichDocumentV1),
+      uiStateSnapshot: r.ui_state_snapshot_json
+        ? (JSON.parse(String(r.ui_state_snapshot_json)) as Record<string, RichStateValue>)
+        : null,
+      referencedArtifactIds: JSON.parse(String(r.referenced_artifact_ids_json ?? '[]')) as string[],
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    }));
+  }
+
   getSyncSnapshot(userId: string, activeChatId?: string) {
     this.db.exec('BEGIN;');
     try {
@@ -2662,6 +2699,7 @@ export class AppDatabase {
         chat: activeChat,
         messages: this.listMessages(userId, activeChat.id),
         artifacts: this.listArtifactsForChat(userId, activeChat.id),
+        richBlocks: this.listRichBlocksForChat(userId, activeChat.id),
         pendingPermissions: this.listPendingPermissionsForChat(userId, activeChat.id),
         pendingElicitations: this.listPendingElicitationsForChat(userId, activeChat.id),
         activeRun: activeRuns.get(activeChat.id) ?? null,

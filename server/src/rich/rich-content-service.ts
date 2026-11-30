@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
-import type {
-  RichBindingState,
-  RichBlockRecord,
-  RichDocumentV1,
-  RichStateValue,
+import {
+  sanitizeLegacyRichDocument,
+  type RichBindingState,
+  type RichBlockRecord,
+  type RichDocumentV1,
+  type RichStateValue,
 } from '../../../shared/rich-schema.js';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
@@ -486,7 +487,7 @@ export class RichContentService {
       createdSeq: Number(r.created_seq),
       schemaVersion: Number(r.schema_version),
       title: String(r.title ?? ''),
-      document: JSON.parse(String(r.document_json)) as RichDocumentV1,
+      document: sanitizeLegacyRichDocument(JSON.parse(String(r.document_json)) as RichDocumentV1),
       uiStateSnapshot: r.ui_state_snapshot_json
         ? (JSON.parse(String(r.ui_state_snapshot_json)) as Record<string, RichStateValue>)
         : null,

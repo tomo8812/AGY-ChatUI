@@ -163,21 +163,3 @@ export async function syncWorkspaceChangesAsArtifacts(params: {
   return registered;
 }
 
-export async function convertPresentationToPdfCached(params: {
-  artifactService: ArtifactService;
-  artifactId: string;
-  revision: number;
-  sourceAbsPath: string;
-  sourceFilename?: string;
-  sourceSha256: string;
-  dependencyManifestHash?: string | null;
-}): Promise<string | null> {
-  return params.artifactService.renderCache.renderPresentationToPdf({
-    artifactId: params.artifactId,
-    revision: params.revision,
-    sourceAbsPath: params.sourceAbsPath,
-    sourceFilename: params.sourceFilename,
-    sourceSha256: params.sourceSha256,
-    dependencyManifestHash: params.dependencyManifestHash ?? null,
-  });
-}

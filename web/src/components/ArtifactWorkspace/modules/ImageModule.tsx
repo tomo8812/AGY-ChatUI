@@ -46,6 +46,12 @@ export function ImageModule({
     w: '',
     h: '',
   });
+  const [annotate, setAnnotate] = useState<{ x: string; y: string; text: string; color: string }>({
+    x: '16',
+    y: '16',
+    text: '',
+    color: '#ef4444',
+  });
 
   useEffect(() => {
     setLoadError(null);
@@ -146,6 +152,7 @@ export function ImageModule({
   const canRotate = supportsOperation(capabilities, 'image.rotate');
   const canResize = supportsOperation(capabilities, 'image.resize');
   const canCrop = supportsOperation(capabilities, 'image.crop');
+  const canAnnotate = supportsOperation(capabilities, 'image.annotate');
 
   const applyRotate = () => {
     if (artifact.revision === undefined || editingLocked || !canRotate) return;
@@ -192,6 +199,28 @@ export function ImageModule({
       },
       'image-crop'
     );
+  };
+
+  const applyAnnotate = () => {
+    if (artifact.revision === undefined || editingLocked || !canAnnotate) return;
+    const text = annotate.text.trim();
+    if (!text) return;
+    const maxW = naturalSize ? Math.max(0, naturalSize.w - 1) : 100000;
+    const maxH = naturalSize ? Math.max(0, naturalSize.h - 1) : 100000;
+    const x = Math.max(0, Math.min(maxW, Math.round(Number(annotate.x) || 0)));
+    const y = Math.max(0, Math.min(maxH, Math.round(Number(annotate.y) || 0)));
+    const color = /^#[0-9a-fA-F]{6}$/.test(annotate.color) ? annotate.color : '#ef4444';
+    const key = `image-annotate-${Date.now()}`;
+    onDraft(
+      artifact.revision,
+      {
+        key,
+        label: `注釈 (${x}, ${y}): ${text.slice(0, 24)}`,
+        operation: { op: 'image.annotate', x, y, text, color },
+      },
+      key
+    );
+    setAnnotate((prev) => ({ ...prev, text: '' }));
   };
 
   const controlsTop =
@@ -267,60 +296,115 @@ export function ImageModule({
           </>
         }
         secondary={
-          canCrop ? (
+          canCrop || canAnnotate ? (
             <>
-              <label className="workspace-bound">
-                X
-                <input
-                  type="number"
-                  min={0}
-                  aria-label="切り抜きX"
-                  value={cropBox.x}
-                  disabled={editingLocked}
-                  onChange={(e) => setCropBox((p) => ({ ...p, x: e.target.value }))}
-                />
-              </label>
-              <label className="workspace-bound">
-                Y
-                <input
-                  type="number"
-                  min={0}
-                  aria-label="切り抜きY"
-                  value={cropBox.y}
-                  disabled={editingLocked}
-                  onChange={(e) => setCropBox((p) => ({ ...p, y: e.target.value }))}
-                />
-              </label>
-              <label className="workspace-bound">
-                幅
-                <input
-                  type="number"
-                  min={1}
-                  aria-label="切り抜き幅"
-                  value={cropBox.w}
-                  disabled={editingLocked}
-                  onChange={(e) => setCropBox((p) => ({ ...p, w: e.target.value }))}
-                />
-              </label>
-              <label className="workspace-bound">
-                高さ
-                <input
-                  type="number"
-                  min={1}
-                  aria-label="切り抜き高さ"
-                  value={cropBox.h}
-                  disabled={editingLocked}
-                  onChange={(e) => setCropBox((p) => ({ ...p, h: e.target.value }))}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={editingLocked}
-                onClick={applyCrop}
-              >
-                切り抜きを追加
-              </button>
+              {canCrop && (
+                <>
+                  <label className="workspace-bound">
+                    X
+                    <input
+                      type="number"
+                      min={0}
+                      aria-label="切り抜きX"
+                      value={cropBox.x}
+                      disabled={editingLocked}
+                      onChange={(e) => setCropBox((p) => ({ ...p, x: e.target.value }))}
+                    />
+                  </label>
+                  <label className="workspace-bound">
+                    Y
+                    <input
+                      type="number"
+                      min={0}
+                      aria-label="切り抜きY"
+                      value={cropBox.y}
+                      disabled={editingLocked}
+                      onChange={(e) => setCropBox((p) => ({ ...p, y: e.target.value }))}
+                    />
+                  </label>
+                  <label className="workspace-bound">
+                    幅
+                    <input
+                      type="number"
+                      min={1}
+                      aria-label="切り抜き幅"
+                      value={cropBox.w}
+                      disabled={editingLocked}
+                      onChange={(e) => setCropBox((p) => ({ ...p, w: e.target.value }))}
+                    />
+                  </label>
+                  <label className="workspace-bound">
+                    高さ
+                    <input
+                      type="number"
+                      min={1}
+                      aria-label="切り抜き高さ"
+                      value={cropBox.h}
+                      disabled={editingLocked}
+                      onChange={(e) => setCropBox((p) => ({ ...p, h: e.target.value }))}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    disabled={editingLocked}
+                    onClick={applyCrop}
+                  >
+                    切り抜きを追加
+                  </button>
+                </>
+              )}
+              {canAnnotate && (
+                <>
+                  <label className="workspace-bound">
+                    注釈X
+                    <input
+                      type="number"
+                      min={0}
+                      aria-label="注釈X"
+                      value={annotate.x}
+                      disabled={editingLocked}
+                      onChange={(e) => setAnnotate((p) => ({ ...p, x: e.target.value }))}
+                    />
+                  </label>
+                  <label className="workspace-bound">
+                    注釈Y
+                    <input
+                      type="number"
+                      min={0}
+                      aria-label="注釈Y"
+                      value={annotate.y}
+                      disabled={editingLocked}
+                      onChange={(e) => setAnnotate((p) => ({ ...p, y: e.target.value }))}
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    aria-label="注釈テキスト"
+                    className="workspace-command-input"
+                    placeholder="注釈テキスト"
+                    maxLength={1000}
+                    value={annotate.text}
+                    disabled={editingLocked}
+                    onChange={(e) => setAnnotate((p) => ({ ...p, text: e.target.value }))}
+                  />
+                  <input
+                    type="color"
+                    aria-label="注釈色"
+                    value={annotate.color}
+                    disabled={editingLocked}
+                    onChange={(e) => setAnnotate((p) => ({ ...p, color: e.target.value }))}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    disabled={editingLocked || !annotate.text.trim()}
+                    onClick={applyAnnotate}
+                  >
+                    注釈を追加
+                  </button>
+                </>
+              )}
             </>
           ) : null
         }

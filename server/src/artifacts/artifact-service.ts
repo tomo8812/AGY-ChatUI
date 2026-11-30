@@ -22,6 +22,7 @@ import {
   listContainedFilesNoFollow,
   normalizeRelPath,
   openContainedRegularFileNoFollow,
+  PathContainmentError,
   readContainedRegularFileNoFollowStable,
   removeContainedSubtreeNoFollow,
   sanitizeFileName,
@@ -2463,6 +2464,7 @@ export class ArtifactService {
     filename: string;
     mimeType?: string | null;
     buffer: Buffer;
+    allowOverwrite?: boolean;
     idempotencyKey?: string;
     assertAuthorized?: () => void | Promise<void>;
   }): Promise<{ artifact: ArtifactRecord; file: ProjectFileRecord }> {
@@ -2494,6 +2496,13 @@ export class ArtifactService {
         assertAuthorized: params.assertAuthorized,
       });
       artifact = created.artifact;
+    } else if (params.allowOverwrite === false) {
+      throw artifactConflictError('同名のプロジェクト資料が既に存在します。別のファイル名を指定してください。', {
+        conflictKind: 'filename_exists',
+        relPath,
+        existingArtifactId: existing.id,
+        existingRevision: existing.revision,
+      });
     } else {
       const updated = await this.replaceArtifactBytes({
         userId: params.userId,
@@ -4551,12 +4560,29 @@ export class ArtifactService {
     });
   }
 
+  private readArtifactBytesStrictly(artifact: ArtifactRecord): Buffer {
+    const rootDir = this.resolveScopeRootDir(artifact.userId, artifact.scopeKind, artifact.chatId, artifact.projectId);
+    if (!rootDir) {
+      throw new ArtifactError('FILE_MISSING', 'コピー元ファイルが見つかりません。', 404);
+    }
+    try {
+      return readContainedRegularFileNoFollowStable(rootDir, artifact.relPath).buffer;
+    } catch (err) {
+      if (err instanceof PathContainmentError) {
+        throw new ArtifactError('FORBIDDEN', err.message, 403);
+      }
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        throw new ArtifactError('FILE_MISSING', 'コピー元ファイルが見つかりません。', 404);
+      }
+      throw err;
+    }
+  }
+
   async copyArtifactToProject(params: {
     userId: string;
     artifactId: string;
     projectId: string;
     targetFilename?: string;
-    srcAbsPathOverride?: string;
     assertAuthorized?: () => void | Promise<void>;
   }): Promise<{ artifact: ArtifactRecord; file: ProjectFileRecord }> {
     await params.assertAuthorized?.();
@@ -4564,20 +4590,116 @@ export class ArtifactService {
     if (!srcArtifact) {
       throw new ArtifactError('ARTIFACT_NOT_FOUND', 'コピー元の成果物が見つかりません。', 404);
     }
-    const buf = params.srcAbsPathOverride
-      ? fs.readFileSync(params.srcAbsPathOverride)
-      : this.readActiveArtifactBytes(srcArtifact);
-    if (!buf) {
-      throw new ArtifactError('FILE_MISSING', 'コピー元ファイルが見つかりません。', 404);
-    }
+    const buf = this.readArtifactBytesStrictly(srcArtifact);
     return this.uploadProjectFile({
       userId: params.userId,
       projectId: params.projectId,
       filename: params.targetFilename ?? srcArtifact.filename,
       mimeType: srcArtifact.mimeType,
       buffer: buf,
+      allowOverwrite: false,
       assertAuthorized: params.assertAuthorized,
     });
+  }
+
+  async saveArtifactAs(params: {
+    userId: string;
+    artifactId: string;
+    filename: string;
+    baseRevision?: number;
+    operations?: AdapterOperation[];
+    idempotencyKey?: string;
+    assertAuthorized?: () => void | Promise<void>;
+  }): Promise<{ artifact: ArtifactRecord }> {
+    await params.assertAuthorized?.();
+    const srcArtifact = this.db.getArtifact(params.userId, params.artifactId);
+    if (!srcArtifact) {
+      throw new ArtifactError('ARTIFACT_NOT_FOUND', '保存元の成果物が見つかりません。', 404);
+    }
+    const safeName = sanitizeFileName(params.filename || '');
+    if (!safeName) {
+      throw new ArtifactError('INVALID_INPUT', '保存先のファイル名を指定してください。', 400);
+    }
+
+    const parentDir = path.posix.dirname(srcArtifact.relPath);
+    const relPath = normalizeRelPath(
+      srcArtifact.scopeKind === 'project' || parentDir === '.' || parentDir === ''
+        ? safeName
+        : `${parentDir}/${safeName}`
+    );
+
+    const existing =
+      srcArtifact.scopeKind === 'project' && srcArtifact.projectId
+        ? this.db.findProjectArtifactByRelPath(params.userId, srcArtifact.projectId, relPath)
+        : srcArtifact.chatId
+          ? this.db.findArtifactByRelPath(params.userId, srcArtifact.chatId, relPath)
+          : null;
+    if (existing) {
+      throw artifactConflictError('同名のファイルが既に存在します。別のファイル名を指定してください。', {
+        conflictKind: 'filename_exists',
+        relPath,
+        existingArtifactId: existing.id,
+        existingRevision: existing.revision,
+      });
+    }
+
+    const ops = params.operations ?? [];
+    const singleReplaceSource =
+      ops.length === 1 && ops[0].op === 'replace_source' && typeof ops[0].content === 'string'
+        ? ops[0].content
+        : null;
+
+    let initialBuffer: Buffer | null = null;
+    if (singleReplaceSource !== null) {
+      initialBuffer = Buffer.from(singleReplaceSource, 'utf8');
+    } else {
+      if (params.baseRevision !== undefined) {
+        const revRow = this.db.db
+          .prepare('SELECT blob_sha256, blob_available FROM artifact_revisions WHERE artifact_id = ? AND user_id = ? AND revision = ?')
+          .get(srcArtifact.id, params.userId, params.baseRevision) as
+          | { blob_sha256: string | null; blob_available: number }
+          | undefined;
+        if (revRow?.blob_sha256 && revRow.blob_available) {
+          initialBuffer = this.blobManager.readBlob(params.userId, revRow.blob_sha256);
+        }
+      }
+      if (!initialBuffer) {
+        initialBuffer = this.readArtifactBytesStrictly(srcArtifact);
+      }
+    }
+
+    const created = await this.createArtifact({
+      userId: params.userId,
+      scopeKind: srcArtifact.scopeKind,
+      chatId: srcArtifact.chatId,
+      projectId: srcArtifact.projectId,
+      relPath,
+      filename: safeName,
+      mimeType: srcArtifact.mimeType,
+      content: initialBuffer,
+      source: srcArtifact.scopeKind === 'project' ? 'project_upload' : 'user_edit',
+      actorKind: 'user',
+      actorId: params.userId,
+      idempotencyKey: params.idempotencyKey ? `${params.idempotencyKey}:create` : undefined,
+      operationSummary: `Saved copy as ${safeName}`,
+      assertAuthorized: params.assertAuthorized,
+    });
+
+    if (singleReplaceSource === null && ops.length > 0) {
+      const edited = await this.editArtifact({
+        userId: params.userId,
+        artifactId: created.artifact.id,
+        expectedRevision: created.artifact.revision,
+        operations: ops,
+        actorKind: 'user',
+        actorId: params.userId,
+        idempotencyKey: params.idempotencyKey ? `${params.idempotencyKey}:apply` : undefined,
+        assertAuthorized: params.assertAuthorized,
+      });
+      return { artifact: edited.artifact };
+    }
+
+    return { artifact: created.artifact };
   }
 
   /**
@@ -5467,10 +5589,40 @@ export class ArtifactService {
     const artifact = this.db.getArtifact(userId, artifactId);
     if (!artifact) throw new ArtifactError('NOT_FOUND', '成果物が見つかりません。', 404);
     const adapter = this.registry.resolve(artifact.filename, artifact.previewKind);
-    if (adapter.format === 'media' && !this.documentWorker.available) return this.readRange(userId, artifactId, { targetMetadata: true });
-    const maxBytes = isDocumentFormat(adapter.format) ? DOCUMENT_WORKER_MAX_INPUT_BYTES : undefined;
-    const { bytes: buf, revision } = this.readCurrentRevision(userId, artifactId, maxBytes);
     const format = adapter.format;
+    if (format === 'media' && !this.documentWorker.available) return this.readRange(userId, artifactId, { targetMetadata: true });
+    if (isDocumentFormat(format) && ['xlsx', 'docx', 'pptx', 'pdf'].includes(format)) {
+      const pinned = this.openPinnedBlobMeta(userId, artifactId);
+      try {
+        const { artifact: liveArtifact, revision, blobPath, sizeBytes } = pinned;
+        let structure: Record<string, unknown>;
+        if (this.documentWorker.available && !documentFormatConstraint(format, liveArtifact.filename, 'input')) {
+          if (sizeBytes > DOCUMENT_WORKER_MAX_INPUT_BYTES) {
+            throw new ArtifactError('DOC_WORKER_INPUT_TOO_LARGE', 'Document input exceeds the worker size limit.', 413);
+          }
+          structure = JSON.parse(
+            (await this.documentWorker.run(format, liveArtifact.filename, { path: blobPath, sizeBytes }, { action: 'structure' })).toString('utf8')
+          ) as Record<string, unknown>;
+        } else {
+          structure = await inspectArtifactTarget<Record<string, unknown>>({
+            file: liveArtifact,
+            range: { officeStructure: true },
+            snapshot: { path: blobPath, sha256: revision.sha256, sizeBytes },
+            maxBytes: DOCUMENT_WORKER_MAX_INPUT_BYTES,
+          });
+        }
+        return {
+          ...structure,
+          artifactId: liveArtifact.id,
+          revision: revision.revision,
+          sha256: revision.sha256,
+        };
+      } finally {
+        pinned.releasePin();
+      }
+    }
+    const maxBytes = isDocumentFormat(format) ? DOCUMENT_WORKER_MAX_INPUT_BYTES : undefined;
+    const { bytes: buf, revision } = this.readCurrentRevision(userId, artifactId, maxBytes);
     const structure: Record<string, unknown> = this.documentWorker.available && isDocumentFormat(format) &&
       !documentFormatConstraint(format, artifact.filename, 'input')
       ? JSON.parse((await this.documentWorker.run(format, artifact.filename, buf, { action: 'structure' })).toString('utf8'))
@@ -5726,6 +5878,7 @@ export class ArtifactService {
     let expectLfAfterCr = false;
     let currentRow: string[] = [];
     const cellChunks: string[] = [];
+    let cellBytes = 0;
     let cellText: string | null = null;
     const rows: string[][] = [];
     const sourceRows: number[] = [];
@@ -5744,6 +5897,9 @@ export class ArtifactService {
     const valuesDigest = crypto.createHash('sha256').update('[');
     const headerDigest = crypto.createHash('sha256').update('[');
     let hashedRows = 0, hashedFields = 0;
+    let headerFieldOpen = false;
+    let hashRowOpen = false, hashFieldOpen = false;
+    const HASH_FLUSH_CHARS = 4096;
     const MAX_SNIPPET_CHARS = 50_000;
     const snippetParts: string[] = [];
     let snippetChars = 0;
@@ -5759,6 +5915,13 @@ export class ArtifactService {
     const collectRow = () => !fullCell && !dimensionsOnly && !searchQuery && visibleRow() >= startRow && visibleRow() <= targetEndRow;
     const collectField = () => collectRow() && fieldCount >= startCol && fieldCount <= requestedEndCol;
     const isRequestedCell = () => fullCell && rowIndex === startRow && fieldCount === startCol;
+    function ensureHashRowOpen() {
+      if (!hashRowOpen) {
+        valuesDigest.update(hashedRows ? ',[' : '[');
+        if (hashedRows > 0) appendSnippet('\n');
+        hashRowOpen = true;
+      }
+    }
     function append(ch: string) {
       fieldHasValue = true;
       if(needle.length&&!fieldMatched){
@@ -5769,12 +5932,41 @@ export class ArtifactService {
         }
       }
       if (isRequestedCell()) {
+        const cp = ch.codePointAt(0)!;
+        const utf8Bytes = cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+        cellBytes += utf8Bytes;
+        if (cellBytes > MAX_RESPONSE_BYTES) {
+          throw new ArtifactError('RESPONSE_TOO_LARGE', 'セルの内容が読み取り上限を超えています。', 413);
+        }
         field += ch;
         return;
       }
-      if (collectHeader()) headerField += ch;
+      if (collectHeader()) {
+        if (!headerFieldOpen) {
+          headerDigest.update(fieldCount ? ',"' : '"');
+          headerFieldOpen = true;
+        }
+        headerField += ch;
+        if (headerField.length >= HASH_FLUSH_CHARS) {
+          headerDigest.update(JSON.stringify(headerField).slice(1, -1));
+          headerField = '';
+        }
+      }
       if (hashOnly) {
-        if (collectField()) field += ch;
+        if (collectField()) {
+          ensureHashRowOpen();
+          if (!hashFieldOpen) {
+            if (hashedFields > 0) appendSnippet('\t');
+            valuesDigest.update(hashedFields++ ? ',"' : '"');
+            hashFieldOpen = true;
+          }
+          field += ch;
+          if (field.length >= HASH_FLUSH_CHARS) {
+            appendSnippet(field);
+            valuesDigest.update(JSON.stringify(field).slice(1, -1));
+            field = '';
+          }
+        }
         return;
       }
       if (collectField() && !rowTruncated) {
@@ -5800,18 +5992,32 @@ export class ArtifactService {
       }
       matchLength=0;fieldMatched=false;
       if (collectHeader()) {
-        headerDigest.update(fieldCount ? ',' : '').update(JSON.stringify(headerField));
-        headerField = '';
+        if (!headerFieldOpen) {
+          headerDigest.update(fieldCount ? ',"' : '"');
+        }
+        if (headerField) {
+          headerDigest.update(JSON.stringify(headerField).slice(1, -1));
+          headerField = '';
+        }
+        headerDigest.update('"');
+        headerFieldOpen = false;
       }
       if (hashOnly) {
         if (fieldCount === 0 && collectRow()) {
-          valuesDigest.update(hashedRows ? ',[' : '[');
-          if (hashedRows > 0) appendSnippet('\n');
+          ensureHashRowOpen();
         }
         if (collectField()) {
-          if (hashedFields > 0) appendSnippet('\t');
-          appendSnippet(field);
-          valuesDigest.update(hashedFields++ ? ',' : '').update(JSON.stringify(field));
+          ensureHashRowOpen();
+          if (!hashFieldOpen) {
+            if (hashedFields > 0) appendSnippet('\t');
+            valuesDigest.update(hashedFields++ ? ',"' : '"');
+          }
+          if (field) {
+            appendSnippet(field);
+            valuesDigest.update(JSON.stringify(field).slice(1, -1));
+          }
+          valuesDigest.update('"');
+          hashFieldOpen = false;
         }
       }
       if (!hashOnly && collectField()&&!rowTruncated) {
@@ -5825,7 +6031,9 @@ export class ArtifactService {
       commitField();
       observedMaxCols = Math.max(observedMaxCols, fieldCount);
       if (hashOnly && collectRow()) {
+        ensureHashRowOpen();
         valuesDigest.update(']');
+        hashRowOpen = false;
         hashedRows++;
         hashedFields = 0;
       } else if (collectRow() && (!filter || rowMatches)) {
@@ -5916,16 +6124,20 @@ export class ArtifactService {
       }
       return true;
     }
-    for await (const chunk of stream) {
-      if (!processText(decoder.write(chunk as Buffer))) break;
-      if (isRequestedCell() && field) {
-        cellChunks.push(field);
-        field = '';
+    try {
+      for await (const chunk of stream) {
+        if (!processText(decoder.write(chunk as Buffer))) break;
+        if (isRequestedCell() && field) {
+          cellChunks.push(field);
+          field = '';
+        }
       }
-    }
-    if (!stoppedEarly) {
-      processText(decoder.end());
-      if (!stoppedEarly && (fieldHasValue || fieldCount > 0)) commitRow();
+      if (!stoppedEarly) {
+        processText(decoder.end());
+        if (!stoppedEarly && (fieldHasValue || fieldCount > 0)) commitRow();
+      }
+    } finally {
+      stream.destroy();
     }
     if (hashOnly) return {
       totalRows: rowIndex, totalCols: observedMaxCols,
@@ -6029,10 +6241,17 @@ export class ArtifactService {
           ) as Record<string, unknown>;
           return { ...data, artifactId: artifact.id, revision: revision.revision, sha256: revision.sha256 };
         }
-        const fallbackBytes = ((format === 'docx' && /\.docx$/i.test(artifact.filename)) ||
-          (format === 'xlsx' && /\.xlsx$/i.test(artifact.filename)))
-          ? this.readRevisionSnapshot({ artifact, revision, blobPath, sizeBytes }, DOCUMENT_WORKER_MAX_INPUT_BYTES).bytes : Buffer.alloc(0);
-        const fallback = adapter.readRange(fallbackBytes, range, artifact);
+        if ((format === 'docx' && /\.docx$/i.test(artifact.filename)) ||
+            (format === 'xlsx' && /\.xlsx$/i.test(artifact.filename))) {
+          const fallback = await inspectArtifactTarget<Record<string, unknown>>({
+            file: artifact,
+            range,
+            snapshot: { path: blobPath, sha256: revision.sha256, sizeBytes },
+            maxBytes: DOCUMENT_WORKER_MAX_INPUT_BYTES,
+          });
+          return { ...fallback, artifactId: artifact.id, revision: revision.revision, sha256: revision.sha256 };
+        }
+        const fallback = adapter.readRange(Buffer.alloc(0), range, artifact);
         return { ...fallback, artifactId: artifact.id, revision: revision.revision, sha256: revision.sha256 };
       }
 

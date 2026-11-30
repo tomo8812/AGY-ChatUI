@@ -32,17 +32,15 @@ export const RichBlockCard: React.FC<RichBlockCardProps> = ({
 }) => {
   const [expanded, setExpanded] = useState(variant === 'inline');
 
-  const actions = useMemo<
-    Omit<RichActionHost, 'authorizeArtifact' | 'openUrl'> & { openUrl?: (url: string) => void }
-  >(
+  const actions = useMemo<Omit<RichActionHost, 'authorizeArtifact'>>(
     () => ({
       openArtifact: onOpenArtifact,
-      saveToArtifact: onSaveAsArtifact
-        ? async ({ format, filename, content }: { format: string; filename?: string; content?: string }) => {
+      saveArtifact: onSaveAsArtifact
+        ? async (filename, format, content) => {
             await onSaveAsArtifact({ blockId: block.id, format, filename, content });
           }
         : undefined,
-      sendChatMessage: onSendChatMessage,
+      submitToChat: onSendChatMessage,
     }),
     [block.id, onOpenArtifact, onSaveAsArtifact, onSendChatMessage]
   );

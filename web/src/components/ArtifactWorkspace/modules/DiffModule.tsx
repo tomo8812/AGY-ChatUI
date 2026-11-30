@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ElementTargetControl,
   PinModeToolbar,
@@ -14,6 +14,7 @@ import { buildArtifactContentUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
+import { CodeMirrorMergeDiffView, type MergeNavHandle } from '../../shared-ui/editor/CodeMirrorMergeDiffView';
 
 interface DiffHunkMeta {
   filePath: string;
@@ -108,6 +109,26 @@ function buildSplitRows(lines: ParsedDiffLine[]): SplitDiffRow[] {
   return rows;
 }
 
+function reconstructBeforeAfter(lines: ParsedDiffLine[]): { original: string; modified: string } {
+  const before: string[] = [];
+  const after: string[] = [];
+  for (const line of lines) {
+    if (line.kind === 'del') {
+      before.push(line.text.slice(1));
+    } else if (line.kind === 'add') {
+      after.push(line.text.slice(1));
+    } else if (line.kind === 'ctx') {
+      const body = line.text.startsWith(' ') ? line.text.slice(1) : line.text;
+      before.push(body);
+      after.push(body);
+    } else if (line.kind === 'hunk' || line.kind === 'header') {
+      before.push(line.text);
+      after.push(line.text);
+    }
+  }
+  return { original: before.join('\n'), modified: after.join('\n') };
+}
+
 export function DiffModule({
   artifact,
   capabilities,
@@ -127,6 +148,9 @@ export function DiffModule({
   const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
   const [layout, setLayout] = useState<'unified' | 'split'>('unified');
   const [selectedHunkIdx, setSelectedHunkIdx] = useState<number>(0);
+  const [viewHunkCount, setViewHunkCount] = useState<number>(0);
+  const [viewHunkIdx, setViewHunkIdx] = useState<number>(0);
+  const mergeNavRef = useRef<MergeNavHandle | null>(null);
   const editorRef = useRef<SourceEditorHandle | null>(null);
 
   const pin = useRegisteredPinModes({
@@ -275,14 +299,43 @@ export function DiffModule({
       <ResponsiveCommandBar
         primary={
           mode === 'view' ? (
-            <div className="workspace-modes" role="group" aria-label="差分表示形式">
-              <button type="button" aria-pressed={layout === 'unified'} onClick={() => setLayout('unified')}>
-                統合表示
-              </button>
-              <button type="button" aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
-                左右比較
-              </button>
-            </div>
+            <>
+              <div className="workspace-modes" role="group" aria-label="差分表示形式">
+                <button type="button" aria-pressed={layout === 'unified'} onClick={() => setLayout('unified')}>
+                  統合表示
+                </button>
+                <button type="button" aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
+                  左右比較
+                </button>
+              </div>
+              {viewHunkCount > 0 && (
+                <div className="row-actions" role="group" aria-label="ハンク移動" style={{ gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    onClick={() => {
+                      mergeNavRef.current?.prev();
+                      setViewHunkIdx((i) => (i <= 0 ? viewHunkCount - 1 : i - 1));
+                    }}
+                  >
+                    前のハンク
+                  </button>
+                  <span className="muted-xs" aria-live="polite">
+                    {Math.min(viewHunkIdx + 1, viewHunkCount)} / {viewHunkCount}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    onClick={() => {
+                      mergeNavRef.current?.next();
+                      setViewHunkIdx((i) => (i + 1 >= viewHunkCount ? 0 : i + 1));
+                    }}
+                  >
+                    次のハンク
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             <button
               type="button"
@@ -296,6 +349,8 @@ export function DiffModule({
         }
       />
     );
+
+  const beforeAfter = useMemo(() => reconstructBeforeAfter(parsedLines), [parsedLines]);
 
   return (
     <UnifiedViewerZoomShell resetKey={`${artifact.id}:diff`} controlsTop={controlsTop}>
@@ -373,32 +428,13 @@ export function DiffModule({
 
       {resource.data !== null && mode === 'view' && (
         <div className="workspace-diff-view">
-          {layout === 'unified' ? (
-            <div className="diff-patch-view">
-              {parsedLines.map((line, i) => (
-                <div key={i} className={`diff-line diff-line-${line.kind}`}>
-                  <span className="diff-ln">{line.oldNum ?? ''}</span>
-                  <span className="diff-ln">{line.newNum ?? ''}</span>
-                  <span className="diff-text">{line.text || ' '}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="workspace-diff-split">
-              {splitRows.map((row, i) => (
-                <div key={i} className="workspace-diff-split-row">
-                  <div className={`workspace-diff-cell diff-line-${row.left?.kind ?? 'empty'}`}>
-                    <span className="diff-ln">{row.left?.num ?? ''}</span>
-                    <span className="diff-text">{row.left?.text ?? ''}</span>
-                  </div>
-                  <div className={`workspace-diff-cell diff-line-${row.right?.kind ?? 'empty'}`}>
-                    <span className="diff-ln">{row.right?.num ?? ''}</span>
-                    <span className="diff-text">{row.right?.text ?? ''}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <CodeMirrorMergeDiffView
+            original={beforeAfter.original}
+            modified={beforeAfter.modified}
+            layout={layout}
+            navRef={mergeNavRef}
+            onChunkInfo={setViewHunkCount}
+          />
         </div>
       )}
     </UnifiedViewerZoomShell>

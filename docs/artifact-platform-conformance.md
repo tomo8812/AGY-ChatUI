@@ -4,8 +4,8 @@
 
 ## 1. スコープおよびステータス定義
 
-- **PR 1〜PR 3B**: Core 基盤・単一 SQLite・復旧・14 形式アダプター・22 ツール内蔵 MCP・`shared-ui` 共通基盤・全 14 形式 UI・対象指定 13 形式＋リッチ回答・全 4 起動経路移行・チャット統合。
-- **PR 4（本最終確定版）**: 旧 `ArtifactViewerModal.tsx`・旧 CSS・移行シム（`prototypeModuleFor`）完全撤去、全要件適合性検査（`NEG-01`〜`NEG-11`・`UX-09`・`UX-10`）、全対応ビューポート E2E（PC 5 解像度・iPhone 3 解像度・ライト/ダークテーマ）、低リソース構成性能実測（`PERF-01`〜`PERF-06`）、最終提出物（`docs/artifact-platform-architecture.md`・本書）確定。
+- **PR 1〜PR 3B（履歴）**: Core 基盤・単一 SQLite・復旧・14 形式アダプター・初期内蔵 MCP・`shared-ui` 共通基盤・全 14 形式 UI・対象指定・全 4 起動経路移行・チャット統合。
+- **PR 4（本最終確定版）**: 改訂版設計書に準拠した **有効要件 111 件**（`MCP-21` のみ廃止・欠番）、**内蔵 MCP 21 ツール**、**対象指定 13 ファイル形式・24 方式**、リッチ回答の通常チャット回答化（専用版管理・容量制限なし）への統一、旧 `ArtifactViewerModal.tsx`・旧 CSS・移行シム（`prototypeModuleFor`）・旧 PPTX 変換ラッパー（`convertPresentationToPdfCached`）完全撤去、テスト専用固定資産の本番 `dist` 除外、全要件適合性検査（`NEG-01`〜`NEG-11`・`UX-09`・`UX-10`）、全対応ビューポート E2E（PC 5 解像度・iPhone 3 解像度・ライト/ダークテーマ）、低リソース構成性能実測（`PERF-01`〜`PERF-06`）、最終提出物（`docs/artifact-platform-architecture.md`・本書）確定。
 - **ステータス 4 区分**:
   - **対応済み**: 設計書の要求仕様通りに実装・動作確認が完了。
   - **部分実装**: コア機能または主要サブセットは実装・検証済みだが、形式固有の構造保護制約（例: SmartArt `chMax` 上限超過やスタブ `layoutDef` の安全拒否、保護ノード非破壊拒否）や後続フェーズの UI 側未実装が残るもの。
@@ -539,7 +539,7 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 | **`PERF-05`** | `PerUserBlobManager` SHA-256 重複排除＋リース保護付き同期 GC | 同一 64KB ペイロードの重複排除（同一パス・同一 SHA-256）、リース保持中の GC 非削除、全リース解放後の GC 回収を確認 |
 | **`PERF-06`** | `ByteLruCache` 200 件連続投入メモリ上限制御＋単調増加バージョンガード | 256KB 上限下で 200×32KB 投入後も `entryCount <= 8`・`totalBytes <= 256KB` を維持。旧 Revision による上書きを `isStaleArtifactVersion` が確実に遮断 |
 
-### 17.3 全要件 ID 最終トレーサビリティサマリ（設計書 §11.1 全 110 有効要件、`MCP-21` は廃止・欠番）
+### 17.3 全要件 ID 最終トレーサビリティサマリ（設計書 §11.1 全 111 有効要件、`MCP-21` は廃止・欠番）
 
 | カテゴリ | 要件 ID | 最終ステータス | 主検証スイート | 検証区分（§11.2） |
 | --- | --- | --- | --- | --- |
@@ -560,7 +560,7 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 
 1. **実 `agy acp` 結合確認（実稼働ホスト向け）**:
    - 実行コマンド: `AGY_REAL_TEST=1 node scripts/verify-real-agy-artifact-mcp.mjs`
-   - 確認観点: (a) 内蔵 MCP 21 ツール認識と権限フロー、(b) `artifact_render` PNG 画像参照、(c) `agy-rich://` リッチ回答と通常 Markdown の混在生成、(d) 外部 MCP サーバー併用時の非干渉、(e) `session/load`・`session/resume` 後の履歴整合、(f) `--disable-telemetry` 付与および応答テキスト非改変。
+   - 確認観点: (a) 内蔵 MCP 21 ツール厳密一致（廃止・余分ツール不存在含む）と権限フロー、(b) `artifact_render` PNG 画像参照、(c) `agy-rich://` リッチ回答と通常 Markdown の混在生成、(d) 外部 MCP サーバー併用時の非干渉、(e) `session/load`・`session/resume` 後の履歴整合、(f) `--disable-telemetry` 付与および応答テキスト非改変。
 2. **物理 iPhone（iOS Safari / PWA）実機確認チェックリスト**:
    - [ ] iPhone SE / Standard / Pro Max 実機の Safari およびホーム画面追加 PWA モードでヘッダー・コマンドバー・タブ・バッジの折り返しや横欠けがないこと。
    - [ ] 横長 PDF・画像・Mermaid・HTML ビューアーで二本指ピンチズーム・慣性スクロール・ダブルタップ拡大が破綻しないこと。
@@ -587,4 +587,37 @@ PR #40 最新 HEAD（`449d652add3b353e0b8d2035ced04121f34fc83b`）に対し、�
    - `npm run typecheck`・`npm run build`（`web` 本番ビルド + `production-boundary` + `server` ビルド）: **0 errors**。
    - `server/tests/revised-design-conformance.test.ts` にて、廃止機能の拒否、緩和済み制限値の境界値・実用的入力（旧上限超・新上限内）の受理および新上限超過の拒否、旧スキーマ DB からの非破壊互換を検証済み。
    - 関連回帰テスト群（`builtin-artifact-mcp.test.ts`, `target-selection-registry-conformance.test.ts`, `rich-security-negative.test.ts`, `rich-explicit-actions.test.ts`, `rich-state-store.test.ts`, `pr3a-conformance-gaps.test.ts`, `pr3b-integration.test.ts`, `pr38-edit-request-contract.test.ts`, `pr38-rich-svg-contract.test.ts`, `pr38-audit-round2-fixes.test.ts`, `pr38-audit-round4-fixes.test.ts`, `pr4-performance-audit.test.ts`, `architecture-conformance.test.ts`, `frontend-architecture-conformance.test.ts`, `artifact-core-durability.test.ts`）全件合格（Python `lxml`・Full Runtime 依存テストは本 Base 環境では未導入のため対象外）。
+
+---
+
+## 19. PR #40 設計不一致監査（A01–H）修正記録
+
+監査対象 HEAD `204ca42800d8f60535ee17cde0c91c2868efa55a` に対し、設計書（`implementation_plan.md`）との照合で特定された全不一致を以下の通り解消・検証した。
+
+- **A01〜A04（競合解決・原本保護・ファイルアクセス）**:
+  - `ConflictResolverDialog.tsx`・`WorkspaceShell.tsx` に直接編集競合・プロジェクト原本反映競合双方の差分表示、別名保存、承認 Revision 固定上書きを実装。
+  - `POST /api/files/:artifactId/save-as` と `copyArtifactToProject` (`allowOverwrite: false`) で既存ファイル上書きを 409 で防止。
+  - `copyArtifactToProject` を `readContainedRegularFileNoFollowStable` 経由の厳格読取へ統一し、symlink / hardlink 迂回を 403 拒否。
+- **B01〜B05（リッチ回答・ACP・同期）**:
+  - `RichBlockCard`・`client.ts`・`App.tsx`・`ChatView.tsx` の `saveArtifact` / `submitToChat` および `content` 転送経路を整合。
+  - `GET /api/sync/snapshot` の `activeChatDetail.richBlocks` 追加、`updatedAt` マージ、コードフェンス・インラインコード内 `agy-rich://` 除外、生成順（`createdSeq, createdAt, id`）統一、`sanitizeLegacyRichDocument` による旧 `start_pin_edit` 読み取り互換（新規拒否維持）を実装。
+- **C01〜C04（閲覧状態・Undo/Redo）**:
+  - `POST /api/files/:artifactId/resolve-target` と `WorkspaceShell.tsx` により Revision 更新時の対象同一性再解決と再確認表示（別対象への自動適用禁止）を両立。
+  - PDF 検索状態の維持・再検索、PPTX スライド消失時の最近傍有効位置への移動、永続 `undoState` による主体別 Undo/Redo 可否復元を実装。
+- **D01〜D07（形式別編集・対象指定・UI）**:
+  - 画像簡易注釈（`image.annotate`）、SVG 基本図形・文字視覚編集と `preserveAspectRatio` 座標整合・`width`/`height` のみ SVG の対象指定、HTML 未保存プレビューの `draftToken` 経由 CSP・ズームブリッジ統合、`DiffModule` の `@codemirror/merge`（`shared-ui/editor/CodeMirrorMergeDiffView.tsx` 単一所有）およびハンク移動、ステータスバーの重複反映ボタン削除（オーバーフローメニューへ集約）を実装。
+- **E01〜E03（処理時間・メモリ安全性）**:
+  - `document-worker.ts` から `request.json` の `timeoutMs` 経由で `artifact_doc_worker.py`（SmartArt LibreOffice 再レイアウト）および `artifact_web_renderer.mjs`（Playwright 描画）へ外側タイムアウト（10 分 / 30 分）を伝播。
+  - Base 環境の Office `getStructure` / `readRange` を隔離ワーカー（`inspectArtifactTarget`）へ統一し、親プロセスの大容量読取・同期解凍を解消。
+  - `streamCsvRangeFromBlob` の単一セル読取を `512 KiB` で上限保護（413）し、`headerDigest`・`hashOnly` を 4KB ストリーミングハッシュ化。
+- **F01〜F02（旧実装撤去・製品配布境界）**:
+  - 旧 `convertPresentationToPdfCached` ラッパーを完全撤去し `renderCache.renderPresentationToPdf` へ統合。
+  - `mock-acp-agent.ts`・`mock-artifact-fixtures.ts` を `server/tests/` へ移設し、通常ビルド `server/dist/` からの混入を完全排除。
+- **G01〜G10・H（検証・適合性資料・追加確認）**:
+  - `frontend-architecture-conformance.test.ts` の UX-09 検査を全 21 ツール＋JSX 式/動的属性へ拡張し、`NEG-03` に `@codemirror/*`・`@dagrejs/dagre` 重複検出を追加。
+  - `rich-security-negative.test.ts` の `NEG-08` に展開後 SVG 10,000 要素超・実行時 state 2MB 超の陰性検証を追加。
+  - `scripts/verify-real-agy-artifact-mcp.mjs` を 21 ツール厳密一致＋廃止ツール不存在検証へ整合。
+  - `server/tests/pr40-design-fixes.test.ts` を追加し、A02/A04/B01/B02/B04/B05/C01/D03/D05/E03 の回帰検証を実施。
+  - H 確認結果: `assertRenderPng` / `region-png.ts` の PNG 16MiB 上限は MCP `image` Base64 / プレビュー応答専用であり 512MiB ファイル入出力を阻害しないため維持。親プロセス保護は E02 の Office パス渡し化と既存 `ResourceGovernor` / RSS ウォッチドッグで担保。
+
 

@@ -274,7 +274,7 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     expect(validateRichDocument(unboundSlider).primaryErrorCode).toBe('RICH_NONFUNCTIONAL_CONTROL');
   });
 
-  it('NEG-08: rejects circular computed references (400 RICH_COMPUTED_CYCLE), >2000 expanded nodes, and >20000 AST steps', () => {
+  it('NEG-08: rejects circular computed references (400 RICH_COMPUTED_CYCLE), >10,000 expanded nodes, >10,000 expanded SVG elements, >100,000 AST steps, and >2MB state', () => {
     // 1. Computed cycle
     const cyclic = makeValidDoc({
       computed: {
@@ -310,7 +310,45 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     expect(expRes.valid).toBe(false);
     expect(expRes.primaryErrorCode).toBe('RICH_EXPANDED_NODE_LIMIT_EXCEEDED');
 
-    // 3. Cumulative AST step limit (> 100,000)
+    // 3. Expanded SVG element limit (> 10,000 via repeat over svg_canvas with 20 static elements each)
+    const svgRepeatItems = Array.from({ length: 600 }, (_, i) => i);
+    const staticSvgChildren = Array.from({ length: 20 }, (_, i) => ({
+      tag: 'rect' as const,
+      attrs: { x: i, y: 0, width: 1, height: 1 },
+    }));
+    const expandedSvgBomb = makeValidDoc({
+      state: { panels: svgRepeatItems },
+      computed: {},
+      root: {
+        id: 'r-svg',
+        type: 'stack',
+        direction: 'col',
+        children: [
+          {
+            id: 'svg-rep',
+            type: 'svg_scene',
+            viewBox: '0 0 100 100',
+            repeat: { itemsExpr: '$state.panels', as: 'p' },
+            elements: staticSvgChildren,
+          },
+        ],
+      },
+    });
+    const svgExpRes = validateRichDocument(expandedSvgBomb);
+    expect(svgExpRes.valid).toBe(false);
+    expect(svgExpRes.primaryErrorCode).toBe('RICH_EXPANDED_SVG_LIMIT_EXCEEDED');
+
+    // 4. Runtime serialized state byte limit (> 2MB)
+    const largeStateDoc = makeValidDoc({
+      state: { blob: 'x'.repeat(2 * 1024 * 1024 + 1024) },
+      computed: {},
+      root: { id: 't-state', type: 'text', content: 'ok' },
+    });
+    const stateRes = validateRichDocument(largeStateDoc);
+    expect(stateRes.valid).toBe(false);
+    expect(stateRes.primaryErrorCode).toBe('RICH_STATE_TOO_LARGE');
+
+    // 5. Cumulative AST step limit (> 100,000)
     const stepItems = Array.from({ length: 7_000 }, (_, i) => ({ v: i }));
     const stepBomb = makeValidDoc({
       state: { rows: stepItems },
@@ -332,7 +370,7 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     expect(stepRes.valid).toBe(false);
     expect(stepRes.primaryErrorCode).toBe('RICH_STEP_LIMIT_EXCEEDED');
 
-    // 4. Popover/tooltip without trigger is handled cleanly without crashing evalNodePost
+    // 6. Popover/tooltip without trigger is handled cleanly without crashing evalNodePost
     const popoverMissingTrigger = makeValidDoc({
       root: {
         id: 'pop-1',

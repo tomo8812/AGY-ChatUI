@@ -21,7 +21,9 @@ const {
   assets = [],
   options = {},
   viewerPolicy,
+  timeoutMs,
 } = request;
+const renderTimeoutMs = Math.max(10_000, Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : 600_000);
 const source = await fs.readFile(path.join(inputDir, 'document'), 'utf8');
 if (source.length > 1_000_000) throw new Error('Source exceeds the rendering limit');
 
@@ -304,13 +306,13 @@ try {
           path: path.join(outputDir, 'result'),
           type: 'png',
           animations: 'disabled',
-          timeout: 10_000,
+          timeout: renderTimeoutMs,
           ...(clip ? { clip } : {}),
         });
       }
     }
   } else if (format === 'html' || format === 'markdown') {
-    await page.goto(entryUrl, { waitUntil: 'load' });
+    await page.goto(entryUrl, { waitUntil: 'load', timeout: renderTimeoutMs });
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     if (format === 'markdown' && action === 'export' && targetFormat === 'pdf') {
       await page.pdf({
@@ -325,7 +327,7 @@ try {
         path: path.join(outputDir, 'result'),
         type: 'png',
         animations: 'disabled',
-        timeout: 10_000,
+        timeout: renderTimeoutMs,
         ...(clip ? { clip } : {}),
       });
     }

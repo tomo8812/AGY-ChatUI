@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getChatBrainHostDir } from '../src/acp/env-isolation.js';
 import { normalizeLinkCandidatePath } from '../src/files/link-resolver.js';
-import { mockArtifactBytes } from '../src/acp/mock-artifact-fixtures.js';
+import { mockArtifactBytes } from './mock-artifact-fixtures.js';
 import type { ArtifactRecord, MessageRecord } from '../src/types.js';
 import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
 

@@ -280,6 +280,9 @@ export const PdfCanvasViewer: React.FC<{
   onSelectLocation?:(location:PdfLocation,readPage:()=>Promise<string>)=>void;
 }> = React.memo(({ url, downloadUrl, filename, documentKey = url, onSelectPage, enhancedNavigation=false, selectionMode, onSelectLocation, jumpLocation, selectedLocation }) => {
   const [navigation,setNavigation]=useState(false);
+  const [navTab,setNavTab]=useState<'pages'|'outline'|'search'|'text'>('pages');
+  const [navSearchQuery,setNavSearchQuery]=useState('');
+  const [navSearchCommitted,setNavSearchCommitted]=useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const pagesListRef = useRef<HTMLDivElement | null>(null);
@@ -396,6 +399,9 @@ export const PdfCanvasViewer: React.FC<{
       setPageNum(1);
       setFitMode('auto');
       setManualScale(1.0);
+      setNavTab('pages');
+      setNavSearchQuery('');
+      setNavSearchCommitted(false);
     }
     setPageSizes([]);
     isZoomInteractingRef.current = false;
@@ -1234,7 +1240,7 @@ export const PdfCanvasViewer: React.FC<{
           </button>
         </div>
       </div>
-      {enhancedNavigation&&navigation&&pdfDoc&&<PdfNavigationPanel doc={pdfDoc} page={pageNum} onJump={scrollToPage} onClose={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(false);}}/>}
+      {enhancedNavigation&&navigation&&pdfDoc&&<PdfNavigationPanel doc={pdfDoc} page={pageNum} tab={navTab} onTabChange={setNavTab} query={navSearchQuery} onQueryChange={setNavSearchQuery} searchCommitted={navSearchCommitted} onSearchCommittedChange={setNavSearchCommitted} onJump={scrollToPage} onClose={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(false);}}/>}
       {pageRenderErrorCount > 0 && (
         <div className="warn-banner pdf-render-error-banner" role="status">
           <span>一部ページの描画に失敗しました（他のページは閲覧を継続できます）。</span>

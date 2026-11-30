@@ -1449,7 +1449,8 @@ const MessageRow: React.FC<{
                       block.userId === richContext.userId &&
                       block.chatId === richContext.chatId
                   )
-              );
+              )
+              .sort((a, b) => (a.createdSeq - b.createdSeq) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id));
             if (unembedded.length === 0) return null;
             return (
               <div className="assistant-rich-blocks">

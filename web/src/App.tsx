@@ -1457,15 +1457,17 @@ export const App: React.FC = () => {
           const lastSeq = richBlockEventSeqRef.current.get(block.id);
           if (lastSeq !== undefined && evt.seq <= lastSeq) break;
           richBlockEventSeqRef.current.set(block.id, evt.seq);
+          const sortRichBlocks = (list: RichBlockRecord[]) =>
+            [...list].sort((a, b) => (a.createdSeq - b.createdSeq) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id));
           setRichBlocks((prev) => {
             const idx = prev.findIndex((b) => b.id === block.id);
             if (idx >= 0) {
               if (prev[idx].bindingState === 'confirmed_by_tool_call' && block.bindingState !== 'confirmed_by_tool_call') return prev;
               const copy = [...prev];
               copy[idx] = block;
-              return copy;
+              return sortRichBlocks(copy);
             }
-            return [...prev, block];
+            return sortRichBlocks([...prev, block]);
           });
           if (block.bindingState === 'confirmed_by_tool_call' && block.confirmedMessageId) {
             const targetMsgId = block.confirmedMessageId;
@@ -1591,15 +1593,14 @@ export const App: React.FC = () => {
         );
         if (chatId) {
           notifyEditRequestsChanged(chatId);
-          void api.listRichBlocks(chatId).then((res) => {
-            if (activeChatIdRef.current === chatId) setRichBlocks(res.blocks);
-          }).catch(() => {});
         }
         const detail = snapshot.activeChatDetail;
         if (detail && chatId === detail.chat.id) {
+          richBlockEventSeqRef.current.clear();
           setChatLoadError(null);
           setMessages(detail.messages);
           setArtifacts(detail.artifacts);
+          setRichBlocks(detail.richBlocks ?? []);
           setPendingPermissions(detail.pendingPermissions);
           setPendingElicitations(detail.pendingElicitations);
           setActiveRun(detail.activeRun);
@@ -1608,9 +1609,11 @@ export const App: React.FC = () => {
           setContextUsage(contextUsed != null && contextSize != null && contextSize > 0
             ? { used: contextUsed, size: contextSize } : null);
         } else if (chatId) {
+          richBlockEventSeqRef.current.clear();
           setActiveChatId(null);
           setMessages([]);
           setArtifacts([]);
+          setRichBlocks([]);
           setPendingPermissions([]);
           setPendingElicitations([]);
           setActiveRun(null);
@@ -1722,11 +1725,30 @@ export const App: React.FC = () => {
       .listRichBlocks(activeChatId)
       .then((res) => {
         if (!cancelled && activeChatIdRef.current === activeChatId) {
-          setRichBlocks(res.blocks);
+          setRichBlocks((prev) => {
+            const merged = new Map<string, RichBlockRecord>();
+            for (const b of res.blocks) {
+              merged.set(b.id, b);
+            }
+            for (const b of prev) {
+              if (b.chatId !== activeChatId) continue;
+              const fetched = merged.get(b.id);
+              if (
+                !fetched ||
+                b.updatedAt > fetched.updatedAt ||
+                (b.bindingState === 'confirmed_by_tool_call' && fetched.bindingState !== 'confirmed_by_tool_call')
+              ) {
+                merged.set(b.id, b);
+              }
+            }
+            return [...merged.values()].sort(
+              (a, b) => (a.createdSeq - b.createdSeq) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id)
+            );
+          });
         }
       })
       .catch(() => {
-        if (!cancelled) setRichBlocks([]);
+        // Preserve any rich blocks already populated from snapshot or live events
       });
     return () => {
       cancelled = true;
@@ -1755,12 +1777,13 @@ export const App: React.FC = () => {
   }, []);
 
   const handleSaveRichAsArtifact = useCallback(
-    async ({ blockId, format, filename }: { blockId: string; format: string; filename?: string; content?: string }) => {
+    async ({ blockId, format, filename, content }: { blockId: string; format: string; filename?: string; content?: string }) => {
       const chatId = activeChatIdRef.current;
       if (!chatId) return;
       const res = await api.saveRichBlockAsArtifact(chatId, blockId, {
         format,
         filename,
+        ...(content !== undefined ? { content } : {}),
       });
       openAndTrackArtifact(res.artifact);
     },

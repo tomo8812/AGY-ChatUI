@@ -4875,10 +4875,11 @@ def _recalculate_smartart_drawing_via_libreoffice(package, slide_part, slide_roo
         pptx_dir = td / "pptx"
         odp_dir.mkdir()
         pptx_dir.mkdir()
+        step_timeout = max(25, int(globals().get("_WORKER_TIMEOUT_SECONDS", 600) * 0.45))
         p1 = subprocess.run(
             [soffice_bin, "--headless", "--nologo", "--nofirststartwizard",
              f"-env:UserInstallation=file://{td}/lo1", "--convert-to", "odp", "--outdir", str(odp_dir), str(temp_in)],
-            env=env, capture_output=True, text=True, timeout=25,
+            env=env, capture_output=True, text=True, timeout=step_timeout,
         )
         odp_file = odp_dir / "input.odp"
         if p1.returncode != 0 or not odp_file.is_file():
@@ -4886,7 +4887,7 @@ def _recalculate_smartart_drawing_via_libreoffice(package, slide_part, slide_roo
         p2 = subprocess.run(
             [soffice_bin, "--headless", "--nologo", "--nofirststartwizard",
              f"-env:UserInstallation=file://{td}/lo2", "--convert-to", "pptx", "--outdir", str(pptx_dir), str(odp_file)],
-            env=env, capture_output=True, text=True, timeout=25,
+            env=env, capture_output=True, text=True, timeout=step_timeout,
         )
         relaid_file = pptx_dir / "input.pptx"
         if p2.returncode != 0 or not relaid_file.is_file():
@@ -8035,8 +8036,14 @@ def process_document(request, source, output):
 
 
 def main():
+    global _WORKER_TIMEOUT_SECONDS
     input_dir = Path(os.environ["AGY_WORKER_IN_DIR"])
     request = json.loads((input_dir / "request.json").read_text(encoding="utf-8"))
+    raw_timeout_ms = request.get("timeoutMs")
+    if isinstance(raw_timeout_ms, (int, float)) and raw_timeout_ms > 0:
+        _WORKER_TIMEOUT_SECONDS = max(25.0, float(raw_timeout_ms) / 1000.0)
+    else:
+        _WORKER_TIMEOUT_SECONDS = 600.0
     output = Path(os.environ["AGY_WORKER_OUT_DIR"]) / "result"
     result = process_document(request, input_dir / "document", output)
     if result is not None:

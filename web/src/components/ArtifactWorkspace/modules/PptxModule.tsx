@@ -164,13 +164,17 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   const resizePointer=useRef<{id:string;x:number;y:number;bounds:Bounds;revision:number;part:string;pointerId:number}|null>(null);
   const stage=useRef<HTMLDivElement>(null);
   const pointer=useRef<{id:string;x:number;y:number;bounds:Bounds;revision:number;part:string}|null>(null);
+  const lastSlideIndexRef=useRef(0);
+  useEffect(()=>{lastSlideIndexRef.current=0},[artifact.id]);
   const structure=useRevisionResource(artifact,'pptx-structure',async signal=>{const r=await workspaceApi.structure<Presentation>(artifact.id,signal);assertRevision(artifact,r);return r});
   const savedSlides=structure.data?.slides??[];
   const liveDraft=mode==='edit'&&draft?.baseRevision===artifact.revision?draft:null;
   const structural=(liveDraft?.entries??[]).filter(e=>e.key.startsWith('pptx-structure:'));
   const operations=preparePptxOperations(liveDraft?.entries.map(e=>e.operation)??[]);
   const slides=projectSlides(savedSlides,operations);
-  const index=Math.max(0,slides.findIndex(s=>s.id===slideId));
+  const foundIndex=slides.findIndex(s=>s.id===slideId);
+  const index=foundIndex>=0?foundIndex:(slides.length>0?Math.max(0,Math.min(lastSlideIndexRef.current,slides.length-1)):0);
+  if(foundIndex>=0)lastSlideIndexRef.current=foundIndex;
   const slide=slides[index];
   const baseIndex=slide?.baseIndex;
   const size=structure.data?.slideSize;

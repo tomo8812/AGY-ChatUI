@@ -1,3 +1,5 @@
+import type { RichBlockRecord } from '../../shared/rich-schema';
+
 export type UserRole = 'admin' | 'user';
 export type AgyAuthStatus = 'unauthenticated' | 'pending_login' | 'authenticated' | 'error';
 export type AgyAuthMethod = 'oauth-personal' | 'gemini-api-key' | 'mock' | null;
@@ -458,6 +460,7 @@ export interface ChatDetailResponse {
   chat: ChatRecord;
   messages: MessageRecord[];
   artifacts: ArtifactRecord[];
+  richBlocks?: RichBlockRecord[];
   pendingPermissions: PendingPermissionRecord[];
   pendingElicitations: PendingElicitationRecord[];
   activeRun: RunRecord | null;

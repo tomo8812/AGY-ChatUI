@@ -316,10 +316,10 @@ export const api = {
   getArtifact: (artifactId: string) =>
     apiFetch<{ artifact: ArtifactRecord }>(`/api/files/${artifactId}`),
 
-  copyArtifactToProject: (artifactId: string, projectId: string) =>
+  copyArtifactToProject: (artifactId: string, projectId: string, filename?: string) =>
     apiFetch<{ project: ProjectRecord; file: ProjectFileRecord }>(
       `/api/files/${artifactId}/copy-to-project`,
-      { method: 'POST', body: { projectId } }
+      { method: 'POST', body: { projectId, ...(filename ? { filename } : {}) } }
     ),
 
   createProjectWorkingCopy: (projectId: string, fileId: string, chatId: string) =>
@@ -346,7 +346,7 @@ export const api = {
   saveRichBlockAsArtifact: (
     chatId: string,
     blockId: string,
-    payload: { format: string; filename?: string; idempotencyKey?: string }
+    payload: { format: string; filename?: string; content?: string; idempotencyKey?: string }
   ) =>
     apiFetch<{ artifact: ArtifactRecord }>(
       `/api/chats/${encodeURIComponent(chatId)}/rich-blocks/${encodeURIComponent(blockId)}/save-as-artifact`,

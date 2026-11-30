@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { isArtifactError } from '../artifacts/errors.js';
-import { convertPresentationToPdfCached } from '../files/artifacts.js';
+import type { AdapterOperation, TargetSelector } from '../artifacts/types.js';
 import { computeStrongEtag, formatHttpDate, isFreshRequest } from '../files/http-cache.js';
 import { resolveArtifactFile, resolveAuthorizedChatFileReference } from '../files/link-resolver.js';
 import { listWorkspaceFiles, resolveContainedExistingPath } from '../files/workspace.js';
@@ -122,14 +122,13 @@ export async function servePinnedRevisionContent(params: {
   if (isConvertedPdf) {
     const convertedPath = workerPdf
       ? await artifactService.renderOfficePreviewPdf(userId, artifact.id, revision.revision)
-      : await convertPresentationToPdfCached({
-          artifactService,
+      : await artifactService.renderCache.renderPresentationToPdf({
           artifactId: artifact.id,
           revision: revision.revision,
           sourceAbsPath: blobPath,
           sourceFilename: artifact.filename,
           sourceSha256: revision.sha256,
-          dependencyManifestHash: revision.dependencyManifestHash,
+          dependencyManifestHash: revision.dependencyManifestHash ?? null,
         });
     if (!convertedPath) {
       return reply.code(422).send({
@@ -440,15 +439,64 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     }
   });
 
+  const htmlDraftPreviews = new Map<string, { userId: string; artifactId: string; html: string; expiresAt: number }>();
+  const pruneHtmlDraftPreviews = () => {
+    const now = Date.now();
+    for (const [k, v] of htmlDraftPreviews) {
+      if (v.expiresAt <= now) htmlDraftPreviews.delete(k);
+    }
+    while (htmlDraftPreviews.size > 64) {
+      const oldest = htmlDraftPreviews.keys().next().value;
+      if (oldest === undefined) break;
+      htmlDraftPreviews.delete(oldest);
+    }
+  };
+
+  app.post('/api/files/:artifactId/sandbox-preview', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { artifactId } = req.params as { artifactId: string };
+    const artifact = db.getArtifact(session.user.id, artifactId);
+    if (!artifact || artifact.previewKind !== 'html') {
+      return reply.code(404).send({ error: 'NOT_FOUND' });
+    }
+    const parsed = z.object({ html: z.string().max(10 * 1024 * 1024) }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
+
+    pruneHtmlDraftPreviews();
+    const previewToken = crypto.randomUUID();
+    htmlDraftPreviews.set(previewToken, {
+      userId: session.user.id,
+      artifactId,
+      html: parsed.data.html,
+      expiresAt: Date.now() + 5 * 60_000,
+    });
+    return { previewToken };
+  });
+
   app.get('/api/files/:artifactId/sandbox', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;
     const { artifactId } = req.params as { artifactId: string };
-    const query = req.query as { v?: string; d?: string; rev?: string };
+    const query = req.query as { v?: string; d?: string; rev?: string; draftToken?: string };
 
     const artifact = db.getArtifact(session.user.id, artifactId);
     if (!artifact || artifact.previewKind !== 'html') {
       return reply.code(404).send({ error: 'NOT_FOUND' });
+    }
+
+    if (query.draftToken) {
+      pruneHtmlDraftPreviews();
+      const draftEntry = htmlDraftPreviews.get(query.draftToken);
+      if (!draftEntry || draftEntry.userId !== session.user.id || draftEntry.artifactId !== artifactId) {
+        return reply.code(404).send({ error: 'PREVIEW_EXPIRED' });
+      }
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('Vary', 'Cookie');
+      reply.header('Cache-Control', 'no-store');
+      reply.header('Content-Security-Policy', HTML_SANDBOX_CSP);
+      reply.header('Content-Type', 'text/html; charset=utf-8');
+      return reply.send(injectSandboxZoomBridge(draftEntry.html));
     }
 
     let revNum: number;
@@ -524,21 +572,79 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     const project = db.getProject(session.user.id, parsed.data.projectId);
     if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
 
-    const fileSource = resolveArtifactHostPath(deps, session.user.id, artifact);
-    if (!fileSource) return reply.code(404).send({ error: 'FILE_MISSING' });
-
     try {
       const { file } = await artifactService.copyArtifactToProject({
         userId: session.user.id,
         artifactId,
         projectId: project.id,
         targetFilename: parsed.data.filename,
-        srcAbsPathOverride: fileSource.absPath,
         assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
       });
       const latestProject = db.getProject(session.user.id, project.id)!;
       const full = { ...latestProject, files: db.listProjectFiles(session.user.id, project.id) };
       return { project: full, file };
+    } catch (err) {
+      return sendArtifactError(reply, err);
+    }
+  });
+
+  app.post('/api/files/:artifactId/save-as', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { artifactId } = req.params as { artifactId: string };
+    const parsed = z
+      .object({
+        filename: z.string().trim().min(1).max(255),
+        baseRevision: z.number().int().positive().optional(),
+        operations: z.array(z.object({ op: z.string().min(1) }).passthrough()).optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
+
+    try {
+      return await artifactService.saveArtifactAs({
+        userId: session.user.id,
+        artifactId,
+        filename: parsed.data.filename,
+        baseRevision: parsed.data.baseRevision,
+        operations: parsed.data.operations as AdapterOperation[] | undefined,
+        idempotencyKey: parsed.data.idempotencyKey,
+        assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
+      });
+    } catch (err) {
+      return sendArtifactError(reply, err);
+    }
+  });
+
+  app.post('/api/files/:artifactId/resolve-target', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { artifactId } = req.params as { artifactId: string };
+    const parsed = z
+      .object({
+        selector: z.object({ kind: z.string().min(1) }).passthrough(),
+        baseRevision: z.number().int().positive().optional(),
+        snippetHint: z.string().max(4000).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
+
+    try {
+      const artifact = db.getArtifact(session.user.id, artifactId);
+      if (!artifact) return reply.code(404).send({ error: 'ARTIFACT_NOT_FOUND' });
+      const resolution = await artifactService.resolveTargetOnArtifact(
+        session.user.id,
+        artifactId,
+        parsed.data.selector as TargetSelector,
+        parsed.data.baseRevision,
+        parsed.data.snippetHint
+      );
+      const latest = db.getArtifact(session.user.id, artifactId);
+      return {
+        targetRevision: latest?.revision ?? artifact.revision,
+        resolution,
+      };
     } catch (err) {
       return sendArtifactError(reply, err);
     }

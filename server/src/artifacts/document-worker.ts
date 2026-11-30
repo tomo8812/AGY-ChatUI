@@ -148,10 +148,15 @@ export class DocumentWorker {
       if (browserViewerInput && Buffer.isBuffer(document)) {
         fs.writeFileSync(browserViewerInput, injectSandboxZoomBridge(document.toString('utf8')), { mode: 0o600 });
       }
+      const effectiveTimeoutMs =
+        request.action === 'export' || smartartRecalc || (officeConversion && request.action === 'verify')
+          ? this.config.docWorkerExportTimeoutMs
+          : this.config.docWorkerTimeoutMs;
       fs.writeFileSync(manifest, JSON.stringify({
         ...request, format, filename, mergeSourceCount: sourceInputs.length,
         hasCompareDocument: Boolean(compareInput),
         entry: renderSnapshot?.entry,
+        timeoutMs: effectiveTimeoutMs,
         ...(browserViewerInput ? { viewerPolicy: HTML_SANDBOX_CSP } : {}),
         assets: assets.map(({ relPath, mimeType, sandboxName }) => ({ relPath, mimeType, sandboxName })),
       }), { mode: 0o600 });
@@ -182,9 +187,7 @@ export class DocumentWorker {
           ...(browserViewerInput ? [{ hostPath: browserViewerInput, sandboxName: 'viewer' }] : []),
         ],
         expectedOutputRelPath: 'result',
-        timeoutMs: request.action === 'export' || smartartRecalc || (officeConversion && request.action === 'verify')
-          ? this.config.docWorkerExportTimeoutMs
-          : undefined,
+        timeoutMs: effectiveTimeoutMs,
       });
       if (result.exitCode === 3) {
         throw new ArtifactError('UNSUPPORTED_STRUCTURAL_MUTATION', 'The workbook contains protected structures or references.', 422);

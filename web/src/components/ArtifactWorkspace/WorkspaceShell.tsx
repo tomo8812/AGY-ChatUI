@@ -121,7 +121,7 @@ function WorkspaceShellInner({
   const [comparison, setComparison] = useState<EditRequestRecord | null>(null);
   const [linkedArtifact, setLinkedArtifact] = useState<ArtifactRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [canRedoHint, setCanRedoHint] = useState(false);
+  const [undoState, setUndoState] = useState<{ undoable: boolean; redoable: boolean } | null>(null);
 
   const isProjectOriginal = artifact.scopeKind === 'project' || (!artifact.chatId && Boolean(artifact.projectId));
   const isProjectWorkingCopy = Boolean(artifact.chatId && artifact.sourceArtifactId);
@@ -134,7 +134,37 @@ function WorkspaceShellInner({
     return () => {
       targetGeneration.current++;
     };
-  }, [revisionKey, mode]);
+  }, [artifact.id, mode]);
+
+  useEffect(() => {
+    if (mode !== 'pin' || !target || artifact.revision === undefined || target.baseRevision >= artifact.revision) return;
+    const controller = new AbortController();
+    const generation = targetGeneration.current;
+    const expectedRevision = artifact.revision;
+    void workspaceApi
+      .resolveTarget(artifact.id, target, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted || generation !== targetGeneration.current) return;
+        if (res.targetRevision === expectedRevision && res.resolution.status === 'resolved') {
+          setTarget((cur) => {
+            if (!cur || cur !== target) return cur;
+            return {
+              ...cur,
+              baseRevision: expectedRevision,
+              selector: { ...cur.selector, baseRevision: expectedRevision },
+              ...(res.resolution.resolvedRange ? { range: res.resolution.resolvedRange } : {}),
+              ...(res.resolution.resolvedCoords ? { contentCoords: res.resolution.resolvedCoords } : {}),
+            };
+          });
+        }
+        // When needs_review or stale, preserve the old target with its original baseRevision
+        // so EditRequestPanel displays the stale selection and requires explicit reconfirmation.
+      })
+      .catch(() => {
+        // Network/abort errors keep the previous target in needs-reconfirmation state.
+      });
+    return () => controller.abort();
+  }, [artifact.id, artifact.revision, mode, target]);
 
   const clearTarget = () => {
     targetGeneration.current++;
@@ -201,16 +231,26 @@ function WorkspaceShellInner({
   const restoreAttempt = useRef<{ signature: string; key: string } | null>(null);
 
   useEffect(() => {
-    if (inspector !== 'history') return;
     const controller = new AbortController();
-    setHistory(null);
-    setHistoryError(null);
+    if (inspector === 'history') {
+      setHistory(null);
+      setHistoryError(null);
+    }
     void workspaceApi.history(artifact.id, controller.signal).then(
       (result) => {
-        if (!controller.signal.aborted) setHistory(result.revisions);
+        if (!controller.signal.aborted) {
+          if (result.undoState) {
+            setUndoState({ undoable: result.undoState.undoable, redoable: result.undoState.redoable });
+          } else {
+            setUndoState(null);
+          }
+          if (inspector === 'history') setHistory(result.revisions);
+        }
       },
       (e) => {
-        if (!controller.signal.aborted) setHistoryError(e instanceof Error ? e.message : '履歴を読み込めませんでした。');
+        if (!controller.signal.aborted && inspector === 'history') {
+          setHistoryError(e instanceof Error ? e.message : '履歴を読み込めませんでした。');
+        }
       }
     );
     return () => controller.abort();
@@ -363,8 +403,9 @@ function WorkspaceShellInner({
 
   const save = async (expectedRevision = draft?.baseRevision, allowCurrentRevisionOverride = false) => {
     if (!draft || !expectedRevision || busyRef.current || !capsReady || !canEdit) return;
-    if (!allowCurrentRevisionOverride && expectedRevision !== artifact.revision) {
-      openDirectEditConflict(artifact.revision ?? expectedRevision);
+    const latestKnownRev = currentArtifact.current.revision;
+    if (latestKnownRev !== undefined && expectedRevision !== latestKnownRev) {
+      openDirectEditConflict(latestKnownRev);
       return;
     }
     busyRef.current = true;
@@ -372,7 +413,7 @@ function WorkspaceShellInner({
     setError(null);
     setStatusNotice(null);
     const ops = module.prepareOperations?.(draft.entries) ?? draft.entries.map((item) => item.operation);
-    const targetRev = allowCurrentRevisionOverride ? artifact.revision ?? expectedRevision : expectedRevision;
+    const targetRev = expectedRevision;
     const signature = JSON.stringify([targetRev, ops]);
     try {
       if (pendingAttempt.current?.signature !== signature) {
@@ -386,7 +427,6 @@ function WorkspaceShellInner({
       applyUpdatedArtifact(result.artifact);
       setDraft(null);
       setConflictDialog(null);
-      setCanRedoHint(false);
       pendingAttempt.current = null;
       return true;
     } catch (e) {
@@ -423,7 +463,6 @@ function WorkspaceShellInner({
             : await workspaceApi.redo(artifact.id, newRequestId());
         if (!mounted.current) return;
         applyUpdatedArtifact(res.artifact);
-        setCanRedoHint(action === 'undo');
         setStatusNotice(action === 'undo' ? '直前の編集を元に戻しました。' : '編集をやり直しました。');
       } catch (e) {
         if (!mounted.current) return;
@@ -447,12 +486,12 @@ function WorkspaceShellInner({
       if (isEditableElementFocused()) return;
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
-        if (canEdit && !draft && (artifact.revision ?? 0) > 1) {
+        if (canEdit && !draft && Boolean(undoState?.undoable)) {
           e.preventDefault();
           void performUndoRedo('undo');
         }
       } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
-        if (canEdit && !draft && canRedoHint) {
+        if (canEdit && !draft && Boolean(undoState?.redoable)) {
           e.preventDefault();
           void performUndoRedo('redo');
         }
@@ -460,7 +499,7 @@ function WorkspaceShellInner({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [artifact.revision, canEdit, canRedoHint, draft, performUndoRedo]);
+  }, [canEdit, draft, performUndoRedo, undoState?.redoable, undoState?.undoable]);
 
   const discard = () => {
     if (!draft || window.confirm('未保存の変更を破棄しますか？')) {
@@ -543,21 +582,48 @@ function WorkspaceShellInner({
     }
   };
 
-  const copyToProject = async (projectId: string) => {
+  const copyToProject = async (projectId: string, filename?: string) => {
     if (!projectId || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     setStatusNotice(null);
     try {
-      const res = await api.copyArtifactToProject(artifact.id, projectId);
+      const res = await api.copyArtifactToProject(artifact.id, projectId, filename);
       if (!mounted.current) return;
       onCopiedToProject?.(res.project, res.file);
       setConflictDialog(null);
       setInspector(null);
-      setStatusNotice(`「${res.project.name}」の共有資料へ保存しました。`);
+      setStatusNotice(`「${res.project.name}」の共有資料へ「${res.file.filename}」として保存しました。`);
     } catch (e) {
       if (mounted.current) setError(e instanceof Error ? e.message : 'プロジェクト資料へ保存できませんでした。');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const saveDraftAs = async (filename: string) => {
+    const trimmed = filename.trim();
+    if (!draft || !trimmed || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    setStatusNotice(null);
+    try {
+      const ops = module.prepareOperations?.(draft.entries) ?? draft.entries.map((item) => item.operation);
+      const res = await workspaceApi.saveAs(artifact.id, {
+        filename: trimmed,
+        baseRevision: draft.baseRevision,
+        operations: ops,
+        idempotencyKey: newRequestId(),
+      });
+      if (!mounted.current) return;
+      notifyArtifactUpdated(res.artifact);
+      setConflictDialog(null);
+      setStatusNotice(`未保存の変更を別名「${res.artifact.filename}」として保存しました。`);
+    } catch (e) {
+      if (mounted.current) setError(e instanceof Error ? e.message : '別名保存できませんでした。');
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -1079,7 +1145,7 @@ function WorkspaceShellInner({
           <span className="muted-xs" role="status">
             {busy ? '処理中…' : draft ? '未保存の変更 ' + draft.entries.length + ' 件' : '保存済み'}
           </span>
-          {canEdit && !draft && (artifact.revision ?? 0) > 1 && (
+          {canEdit && !draft && Boolean(undoState?.undoable) && (
             <button
               type="button"
               className="btn btn-ghost btn-xs"
@@ -1090,7 +1156,7 @@ function WorkspaceShellInner({
               元に戻す
             </button>
           )}
-          {canEdit && !draft && canRedoHint && (
+          {canEdit && !draft && Boolean(undoState?.redoable) && (
             <button
               type="button"
               className="btn btn-ghost btn-xs"
@@ -1099,16 +1165,6 @@ function WorkspaceShellInner({
               onClick={() => void performUndoRedo('redo')}
             >
               やり直す
-            </button>
-          )}
-          {isProjectWorkingCopy && !draft && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              disabled={busy}
-              onClick={() => void reflectToProject()}
-            >
-              プロジェクト資料へ反映
             </button>
           )}
           {draft && (
@@ -1210,17 +1266,22 @@ function WorkspaceShellInner({
             onForceApply={
               conflictDialog.kind === 'direct_edit'
                 ? () => {
-                    if (window.confirm('最新版へ未保存の変更を明示的に上書き保存しますか？')) {
-                      void save(artifact.revision, true);
+                    const approvedRev = conflictDialog.currentRevision;
+                    if (window.confirm(`バージョン ${approvedRev} へ未保存の変更を明示的に上書き保存しますか？`)) {
+                      void save(approvedRev, true);
                     }
                   }
                 : conflictDialog.latestProjectRevision !== undefined
                   ? () => {
-                      if (window.confirm('最新のプロジェクト原本を上書きして反映しますか？')) {
-                        void reflectToProject(conflictDialog.latestProjectRevision);
+                      const approvedProjRev = conflictDialog.latestProjectRevision;
+                      if (window.confirm(`最新のプロジェクト原本 (v${approvedProjRev}) を上書きして反映しますか？`)) {
+                        void reflectToProject(approvedProjRev);
                       }
                     }
                   : undefined
+            }
+            onSaveAs={
+              conflictDialog.kind === 'direct_edit' ? (filename) => void saveDraftAs(filename) : undefined
             }
             onOpenSourceOriginal={
               conflictDialog.kind === 'project_reflect' && onOpenArtifact
@@ -1236,7 +1297,9 @@ function WorkspaceShellInner({
                 : undefined
             }
             onSaveToProject={
-              conflictDialog.kind === 'project_reflect' ? (projectId) => void copyToProject(projectId) : undefined
+              conflictDialog.kind === 'project_reflect'
+                ? (projectId, filename) => void copyToProject(projectId, filename)
+                : undefined
             }
           />
         )}

@@ -117,6 +117,9 @@ async function inspect(job: InspectionJob) {
         ...(video ?? await inspectMediaMetadata(bytes, job.file.filename, job.file.mimeType)),
       };
     }
+    if (job.range.officeStructure === true) {
+      return adapter.getStructure(bytes, job.file);
+    }
     return adapter.readRange(bytes, job.range, job.file);
   }
 

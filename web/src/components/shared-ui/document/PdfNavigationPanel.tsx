@@ -28,85 +28,177 @@ function Thumbnail({doc,page,onClick,active}:{doc:PDFDocumentProxy;page:number;o
   },[doc,page]);
   return <button className="pdf-nav-thumbnail" type="button" aria-label={'ページ '+page} aria-pressed={active} onClick={onClick}><canvas ref={canvas}/><span>{page}</span></button>;
 }
-export function PdfNavigationPanel({doc,page,onJump,onClose}:{doc:PDFDocumentProxy;page:number;onJump:(page:number)=>void;onClose:()=>void}){
-  const [tab,setTab]=useState<'pages'|'outline'|'search'|'text'>('pages');
-  const [jump,setJump]=useState(String(page));
-  const [outline,setOutline]=useState<OutlineItem[]|null>(null);
-  const [text,setText]=useState('');
-  const [textLoading,setTextLoading]=useState(false);
+export function PdfNavigationPanel({
+  doc,
+  page,
+  onJump,
+  onClose,
+  tab: controlledTab,
+  onTabChange,
+  query: controlledQuery,
+  onQueryChange,
+  searchCommitted: controlledSearchCommitted,
+  onSearchCommittedChange,
+}: {
+  doc: PDFDocumentProxy;
+  page: number;
+  onJump: (page: number) => void;
+  onClose: () => void;
+  tab?: 'pages' | 'outline' | 'search' | 'text';
+  onTabChange?: (tab: 'pages' | 'outline' | 'search' | 'text') => void;
+  query?: string;
+  onQueryChange?: (query: string) => void;
+  searchCommitted?: boolean;
+  onSearchCommittedChange?: (committed: boolean) => void;
+}) {
+  const [localTab, setLocalTab] = useState<'pages' | 'outline' | 'search' | 'text'>('pages');
+  const tab = controlledTab ?? localTab;
+  const setTab = (next: 'pages' | 'outline' | 'search' | 'text') => {
+    setLocalTab(next);
+    onTabChange?.(next);
+  };
+  const [jump, setJump] = useState(String(page));
+  const [outline, setOutline] = useState<OutlineItem[] | null>(null);
+  const [text, setText] = useState('');
+  const [textLoading, setTextLoading] = useState(false);
   const SEARCH_RESULTS_PAGE_SIZE = 100;
-  const [query,setQuery]=useState('');
-  const [hits,setHits]=useState<SearchHit[]>([]);
-  const [resultsPage,setResultsPage]=useState(0);
-  const [scan,setScan]=useState<{done:number;running:boolean;stopped:boolean;errors:number}>({done:0,running:false,stopped:false,errors:0});
-  const [error,setError]=useState('');
-  const task=useRef<AbortController|null>(null);
-  useEffect(()=>setJump(String(page)),[page]);
-  useEffect(()=>{
-    setOutline(null);setHits([]);setResultsPage(0);setText('');setScan({done:0,running:false,stopped:false,errors:0});setError('');
-    return()=>task.current?.abort();
-  },[doc]);
-  useEffect(()=>{
-    if(tab!=='outline'||outline!==null)return;
-    let alive=true;
-    void (async()=>{
-      try{
-        const tree=await doc.getOutline(),out:OutlineItem[]=[];
-        async function walk(items:NonNullable<typeof tree>,depth:number){
-          if(depth>12||!alive)return;
-          for(const item of items){
-            if(!alive||out.length>=300)return;
-            let number:number|undefined;
-            try{
-              const dest=typeof item.dest==='string'?await doc.getDestination(item.dest):item.dest;
-              const target=dest?.[0];
-              if(typeof target==='number')number=target+1;
-              else if(target&&typeof target==='object')number=await doc.getPageIndex(target)+1;
-              if(number!==undefined&&(number<1||number>doc.numPages))number=undefined;
-            }catch{}
-            out.push({title:item.title,page:number,depth});
-            if(item.items?.length)await walk(item.items,depth+1);
-          }
-        }
-        if(tree)await walk(tree,0);
-        if(alive)setOutline(out);
-      }catch{if(alive){setOutline([]);setError('目次を取得できませんでした。')}}
-    })();
-    return()=>{alive=false};
-  },[doc,tab,outline]);
-  useEffect(()=>{
-    if(tab!=='text')return;
-    let alive=true;setText('');setTextLoading(true);setError('');
-    void getPageText(doc,page).then(value=>{if(alive)setText(value)},()=>{if(alive)setError('本文を取得できませんでした。')}).finally(()=>{if(alive)setTextLoading(false)});
-    return()=>{alive=false};
-  },[doc,page,tab]);
-  async function search(){
-    const q=query.trim().toLocaleLowerCase();if(!q)return;
-    task.current?.abort();const controller=new AbortController();task.current=controller;
-    setHits([]);setResultsPage(0);setError('');setScan({done:0,running:true,stopped:false,errors:0});
-    let errors=0;const found:SearchHit[]=[];
+  const [localQuery, setLocalQuery] = useState('');
+  const query = controlledQuery ?? localQuery;
+  const setQuery = (next: string) => {
+    setLocalQuery(next);
+    onQueryChange?.(next);
+  };
+  const [localSearchCommitted, setLocalSearchCommitted] = useState(false);
+  const searchCommitted = controlledSearchCommitted ?? localSearchCommitted;
+  const setSearchCommitted = (next: boolean) => {
+    setLocalSearchCommitted(next);
+    onSearchCommittedChange?.(next);
+  };
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [resultsPage, setResultsPage] = useState(0);
+  const [scan, setScan] = useState<{ done: number; running: boolean; stopped: boolean; errors: number }>({
+    done: 0,
+    running: false,
+    stopped: false,
+    errors: 0,
+  });
+  const [error, setError] = useState('');
+  const task = useRef<AbortController | null>(null);
+  const latestQueryRef = useRef(query);
+  latestQueryRef.current = query;
+  useEffect(() => setJump(String(page)), [page]);
+  const runSearchFor = async (searchText: string) => {
+    const q = searchText.trim().toLocaleLowerCase();
+    if (!q) return;
+    task.current?.abort();
+    const controller = new AbortController();
+    task.current = controller;
+    setHits([]);
+    setResultsPage(0);
+    setError('');
+    setScan({ done: 0, running: true, stopped: false, errors: 0 });
+    let errors = 0;
+    const found: SearchHit[] = [];
     // Scan all pages sequentially without retaining full document text in memory.
     // Results are paginated in the UI so all matching pages remain reachable with bounded DOM size.
-    for(let p=1;p<=doc.numPages;p++){
-      if(controller.signal.aborted)return;
-      try{
-        const value=await getPageText(doc,p);if(controller.signal.aborted)return;
-        const i=value.toLocaleLowerCase().indexOf(q);
-        if(i>=0)found.push({page:p,excerpt:value.slice(Math.max(0,i-42),i+q.length+60)});
-      }catch{errors++}
-      if(controller.signal.aborted)return;
-      if(p%8===0||p===doc.numPages){
+    for (let p = 1; p <= doc.numPages; p++) {
+      if (controller.signal.aborted) return;
+      try {
+        const value = await getPageText(doc, p);
+        if (controller.signal.aborted) return;
+        const i = value.toLocaleLowerCase().indexOf(q);
+        if (i >= 0) found.push({ page: p, excerpt: value.slice(Math.max(0, i - 42), i + q.length + 60) });
+      } catch {
+        errors++;
+      }
+      if (controller.signal.aborted) return;
+      if (p % 8 === 0 || p === doc.numPages) {
         setHits([...found]);
-        setScan({done:p,running:p<doc.numPages,stopped:false,errors});
+        setScan({ done: p, running: p < doc.numPages, stopped: false, errors });
       }
     }
+  };
+  useEffect(() => {
+    setOutline(null);
+    setHits([]);
+    setResultsPage(0);
+    setText('');
+    setScan({ done: 0, running: false, stopped: false, errors: 0 });
+    setError('');
+    if (searchCommitted && latestQueryRef.current.trim()) {
+      void runSearchFor(latestQueryRef.current);
+    }
+    return () => task.current?.abort();
+  }, [doc]);
+  useEffect(() => {
+    if (tab !== 'outline' || outline !== null) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const tree = await doc.getOutline(),
+          out: OutlineItem[] = [];
+        async function walk(items: NonNullable<typeof tree>, depth: number) {
+          if (depth > 12 || !alive) return;
+          for (const item of items) {
+            if (!alive || out.length >= 300) return;
+            let number: number | undefined;
+            try {
+              const dest = typeof item.dest === 'string' ? await doc.getDestination(item.dest) : item.dest;
+              const target = dest?.[0];
+              if (typeof target === 'number') number = target + 1;
+              else if (target && typeof target === 'object') number = (await doc.getPageIndex(target)) + 1;
+              if (number !== undefined && (number < 1 || number > doc.numPages)) number = undefined;
+            } catch {}
+            out.push({ title: item.title, page: number, depth });
+            if (item.items?.length) await walk(item.items, depth + 1);
+          }
+        }
+        if (tree) await walk(tree, 0);
+        if (alive) setOutline(out);
+      } catch {
+        if (alive) {
+          setOutline([]);
+          setError('目次を取得できませんでした。');
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [doc, tab, outline]);
+  useEffect(() => {
+    if (tab !== 'text') return;
+    let alive = true;
+    setText('');
+    setTextLoading(true);
+    setError('');
+    void getPageText(doc, page)
+      .then(
+        (value) => {
+          if (alive) setText(value);
+        },
+        () => {
+          if (alive) setError('本文を取得できませんでした。');
+        }
+      )
+      .finally(() => {
+        if (alive) setTextLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [doc, page, tab]);
+  async function search() {
+    if (!query.trim()) return;
+    setSearchCommitted(true);
+    await runSearchFor(query);
   }
   const totalResultPages = Math.max(1, Math.ceil(hits.length / SEARCH_RESULTS_PAGE_SIZE));
   const safeResultsPage = Math.min(resultsPage, totalResultPages - 1);
   const pageStartIdx = safeResultsPage * SEARCH_RESULTS_PAGE_SIZE;
   const visibleHits = hits.slice(pageStartIdx, pageStartIdx + SEARCH_RESULTS_PAGE_SIZE);
-  const first=Math.max(1,Math.min(page-2,doc.numPages-4));
-  const numbers=Array.from({length:Math.min(5,doc.numPages)},(_,i)=>first+i);
+  const first = Math.max(1, Math.min(page - 2, doc.numPages - 4));
+  const numbers = Array.from({ length: Math.min(5, doc.numPages) }, (_, i) => first + i);
   return <section className="pdf-navigation-panel" aria-label="PDFナビゲーション">
     <div className="pdf-panel-top"><form onSubmit={e=>{e.preventDefault();const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=doc.numPages)onJump(n)}}><label>ページ <input type="number" aria-label="移動先ページ" value={jump} min={1} max={doc.numPages} onChange={e=>setJump(e.target.value)}/></label><button className="btn btn-secondary btn-xs" type="submit">移動</button></form><button className="btn btn-ghost btn-xs" type="button" onClick={onClose}>閉じる</button></div>
     <div className="pdf-panel-tabs" role="group" aria-label="PDF表示切替">{([['pages','ページ'],['outline','目次'],['search','検索'],['text','本文']] as const).map(([id,label])=><button key={id} type="button" className="btn btn-secondary btn-xs" aria-pressed={tab===id} onClick={()=>{setTab(id);setError('')}}>{label}</button>)}</div>

@@ -82,7 +82,8 @@ export class SvgAdapter implements FormatAdapter {
     const paths = svgStructuralPaths(elements);
     return {
       format: 'svg',
-      viewBox: elements[0]?.attrs.viewBox ?? null,
+      viewBox: resolveSvgViewport(text)?.expectedViewBox ?? null,
+      preserveAspectRatio: elements[0]?.attrs.preserveAspectRatio ?? 'xMidYMid meet',
       lineCount: splitLines(text).length,
       svgSha256: sha256Buffer(buffer),
       elements: elementMetadata(elements).map(element => ({ ...element, structuralPath: paths[element.index] })),
@@ -92,21 +93,18 @@ export class SvgAdapter implements FormatAdapter {
   readRange(buffer: Buffer, range: Record<string, unknown>, _meta: AdapterFileMeta): Record<string, unknown> {
     const text = buffer.toString('utf8');
     if (range.targetMetadata === true || range.targetMetadata === 'true') {
-      let viewBox: string | undefined;
+      let viewport: SvgViewportInfo | null = null;
       try {
-        viewBox = markupElements(text, 'svg')[0]?.attrs.viewBox;
+        viewport = resolveSvgViewport(text);
       } catch {
         return { target: null };
       }
-      if (!viewBox) return { target: null };
-      const bounds = viewBox.trim().split(/[\s,]+/).map(Number);
-      if (bounds.length !== 4 || !bounds.every(Number.isFinite) || bounds[2] <= 0 || bounds[3] <= 0) {
-        return { target: null };
-      }
+      if (!viewport) return { target: null };
       return {
         target: {
-          expectedViewBox: viewBox,
-          viewBoxRect: [bounds[0], bounds[1], bounds[2], bounds[3]],
+          expectedViewBox: viewport.expectedViewBox,
+          viewBoxRect: viewport.viewBoxRect,
+          preserveAspectRatio: viewport.preserveAspectRatio,
           expectedSvgSha256: sha256Buffer(buffer),
         },
       };
@@ -156,26 +154,24 @@ export class SvgAdapter implements FormatAdapter {
     const text = buffer.toString('utf8');
 
     if (selector.kind === 'svg_region') {
-      let viewBox: string | undefined;
+      let viewport: SvgViewportInfo | null = null;
       try {
-        viewBox = markupElements(text, 'svg')[0]?.attrs.viewBox;
+        viewport = resolveSvgViewport(text);
       } catch (error) {
         if (!(error instanceof ArtifactError)) throw error;
         return { status: 'needs_review', reason: 'invalid_svg_structure' };
       }
-      if (!viewBox || viewBox !== selector.expectedViewBox) {
+      if (!viewport || viewport.expectedViewBox !== selector.expectedViewBox) {
         return { status: 'needs_review', reason: 'viewbox_changed' };
       }
       if (sha256Buffer(buffer) !== selector.expectedSvgSha256) {
         return { status: 'needs_review', reason: 'svg_content_changed' };
       }
-      const bounds = viewBox.trim().split(/[\s,]+/).map(Number);
       const rect = selector.rectViewBox;
-      if (bounds.length !== 4 || !bounds.every(Number.isFinite) ||
-          !Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) {
+      if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) {
         return { status: 'needs_review', reason: 'invalid_svg_region' };
       }
-      const [left, top, spanX, spanY] = bounds;
+      const [left, top, spanX, spanY] = viewport.viewBoxRect;
       const [x, y, width, height] = rect as number[];
       if (spanX <= 0 || spanY <= 0 || width <= 0 || height <= 0 || x < left || y < top ||
           x + width > left + spanX || y + height > top + spanY) {
@@ -186,4 +182,46 @@ export class SvgAdapter implements FormatAdapter {
 
     return { status: 'needs_review', reason: 'unsupported_selector_kind' };
   }
+}
+
+interface SvgViewportInfo {
+  expectedViewBox: string;
+  viewBoxRect: [number, number, number, number];
+  preserveAspectRatio: string;
+}
+
+function parseSvgLengthPx(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const match = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(px)?$/i);
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function resolveSvgViewport(text: string): SvgViewportInfo | null {
+  const root = markupElements(text, 'svg')[0];
+  if (!root) return null;
+  const preserveAspectRatio = (root.attrs.preserveAspectRatio ?? 'xMidYMid meet').trim() || 'xMidYMid meet';
+  const rawViewBox = root.attrs.viewBox;
+  if (rawViewBox) {
+    const bounds = rawViewBox.trim().split(/[\s,]+/).map(Number);
+    if (bounds.length === 4 && bounds.every(Number.isFinite) && bounds[2] > 0 && bounds[3] > 0) {
+      return {
+        expectedViewBox: rawViewBox,
+        viewBoxRect: [bounds[0], bounds[1], bounds[2], bounds[3]],
+        preserveAspectRatio,
+      };
+    }
+    return null;
+  }
+  const width = parseSvgLengthPx(root.attrs.width);
+  const height = parseSvgLengthPx(root.attrs.height);
+  if (width !== null && height !== null) {
+    return {
+      expectedViewBox: `0 0 ${width} ${height}`,
+      viewBoxRect: [0, 0, width, height],
+      preserveAspectRatio,
+    };
+  }
+  return null;
 }

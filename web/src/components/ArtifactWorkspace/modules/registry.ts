@@ -90,7 +90,7 @@ export function workspaceModuleFor(artifact: ArtifactRecord): WorkspaceModule {
   if (artifact.previewKind === 'image') {
     return {
       Component: ImageModule,
-      editOperations: ['image.rotate', 'image.resize', 'image.crop'],
+      editOperations: ['image.rotate', 'image.resize', 'image.crop', 'image.annotate'],
       canPin: hasRegisteredUiPin('image', artifact),
     };
   }

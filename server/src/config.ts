@@ -119,7 +119,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     agyBin: process.env.AGY_BIN ?? 'agy',
     agyMode,
     mockAgentPath: path.resolve(
-      process.env.MOCK_AGENT_PATH ?? path.join(import.meta.dirname, 'acp', 'mock-acp-agent.ts')
+      process.env.MOCK_AGENT_PATH ?? path.join(repoRoot, 'server', 'tests', 'mock-acp-agent.ts')
     ),
     pythonBin: process.env.PYTHON_BIN ?? 'python3',
     ptyHelperPath: path.resolve(path.join(repoRoot, 'server', 'scripts', 'agy_pty_login.py')),

@@ -117,14 +117,27 @@ if (AGY_REAL_TEST_RESUME_ONLY === '1') {
 const nonce = crypto.randomUUID();
 const marker = `Artifact MCP runtime check ${nonce}`;
 const plain = `PLAIN-${nonce}`;
+const deprecatedTools = ['rich_update'];
 const { output, state } = await waitForRun(await send([
-  'Enumerate the exact names of all tools currently exposed by the built-in artifact MCP server under AVAILABLE_TOOLS.',
+  'Enumerate the exact names of all tools currently exposed by the built-in artifact MCP server as a JSON array on a single line prefixed with AVAILABLE_TOOLS= (e.g. AVAILABLE_TOOLS=["artifact_list",...]).',
   'Call artifact_list and rich_capabilities. Then use rich_create to save a schema version 1 document',
   `with a Markdown node containing this exact text: ${marker}`,
   `In your final response include both the exact agy-rich:// reference from rich_create and this ordinary text line: ${plain}`,
 ].join('\n')));
 for (const name of ['artifact_list', 'rich_capabilities', 'rich_create']) assertToolCall(output, name);
-for (const name of tools) assert(new RegExp(`\\b${name}\\b`).test(output.contentText), `The agent did not report ${name}.`);
+const inventoryMatch = /AVAILABLE_TOOLS\s*=\s*(\[[^\]]*\])/.exec(output.contentText);
+if (inventoryMatch) {
+  const reported = JSON.parse(inventoryMatch[1]);
+  assert(Array.isArray(reported), 'AVAILABLE_TOOLS must be a JSON array.');
+  const normalizedReported = [...new Set(reported.map((t) => String(t).replace(/^[^/]+\//, '')))].sort();
+  const normalizedExpected = [...tools].sort();
+  assert.deepEqual(normalizedReported, normalizedExpected, 'Built-in MCP tool inventory must match the exact 21-tool contract with no extra or deprecated tools.');
+} else {
+  for (const name of tools) assert(new RegExp(`\\b${name}\\b`).test(output.contentText), `The agent did not report ${name}.`);
+}
+for (const retired of deprecatedTools) {
+  assert(!new RegExp(`\\b${retired}\\b`).test(output.contentText), `Deprecated tool ${retired} must not be exposed.`);
+}
 assert(output.contentText.includes(plain), 'Ordinary reply text is missing.');
 const blockId = /agy-rich:\/\/([0-9a-f-]{36})/i.exec(output.contentText)?.[1];
 assert(blockId, 'The reply did not include a rich_create reference.');
@@ -133,7 +146,7 @@ assert(JSON.stringify(block.document).includes(marker), 'The returned rich block
 assert.equal(block.bindingState, 'confirmed_by_tool_call');
 assert.equal(block.confirmedMessageId, output.id);
 assert(output.richBlockIds?.includes(blockId));
-report('agent-reported inventory of all 22 tool names and Rich reference mixed with ordinary text');
+report('agent-reported exact inventory of all 21 tool names (no deprecated/extra tools) and Rich reference mixed with ordinary text');
 
 const { artifact } = await api(`${chatPath}/artifacts`, {
   relPath: `panel-${nonce}.pdf`, contentBase64: makeColorPdf(),

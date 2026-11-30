@@ -120,8 +120,6 @@ const NON_ARTIFACT_INFRA_LEAVES = new Set([
   'server/src/acp/quota-service.ts',
   'server/src/auth/agy-auth.ts',
   'server/src/notifications/web-push.ts',
-  'server/src/acp/mock-acp-agent.ts',
-  'server/src/acp/mock-artifact-fixtures.ts',
 ]);
 
 function resolveRelativeModule(fromRel: string, specifier: string, knownRelFiles: Set<string>): string | null {
@@ -511,7 +509,15 @@ function checkNoTestFixtureLeakage(program: ts.Program): Violation[] {
   for (const sf of program.getSourceFiles()) {
     const rel = relToRepo(sf.fileName);
     if (!rel.startsWith('server/src/')) continue;
-    if (rel.includes('mock-acp-agent') || rel.includes('mock-artifact-fixtures')) continue;
+    if (/(?:mock-acp-agent|mock-artifact-fixtures)/i.test(rel)) {
+      violations.push({
+        rule: 'UX-10',
+        file: rel,
+        line: 1,
+        message: `Test/mock fixture '${rel}' must not reside in production server/src/.`,
+      });
+      continue;
+    }
 
     const visit = (node: ts.Node) => {
       if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {

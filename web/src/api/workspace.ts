@@ -1,4 +1,5 @@
 import type { ArtifactRecord } from '../types';
+import { buildArtifactContentUrl } from '../utils/viewerCache';
 import { apiFetch, ApiError, getCsrfToken } from './client';
 
 // safe_image and the slide preview schema accept at most 8,000,000 Base64 characters.
@@ -48,6 +49,11 @@ export interface WorkspaceRevision {
 }
 
 export const workspaceApi={
+  async text(artifact:ArtifactRecord,signal?:AbortSignal):Promise<string>{
+    const res=await fetch(buildArtifactContentUrl(artifact),{signal,credentials:'include'});
+    if(!res.ok)throw new ApiError(res.status,'TEXT_READ_FAILED','ファイル内容を読み込めませんでした。');
+    return res.text();
+  },
   capabilities:(id:string,signal?:AbortSignal)=>apiFetch<WorkspaceCapabilities>(path(id,'capabilities'),{signal}),
   structure:<T extends object>(id:string,signal?:AbortSignal)=>apiFetch<T&RevisionResponse>(path(id,'structure'),{signal}),
   range:<T extends object>(id:string,query:Record<string,string|number|boolean>,signal?:AbortSignal)=>apiFetch<T&RevisionResponse>(path(id,'range')+'?'+new URLSearchParams(Object.entries(query).map(([k,v])=>[k,String(v)])),{signal}),
@@ -98,6 +104,14 @@ export const workspaceApi={
   listRequests:(chatId:string,artifactId:string,signal?:AbortSignal)=>apiFetch<{requests:EditRequestRecord[]}>('/api/chats/'+encodeURIComponent(chatId)+'/edit-requests?'+new URLSearchParams({artifactId}),{signal}),
   requestLocation:(chatId:string,id:string)=>apiFetch<EditRequestLocation>(
     '/api/chats/'+encodeURIComponent(chatId)+'/edit-requests/'+encodeURIComponent(id)),
+  resolveTarget:(id:string,target:WorkspaceTarget,signal?:AbortSignal)=>apiFetch<{
+    targetRevision:number;
+    resolution:{status:'resolved'|'needs_review'|'stale';reason?:string;resolvedRange?:Record<string,unknown>;resolvedCoords?:Record<string,unknown>};
+  }>(path(id,'resolve-target'),{
+    method:'POST',
+    signal,
+    body:{selector:{...target.selector,baseRevision:target.baseRevision},baseRevision:target.baseRevision,snippetHint:target.selectedContentSnapshot},
+  }),
   createRequest:(chatId:string,artifactId:string,target:WorkspaceTarget,instruction:string)=>apiFetch<{request:EditRequestRecord}>('/api/chats/'+encodeURIComponent(chatId)+'/edit-requests',{method:'POST',body:{
     targetKind:'artifact',artifactId,...requestTarget(target),instruction,
   }}),
@@ -113,7 +127,7 @@ export const workspaceApi={
   },
   resolveRequest:(chatId:string,id:string)=>apiFetch<{request:EditRequestRecord}>('/api/chats/'+encodeURIComponent(chatId)+'/edit-requests/'+encodeURIComponent(id)+'/resolve',{method:'POST',body:{}}),
   deleteRequest:(chatId:string,id:string)=>apiFetch<{ok:boolean}>('/api/chats/'+encodeURIComponent(chatId)+'/edit-requests/'+encodeURIComponent(id),{method:'DELETE'}),
-  history:(id:string,signal?:AbortSignal)=>apiFetch<{revisions:WorkspaceRevision[]}>(path(id,'history'),{signal}),
+  history:(id:string,signal?:AbortSignal)=>apiFetch<{revisions:WorkspaceRevision[];undoState?:{undoable:boolean;redoable:boolean;undoTargetRevision:number|null;redoTargetRevision:number|null;reason?:string}}>(path(id,'history'),{signal}),
   restore:(id:string,targetRevision:number,idempotencyKey:string)=>apiFetch<{artifact:ArtifactRecord}>(
     path(id,'restore'),{method:'POST',body:{targetRevision,idempotencyKey}},
   ),
@@ -128,6 +142,9 @@ export const workspaceApi={
   ),
   reflectToProject:(id:string,expectedProjectRevision?:number,idempotencyKey?:string)=>apiFetch<{projectArtifact:ArtifactRecord;workingCopy:ArtifactRecord}>(
     path(id,'reflect-to-project'),{method:'POST',body:{...(expectedProjectRevision!==undefined?{expectedProjectRevision}:{}),...(idempotencyKey?{idempotencyKey}:{})}},
+  ),
+  saveAs:(id:string,payload:{filename:string;baseRevision?:number;operations?:EditOperation[];idempotencyKey?:string})=>apiFetch<{artifact:ArtifactRecord}>(
+    path(id,'save-as'),{method:'POST',body:payload},
   ),
   exportArtifact:(id:string,targetFormat:string,idempotencyKey:string)=>apiFetch<{artifact:ArtifactRecord}>(
     path(id,'export'),{method:'POST',body:{targetFormat,idempotencyKey}},

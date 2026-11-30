@@ -94,17 +94,19 @@ function enqueueMermaid<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-const AGY_RICH_URI_RE = /agy-rich:\/\/([A-Za-z0-9_-]+)/g;
+const AGY_RICH_TOKEN_RE =
+  /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)|(\[[^\]]*\]\()agy-rich:\/\/([A-Za-z0-9_-]+)(\))|(<)agy-rich:\/\/([A-Za-z0-9_-]+)(>)|\bagy-rich:\/\/([A-Za-z0-9_-]+)/g;
 
 export function extractAgyRichBlockIds(markdown: string): string[] {
   const seen = new Set<string>();
   const ids: string[] = [];
   if (!markdown || !markdown.includes('agy-rich://')) return ids;
   let match: RegExpExecArray | null;
-  const re = new RegExp(AGY_RICH_URI_RE.source, 'g');
+  const re = new RegExp(AGY_RICH_TOKEN_RE.source, 'g');
   while ((match = re.exec(markdown)) !== null) {
-    const id = match[1];
-    if (!seen.has(id)) {
+    if (match[1]) continue; // fenced code block or inline code span
+    const id = match[3] || match[6] || match[8];
+    if (id && !seen.has(id)) {
       seen.add(id);
       ids.push(id);
     }
@@ -122,7 +124,7 @@ function preprocessRichMarkdown(markdown: string): string {
   };
   // Preserve fenced code blocks and inline code spans untouched
   return markdown.replace(
-    /(```[\s\S]*?```|`[^`\n]*`)|(\[[^\]]*\]\()agy-rich:\/\/([A-Za-z0-9_-]+)(\))|(<)agy-rich:\/\/([A-Za-z0-9_-]+)(>)|\bagy-rich:\/\/([A-Za-z0-9_-]+)/g,
+    new RegExp(AGY_RICH_TOKEN_RE.source, 'g'),
     (full, code, linkPrefix, linkId, linkSuffix, angleL, angleId, angleR, bareId) => {
       if (code) return code;
       if (linkId) return `${linkPrefix}${nextHref(linkId)}${linkSuffix}`;

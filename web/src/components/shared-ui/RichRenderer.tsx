@@ -1,7 +1,7 @@
 import React, { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import DOMPurify from 'dompurify';
 import katex from 'katex';
-import type { RichBlockRecord, RichDocumentV1, RichNode, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
+import { sanitizeLegacyRichDocument, type RichBlockRecord, type RichDocumentV1, type RichNode, type RichLayoutProps, type RichAction, type RichStateAction, type RichSourceEntry, type RichCellObject, type RichPrimitive } from '../../../../shared/rich-schema';
 import { countEmbeddedSvgElementsInMarkup } from '../../../../shared/rich-svg-accounting';
 import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
@@ -380,7 +380,7 @@ function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,act
   const authKey=useMemo(()=>JSON.stringify([...authorized.keys()].sort()),[authorized]);
   const docKey=useMemo(()=>JSON.stringify(doc),[doc]);
   const snapshotKey=useMemo(()=>JSON.stringify(uiStateSnapshot??null),[uiStateSnapshot]);
-  const store=useMemo(()=>new RichStateStore(JSON.parse(docKey) as RichDocumentV1,JSON.parse(authKey) as string[],theme,JSON.parse(snapshotKey)),[docKey,authKey,userId,chatId,snapshotKey]);
+  const store=useMemo(()=>new RichStateStore(sanitizeLegacyRichDocument(JSON.parse(docKey) as RichDocumentV1),JSON.parse(authKey) as string[],theme,JSON.parse(snapshotKey)),[docKey,authKey,userId,chatId,snapshotKey]);
   const accounting=useMemo(()=>new BlockRenderAccounting(),[store]);
   useLayoutEffect(()=>store.subscribeBeforeNotify(changedKeys=>accounting.invalidateKeys(changedKeys)),[store,accounting]);
   const [error,setError]=useState<string|null>(null);
