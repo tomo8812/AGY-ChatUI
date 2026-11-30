@@ -7,9 +7,6 @@ import type { ArtifactService } from '../artifacts/artifact-service.js';
 import { ArtifactError, unsupportedOperationError } from '../artifacts/errors.js';
 import type { TargetResolutionResult, TargetSelector } from '../artifacts/types.js';
 import { selectorIsAvailable, selectorIsDeprecated, selectorMatchesFormat, targetSelectorSchema } from '../artifacts/target-selector-schema.js';
-import type { RichContentService } from '../rich/rich-content-service.js';
-import { RichExprError } from '../rich/rich-expr-evaluator.js';
-import { resolveRichBlockTarget } from './target-resolver.js';
 
 export type EditRequestStatus =
   | 'draft'
@@ -23,9 +20,8 @@ export interface AiEditRequestRecord {
   id: string;
   userId: string;
   chatId: string;
-  targetKind: 'artifact' | 'rich_block';
-  artifactId: string | null;
-  richBlockId: string | null;
+  targetKind: 'artifact';
+  artifactId: string;
   baseRevision: number;
   format: string;
   containerRef: Record<string, unknown>;
@@ -48,16 +44,15 @@ export interface AiEditRequestRecord {
 
 export interface AgentEditRequestPayload {
   id: string;
-  targetKind: 'artifact' | 'rich_block';
-  artifactId: string | null;
-  richBlockId: string | null;
+  targetKind: 'artifact';
+  artifactId: string;
   format: string;
   baseRevision: number;
   targetRevision: number | null;
   status: EditRequestStatus;
   /** Strictly separated user instruction (never mixed with untrusted document text) */
   userInstruction: string;
-  /** Strictly separated untrusted content excerpt from the target artifact / rich block */
+  /** Strictly separated untrusted content excerpt from the target artifact */
   untrustedTargetContent: {
     selectedContentSnapshot: string;
     surroundingContext: string | null;
@@ -79,24 +74,16 @@ interface TargetDetails {
   viewStateSnapshot?: Record<string, unknown> | null;
 }
 
-type TargetReference = Pick<AiEditRequestRecord, 'userId' | 'chatId' | 'targetKind' | 'artifactId' | 'richBlockId' | 'format'>;
+type TargetReference = Pick<AiEditRequestRecord, 'userId' | 'chatId' | 'targetKind' | 'artifactId' | 'format'>;
 type AnchoredTarget = TargetReference & Pick<AiEditRequestRecord, 'baseRevision' | 'selector'> &
   Partial<Pick<AiEditRequestRecord, 'viewStateSnapshot'>>;
-
-function readRichViewSnapshot(snapshot: Record<string, unknown> | null | undefined) {
-  if (snapshot && (snapshot.theme === 'dark' || snapshot.theme === 'light') &&
-      snapshot.state && typeof snapshot.state === 'object' && !Array.isArray(snapshot.state)) {
-    return { theme: snapshot.theme as 'light' | 'dark', state: snapshot.state as Record<string, unknown> };
-  }
-  return { theme: 'light' as const, state: snapshot ?? {} };
-}
 
 function selectorIsValid(target: AnchoredTarget): boolean {
   return targetSelectorSchema.safeParse(target.selector).success &&
     target.selector.baseRevision === target.baseRevision &&
     selectorMatchesFormat(target.selector, target.format) &&
-    (target.targetKind === 'artifact' ? target.artifactId !== null :
-      target.richBlockId !== null && target.richBlockId === target.selector.blockId);
+    target.targetKind === 'artifact' &&
+    Boolean(target.artifactId);
 }
 
 function targetConflict(): ArtifactError {
@@ -112,12 +99,12 @@ export class EditRequestService {
     private readonly db: AppDatabase,
     private readonly hub: SyncHub,
     private readonly artifactService: ArtifactService,
-    private readonly richContentService: RichContentService
   ) {
     // Older clients could persist a selector without its content fingerprint.
     const legacyRows = this.db.db.prepare(`SELECT * FROM ai_edit_requests
-      WHERE status IN ('draft', 'sent', 'stale')
-         OR (status = 'applied_unverified' AND sent_message_id IS NULL)`).all();
+      WHERE target_kind = 'artifact'
+        AND (status IN ('draft', 'sent', 'stale')
+         OR (status = 'applied_unverified' AND sent_message_id IS NULL))`).all();
     for (const row of legacyRows) {
       const request = this.mapRow(row);
       if (['sent', 'applied_unverified'].includes(request.status) && !request.sentMessageId) {
@@ -138,9 +125,6 @@ export class EditRequestService {
         void this.revalidateForArtifact(artifact.userId, artifact.id, artifact.revision).catch(() => {});
       }
     });
-    this.richContentService.onTargetChanged(block => {
-      this.revalidateForRichBlock(block.userId, block.chatId, block.id);
-    });
   }
 
   private assertChatOwner(userId: string, chatId: string): void {
@@ -154,8 +138,6 @@ export class EditRequestService {
     if (target.targetKind === 'artifact' && target.artifactId) {
       const artifact = this.db.getArtifact(target.userId, target.artifactId);
       if (artifact?.scopeKind === 'chat' && !artifact.deletedOnDisk && artifact.chatId === target.chatId) return artifact.revision;
-    } else if (target.richBlockId) {
-      return this.richContentService.getBlock(target.userId, target.chatId, target.richBlockId)?.revision;
     }
     return undefined;
   }
@@ -166,10 +148,7 @@ export class EditRequestService {
     }
     if (!selectorIsValid(target)) throw new ArtifactError('INVALID_INPUT', '対象指定が無効です。', 400);
     if (this.currentRevision(target) !== target.baseRevision) throw targetConflict();
-    const savedState = target.richBlockId
-      ? this.richContentService.getBlock(target.userId, target.chatId, target.richBlockId)?.uiStateSnapshot
-      : null;
-    const viewStateSnapshot = target.richBlockId ? readRichViewSnapshot(details.viewStateSnapshot ?? savedState) : null;
+    const viewStateSnapshot = null;
     const { expectedDisplayFingerprint: _storedDisplay, ...submittedSelector } = target.selector;
     const result = await this.resolveRequestTarget({ ...target, selector: submittedSelector, viewStateSnapshot });
     if (result.status !== 'resolved') throw targetConflict();
@@ -181,14 +160,6 @@ export class EditRequestService {
     let selector = target.selector;
     let contentCoords = result.resolvedCoords ?? null;
     let range = result.resolvedRange ?? null;
-    if (['rich_node', 'rich_repeat_item', 'rich_chart_series', 'rich_table_cell'].includes(selector.kind)) {
-      const expectedDisplayFingerprint = result.resolvedRange?.displayFingerprint;
-      if (typeof expectedDisplayFingerprint !== 'string') throw targetConflict();
-      selector = { ...selector, expectedDisplayFingerprint };
-    }
-    if (selector.kind === 'rich_table_cell' && result.resolvedRange) {
-      selector = { ...selector, expectedRowHash: result.resolvedRange.rowHash, expectedRowOrderHash: result.resolvedRange.rowOrderHash };
-    }
     // Older clients submit the point separately from the slide selector.
     // Bind it to dimensions and a slide index verified by the adapter.
     const submittedPoint = details.contentCoords;
@@ -235,9 +206,8 @@ export class EditRequestService {
   async createRequest(params: TargetDetails & {
     userId: string;
     chatId: string;
-    targetKind: 'artifact' | 'rich_block';
-    artifactId?: string | null;
-    richBlockId?: string | null;
+    targetKind: 'artifact';
+    artifactId: string;
     baseRevision?: number;
     selector: Record<string, unknown>;
     instruction: string;
@@ -248,48 +218,34 @@ export class EditRequestService {
       throw new ArtifactError('INVALID_INPUT', '修正指示を入力してください。', 400);
     }
 
-    let format = 'rich_block';
-    const baseRevision = params.baseRevision ?? params.selector.baseRevision;
-    let artifactId: string | null = null;
-    let richBlockId: string | null = null;
-
-    if (params.targetKind === 'artifact') {
-      if (!params.artifactId) {
-        throw new ArtifactError('INVALID_INPUT', 'artifactId が必要です。', 400);
-      }
-      const art = this.db.getArtifact(params.userId, params.artifactId);
-      if (!art || art.scopeKind !== 'chat' || art.chatId !== params.chatId) {
-        throw new ArtifactError('NOT_FOUND', '対象成果物がこのチャットに見つかりません。', 404);
-      }
-      format = detectArtifactFormat(art.filename, art.previewKind);
-      const adapter = this.artifactService.registry.resolve(art.filename, art.previewKind);
-      if (!adapter.targetPinSupported) {
-        throw unsupportedOperationError(
-          'target_pin',
-          'unsupported_by_format',
-          `形式 '${format}' は対象指定 AI 編集依頼に対応していません。`
-        );
-      }
-      artifactId = art.id;
-    } else if (params.targetKind === 'rich_block') {
-      if (!params.richBlockId) {
-        throw new ArtifactError('INVALID_INPUT', 'richBlockId が必要です。', 400);
-      }
-      const block = this.richContentService.getBlock(params.userId, params.chatId, params.richBlockId);
-      if (!block) {
-        throw new ArtifactError('NOT_FOUND', '対象リッチブロックがこのチャットに見つかりません。', 404);
-      }
-      richBlockId = block.id;
-    } else {
+    if (params.targetKind !== 'artifact') {
       throw new ArtifactError('INVALID_INPUT', '対象の種別が無効です。', 400);
     }
+    if (!params.artifactId) {
+      throw new ArtifactError('INVALID_INPUT', 'artifactId が必要です。', 400);
+    }
+    const art = this.db.getArtifact(params.userId, params.artifactId);
+    if (!art || art.scopeKind !== 'chat' || art.chatId !== params.chatId) {
+      throw new ArtifactError('NOT_FOUND', '対象成果物がこのチャットに見つかりません。', 404);
+    }
+    const format = detectArtifactFormat(art.filename, art.previewKind);
+    const adapter = this.artifactService.registry.resolve(art.filename, art.previewKind);
+    if (!adapter.targetPinSupported) {
+      throw unsupportedOperationError(
+        'target_pin',
+        'unsupported_by_format',
+        `形式 '${format}' は対象指定 AI 編集依頼に対応していません。`
+      );
+    }
+    const artifactId = art.id;
+    const baseRevision = params.baseRevision ?? params.selector.baseRevision;
 
     const parsedSelector = targetSelectorSchema.safeParse({ baseRevision, ...params.selector });
     if (!parsedSelector.success || typeof baseRevision !== 'number') {
       throw new ArtifactError('INVALID_INPUT', '対象指定または対象の版が無効です。', 400);
     }
     const selector = parsedSelector.data;
-    const target = { ...params, artifactId, richBlockId, format, baseRevision, selector };
+    const target = { ...params, artifactId, format, baseRevision, selector };
     const version = this.currentRevision(target);
     const details = await this.verifyAnchor(target, params);
 
@@ -303,20 +259,18 @@ export class EditRequestService {
       this.db.db
         .prepare(
           `INSERT INTO ai_edit_requests (
-             id, user_id, chat_id, target_kind, artifact_id, rich_block_id, base_revision, format,
+             id, user_id, chat_id, target_kind, artifact_id, base_revision, format,
              container_ref_json, selector_json, range_json, content_coords_json,
              selected_content_snapshot, surrounding_context, region_image_blob_sha256,
              instruction, status, view_state_snapshot_json, batch_id, sent_message_id, applied_revision,
              created_at, updated_at, sort_order
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, 'draft', ?, NULL, NULL, NULL, ?, ?, ?)`
+           ) VALUES (?, ?, ?, 'artifact', ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, 'draft', ?, NULL, NULL, NULL, ?, ?, ?)`
         )
         .run(
           id,
           params.userId,
           params.chatId,
-          params.targetKind,
           artifactId,
-          richBlockId,
           baseRevision,
           format,
           JSON.stringify(details.selector),
@@ -353,7 +307,7 @@ export class EditRequestService {
 
   getRequest(userId: string, chatId: string, requestId: string): AiEditRequestRecord | null {
     const row = this.db.db
-      .prepare('SELECT * FROM ai_edit_requests WHERE id = ? AND user_id = ? AND chat_id = ?')
+      .prepare("SELECT * FROM ai_edit_requests WHERE id = ? AND user_id = ? AND chat_id = ? AND target_kind = 'artifact'")
       .get(requestId, userId, chatId) as Record<string, unknown> | undefined;
     return row ? this.mapRow(row) : null;
   }
@@ -361,18 +315,14 @@ export class EditRequestService {
   listRequests(
     userId: string,
     chatId: string,
-    filter: { artifactId?: string; richBlockId?: string; status?: EditRequestStatus } = {}
+    filter: { artifactId?: string; status?: EditRequestStatus } = {}
   ): AiEditRequestRecord[] {
     this.assertChatOwner(userId, chatId);
-    const clauses = ['user_id = ?', 'chat_id = ?'];
+    const clauses = ['user_id = ?', 'chat_id = ?', "target_kind = 'artifact'"];
     const args: Array<string | number> = [userId, chatId];
     if (filter.artifactId) {
       clauses.push('artifact_id = ?');
       args.push(filter.artifactId);
-    }
-    if (filter.richBlockId) {
-      clauses.push('rich_block_id = ?');
-      args.push(filter.richBlockId);
     }
     if (filter.status) {
       clauses.push('status = ?');
@@ -455,7 +405,7 @@ export class EditRequestService {
       const selected = new Set(orderedIds);
       const slots = drafts.filter(request => selected.has(request.id));
       if (slots.length !== orderedIds.length || slots.some(request =>
-        request.artifactId !== slots[0].artifactId || request.richBlockId !== slots[0].richBlockId)) {
+        request.artifactId !== slots[0].artifactId)) {
         throw new ArtifactError('EDIT_REQUEST_INVALID_ORDER', '同じ対象の未送信依頼を指定してください。', 409);
       }
       if (slots.some((slot, index) => slot.id !== orderedIds[index])) {
@@ -520,8 +470,7 @@ export class EditRequestService {
       checked.push({ request, version });
     }
 
-    if (checked.some(({ request }) => request.artifactId !== checked[0].request.artifactId ||
-        request.richBlockId !== checked[0].request.richBlockId)) {
+    if (checked.some(({ request }) => request.artifactId !== checked[0].request.artifactId)) {
       throw new ArtifactError('INVALID_INPUT', '同じ対象の編集依頼を指定してください。', 400);
     }
     const batchId = crypto.randomUUID();
@@ -575,30 +524,9 @@ export class EditRequestService {
     if (selectorIsDeprecated(req.selector)) return { status: 'needs_review', reason: 'deprecated_selector_kind' };
     if (!selectorIsAvailable(req.selector)) return { status: 'needs_review', reason: 'unsupported_selector_kind' };
     if (!selectorIsValid(req)) return { status: 'needs_review', reason: 'invalid_target_selector' };
-    if (req.targetKind === 'rich_block') return this.resolveRichRequestTarget(req);
     const revision = this.currentRevision(req);
     if (revision === undefined || !req.artifactId) return { status: 'stale', reason: 'target_deleted' };
     return this.artifactService.resolveTargetOnArtifact(req.userId, req.artifactId, req.selector, req.baseRevision, snippetHint);
-  }
-
-  private resolveRichRequestTarget(req: AnchoredTarget): TargetResolutionResult {
-    if (!selectorIsValid(req) || !req.richBlockId) return { status: 'needs_review', reason: 'invalid_target_selector' };
-    const block = this.richContentService.getBlock(req.userId, req.chatId, req.richBlockId);
-    if (!block) return { status: 'stale', reason: 'rich_block_deleted' };
-    const baseRow = block.revision === req.baseRevision ? null : this.db.db.prepare(
-      'SELECT document_json FROM rich_block_revisions WHERE rich_block_id = ? AND user_id = ? AND chat_id = ? AND revision = ?'
-    ).get(block.id, req.userId, req.chatId, req.baseRevision);
-    if (req.baseRevision > block.revision || (block.revision !== req.baseRevision && typeof baseRow?.document_json !== 'string')) {
-      return { status: 'needs_review', reason: 'invalid_base_revision' };
-    }
-    try {
-      return resolveRichBlockTarget(block, req.selector, readRichViewSnapshot(req.viewStateSnapshot),
-        this.richContentService.getAuthorizedArtifactIds(req.userId, req.chatId),
-        typeof baseRow?.document_json === 'string' ? JSON.parse(baseRow.document_json) : undefined);
-    } catch (error) {
-      if (error instanceof RichExprError) return { status: 'needs_review', reason: 'rich_target_evaluation_failed' };
-      throw error;
-    }
   }
 
   private agentBaseRevision(request: AiEditRequestRecord): number | null {
@@ -609,16 +537,12 @@ export class EditRequestService {
   private hasAgentLineage(request: AiEditRequestRecord, revision: number): boolean {
     const base = this.agentBaseRevision(request);
     if (base === null || revision <= base) return false;
-    const query = request.artifactId
-      ? `SELECT actor_kind, actor_id, parent_revision, revision,
+    const query = `SELECT actor_kind, actor_id, parent_revision, revision,
            json_extract(operation_payload_json, '$.editRequestIds') AS request_ids
          FROM artifact_revisions WHERE user_id = ? AND chat_id = ? AND artifact_id = ? AND revision > ? AND revision <= ?
-         ORDER BY revision`
-      : `SELECT actor_kind, actor_id, revision - 1 AS parent_revision, revision, edit_request_ids_json AS request_ids
-         FROM rich_block_revisions WHERE user_id = ? AND chat_id = ? AND rich_block_id = ? AND revision > ? AND revision <= ?
          ORDER BY revision`;
     const rows = this.db.db.prepare(query).all(request.userId, request.chatId,
-      request.artifactId ?? request.richBlockId, base, revision);
+      request.artifactId, base, revision);
     return rows.length === revision - base && rows.every((row, i) =>
       row.actor_kind === 'ai' && row.actor_id === request.userId &&
       row.parent_revision === base + i && row.revision === base + i + 1 &&
@@ -641,7 +565,7 @@ export class EditRequestService {
     for (const id of params.editRequestIds ?? []) {
       const request = this.getRequest(params.userId, params.chatId, id);
       if (!request?.batchId || !request.sentMessageId || request.status !== 'sent' || request.targetKind !== params.targetKind ||
-          (request.artifactId ?? request.richBlockId) !== params.targetId ||
+          request.artifactId !== params.targetId ||
           this.currentRevision(request) !== params.expectedRevision ||
           (this.agentBaseRevision(request) !== params.expectedRevision && !this.hasAgentLineage(request, params.expectedRevision))) {
         throw targetConflict();
@@ -657,7 +581,7 @@ export class EditRequestService {
     if (!req?.batchId || !req.sentMessageId) throw new ArtifactError('NOT_FOUND', '送信済みの編集依頼が見つかりません。', 404);
     const revision = this.currentRevision(req);
     const inProgress = req.status === 'sent' && revision !== undefined && this.hasAgentLineage(req, revision) &&
-      (!req.artifactId || this.artifactService.matchesCurrentArtifactFile(userId, req.artifactId, revision));
+      this.artifactService.matchesCurrentArtifactFile(userId, req.artifactId, revision);
     let reResolution: TargetResolutionResult = inProgress
       ? { status: 'resolved', reason: 'request_edit_in_progress' }
       : req.status === 'applied_unverified' || req.status === 'resolved'
@@ -694,7 +618,6 @@ export class EditRequestService {
       id: req.id,
       targetKind: req.targetKind,
       artifactId: req.artifactId,
-      richBlockId: req.richBlockId,
       format: req.format,
       baseRevision: req.baseRevision,
       targetRevision: revision ?? null,
@@ -871,29 +794,13 @@ export class EditRequestService {
     return updated;
   }
 
-  revalidateForRichBlock(userId: string, chatId: string, richBlockId: string): AiEditRequestRecord[] {
-    const rows = this.db.db.prepare(`SELECT * FROM ai_edit_requests
-      WHERE user_id = ? AND chat_id = ? AND target_kind = 'rich_block' AND rich_block_id = ?
-        AND status IN ('draft', 'sent', 'needs_review', 'applied_unverified')`).all(userId, chatId, richBlockId);
-    const updated: AiEditRequestRecord[] = [];
-    for (const row of rows) {
-      const request = this.mapRow(row);
-      const resolution = request.status === 'applied_unverified'
-        ? this.appliedTargetResolution(request) : this.resolveRichRequestTarget(request);
-      const refreshed = this.persistRevalidation(request, resolution);
-      if (refreshed) updated.push(refreshed);
-    }
-    return updated;
-  }
-
   private mapRow(r: Record<string, unknown>): AiEditRequestRecord {
     return {
       id: String(r.id),
       userId: String(r.user_id),
       chatId: String(r.chat_id),
-      targetKind: String(r.target_kind) as 'artifact' | 'rich_block',
-      artifactId: r.artifact_id ? String(r.artifact_id) : null,
-      richBlockId: r.rich_block_id ? String(r.rich_block_id) : null,
+      targetKind: 'artifact',
+      artifactId: String(r.artifact_id),
       baseRevision: Number(r.base_revision),
       format: String(r.format),
       containerRef: JSON.parse(String(r.container_ref_json ?? '{}')) as Record<string, unknown>,

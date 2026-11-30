@@ -472,8 +472,7 @@ export class AppDatabase {
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
         target_kind TEXT NOT NULL,
-        artifact_id TEXT REFERENCES artifacts(id) ON DELETE CASCADE,
-        rich_block_id TEXT,
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
         base_revision INTEGER NOT NULL,
         format TEXT NOT NULL,
         container_ref_json TEXT NOT NULL DEFAULT '{}',
@@ -505,12 +504,10 @@ export class AppDatabase {
         binding_state TEXT NOT NULL DEFAULT 'unattached',
         created_seq INTEGER NOT NULL DEFAULT 0,
         schema_version INTEGER NOT NULL DEFAULT 1,
-        revision INTEGER NOT NULL DEFAULT 1,
         title TEXT NOT NULL DEFAULT '',
         document_json TEXT NOT NULL,
         ui_state_snapshot_json TEXT,
         referenced_artifact_ids_json TEXT NOT NULL DEFAULT '[]',
-        size_bytes INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         CHECK (
@@ -519,21 +516,6 @@ export class AppDatabase {
         )
       );
       CREATE INDEX IF NOT EXISTS idx_rich_blocks_chat_confirmed_msg ON rich_blocks(chat_id, confirmed_message_id, created_seq);
-
-      CREATE TABLE IF NOT EXISTS rich_block_revisions (
-        id TEXT PRIMARY KEY,
-        rich_block_id TEXT NOT NULL REFERENCES rich_blocks(id) ON DELETE CASCADE,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
-        revision INTEGER NOT NULL,
-        schema_version INTEGER NOT NULL,
-        document_json TEXT NOT NULL,
-        actor_kind TEXT NOT NULL,
-        actor_id TEXT,
-        operation_summary TEXT NOT NULL DEFAULT '',
-        created_at INTEGER NOT NULL,
-        UNIQUE (rich_block_id, revision)
-      );
 
       CREATE TABLE IF NOT EXISTS quota_snapshots (
         user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -836,10 +818,6 @@ export class AppDatabase {
     const editRequestColumns = this.db.prepare('PRAGMA table_info(ai_edit_requests)').all();
     if (!editRequestColumns.some(column => column.name === 'agent_base_revision')) {
       this.db.exec('ALTER TABLE ai_edit_requests ADD COLUMN agent_base_revision INTEGER');
-    }
-    const richRevisionColumns = this.db.prepare('PRAGMA table_info(rich_block_revisions)').all();
-    if (!richRevisionColumns.some(column => column.name === 'edit_request_ids_json')) {
-      this.db.exec("ALTER TABLE rich_block_revisions ADD COLUMN edit_request_ids_json TEXT NOT NULL DEFAULT '[]'");
     }
 
     // Add sync_events.user_seq if absent and backfill monotonically per user

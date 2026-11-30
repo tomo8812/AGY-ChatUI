@@ -1,13 +1,10 @@
-import { mapRichNodeChildren } from './rich-node-tree.js';
 import crypto from 'node:crypto';
 import type {
   RichBindingState,
   RichBlockRecord,
   RichDocumentV1,
-  RichNode,
   RichStateValue,
 } from '../../../shared/rich-schema.js';
-import { getRegisteredSelectorsForFormat } from '../../../shared/target-selection-registry.js';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
 import type { SyncHub } from '../sync/hub.js';
@@ -54,28 +51,17 @@ export interface RichArtifactSaveGateway {
 }
 
 export class RichContentService {
-  private readonly targetChangeListeners = new Set<(block: RichBlockRecord) => void>();
-
-  onTargetChanged(listener: (block: RichBlockRecord) => void): void {
-    this.targetChangeListeners.add(listener);
-  }
-
-  private notifyTargetChanged(block: RichBlockRecord): void {
-    for (const listener of this.targetChangeListeners) {
-      try {
-        listener(block);
-      } catch (error) {
-        console.error('Rich block edit-request revalidation failed', error);
-      }
-    }
-  }
+  private readonly hasLegacySizeBytesColumn: boolean;
 
   constructor(
     private readonly config: AppConfig,
     private readonly db: AppDatabase,
     private readonly hub: SyncHub,
     private readonly artifactGateway?: RichArtifactSaveGateway
-  ) {}
+  ) {
+    const cols = this.db.db.prepare('PRAGMA table_info(rich_blocks)').all() as Array<{ name: string }>;
+    this.hasLegacySizeBytesColumn = cols.some((c) => c.name === 'size_bytes');
+  }
 
   getCapabilities() {
     return {
@@ -149,9 +135,7 @@ export class RichContentService {
         'open_artifact',
         'save_to_artifact',
         'submit_to_chat',
-        'start_pin_edit',
       ],
-      targetSelectors: getRegisteredSelectorsForFormat('rich_block').map((entry) => entry.kind),
     };
   }
 
@@ -164,46 +148,6 @@ export class RichContentService {
     const chat = this.db.getChat(userId, chatId);
     if (!chat) {
       throw new RichContentError('NOT_FOUND', 'チャットが見つからないかアクセス権がありません。', 404);
-    }
-  }
-
-  /**
-   * Computes total persisted UTF-8 bytes across BOTH current `rich_blocks`
-   * (`document_json` + `ui_state_snapshot_json`) AND all historical `rich_block_revisions` (`document_json`)
-   * for the specified user (`PERF-05`).
-   */
-  getUserRichStorageBytes(userId: string): number {
-    const blocksRow = this.db.db
-      .prepare(
-        `SELECT COALESCE(SUM(LENGTH(CAST(document_json AS BLOB)) + COALESCE(LENGTH(CAST(ui_state_snapshot_json AS BLOB)), 0)), 0) AS total
-         FROM rich_blocks
-         WHERE user_id = ?`
-      )
-      .get(userId) as { total: number };
-    const revisionsRow = this.db.db
-      .prepare(
-        `SELECT COALESCE(SUM(LENGTH(CAST(document_json AS BLOB))), 0) AS total
-         FROM rich_block_revisions
-         WHERE user_id = ?`
-      )
-      .get(userId) as { total: number };
-    return Number(blocksRow.total ?? 0) + Number(revisionsRow.total ?? 0);
-  }
-
-  private assertUserQuotaDelta(userId: string, deltaBytes: number): void {
-    const maxBytes = this.config.richContentMaxMb * 1024 * 1024;
-    const currentTotal = this.getUserRichStorageBytes(userId);
-    if (currentTotal + Math.max(0, deltaBytes) > maxBytes) {
-      throw new RichContentError(
-        'RICH_QUOTA_EXCEEDED',
-        `リッチコンテンツの保存容量上限（${this.config.richContentMaxMb}MB）を超過します。`,
-        413,
-        {
-          currentBytes: currentTotal,
-          deltaBytes: Math.max(0, deltaBytes),
-          maxBytes,
-        }
-      );
     }
   }
 
@@ -241,7 +185,6 @@ export class RichContentService {
 
     const doc = params.document as RichDocumentV1;
     const docJson = JSON.stringify(doc);
-    const sizeBytes = Buffer.byteLength(docJson, 'utf8');
 
     const id = crypto.randomUUID();
     const now = Date.now();
@@ -265,58 +208,62 @@ export class RichContentService {
     let envelope;
     this.db.db.exec('BEGIN IMMEDIATE;');
     try {
-      // Creating a block persists both rich_blocks.document_json and revision 1 in rich_block_revisions.document_json.
-      this.assertUserQuotaDelta(params.userId, sizeBytes * 2);
-
       const seqRow = this.db.db
         .prepare('SELECT COALESCE(MAX(created_seq), 0) AS max_seq FROM rich_blocks WHERE chat_id = ?')
         .get(params.chatId) as { max_seq: number };
       const createdSeq = Number(seqRow.max_seq) + 1;
 
-      this.db.db
-        .prepare(
-          `INSERT INTO rich_blocks (
-             id, user_id, chat_id, confirmed_message_id, tentative_message_id, run_id, tool_call_id,
-             binding_state, created_seq, schema_version, revision, title, document_json,
-             ui_state_snapshot_json, referenced_artifact_ids_json, size_bytes, created_at, updated_at
-           ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, 1, ?, ?, NULL, ?, ?, ?, ?)`
-        )
-        .run(
-          id,
-          params.userId,
-          params.chatId,
-          tentativeMessageId,
-          params.runId ?? null,
-          bindingState,
-          createdSeq,
-          doc.schemaVersion,
-          title,
-          docJson,
-          JSON.stringify(validation.referencedArtifactIds),
-          sizeBytes,
-          now,
-          now
-        );
-
-      this.db.db
-        .prepare(
-          `INSERT INTO rich_block_revisions (
-             id, rich_block_id, user_id, chat_id, revision, schema_version, document_json,
-             actor_kind, actor_id, operation_summary, created_at
-           ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          crypto.randomUUID(),
-          id,
-          params.userId,
-          params.chatId,
-          doc.schemaVersion,
-          docJson,
-          params.actorKind ?? 'ai',
-          params.actorId ?? null,
-          params.operationSummary ?? 'create',
-          now
-        );
+      if (this.hasLegacySizeBytesColumn) {
+        const sizeBytes = Buffer.byteLength(docJson, 'utf8');
+        this.db.db
+          .prepare(
+            `INSERT INTO rich_blocks (
+               id, user_id, chat_id, confirmed_message_id, tentative_message_id, run_id, tool_call_id,
+               binding_state, created_seq, schema_version, title, document_json,
+               ui_state_snapshot_json, referenced_artifact_ids_json, size_bytes, created_at, updated_at
+             ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+          )
+          .run(
+            id,
+            params.userId,
+            params.chatId,
+            tentativeMessageId,
+            params.runId ?? null,
+            bindingState,
+            createdSeq,
+            doc.schemaVersion,
+            title,
+            docJson,
+            JSON.stringify(validation.referencedArtifactIds),
+            sizeBytes,
+            now,
+            now
+          );
+      } else {
+        this.db.db
+          .prepare(
+            `INSERT INTO rich_blocks (
+               id, user_id, chat_id, confirmed_message_id, tentative_message_id, run_id, tool_call_id,
+               binding_state, created_seq, schema_version, title, document_json,
+               ui_state_snapshot_json, referenced_artifact_ids_json, created_at, updated_at
+             ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
+          )
+          .run(
+            id,
+            params.userId,
+            params.chatId,
+            tentativeMessageId,
+            params.runId ?? null,
+            bindingState,
+            createdSeq,
+            doc.schemaVersion,
+            title,
+            docJson,
+            JSON.stringify(validation.referencedArtifactIds),
+            now,
+            now
+          );
+      }
 
       const block = this.getBlockInternal(id)!;
       envelope = this.db.insertSyncEventInTx({
@@ -429,232 +376,15 @@ export class RichContentService {
     return rows.map((r) => this.mapRow(r));
   }
 
-  listRevisions(userId: string, chatId: string, blockId: string): Array<{
-    id: string;
-    revision: number;
-    schemaVersion: number;
-    actorKind: string;
-    actorId: string | null;
-    operationSummary: string;
-    createdAt: number;
-  }> {
-    const block = this.getBlock(userId, chatId, blockId);
-    if (!block) {
-      throw new RichContentError('NOT_FOUND', 'リッチブロックが見つかりません。', 404);
-    }
-    const rows = this.db.db
-      .prepare(
-        `SELECT id, revision, schema_version, actor_kind, actor_id, operation_summary, created_at
-         FROM rich_block_revisions
-         WHERE rich_block_id = ? AND user_id = ? AND chat_id = ?
-         ORDER BY revision DESC`
-      )
-      .all(blockId, userId, chatId) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      revision: Number(r.revision),
-      schemaVersion: Number(r.schema_version),
-      actorKind: String(r.actor_kind),
-      actorId: r.actor_id ? String(r.actor_id) : null,
-      operationSummary: String(r.operation_summary ?? ''),
-      createdAt: Number(r.created_at),
-    }));
-  }
-
-  updateBlock(params: {
-    userId: string;
-    chatId: string;
-    blockId: string;
-    expectedRevision: number;
-    document?: unknown;
-    patchNodes?: Array<{ nodeId: string; replacement: RichNode }>;
-    patchState?: Record<string, RichStateValue>;
-    title?: string;
-    actorKind?: 'user' | 'ai' | 'system';
-    actorId?: string | null;
-    editRequestIds?: string[];
-    operationSummary?: string;
-  }): { block: RichBlockRecord; validation: RichValidationResult } {
-    this.assertChatOwner(params.userId, params.chatId);
-    const current = this.getBlock(params.userId, params.chatId, params.blockId);
-    if (!current) {
-      throw new RichContentError('NOT_FOUND', 'リッチブロックが見つからないか権限がありません。', 404);
-    }
-    if (current.revision !== params.expectedRevision) {
-      throw new RichContentError(
-        'RICH_BLOCK_CONFLICT',
-        `リッチブロックの版が競合しています（期待: ${params.expectedRevision}, 現在: ${current.revision}）。`,
-        409,
-        { expectedRevision: params.expectedRevision, currentRevision: current.revision }
-      );
-    }
-
-    let candidateDoc: unknown;
-    if (params.document !== undefined) {
-      candidateDoc = params.document;
-    } else {
-      const cloned: RichDocumentV1 = JSON.parse(JSON.stringify(current.document));
-      if (params.patchState) {
-        cloned.state = { ...(cloned.state ?? {}), ...params.patchState };
-      }
-      if (params.patchNodes && params.patchNodes.length > 0) {
-        const replaceMap = new Map(params.patchNodes.map((p) => [p.nodeId, p.replacement]));
-        const replacedIds = new Set<string>();
-        const replaceNode = (node: RichNode): RichNode => {
-          if (replaceMap.has(node.id)) {
-            replacedIds.add(node.id);
-            return replaceMap.get(node.id)!;
-          }
-          return mapRichNodeChildren(node, replaceNode);
-        };
-        try {
-          cloned.root = replaceNode(cloned.root);
-        } catch (error) {
-          if (error instanceof TypeError) throw new RichContentError('RICH_INVALID_SCHEMA', error.message, 400);
-          throw error;
-        }
-        for (const reqId of replaceMap.keys()) {
-          if (!replacedIds.has(reqId)) {
-            throw new RichContentError('RICH_NODE_NOT_FOUND', `Target node '${reqId}' not found.`, 404);
-          }
-        }
-      }
-      candidateDoc = cloned;
-    }
-
-    const authorizedArtifactIds = this.getAuthorizedArtifactIds(params.userId, params.chatId);
-    const validation = validateRichDocument(candidateDoc, { authorizedArtifactIds });
-    if (!validation.valid) {
-      throw new RichContentError(
-        validation.primaryErrorCode ?? 'RICH_VALIDATION_FAILED',
-        validation.issues[0]?.message ?? 'Rich document validation failed.',
-        validation.statusCode,
-        { issues: validation.issues }
-      );
-    }
-
-    const doc = candidateDoc as RichDocumentV1;
-    const docJson = JSON.stringify(doc);
-    const sizeBytes = Buffer.byteLength(docJson, 'utf8');
-
-    const nextRevision = current.revision + 1;
-    const now = Date.now();
-    const title =
-      params.title !== undefined
-        ? params.title.trim()
-        : typeof doc.title === 'string'
-          ? doc.title.trim()
-          : current.title;
-
-    let envelope;
-    this.db.db.exec('BEGIN IMMEDIATE;');
-    try {
-      const liveRow = this.db.db
-        .prepare(
-          `SELECT revision, LENGTH(CAST(document_json AS BLOB)) AS doc_bytes
-           FROM rich_blocks
-           WHERE id = ? AND user_id = ? AND chat_id = ?`
-        )
-        .get(current.id, params.userId, params.chatId) as { revision: number; doc_bytes: number } | undefined;
-      if (!liveRow) {
-        throw new RichContentError('NOT_FOUND', 'リッチブロックが見つからないか権限がありません。', 404);
-      }
-      if (Number(liveRow.revision) !== params.expectedRevision) {
-        throw new RichContentError('RICH_BLOCK_CONFLICT', 'Concurrent update conflict.', 409);
-      }
-      // Updating replaces rich_blocks.document_json (delta = sizeBytes - prevDocBytes)
-      // AND appends a new immutable revision row in rich_block_revisions (+sizeBytes).
-      const prevDocBytes = Number(liveRow.doc_bytes ?? 0);
-      this.assertUserQuotaDelta(params.userId, sizeBytes - prevDocBytes + sizeBytes);
-
-      const info = this.db.db
-        .prepare(
-          `UPDATE rich_blocks
-           SET revision = ?,
-               schema_version = ?,
-               title = ?,
-               document_json = ?,
-               referenced_artifact_ids_json = ?,
-               size_bytes = ?,
-               updated_at = ?
-           WHERE id = ? AND user_id = ? AND chat_id = ? AND revision = ?`
-        )
-        .run(
-          nextRevision,
-          doc.schemaVersion,
-          title,
-          docJson,
-          JSON.stringify(validation.referencedArtifactIds),
-          sizeBytes,
-          now,
-          current.id,
-          params.userId,
-          params.chatId,
-          params.expectedRevision
-        );
-
-      if (Number(info.changes) !== 1) {
-        throw new RichContentError('RICH_BLOCK_CONFLICT', 'Concurrent update conflict.', 409);
-      }
-
-      this.db.db
-        .prepare(
-          `INSERT INTO rich_block_revisions (
-             id, rich_block_id, user_id, chat_id, revision, schema_version, document_json,
-             actor_kind, actor_id, operation_summary, edit_request_ids_json, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          crypto.randomUUID(),
-          current.id,
-          params.userId,
-          params.chatId,
-          nextRevision,
-          doc.schemaVersion,
-          docJson,
-          params.actorKind ?? 'ai',
-          params.actorId ?? null,
-          params.operationSummary ?? 'update',
-          JSON.stringify(params.editRequestIds ?? []),
-          now
-        );
-
-      const updated = this.getBlockInternal(current.id)!;
-      envelope = this.db.insertSyncEventInTx({
-        userId: params.userId,
-        eventId: crypto.randomUUID(),
-        type: 'rich_block.updated',
-        chatId: params.chatId,
-        runId: updated.runId,
-        payload: { block: updated },
-        createdAt: now,
-      });
-
-      this.db.db.exec('COMMIT;');
-    } catch (err) {
-      this.db.db.exec('ROLLBACK;');
-      throw err;
-    }
-
-    const block = this.getBlock(params.userId, params.chatId, current.id)!;
-    this.hub.broadcastPersistedEvent(envelope);
-    this.notifyTargetChanged(block);
-    return { block, validation };
-  }
-
   updateUiStateSnapshot(
     userId: string,
     chatId: string,
     blockId: string,
     uiState: Record<string, unknown>,
     theme: 'light' | 'dark' = 'light',
-    expectedRevision?: number,
   ): RichBlockRecord {
     const current = this.getBlock(userId, chatId, blockId);
     if (!current) throw new RichContentError('NOT_FOUND', 'リッチブロックが見つかりません。', 404);
-    if (expectedRevision !== undefined && current.revision !== expectedRevision) {
-      throw new RichContentError('RICH_BLOCK_CONFLICT', 'リッチブロックの版が競合しています。', 409);
-    }
     const state = mergeRichState(current.document.state, uiState);
     const evaluation = evaluateRichDynamicState(compileRichDynamicPlan(current.document, undefined), {
       state, theme, authorizedArtifactIds: this.getAuthorizedArtifactIds(userId, chatId),
@@ -664,25 +394,15 @@ export class RichContentService {
         evaluation.issues[0]?.message ?? 'Invalid rich state.', evaluation.statusCode, { issues: evaluation.issues });
     }
     const serialized = JSON.stringify(uiState);
-    const newUiBytes = Buffer.byteLength(serialized, 'utf8');
     const now = Date.now();
     this.db.db.exec('BEGIN IMMEDIATE;');
     try {
-      const row = this.db.db
-        .prepare(
-          `SELECT revision, COALESCE(LENGTH(CAST(ui_state_snapshot_json AS BLOB)), 0) AS prev_ui_bytes
-           FROM rich_blocks
-           WHERE id = ? AND user_id = ? AND chat_id = ?`
-        )
-        .get(blockId, userId, chatId) as { revision: number; prev_ui_bytes: number } | undefined;
-      if (!row) {
-        throw new RichContentError('NOT_FOUND', 'リッチブロックが見つかりません。', 404);
-      }
-      if (row.revision !== current.revision) throw new RichContentError('RICH_BLOCK_CONFLICT', 'Concurrent update conflict.', 409);
-      this.assertUserQuotaDelta(userId, newUiBytes - Number(row.prev_ui_bytes ?? 0));
-      this.db.db
+      const updated = this.db.db
         .prepare('UPDATE rich_blocks SET ui_state_snapshot_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND chat_id = ?')
         .run(serialized, now, blockId, userId, chatId);
+      if (updated.changes === 0) {
+        throw new RichContentError('NOT_FOUND', 'リッチブロックが見つかりません。', 404);
+      }
       this.db.db.exec('COMMIT;');
     } catch (err) {
       this.db.db.exec('ROLLBACK;');
@@ -765,14 +485,12 @@ export class RichContentService {
       bindingState: String(r.binding_state) as RichBindingState,
       createdSeq: Number(r.created_seq),
       schemaVersion: Number(r.schema_version),
-      revision: Number(r.revision),
       title: String(r.title ?? ''),
       document: JSON.parse(String(r.document_json)) as RichDocumentV1,
       uiStateSnapshot: r.ui_state_snapshot_json
         ? (JSON.parse(String(r.ui_state_snapshot_json)) as Record<string, RichStateValue>)
         : null,
       referencedArtifactIds: JSON.parse(String(r.referenced_artifact_ids_json ?? '[]')) as string[],
-      sizeBytes: Number(r.size_bytes),
       createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
     };

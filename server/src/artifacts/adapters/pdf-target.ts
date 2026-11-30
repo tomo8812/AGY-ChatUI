@@ -66,7 +66,7 @@ type PdfVal =
   | PdfDict;
 
 // Bound expansion across the selected page and its object streams, including intermediate filter output.
-const PDF_EXPANSION_BUDGET_BYTES = 200 * 1024 * 1024;
+const PDF_EXPANSION_BUDGET_BYTES = 512 * 1024 * 1024;
 
 function sha256(data: string | Buffer): string {
   return crypto.createHash('sha256').update(data).digest('hex');

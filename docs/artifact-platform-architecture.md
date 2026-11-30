@@ -1,6 +1,6 @@
 # AGY ChatUI Artifact Platform・対象指定編集・軽量リッチ UI アーキテクチャ仕様書
 
-本書は、`tomo8812/AGY-ChatUI` における統合 Artifact 管理・対象指定型 AI 編集依頼・軽量リッチ UI 基盤・内蔵 Artifact MCP サーバー（22 ツール）の最終アーキテクチャを定義する。
+本書は、`tomo8812/AGY-ChatUI` における統合 Artifact 管理・対象指定型 AI 編集依頼・軽量リッチ UI 基盤・内蔵 Artifact MCP サーバー（21 ツール）の最終アーキテクチャを定義する。
 
 ---
 
@@ -29,7 +29,7 @@ Browser (React + Vite, React.lazy コード分割)
 
 Server (Node.js / Fastify + WebSocket SyncHub + SQLite WAL/FULL)
  ├─ REST Routes (file-routes, project-routes, rich-routes, edit-request-routes)
- ├─ BuiltinArtifactMcpServer (127.0.0.1 Streamable HTTP, Bearer + Origin 403, 22 tools)
+ ├─ BuiltinArtifactMcpServer (127.0.0.1 Streamable HTTP, Bearer + Origin 403, 21 tools)
  │      ▼ すべての永続化・ファイル操作・同期イベントはゲートウェイへ一本化
  ├─ ArtifactService (唯一の Artifact 永続化・版管理・同期ゲートウェイ)
  │   ├─ FormatAdapterRegistry (14 形式アダプター、アダプター間相互依存 0)
@@ -43,7 +43,7 @@ Server (Node.js / Fastify + WebSocket SyncHub + SQLite WAL/FULL)
  │        ├─ server/scripts/artifact_doc_worker.py (OOXML/PDF/画像/メディア処理)
  │        └─ server/scripts/artifact_web_renderer.mjs (Artifact HTML/Mermaid 描画)
  ├─ EditRequestService (対象指定依頼管理・TargetSelector 登録表・再解決エンジン)
- └─ RichContentService (Pure-JS 検証・評価・版管理・2 層 ACP ターン関連付け)
+ └─ RichContentService (Pure-JS 検証・評価・保存・2 層 ACP ターン関連付け)
 ```
 
 ---
@@ -61,8 +61,8 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 | `artifact_commits` | `T0`〜`T7` コミットジャーナル（`private_stage_path`, `prev_blob_sha256`, `new_blob_sha256`, `stage`, `server_boot_id`） |
 | `artifact_idempotency` | `idempotencyKey` の処理中/確定済みレスポンスと再返却時権限検証メタデータ |
 | `artifact_dependencies`, `artifact_dep_propagation_queue`, `artifact_restore_batches` | 依存マニフェスト・永続伝播キュー・依存込みバッチ復元（`failed_partial` 時の未復元親伝播を含む） |
-| `edit_requests` | 対象指定型 AI 編集依頼（`target_selector_json`, `status`: `pending` / `applied_unverified` / `resolved` / `needs_review` / `stale`） |
-| `rich_blocks`, `rich_block_revisions` | 軽量リッチ UI ブロックの永続化・版管理・2 層ターン関連付け（`turn_id`, `tool_call_id`, `confirmed_message_id`, `binding_state`） |
+| `ai_edit_requests` | ファイル対象指定型 AI 編集依頼（`target_kind = 'artifact'`、`selector_json`, `status`: `draft` / `sent` / `applied_unverified` / `resolved` / `needs_review` / `stale`） |
+| `rich_blocks` | 軽量リッチ UI ブロックの生成データ永続化（通常チャット履歴と同等の保持・削除、専用版管理・容量制限なし）と 2 層ターン関連付け（`run_id`, `tool_call_id`, `confirmed_message_id`, `binding_state`） |
 | `sync_events` | ユーザー単位単調連番 `user_seq` による Outbox / WebSocket 再同期イベントログ |
 
 ### 3.2 同一 FS ステージング・`T0`〜`T7` 永続化・復旧マトリクス
@@ -89,7 +89,7 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 | **`Full Runtime`** | `Compact Runtime` + 隔離 Chromium + resvg | 上記に加え HTML/Mermaid のサーバー側ヘッドレス描画・レイアウト検証 |
 
 - `ResourceGovernor`（`server/src/artifacts/resource-governor.ts`）は外部ワーカーの重み付き同時実行予算（`libreoffice`/`chromium` 重み 2、`python`/`ffmpeg`/`resvg` 重み 1）と `/proc/meminfo` 空きメモリ保護を独立管理し、ACP `ExecutionScheduler` に一切干渉しない。
-- `DocWorkerSandbox`（`server/src/artifacts/sandbox-worker.ts`）は `bwrap --unshare-all --unshare-net`・RLIMIT・一時ディレクトリ隔離・出力 `NOFOLLOW` 検証で外部ワーカーを隔離する。
+- `DocWorkerSandbox`（`server/src/artifacts/sandbox-worker.ts`）は `bwrap --unshare-all --unshare-net`・RLIMIT（標準タイムアウト `600,000ms`、大規模エクスポート `1,800,000ms`、出力ファイル上限 `512MB`、Zip 展開総量 `512MB`）・一時ディレクトリ隔離・出力 `NOFOLLOW` 検証で外部ワーカーを隔離する。
 
 ### 4.2 14 形式アダプターと能力 API
 
@@ -99,7 +99,7 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ## 5. 対象指定型 AI 編集依頼とプロジェクト原本保護
 
-- **共通選択登録表 (`server/src/edit-requests/target-resolver.ts`, `web/src/components/shared-ui/pin/`)**: 対象指定対応 13 形式＋軽量リッチ回答の選択方式を単一登録表で管理し、UI・REST・MCP・能力 API が完全に一致する。表外方式（Binary を含む）は新規指定を拒否する。
+- **共通選択登録表 (`shared/target-selection-registry.ts`, `web/src/components/shared-ui/pin/`)**: 対象指定対応 13 ファイル形式の 24 選択方式を単一登録表で管理し、UI・REST・MCP・能力 API が完全に一致する。表外方式（Binary および軽量リッチ回答を含む）は新規指定を拒否する。
 - **再解決とフェイルクローズ**: 要素変更・削除・位置移動・複数一致・座標解決不能など同一性を安全に証明できない場合は自動適用せず `needs_review` / `stale` としてユーザー再確認を要求する。
 - **プロジェクト原本保護**: プロジェクト原本を AI 編集する場合はチャット作業コピー（`source_artifact_id`・`source_base_revision` 保持）を作成する。内蔵 MCP からのプロジェクト原本書込は常に `403 FORBIDDEN` とし、原本更新後の作業コピー反映は `409 ARTIFACT_CONFLICT`＋`ConflictResolverDialog` で差分確認を必須化する。
 - **未確認適用ワークフロー**: `edit_request_mark_applied` は `applied_unverified` のみへ遷移させ、ユーザー明示確認のみで `resolved` とする。
@@ -108,8 +108,9 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ## 6. 軽量リッチ UI 基盤と 2 層 ACP ターン関連付け
 
+- **通常のチャット回答としての扱い**: リッチ回答の生成データは通常のチャット履歴と同等に保存・保持・削除し、再表示時は生成データからブラウザで描画する。既存回答の書き換え・対象指定編集・専用の版管理/復元・ユーザー別専用保存容量上限は設けず、修正依頼は通常チャットで新規回答を生成する。
 - **宣言的スキーマと Pure-TS AST 評価 (`shared/rich-schema.ts`, `server/src/rich/rich-validator.ts`, `web/src/components/shared-ui/RichExprEvaluator.ts`)**: `eval` / `new Function` / 任意 `<script>` / 外部画像 URL 取得を軽量リッチ UI 経路で完全遮断する。
-- **動的上限と評価後検証**: 静的検証に加え、`computed` 循環参照検出（`400 RICH_COMPUTED_CYCLE`）、展開後 2,000 ノード・2,000 SVG 要素・20,000 AST ステップ・128KB 状態の動的上限、および式評価後の SVG / URL / アクション引数検証（Post-Evaluation Validation）を強制する。
+- **静的＋動的上限と評価後検証**: 静的検証（JSON ≤ 4MB、静的ノード ≤ 2,000、ツリー深度 ≤ 32、`repeat` 入れ子深度 ≤ 5、配列点数 ≤ 50,000、静的 SVG 要素 ≤ 5,000、式長 ≤ 4,096 文字）および `computed` 循環参照検出（`400 RICH_COMPUTED_CYCLE`）に加え、展開後 10,000 ノード・10,000 SVG 要素・100,000 AST ステップ・2MB 状態の動的上限、および式評価後の SVG / URL / アクション引数検証（Post-Evaluation Validation）を強制する。
 - **クライアント完結状態管理 (`RichStateStore.ts`)**: 状態キー単位・プロジェクション単位購読により、スライダー・タブ・ソート・式再計算・テーマ切替時にサーバー通信・LLM 要求を 0 件に保つ。
 - **副作用アクション分離 (`RichActionRunner.ts`)**: `onChange`・選択・状態復元からの `RichSideEffectAction` 発火を遮断し、ユーザーの明示クリック/送信時のみ検証付きで実行する。
 - **2 層 ACP ターン関連付け**: `confirmed_by_tool_call`（`confirmed_message_id` 非 NULL）のみ回答直下へ自動添付し、`tentative_sole_turn` / `unattached` は推測昇格・自動添付しない。他ユーザー/他チャット `agy-rich://<blockId>` 参照はサーバー・クライアント双方で無条件拒否する。
@@ -125,9 +126,9 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ---
 
-## 8. 内蔵 Artifact MCP サーバー（22 ツール）
+## 8. 内蔵 Artifact MCP サーバー（21 ツール）
 
-`server/src/mcp/builtin-artifact-mcp.ts` は `127.0.0.1` ループバック限定 Streamable HTTP で 22 ツール（`artifact_*` 13、`edit_request_*` 3、`rich_*` 6）を提供する。
+`server/src/mcp/builtin-artifact-mcp.ts` は `127.0.0.1` ループバック限定 Streamable HTTP で 21 ツール（`artifact_*` 13、`edit_request_*` 3、`rich_*` 5）を提供する。
 
 - **認証・越境防御**: `Host` ヘッダー検証、セッション単位 Bearer トークン（即失効）、`Origin` ヘッダー無条件 `403` 拒否、入口および Stage T3 での 2 回ライブ DB 権限再検証を強制する。
 - **プロンプトインジェクション分離**: `edit_request_get` は `userInstruction` と `untrustedTargetContent`（および必要時の領域 PNG `image`）を厳密分離して返却する。

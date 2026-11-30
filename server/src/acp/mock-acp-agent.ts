@@ -551,7 +551,7 @@ function runAcpServer(): void {
         }));
         try {
           const { tools } = await mcp.listTools();
-          if (tools.length !== 22) throw new Error('The built-in server did not advertise 22 tools');
+          if (tools.length !== 21) throw new Error('The built-in server did not advertise 21 tools');
           if (richReference) {
             const result = await mcp.callTool({ name: 'rich_get', arguments: { blockId: richReference } });
             const content = result.content as Array<{ text?: string }>;

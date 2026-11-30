@@ -703,9 +703,9 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     it('accounts rehypeKatex SVGs in strictRich MarkdownContent (markdown & editable_draft), combines with diagrams, and leaves normal chat unaffected', () => {
       const accounting = new BlockRenderAccounting();
 
-      // 1) Plain math in strictRich Markdown adds 0 SVG elements even when another diagram uses all 2,000
+      // 1) Plain math in strictRich Markdown adds 0 SVG elements even when another diagram uses all 10,000
       const diagCycle = accounting.beginScope('root-chart:lazy', ['k']);
-      addSvgElements(diagCycle, 2000);
+      addSvgElements(diagCycle, 10000);
       const plainMdMarkup = renderToStaticMarkup(
         React.createElement(MarkdownContent, {
           content: 'Inline $x^2 + 1$ and block:\n\n$$\n\\frac{a+b}{c+d}\n$$\n',
@@ -714,9 +714,9 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
         })
       );
       expect(plainMdMarkup).toContain('katex');
-      expect(accounting.getTotals().svgElements).toBe(2000);
+      expect(accounting.getTotals().svgElements).toBe(10000);
 
-      // 2) Stretchy SVG math in strictRich Markdown exceeds 2,000 when combined with the 2,000-element diagram
+      // 2) Stretchy SVG math in strictRich Markdown exceeds 10,000 when combined with the 10,000-element diagram
       expect(() =>
         renderToStaticMarkup(
           React.createElement(MarkdownContent, {
@@ -726,12 +726,12 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
           })
         )
       ).toThrow(/図の表示上限を超えました/);
-      // Failed scope must be cleaned up so total stays at 2,000
-      expect(accounting.getTotals().svgElements).toBe(2000);
+      // Failed scope must be cleaned up so total stays at 10,000
+      expect(accounting.getTotals().svgElements).toBe(10000);
 
-      // 3) Lowering diagram to 1,998 allows the 2-element KaTeX SVG math in Markdown (total = 2,000)
+      // 3) Lowering diagram to 9,998 allows the 2-element KaTeX SVG math in Markdown (total = 10,000)
       const smallerDiag = accounting.beginScope('root-chart:lazy', ['k']);
-      addSvgElements(smallerDiag, 1998);
+      addSvgElements(smallerDiag, 9998);
       const sqrtMdMarkup = renderToStaticMarkup(
         React.createElement(MarkdownContent, {
           content: '$$\n\\sqrt{\\frac{a+b}{c+d}}\n$$\n',
@@ -740,7 +740,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
         })
       );
       expect(sqrtMdMarkup).toContain('<svg');
-      expect(accounting.getTotals().svgElements).toBe(2000);
+      expect(accounting.getTotals().svgElements).toBe(10000);
 
       // 4) Updating draft Markdown to non-SVG math immediately releases the :math scope budget
       renderToStaticMarkup(
@@ -750,7 +750,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
           richSvgAccounting: { accounting, scopePath: 'root-draft:draft-md', deps: ['d'] },
         })
       );
-      expect(accounting.getTotals().svgElements).toBe(1998);
+      expect(accounting.getTotals().svgElements).toBe(9998);
 
       // 5) strictRich WITHOUT richSvgAccounting fails closed when Markdown contains SVG-generating math
       expect(() =>
@@ -775,14 +775,14 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     it('tracks, pauses, and reclaims :math, :md:math, and :md:mmd child scopes under BlockRenderAccounting', () => {
       const accounting = new BlockRenderAccounting();
       const mathCycle = accounting.beginScope('root:math', ['x']);
-      addSvgElements(mathCycle, 1200);
-      expect(accounting.getTotals().svgElements).toBe(1200);
+      addSvgElements(mathCycle, 6200);
+      expect(accounting.getTotals().svgElements).toBe(6200);
 
       const mdMathCycle = accounting.beginScope('root:md:math', ['x']);
       addSvgElements(mdMathCycle, 100);
       const mdCycle = accounting.beginScope('root:md:mmd:1', ['x']);
-      addSvgElements(mdCycle, 600);
-      expect(accounting.getTotals().svgElements).toBe(1900);
+      addSvgElements(mdCycle, 3600);
+      expect(accounting.getTotals().svgElements).toBe(9900);
 
       // Pause parent scope -> marks all child scopes paused
       accounting.setScopePaused('root', true);

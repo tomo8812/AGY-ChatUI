@@ -33,17 +33,17 @@ import {
 } from './rich-svg-contract.js';
 
 export const RICH_LIMITS = {
-  maxJsonBytes: 512 * 1024,
-  maxStaticNodes: 500,
-  maxTreeDepth: 12,
-  maxRepeatNestingDepth: 2,
-  maxArrayPoints: 10_000,
-  maxStaticSvgElements: 1_000,
+  maxJsonBytes: 4 * 1024 * 1024,
+  maxStaticNodes: 2_000,
+  maxTreeDepth: 32,
+  maxRepeatNestingDepth: 5,
+  maxArrayPoints: 50_000,
+  maxStaticSvgElements: 5_000,
   maxExprLength: RICH_MAX_EXPR_LENGTH,
-  maxExpandedNodes: 2_000,
-  maxExpandedSvgElements: 2_000,
+  maxExpandedNodes: 10_000,
+  maxExpandedSvgElements: 10_000,
   maxAstSteps: RICH_MAX_AST_STEPS,
-  maxStateBytes: 128 * 1024,
+  maxStateBytes: 2 * 1024 * 1024,
 } as const;
 
 export interface RichValidationIssue {
@@ -148,7 +148,6 @@ const SIDE_EFFECT_ACTION_TYPES = new Set<RichSideEffectAction['type']>([
   'open_artifact',
   'save_to_artifact',
   'submit_to_chat',
-  'start_pin_edit',
 ]);
 
 const ALLOWED_CHART_TYPES = new Set([
@@ -545,10 +544,6 @@ export function validateRichDocument(
           if (act.requireConfirm !== undefined && typeof act.requireConfirm !== 'boolean') {
             issues.push({ code: 'RICH_INVALID_ACTION', path: `${ap}.requireConfirm`, message: 'Expected a boolean.', severity: 'error' });
           }
-        }
-        if (act.type === 'start_pin_edit' && act.targetNodeId !== undefined &&
-            (typeof act.targetNodeId !== 'string' || !act.targetNodeId.trim())) {
-          issues.push({ code: 'RICH_INVALID_ACTION', path: `${ap}.targetNodeId`, message: 'Expected a node ID.', severity: 'error' });
         }
       } else if (STATE_ACTION_TYPES.has(act.type as RichStateAction['type'])) {
         if (act.type === 'set_state') {

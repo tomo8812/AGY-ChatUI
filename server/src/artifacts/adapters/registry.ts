@@ -972,7 +972,7 @@ export class FormatAdapterRegistry {
 
   getRegisteredTargetBinding(kind: TargetSelectorKind) {
     const registration = getSelectorRegistration(kind);
-    if (!registration || registration.format === 'rich_block') return null;
+    if (!registration) return null;
     const adapter = this.getByFormat(registration.format as ArtifactFormat);
     const hasResolver = adapter instanceof DocumentFormatAdapter
       ? Boolean(DOCUMENT_TARGET_RESOLVERS[kind])

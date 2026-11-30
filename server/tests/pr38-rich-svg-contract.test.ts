@@ -17,13 +17,13 @@ it('counts gradients, stops and the marker/clip child elements in the same block
     scene([marker, clip]),
     inline({ ...scene([gradient(n)]), id: 'other' }),
   ] });
-  expect(validateRichDocument(block(995))).toMatchObject({ valid: true, stats: { staticSvgElements: 1000, expandedSvgElements: 1000 } });
-  expect(validateRichDocument(block(996)).primaryErrorCode).toBe('RICH_SVG_LIMIT_EXCEEDED');
+  expect(validateRichDocument(block(4995))).toMatchObject({ valid: true, stats: { staticSvgElements: 5000, expandedSvgElements: 5000 } });
+  expect(validateRichDocument(block(4996)).primaryErrorCode).toBe('RICH_SVG_LIMIT_EXCEEDED');
   const repeated = (includeLast: boolean) => doc({
-    ...inline(scene([gradient(665)], [{ tag: 'rect', visibleWhen: '$state.includeLast || $index < 2' }])),
+    ...inline(scene([gradient(3332)], [{ tag: 'rect', visibleWhen: '$state.includeLast || $index < 1' }])),
     repeat: { itemsExpr: '$state.items', as: 'item' },
   }, { items: [1, 2, 3], includeLast });
-  expect(validateRichDocument(repeated(false))).toMatchObject({ valid: true, stats: { expandedSvgElements: 2000 } });
+  expect(validateRichDocument(repeated(false))).toMatchObject({ valid: true, stats: { expandedSvgElements: 10000 } });
   expect(validateRichDocument(repeated(true)).primaryErrorCode).toBe('RICH_EXPANDED_SVG_LIMIT_EXCEEDED');
 });
 

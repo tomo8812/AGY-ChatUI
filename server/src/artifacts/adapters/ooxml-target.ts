@@ -13,7 +13,7 @@ const SPREADSHEET = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const OFFICE_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PACKAGE_REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
 // The same archive expansion envelope as the document runtime (§4.2).
-const MAX_PACKAGE_BYTES = 200 * 1024 * 1024;
+const MAX_PACKAGE_BYTES = 512 * 1024 * 1024;
 const MAX_PACKAGE_ENTRIES = 2_000;
 const MAX_COMPRESSION_RATIO = 100;
 // Retain the dense fingerprint for ranges that existing selectors could capture.

@@ -782,27 +782,27 @@ describe('PR 3A Conformance Gap Fixes', () => {
   it('Workstream 5 (Rich UI Global Limits): BlockRenderAccounting enforces block-wide SVG, node, and AST step ceilings across sibling/lazy scopes & partial re-renders', () => {
     const accounting = new BlockRenderAccounting();
 
-    // 1. Two lazy SvgScene scopes each rendering 1,200 SVG elements (each individually <= 2,000) -> fails at 2,001!
+    // 1. Two lazy SvgScene scopes each rendering 6,000 SVG elements (each individually <= 10,000) -> fails at 10,001!
     const sceneA = accounting.beginScope('root-children-0:lazy');
-    for (let i = 0; i < 1200; i++) addNode(sceneA, true);
-    expect(accounting.getTotals().svgElements).toBe(1200);
+    for (let i = 0; i < 6000; i++) addNode(sceneA, true);
+    expect(accounting.getTotals().svgElements).toBe(6000);
 
     const sceneB = accounting.beginScope('root-children-1:lazy');
     expect(() => {
-      for (let i = 0; i < 1200; i++) addNode(sceneB, true);
+      for (let i = 0; i < 6000; i++) addNode(sceneB, true);
     }).toThrow('図の表示上限');
 
     // Removing sceneB frees its partial contribution; re-rendering sceneA 100 times never drifts!
     accounting.removeScope('root-children-1:lazy');
     for (let pass = 0; pass < 100; pass++) {
       const rerunA = accounting.beginScope('root-children-0:lazy');
-      for (let i = 0; i < 1200; i++) addNode(rerunA, true);
+      for (let i = 0; i < 6000; i++) addNode(rerunA, true);
     }
-    expect(accounting.getTotals().svgElements).toBe(1200);
+    expect(accounting.getTotals().svgElements).toBe(6000);
 
     // 2. Cumulative AST steps across baseSteps (computed) + sibling scopes cannot exceed 20,000
     const stepAcc = new BlockRenderAccounting();
-    stepAcc.setBaseSteps(19_980);
+    stepAcc.setBaseSteps(99_980);
     const s1 = stepAcc.beginScope('root-children-0');
     expression('1 + 2 + 3 + 4 + 5', { state: {}, computed: {}, theme: 'light' }, s1);
     const s2 = stepAcc.beginScope('root-children-1');
@@ -810,13 +810,13 @@ describe('PR 3A Conformance Gap Fixes', () => {
       expression('1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10', { state: {}, computed: {}, theme: 'light' }, s2);
     }).toThrow(/AST steps/i);
 
-    // 3. Cumulative nodes across sibling repeat expansions cannot exceed 2,000
+    // 3. Cumulative nodes across sibling repeat expansions cannot exceed 10,000
     const nodeAcc = new BlockRenderAccounting();
     const r1 = nodeAcc.beginScope('root-children-0');
-    for (let i = 0; i < 1500; i++) addNode(r1, false);
+    for (let i = 0; i < 8_000; i++) addNode(r1, false);
     const r2 = nodeAcc.beginScope('root-children-1');
     expect(() => {
-      for (let i = 0; i < 600; i++) addNode(r2, false);
+      for (let i = 0; i < 2_100; i++) addNode(r2, false);
     }).toThrow('表示項目数の上限');
   });
 
@@ -896,7 +896,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     expect(elapsedMs).toBeLessThan(1500);
 
     // Dynamic limits are STILL strictly enforced atomically on subsequent mutations!
-    expect(() => store.set('extraList', Array.from({ length: 2005 }, (_, i) => i))).toThrow();
+    expect(() => store.set('extraList', Array.from({ length: 10005 }, (_, i) => i))).toThrow();
     expect(store.getStateValue('extraList')).toEqual([1, 2, 3]);
   });
 

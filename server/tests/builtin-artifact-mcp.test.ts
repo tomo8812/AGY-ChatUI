@@ -125,7 +125,8 @@ it('enforces loopback headers, token revocation and boundaries over HTTP', async
     const mcp = new Client({ name: 'test', version: '1.0.0' });
     await mcp.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: auth } }));
     try {
-      expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(22);
+      expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(21);
+      expect('rich_update' in BUILTIN_ARTIFACT_TOOLS).toBe(false);
       expect((await mcp.listTools()).tools.map(({ name }) => name).sort()).toEqual(Object.keys(BUILTIN_ARTIFACT_TOOLS).sort());
       const errors = [];
       for (const id of [artifact.id, projectFile.artifact.id, privateFile.artifact.id, randomUUID()]) {

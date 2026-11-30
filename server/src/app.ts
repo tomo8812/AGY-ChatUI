@@ -77,7 +77,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   const artifactService = new ArtifactService(config, db, hub);
   await artifactService.recoverOnStartup();
   const richContentService = new RichContentService(config, db, hub, artifactService);
-  const editRequestService = new EditRequestService(db, hub, artifactService, richContentService);
+  const editRequestService = new EditRequestService(db, hub, artifactService);
 
   const pushService = new PushNotificationService(config, db, hub);
   const quotaService = new QuotaService(config, db, hub);

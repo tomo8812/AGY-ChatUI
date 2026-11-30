@@ -222,7 +222,9 @@ Node.js 24 の単発計測では、上限付近の YAML（511 KiB）で CPU 10 m
 
 ---
 
-## 5. 内蔵 MCP 22 ツール棚卸し（`MCP-01`〜`MCP-22`）
+## 5. 内蔵 MCP 21 ツール棚卸し（`MCP-01`〜`MCP-20`、`MCP-22`）
+
+要件 ID `MCP-21`（旧 `rich_update`）は改訂版設計書に従い廃止（欠番）。
 
 共通実装: `server/src/mcp/builtin-artifact-mcp.ts`, `server/src/mcp/mcp-service.ts`, `web/src/components/McpModal.tsx`
 
@@ -248,7 +250,7 @@ Node.js 24 の単発計測では、上限付近の YAML（511 KiB）で CPU 10 m
 | `MCP-18` | `rich_validate` | **対応済み** | `VERIFIED (REAL RUNTIME)` (`rich-security-negative.test.ts`, `builtin-artifact-mcp.test.ts`) |
 | `MCP-19` | `rich_create` | **対応済み** | `VERIFIED (REAL RUNTIME)`＋`VERIFIED (MOCK / EMULATION)` (`builtin-artifact-mcp.test.ts`) |
 | `MCP-20` | `rich_get` | **対応済み** | `VERIFIED (REAL RUNTIME)`＋`VERIFIED (MOCK / EMULATION)` (`builtin-artifact-mcp.test.ts`) |
-| `MCP-21` | `rich_update` | **対応済み** | `VERIFIED (REAL RUNTIME)` (`builtin-artifact-mcp.test.ts`) |
+| `MCP-21` | `rich_update`（廃止） | **廃止（欠番）** | 改訂版設計書により撤去 |
 | `MCP-22` | `rich_save_as_artifact` | **対応済み** | `VERIFIED (REAL RUNTIME)` (`builtin-artifact-mcp.test.ts`) |
 
 ---
@@ -537,7 +539,7 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 | **`PERF-05`** | `PerUserBlobManager` SHA-256 重複排除＋リース保護付き同期 GC | 同一 64KB ペイロードの重複排除（同一パス・同一 SHA-256）、リース保持中の GC 非削除、全リース解放後の GC 回収を確認 |
 | **`PERF-06`** | `ByteLruCache` 200 件連続投入メモリ上限制御＋単調増加バージョンガード | 256KB 上限下で 200×32KB 投入後も `entryCount <= 8`・`totalBytes <= 256KB` を維持。旧 Revision による上書きを `isStaleArtifactVersion` が確実に遮断 |
 
-### 17.3 全要件 ID 最終トレーサビリティサマリ（設計書 §11.1 全 111 要件）
+### 17.3 全要件 ID 最終トレーサビリティサマリ（設計書 §11.1 全 110 有効要件、`MCP-21` は廃止・欠番）
 
 | カテゴリ | 要件 ID | 最終ステータス | 主検証スイート | 検証区分（§11.2） |
 | --- | --- | --- | --- | --- |
@@ -548,7 +550,7 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 | **D. 軽量リッチ UI 表現・相互連動** | `RICH-01`〜`RICH-08` | **対応済み** | `rich-explicit-actions.test.ts`, `pr3a-rich-catalog.spec.ts`, `pr3a-rich.spec.ts`, `pr38-rich-contract.spec.ts`, `pr3b-workspace-and-chat.spec.ts`, `pr4-final-viewports-and-themes.spec.ts` | `VERIFIED (REAL RUNTIME)` ＋ `VERIFIED (MOCK / EMULATION)` |
 | **E. ACP ターン関連付け・透過性** | `ACP-01`〜`ACP-02` | **対応済み** | `acp-transparency.test.ts`, `builtin-artifact-mcp.test.ts`, `rich-security-negative.test.ts`, `pr3b-workspace-and-chat.spec.ts` | `VERIFIED (MOCK / EMULATION)` ＋ `UNVERIFIED (REQUIRES REAL AGY / PHYSICAL IPHONE)` |
 | **F. 形式別機能・実ファイル互換性** | `FUNC-01`〜`FUNC-15` | **対応済み**（形式固有の設計上非対応は `artifact_capabilities` で明示） | `artifact_doc_worker_test.py`, `adapter-verification.test.ts`, `artifact-capabilities.test.ts`, `pr3a-real.spec.ts`, `pr3b-workspace-and-chat.spec.ts` | `VERIFIED (REAL RUNTIME)` ＋ `VERIFIED (MOCK / EMULATION)`（Microsoft Office デスクトップ実機再開封は `UNVERIFIED`） |
-| **G. 内蔵 MCP 22 ツール契約** | `MCP-01`〜`MCP-22` | **対応済み** | `builtin-artifact-mcp.test.ts`, `mcp-management.test.ts`, `scripts/verify-real-agy-artifact-mcp.mjs` | `VERIFIED (REAL RUNTIME)`（実 `agy` 結合は `UNVERIFIED`） |
+| **G. 内蔵 MCP 21 ツール契約** | `MCP-01`〜`MCP-20`、`MCP-22`（`MCP-21` 廃止） | **対応済み** | `builtin-artifact-mcp.test.ts`, `mcp-management.test.ts`, `scripts/verify-real-agy-artifact-mcp.mjs` | `VERIFIED (REAL RUNTIME)`（実 `agy` 結合は `UNVERIFIED`） |
 | **H. UI/UX・レスポンシブ・情報分離** | `UX-01`〜`UX-10` | **対応済み** | `ui-layout-and-zoom.spec.ts`, `pr4-final-viewports-and-themes.spec.ts`, `pr3b-workspace-and-chat.spec.ts`, `frontend-architecture-conformance.test.ts`, `pr3b-integration.test.ts` | `VERIFIED (MOCK / EMULATION)`（Chromium PC 5 解像度・WebKit iPhone 3 解像度・ライト/ダーク）＋ `VERIFIED (REAL RUNTIME)`（静的監査）＋ `UNVERIFIED (REQUIRES REAL AGY / PHYSICAL IPHONE)`（物理 iPhone 実機） |
 | **I. 性能・低リソース動作** | `PERF-01`〜`PERF-06` | **対応済み** | `pr4-performance-audit.test.ts`, `zoom-performance.spec.ts`, `viewer-cache.test.ts` | `VERIFIED (REAL RUNTIME)` ＋ `VERIFIED (MOCK / EMULATION)` |
 | **J. セキュリティ・隔離** | `SEC-01`〜`SEC-10` | **対応済み** | `auth-and-rbac.test.ts`, `sandbox-and-drafts.test.ts`, `builtin-artifact-mcp.test.ts`, `rich-security-negative.test.ts`, `artifact-core-durability.test.ts`, `artifact_doc_worker_test.py` | `VERIFIED (REAL RUNTIME)` |
@@ -558,7 +560,7 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 
 1. **実 `agy acp` 結合確認（実稼働ホスト向け）**:
    - 実行コマンド: `AGY_REAL_TEST=1 node scripts/verify-real-agy-artifact-mcp.mjs`
-   - 確認観点: (a) 内蔵 MCP 22 ツール認識と権限フロー、(b) `artifact_render` PNG 画像参照、(c) `agy-rich://` リッチ回答と通常 Markdown の混在生成、(d) 外部 MCP サーバー併用時の非干渉、(e) `session/load`・`session/resume` 後の履歴整合、(f) `--disable-telemetry` 付与および応答テキスト非改変。
+   - 確認観点: (a) 内蔵 MCP 21 ツール認識と権限フロー、(b) `artifact_render` PNG 画像参照、(c) `agy-rich://` リッチ回答と通常 Markdown の混在生成、(d) 外部 MCP サーバー併用時の非干渉、(e) `session/load`・`session/resume` 後の履歴整合、(f) `--disable-telemetry` 付与および応答テキスト非改変。
 2. **物理 iPhone（iOS Safari / PWA）実機確認チェックリスト**:
    - [ ] iPhone SE / Standard / Pro Max 実機の Safari およびホーム画面追加 PWA モードでヘッダー・コマンドバー・タブ・バッジの折り返しや横欠けがないこと。
    - [ ] 横長 PDF・画像・Mermaid・HTML ビューアーで二本指ピンチズーム・慣性スクロール・ダブルタップ拡大が破綻しないこと。
@@ -566,3 +568,23 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
    - [ ] ライト/ダークテーマ切替時に SVG・グラフ・コントラスト・セーフエリア（`env(safe-area-inset-*)`）が適切に描画されること。
 3. **実 Microsoft Office デスクトップアプリ確認（任意・実機向け）**:
    - [ ] 生成・編集済み PPTX / DOCX / XLSX を Microsoft PowerPoint / Word / Excel で開き、修復警告なしで閲覧・再編集・数式再計算ができること。
+
+---
+
+## 18. 改訂版設計書適合（リッチ回答の簡素化・専用管理の廃止・固定制限値の緩和）
+
+PR #40 最新 HEAD（`449d652add3b353e0b8d2035ced04121f34fc83b`）に対し、改訂版設計書の以下 3 方針を全面反映した。
+
+1. **リッチ回答の通常チャット回答化と廃止実装の撤去**:
+   - 内蔵 MCP から `rich_update`（要件 ID `MCP-21` 廃止・欠番）を撤去し、21 ツール（Artifact 13 + 対象指定 3 + 軽量リッチ UI 5）へ統一。
+   - `RichContentService`・`rich-routes.ts`・`database.ts` から `updateBlock`、`listRevisions`、`rich_block_revisions` テーブル作成・書込、ユーザー別保存容量上限（`richContentMaxMb` / `RICH_QUOTA_EXCEEDED`）、および `PATCH /api/chats/:chatId/rich-blocks/:blockId`・`POST /api/chats/:chatId/rich-blocks/:blockId/inspect-target` を撤去。既存 DB に旧列（`rich_blocks.size_bytes` / `revision`）や旧 `ai_edit_requests(target_kind='rich_block')` 行が残存していても非破壊で動作する互換性を確保。
+   - `shared/rich-schema.ts`・`rich-validator.ts`・`RichActionRunner.ts` から `start_pin_edit` を撤去（全 9 アクション）。
+   - `shared/target-selection-registry.ts`・`target-selector-schema.ts`・`EditRequestService`・`edit-request-routes.ts`・`RichBlockCard.tsx`・`workspace.ts` からリッチ回答用 5 種セレクター（`rich_block` / `rich_node` / `rich_repeat_item` / `rich_chart_series` / `rich_table_cell`）、`server/src/edit-requests/target-resolver.ts`、およびリッチ回答の AI 編集依頼 UI を撤去し、対象指定編集を 13 ファイル形式・24 方式へ統一。
+2. **固定制限値の緩和（改訂規範値への整合）**:
+   - 外部ワーカー（`config.ts`, `sandbox-worker.ts`, `document-worker.ts`, `artifact_doc_worker.py`, `ooxml-target.ts`, `pdf-target.ts`, `render-cache.ts`）: 標準タイムアウト `600,000ms`（10 分）、大規模エクスポート `1,800,000ms`（30 分）、Zip 展開総量・出力ファイル・`RLIMIT_FSIZE` 上限 `512MB`。
+   - 軽量リッチ UI（`rich-validator.ts`, `rich-expr-evaluator.ts`, `RichActionRunner.ts`）: JSON `4MB`、静的ノード `2,000`、ツリー深度 `32`、`repeat` 入れ子深度 `5`、配列点数 `50,000`、静的 SVG `5,000`、式長 `4,096` 文字、展開後ノード `10,000`、展開後 SVG `10,000`、AST 評価ステップ `100,000`、実行時 `state` `2MB`。
+3. **検証結果（`VERIFIED (REAL RUNTIME)`）**:
+   - `npm run typecheck`・`npm run build`（`web` 本番ビルド + `production-boundary` + `server` ビルド）: **0 errors**。
+   - `server/tests/revised-design-conformance.test.ts` にて、廃止機能の拒否、緩和済み制限値の境界値・実用的入力（旧上限超・新上限内）の受理および新上限超過の拒否、旧スキーマ DB からの非破壊互換を検証済み。
+   - 関連回帰テスト群（`builtin-artifact-mcp.test.ts`, `target-selection-registry-conformance.test.ts`, `rich-security-negative.test.ts`, `rich-explicit-actions.test.ts`, `rich-state-store.test.ts`, `pr3a-conformance-gaps.test.ts`, `pr3b-integration.test.ts`, `pr38-edit-request-contract.test.ts`, `pr38-rich-svg-contract.test.ts`, `pr38-audit-round2-fixes.test.ts`, `pr38-audit-round4-fixes.test.ts`, `pr4-performance-audit.test.ts`, `architecture-conformance.test.ts`, `frontend-architecture-conformance.test.ts`, `artifact-core-durability.test.ts`）全件合格（Python `lxml`・Full Runtime 依存テストは本 Base 環境では未導入のため対象外）。
+

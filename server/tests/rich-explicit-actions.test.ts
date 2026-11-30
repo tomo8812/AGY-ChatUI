@@ -7,16 +7,17 @@ afterEach(()=>vi.unstubAllGlobals());
 describe('Explicit rich actions',()=>{
   it('runs state actions and authorized explicit effects, not implicit state events',async()=>{
     const store=makeStore();
-    const copy=vi.fn(async()=>{}),open=vi.fn(),save=vi.fn(),send=vi.fn(),pin=vi.fn();
+    const copy=vi.fn(async()=>{}),open=vi.fn(),save=vi.fn(),send=vi.fn();
     vi.stubGlobal('navigator',{clipboard:{writeText:copy}});
     vi.stubGlobal('window',{confirm:vi.fn(()=>true),open});
-    const host:RichActionHost={authorizeArtifact:id=>id==='allowed',openArtifact:open,saveArtifact:save,submitToChat:send,startPinEdit:pin};
-    await runExplicitRichActions([{type:'increment_state',key:'value',deltaExpr:'2'},{type:'copy_text',textExpr:'concat("Value ", $state.value)'},{type:'open_external_url',urlExpr:'"https://example.com/"'},{type:'open_artifact',artifactIdExpr:'"allowed"'},{type:'save_to_artifact',filenameExpr:'"notes.md"',format:'md',contentExpr:'"test"'},{type:'submit_to_chat',textExpr:'"test"'},{type:'start_pin_edit',targetNodeId:'text'}],store,store.context(),host);
+    const host:RichActionHost={authorizeArtifact:id=>id==='allowed',openArtifact:open,saveArtifact:save,submitToChat:send};
+    await runExplicitRichActions([{type:'increment_state',key:'value',deltaExpr:'2'},{type:'copy_text',textExpr:'concat("Value ", $state.value)'},{type:'open_external_url',urlExpr:'"https://example.com/"'},{type:'open_artifact',artifactIdExpr:'"allowed"'},{type:'save_to_artifact',filenameExpr:'"notes.md"',format:'md',contentExpr:'"test"'},{type:'submit_to_chat',textExpr:'"test"'}],store,store.context(),host);
     expect(copy).toHaveBeenCalledWith('Value 2');
     expect(open).toHaveBeenCalledWith('https://example.com/','_blank','noopener,noreferrer');
     expect(open).toHaveBeenCalledWith('allowed');
     expect(save).toHaveBeenCalledWith('notes.md','md','test');
-    expect(send).toHaveBeenCalledWith('test');expect(pin).toHaveBeenCalledWith('text', { state: { value: 2 }, theme: 'light' });
+    expect(send).toHaveBeenCalledWith('test');
+    await expect(runExplicitRichActions([{type:'start_pin_edit',targetNodeId:'text'} as unknown as never],store,store.context(),host)).rejects.toThrow();
   });
   it('cancels a chain when confirmation is denied',async()=>{
     const store=makeStore(),send=vi.fn(),save=vi.fn(),confirm=vi.fn(()=>false);

@@ -1045,14 +1045,14 @@ print("XLSX_B03_B04_OK")
     expect(countSvgSceneElement({ tooltip: 'Tip' })).toBe(2);
     expect(countSvgSceneElement({})).toBe(1);
 
-    // 1,001 elements with tooltips = 2,002 SVG elements -> exceeds 2,000 limit!
+    // 2,501 elements with tooltips = 5,002 SVG elements -> exceeds 5,000 static SVG limit!
     const sceneDoc: RichDocumentV1 = {
       schemaVersion: 1,
       root: {
         id: 'scene',
         type: 'svg_scene',
         viewBox: '0 0 100 100',
-        elements: Array.from({ length: 1001 }, (_, i) => ({
+        elements: Array.from({ length: 2501 }, (_, i) => ({
           id: `r${i}`,
           tag: 'rect',
           attrs: { x: 0, y: 0, width: 1, height: 1 },

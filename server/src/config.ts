@@ -19,7 +19,6 @@ export interface AppConfig {
   artifactHistoryRoot: string;
   artifactHistoryMaxMb: number;
   artifactCacheMaxMb: number;
-  richContentMaxMb: number;
   allowUnsandboxedDocWorkers: boolean;
   installDocRuntime: string;
   docWorkerBudget: number | null;
@@ -105,14 +104,13 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     artifactHistoryRoot: path.join(dataRoot, 'artifact-history'),
     artifactHistoryMaxMb: parsePositiveInt(process.env.ARTIFACT_HISTORY_MAX_MB, 512),
     artifactCacheMaxMb: parsePositiveInt(process.env.ARTIFACT_CACHE_MAX_MB, 512),
-    richContentMaxMb: parsePositiveInt(process.env.RICH_CONTENT_MAX_MB, 256),
     allowUnsandboxedDocWorkers: parseBool(process.env.ALLOW_UNSANDBOXED_DOC_WORKERS, false),
     installDocRuntime: (process.env.INSTALL_DOC_RUNTIME ?? 'auto').trim().toLowerCase(),
     docWorkerBudget: process.env.ARTIFACT_WORKER_BUDGET
       ? parsePositiveInt(process.env.ARTIFACT_WORKER_BUDGET, 2)
       : null,
-    docWorkerTimeoutMs: parsePositiveInt(process.env.ARTIFACT_WORKER_TIMEOUT_MS, 30_000),
-    docWorkerExportTimeoutMs: parsePositiveInt(process.env.ARTIFACT_WORKER_EXPORT_TIMEOUT_MS, 60_000),
+    docWorkerTimeoutMs: parsePositiveInt(process.env.ARTIFACT_WORKER_TIMEOUT_MS, 600_000),
+    docWorkerExportTimeoutMs: parsePositiveInt(process.env.ARTIFACT_WORKER_EXPORT_TIMEOUT_MS, 1_800_000),
     minMemAvailableMb: parsePositiveInt(process.env.ARTIFACT_MIN_MEM_AVAILABLE_MB, 400),
     builtinSkillsDir: path.resolve(process.env.BUILTIN_SKILLS_DIR ?? path.join(repoRoot, 'builtin-skills')),
     docRuntimeDir: path.resolve(process.env.DOC_RUNTIME_DIR ?? '/opt/agy-doc-runtime'),

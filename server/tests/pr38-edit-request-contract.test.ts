@@ -171,43 +171,6 @@ it('validates source pins through REST, rolls back reorder and state events, and
   otherDevice.closeWs();
 }, 50_000);
 
-it('rolls back RichBlock revalidation with its event and migrates a legacy invalid selector safely', async () => {
-  const srv = await createTestServer();
-  cleanups.push(srv.cleanup);
-  const { ctx } = srv;
-  const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-  const { data: { chat: { id: chatId } } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich request' });
-  const before = { id: 'r', type: 'text' as const, content: 'old' };
-  const document = { schemaVersion: 1 as const, root: before };
-  const { block } = ctx.richContentService.createBlock({ userId, chatId, document });
-  const input = { userId, chatId, richBlockId: block.id, targetKind: 'rich_block' as const, instruction: 'change' };
-  const selector = { kind: 'rich_node', baseRevision: 1, blockId: block.id, nodeId: 'r', expectedNodeType: 'text', expectedNodeFingerprint: hash(canonicalJson(before)) };
-  const request = await ctx.editRequestService.createRequest({ ...input, selector });
-  const legacy = await ctx.editRequestService.createRequest({ ...input, selector });
-  ctx.db.db.prepare("UPDATE ai_edit_requests SET selector_json = json_remove(selector_json, '$.expectedNodeFingerprint') WHERE id = ?").run(legacy.id);
-  new EditRequestService(ctx.db, ctx.hub, ctx.artifactService, ctx.richContentService);
-  expect(ctx.editRequestService.getRequest(userId, chatId, legacy.id)?.status).toBe('needs_review');
-
-  const insert = ctx.db.insertSyncEventInTx.bind(ctx.db);
-  const latest = ctx.db.getLatestUserSyncSeq(userId);
-  const fault = vi.spyOn(ctx.db, 'insertSyncEventInTx').mockImplementation(event => {
-    const envelope = insert(event);
-    if (event.type === 'edit_request.updated') throw Error('event insert fault');
-    return envelope;
-  });
-  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const patch = { ...before, content: 'new' };
-  ctx.richContentService.updateBlock({ userId, chatId, blockId: block.id, expectedRevision: 1, document: { ...document, root: patch } });
-  expect(logged).toHaveBeenCalled();
-  expect(ctx.editRequestService.getRequest(userId, chatId, request.id)?.status).toBe('draft');
-  expect(ctx.db.getLatestUserSyncSeq(userId)).toBe(latest + 1); // Only the RichBlock update committed.
-  fault.mockRestore();
-  expect(ctx.editRequestService.revalidateForRichBlock(userId, chatId, block.id)).toEqual([
-    expect.objectContaining({ id: request.id, status: 'needs_review' }),
-  ]);
-  expect(ctx.db.getLatestUserSyncSeq(userId)).toBe(latest + 2);
-}, 15_000);
-
 it('rechecks memory after a queued heavy worker gets its slot and releases the slot on 503', async () => {
   let available = 800;
   const governor = new ResourceGovernor({ ...loadConfig(), docWorkerBudget: 2, minMemAvailableMb: 400 }, () => available);
@@ -306,7 +269,7 @@ it('uses Base ChatUI media duration and verifies the exact time range against so
   await expect.poll(() => ctx.db.getActiveRunForChat(userId, chatId), { timeout: 12_000 }).toBeNull();
 });
 
-it('validates persisted rich state and resolves a table cell against its captured state and row order', async () => {
+it('validates persisted rich state and rejects abolished rich_block edit requests', async () => {
   const srv = await createTestServer();
   cleanups.push(srv.cleanup);
   const { ctx } = srv;
@@ -320,20 +283,12 @@ it('validates persisted rich state and resolves a table cell against its capture
   const { block } = ctx.richContentService.createBlock({ userId, chatId, document });
   const statePath = `/api/chats/${chatId}/rich-blocks/${block.id}/ui-state`;
   expect((await client.request('PUT', statePath, { uiState: { undeclared: true } })).status).toBe(400);
-  expect((await client.request('PUT', statePath, { uiState: { items: [...rows].reverse() }, theme: 'dark', expectedRevision: 1 })).status).toBe(200);
-  const request = await ctx.editRequestService.createRequest({
-    userId, chatId, targetKind: 'rich_block', richBlockId: block.id, instruction: 'Update first row',
+  expect((await client.request('PUT', statePath, { uiState: { items: [...rows].reverse() }, theme: 'dark' })).status).toBe(200);
+  expect((await client.request('POST', `/api/chats/${chatId}/edit-requests`, {
+    targetKind: 'rich_block', richBlockId: block.id, instruction: 'Update first row',
     selector: { kind: 'rich_table_cell', baseRevision: 1, blockId: block.id, tableNodeId: 'table',
       row: 0, col: 'value', expectedCellHash: hash('same') },
-    viewStateSnapshot: { state: { items: rows }, theme: 'dark' },
-  });
-  expect(request.selector.expectedRowHash).toBe(hash(canonicalJson(rows[0])));
-  expect((await ctx.editRequestService.resolveRequestTarget(request)).status).toBe('resolved');
-
-  ctx.richContentService.updateBlock({ userId, chatId, blockId: block.id, expectedRevision: 1, document: {
-    ...document, root: { ...document.root, rows: [...rows].reverse() },
-  } });
-  expect(ctx.editRequestService.getRequest(userId, chatId, request.id)?.status).toBe('needs_review');
+  })).status).toBe(400);
 });
 
 
@@ -346,129 +301,6 @@ it('uses the root SVG viewBox to reject targets outside its visible coordinate r
   expect(adapter.resolveTarget(bytes, selector, meta).status).toBe('resolved');
   expect(adapter.resolveTarget(bytes, { ...selector, rectViewBox: [-10, -20, 50.01, 60] }, meta))
     .toMatchObject({ status: 'needs_review', reason: 'svg_region_out_of_bounds' });
-});
-
-it('rechecks dynamic Rich node display against the saved view and base revision and rejects abolished rich_svg_element', async () => {
-  const srv = await createTestServer();
-  cleanups.push(srv.cleanup);
-  const { ctx } = srv;
-  const client = new TestApiClient(srv.baseUrl);
-  const { data: { user } } = await client.request<{ user: { id: string } }>('POST', '/api/auth/register', {
-    username: 'rich-fingerprint', displayName: 'Rich fixture', password: 'password123',
-  });
-  const userId = user.id;
-  seedAuthenticatedMockProfile(ctx, userId);
-  const { data: { chat: { id: chatId } } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich target identity' });
-  const text = { id: 'summary', type: 'text' as const, content: { expr: 'formatNumber($computed.total)' } };
-  const circle = { id: 'mark', tag: 'circle' as const, attrs: { cx: 15, cy: 15, r: { expr: '$computed.total' } } };
-  const plot = { id: 'plot', type: 'svg_scene' as const, viewBox: '0 0 30 30', elements: [circle] };
-  const document = {
-    schemaVersion: 1 as const, state: { value: 2, unrelated: 5 },
-    computed: { total: '$state.value + 1' },
-    root: { id: 'root', type: 'stack' as const, direction: 'col' as const, children: [text, plot] },
-  };
-  const { block } = ctx.richContentService.createBlock({ userId, chatId, document });
-  const viewStateSnapshot = { state: { value: 4 }, theme: 'dark' };
-  const makeRequest = (selector: { kind: string; [key: string]: unknown }) => ctx.editRequestService.createRequest({
-    userId, chatId, richBlockId: block.id, targetKind: 'rich_block', instruction: 'Confirm selected display',
-    selector: { ...selector, kind: selector.kind, baseRevision: 1, blockId: block.id }, viewStateSnapshot,
-  });
-  const node = await makeRequest({ kind: 'rich_node', nodeId: text.id, expectedNodeType: text.type,
-    expectedNodeFingerprint: hash(canonicalJson(text)) });
-  await expect(makeRequest({
-    kind: 'rich_svg_element', svgNodeId: plot.id, elementId: circle.id, expectedTag: circle.tag,
-    expectedElementFingerprint: hash(canonicalJson(circle)),
-  })).rejects.toMatchObject({ statusCode: 400 });
-  ctx.richContentService.updateBlock({ userId, chatId, blockId: block.id, expectedRevision: 1, patchState: { unrelated: 12 } });
-  expect(await ctx.editRequestService.resolveRequestTarget(node)).toMatchObject({ status: 'resolved' });
-  ctx.richContentService.updateBlock({ userId, chatId, blockId: block.id, expectedRevision: 2,
-    document: { ...document, computed: { total: '$state.value + 2' } } });
-  expect(node.viewStateSnapshot).toEqual(viewStateSnapshot);
-  expect(await ctx.editRequestService.resolveRequestTarget(node)).toMatchObject({ status: 'needs_review' });
-});
-
-it('anchors rich chart, repeat and table selections to their evaluated display', async () => {
-  const server = await createTestServer();
-  cleanups.push(server.cleanup);
-  const { client, userId } = await registerAndBindAgy(server.baseUrl, 'display-owner', 'user:display-owner@gmail.com');
-  const { data: { chat: { id: chatId } } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Display identity' });
-  const { richContentService: rich, editRequestService: requests } = server.ctx;
-  const item = { id: 'first', value: 4 };
-  const series = { key: 'value', label: 'Amount', sourceId: 'market', data: [4, 5] };
-  const chart = { id: 'chart', type: 'chart', chartType: 'bar', categories: ['March', 'April'], series: [series], yAxis: { unit: 'JPY' } };
-  const repeat = { id: 'repeat', type: 'text', content: { expr: 'formatNumber($item.value + $computed.adjustment)' },
-    repeat: { itemsExpr: '$state.items', as: 'item', keyField: 'id' } };
-  const table = { id: 'table', type: 'data_table', columns: [{ key: 'value', label: 'Amount', format: 'number', unit: 'JPY' }], rows: [item] };
-  const document = {
-    schemaVersion: 1, sources: [{ id: 'market', name: 'Market report', fetchedAt: '2026-11-25T12:00:00Z' }], state: { items: [item], unrelated: 0 }, computed: { adjustment: '1' },
-    root: { id: 'root', type: 'stack', direction: 'col', children: [chart, repeat, table] },
-  };
-  const { block } = rich.createBlock({ userId, chatId, document });
-  const create = (selector: { kind: string; [key: string]: unknown }) => requests.createRequest({
-    userId, chatId, targetKind: 'rich_block', richBlockId: block.id, instruction: 'Update selected content',
-    selector: { ...selector, baseRevision: 1, blockId: block.id },
-    viewStateSnapshot: { state: { unrelated: 2 }, theme: 'dark' },
-  });
-  const chartRequest = await create({
-    kind: 'rich_chart_series', chartNodeId: chart.id, dataIndex: 0, seriesKey: series.key,
-    expectedSeriesFingerprint: hash(canonicalJson(series)),
-  });
-  const repeatRequest = await create({
-    kind: 'rich_repeat_item', repeatNodeId: repeat.id, itemIndex: 0, itemKey: item.id,
-    expectedItemHash: hash(canonicalJson(item)), expectedListOrderHash: hash(canonicalJson([item.id])),
-  });
-  const tableRequest = await create({
-    kind: 'rich_table_cell', tableNodeId: table.id, row: 0, col: 'value', expectedCellHash: hash('4'),
-  });
-  const all = [chartRequest, repeatRequest, tableRequest];
-  expect((await client.request('POST', `/api/chats/${chatId}/edit-requests/send-batch`, {
-    requestIds: all.map(request => request.id), clientMessageId: randomUUID(),
-  })).status).toBe(200);
-  const binding = await server.ctx.mcpService.bindBuiltinArtifactServer({ userId, chatId, tentativeTurn: () => null }, []);
-  const { url, headers } = binding!.server;
-  const mcp = new Client({ name: 'rich-capture', version: '1' });
-  await mcp.connect(new StreamableHTTPClientTransport(new URL(url), {
-    requestInit: { headers: Object.fromEntries(headers.map(({ name, value }) => [name, value])) },
-  }));
-  try {
-    const result = await mcp.callTool({ name: 'edit_request_get', arguments: { requestId: chartRequest.id } });
-    const [text] = result.content as Array<{ text: string }>;
-    const payload = JSON.parse(text.text);
-    expect(payload).toMatchObject({ userInstruction: 'Update selected content',
-      untrustedTargetContent: { viewStateSnapshot: { state: { unrelated: 2 }, theme: 'dark' } },
-      reResolution: { status: 'resolved' },
-    });
-    expect(payload.reResolution).not.toHaveProperty('resolvedSnippet');
-    expect(JSON.parse(payload.untrustedTargetContent.selectedContentSnapshot)).toMatchObject({
-      label: 'Amount', data: { x: 'March', y: 4 }, sources: document.sources,
-    });
-  } finally {
-    await mcp.close();
-  }
-  rich.updateBlock({ userId, chatId, blockId: block.id, expectedRevision: 1, patchState: { unrelated: 1 } });
-  for (const request of all) {
-    expect(request.selector.expectedDisplayFingerprint).toMatch(/^[0-9a-f]{64}$/);
-    expect(await requests.resolveRequestTarget(request)).toMatchObject({ status: 'resolved' });
-  }
-  rich.updateBlock({ userId, chatId, blockId: block.id, expectedRevision: 2, document: {
-    ...document, sources: [{ ...document.sources[0], fetchedAt: '2026-11-26T12:00:00Z' }],
-  } });
-  expect(await requests.resolveRequestTarget(chartRequest)).toMatchObject({ status: 'needs_review' });
-  rich.updateBlock({ userId, chatId, blockId: block.id, expectedRevision: 3, document: {
-    ...document, computed: { adjustment: '2' }, root: { ...document.root, children: [
-      { ...chart, categories: [...chart.categories].reverse(), yAxis: { unit: 'USD' } },
-      repeat,
-      { ...table, columns: [{ ...table.columns[0], label: 'Ratio', format: 'percent' }] },
-    ] },
-  } });
-  for (const request of all) {
-    expect(await requests.resolveRequestTarget(request)).toMatchObject({ status: 'needs_review' });
-  }
-  rich.updateBlock({ userId, chatId, blockId: block.id, expectedRevision: 4, document: {
-    ...document, root: { ...document.root, children: [chart, { ...repeat, content: 'Replacement template' }, table] },
-  } });
-  expect(await requests.resolveRequestTarget(repeatRequest)).toMatchObject({ status: 'needs_review', reason: 'repeat_display_changed' });
-
 });
 
 it('returns a verified PPTX point crop as an MCP image and retains the target in Base ChatUI', async () => {
@@ -523,31 +355,4 @@ it('returns a verified PPTX point crop as an MCP image and retains the target in
     await mcp.close();
   }
   await expect.poll(() => ctx.db.getActiveRunForChat(userId, chatId), { timeout: 12_000 }).toBeNull();
-});
-
-it('requires reconfirmation when the same rich node is moved to a different tab', async () => {
-  const { resolveRichBlockTarget } = await import('../src/edit-requests/target-resolver.js');
-  const node = { id: 'record', type: 'text' as const, content: 'Same value' };
-  const document = {
-    schemaVersion: 1 as const,
-    root: { id: 'tabs', type: 'tabs' as const, items: [
-      { id: 'first', label: 'Quarter', content: [node] }, { id: 'second', label: 'Quarter', content: [] },
-    ] },
-  };
-  const block = {
-    id: 'block', revision: 1, document, userId: 'user', chatId: 'chat',
-    confirmedMessageId: null, tentativeMessageId: null, runId: null, toolCallId: null,
-    bindingState: 'unattached' as const, createdSeq: 1, schemaVersion: 1, title: 'Report', uiStateSnapshot: null,
-    referencedArtifactIds: [], sizeBytes: 0, createdAt: 0, updatedAt: 0,
-  };
-  const selector = { kind: 'rich_node', baseRevision: 1, blockId: block.id, nodeId: node.id,
-    expectedNodeType: node.type, expectedNodeFingerprint: hash(canonicalJson(node)) };
-  expect(resolveRichBlockTarget(block, selector)).toMatchObject({ status: 'resolved' });
-  const moved = {
-    ...document, root: { ...document.root, items: [
-      { ...document.root.items[0], content: [] }, { ...document.root.items[1], content: [node] },
-    ] },
-  };
-  expect(resolveRichBlockTarget({ ...block, revision: 2, document: moved }, selector, undefined, undefined, document))
-    .toMatchObject({ status: 'needs_review' });
 });

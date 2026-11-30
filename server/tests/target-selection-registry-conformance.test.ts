@@ -85,11 +85,9 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
     }
 
     const richCaps = srv.ctx.richContentService.getCapabilities();
-    expect(richCaps.targetSelectors).toEqual(
-      getRegisteredSelectorsForFormat('rich_block').map((entry) => entry.kind),
-    );
-    expect(richCaps.targetSelectors).not.toContain('rich_svg_element');
-    expect(TARGET_SELECTOR_REGISTRY).toHaveLength(29);
+    expect('targetSelectors' in richCaps).toBe(false);
+    expect(richCaps.sideEffectActions).not.toContain('start_pin_edit');
+    expect(TARGET_SELECTOR_REGISTRY).toHaveLength(24);
   });
 
   it('rejects all abolished selector kinds for new requests while preserving saved history and allowing reconfirmation', async () => {
@@ -99,8 +97,8 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
     const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'selector-user', 'user:selector@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Selector lifecycle' })).data.chat.id;
 
-    // 1. All abolished kinds are rejected by targetSelectorSchema
-    for (const kind of DEPRECATED_SELECTOR_KINDS) {
+    // 1. All abolished kinds (including former rich_* selectors) are rejected by targetSelectorSchema
+    for (const kind of [...DEPRECATED_SELECTOR_KINDS, 'rich_block', 'rich_node', 'rich_repeat_item', 'rich_chart_series', 'rich_table_cell']) {
       expect(targetSelectorSchema.safeParse({ kind, baseRevision: 1 }).success).toBe(false);
     }
 
@@ -136,10 +134,10 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
     const now = Date.now();
     ctx.db.db.prepare(`
       INSERT INTO ai_edit_requests (
-        id, user_id, chat_id, target_kind, artifact_id, rich_block_id, format,
+        id, user_id, chat_id, target_kind, artifact_id, format,
         base_revision, selector_json, instruction, selected_content_snapshot,
         status, sort_order, created_at, updated_at
-      ) VALUES (?, ?, ?, 'artifact', ?, NULL, 'markdown', 1, ?, ?, ?, 'draft', 1, ?, ?)
+      ) VALUES (?, ?, ?, 'artifact', ?, 'markdown', 1, ?, ?, ?, 'draft', 1, ?, ?)
     `).run(
       legacyId,
       userId,

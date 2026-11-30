@@ -253,7 +253,7 @@ export class RenderCacheManager {
               stagedInputPath,
             ],
             {
-              timeout: 30_000,
+              timeout: this.config.docWorkerTimeoutMs,
               env: { ...process.env, SAL_USE_VCLPLUGIN: 'svp' },
             }
           );

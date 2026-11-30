@@ -110,7 +110,7 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
       actorKind: 'ai',
       actorId: 'mcp',
     });
-    expect(rich.block.revision).toBe(1);
+    expect(rich.block.id).toBeTruthy();
     const elapsedMs = performance.now() - t0;
     expect(elapsedMs).toBeLessThan(5000);
 

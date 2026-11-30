@@ -61,7 +61,6 @@ const children:RichNode[]=[
   button('url-action','Open source link',{type:'open_external_url',urlExpr:'"https://example.test/source"'}),
   button('artifact-action','Open artifact',{type:'open_artifact',artifactIdExpr:'"fixture-artifact"'}),
   button('send-action','Send result',{type:'submit_to_chat',textExpr:'$state.memo'}),
-  button('pin-action','Pin result',{type:'start_pin_edit',targetNodeId:'chart'}),
   button('reset-action','Reset result',{type:'reset_state'}),
 ];
 
@@ -145,10 +144,9 @@ test('browser renders the rich UI node catalog and runs each explicit action',as
   await page.getByRole('button',{name:'Open artifact'}).click();
   await clickConfirm('ファイルに保存',true);
   await clickConfirm('Send result',true);
-  await page.getByRole('button',{name:'Pin result'}).click();
   await expect.poll(()=>page.evaluate(()=>window.__pr3aActionLog)).toEqual([
     ['copy','Reference text'],['url','https://example.test/source'],['artifact','fixture-artifact'],
-    ['save','draft.md','md','**Draft result**'],['submit','Review all readings'],['pin','chart'],
+    ['save','draft.md','md','**Draft result**'],['submit','Review all readings'],
   ]);
   await page.getByRole('button',{name:'Reset result'}).click();
   await expect(page.getByRole('slider')).toHaveValue('2');

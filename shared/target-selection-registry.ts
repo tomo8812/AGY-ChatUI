@@ -35,8 +35,7 @@ export type TargetSelectionFormat =
   | 'code'
   | 'diff'
   | 'mermaid'
-  | 'media'
-  | 'rich_block';
+  | 'media';
 
 export type TargetSelectorKind =
   // PPTX (slide whole, pin, rect, structural element)
@@ -75,13 +74,7 @@ export type TargetSelectorKind =
   | 'mermaid_source_range'
   // Video/Audio (time range)
   | 'video_time_range'
-  | 'audio_time_range'
-  // Lightweight Rich UI (block, node, repeat item, chart series/point, table cell)
-  | 'rich_block'
-  | 'rich_node'
-  | 'rich_repeat_item'
-  | 'rich_chart_series'
-  | 'rich_table_cell';
+  | 'audio_time_range';
 
 export type TargetSelectorView =
   | 'base'
@@ -92,14 +85,12 @@ export type TargetSelectorView =
   | 'source'
   | 'canvas'
   | 'grid'
-  | 'player'
-  | 'rich_card';
+  | 'player';
 
 export type TargetInspectionChannel =
   | 'worker_target_metadata'
   | 'worker_source_hashes'
-  | 'stream_csv_hash_only'
-  | 'rich_block_state';
+  | 'stream_csv_hash_only';
 
 export interface TargetInspectionContract {
   /** Server inspection channel that computes target identity metadata. */
@@ -167,9 +158,6 @@ const STREAM_CSV_TARGET_META: TargetInspectionContract = {
 const WORKER_SOURCE_HASHES: TargetInspectionContract = {
   channel: 'worker_source_hashes',
   rangeRequestFlag: 'targetHashes',
-};
-const RICH_BLOCK_STATE: TargetInspectionContract = {
-  channel: 'rich_block_state',
 };
 
 export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
@@ -489,68 +477,6 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
     uiAvailable: true,
     uiModes: [
       { id: 'time_range', primitive: 'time_range', label: '時間区間', actionLabel: '時間区間を対象にする' },
-    ],
-  },
-
-  // Lightweight Rich UI — block, node, repeat item, chart series/point, table cell
-  {
-    kind: 'rich_block',
-    format: 'rich_block',
-    primitive: 'whole',
-    label: 'ブロック全体',
-    supportedViews: ['base', 'compact', 'full', 'rich_card'],
-    inspection: RICH_BLOCK_STATE,
-    uiAvailable: true,
-    uiModes: [
-      { id: 'block', primitive: 'whole', label: 'ブロック全体', actionLabel: 'ブロック全体を対象にする' },
-    ],
-  },
-  {
-    kind: 'rich_node',
-    format: 'rich_block',
-    primitive: 'element',
-    label: '表示要素',
-    supportedViews: ['base', 'compact', 'full', 'rich_card'],
-    inspection: RICH_BLOCK_STATE,
-    uiAvailable: true,
-    uiModes: [
-      { id: 'node', primitive: 'element', label: '表示要素', actionLabel: '要素を対象にする' },
-    ],
-  },
-  {
-    kind: 'rich_repeat_item',
-    format: 'rich_block',
-    primitive: 'element',
-    label: '繰り返し項目',
-    supportedViews: ['base', 'compact', 'full', 'rich_card'],
-    inspection: RICH_BLOCK_STATE,
-    uiAvailable: true,
-    uiModes: [
-      { id: 'repeat_item', primitive: 'element', label: '繰り返し項目', actionLabel: '項目を対象にする' },
-    ],
-  },
-  {
-    kind: 'rich_chart_series',
-    format: 'rich_block',
-    primitive: 'element',
-    label: 'グラフ系列・データ点',
-    supportedViews: ['base', 'compact', 'full', 'rich_card'],
-    inspection: RICH_BLOCK_STATE,
-    uiAvailable: true,
-    uiModes: [
-      { id: 'chart_series', primitive: 'element', label: 'グラフ系列・データ点', actionLabel: '系列・データ点を対象にする' },
-    ],
-  },
-  {
-    kind: 'rich_table_cell',
-    format: 'rich_block',
-    primitive: 'grid',
-    label: '表セル',
-    supportedViews: ['base', 'compact', 'full', 'rich_card'],
-    inspection: RICH_BLOCK_STATE,
-    uiAvailable: true,
-    uiModes: [
-      { id: 'table_cell', primitive: 'grid', label: '表セル', actionLabel: 'セルを対象にする' },
     ],
   },
 ] as const;

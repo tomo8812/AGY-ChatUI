@@ -18,7 +18,7 @@ export const WORKER_RSS_LIMIT_MB: Record<DocWorkerKind, number> = {
   resvg: 512,
 };
 
-export const WORKER_MAX_OUTPUT_BYTES = 100 * 1024 * 1024; // 100MB
+export const WORKER_MAX_OUTPUT_BYTES = 512 * 1024 * 1024; // 512MB
 
 export interface DocWorkerRlimits {
   /** RLIMIT_CPU in seconds (soft=hard). */
@@ -32,11 +32,11 @@ export interface DocWorkerRlimits {
 }
 
 export const WORKER_DEFAULT_RLIMITS: Record<DocWorkerKind, Omit<DocWorkerRlimits, 'cpuSeconds'>> = {
-  libreoffice: { fsizeBytes: 128 * 1024 * 1024, nofile: 512, nproc: 1024 },
-  chromium: { fsizeBytes: 128 * 1024 * 1024, nofile: 512, nproc: 1024 },
-  python: { fsizeBytes: 128 * 1024 * 1024, nofile: 512, nproc: 512 },
-  ffmpeg: { fsizeBytes: 128 * 1024 * 1024, nofile: 512, nproc: 512 },
-  resvg: { fsizeBytes: 128 * 1024 * 1024, nofile: 512, nproc: 512 },
+  libreoffice: { fsizeBytes: 512 * 1024 * 1024, nofile: 512, nproc: 1024 },
+  chromium: { fsizeBytes: 512 * 1024 * 1024, nofile: 512, nproc: 1024 },
+  python: { fsizeBytes: 512 * 1024 * 1024, nofile: 512, nproc: 512 },
+  ffmpeg: { fsizeBytes: 512 * 1024 * 1024, nofile: 512, nproc: 512 },
+  resvg: { fsizeBytes: 512 * 1024 * 1024, nofile: 512, nproc: 512 },
 };
 
 export interface SandboxWorkerRequest {

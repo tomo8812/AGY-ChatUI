@@ -1,7 +1,7 @@
 import { copyTextToClipboard } from '../../utils/clipboard';
 import type { RichAction, RichSideEffectAction, RichStateAction } from '../../../../shared/rich-schema';
-import { createRichEvalBudget,evaluateRichExpr,isValidHttpUrl,validateSafeFilename, type RichEvalContext } from './RichExprEvaluator';
-import type { RichStateSnapshot, RichStateStore } from './RichStateStore';
+import { createRichEvalBudget,evaluateRichExpr,isValidHttpUrl,RICH_LIMITS,validateSafeFilename, type RichEvalContext } from './RichExprEvaluator';
+import type { RichStateStore } from './RichStateStore';
 
 export interface RichActionHost {
   authorizeArtifact: (id:string)=>boolean;
@@ -9,7 +9,6 @@ export interface RichActionHost {
   saveArtifact?: (filename:string,format:Extract<RichSideEffectAction,{type:'save_to_artifact'}>['format'],content:string)=>void|Promise<void>;
   submitToChat?: (text:string)=>void|Promise<void>;
   onCopy?: () => void;
-  startPinEdit?: (targetNodeId: string | undefined, view: Pick<RichStateSnapshot, 'state' | 'theme'>)=>void|Promise<void>;
 }
 function isStateAction(action:RichAction):action is RichStateAction{
   return action.type==='set_state'||action.type==='toggle_state'||action.type==='increment_state'||action.type==='reset_state';
@@ -51,7 +50,7 @@ export async function runExplicitRichActions(actions:readonly RichAction[],store
         await host.openArtifact(id);break;
       }
       case 'save_to_artifact': {
-        const filename=boundedText(val(action.filenameExpr),200),content=boundedText(val(action.contentExpr),512*1024);
+        const filename=boundedText(val(action.filenameExpr),200),content=boundedText(val(action.contentExpr),RICH_LIMITS.maxJsonBytes);
         if(!validateSafeFilename(filename)||!['svg','md','txt','csv','json','code'].includes(action.format)||!host.saveArtifact)throw Error('保存できません。');
         if(!window.confirm(filename+' を保存しますか？')||!active())return;
         await host.saveArtifact(filename,action.format,content);
@@ -62,12 +61,6 @@ export async function runExplicitRichActions(actions:readonly RichAction[],store
         if(!message.trim()||!host.submitToChat)throw Error('メッセージを送信できません。');
         if(!window.confirm('この内容を送信しますか？\n'+message.slice(0,500))||!active())return;
         await host.submitToChat(message);
-        break;
-      }
-      case 'start_pin_edit': {
-        if(!host.startPinEdit)throw Error('対象指定できません。');
-        const {state,theme}=store.getSnapshot();
-        await host.startPinEdit(action.targetNodeId,{state,theme});
         break;
       }
       default:throw Error('操作が無効です。');

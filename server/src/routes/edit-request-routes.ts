@@ -53,11 +53,10 @@ export async function registerEditRequestRoutes(app: FastifyInstance, deps: Edit
     const session = requireAuth(req, reply, db);
     if (!session) return;
     const { chatId } = req.params as { chatId: string };
-    const query = req.query as { artifactId?: string; richBlockId?: string; status?: EditRequestStatus };
+    const query = req.query as { artifactId?: string; status?: EditRequestStatus };
     try {
       const requests = editRequestService.listRequests(session.user.id, chatId, {
         artifactId: query.artifactId,
-        richBlockId: query.richBlockId,
         status: query.status,
       });
       return { requests };
@@ -72,9 +71,8 @@ export async function registerEditRequestRoutes(app: FastifyInstance, deps: Edit
     const { chatId } = req.params as { chatId: string };
     const parsed = z
       .object({
-        targetKind: z.enum(['artifact', 'rich_block']),
-        artifactId: z.string().min(1).optional().nullable(),
-        richBlockId: z.string().min(1).optional().nullable(),
+        targetKind: z.literal('artifact'),
+        artifactId: z.string().min(1),
         baseRevision: z.number().int().min(1).optional(),
         selector: z.record(z.unknown()),
         ...targetDetails,

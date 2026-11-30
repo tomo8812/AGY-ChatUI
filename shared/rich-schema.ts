@@ -563,8 +563,7 @@ export type RichSideEffectAction =
       format: 'svg' | 'md' | 'txt' | 'csv' | 'json' | 'code';
       contentExpr: string;
     }
-  | { type: 'submit_to_chat'; textExpr: string; requireConfirm?: boolean }
-  | { type: 'start_pin_edit'; targetNodeId?: string };
+  | { type: 'submit_to_chat'; textExpr: string; requireConfirm?: boolean };
 
 export type RichAction = RichStateAction | RichSideEffectAction;
 
@@ -581,12 +580,10 @@ export interface RichBlockRecord {
   bindingState: RichBindingState;
   createdSeq: number;
   schemaVersion: number;
-  revision: number;
   title: string;
   document: RichDocumentV1;
   uiStateSnapshot: Record<string, RichStateValue> | null;
   referencedArtifactIds: string[];
-  sizeBytes: number;
   createdAt: number;
   updatedAt: number;
 }

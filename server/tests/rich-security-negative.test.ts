@@ -287,8 +287,8 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     expect(cycRes.statusCode).toBe(400);
     expect(cycRes.primaryErrorCode).toBe('RICH_COMPUTED_CYCLE');
 
-    // 2. Expanded node limit (> 2000 via repeat)
-    const manyItems = Array.from({ length: 2100 }, (_, i) => i);
+    // 2. Expanded node limit (> 10,000 via repeat)
+    const manyItems = Array.from({ length: 10_100 }, (_, i) => i);
     const expandedBomb = makeValidDoc({
       state: { rows: manyItems },
       computed: {},
@@ -310,8 +310,8 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     expect(expRes.valid).toBe(false);
     expect(expRes.primaryErrorCode).toBe('RICH_EXPANDED_NODE_LIMIT_EXCEEDED');
 
-    // 3. Cumulative AST step limit (> 20,000)
-    const stepItems = Array.from({ length: 1500 }, (_, i) => ({ v: i }));
+    // 3. Cumulative AST step limit (> 100,000)
+    const stepItems = Array.from({ length: 7_000 }, (_, i) => ({ v: i }));
     const stepBomb = makeValidDoc({
       state: { rows: stepItems },
       computed: {
@@ -406,19 +406,11 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     expect(confirmed?.confirmedMessageId).toBe(assistantMsg.id);
     expect(srv.ctx.db.getMessage(aliceId, assistantMsg.id)!.richBlockIds).toEqual([created.block.id]);
 
-    // 4. Optimistic locking on PATCH + explicit save-as-artifact through ArtifactService
-    const conflictPatch = await alice.request('PATCH', `/api/chats/${chat1}/rich-blocks/${created.block.id}`, {
-      expectedRevision: 99,
+    // 4. Abolished PATCH update endpoint returns 404; explicit save-as-artifact through ArtifactService remains supported
+    const removedPatch = await alice.request('PATCH', `/api/chats/${chat1}/rich-blocks/${created.block.id}`, {
       patchState: { rate: 8 },
     });
-    expect(conflictPatch.status).toBe(409);
-
-    const okPatch = await alice.request<{ block: { revision: number } }>('PATCH', `/api/chats/${chat1}/rich-blocks/${created.block.id}`, {
-      expectedRevision: 1,
-      patchState: { rate: 8 },
-    });
-    expect(okPatch.status).toBe(200);
-    expect(okPatch.data.block.revision).toBe(2);
+    expect(removedPatch.status).toBe(404);
 
     const savedArt = await alice.request<{ artifact: { id: string; relPath: string; revision: number } }>(
       'POST',
@@ -430,18 +422,16 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     expect(savedArt.data.artifact.revision).toBe(1);
   }, 15_000);
 
-  it('Finding #9 (PERF-05): enforces per-user rich storage quota across BOTH rich_blocks and accumulated rich_block_revisions', async () => {
-    // Tight 10KB per-user rich storage quota
-    const srv = await createTestServer({ sandboxMode: 'off', richContentMaxMb: 10 / 1024 });
+  it('PERF-05: persists rich answers without a dedicated per-user storage quota and cascades deletion with chat history', async () => {
+    const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId: aliceId } = await registerAndBindAgy(srv.baseUrl, 'rich_quota_alice', 'quota-code');
-    const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Quota Chat' })).data.chat.id;
+    const { client: alice, userId: aliceId } = await registerAndBindAgy(srv.baseUrl, 'rich_lifecycle_alice', 'lifecycle-code');
+    const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich Lifecycle Chat' })).data.chat.id;
 
-    // Create a ~2KB rich document (persisted in both rich_blocks and rich_block_revisions -> ~4KB total)
     const makePaddedDoc = (tag: string) => ({
       ...makeValidDoc(),
-      title: `Quota Block ${tag}`,
+      title: `Rich Answer ${tag}`,
       root: {
         id: 'root',
         type: 'card' as const,
@@ -449,52 +439,31 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
           {
             id: 't1',
             type: 'text' as const,
-            content: `${tag}:${'A'.repeat(1800)}`,
+            content: `${tag}:${'A'.repeat(16_000)}`,
           },
         ],
       },
     });
 
-    const created = srv.ctx.richContentService.createBlock({
-      userId: aliceId,
-      chatId,
-      document: makePaddedDoc('v1'),
-      actorKind: 'ai',
-    });
-    const blockId = created.block.id;
-    const afterRev1Bytes = srv.ctx.richContentService.getUserRichStorageBytes(aliceId);
-    expect(afterRev1Bytes).toBeGreaterThanOrEqual(created.block.sizeBytes * 2);
-
-    // Update repeatedly with same-sized ~2KB payload: rich_blocks stays ~2KB, but rich_block_revisions grows by ~2KB each time!
-    let rev = 1;
-    let quotaHit = false;
-    for (let i = 2; i <= 10; i++) {
-      try {
-        const res = srv.ctx.richContentService.updateBlock({
-          userId: aliceId,
-          chatId,
-          blockId,
-          expectedRevision: rev,
-          document: makePaddedDoc(`v${i}`),
-          actorKind: 'user',
-        });
-        rev = res.block.revision;
-      } catch (err) {
-        expect(err).toMatchObject({ code: 'RICH_QUOTA_EXCEEDED', statusCode: 413 });
-        quotaHit = true;
-        break;
-      }
+    // Multiple rich answers persist freely like normal chat answers without quota rejection or revision tables
+    const ids: string[] = [];
+    for (let i = 1; i <= 5; i++) {
+      const created = srv.ctx.richContentService.createBlock({
+        userId: aliceId,
+        chatId,
+        document: makePaddedDoc(`a${i}`),
+        actorKind: 'ai',
+      });
+      ids.push(created.block.id);
     }
+    expect(srv.ctx.richContentService.listBlocksForChat(aliceId, chatId)).toHaveLength(5);
 
-    expect(quotaHit).toBe(true);
-    // Current block stayed small (~2KB), proving quota triggered because of accumulated rich_block_revisions!
-    const currentBlock = srv.ctx.richContentService.getBlock(aliceId, chatId, blockId)!;
-    expect(currentBlock.sizeBytes).toBeLessThan(3000);
-    // Revision history was NOT silently pruned
-    const revisions = srv.ctx.richContentService.listRevisions(aliceId, chatId, blockId);
-    expect(revisions.length).toBe(rev);
-    expect(revisions.length).toBeGreaterThanOrEqual(2);
-    expect(srv.ctx.richContentService.getUserRichStorageBytes(aliceId)).toBeLessThanOrEqual(10 * 1024);
+    // Deleting the chat removes its rich blocks alongside normal chat messages
+    const delRes = await alice.request('DELETE', `/api/chats/${chatId}`);
+    expect(delRes.status).toBe(200);
+    for (const id of ids) {
+      expect(srv.ctx.richContentService.getBlock(aliceId, chatId, id)).toBeNull();
+    }
   });
 });
 

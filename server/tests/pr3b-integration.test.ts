@@ -84,8 +84,8 @@ function buildMinimalWav(durationSec = 1): Buffer {
 }
 
 describe('PR3B Full Format Expansion, Target Selection, Project Working Copy & Conformance', () => {
-  it('enables uiAvailable across all 29 registered target selectors (PIN-01)', () => {
-    expect(TARGET_SELECTOR_REGISTRY).toHaveLength(29);
+  it('enables uiAvailable across all 24 registered file target selectors (PIN-01)', () => {
+    expect(TARGET_SELECTOR_REGISTRY).toHaveLength(24);
     const unavailable = TARGET_SELECTOR_REGISTRY.filter((entry) => !entry.uiAvailable);
     expect(unavailable).toEqual([]);
   });
@@ -340,19 +340,18 @@ describe('PR3B Full Format Expansion, Target Selection, Project Working Copy & C
     ];
 
     for (const payload of payloads) {
-      const inspected = await client.request<{ target: { selector: Record<string, unknown>; baseRevision: number } }>(
+      const inspected = await client.request(
         'POST', `/api/chats/${chatId}/rich-blocks/${block.id}/inspect-target`, payload
       );
-      expect(inspected.status).toBe(200);
-      expect(inspected.data.target.selector.kind).toBe(payload.kind);
+      expect(inspected.status).toBe(404);
 
       const created = await client.request('POST', `/api/chats/${chatId}/edit-requests`, {
         targetKind: 'rich_block',
         richBlockId: block.id,
-        selector: inspected.data.target.selector,
+        selector: { kind: payload.kind, baseRevision: 1, blockId: block.id },
         instruction: `Update ${payload.kind}`,
       });
-      expect(created.status).toBe(201);
+      expect(created.status).toBe(400);
     }
   });
 

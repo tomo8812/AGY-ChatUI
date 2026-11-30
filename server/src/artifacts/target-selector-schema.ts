@@ -30,7 +30,6 @@ const page = { pageIndex: index, expectedPageCount: positive, expectedPageConten
 const image = { expectedWidthPx: positive, expectedHeightPx: positive, expectedImageSha256: hash, expectedRegionSha256: hash };
 const media = { startSec: nonnegative, endSec: num.positive(), expectedDurationSec: num.positive(), expectedMediaSha256: hash };
 const sheet = { sheetId: id, expectedSheetStructHash: hash };
-const rich = { blockId: text };
 const duplicateInfo = { occurrenceIndex: index.optional(), duplicateCount: positive.optional() };
 
 const fields = {
@@ -114,37 +113,6 @@ const fields = {
   // Video / Audio
   video_time_range: media,
   audio_time_range: media,
-
-  // Lightweight Rich UI
-  rich_block: { ...rich, expectedDocHash: hash },
-  rich_node: { ...rich, nodeId: text, expectedNodeType: text, expectedNodeFingerprint: hash, expectedDisplayFingerprint: hash.optional() },
-  rich_repeat_item: {
-    ...rich,
-    repeatNodeId: text,
-    itemKey: id.optional(),
-    itemIndex: index,
-    expectedItemHash: hash,
-    expectedListOrderHash: hash,
-    expectedDisplayFingerprint: hash.optional(),
-  },
-  rich_chart_series: {
-    ...rich,
-    chartNodeId: text,
-    seriesKey: text,
-    dataIndex: index.optional(),
-    expectedSeriesFingerprint: hash,
-    expectedDisplayFingerprint: hash.optional(),
-  },
-  rich_table_cell: {
-    ...rich,
-    tableNodeId: text,
-    ...cell,
-    col: text,
-    expectedRowKey: id.optional(),
-    expectedRowHash: hash.optional(),
-    expectedRowOrderHash: hash.optional(),
-    expectedDisplayFingerprint: hash.optional(),
-  },
 } satisfies Record<TargetSelectorKind, z.ZodRawShape>;
 
 const schemas = new Map(Object.entries(fields).map(([kind, shape]) =>

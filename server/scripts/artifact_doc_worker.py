@@ -26,7 +26,7 @@ CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
 RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships"
 SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 MAIN_PART = {"xlsx": "xl/workbook.xml", "docx": "word/document.xml", "pptx": "ppt/presentation.xml"}
-MAX_UNCOMPRESSED = 200 * 1024 * 1024
+MAX_UNCOMPRESSED = 512 * 1024 * 1024
 
 
 class UnsupportedByFormatError(ValueError):
@@ -7800,7 +7800,7 @@ def render_svg(request, source, output):
             if "url(" in value.lower():
                 node.set(key, substitute_urls(entry, value))
     data = XML.tostring(root)
-    if len(data) > 100 * 1024 * 1024:
+    if len(data) > 512 * 1024 * 1024:
         raise ValueError("SVG render payload exceeds the worker limit")
     subprocess.run(["rsvg-convert", "--keep-aspect-ratio", "-w", "2048", "-h", "2048", "-o", str(output)],
                    input=data, check=True)

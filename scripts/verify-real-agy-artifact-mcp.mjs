@@ -26,7 +26,7 @@ const tools = [
   'artifact_list', 'artifact_capabilities', 'artifact_create', 'artifact_get_structure', 'artifact_read_range',
   'artifact_edit', 'artifact_batch_edit', 'artifact_render', 'artifact_verify', 'artifact_export', 'artifact_history',
   'artifact_restore', 'artifact_restore_bundle', 'edit_request_list', 'edit_request_get', 'edit_request_mark_applied',
-  'rich_capabilities', 'rich_validate', 'rich_create', 'rich_get', 'rich_update', 'rich_save_as_artifact',
+  'rich_capabilities', 'rich_validate', 'rich_create', 'rich_get', 'rich_save_as_artifact',
 ];
 
 async function api(path, body) {

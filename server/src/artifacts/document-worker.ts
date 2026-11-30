@@ -23,7 +23,7 @@ export function isWebRenderFormat(format: ArtifactFormat): format is 'html' | 'm
 export const WEB_VERIFY_MAX_INPUT_BYTES = 1_000_000;
 export const WEB_VERIFY_ASSET_BUDGET = 24 * 1024 * 1024;
 
-export const DOCUMENT_WORKER_MAX_INPUT_BYTES = 100 * 1024 * 1024;
+export const DOCUMENT_WORKER_MAX_INPUT_BYTES = 512 * 1024 * 1024;
 
 export interface DocumentVerifyOptions {
   slideIndices?: number[];

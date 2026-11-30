@@ -52,7 +52,7 @@ describe('RichStateStore', () => {
   });
   it('rejects oversized state and computed cycles', () => {
     const store = new RichStateStore(document);
-    expect(() => store.set('other', 'x'.repeat(140000))).toThrow();
+    expect(() => store.set('other', 'x'.repeat(2_200_000))).toThrow();
     expect(store.getStateValue('other')).toBe('stable');
     expect(() => new RichStateStore({ ...document, computed: { x: '$computed.y', y: '$computed.x' } })).toThrow();
   });
@@ -86,7 +86,7 @@ describe('RichStateStore', () => {
       ] },
     });
     const beforeList=listStore.getSnapshot();
-    expect(() => listStore.set('items',Array.from({length:6000},(_,i)=>({title:`Item ${i}`})))).toThrow('Expanded data point limit');
+    expect(() => listStore.set('items',Array.from({length:26_000},(_,i)=>({title:`Item ${i}`})))).toThrow('Expanded data point limit');
     expect(listStore.getSnapshot()).toBe(beforeList);
   });
   it('rejects repeat expansion beyond the dynamic node limit', () => {
@@ -100,7 +100,7 @@ describe('RichStateStore', () => {
         ],
       },
     });
-    expect(() => store.set('rows', Array(2001).fill('x'))).toThrow();
+    expect(() => store.set('rows', Array(10_001).fill('x'))).toThrow();
     expect(store.getStateValue('rows')).toEqual([]);
   });
 });

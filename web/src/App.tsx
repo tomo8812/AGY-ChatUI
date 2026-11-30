@@ -1456,7 +1456,8 @@ export const App: React.FC = () => {
           setRichBlocks((prev) => {
             const idx = prev.findIndex((b) => b.id === block.id);
             if (idx >= 0) {
-              if (prev[idx].revision > block.revision) return prev;
+              if (prev[idx].bindingState === 'confirmed_by_tool_call' && block.bindingState !== 'confirmed_by_tool_call') return prev;
+              if (prev[idx].updatedAt > block.updatedAt && prev[idx].bindingState === block.bindingState) return prev;
               const copy = [...prev];
               copy[idx] = block;
               return copy;

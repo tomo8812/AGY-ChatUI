@@ -5,7 +5,6 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import type { RichNode, RichStateValue } from '../../../shared/rich-schema.js';
 import type { ArtifactService } from '../artifacts/artifact-service.js';
 import { ArtifactError } from '../artifacts/errors.js';
 import type { AppDatabase } from '../db/database.js';
@@ -34,7 +33,6 @@ export const BUILTIN_ARTIFACT_TOOLS = {
   rich_validate: 'リッチ回答の検証',
   rich_create: 'リッチ回答の作成',
   rich_get: 'リッチ回答の取得',
-  rich_update: 'リッチ回答の更新',
   rich_save_as_artifact: 'リッチ回答を成果物として保存',
 } as const;
 
@@ -412,21 +410,6 @@ export class BuiltinArtifactMcpServer {
       const block = this.rich.getBlock(userId, chatId, blockId);
       if (!block) throw new ArtifactError('NOT_FOUND', 'Rich block was not found in this chat.', 404);
       return block;
-    });
-    tool('rich_update', 'Replace a rich document or patch its nodes and state at the expected revision.', {
-      ...blockId,
-      expectedRevision: revision,
-      document: z.unknown().optional(),
-      patchNodes: z.array(z.object({ nodeId: identifier, replacement: object })).max(100).optional(),
-      patchState: object.optional(),
-      title: z.string().max(256).optional(), editRequestIds,
-    }, ({ patchNodes, patchState, ...input }) => {
-      this.editRequests.assertAgentMutation({ ...context, ...input, targetKind: 'rich_block', targetId: input.blockId });
-      return this.rich.updateBlock({
-      ...context, ...actor, ...input,
-      patchNodes: patchNodes?.map(({ nodeId, replacement }) => ({ nodeId, replacement: replacement as unknown as RichNode })),
-        patchState: patchState as Record<string, RichStateValue> | undefined,
-      });
     });
     tool('rich_save_as_artifact', 'Save a rich block as an artifact in this chat.', {
       ...blockId, ...idempotencyKey, filename: z.string().min(1).max(255),

@@ -792,7 +792,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     });
     expect(dupRes.status).toBe('needs_review');
 
-    // Case 6 (PIN-02): Rich UI repeat item reordered -> needs_review (never silently re-index!)
+    // Rich blocks are not eligible for target-pinned edit requests (revised §5.1 / §6.1)
     const richCreated = srv.ctx.richContentService.createBlock({
       userId,
       chatId,
@@ -819,85 +819,78 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
         },
       },
     });
-    const reqRich = await srv.ctx.editRequestService.createRequest({
-      userId,
-      chatId,
+    const richPinRes = await alice.request('POST', `/api/chats/${chatId}/edit-requests`, {
       targetKind: 'rich_block',
       richBlockId: richCreated.block.id,
-      selector: {
-        kind: 'rich_repeat_item',
-        baseRevision: 1,
-        blockId: richCreated.block.id,
-        repeatNodeId: 'rep-row',
-        itemKey: 'r1',
-        itemIndex: 0,
-        expectedItemHash: sha256(JSON.stringify({ id: 'r1', name: 'First' })),
-        expectedListOrderHash: sha256(JSON.stringify(['r1', 'r2'])),
-      },
-      instruction: 'Highlight first item',
+      selector: { kind: 'rich_block', baseRevision: 1, blockId: richCreated.block.id },
+      instruction: 'Should be rejected',
     });
-    // An item key does not replace the mandatory position fingerprint.
-    const { itemIndex: _itemIndex, ...noIndex } = reqRich.selector;
-    await expect(srv.ctx.editRequestService.createRequest({
-      userId, chatId, targetKind: 'rich_block', richBlockId: richCreated.block.id, selector: noIndex, instruction: 'invalid',
-    })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-    expect((await alice.request('POST', `/api/chats/${chatId}/edit-requests/send-batch`, {
-      requestIds: [reqRich.id], clientMessageId: crypto.randomUUID(),
-    })).status).toBe(200);
-
-    // Swap array order r2, r1
-    srv.ctx.richContentService.updateBlock({
-      userId,
-      chatId,
-      blockId: richCreated.block.id,
-      expectedRevision: 1,
-      patchState: {
-        rows: [
-          { id: 'r2', name: 'Second' },
-          { id: 'r1', name: 'First' },
-        ],
-      },
-    });
-    const richReRes = await srv.ctx.editRequestService.resolveRequestTarget(reqRich);
-    expect(richReRes.status).toBe('needs_review');
-    expect(richReRes.orderChanged).toBe(true);
+    expect(richPinRes.status).toBe(400);
 
     // PIN-05 & PIN-06: getForAgent separates userInstruction vs untrustedTargetContent; markApplied ONLY transitions to applied_unverified
-    const agentPayload = await srv.ctx.editRequestService.getForAgent(userId, chatId, reqRich.id);
-    expect(agentPayload.userInstruction).toBe('Highlight first item');
+    const pinArt = await srv.ctx.artifactService.createArtifact({
+      userId,
+      scopeKind: 'chat',
+      chatId,
+      relPath: 'pin-lifecycle.ts',
+      content: Buffer.from('const a = 1;\nconst target = 2;\nconst c = 3;'),
+      actorKind: 'user',
+      actorId: userId,
+    });
+    const reqArt = await srv.ctx.editRequestService.createRequest({
+      userId,
+      chatId,
+      targetKind: 'artifact',
+      artifactId: pinArt.artifact.id,
+      selector: {
+        kind: 'code_line_range',
+        baseRevision: 1,
+        startLine: 2,
+        endLine: 2,
+        occurrenceIndex: 0,
+        expectedSnippetHash: sha256('const target = 2;'),
+        contextBeforeHash: sha256('const a = 1;'),
+        contextAfterHash: sha256('const c = 3;'),
+      },
+      instruction: 'Change target value to 42',
+    });
+    expect((await alice.request('POST', `/api/chats/${chatId}/edit-requests/send-batch`, {
+      requestIds: [reqArt.id], clientMessageId: crypto.randomUUID(),
+    })).status).toBe(200);
+
+    const agentPayload = await srv.ctx.editRequestService.getForAgent(userId, chatId, reqArt.id);
+    expect(agentPayload.userInstruction).toBe('Change target value to 42');
     expect(agentPayload.untrustedTargetContent).toBeDefined();
 
     const requests = srv.ctx.editRequestService;
-    expect(() => requests.markAppliedByAgent({ userId, chatId, requestId: reqRich.id, appliedRevision: 2 }))
-      .toThrow(expect.objectContaining({ code: 'EDIT_REQUEST_NOT_SENT' }));
-    const reconfirmed = await requests.reconfirmByUser({
-      userId, chatId, requestId: reqRich.id, newBaseRevision: 2,
-      newSelector: { ...reqRich.selector, baseRevision: 2, itemIndex: 1, expectedListOrderHash: sha256(JSON.stringify(['r2', 'r1'])) },
-    });
-    expect(reconfirmed.status).toBe('draft');
-    expect((await alice.request('POST', `/api/chats/${chatId}/edit-requests/send-batch`, {
-      requestIds: [reqRich.id], clientMessageId: crypto.randomUUID(),
-    })).status).toBe(200);
-
-    await requests.getForAgent(userId, chatId, reqRich.id);
-    const target = srv.ctx.richContentService.getBlock(userId, chatId, reqRich.richBlockId!)!;
-    requests.assertAgentMutation({ userId, chatId, targetKind: 'rich_block', targetId: target.id,
-      editRequestIds: [reqRich.id], expectedRevision: target.revision });
-    srv.ctx.richContentService.updateBlock({
-      userId, chatId, blockId: target.id, expectedRevision: target.revision,
-      actorKind: 'ai', actorId: userId, editRequestIds: [reqRich.id], title: 'Changed by the requested edit',
-    });
-    const applied = srv.ctx.editRequestService.markAppliedByAgent({
+    requests.assertAgentMutation({
       userId,
       chatId,
-      requestId: reqRich.id,
-      appliedRevision: target.revision + 1,
+      targetKind: 'artifact',
+      targetId: pinArt.artifact.id,
+      editRequestIds: [reqArt.id],
+      expectedRevision: 1,
+    });
+    const edited = await srv.ctx.artifactService.editArtifact({
+      userId,
+      artifactId: pinArt.artifact.id,
+      expectedRevision: 1,
+      operations: [{ op: 'replace_source', content: 'const a = 1;\nconst target = 42;\nconst c = 3;' }],
+      actorKind: 'ai',
+      actorId: userId,
+      editRequestIds: [reqArt.id],
+    });
+    const applied = requests.markAppliedByAgent({
+      userId,
+      chatId,
+      requestId: reqArt.id,
+      appliedRevision: edited.artifact.revision,
     });
     expect(applied.status).toBe('applied_unverified'); // NEVER auto-resolved!
 
     const userResolved = await alice.request<{ request: { status: string } }>(
       'POST',
-      `/api/chats/${chatId}/edit-requests/${reqRich.id}/resolve`
+      `/api/chats/${chatId}/edit-requests/${reqArt.id}/resolve`
     );
     expect(userResolved.status).toBe(200);
     expect(userResolved.data.request.status).toBe('resolved');

@@ -13,7 +13,6 @@ const catalogActions={
   openArtifact:(id:string)=>recordAction('artifact',id),
   saveArtifact:(filename:string,format:string,content:string)=>recordAction('save',filename,format,content),
   submitToChat:(text:string)=>recordAction('submit',text),
-  startPinEdit:(id?:string)=>recordAction('pin',id),
 };
 const kind=new URLSearchParams(location.search).get('kind')??'markdown';
 const formats:Record<string,{filename:string;previewKind:ArtifactRecord['previewKind'];mimeType:string}>={

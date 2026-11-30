@@ -321,22 +321,22 @@ describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, 
     expect(fs.readFileSync(mdBlob.blobPath, 'utf8')).toContain('# Sales Report');
   });
 
-  it('C02: server dynamic validation accounts chart and node_edge_diagram SVG elements against shared 2,000 ceiling', () => {
-    // 1. Single chart exceeding 2,000 SVG elements (1,050 points -> >2,100 SVG elements)
+  it('C02: server dynamic validation accounts chart and node_edge_diagram SVG elements against shared 10,000 ceiling', () => {
+    // 1. Single chart exceeding 10,000 SVG elements (5,050 points -> >10,100 SVG elements)
     const bigChartDoc: RichDocumentV1 = {
       schemaVersion: 1,
       root: {
         id: 'c1',
         type: 'chart',
         chartType: 'line',
-        series: [{ key: 's1', label: 'S1', data: Array.from({ length: 1050 }, (_, i) => i) }],
+        series: [{ key: 's1', label: 'S1', data: Array.from({ length: 5050 }, (_, i) => i) }],
       },
     };
     const bigChartRes = validateRichDocument(bigChartDoc);
     expect(bigChartRes.valid).toBe(false);
     expect(bigChartRes.issues.some((i) => i.code === 'RICH_EXPANDED_SVG_LIMIT_EXCEEDED')).toBe(true);
 
-    // 2. Multiple charts whose combined SVG elements exceed 2,000
+    // 2. Multiple charts whose combined SVG elements exceed 10,000
     const multiChartDoc: RichDocumentV1 = {
       schemaVersion: 1,
       root: {
@@ -347,7 +347,7 @@ describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, 
           id: `c${idx}`,
           type: 'chart' as const,
           chartType: 'bar' as const,
-          series: [{ key: 's', label: 'S', data: Array.from({ length: 350 }, (_, i) => i + 1) }],
+          series: [{ key: 's', label: 'S', data: Array.from({ length: 1700 }, (_, i) => i + 1) }],
         })),
       },
     };
@@ -355,22 +355,27 @@ describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, 
     expect(multiRes.valid).toBe(false);
     expect(multiRes.issues.some((i) => i.code === 'RICH_EXPANDED_SVG_LIMIT_EXCEEDED')).toBe(true);
 
-    // 3. node_edge_diagram exceeding 2,000 SVG elements (450 vertices * 5 = 2,250+)
+    // 3. Multiple node_edge_diagrams exceeding shared 10,000 SVG elements (5 * 450 vertices * 5 = 11,250+)
     const bigDiagramDoc: RichDocumentV1 = {
       schemaVersion: 1,
       root: {
-        id: 'd1',
-        type: 'node_edge_diagram',
-        diagramLayout: 'dag_tb',
-        nodes: Array.from({ length: 450 }, (_, i) => ({ id: `n${i}`, label: `Node ${i}` })),
-        edges: [],
+        id: 'root-d',
+        type: 'stack',
+        direction: 'col',
+        children: [0, 1, 2, 3, 4].map((idx) => ({
+          id: `d${idx}`,
+          type: 'node_edge_diagram' as const,
+          diagramLayout: 'dag_tb' as const,
+          nodes: Array.from({ length: 450 }, (_, i) => ({ id: `n${i}`, label: `Node ${i}` })),
+          edges: [],
+        })),
       },
     };
     const diagramRes = validateRichDocument(bigDiagramDoc);
     expect(diagramRes.valid).toBe(false);
     expect(diagramRes.issues.some((i) => i.code === 'RICH_EXPANDED_SVG_LIMIT_EXCEEDED')).toBe(true);
 
-    // 4. Normal chart + diagram within 2,000 SVG elements passes
+    // 4. Normal chart + diagram within 10,000 SVG elements passes
     const okDoc: RichDocumentV1 = {
       schemaVersion: 1,
       root: {

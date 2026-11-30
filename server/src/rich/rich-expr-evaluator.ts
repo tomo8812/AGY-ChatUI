@@ -1,5 +1,5 @@
-export const RICH_MAX_EXPR_LENGTH = 512;
-export const RICH_MAX_AST_STEPS = 20_000;
+export const RICH_MAX_EXPR_LENGTH = 4_096;
+export const RICH_MAX_AST_STEPS = 100_000;
 
 export class RichExprError extends Error {
   public readonly statusCode: number;
