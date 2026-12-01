@@ -250,6 +250,215 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     srv.ctx.artifactService.setStagingIsolationOverride(undefined);
   });
 
+  it('ARCH-05 (G07): verifies full §3.2 recovery matrix across non-isolated create, update before_T1/before_T7, prepared tampering, replacing+external write, and create link-before-unlink', async () => {
+    const srv = await createTestServer();
+    cleanups.push(srv.cleanup);
+
+    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice_g07', 'user:alice-g07@gmail.com');
+    const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'G07 Matrix' })).data.chat.id;
+    const chat = srv.ctx.db.getChat(userId, chatId)!;
+
+    // 1. CREATE in non_isolated_same_uid across all T1..T7 stages
+    const createStages: CommitFaultStage[] = ['before_T1', 'after_T1', 'after_T2', 'after_T3', 'after_T4', 'after_T5', 'after_T6', 'before_T7'];
+    for (const stage of createStages) {
+      const relPath = `ni-create-${stage}.txt`;
+      srv.ctx.artifactService.setStagingIsolationOverride('non_isolated_same_uid');
+      srv.ctx.artifactService.commitFaultHook = (s) => {
+        if (s === stage) throw new Error(`NI_CREATE_${stage}`);
+      };
+      await expect(
+        srv.ctx.artifactService.createArtifact({
+          userId,
+          scopeKind: 'chat',
+          chatId,
+          relPath,
+          content: Buffer.from(`ni-${stage}`, 'utf8'),
+          actorKind: 'user',
+          actorId: userId,
+          idempotencyKey: `idem-ni-create-${stage}`,
+        })
+      ).rejects.toThrow(`NI_CREATE_${stage}`);
+      srv.ctx.artifactService.commitFaultHook = undefined;
+
+      await srv.ctx.artifactService.recoverOnStartup();
+      const art = srv.ctx.db.findArtifactByRelPath(userId, chatId, relPath);
+      if (stage === 'before_T1' || stage === 'after_T1' || stage === 'after_T2') {
+        expect(art).toBeNull();
+      } else if (stage === 'after_T3') {
+        expect(art).toBeNull();
+        const jRow = srv.ctx.db.db
+          .prepare('SELECT state FROM artifact_commit_journal WHERE rel_path = ? ORDER BY created_at DESC LIMIT 1')
+          .get(relPath) as { state: string };
+        expect(jRow.state).toBe('ambiguous_quarantined');
+      } else {
+        expect(art).not.toBeNull();
+        expect(art!.revision).toBe(1);
+        expect(art!.lifecycleState).toBe('active');
+      }
+    }
+
+    // 2. UPDATE at before_T1 and before_T7 in both isolation modes
+    for (const mode of ['bwrap_mount_isolated', 'non_isolated_same_uid'] as const) {
+      for (const stage of ['before_T1', 'before_T7'] as CommitFaultStage[]) {
+        const relPath = `upd-edge-${mode}-${stage}.txt`;
+        srv.ctx.artifactService.setStagingIsolationOverride(mode);
+        const base = await srv.ctx.artifactService.createArtifact({
+          userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+        });
+        srv.ctx.artifactService.commitFaultHook = (s) => {
+          if (s === stage) throw new Error(`UPD_EDGE_${stage}`);
+        };
+        await expect(
+          srv.ctx.artifactService.replaceArtifactBytes({
+            userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+            actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2',
+          })
+        ).rejects.toThrow(`UPD_EDGE_${stage}`);
+        srv.ctx.artifactService.commitFaultHook = undefined;
+
+        await srv.ctx.artifactService.recoverOnStartup();
+        const after = srv.ctx.db.getArtifact(userId, base.artifact.id)!;
+        expect(after.revision).toBe(stage === 'before_T1' ? 1 : 2);
+      }
+    }
+
+    // 3. prepared (after_T2) with tampered/missing stage -> MUST quarantine (ambiguous_quarantined)
+    {
+      const relPath = 'prepared-tampered.txt';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => {
+        if (s === 'after_T2') throw new Error('PREP_TAMPER');
+      };
+      await expect(
+        srv.ctx.artifactService.replaceArtifactBytes({
+          userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+          actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2',
+        })
+      ).rejects.toThrow('PREP_TAMPER');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+
+      const jPre = srv.ctx.db.db
+        .prepare('SELECT commit_id, private_stage_path FROM artifact_commit_journal WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get(base.artifact.id) as { commit_id: string; private_stage_path: string };
+      fs.writeFileSync(jPre.private_stage_path, 'tampered-stage');
+
+      await srv.ctx.artifactService.recoverOnStartup();
+      const jPost = srv.ctx.db.db
+        .prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?')
+        .get(jPre.commit_id) as { state: string };
+      expect(jPost.state).toBe('ambiguous_quarantined');
+    }
+
+    // 4. replacing (is_create=0) with stage present + externally modified target
+    //    bwrap_mount_isolated -> aborted + external_sync; non_isolated_same_uid -> ambiguous_quarantined + external_sync
+    for (const mode of ['bwrap_mount_isolated', 'non_isolated_same_uid'] as const) {
+      const relPath = `replacing-ext-present-${mode}.txt`;
+      srv.ctx.artifactService.setStagingIsolationOverride(mode);
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => {
+        if (s === 'after_T3') throw new Error('REPL_EXT_PRESENT');
+      };
+      await expect(
+        srv.ctx.artifactService.replaceArtifactBytes({
+          userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+          actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2',
+        })
+      ).rejects.toThrow('REPL_EXT_PRESENT');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+
+      // External process modifies target while stage is still present
+      fs.writeFileSync(path.join(chat.workspaceDir, relPath), 'external-v9');
+      await srv.ctx.artifactService.recoverOnStartup();
+
+      const jRow = srv.ctx.db.db
+        .prepare('SELECT state FROM artifact_commit_journal WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get(base.artifact.id) as { state: string };
+      expect(jRow.state).toBe(mode === 'bwrap_mount_isolated' ? 'aborted' : 'ambiguous_quarantined');
+      const after = srv.ctx.db.getArtifact(userId, base.artifact.id)!;
+      expect(after.sha256).toBe(sha256('external-v9'));
+    }
+
+    // 5. replacing (is_create=0) with stage absent + target externally modified (different ino/sha256)
+    //    bwrap_mount_isolated -> roll forward rev 2 + external_sync rev 3; non_isolated_same_uid -> ambiguous_quarantined
+    for (const mode of ['bwrap_mount_isolated', 'non_isolated_same_uid'] as const) {
+      const relPath = `replacing-ext-absent-${mode}.txt`;
+      srv.ctx.artifactService.setStagingIsolationOverride(mode);
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => {
+        if (s === 'after_T3') throw new Error('REPL_EXT_ABSENT');
+      };
+      await expect(
+        srv.ctx.artifactService.replaceArtifactBytes({
+          userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+          actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2',
+        })
+      ).rejects.toThrow('REPL_EXT_ABSENT');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+
+      const jPre = srv.ctx.db.db
+        .prepare('SELECT commit_id, private_stage_path FROM artifact_commit_journal WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get(base.artifact.id) as { commit_id: string; private_stage_path: string };
+      // Simulate rename completed (stage absent) followed by external replacement of target
+      fs.unlinkSync(jPre.private_stage_path);
+      const targetAbs = path.join(chat.workspaceDir, relPath);
+      const extTmp = path.join(chat.workspaceDir, `${relPath}.exttmp`);
+      fs.writeFileSync(extTmp, 'external-after-rename');
+      fs.renameSync(extTmp, targetAbs);
+
+      await srv.ctx.artifactService.recoverOnStartup();
+      const after = srv.ctx.db.getArtifact(userId, base.artifact.id)!;
+      if (mode === 'bwrap_mount_isolated') {
+        expect(after.revision).toBe(3);
+        expect(after.sha256).toBe(sha256('external-after-rename'));
+      } else {
+        const jPost = srv.ctx.db.db
+          .prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?')
+          .get(jPre.commit_id) as { state: string };
+        expect(jPost.state).toBe('ambiguous_quarantined');
+      }
+    }
+
+    // 6. replacing (is_create=1) where link(stage, target) succeeded (target.ino === stage_ino && sha256 === new_sha256)
+    //    and crash happened before unlink(stage) -> MUST clean stage and roll forward to active rev 1
+    {
+      const relPath = 'create-link-before-unlink.txt';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      srv.ctx.artifactService.commitFaultHook = (s) => {
+        if (s === 'after_T3') throw new Error('CREATE_LINK_CRASH');
+      };
+      await expect(
+        srv.ctx.artifactService.createArtifact({
+          userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('linked-content', 'utf8'),
+          actorKind: 'user', actorId: userId, idempotencyKey: 'idem-create-link-crash',
+        })
+      ).rejects.toThrow('CREATE_LINK_CRASH');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+
+      const jPre = srv.ctx.db.db
+        .prepare('SELECT private_stage_path FROM artifact_commit_journal WHERE rel_path = ? ORDER BY created_at DESC LIMIT 1')
+        .get(relPath) as { private_stage_path: string };
+      // Simulate link(stage, finalTarget) having succeeded while stage still exists
+      fs.linkSync(jPre.private_stage_path, path.join(chat.workspaceDir, relPath));
+
+      await srv.ctx.artifactService.recoverOnStartup();
+      expect(fs.existsSync(jPre.private_stage_path)).toBe(false);
+      const art = srv.ctx.db.findArtifactByRelPath(userId, chatId, relPath);
+      expect(art).not.toBeNull();
+      expect(art!.revision).toBe(1);
+      expect(art!.lifecycleState).toBe('active');
+      expect(art!.sha256).toBe(sha256('linked-content'));
+    }
+
+    srv.ctx.artifactService.setStagingIsolationOverride(undefined);
+  });
+
   it('ARCH-06: coalesces concurrent idempotent writes, rejects key reuse mismatch (409), reverifies auth on replay, and cleans stale boot rows', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);

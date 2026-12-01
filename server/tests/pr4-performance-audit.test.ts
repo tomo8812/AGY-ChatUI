@@ -6,19 +6,26 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { AppDatabase } from '../src/db/database.js';
 import { ResourceGovernor, computeTargetInspectionBudget, detectRuntimeProfile } from '../src/artifacts/resource-governor.js';
+import { DocWorkerSandbox } from '../src/artifacts/sandbox-worker.js';
 import { PerUserBlobManager } from '../src/artifacts/blob-store.js';
 import { ArtifactService } from '../src/artifacts/artifact-service.js';
 import { RichContentService } from '../src/rich/rich-content-service.js';
 import { SyncHub } from '../src/sync/hub.js';
 import { RichStateStore } from '../../web/src/components/shared-ui/RichStateStore.js';
 import { ByteLruCache, isStaleArtifactVersion } from '../../web/src/utils/viewerCache.js';
+import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 
 describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
   const tempDirs: string[] = [];
+  const cleanups: Array<() => Promise<void>> = [];
 
-  afterEach(() => {
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop();
+      if (fn) await fn();
+    }
     for (const dir of tempDirs.splice(0)) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -115,14 +122,77 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
     expect(elapsedMs).toBeLessThan(5000);
 
     db.close();
+
+    // Real Base ChatUI server: normal chat + mock ACP turn + existing artifact read + target resolution
+    const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
+    cleanups.push(srv.cleanup);
+    const { client } = await registerAndBindAgy(srv.baseUrl, 'perf_base_u1', 'perf-base@example.com');
+    const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Base ACP Check' });
+    const baseChatId = chatRes.data.chat.id;
+    const msgRes = await client.request<{ run: { id: string } }>('POST', `/api/chats/${baseChatId}/messages`, {
+      text: 'Hello Base ChatUI',
+      clientMessageId: 'perf-base-msg-1',
+    });
+    expect(msgRes.status).toBe(202);
+    const deadline = Date.now() + 10_000;
+    let settled = false;
+    while (Date.now() < deadline) {
+      const detail = await client.request<{ messages: Array<{ role: string; status: string }> }>('GET', `/api/chats/${baseChatId}`);
+      const assistant = detail.data.messages.find((m) => m.role === 'assistant');
+      if (assistant && assistant.status === 'completed') {
+        settled = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(settled).toBe(true);
+
+    // Existing artifact read + Pure-JS target resolution on Base ChatUI
+    const artRes = await client.request<{ artifact: { id: string; revision: number } }>('POST', `/api/chats/${baseChatId}/artifacts`, {
+      relPath: 'sample.ts',
+      contentBase64: Buffer.from('line1\ntargetLine\nline3\n').toString('base64'),
+    });
+    expect(artRes.status).toBe(201);
+    const rawRead = await client.request<string>('GET', `/api/files/${artRes.data.artifact.id}/content`);
+    expect(rawRead.status).toBe(200);
+    expect(rawRead.data).toContain('targetLine');
+    const targetHashes = await client.request<{
+      expectedSnippetHash: string;
+      contextBeforeHash: string;
+      contextAfterHash: string;
+      occurrenceIndex: number;
+    }>('GET', `/api/files/${artRes.data.artifact.id}/range?targetHashes=true&startLine=2&endLine=2`);
+    expect(targetHashes.status).toBe(200);
+    const resolved = await client.request<{ resolution: { status: string } }>(
+      'POST',
+      `/api/files/${artRes.data.artifact.id}/resolve-target`,
+      {
+        selector: {
+          kind: 'code_line_range',
+          baseRevision: artRes.data.artifact.revision,
+          startLine: 2,
+          endLine: 2,
+          expectedSnippetHash: targetHashes.data.expectedSnippetHash,
+          contextBeforeHash: targetHashes.data.contextBeforeHash,
+          contextAfterHash: targetHashes.data.contextAfterHash,
+          occurrenceIndex: targetHashes.data.occurrenceIndex,
+        },
+        baseRevision: artRes.data.artifact.revision,
+        snippetHint: 'targetLine',
+      }
+    );
+    expect(resolved.status).toBe(200);
+    expect(resolved.data.resolution.status).toBe('resolved');
   });
 
-  it('PERF-02: ResourceGovernor enforces weighted concurrency budget, queues bursts, and releases on completion/error', async () => {
+  it('PERF-02: ResourceGovernor enforces weighted concurrency budget, queues bursts, and real DocWorkerSandbox enforces timeout & cleanup', async () => {
     const tmp = makeTempDir('agy-pr4-perf02-');
     const config = loadConfig({
       dataRoot: path.join(tmp, 'data'),
       docWorkerBudget: 2,
       minMemAvailableMb: 256,
+      sandboxMode: 'off',
+      allowUnsandboxedDocWorkers: true,
     });
 
     // Rejects when MemAvailable is below reserve
@@ -165,6 +235,19 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
         throw new Error('simulated worker crash');
       }),
     ).rejects.toThrow('simulated worker crash');
+    expect(governor.getUsedWeight()).toBe(0);
+
+    // Real DocWorkerSandbox child process timeout + slot release + server survival
+    const sandbox = new DocWorkerSandbox(config, governor);
+    await expect(
+      sandbox.run({
+        kind: 'python',
+        command: process.execPath,
+        args: ['-e', 'setTimeout(() => {}, 30000)'],
+        inputFiles: [],
+        timeoutMs: 300,
+      })
+    ).rejects.toMatchObject({ code: 'DOC_WORKER_TIMEOUT' });
     expect(governor.getUsedWeight()).toBe(0);
   });
 

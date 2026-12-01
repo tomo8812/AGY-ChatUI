@@ -83,7 +83,7 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
     const richDoc: RichDocumentV1 = {
       schemaVersion: 1,
       title: 'Interactive Audit Block',
-      state: { multiplier: 2 },
+      state: { multiplier: 2, activeTab: 'overview' },
       computed: { score: '$state.multiplier * 25' },
       root: {
         id: 'audit-root',
@@ -106,18 +106,55 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
             step: 1,
           },
           {
-            id: 'audit-chart',
-            type: 'chart',
-            chartType: 'bar',
-            title: 'Quarterly Comparison',
-            series: [
+            id: 'audit-reset-btn',
+            type: 'button',
+            label: 'Reset Multiplier',
+            onClick: [{ type: 'set_state', key: 'multiplier', valueExpr: '2' }],
+          },
+          {
+            id: 'audit-tabs',
+            type: 'tabs',
+            bind: 'activeTab',
+            items: [
               {
-                key: 'y',
-                label: 'Throughput',
-                data: [
-                  { x: 'Q1', y: 40 },
-                  { x: 'Q2', y: 65 },
-                  { x: 'Q3', y: 80 },
+                id: 'overview',
+                label: 'Overview',
+                content: [
+                  {
+                    id: 'audit-chart',
+                    type: 'chart',
+                    chartType: 'bar',
+                    title: 'Quarterly Comparison',
+                    series: [
+                      {
+                        key: 'y',
+                        label: 'Throughput',
+                        data: [
+                          { x: 'Q1', y: 40 },
+                          { x: 'Q2', y: 65 },
+                          { x: 'Q3', y: 80 },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                id: 'rows',
+                label: 'Large Table',
+                content: [
+                  {
+                    id: 'audit-table',
+                    type: 'data_table',
+                    columns: [
+                      { key: 'id', label: 'ID' },
+                      { key: 'metric', label: 'Metric' },
+                    ],
+                    rows: Array.from({ length: 500 }, (_, i) => ({
+                      id: i + 1,
+                      metric: `Row ${i + 1}`,
+                    })),
+                  },
                 ],
               },
             ],
@@ -159,6 +196,21 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
       toolCallId: 'tc-pr4',
     });
 
+    // Attach HTTP + WebSocket monitors BEFORE login so the active WS connection is captured (G06)
+    let recordingLocalInteraction = false;
+    const networkCalls: string[] = [];
+    const wsSentPayloads: string[] = [];
+    page.on('request', (req) => {
+      if (recordingLocalInteraction && req.url().includes('/api/')) networkCalls.push(req.url());
+    });
+    page.on('websocket', (ws) => {
+      ws.on('framesent', (frame) => {
+        if (!recordingLocalInteraction) return;
+        const payload = typeof frame.payload === 'string' ? frame.payload : '';
+        if (payload && !payload.includes('"ping"')) wsSentPayloads.push(payload);
+      });
+    });
+
     await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
     await loginBrowser(page, server.baseUrl, 'pr4_audit_user', 'password123');
     if (isMobileProject) {
@@ -171,24 +223,20 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
     const richCard = page.locator(`[data-rich-block-id="${richBlock.id}"]`).first();
     await richCard.waitFor({ state: 'visible', timeout: 15_000 });
 
-    // Verify client-side RichBlockCard interaction triggers 0 HTTP API requests and 0 outbound WS chat/LLM frames (RICH-ARCH-04, G06)
-    const networkCalls: string[] = [];
-    const wsSentPayloads: string[] = [];
-    page.on('request', (req) => {
-      if (req.url().includes('/api/')) networkCalls.push(req.url());
-    });
-    page.on('websocket', (ws) => {
-      ws.on('framesent', (frame) => {
-        const payload = typeof frame.payload === 'string' ? frame.payload : '';
-        if (payload && !payload.includes('"ping"')) wsSentPayloads.push(payload);
-      });
-    });
+    // Verify client-side RichBlockCard local interactions (slider, reset button, tab switch to 500-row virtual table, theme toggle)
+    // trigger 0 HTTP API requests and 0 outbound WS chat/LLM frames (RICH-ARCH-04, G03/PERF-04, G06)
+    await page.waitForTimeout(200);
+    recordingLocalInteraction = true;
     const slider = richCard.locator('input[type="range"]').first();
     await slider.fill('4');
     await expect(richCard).toContainText('100 pts');
-    await slider.fill('2');
+    await richCard.getByRole('button', { name: 'Reset Multiplier' }).click();
     await expect(richCard).toContainText('50 pts');
+    await richCard.getByRole('tab', { name: 'Large Table' }).click();
+    await expect(richCard).toContainText('Row 1');
+    await richCard.getByRole('tab', { name: 'Overview' }).click();
     await page.waitForTimeout(250);
+    recordingLocalInteraction = false;
     expect(networkCalls).toEqual([]);
     expect(wsSentPayloads).toEqual([]);
 

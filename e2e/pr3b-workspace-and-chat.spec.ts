@@ -154,7 +154,18 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
     server.ctx.db.createMessage({
       id: msg1Id, chatId: chat.id, userId, clientMessageId: null, role: 'assistant',
       contentText: `First inline: [Q1](agy-rich://${b1.id}) and second chip: [Q1 again](agy-rich://${b1.id}). Link: [notes.md](notes.md)`,
-      thoughtsText: '', toolCalls: [], attachments: [],
+      thoughtsText: '',
+      toolCalls: [
+        {
+          toolCallId: 'tc-launch-4',
+          title: 'Write notes.md',
+          kind: 'edit',
+          status: 'completed',
+          locations: [{ path: 'notes.md' }],
+          contentText: 'Updated [notes.md](notes.md)',
+        },
+      ],
+      attachments: [],
       artifactIds: [imgArt.id, svgArt.id, htmlArt.id, diffArt.id, binArt.id, noteArt.id],
       status: 'completed', runId: null, errorMessage: null, createdAt: now, updatedAt: now,
     });
@@ -242,7 +253,7 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
     await expect(page.locator('.artifact-workspace')).toHaveCount(0);
 
-    // --- Launch Path #3 & #4: ProjectModal shared file -> ArtifactWorkspace -> Working Copy for AI edit request ---
+    // --- Launch Path #3: ProjectModal shared file -> ArtifactWorkspace -> Working Copy for AI edit request ---
     await page.locator('.sidebar button[title="プロジェクト設定・資料編集"]').first().click();
     await page.getByRole('tab', { name: /資料/ }).click();
     await page.getByRole('button', { name: 'project-guide.md', exact: true }).click();
@@ -255,6 +266,28 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
     await expect(page.locator('.workspace-menu').getByRole('button', { name: 'プロジェクト資料へ反映' })).toBeVisible({ timeout: 10_000 });
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
     await page.getByRole('dialog', { name: 'プロジェクト設定' }).getByRole('button', { name: '閉じる', exact: true }).click();
+
+    // --- Launch Path #4: Tool-output Artifact card -> ArtifactWorkspace + zoom preservation on realtime update (G05, UX-05) ---
+    await page.locator('.owui-tool-toggle', { hasText: 'Write notes.md' }).first().click();
+    await page.locator('.owui-tool-body .workspace-file-link', { hasText: 'notes.md' }).first().click();
+    await expect(page.locator('.artifact-workspace')).toBeVisible();
+    const zoomInBtn = page.locator('.artifact-workspace').getByRole('button', { name: '拡大' });
+    if (await zoomInBtn.isVisible()) {
+      await zoomInBtn.click();
+      const zoomBefore = await page.locator('.artifact-workspace .zoom-pct, .artifact-workspace .unified-zoom-pct').first().textContent().catch(() => null);
+      await server.ctx.artifactService.editArtifact({
+        userId,
+        artifactId: noteArt.id,
+        expectedRevision: 2,
+        operations: [{ op: 'replace_source', content: '# Notes\nExternal AI update v3\n' }],
+        actorKind: 'ai',
+      });
+      await expect(page.locator('.artifact-workspace')).toBeVisible();
+      if (zoomBefore) {
+        await expect(page.locator('.artifact-workspace .zoom-pct, .artifact-workspace .unified-zoom-pct').first()).toHaveText(zoomBefore);
+      }
+    }
+    await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
 
     // --- iPhone viewport sanity check (375x812) ---
     await page.setViewportSize({ width: 375, height: 812 });

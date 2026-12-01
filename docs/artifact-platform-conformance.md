@@ -174,7 +174,7 @@
 | **Mermaid（`FUNC-12`）** | `export:svg`（実 `mermaid.render()` SVG 出力） / `export:png` / `render_png`（領域指定対応、Full Runtime） | **対応済み** | `server/scripts/artifact_web_renderer.mjs`, `server/src/artifacts/artifact-service.ts` (`exportArtifact`, `renderPng`) | `VERIFIED (REAL RUNTIME)` (`builtin-artifact-mcp.test.ts` Full Runtime テスト) |
 | **動画/音声（`FUNC-13`）** | `structure` / `verify` / `render_png`（映像フレーム＋領域指定対応；音声のみは `unsupported_by_format`） / `media.trim`（1 連続区間） | **部分実装**（音声の映像フレーム抽出・非対応コンテナは設計上 `unsupported_by_format`） | `server/scripts/artifact_doc_worker.py` (`handle_media`), `server/src/artifacts/adapters/registry.ts` | `VERIFIED (REAL RUNTIME)` (`artifact_doc_worker_test.py`, `artifact-capabilities.test.ts`) |
 | **Binary（`FUNC-14`）** | `get_structure`（メタ・SHA-256 のみ）；`create` / `edit` / `target_pin` は非対応明示 | **設計上許容された非対応**（閲覧・DL・履歴復元のみ） | `server/src/artifacts/adapters/binary-adapter.ts` (`BinaryAdapter`) | `VERIFIED (REAL RUNTIME)` (`artifact-capabilities.test.ts`) |
-| **軽量リッチ回答（`FUNC-15`）** | サーバー・MCP 6 ツール・静的/動的上限・循環検出・SQLite 版管理・Artifact 保存（Pure-JS） | **部分実装**（PR 3A 共通描画を実装。チャット統合は PR 3B） | `server/src/rich/rich-content-service.ts`, `server/src/rich/rich-validator.ts`, `server/src/rich/rich-expr-evaluator.ts`, `server/src/routes/rich-routes.ts` | `VERIFIED (REAL RUNTIME)` (`rich-security-negative.test.ts`, `builtin-artifact-mcp.test.ts`) |
+| **軽量リッチ回答（`FUNC-15`）** | サーバー・MCP 5 ツール・静的/動的上限・循環検出・通常チャット履歴永続化（専用版管理・容量制限なし）・Artifact 明示保存（Pure-JS） | **対応済み**（チャット統合・共通描画・明示保存/送信を含む） | `server/src/rich/rich-content-service.ts`, `server/src/rich/rich-validator.ts`, `server/src/rich/rich-expr-evaluator.ts`, `server/src/routes/rich-routes.ts`, `web/src/components/shared-ui/*` | `VERIFIED (REAL RUNTIME)` (`rich-security-negative.test.ts`, `builtin-artifact-mcp.test.ts`, `revised-design-conformance.test.ts`, `pr40-design-fixes.test.ts`) |
 
 ### 構造編集の操作契約
 
@@ -255,7 +255,9 @@ Node.js 24 の単発計測では、上限付近の YAML（511 KiB）で CPU 10 m
 
 ---
 
-## 6. 第 11 章 要件 ID トレーサビリティ（PR 2 時点）
+## 6. 第 11 章 要件 ID トレーサビリティ（PR 2 時点・履歴記録）
+
+> **履歴注記**: 本節は PR 2 完了時点の進捗スナップショットであり、当時「部分実装」「未実装」と記載されていた PR 3A〜PR 4 項目を含む最新の最終ステータス（全 111 有効要件・21 ツール・24 対象指定方式）は **§17.3・§18・§19** を正とする。
 
 ### A. アーキテクチャ・永続化・保存整合性・同期（`ARCH-01`〜`ARCH-15`）
 
@@ -376,7 +378,9 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 | **`UNVERIFIED`** | Full / Compact Runtime（LibreOffice + Python doc-runtime による `e2e/pr3a-real.spec.ts`・`artifact_doc_worker_test.py`）、WebKit エンジン（`--project=iphone-webkit`）・物理 iPhone（iOS Safari / PWA）、実 `agy` バイナリ、Microsoft Office デスクトップ、GitHub PR Lens CI | **未検証（本 Linux コンテナ非搭載）** | 本環境には LibreOffice / Python doc-runtime venv / Playwright WebKit / `agy` / `gh` が未導入のため未実行。CI（Compact/Full ランタイム＋WebKit）および実機環境での実行結果をもって最終確定すること。 |
 
 
-## 10. PR #38 の対象同一性・大規模文書・操作幅
+## 10. PR #38 の対象同一性・大規模文書・操作幅（履歴記録）
+
+> **履歴注記**: 本節および §11〜§12 に記載された旧上限値（例: 展開後 2,000 ノード・20,000 AST ステップ・OOXML 200 MiB・29 種セレクター）は改訂前フェーズの履歴記録であり、現行仕様（展開後 10,000 ノード・100,000 AST ステップ・512 MiB・24 対象指定方式・21 ツール）は **§18・§19** を正とする。
 
 起点は `733a78c284caea0d670a848be593ff59478ee5ab`。この修正の判定は、[PR #38 の Checks](https://github.com/tomo8812/AGY-ChatUI/pull/38/checks) でコミット SHA が最新 HEAD と一致する実行を参照する。
 
@@ -528,16 +532,16 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
   - `NEG-04`: 推移的シェル迂回・形式モジュール間参照・循環依存の注入検出を確認。
   - `UX-09`: 全 `web/src/**/*.{ts,tsx}` の JSX テキストおよび `title`/`aria-label`/`placeholder`/`alt` 属性を AST 走査し、開発フェーズ名・要件 ID・内部 MCP ツール名の露出 0 件を確認（陰性注入テスト含む）。
 
-### 17.2 低リソース構成・性能実測（`PERF-01`〜`PERF-06`、`server/tests/pr4-performance-audit.test.ts`）
+### 17.2 低リソース構成・性能検証（`PERF-01`〜`PERF-06`、`server/tests/pr4-performance-audit.test.ts` ＋ E2E）
 
-| 要件 ID | 実測項目 | 実測結果（`VERIFIED (REAL RUNTIME)`） |
+| 要件 ID | 検証項目 | 結果および検証区分（単体検証と実環境実測を明確に区別） |
 | --- | --- | --- |
-| **`PERF-01`** | `Base ChatUI`（`INSTALL_DOC_RUNTIME=off`）での Pure-JS Artifact（CSV）作成＋RichBlock 作成、および低 RAM（`MemAvailable=320MB`）時の対象解析安全拒否 | `detectRuntimeProfile === 'base_chatui'`、低 RAM 対象解析は `503 RESOURCE_BUSY` で安全拒否、12GB 環境では適正予算算出。Pure-JS Artifact＋RichBlock 作成を 600ms 以内で完了 |
-| **`PERF-02`** | `ResourceGovernor` 重み付き同時実行予算（budget=2）と低メモリ保護（`MemAvailable=128MB`） | 低メモリ時は `503 RESOURCE_BUSY` で即拒否（重みリーク 0）、`libreoffice`（重み 2）実行中は `python`（重み 1）を待機させ完了・例外双方で重み 0 へ確実解放 |
-| **`PERF-03`** | `web/dist/assets/` 本番ビルドの `React.lazy` コード分割実測 | メインエントリ `index-*.js` は **350.87 kB（gzip 97.51 kB）**（上限 500 kB / gzip 150 kB 未満）。`ArtifactWorkspace`（73.58 kB / gzip 20.90 kB）、`RichBlockCard`（48.71 kB / gzip 16.37 kB）、`DocxModule`（423.22 kB）、`GridModule`（325.62 kB）、`SourceEditor`（538.41 kB）、`PdfCanvasCore`（33.07 kB）がすべて非同期遅延チャンクへ分離 |
-| **`PERF-04`** | `RichStateStore` キー単位購読隔離＋1,000 回連続スライダー更新レイテンシ | 1,000 回連続更新を **~105ms**（~0.1ms/回）で完了、無関係キー（`unrelated`）への通知 **0 回** |
-| **`PERF-05`** | `PerUserBlobManager` SHA-256 重複排除＋リース保護付き同期 GC | 同一 64KB ペイロードの重複排除（同一パス・同一 SHA-256）、リース保持中の GC 非削除、全リース解放後の GC 回収を確認 |
-| **`PERF-06`** | `ByteLruCache` 200 件連続投入メモリ上限制御＋単調増加バージョンガード | 256KB 上限下で 200×32KB 投入後も `entryCount <= 8`・`totalBytes <= 256KB` を維持。旧 Revision による上書きを `isStaleArtifactVersion` が確実に遮断 |
+| **`PERF-01`** | `Base ChatUI`（`INSTALL_DOC_RUNTIME=off`）での通常チャット＋モック ACP ターン＋既存閲覧＋Pure-JS 対象指定、および低 RAM（`MemAvailable=320MB` 模擬値）予算判定 | `VERIFIED (REAL RUNTIME)`（Base ChatUI 実サーバーでの CSV/RichBlock 作成・既存ファイル取得・`resolve-target`）＋ `VERIFIED (MOCK / EMULATION)`（モック ACP 通常ターン完走・低 RAM 予算判定 `503 RESOURCE_BUSY`・12GB 予算算出） |
+| **`PERF-02`** | `ResourceGovernor` 重み付き同時実行予算（budget=2）、低メモリ保護（模擬値 `128MB`）、および実 `DocWorkerSandbox` 子プロセスタイムアウト・解放（カーネル RLIMIT は `artifact-core-durability.test.ts`） | `VERIFIED (REAL RUNTIME)`（実 `DocWorkerSandbox` 子プロセス `DOC_WORKER_TIMEOUT` 強制終了・スロット重み 0 解放・カーネル RLIMIT 実測）＋ 単体検証（`ResourceGovernor` 重み排他・低メモリ拒否） |
+| **`PERF-03`** | `web/dist/assets/` 本番ビルドの `React.lazy` コード分割実測 | `VERIFIED (REAL RUNTIME)`：メインエントリ `index-*.js` は **351.41 kB（gzip 97.62 kB）**（上限 500 kB / gzip 150 kB 未満）。`ArtifactWorkspace`・`RichBlockCard`・`DocxModule`・`GridModule`・`SourceEditor`・`PdfCanvasCore` がすべて非同期遅延チャンクへ分離 |
+| **`PERF-04`** | `RichStateStore` キー単位購読隔離・1,000 回連続更新（単体）＋ 実ブラウザ 500 行仮想 `data_table` 切替・連続操作（`pr4-final-viewports-and-themes.spec.ts`） | 単体検証（1,000 回連続更新 ~105ms、無関係キー通知 0 回）＋ `VERIFIED (MOCK / EMULATION)`（Chromium / WebKit での 500 行仮想テーブル描画・連続操作） |
+| **`PERF-05`** | `PerUserBlobManager` SHA-256 重複排除＋リース保護付き同期 GC＋リッチ回答専用容量制限撤去 | `VERIFIED (REAL RUNTIME)`（64KB ペイロード重複排除・リース保持中 GC 非削除・解放後回収、`rich-security-negative.test.ts` でのチャット削除連動カスケード確認） |
+| **`PERF-06`** | `ByteLruCache` 200 件連続投入上限制御＋単調増加ガード（単体）＋ 複数ビューポート/テーマ連続 PDF 閲覧（`pr4-final-viewports-and-themes.spec.ts`） | 単体検証（256KB 上限下で `entryCount <= 8`・`totalBytes <= 256KB`・旧 Revision 上書き遮断）＋ `VERIFIED (MOCK / EMULATION)`（CI ブラウザでの連続閲覧） |
 
 ### 17.3 全要件 ID 最終トレーサビリティサマリ（設計書 §11.1 全 111 有効要件、`MCP-21` は廃止・欠番）
 
