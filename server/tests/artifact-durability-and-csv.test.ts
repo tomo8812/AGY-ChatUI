@@ -175,8 +175,8 @@ function buildMinimalXlsx(cellsXml: string): Buffer {
   ]);
 }
 
-describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
-  describe('A01: Blob store directory chain fsync & reuse/retry durability', () => {
+describe('Artifact durability, CSV/TSV parsing, pre-save validation, and declared format consistency', () => {
+  describe('Blob store directory chain fsync & reuse/retry durability', () => {
     it('fsyncs newly created parent directory chain and retries fsync on blob reuse after prior fsync failure', () => {
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-a01-'));
       cleanups.push(async () => fs.rmSync(tmpRoot, { recursive: true, force: true }));
@@ -223,7 +223,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('A02: Inline generated asset regeneration after external deletion or modification', () => {
+  describe('Inline generated asset regeneration after external deletion or modification', () => {
     it('regenerates an externally deleted inline asset with identical hash and restores link resolution', async () => {
       const { srv, userId, chatId, workspaceDir } = await setupUserAndChat();
       const data = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>', 'utf8');
@@ -300,7 +300,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('A03: Deleted diff hunk editing and target resolution', () => {
+  describe('Deleted diff hunk editing and target resolution', () => {
     const deletedDiff = [
       'diff --git a/src/old.ts b/src/old.ts',
       'deleted file mode 100644',
@@ -352,11 +352,11 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('A04, A05, A06: Unified CSV/TSV parsing, coordinate validation, quoted CRLF, and quote syntax', () => {
+  describe('Unified CSV/TSV parsing, coordinate validation, quoted CRLF, and quote syntax', () => {
     const adapter = new CsvAdapter();
     const meta = { filename: 'data.csv', mimeType: 'text/csv', previewKind: 'table' as const };
 
-    it('A04: rejects invalid set_range coordinates and malformed values atomically without partial save', () => {
+    it('rejects invalid set_range coordinates and malformed values atomically without partial save', () => {
       const buf = Buffer.from('a,b\n1,2\n', 'utf8');
       expect(() =>
         adapter.applyOperations(
@@ -388,7 +388,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
       ]);
     });
 
-    it('A05: preserves quoted CRLF/CR/LF verbatim while distinguishing unquoted CRLF record delimiters and empty vs 1-cell', async () => {
+    it('preserves quoted CRLF/CR/LF verbatim while distinguishing unquoted CRLF record delimiters and empty vs 1-cell', async () => {
       const raw = 'col1,col2\r\n"line1\r\nline2","plain"\r\n"cr\ronly","lf\nonly"\r\n';
       const rows = parseCsvRows(raw, ',');
       expect(rows).toEqual([
@@ -422,7 +422,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
       expect(range.rows).toEqual(rows);
     });
 
-    it('A06: detects malformed quote syntax even when total quote count is even', () => {
+    it('detects malformed quote syntax even when total quote count is even', () => {
       // Even number of quotes (2), but trailing chars after closing quote
       const afterClose = parseCsvDetailed('a,b\n"hello"world,2\n', ',');
       expect(afterClose.quoteErrors.some((e) => e.code === 'CSV_UNEXPECTED_CHAR_AFTER_QUOTE')).toBe(true);
@@ -441,7 +441,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('B01: Mandatory pre-save structural validation via common FormatAdapter contract', () => {
+  describe('Mandatory pre-save structural validation via common FormatAdapter contract', () => {
     it('rejects malformed SVG XML and non-svg root on AI/MCP single and batch edits while allowing valid drafts', async () => {
       const { srv, userId, chatId } = await setupUserAndChat();
       const created = await srv.ctx.artifactService.createArtifact({
@@ -498,7 +498,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('B02: Base environment DOCX structure retrieval & capability alignment', () => {
+  describe('Base environment DOCX structure retrieval & capability alignment', () => {
     it('returns paragraph IDs and blocks in Base DOCX structure and declares partial availability', () => {
       const registry = new FormatAdapterRegistry();
       const docxBytes = buildMinimalDocx([
@@ -536,8 +536,8 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('B03 & C07: XLSX empty string formula result vs unevaluated & boolean preview normalization', () => {
-    it('B03: distinguishes t=str with empty <v/> (cached_existing) from missing <v> (unevaluated_unsupported) in Pure-JS', () => {
+  describe('XLSX empty string formula result vs unevaluated & boolean preview normalization', () => {
+    it('distinguishes t=str with empty <v/> (cached_existing) from missing <v> (unevaluated_unsupported) in Pure-JS', () => {
       const xlsxBytes = buildMinimalXlsx(
         [
           '<c r="A1" t="str"><f>IF(TRUE,"","x")</f><v></v></c>',
@@ -567,7 +567,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
       expect(byAddr.get('E1')).toMatchObject({ value: '#DIV/0!', formulaStatus: 'error_formula' });
     });
 
-    it('C07: evaluates staged JS boolean true/false and OOXML 1/0 identically in formulaPreview', async () => {
+    it('evaluates staged JS boolean true/false and OOXML 1/0 identically in formulaPreview', async () => {
       const sheet = { id: '1', name: 'Sheet1', part: 'xl/worksheets/sheet1.xml' };
       const controller = new AbortController();
       const cells = new Map<string, { value: unknown; type?: string | null; formula?: string }>([
@@ -602,7 +602,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('B04 & B05: Declared format consistency for Rich save and Artifact export', () => {
+  describe('Declared format consistency for Rich save and Artifact export', () => {
     it('rejects mismatched format/filename in rich save and export while allowing matching formats', async () => {
       expect(validateDeclaredFormatFilename('csv', 'result.pdf').ok).toBe(false);
       expect(validateDeclaredFormatFilename('json', 'out.pdf').ok).toBe(false);
@@ -670,7 +670,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('C05: Rich SVG accounting for real KaTeX markup, Markdown/draft math, and sub-scope lifecycle', () => {
+  describe('Rich SVG accounting for real KaTeX markup, Markdown/draft math, and sub-scope lifecycle', () => {
     it('counts 0 SVG elements for non-SVG KaTeX formulas and counts only SVG-namespace elements for SVG-bearing KaTeX formulas', () => {
       const plainHtml = katex.renderToString('x^2 + y^2 = z^2', { displayMode: true, throwOnError: false });
       const fracHtml = katex.renderToString('\\frac{a + b}{c + d} = \\sum_{i=1}^{n} i', { displayMode: true, throwOnError: false });
@@ -794,7 +794,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
       expect(accounting.getTotals().svgElements).toBe(500);
     });
 
-    it('03: renders KaTeX dimensions identically to rehypeKatex without custom maxSize clamping', () => {
+    it('renders KaTeX dimensions identically to rehypeKatex without custom maxSize clamping', () => {
       const directHtml = katex.renderToString('\\rule{15em}{1em}', {
         displayMode: true,
         throwOnError: false,
@@ -814,8 +814,8 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
     });
   });
 
-  describe('Round 4 Follow-up (01 & 02): Real ArtifactService historyRoot durability & PPTX element bounds contract', () => {
-    it('01: guarantees ancestor durability across mid-chain fsync failure retries, multi-level pre-creation, and blob writes through real ArtifactService', async () => {
+  describe('ArtifactService historyRoot fsync durability and PPTX element bounds contract', () => {
+    it('guarantees ancestor durability across mid-chain fsync failure retries, multi-level pre-creation, and blob writes through real ArtifactService', async () => {
       const { srv } = await setupUserAndChat();
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-01-real-'));
       cleanups.push(async () => fs.rmSync(tmpRoot, { recursive: true, force: true }));
@@ -933,7 +933,7 @@ describe('PR #38 Round 4 Conformance Fixes (A01-A06, B01-B05, C01-C07)', () => {
       }
     });
 
-    it('02: resolves PPTX direct, layout/master placeholder-inherited, grouped/scaled/rotated boundsPt and fails closed when bounds are unresolvable', () => {
+    it('resolves PPTX direct, layout/master placeholder-inherited, grouped/scaled/rotated boundsPt and fails closed when bounds are unresolvable', () => {
       const pNs = 'http://schemas.openxmlformats.org/presentationml/2006/main';
       const aNs = 'http://schemas.openxmlformats.org/drawingml/2006/main';
       const rNs = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

@@ -261,7 +261,7 @@ describe('Frontend Architecture Permanent Invariants (ARCH-11, ARCH-12, RICH-ARC
     );
     expect(permanentViolations).toEqual([]);
   });
-  it('PR 4 One-Shot Migration Audit (L1 — ARCH-12 transition): zero legacy ArtifactViewerModal, legacy CSS, transition shims, or deprecated PPTX wrapper',()=>{
+  it('Unified viewer boundary (L1 — ARCH-12): zero legacy ArtifactViewerModal, legacy CSS, transition shims, or deprecated PPTX wrapper',()=>{
     const sources=new Map(walk(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
     const cssSources=new Map(walkCss(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
     const migrationViolations = checkLegacyRemovalAndOwnership(sources, cssSources).filter(

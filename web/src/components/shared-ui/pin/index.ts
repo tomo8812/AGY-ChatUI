@@ -33,7 +33,6 @@ export {
 } from './TargetErrorFallback';
 
 export {
-  DEPRECATED_SELECTOR_KINDS,
   TARGET_SELECTOR_REGISTRY,
   buildTargetInspectionRequestParams,
   extractSupportedSelectorKinds,
@@ -41,7 +40,6 @@ export {
   getRegisteredUiModesForFormat,
   getSelectorRegistration,
   getTargetInspectionChannelForRequest,
-  isDeprecatedSelectorKind,
   isRegisteredSelectorKind,
   selectorHasRegisteredUi,
   selectorMatchesRegisteredFormat,

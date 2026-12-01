@@ -83,7 +83,7 @@ function buildMinimalWav(durationSec = 1): Buffer {
   return buf;
 }
 
-describe('PR3B Full Format Expansion, Target Selection, Project Working Copy & Conformance', () => {
+describe('Workspace Format Integration, Target Selection, Project Working Copy, and Sync', () => {
   it('enables uiAvailable across all 24 registered file target selectors (PIN-01)', () => {
     expect(TARGET_SELECTOR_REGISTRY).toHaveLength(24);
     const unavailable = TARGET_SELECTOR_REGISTRY.filter((entry) => !entry.uiAvailable);

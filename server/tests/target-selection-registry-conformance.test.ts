@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  DEPRECATED_SELECTOR_KINDS,
   TARGET_SELECTOR_REGISTRY,
   extractSupportedSelectorKinds,
   getRegisteredSelectorsForFormat,
@@ -74,7 +73,7 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
 
       expect(advertised).toEqual(expected.map((e) => e.kind));
       expect(caps.targetPinSupported).toBe(expected.length > 0);
-      for (const kind of DEPRECATED_SELECTOR_KINDS) {
+      for (const kind of ['md_heading', 'pptx_chart', 'rich_block', 'binary_range']) {
         expect(advertised).not.toContain(kind);
       }
       const targetPinOp = caps.operations.find((op) => op.operation === 'target_pin');
@@ -90,19 +89,19 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
     expect(TARGET_SELECTOR_REGISTRY).toHaveLength(24);
   });
 
-  it('rejects all abolished selector kinds for new requests while preserving saved history and allowing reconfirmation', async () => {
+  it('rejects unregistered selector kinds (including binary and rich_block) on creation and marks unknown selectors needs_review', async () => {
     const srv = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     cleanups.push(srv.cleanup);
     const { ctx } = srv;
     const { client, userId } = await registerAndSeedAgy(srv, 'selector-user', 'user:selector@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Selector lifecycle' })).data.chat.id;
 
-    // 1. All abolished kinds (including former rich_* selectors) are rejected by targetSelectorSchema
-    for (const kind of [...DEPRECATED_SELECTOR_KINDS, 'rich_block', 'rich_node', 'rich_repeat_item', 'rich_chart_series', 'rich_table_cell']) {
+    // 1. Unregistered selector kinds (including binary and rich_* selectors) are rejected by targetSelectorSchema
+    for (const kind of ['md_heading', 'pptx_chart', 'docx_table_cell', 'rich_block', 'rich_node', 'rich_svg_element', 'binary_range']) {
       expect(targetSelectorSchema.safeParse({ kind, baseRevision: 1 }).success).toBe(false);
     }
 
-    // 2. Create a Markdown artifact and verify abolished md_heading is rejected on createRequest
+    // 2. Create a Markdown artifact and verify unregistered selector kind is rejected on createRequest
     const mdContent = Buffer.from('# Title\n\nBody paragraph line\n');
     const { artifact } = await ctx.artifactService.createArtifact({
       userId,
@@ -129,17 +128,17 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
       },
     })).rejects.toMatchObject({ statusCode: 400 });
 
-    // 3. Simulate a persisted historical edit request with an abolished selector kind
-    const legacyId = crypto.randomUUID();
+    // 3. Unknown selector kind in DB fails closed with needs_review (unsupported_selector_kind)
+    const unknownId = crypto.randomUUID();
     const now = Date.now();
     ctx.db.db.prepare(`
       INSERT INTO ai_edit_requests (
         id, user_id, chat_id, target_kind, artifact_id, format,
         base_revision, selector_json, instruction, selected_content_snapshot,
         status, sort_order, created_at, updated_at
-      ) VALUES (?, ?, ?, 'artifact', ?, 'markdown', 1, ?, ?, ?, 'draft', 1, ?, ?)
+      ) VALUES (?, ?, ?, 'artifact', ?, 'markdown', 1, ?, ?, ?, 'needs_review', 1, ?, ?)
     `).run(
-      legacyId,
+      unknownId,
       userId,
       chatId,
       artifact.id,
@@ -151,26 +150,22 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
         expectedHeadingHash: sha('# Title'),
         occurrenceIndex: 0,
       }),
-      'Legacy heading edit',
+      'Unregistered heading edit',
       '# Title',
       now,
       now,
     );
 
-    // Saved request MUST remain visible in history
     const listed = ctx.editRequestService.listRequests(userId, chatId, { artifactId: artifact.id });
-    expect(listed.some((r) => r.id === legacyId)).toBe(true);
-
-    // Resolution MUST prompt re-selection with deprecated_selector_kind
-    const saved = listed.find((r) => r.id === legacyId)!;
+    const saved = listed.find((r) => r.id === unknownId)!;
     const resolution = await ctx.editRequestService.resolveRequestTarget(saved);
-    expect(resolution).toEqual({ status: 'needs_review', reason: 'deprecated_selector_kind' });
+    expect(resolution).toEqual({ status: 'needs_review', reason: 'unsupported_selector_kind' });
 
     // Reconfirming with a registered md_text_range selector succeeds and updates the request
     const reconfirmed = await ctx.editRequestService.reconfirmByUser({
       userId,
       chatId,
-      requestId: legacyId,
+      requestId: unknownId,
       newBaseRevision: 1,
       newSelector: {
         kind: 'md_text_range',
@@ -357,7 +352,7 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
     }
   });
 
-  it('enforces single-source registry, shared DOCX element control, and unified error fallbacks across PR3A UI modules', () => {
+  it('enforces single-source registry, shared DOCX element control, and unified error fallbacks across workspace UI modules', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..', '..');
     const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 

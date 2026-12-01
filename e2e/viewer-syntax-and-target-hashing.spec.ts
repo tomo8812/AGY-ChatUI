@@ -238,7 +238,7 @@ test('Base ChatUI non-localhost HTTP (no crypto.subtle): PDF & CSV target pinnin
 });
 
 for (const vp of VIEWPORTS) {
-  test(`PR 3A UI conformance (SourceEditor hljs, DOCX continuous canvas, PPTX full rail + 0-ghost, Rich partial sub) ${vp.width}x${vp.height}`, async ({ page }, info) => {
+  test(`Viewer & Rich UI conformance (SourceEditor syntax highlighting, DOCX continuous canvas, PPTX full rail + 0-ghost, Rich partial subscription) ${vp.width}x${vp.height}`, async ({ page }, info) => {
     test.skip(!vp.projects.includes(info.project.name));
     test.setTimeout(120_000);
 

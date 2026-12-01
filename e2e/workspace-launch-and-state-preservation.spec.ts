@@ -74,7 +74,7 @@ async function loginBrowser(page: Page, baseUrl: string, username: string, passw
   await page.locator('.header-bar').waitFor({ state: 'visible', timeout: 15_000 });
 }
 
-test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8-state preservation', async ({ page }, info) => {
+test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and realtime 8-state preservation (ARCH-12/ACP-01/UX-05)', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
   test.setTimeout(120_000);
 

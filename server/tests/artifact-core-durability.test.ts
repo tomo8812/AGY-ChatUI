@@ -250,7 +250,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     srv.ctx.artifactService.setStagingIsolationOverride(undefined);
   });
 
-  it('ARCH-05 (G07): verifies full §3.2 recovery matrix across non-isolated create, update before_T1/before_T7, prepared tampering, replacing+external write, and create link-before-unlink', async () => {
+  it('ARCH-05: verifies full §3.2 recovery matrix across non-isolated create, update before_T1/before_T7, prepared tampering, replacing+external write, and create link-before-unlink', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
@@ -598,7 +598,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     srv.ctx.artifactService.setStagingIsolationOverride(undefined);
   });
 
-  it('ARCH-05 (G07 complete T1..T7 pre/post & §3.2 matrix 7-invariant audit): verifies real file, revisions, DB, blobs+GC, journal, idempotency, and outbox across all stages and edge cases', async () => {
+  it('ARCH-05 (T1..T7 pre/post & §3.2 matrix 7-invariant verification): verifies real file, revisions, DB, blobs+GC, journal, idempotency, and outbox across all stages and edge cases', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 

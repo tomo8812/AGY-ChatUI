@@ -481,54 +481,12 @@ export const TARGET_SELECTOR_REGISTRY: readonly TargetSelectorRegistration[] = [
   },
 ] as const;
 
-/**
- * Selector kinds removed in the revised §5.2 specification.
- * Kept only as an identifier set so persisted edit requests created before the
- * revision can be surfaced in history with an explicit re-selection prompt.
- */
-export const DEPRECATED_SELECTOR_KINDS: ReadonlySet<string> = new Set([
-  'pptx_text_range',
-  'pptx_table_cell',
-  'pptx_chart',
-  'pptx_smartart_node',
-  'pptx_notes',
-  'docx_text_range',
-  'docx_table_cell',
-  'docx_image',
-  'docx_page_setup',
-  'docx_header_footer',
-  'docx_page_region',
-  'xlsx_chart',
-  'xlsx_defined_name',
-  'pdf_text_range',
-  'pdf_annotation',
-  'image_freeform',
-  'svg_element',
-  'html_dom_element',
-  'html_text_range',
-  'html_viewport_region',
-  'md_heading',
-  'md_block',
-  'md_code_block',
-  'md_table',
-  'code_symbol',
-  'mermaid_node',
-  'mermaid_edge',
-  'mermaid_group',
-  'video_frame_region',
-  'rich_svg_element',
-]);
-
 const REGISTRY_BY_KIND = new Map<string, TargetSelectorRegistration>(
   TARGET_SELECTOR_REGISTRY.map((entry) => [entry.kind, entry]),
 );
 
 export function isRegisteredSelectorKind(kind: string): kind is TargetSelectorKind {
   return REGISTRY_BY_KIND.has(kind);
-}
-
-export function isDeprecatedSelectorKind(kind: string): boolean {
-  return DEPRECATED_SELECTOR_KINDS.has(kind);
 }
 
 export function getSelectorRegistration(kind: string): TargetSelectorRegistration | undefined {

@@ -285,14 +285,14 @@ jobs:
           AGY_PR3A_PROFILE: full
         run: npm run test:ui
 
-      - name: Upload PR3A browser captures
+      - name: Upload browser verification captures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pr3a-browser-captures
+          name: browser-verification-captures
           path: |
             test-results/**/*.png
-            test-results/**/pr3a-evidence.json
+            test-results/**/real-file-evidence.json
           retention-days: 7
           if-no-files-found: ignore
 

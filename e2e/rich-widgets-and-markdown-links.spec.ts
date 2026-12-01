@@ -19,7 +19,7 @@ async function mountRich(
   await page.goto('http://127.0.0.1:4174/?kind=rich');
 }
 
-test('C01: nested form renders without nested HTML <form> and submitting inner form does not trigger outer onSubmit', async ({ page }, info) => {
+test('nested form renders without nested HTML <form> and submitting inner form does not trigger outer onSubmit', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   await mountRich(
@@ -69,7 +69,7 @@ test('C01: nested form renders without nested HTML <form> and submitting inner f
   await expect(page.locator('[data-rich-node-id="outer-status"]')).toHaveText('outer:1,inner:2');
 });
 
-test('C07, C08, C09: KPI delta=0 renders identically for literal/expr, number_input renders unit, pie/donut applies explicit colorToken', async ({ page }, info) => {
+test('KPI delta=0 renders identically for literal/expr, number_input renders unit, pie/donut applies explicit colorToken', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   await mountRich(
@@ -154,7 +154,7 @@ test('C07, C08, C09: KPI delta=0 renders identically for literal/expr, number_in
   expect(bg1).toContain('var(--danger)');
 });
 
-test('C02: svg_scene tooltip <title> and Mermaid SVG elements share the 10,000 SVG element ceiling', async ({ page }, info) => {
+test('svg_scene tooltip <title> and Mermaid SVG elements share the 10,000 SVG element ceiling', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   // 4,995 rects with tooltips = 9,990 SVG elements; adding a Mermaid diagram (>10 SVG elements) exceeds 10,000!
@@ -191,7 +191,7 @@ test('C02: svg_scene tooltip <title> and Mermaid SVG elements share the 10,000 S
   await expect(page.locator('[data-rich-node-id="mmd"] .mermaid-svg-wrap')).toHaveCount(0);
 });
 
-test('C02 (state update): Mermaid SVG accounting re-registers when state changes but evaluated Mermaid code stays identical', async ({ page }, info) => {
+test('Mermaid SVG accounting re-registers when state changes but evaluated Mermaid code stays identical', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   await mountRich(
@@ -259,7 +259,7 @@ test('C02 (state update): Mermaid SVG accounting re-registers when state changes
   await expect(page.locator('[data-rich-node-id="heavy-scene"] svg')).toHaveCount(0);
 });
 
-test('C04 & C05: Markdown workspace resolves parent-relative pinned dependency images and opens linked relative files', async ({ page }, info) => {
+test('Markdown workspace resolves parent-relative pinned dependency images and opens linked relative files', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   const tinyPng = Buffer.from(
@@ -399,7 +399,7 @@ test('C04 & C05: Markdown workspace resolves parent-relative pinned dependency i
   await expect(page.getByText('Sibling Content')).toBeVisible();
 });
 
-test('C06: jumping to a saved edit request clears previous confirmed target in EditRequestPanel', async ({ page }, info) => {
+test('jumping to a saved edit request clears previous confirmed target in EditRequestPanel', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   await page.addInitScript(() => {
@@ -533,7 +533,7 @@ test('C06: jumping to a saved edit request clears previous confirmed target in E
   await expect(page.locator('.workspace-inspector')).not.toContainText('1–3 行');
 });
 
-test('C05 (real browser): KaTeX SVG-only accounting distinguishes HTML/MathML from SVG across math_block, markdown, and diagrams', async ({ page }, info) => {
+test('KaTeX SVG-only accounting distinguishes HTML/MathML from SVG across math_block, markdown, and diagrams', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   // 1) Multiple SVG-free math_block formulas + SVG-free Markdown math + 10,000-element svg_scene (5,000 rects * 2 with tooltip)

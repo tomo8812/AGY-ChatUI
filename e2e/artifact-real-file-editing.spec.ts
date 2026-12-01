@@ -147,7 +147,7 @@ async function capturePptx(page:Page,info:TestInfo,reference:Buffer,name:string)
 }
 
 for(const vp of targets){
-  test('PR3A actual files and persistent edits '+vp.width+'x'+vp.height,async({page},info)=>{
+  test('Real-file rendering, editing, SSIM consistency, and persistence at '+vp.width+'x'+vp.height,async({page},info)=>{
     test.skip(info.project.name!==vp.project||!runtime||!fixtureDir);
     test.setTimeout(600000);
     const srv=await createTestServer({docRuntimeDir:runtime!,installDocRuntime:profile,sandboxMode:'off',allowUnsandboxedDocWorkers:true,docWorkerBudget:2});
@@ -827,7 +827,7 @@ for(const vp of targets){
       }
       expect(failures,'Independent actual-file failures').toEqual([]);
     }finally{
-      fs.writeFileSync(info.outputPath('pr3a-evidence.json'),JSON.stringify({profile,viewport:vp,results:evidence,failures},null,2));
+      fs.writeFileSync(info.outputPath('real-file-evidence.json'),JSON.stringify({profile,viewport:vp,results:evidence,failures},null,2));
       await page.unrouteAll({behavior:'wait'});
       await srv.cleanup();
     }

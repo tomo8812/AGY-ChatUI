@@ -74,8 +74,8 @@ function buildMinimalGif(frameCount: number, firstFramePadBytes = 0): Buffer {
   return Buffer.concat(parts);
 }
 
-describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, C02-C04)', () => {
-  it('A01: renames project original via REST/ArtifactService preserving artifact identity, history, context_version, events, and dual-path dep propagation', async () => {
+describe('Artifact provenance, export idempotency, MCP syntax validation, and dependency serving', () => {
+  it('renames project original via REST/ArtifactService preserving artifact identity, history, context_version, events, and dual-path dep propagation', async () => {
     const { srv, client, userId } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;
 
@@ -177,7 +177,7 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     ).rejects.toMatchObject({ statusCode: 403 });
   });
 
-  it('A02: normalizes root-level relative refs (assets/../logo.png) and parses srcset candidates with mixed data: URLs', () => {
+  it('normalizes root-level relative refs (assets/../logo.png) and parses srcset candidates with mixed data: URLs', () => {
     expect(resolveRelativeFrom('index.html', 'assets/../logo.png')).toBe('logo.png');
     expect(resolveRelativeFrom('index.html', './sub/../logo.png')).toBe('logo.png');
     expect(resolveRelativeFrom('index.html', '../escape.png')).toBeNull();
@@ -203,7 +203,7 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     expect(rels).toContain('hero@2x.png:present');
   });
 
-  it('A03: records real >25MiB dependencies as present instead of missing and does not swallow non-ENOENT errors as missing', () => {
+  it('records real >25MiB dependencies as present instead of missing and does not swallow non-ENOENT errors as missing', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-a03-'));
     cleanups.push(async () => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -238,7 +238,7 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     ).toThrow();
   });
 
-  it('A04: deleting the last row of CSV/TSV saves an empty 0-row file instead of reviving an empty row', () => {
+  it('deleting the last row of CSV/TSV saves an empty 0-row file instead of reviving an empty row', () => {
     const adapter = new CsvAdapter();
     const meta = { filename: 'data.csv', relPath: 'data.csv', mimeType: 'text/csv' };
     const initial = Buffer.from('a,b\n', 'utf8');
@@ -255,7 +255,7 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     expect(parseCsvRows('\n', ',')).toEqual([['']]);
   });
 
-  it('A05: literal search_replace does not expand $&/$$/$1 and replace_range preserves CRLF outside target range across all source adapters', () => {
+  it('literal search_replace does not expand $&/$$/$1 and replace_range preserves CRLF outside target range across all source adapters', () => {
     const adapters = [
       { adapter: new CodeAdapter(), meta: { filename: 'a.ts', relPath: 'a.ts', mimeType: 'text/plain' }, hasRange: true },
       { adapter: new MarkdownAdapter(), meta: { filename: 'a.md', relPath: 'a.md', mimeType: 'text/markdown' }, hasRange: true },
@@ -284,7 +284,7 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     }
   });
 
-  it('A06: reflectWorkingCopyToProject returns 409 ARTIFACT_CONFLICT and does not recreate an externally deleted project original', async () => {
+  it('reflectWorkingCopyToProject returns 409 ARTIFACT_CONFLICT and does not recreate an externally deleted project original', async () => {
     const { srv, client, userId, chatId } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;
 
@@ -337,7 +337,7 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     expect(fs.existsSync(origPath)).toBe(false);
   });
 
-  it('A07: rich save-as-artifact REST endpoint re-verifies live session authorization', async () => {
+  it('rich save-as-artifact REST endpoint re-verifies live session authorization', async () => {
     const { srv, client, userId, chatId } = await setupUserAndChat();
     const doc: RichDocumentV1 = {
       schemaVersion: 1,
@@ -365,7 +365,7 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     expect(res.status).toBe(401);
   });
 
-  it('A08: prepared create journal recovery ingests externally created file without duplicating on repeated recovery', async () => {
+  it('prepared create journal recovery ingests externally created file without duplicating on repeated recovery', async () => {
     const { srv, userId, chatId, workspaceDir } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;
 
@@ -414,14 +414,14 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     expect(allAtPath).toHaveLength(1);
   });
 
-  it('A09: parseProcRssKb reads Rss (not Pss) from smaps_rollup and falls back to VmRSS without truncating MB', () => {
+  it('parseProcRssKb reads Rss (not Pss) from smaps_rollup and falls back to VmRSS without truncating MB', () => {
     const smaps = 'Rss:              524800 kB\nPss:              200000 kB\n';
     expect(parseProcRssKb(smaps, null)).toBe(524800); // 512.5 MiB -> exceeds 512 MiB (524288 kB)
     const status = 'Name:\tpython3\nVmRSS:\t  524300 kB\n';
     expect(parseProcRssKb(null, status)).toBe(524300); // > 524288 kB even though Math.floor(524300/1024) === 512
   });
 
-  it('B01: exportArtifact scopes idempotency to artifact:<id> before conversion so replay succeeds even after source updates', async () => {
+  it('exportArtifact scopes idempotency to artifact:<id> before conversion so replay succeeds even after source updates', async () => {
     const { srv, userId, chatId } = await setupUserAndChat();
     const { artifactService } = srv.ctx;
 
@@ -502,7 +502,7 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     expect(expOther.artifact.relPath).toBe('out2.json');
   });
 
-  it('B02: MCP structured code edits validate final JSON/YAML/XML syntax before commit while allowing multi-op valid batches and user edits', async () => {
+  it('MCP structured code edits validate final JSON/YAML/XML syntax before commit while allowing multi-op valid batches and user edits', async () => {
     const { srv, userId, chatId } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;
 
@@ -563,7 +563,7 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     }
   })();
 
-  it.skipIf(!hasPythonLxml)('B03 & B04: Python worker selectively invalidates only downstream XLSX formulas and allows grid mutation when unrelated drawings/charts exist on another sheet', () => {
+  it.skipIf(!hasPythonLxml)('Python worker selectively invalidates only downstream XLSX formulas and allows grid mutation when unrelated drawings/charts exist on another sheet', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-xlsx-'));
     cleanups.push(async () => fs.rmSync(tmp, { recursive: true, force: true }));
     const workerPath = path.resolve(process.cwd(), 'scripts/artifact_doc_worker.py');
@@ -928,7 +928,7 @@ print("XLSX_B03_B04_OK")
     expect(out.trim()).toBe('XLSX_B03_B04_OK');
   });
 
-  it('B05: resolveUnambiguousTurnForMcp binds sole active turn even when settled historical cancelled runs exist', async () => {
+  it('resolveUnambiguousTurnForMcp binds sole active turn even when settled historical cancelled runs exist', async () => {
     const { srv, userId, chatId } = await setupUserAndChat();
     const { db, acp: acpManager } = srv.ctx;
 
@@ -1003,7 +1003,7 @@ print("XLSX_B03_B04_OK")
     expect(acpManager.resolveUnambiguousTurnForMcp(key)).toBeNull();
   });
 
-  it('B06: GIF animation scanner detects frames past 4MiB as animated, single-frame as static, and truncated as indeterminate', async () => {
+  it('GIF animation scanner detects frames past 4MiB as animated, single-frame as static, and truncated as indeterminate', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-gif-'));
     cleanups.push(async () => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -1050,7 +1050,7 @@ print("XLSX_B03_B04_OK")
     expect(cropCap?.availability).toBe('unsupported_by_format');
   });
 
-  it('C02 & C03: counts svg_scene tooltip <title> elements and enforces unified strict Markdown/Mermaid validation on server', () => {
+  it('counts svg_scene tooltip <title> elements and enforces unified strict Markdown/Mermaid validation on server', () => {
     // C02a: tooltip generates a <title> element (2 elements vs 1)
     expect(countSvgSceneElement({ tooltip: 'Tip' })).toBe(2);
     expect(countSvgSceneElement({})).toBe(1);
@@ -1087,7 +1087,7 @@ print("XLSX_B03_B04_OK")
     expect(validateRichMermaidCode('flowchart LR\nA[Start] --> B[End]')).toBeNull();
   });
 
-  it('C04 (server): serves pinned revision dependency blobs via /api/files/:id/revisions/:rev/dep even without standalone image artifact', async () => {
+  it('serves pinned revision dependency blobs via /api/files/:id/revisions/:rev/dep even without standalone image artifact', async () => {
     const { srv, client, userId, chatId, workspaceDir } = await setupUserAndChat();
     const { artifactService } = srv.ctx;
 

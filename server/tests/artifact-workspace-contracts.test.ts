@@ -35,8 +35,8 @@ async function setupUserAndChat(extraEnv: Record<string, string> = {}) {
   return { srv, client, userId, chatId, workspaceDir };
 }
 
-describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
-  it('A01: runs synchronous GC in normal commits, protects journal dep blobs, reclaims orphans first, and tracks deduplicated physical bytes', async () => {
+describe('Artifact GC, dependency propagation, bundle restore, and render cache contracts', () => {
+  it('runs synchronous GC in normal commits, protects journal dep blobs, reclaims orphans first, and tracks deduplicated physical bytes', async () => {
     const { srv, userId, chatId } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;
 
@@ -167,7 +167,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(rev2AfterTightGc.blob_available).toBe(0);
   });
 
-  it('A02: extracts unquoted HTML attrs, Markdown reference images, and traverses CSS at shallower depth', async () => {
+  it('extracts unquoted HTML attrs, Markdown reference images, and traverses CSS at shallower depth', async () => {
     const { workspaceDir } = await setupUserAndChat();
 
     // Unquoted HTML attributes & poster
@@ -239,7 +239,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(cssScan.deps.map((d) => d.relPath)).toContain('leaf.png');
   });
 
-  it('A03 + A05: propagates vanished workspace dependency as missing and revalidates applied_unverified edit requests on dependency_sync', async () => {
+  it('propagates vanished workspace dependency as missing and revalidates applied_unverified edit requests on dependency_sync', async () => {
     const { srv, userId, chatId, workspaceDir } = await setupUserAndChat();
     const { artifactService, db, editRequestService } = srv.ctx;
 
@@ -335,7 +335,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(htmlAfterConflict.revision).toBe(updatedHtml.revision + 1);
   });
 
-  it('A04: syncs project_files and projects.context_version on project-scope dependency_sync', async () => {
+  it('syncs project_files and projects.context_version on project-scope dependency_sync', async () => {
     const { srv, client, userId } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;
 
@@ -382,7 +382,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(pf.sizeBytes).toBe(htmlAfter.sizeBytes);
   });
 
-  it('A06: restoreBundle restores deleted/unregistered dependency blobs directly from parent manifest', async () => {
+  it('restoreBundle restores deleted/unregistered dependency blobs directly from parent manifest', async () => {
     const { srv, userId, chatId, workspaceDir } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;
 
@@ -427,7 +427,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(db.findArtifactByRelPath(userId, chatId, 'untracked.css')).not.toBeNull();
   });
 
-  it('A06 (existing unregistered No-Op): restoreBundle registers existing identical dependency through common contract (deps, project_files, context_version, Outbox)', async () => {
+  it('restoreBundle registers existing identical dependency through common contract (deps, project_files, context_version, Outbox)', async () => {
     const { srv, client, userId } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;
 
@@ -507,7 +507,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(newEvents.some((e) => e.event_type === 'project.updated')).toBe(true);
   });
 
-  it('A07: restoreRevision idempotency replays committed response including dependencyDiff even after revision advances and GC', async () => {
+  it('restoreRevision idempotency replays committed response including dependencyDiff even after revision advances and GC', async () => {
     const { srv, userId, chatId } = await setupUserAndChat();
     const { artifactService, db } = srv.ctx;
 
@@ -593,7 +593,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     ).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_KEY_REUSE_MISMATCH' });
   });
 
-  it('A08: /api/chats/:chatId/resolve-link uses single-FD stable read and returns 409 EXTERNAL_CONCURRENT_WRITE on concurrent write', async () => {
+  it('/api/chats/:chatId/resolve-link uses single-FD stable read and returns 409 EXTERNAL_CONCURRENT_WRITE on concurrent write', async () => {
     const { client, chatId, workspaceDir } = await setupUserAndChat();
     fs.writeFileSync(path.join(workspaceDir, 'concurrent.txt'), 'hello');
 
@@ -608,7 +608,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(res.data.error).toBe('EXTERNAL_CONCURRENT_WRITE');
   });
 
-  it('A09: legacy /content, /sandbox, and PPTX conversion serve committed immutable revision snapshots without cache pollution', async () => {
+  it('legacy /content, /sandbox, and PPTX conversion serve committed immutable revision snapshots without cache pollution', async () => {
     const { srv, client, userId, chatId, workspaceDir } = await setupUserAndChat();
     const { artifactService } = srv.ctx;
 
@@ -690,7 +690,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(observedConversions[0].cacheKey).not.toBe(observedConversions[1].cacheKey);
   });
 
-  it('A10: RenderCacheManager routes PPTX->PDF through DocWorkerSandbox when bwrap is available', async () => {
+  it('RenderCacheManager routes PPTX->PDF through DocWorkerSandbox when bwrap is available', async () => {
     const { srv, workspaceDir } = await setupUserAndChat();
     const pptxPath = path.join(workspaceDir, 'slide.pptx');
     fs.writeFileSync(pptxPath, 'FAKE_PPTX');
@@ -722,7 +722,7 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
     expect(runSpy.mock.calls[0][0].kind).toBe('libreoffice');
   });
 
-  it('B01: ArtifactService.renderPng caches PNG outputs in RenderCacheManager across repeated calls', async () => {
+  it('ArtifactService.renderPng caches PNG outputs in RenderCacheManager across repeated calls', async () => {
     const { srv, userId, chatId } = await setupUserAndChat();
     const { artifactService } = srv.ctx;
 
@@ -753,11 +753,11 @@ describe('PR #38 integrated design conformance fixes (A01-A10, B01)', () => {
   });
 });
 
-describe('PR #38 PR3A frontend contract fixes (C01-C05)', () => {
+describe('Workspace viewer module and zoom-shell contracts', () => {
   const webRoot = path.resolve(process.cwd(), '../web/src');
   const readWeb = (rel: string) => fs.readFileSync(path.join(webRoot, rel), 'utf8');
 
-  it('C01: PdfModule never falls back to client-side PDF.js hashing or swallows inspectTarget errors', () => {
+  it('PdfModule never falls back to client-side PDF.js hashing or swallows inspectTarget errors', () => {
     const src = readWeb('components/ArtifactWorkspace/modules/PdfModule.tsx');
     expect(src).not.toContain('sha256Hex');
     expect(src).not.toContain('readPage()');
@@ -766,7 +766,7 @@ describe('PR #38 PR3A frontend contract fixes (C01-C05)', () => {
     expect(src).toContain('pin.setPinError');
   });
 
-  it('C02: WorkspaceShell clears jumpTarget on new selection, useRegisteredPinModes syncs mode on jump, and GridModule preserves whole-sheet jump', () => {
+  it('WorkspaceShell clears jumpTarget on new selection, useRegisteredPinModes syncs mode on jump, and GridModule preserves whole-sheet jump', () => {
     const shell = readWeb('components/ArtifactWorkspace/WorkspaceShell.tsx');
     expect(shell).toContain('onTarget={next=>{setJumpTarget(null);setTarget(next)}}');
 
@@ -782,7 +782,7 @@ describe('PR #38 PR3A frontend contract fixes (C01-C05)', () => {
     expect(pdfCore).toContain('!selectionMode && highlightedArea');
   });
 
-  it('C03: PdfCanvasViewer separates original downloadUrl from converted preview url across PptxModule, DocxModule, and PdfModule (and legacy ArtifactViewerModal is removed)', () => {
+  it('PdfCanvasViewer separates original downloadUrl from converted preview url across PptxModule, DocxModule, and PdfModule (and legacy ArtifactViewerModal is removed)', () => {
     const pdfCore = readWeb('components/shared-ui/document/PdfCanvasCore.tsx');
     expect(pdfCore).toContain('downloadUrl?: string;');
     expect(pdfCore).toContain('downloadUrl={downloadUrl ?? url}');
@@ -794,7 +794,7 @@ describe('PR #38 PR3A frontend contract fixes (C01-C05)', () => {
     expect(fs.existsSync(legacyModalPath)).toBe(false);
   });
 
-  it('C04: UnifiedViewerZoomShell separates resetKey from contentKey and DocxModule HTML fallback preserves zoom/scroll across revisions', () => {
+  it('UnifiedViewerZoomShell separates resetKey from contentKey and DocxModule HTML fallback preserves zoom/scroll across revisions', () => {
     const zoomShell = readWeb('components/UnifiedViewerZoomShell.tsx');
     expect(zoomShell).toContain('contentKey?: string;');
     expect(zoomShell).toContain('}, [resetKey, contentKey]);');
@@ -803,7 +803,7 @@ describe('PR #38 PR3A frontend contract fixes (C01-C05)', () => {
     expect(docx).toContain("<UnifiedViewerZoomShell resetKey={artifact.id+':docx-html'} contentKey={revisionKey}>");
   });
 
-  it('C05: DocxModule tracks revision-scoped subsequent chunk errors and renders TargetInspectionErrorBanner with retry', () => {
+  it('DocxModule tracks revision-scoped subsequent chunk errors and renders TargetInspectionErrorBanner with retry', () => {
     const docx = readWeb('components/ArtifactWorkspace/modules/DocxModule.tsx');
     expect(docx).not.toContain('.catch(()=>{})');
     expect(docx).toContain('setChunkErrors');

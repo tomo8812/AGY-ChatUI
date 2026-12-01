@@ -20,7 +20,7 @@ async function mountRich(
   await page.goto('http://127.0.0.1:4174/?kind=rich');
 }
 
-test('C01: switching between two disjoint 1,100-item repeat datasets succeeds without double-counting old nodes', async ({ page }, info) => {
+test('switching between two disjoint 1,100-item repeat datasets succeeds without double-counting old nodes', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
   const setA = Array.from({ length: 1100 }, (_, i) => ({ id: `a-${i}`, label: `Alpha ${i}` }));
   const setB = Array.from({ length: 1100 }, (_, i) => ({ id: `b-${i}`, label: `Beta ${i}` }));
@@ -63,7 +63,7 @@ test('C01: switching between two disjoint 1,100-item repeat datasets succeeds wi
   await expect(page.locator('.error-box')).toHaveCount(0);
 });
 
-test('C02: browser renderer enforces shared 10,000 SVG element ceiling on chart and node_edge_diagram', async ({ page }, info) => {
+test('browser renderer enforces shared 10,000 SVG element ceiling on chart and node_edge_diagram', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   await mountRich(
@@ -98,7 +98,7 @@ test('C02: browser renderer enforces shared 10,000 SVG element ceiling on chart 
   await expect(page.locator('.error-box')).toHaveCount(1);
 });
 
-test('C01/C02: swapping SVG weight across surviving sibling charts (100<->800) and visibleWhen subtrees does not mix old and new generations', async ({ page }, info) => {
+test('swapping SVG weight across surviving sibling charts (100<->800) and visibleWhen subtrees does not mix old and new generations', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
   const small = Array.from({ length: 100 }, (_, i) => i + 1);
   const large = Array.from({ length: 800 }, (_, i) => i + 1);
@@ -146,7 +146,7 @@ test('C01/C02: swapping SVG weight across surviving sibling charts (100<->800) a
   await expect(page.locator('.error-box')).toHaveCount(0);
 });
 
-test('C01/C02: onscreen chart growing (100->3000) evicts stale offscreen paused chart DOM (3000->100) and resumes cleanly on scroll', async ({ page }, info) => {
+test('onscreen chart growing (100->3000) evicts stale offscreen paused chart DOM (3000->100) and resumes cleanly on scroll', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
   const small = Array.from({ length: 100 }, (_, i) => i + 1);
   const large = Array.from({ length: 3000 }, (_, i) => i + 1);
@@ -203,7 +203,7 @@ test('C01/C02: onscreen chart growing (100->3000) evicts stale offscreen paused 
   await expect(page.locator('.error-box')).toHaveCount(0);
 });
 
-test('C01/C02: AST step evaluation reclaims stale offscreen paused chart steps (60k<->small) and resumes cleanly on scroll', async ({ page }, info) => {
+test('AST step evaluation reclaims stale offscreen paused chart steps (60k<->small) and resumes cleanly on scroll', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
   const bigArr = Array.from({ length: 15000 }, () => 1);
   const smallArr = [1];
@@ -261,7 +261,7 @@ test('C01/C02: AST step evaluation reclaims stale offscreen paused chart steps (
   await expect(page.locator('.error-box')).toHaveCount(0);
 });
 
-test('C05: RichDataTable resolves cell sourceId to source name, asOf, fetchedAt with cell-level timestamp priority', async ({ page }, info) => {
+test('RichDataTable resolves cell sourceId to source name, asOf, fetchedAt with cell-level timestamp priority', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
 
   await mountRich(
@@ -320,7 +320,7 @@ test('C05: RichDataTable resolves cell sourceId to source name, asOf, fetchedAt 
   await expect(cells.nth(2)).not.toContainText('src2');
 });
 
-test('C04: mixed LF+CRLF source selection, edit request creation, and jump-back match line 4 (D) for both line and char ranges', async ({ page }, info) => {
+test('mixed LF+CRLF source selection, edit request creation, and jump-back match line 4 (D) for both line and char ranges', async ({ page }, info) => {
   test.skip(info.project.name !== 'pc-chromium');
   test.setTimeout(90_000);
   const server = await createTestServer({ installDocRuntime: 'off' });

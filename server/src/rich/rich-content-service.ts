@@ -1,10 +1,9 @@
 import crypto from 'node:crypto';
-import {
-  sanitizeLegacyRichDocument,
-  type RichBindingState,
-  type RichBlockRecord,
-  type RichDocumentV1,
-  type RichStateValue,
+import type {
+  RichBindingState,
+  RichBlockRecord,
+  RichDocumentV1,
+  RichStateValue,
 } from '../../../shared/rich-schema.js';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
@@ -52,17 +51,12 @@ export interface RichArtifactSaveGateway {
 }
 
 export class RichContentService {
-  private readonly hasLegacySizeBytesColumn: boolean;
-
   constructor(
     private readonly config: AppConfig,
     private readonly db: AppDatabase,
     private readonly hub: SyncHub,
     private readonly artifactGateway?: RichArtifactSaveGateway
-  ) {
-    const cols = this.db.db.prepare('PRAGMA table_info(rich_blocks)').all() as Array<{ name: string }>;
-    this.hasLegacySizeBytesColumn = cols.some((c) => c.name === 'size_bytes');
-  }
+  ) {}
 
   getCapabilities() {
     return {
@@ -214,57 +208,29 @@ export class RichContentService {
         .get(params.chatId) as { max_seq: number };
       const createdSeq = Number(seqRow.max_seq) + 1;
 
-      if (this.hasLegacySizeBytesColumn) {
-        const sizeBytes = Buffer.byteLength(docJson, 'utf8');
-        this.db.db
-          .prepare(
-            `INSERT INTO rich_blocks (
-               id, user_id, chat_id, confirmed_message_id, tentative_message_id, run_id, tool_call_id,
-               binding_state, created_seq, schema_version, title, document_json,
-               ui_state_snapshot_json, referenced_artifact_ids_json, size_bytes, created_at, updated_at
-             ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
-          )
-          .run(
-            id,
-            params.userId,
-            params.chatId,
-            tentativeMessageId,
-            params.runId ?? null,
-            bindingState,
-            createdSeq,
-            doc.schemaVersion,
-            title,
-            docJson,
-            JSON.stringify(validation.referencedArtifactIds),
-            sizeBytes,
-            now,
-            now
-          );
-      } else {
-        this.db.db
-          .prepare(
-            `INSERT INTO rich_blocks (
-               id, user_id, chat_id, confirmed_message_id, tentative_message_id, run_id, tool_call_id,
-               binding_state, created_seq, schema_version, title, document_json,
-               ui_state_snapshot_json, referenced_artifact_ids_json, created_at, updated_at
-             ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
-          )
-          .run(
-            id,
-            params.userId,
-            params.chatId,
-            tentativeMessageId,
-            params.runId ?? null,
-            bindingState,
-            createdSeq,
-            doc.schemaVersion,
-            title,
-            docJson,
-            JSON.stringify(validation.referencedArtifactIds),
-            now,
-            now
-          );
-      }
+      this.db.db
+        .prepare(
+          `INSERT INTO rich_blocks (
+             id, user_id, chat_id, confirmed_message_id, tentative_message_id, run_id, tool_call_id,
+             binding_state, created_seq, schema_version, title, document_json,
+             ui_state_snapshot_json, referenced_artifact_ids_json, created_at, updated_at
+           ) VALUES (?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
+        )
+        .run(
+          id,
+          params.userId,
+          params.chatId,
+          tentativeMessageId,
+          params.runId ?? null,
+          bindingState,
+          createdSeq,
+          doc.schemaVersion,
+          title,
+          docJson,
+          JSON.stringify(validation.referencedArtifactIds),
+          now,
+          now
+        );
 
       const block = this.getBlockInternal(id)!;
       envelope = this.db.insertSyncEventInTx({
@@ -487,7 +453,7 @@ export class RichContentService {
       createdSeq: Number(r.created_seq),
       schemaVersion: Number(r.schema_version),
       title: String(r.title ?? ''),
-      document: sanitizeLegacyRichDocument(JSON.parse(String(r.document_json)) as RichDocumentV1),
+      document: JSON.parse(String(r.document_json)) as RichDocumentV1,
       uiStateSnapshot: r.ui_state_snapshot_json
         ? (JSON.parse(String(r.ui_state_snapshot_json)) as Record<string, RichStateValue>)
         : null,

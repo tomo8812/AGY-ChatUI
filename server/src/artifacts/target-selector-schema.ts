@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import {
   getRegisteredSelectorsForFormat,
-  isDeprecatedSelectorKind,
   isRegisteredSelectorKind,
   selectorHasRegisteredUi,
   selectorMatchesRegisteredFormat,
@@ -147,10 +146,6 @@ export const targetSelectorSchema = z.custom<TargetSelector>((value: unknown) =>
 
 export function selectorIsAvailable(selector: TargetSelector): boolean {
   return selectorKindIsAvailable(selector.kind);
-}
-
-export function selectorIsDeprecated(selector: TargetSelector): boolean {
-  return isDeprecatedSelectorKind(selector.kind);
 }
 
 export function selectorMatchesFormat(selector: TargetSelector, format: string, previewKind?: string): boolean {

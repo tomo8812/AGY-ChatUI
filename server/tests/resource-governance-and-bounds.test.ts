@@ -136,7 +136,7 @@ function ensureLocalEmptyDockerImage(): string {
   }
 }
 
-describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
+describe('Resource Governance, Minimum Deployment Condition, and Memory Bounds (PERF-01..PERF-06)', () => {
   const tempDirs: string[] = [];
   const cleanups: Array<() => Promise<void>> = [];
 

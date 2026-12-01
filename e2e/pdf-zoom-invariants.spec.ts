@@ -6,8 +6,8 @@ import { FIXTURE_ARTIFACTS, installMockApi } from './fixtures/mockApi';
  * headless Desktop Chromium (CI-safe regression bounds). They do NOT replace
  * real iPhone Safari / Standalone PWA hardware verification.
  */
-test.describe('PDF & Viewer Zoom Performance Verification', () => {
-  test('120-page PDF continuous zoom & commit-settle frame time and redraw regression check', async ({
+test.describe('PDF & Viewer Content-Only Zoom Invariants', () => {
+  test('120-page PDF continuous zoom preserves zero gesture redraws, bounded post-commit draws, and focal-point accuracy', async ({
     page,
   }, testInfo) => {
     test.skip(testInfo.project.name !== 'pc-chromium', 'Performance instrumentation runs on pc-chromium');

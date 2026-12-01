@@ -145,4 +145,4 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 - `server/tests/frontend-architecture-conformance.test.ts`: 旧モーダル/別名/旧 CSS 残置・重複エンジン検出（`NEG-03`）、コンポジションルート除去グラフ検査（`NEG-04`）、製品 UI 出力境界検査（`UX-09`）、本番バンドル境界検査（`NEG-11`）。
 - `server/tests/rich-security-negative.test.ts`: 静的・評価後サニタイズ＆アクション分離（`NEG-06`）、無機能操作部品拒否（`NEG-07`）、`computed` 循環＆動的上限（`NEG-08`）、越境参照・未確定添付拒否（`NEG-09`）。
 - `server/tests/artifact-core-durability.test.ts`: `T1`〜`T7` 障害注入復旧（`ARCH-05`）、プロジェクト原本競合 `409` / MCP `403`（`NEG-10`）。
-- `server/tests/pr4-performance-audit.test.ts`: 低リソース動作・同時実行予算・コード分割・購読隔離・ブロブ GC・LRU キャッシュ（`PERF-01`〜`PERF-06`）。
+- `server/tests/resource-governance-and-bounds.test.ts`: 低リソース動作・同時実行予算・コード分割・購読隔離・ブロブ GC・LRU キャッシュ（`PERF-01`〜`PERF-06`）。

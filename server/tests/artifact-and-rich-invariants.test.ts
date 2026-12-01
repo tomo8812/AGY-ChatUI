@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sanitizeLegacyRichDocument } from '../../shared/rich-schema.js';
 import { validateRichDocument } from '../src/rich/rich-validator.js';
 import { SvgAdapter } from '../src/artifacts/adapters/svg-adapter.js';
 import { HTML_SANDBOX_CSP } from '../src/files/sandbox-bridge.js';
@@ -17,8 +16,8 @@ afterEach(async () => {
   }
 });
 
-describe('PR #40 design mismatch regression suite (A01-F02)', () => {
-  it('A02/A04: save-as and copy-to-project never overwrite existing files and reject symlinks/hardlinks', async () => {
+describe('Artifact non-overwrite, Rich sync ordering, target re-resolution, HTML draft CSP, and CSV bounds', () => {
+  it('save-as and copy-to-project never overwrite existing files and reject symlinks/hardlinks', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
     const { client, userId } = await registerAndSeedAgy(srv, 'pr40_a02', 'pr40-a02@example.com');
@@ -90,7 +89,7 @@ describe('PR #40 design mismatch regression suite (A01-F02)', () => {
     expect(copySymlink.status).toBe(403);
   });
 
-  it('B01/B02/B04/B05: sync snapshot includes ordered richBlocks, explicit save-as-artifact preserves content, and legacy start_pin_edit is sanitized on read only', async () => {
+  it('sync snapshot includes ordered richBlocks, explicit save-as-artifact preserves content, and unregistered rich actions are rejected', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
     const { client, userId } = await registerAndSeedAgy(srv, 'pr40_b01', 'pr40-b01@example.com');
@@ -139,10 +138,10 @@ describe('PR #40 design mismatch regression suite (A01-F02)', () => {
     expect(contentRes.status).toBe(200);
     expect(contentRes.data).toBe('# Custom Draft Content\n');
 
-    // B05: legacy document with start_pin_edit is rejected for new creation, but sanitized on read
-    const legacyDoc = {
+    // Unregistered action types (such as removed start_pin_edit) are strictly rejected by validation
+    const invalidDoc = {
       schemaVersion: 1,
-      title: 'Legacy',
+      title: 'Invalid Action',
       root: {
         id: 'root',
         type: 'stack',
@@ -152,48 +151,19 @@ describe('PR #40 design mismatch regression suite (A01-F02)', () => {
           {
             id: 'btn',
             type: 'button',
-            label: 'Legacy Action',
+            label: 'Unsupported Action',
             onClick: [
               { type: 'start_pin_edit', target: 'foo' },
               { type: 'copy_text', textExpr: '"hello"' },
             ],
           },
-          {
-            id: 'legacy-tabs',
-            type: 'tabs',
-            items: [
-              {
-                id: 'tab-1',
-                label: 'Tab 1',
-                content: [
-                  {
-                    id: 'tab-btn',
-                    type: 'button',
-                    label: 'Tab Action',
-                    onClick: [
-                      { type: 'start_pin_edit', target: 'bar' },
-                      { type: 'copy_text', textExpr: '"tab-ok"' },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
         ],
       },
     };
-    const newValidation = validateRichDocument(legacyDoc);
-    expect(newValidation.valid).toBe(false);
-
-    const sanitized = sanitizeLegacyRichDocument(legacyDoc);
-    expect(validateRichDocument(sanitized).valid).toBe(true);
-    const serialized = JSON.stringify(sanitized);
-    expect(serialized).toContain('Visible text');
-    expect(serialized).toContain('copy_text');
-    expect(serialized).not.toContain('start_pin_edit');
+    expect(validateRichDocument(invalidDoc).valid).toBe(false);
   });
 
-  it('C01/D03/D05/E03: target re-resolution across revisions, width/height-only SVG, HTML draftToken CSP, and CSV memory bounds', async () => {
+  it('target re-resolution across revisions, width/height-only SVG, HTML draftToken CSP, and CSV memory bounds', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
     const { client } = await registerAndSeedAgy(srv, 'pr40_c01', 'pr40-c01@example.com');

@@ -261,8 +261,8 @@ function encodeRgbaPng(width: number, height: number, rgba: Uint8Array): Buffer 
   ]);
 }
 
-describe('PR 3A Conformance Gap Fixes', () => {
-  it('Workstream 1 (XLSX): enforces real sheetStructHash & ordered rangeValuesHash without whole-file SHA-256 fallback', async () => {
+describe('Conformance Gap Fixes', () => {
+  it('XLSX: enforces real sheetStructHash & ordered rangeValuesHash without whole-file SHA-256 fallback', async () => {
     const server = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     try {
       const userId = 'u-xlsx';
@@ -449,7 +449,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     }
   });
 
-  it('Workstream 1 (CSV/TSV): requires expectedRowCount, expectedColCount, expectedHeaderHash, and expectedRangeValuesHash', async () => {
+  it('CSV/TSV: requires expectedRowCount, expectedColCount, expectedHeaderHash, and expectedRangeValuesHash', async () => {
     const server = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     try {
       const userId = 'u-csv';
@@ -533,7 +533,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     }
   });
 
-  it('Workstream 1 (PDF): validates per-page content/rotation/dimension & region digest in Pure-JS Base ChatUI without external worker', async () => {
+  it('PDF: validates per-page content/rotation/dimension & region digest in Pure-JS Base ChatUI without external worker', async () => {
     const server = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     try {
       const userId = 'u-pdf';
@@ -633,7 +633,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     }
   });
 
-  it('Workstream 1 (DOCX): prevents duplicate paragraphs without paraId from falsely matching a shifted sibling', async () => {
+  it('DOCX: prevents duplicate paragraphs without paraId from falsely matching a shifted sibling', async () => {
     const server = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     try {
       const adapter = new FormatAdapterRegistry().resolve('doc.docx', 'docx');
@@ -706,7 +706,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     }
   });
 
-  it('Workstream 2 (HTTP-safe SHA-256): matches Node crypto SHA-256 without crypto.subtle', () => {
+  it('HTTP-safe SHA-256: matches Node crypto SHA-256 without crypto.subtle', () => {
     const samples = [
       '',
       'abc',
@@ -722,7 +722,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     }
   });
 
-  it('Workstream 3 (PPTX Visual Consistency): region-level audit fails local bbox defects & residual ghosts even when whole-slide SSIM >= 0.96', () => {
+  it('PPTX Visual Consistency: region-level audit fails local bbox defects & residual ghosts even when whole-slide SSIM >= 0.96', () => {
     const W = 400;
     const H = 225;
     const base = new Uint8Array(W * H * 4);
@@ -779,7 +779,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     expect(cleanAudit.allPassed).toBe(true);
   });
 
-  it('Workstream 5 (Rich UI Global Limits): BlockRenderAccounting enforces block-wide SVG, node, and AST step ceilings across sibling/lazy scopes & partial re-renders', () => {
+  it('Rich UI Global Limits: BlockRenderAccounting enforces block-wide SVG, node, and AST step ceilings across sibling/lazy scopes & partial re-renders', () => {
     const accounting = new BlockRenderAccounting();
 
     // 1. Two lazy SvgScene scopes each rendering 6,000 SVG elements (each individually <= 10,000) -> fails at 10,001!
@@ -820,7 +820,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     }).toThrow('表示項目数の上限');
   });
 
-  it('Workstream 5 (Rich UI Performance): RichStateStore avoids full re-validation & untouched computed/subtree re-evaluation on continuous slider updates while preserving limits', () => {
+  it('Rich UI Performance: RichStateStore avoids full re-validation & untouched computed/subtree re-evaluation on continuous slider updates while preserving limits', () => {
     const bigRows = Array.from({ length: 500 }, (_, i) => ({ id: i, label: `Row ${i}`, value: i * 10 }));
     const svgItems = Array.from({ length: 150 }, (_, i) => ({ x: i * 3, y: 20 }));
     const doc: RichDocumentV1 = {
@@ -900,7 +900,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     expect(store.getStateValue('extraList')).toEqual([1, 2, 3]);
   });
 
-  it('Workstream 1 (Markdown & Code): readRange targetHashes returns exact occurrenceIndex and adapters enforce it on re-resolution', async () => {
+  it('Markdown & Code: readRange targetHashes returns exact occurrenceIndex and adapters enforce it on re-resolution', async () => {
     const server = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     try {
       const userId = 'u-src';
@@ -1025,7 +1025,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     }
   });
 
-  it('Workstream 1 (DOCX, PDF text range & XLSX selectors): enforces optional blockIndex with paraId, pdf_text_range context/occurrence, and xlsx_row_col/xlsx_sheet/orderKeys', async () => {
+  it('DOCX, PDF text range & XLSX selectors: enforces optional blockIndex with paraId, pdf_text_range context/occurrence, and xlsx_row_col/xlsx_sheet/orderKeys', async () => {
     const registry = new FormatAdapterRegistry();
 
     // 1. DOCX docx_paragraph with paraId and omitted blockIndex (Spec §5.2)
@@ -1115,7 +1115,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
     }, xlsxMeta).status).toBe('resolved');
   });
 
-  it('Workstream 5 (PERF-03 & Multi-Block Isolation): normal chat entry has zero static imports of heavy workspace/rich/editor packages, and multiple Rich blocks isolate updates cleanly', () => {
+  it('PERF-03 & Multi-Block Isolation: normal chat entry has zero static imports of heavy workspace/rich/editor packages, and multiple Rich blocks isolate updates cleanly', () => {
     const repoRoot = path.resolve(import.meta.dirname, '../..');
     const webSrc = path.join(repoRoot, 'web/src');
     const visited = new Set<string>();
@@ -1191,7 +1191,7 @@ describe('PR 3A Conformance Gap Fixes', () => {
   });
 });
 
-describe('PR 3A target identity and large inputs', () => {
+describe('Target identity verification and large document inspection', () => {
   const registry = new FormatAdapterRegistry();
   const meta = { filename: 'target', relPath: 'target', mimeType: 'application/octet-stream' };
   const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex');

@@ -3,12 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { detectMimeAndPreviewKind } from '../files/workspace.js';
-import {
-  sanitizeLegacyRichDocument,
-  type RichBindingState,
-  type RichBlockRecord,
-  type RichDocumentV1,
-  type RichStateValue,
+import type {
+  RichBindingState,
+  RichBlockRecord,
+  RichDocumentV1,
+  RichStateValue,
 } from '../../../shared/rich-schema.js';
 import type {
   AgyAuthMethod,
@@ -407,6 +406,7 @@ export class AppDatabase {
         batch_id TEXT,
         batch_seq INTEGER,
         staging_isolation_mode TEXT,
+        finalization_json TEXT,
         idempotency_scope_key TEXT,
         idempotency_key TEXT,
         request_fingerprint TEXT,
@@ -494,6 +494,7 @@ export class AppDatabase {
         view_state_snapshot_json TEXT,
         batch_id TEXT REFERENCES ai_edit_request_batches(batch_id) ON DELETE SET NULL,
         sent_message_id TEXT,
+        agent_base_revision INTEGER,
         applied_revision INTEGER,
         sort_order INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
@@ -822,11 +823,6 @@ export class AppDatabase {
       }
     }
 
-    const editRequestColumns = this.db.prepare('PRAGMA table_info(ai_edit_requests)').all();
-    if (!editRequestColumns.some(column => column.name === 'agent_base_revision')) {
-      this.db.exec('ALTER TABLE ai_edit_requests ADD COLUMN agent_base_revision INTEGER');
-    }
-
     // Add sync_events.user_seq if absent and backfill monotonically per user
     const syncCols = this.db.prepare('PRAGMA table_info(sync_events)').all() as Array<{ name: string }>;
     if (!syncCols.some((col) => col.name === 'user_seq')) {
@@ -863,16 +859,6 @@ export class AppDatabase {
         ON sync_events(user_id, user_seq) WHERE user_seq > 0;
     `);
 
-    const journalCols = this.db.prepare('PRAGMA table_info(artifact_commit_journal)').all() as Array<{ name: string }>;
-    if (!journalCols.some((col) => col.name === 'batch_seq')) {
-      this.db.exec('ALTER TABLE artifact_commit_journal ADD COLUMN batch_seq INTEGER;');
-    }
-    if (!journalCols.some((col) => col.name === 'staging_isolation_mode')) {
-      this.db.exec('ALTER TABLE artifact_commit_journal ADD COLUMN staging_isolation_mode TEXT;');
-    }
-    if (!journalCols.some((col) => col.name === 'finalization_json')) {
-      this.db.exec('ALTER TABLE artifact_commit_journal ADD COLUMN finalization_json TEXT;');
-    }
     const provenanceCols = this.db.prepare('PRAGMA table_info(artifacts)').all();
     if (!provenanceCols.some(col => col.name === 'deleted_source_artifact_id')) {
       this.db.exec(`
@@ -894,20 +880,6 @@ export class AppDatabase {
         WHERE source_artifact_id = OLD.id AND user_id = OLD.user_id;
       END;
     `);
-    const requestCols = this.db.prepare('PRAGMA table_info(ai_edit_requests)').all();
-    if (!requestCols.some(col => col.name === 'sort_order')) {
-      this.db.exec(`
-        BEGIN IMMEDIATE;
-        ALTER TABLE ai_edit_requests ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
-        WITH ranked AS (
-          SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id, chat_id ORDER BY created_at, id) AS position
-          FROM ai_edit_requests
-        )
-        UPDATE ai_edit_requests SET sort_order = (SELECT position FROM ranked WHERE ranked.id = ai_edit_requests.id);
-        COMMIT;
-      `);
-    }
-
   }
 
   recoverInterruptedRuns(): void {
@@ -2659,7 +2631,7 @@ export class AppDatabase {
       createdSeq: Number(r.created_seq),
       schemaVersion: Number(r.schema_version),
       title: String(r.title ?? ''),
-      document: sanitizeLegacyRichDocument(JSON.parse(String(r.document_json)) as RichDocumentV1),
+      document: JSON.parse(String(r.document_json)) as RichDocumentV1,
       uiStateSnapshot: r.ui_state_snapshot_json
         ? (JSON.parse(String(r.ui_state_snapshot_json)) as Record<string, RichStateValue>)
         : null,

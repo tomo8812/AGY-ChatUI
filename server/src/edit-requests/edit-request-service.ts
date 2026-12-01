@@ -6,7 +6,7 @@ import { pointRegionPt } from '../artifacts/region-png.js';
 import type { ArtifactService } from '../artifacts/artifact-service.js';
 import { ArtifactError, unsupportedOperationError } from '../artifacts/errors.js';
 import type { TargetResolutionResult, TargetSelector } from '../artifacts/types.js';
-import { selectorIsAvailable, selectorIsDeprecated, selectorMatchesFormat, targetSelectorSchema } from '../artifacts/target-selector-schema.js';
+import { selectorIsAvailable, selectorMatchesFormat, targetSelectorSchema } from '../artifacts/target-selector-schema.js';
 
 export type EditRequestStatus =
   | 'draft'
@@ -113,8 +113,6 @@ export class EditRequestService {
             agent_base_revision = NULL, applied_revision = NULL, updated_at = ? WHERE id = ?`)
             .run(Date.now(), request.id);
         }, { status: 'needs_review', reason: 'missing_sent_message' });
-      } else if (selectorIsDeprecated(request.selector)) {
-        this.persistRevalidation(request, { status: 'needs_review', reason: 'deprecated_selector_kind' });
       } else if (!selectorIsValid(request) || !selectorIsAvailable(request.selector)) {
         this.persistRevalidation(request, { status: 'needs_review', reason: 'invalid_target_selector' });
       }
@@ -143,7 +141,7 @@ export class EditRequestService {
   }
 
   private async verifyAnchor(target: AnchoredTarget, details: TargetDetails): Promise<TargetDetails & { selector: TargetSelector }> {
-    if (selectorIsDeprecated(target.selector) || !selectorIsAvailable(target.selector)) {
+    if (!selectorIsAvailable(target.selector)) {
       throw new ArtifactError('UNSUPPORTED_TARGET_SELECTOR', 'この種類の対象指定は利用できません。', 422);
     }
     if (!selectorIsValid(target)) throw new ArtifactError('INVALID_INPUT', '対象指定が無効です。', 400);
@@ -521,7 +519,6 @@ export class EditRequestService {
     req: AnchoredTarget & { selectedContentSnapshot?: string },
     snippetHint = req.selectedContentSnapshot,
   ): Promise<TargetResolutionResult> {
-    if (selectorIsDeprecated(req.selector)) return { status: 'needs_review', reason: 'deprecated_selector_kind' };
     if (!selectorIsAvailable(req.selector)) return { status: 'needs_review', reason: 'unsupported_selector_kind' };
     if (!selectorIsValid(req)) return { status: 'needs_review', reason: 'invalid_target_selector' };
     const revision = this.currentRevision(req);
@@ -703,9 +700,7 @@ export class EditRequestService {
   }): Promise<AiEditRequestRecord> {
     const existing = this.getRequest(params.userId, params.chatId, params.requestId);
     if (!existing) throw new ArtifactError('NOT_FOUND', '編集依頼が見つかりません。', 404);
-    if (!(existing.status !== 'resolved' && selectorIsDeprecated(existing.selector))) {
-      this.requireStatus(existing, 'needs_review', 'stale');
-    }
+    this.requireStatus(existing, 'needs_review', 'stale');
     const selector = { baseRevision: params.newBaseRevision, ...params.newSelector };
     return this.writeAnchor(existing, { ...existing, baseRevision: params.newBaseRevision, selector }, params, existing.instruction);
   }

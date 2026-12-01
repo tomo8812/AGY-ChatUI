@@ -54,7 +54,7 @@ const ALL_TARGETS = [
   ...IPHONE_VIEWPORTS.map((vp) => ({ ...vp, project: 'iphone-webkit' as const, isIphone: true })),
 ];
 
-test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
+test.describe('UI Layout & Content-Only Zoom Verification', () => {
   for (const vp of ALL_TARGETS) {
     test(`${vp.name}: chat, viewers, content-only zoom, pan, and modals`, async ({ page }, testInfo) => {
       test.skip(testInfo.project.name !== vp.project, `Viewport ${vp.name} runs on ${vp.project}`);

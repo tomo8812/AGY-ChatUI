@@ -51,8 +51,8 @@ async function connectBuiltinMcp(srv: Awaited<ReturnType<typeof createTestServer
   return mcp;
 }
 
-describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, C02-C04)', () => {
-  it('A01: extracts HTML actual attributes (ignoring data-src/data-href) and Markdown balanced-paren image URLs with propagation & restore', async () => {
+describe('round-2 integrated design conformance fixes (A01-A02, B01-B02, C02-C04)', () => {
+  it('extracts HTML actual attributes (ignoring data-src/data-href) and Markdown balanced-paren image URLs with propagation & restore', async () => {
     const { srv, userId, chatId, workspaceDir } = await setupUserAndChat();
     const { artifactService } = srv.ctx;
 
@@ -166,7 +166,7 @@ describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, 
     expect(fs.readFileSync(path.join(workspaceDir, 'images', 'photo(1).png'), 'utf8')).toBe('PHOTO_1_V1');
   });
 
-  it('A02: serves project file downloads from committed immutable revision blobs with synced headers and ETag', async () => {
+  it('serves project file downloads from committed immutable revision blobs with synced headers and ETag', async () => {
     const { srv, client, userId } = await setupUserAndChat();
 
     const projRes = await client.request<{ project: { id: string; storageDir: string } }>('POST', '/api/projects', {
@@ -219,7 +219,7 @@ describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, 
     expect(res3.headers.get('x-artifact-revision')).toBe('2');
   });
 
-  it('B01: MCP artifact_create rejects unsupported_by_format even with direct content while generic ArtifactService remains unrestricted', async () => {
+  it('MCP artifact_create rejects unsupported_by_format even with direct content while generic ArtifactService remains unrestricted', async () => {
     const { srv, userId, chatId } = await setupUserAndChat();
     const mcp = await connectBuiltinMcp(srv, userId, chatId);
 
@@ -256,7 +256,7 @@ describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, 
     expect(directBin.artifact.relPath).toBe('uploaded.bin');
   });
 
-  it('B02: rich_save_as_artifact and REST API reject omitted content for non-convertible formats and preserve explicit content', async () => {
+  it('rich_save_as_artifact and REST API reject omitted content for non-convertible formats and preserve explicit content', async () => {
     const { srv, client, userId, chatId } = await setupUserAndChat();
     const mcp = await connectBuiltinMcp(srv, userId, chatId);
 
@@ -321,7 +321,7 @@ describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, 
     expect(fs.readFileSync(mdBlob.blobPath, 'utf8')).toContain('# Sales Report');
   });
 
-  it('C02: server dynamic validation accounts chart and node_edge_diagram SVG elements against shared 10,000 ceiling', () => {
+  it('server dynamic validation accounts chart and node_edge_diagram SVG elements against shared 10,000 ceiling', () => {
     // 1. Single chart exceeding 10,000 SVG elements (5,050 points -> >10,100 SVG elements)
     const bigChartDoc: RichDocumentV1 = {
       schemaVersion: 1,
@@ -399,7 +399,7 @@ describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, 
     expect(okRes.stats.expandedSvgElements).toBeGreaterThan(20);
   });
 
-  it('C03: checklist.bindKey rejects undeclared state keys while allowing declared state keys and static checklists', () => {
+  it('checklist.bindKey rejects undeclared state keys while allowing declared state keys and static checklists', () => {
     const undeclaredDoc: RichDocumentV1 = {
       schemaVersion: 1,
       state: { other: [] },
@@ -437,7 +437,7 @@ describe('PR #38 round-2 integrated design conformance fixes (A01-A02, B01-B02, 
     expect(validateRichDocument(staticDoc).valid).toBe(true);
   });
 
-  it('C04: mixed LF+CRLF source coordinates resolve identically for line and char ranges', async () => {
+  it('mixed LF+CRLF source coordinates resolve identically for line and char ranges', async () => {
     const { srv, client, userId, chatId } = await setupUserAndChat();
     const mixed = 'A\r\nB\nC\r\nD';
     const created = await srv.ctx.artifactService.createArtifact({

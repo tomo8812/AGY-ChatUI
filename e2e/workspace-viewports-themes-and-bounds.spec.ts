@@ -97,7 +97,7 @@ async function loginBrowser(page: Page, baseUrl: string, username: string, passw
   await page.locator('.header-bar').waitFor({ state: 'visible', timeout: 15_000 });
 }
 
-test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewports, light/dark themes, RichBlockCard local vs explicit actions, & browser performance', async ({ page }, info) => {
+test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): all 14 formats across PC and iPhone boundary/representative viewports, light/dark WCAG AA themes, local vs explicit rich actions, virtual DOM bounds, and repeated-view release', async ({ page }, info) => {
   test.setTimeout(360_000);
   const isMobileProject = info.project.name === 'iphone-webkit';
   const viewports = isMobileProject ? IPHONE_VIEWPORTS : PC_VIEWPORTS;
