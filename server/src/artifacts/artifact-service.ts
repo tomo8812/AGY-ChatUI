@@ -4663,8 +4663,14 @@ export class ArtifactService {
         if (revRow?.blob_sha256 && revRow.blob_available) {
           initialBuffer = this.blobManager.readBlob(params.userId, revRow.blob_sha256);
         }
-      }
-      if (!initialBuffer) {
+        if (!initialBuffer) {
+          if (params.baseRevision === srcArtifact.revision) {
+            initialBuffer = this.readArtifactBytesStrictly(srcArtifact);
+          } else {
+            throw new ArtifactError('REVISION_SNAPSHOT_UNAVAILABLE', '指定された版のスナップショットが利用できません。', 422);
+          }
+        }
+      } else {
         initialBuffer = this.readArtifactBytesStrictly(srcArtifact);
       }
     }
