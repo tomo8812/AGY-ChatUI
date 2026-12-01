@@ -158,6 +158,27 @@ describe('PR #40 design mismatch regression suite (A01-F02)', () => {
               { type: 'copy_text', textExpr: '"hello"' },
             ],
           },
+          {
+            id: 'legacy-tabs',
+            type: 'tabs',
+            items: [
+              {
+                id: 'tab-1',
+                label: 'Tab 1',
+                content: [
+                  {
+                    id: 'tab-btn',
+                    type: 'button',
+                    label: 'Tab Action',
+                    onClick: [
+                      { type: 'start_pin_edit', target: 'bar' },
+                      { type: 'copy_text', textExpr: '"tab-ok"' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
         ],
       },
     };

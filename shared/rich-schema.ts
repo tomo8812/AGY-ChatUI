@@ -628,12 +628,16 @@ function sanitizeLegacyNode(node: unknown): unknown {
         : step
     );
   }
-  if (Array.isArray(out.items) && out.type === 'accordion') {
-    out.items = out.items.map((item) =>
-      item && typeof item === 'object'
-        ? { ...(item as Record<string, unknown>), children: Array.isArray((item as { children?: unknown }).children) ? ((item as { children: unknown[] }).children).map(sanitizeLegacyNode) : (item as { children?: unknown }).children }
-        : item
-    );
+  if (Array.isArray(out.items) && (out.type === 'accordion' || out.type === 'tabs')) {
+    out.items = out.items.map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const itemRec = item as Record<string, unknown>;
+      return {
+        ...itemRec,
+        ...(Array.isArray(itemRec.children) ? { children: itemRec.children.map(sanitizeLegacyNode) } : {}),
+        ...(Array.isArray(itemRec.content) ? { content: itemRec.content.map(sanitizeLegacyNode) } : {}),
+      };
+    });
   }
   if (out.trigger && typeof out.trigger === 'object') out.trigger = sanitizeLegacyNode(out.trigger);
   if (Array.isArray(out.content)) out.content = out.content.map(sanitizeLegacyNode);

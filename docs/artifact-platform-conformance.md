@@ -654,7 +654,7 @@ PR #40 途上コミット `449d652add3b353e0b8d2035ced04121f34fc83b` を起点�
 | **遅延読込・操作反映・有界性（`PERF-03` / `PERF-04` / `PERF-05` / `PERF-06`）** | 初期 HTML / `modulepreload` に重量級形式モジュールが混入しないこと（gzip 容量ベンチマーク廃止）。`RichStateStore` の状態伝播と非購読キー通知 `0` 件、実ブラウザ連続操作の最終状態反映・画面外停止/復帰・10,000 行仮想テーブル DOM 有界性（500ms / 60fps / RAIL フレーム時間ベンチマーク廃止）。ブロブ重複排除 100%・リース保護 GC・リッチ回答専用容量制限なし。サーバー/クライアントキャッシュ上限遵守と反復閲覧後の解放。 |
 | **UI 最小幅境界＋代表解像度（`UX-02` / `UX-03`）** | PC 最小幅（`1280×720`）＋代表中間/最大（`1440×900` / `1920×1080` / `2560×1440`）および iPhone 最小幅（`375×812`）＋最大（`430×932`）で両テーマ・WCAG 2.1 AA コントラスト・レイアウト違反 `0` 件を確認。実ファイル LibreOffice/SSIM 処理は最小幅境界（PC `1280×720` / iPhone `375×812`）で実施し、同一実ファイル処理の全解像度反復を排除。 |
 | **リポジトリ全体テスト移行（§11.1 横展開）** | 認証後機能テストの冗長な PTY ログイン起動（約 150 回）を `registerAndSeedAgy` へ統合しつつ、`auth-and-rbac.test.ts`（PTY コード貼付ログイン＋誤パスワード `401`・ログアウト失効 `401`・非管理者 `403` 境界追加）および `versioning-and-release.test.ts`（ACP `initialize` `clientInfo` 検証）でログイン経路を継続担保。`zoom-performance.spec.ts` のフレーク要因となるフレーム時間ベンチマークを撤去し、構造的不変条件（ジェスチャ中再描画/スタイル書換 `0`・確定後可視＋隣接頁限定描画・焦点精度）へ統一。`server/dist` ビルドに `shared/dist/*.js` 同梱（`stage-shared-dist.mjs`）を追加し、実ビルド成果物の起動整合性を保証。 |
-| **CI 効率化（`.github/workflows/ci-deploy.yml`）** | `ui-layout-test` の重複シーケンシャル実行（Compact 全体＋Full 全体）を単一 Full 実行＋高速 Compact 差分検証へ統合、冗長なモック専用 `e2e/pr3a-prototype.spec.ts` を撤去、両ジョブへ `pip` キャッシュを導入、Playwright CI ワーカー数を 3 へ調整。 |
+| **CI 効率化（`.github/workflows/ci-deploy.yml`）** | `ui-layout-test` の重複シーケンシャル実行（Compact 全体＋Full 全体）を単一 Full 実行＋高速 Compact 差分検証へ統合、冗長なモック専用 `e2e/pr3a-prototype.spec.ts` を撤去、両ジョブへ `pip` キャッシュを導入、Playwright CI ワーカー数を 3 へ調整。実測（GitHub Actions Run `46600055981` → `46631348853`）: `ui-layout-test` **`22m 46s → 7m 13s`（-68.3%）**、`ci` **`6m 29s → 6m 15s`**、総ランナー計算時間 **`29m 15s → 13m 28s`（-54.0%）**。 |
 
 ### 20.2 検証実行結果（実施記録）
 
