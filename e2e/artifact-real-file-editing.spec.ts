@@ -146,8 +146,16 @@ async function capturePptx(page:Page,info:TestInfo,reference:Buffer,name:string)
   return {...result,regionCount:regionAudit.regions.length,zMonotonic:layoutAudit.zMonotonic,regions:regionAudit.regions.map(r=>({label:r.label,bboxPx:r.rectPx,ssim:Number(r.metrics.ssim.toFixed(4)),mae:Number(r.metrics.mae.toFixed(2))}))};
 }
 
+const caseGroups=[
+  {name:'pptx',kinds:['pptx'] as const,runLargeSourceChecks:false},
+  {name:'office-pdf',kinds:['docx','xlsx','pdf'] as const,runLargeSourceChecks:false},
+  {name:'text-tabular',kinds:['markdown','code','csv'] as const,runLargeSourceChecks:true},
+] as const;
+
 for(const vp of targets){
-  test('Real-file rendering, editing, SSIM consistency, and persistence at '+vp.width+'x'+vp.height,async({page},info)=>{
+  for(const group of caseGroups){
+  const groupCases=cases.filter(c=>(group.kinds as readonly string[]).includes(c.kind));
+  test('Real-file rendering, editing, SSIM consistency, and persistence ['+group.name+'] at '+vp.width+'x'+vp.height,async({page},info)=>{
     test.skip(info.project.name!==vp.project||!runtime||!fixtureDir);
     test.setTimeout(600000);
     const srv=await createTestServer({docRuntimeDir:runtime!,installDocRuntime:profile,sandboxMode:'off',allowUnsandboxedDocWorkers:true,docWorkerBudget:2});
@@ -162,7 +170,7 @@ for(const vp of targets){
       const dir=fs.mkdtempSync(path.join(srv.dataRoot,'browser-workspace-'));
       srv.ctx.db.createChat({id:chatId,userId,projectId:null,title:'PR3A Real Files',workspaceDir:dir,modelId:'',effortValue:'',projectContextVersion:0});
       const svc=srv.ctx.artifactService;
-      if(vp.width===1280){
+      if(vp.width===1280&&group.runLargeSourceChecks){
         // Range streaming and the edit/verification adapter must agree on CR,
         // CRLF, quoted CR, and a quoted empty final row (without final newline).
         const csv=Buffer.from('\uFEFFa,b\r"c\rd",e\r\nf,g\n""');
@@ -211,15 +219,15 @@ for(const vp of targets){
         await route.fulfill({response});
       });
       const artifacts:Record<string,Awaited<ReturnType<typeof svc.createArtifact>>['artifact']>={};
-      for(const item of cases){
+      for(const item of groupCases){
         artifacts[item.kind]=(await svc.createArtifact({userId,scopeKind:'chat',chatId,relPath:item.filename,content:fs.readFileSync(path.join(fixtureDir!,item.filename)),actorKind:'user',actorId:userId})).artifact;
       }
-      expect(svc.getCapabilities(userId,artifacts.pptx.id).runtimeProfile).toBe(profile==='full'?'full_runtime':'compact_doc_runtime');
+      expect(svc.getCapabilities(userId,artifacts[groupCases[0].kind].id).runtimeProfile).toBe(profile==='full'?'full_runtime':'compact_doc_runtime');
       await page.addInitScript(records=>{
         const kind=new URLSearchParams(location.search).get('kind')??'';
         (window as Window&{__pr3aFixtureArtifact?:unknown}).__pr3aFixtureArtifact=records[kind];
       },artifacts);
-      for(const item of cases){
+      for(const item of groupCases){
         try{await test.step(item.kind,async()=>{
           const artifact=artifacts[item.kind];
           await page.goto(base+'?kind='+item.kind);
@@ -827,11 +835,12 @@ for(const vp of targets){
       }
       expect(failures,'Independent actual-file failures').toEqual([]);
     }finally{
-      fs.writeFileSync(info.outputPath('real-file-evidence.json'),JSON.stringify({profile,viewport:vp,results:evidence,failures},null,2));
+      fs.writeFileSync(info.outputPath('real-file-evidence.json'),JSON.stringify({profile,group:group.name,viewport:vp,results:evidence,failures},null,2));
       await page.unrouteAll({behavior:'wait'});
       await srv.cleanup();
     }
   });
+  }
 }
 
 test('Base ChatUI opens DOCX, XLSX and PDF and creates targets without the document runtime',async({page},info)=>{

@@ -90,31 +90,73 @@ jobs:
             --version "${{ steps.ver.outputs.version }}" \
             --sha "${{ steps.ver.outputs.short_sha }}"
 
-      - name: Cache Python document test wheels
+      - name: Compute environment cache keys
+        id: env-keys
+        run: |
+          UBUNTU_CODENAME="$(lsb_release -cs)"
+          PY_VERSION="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+          APT_PKGS="libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils pandoc qpdf ffmpeg librsvg2-bin"
+          PY_PKGS="lxml openpyxl python-docx python-pptx pillow pypdf reportlab"
+          APT_HASH="$(printf '%s\n' "$APT_PKGS" "$(sha256sum scripts/ci-apt-cache.sh)" | sha256sum | cut -c1-16)"
+          PY_DEPS_HASH="$(printf '%s' "$PY_PKGS" | sha256sum | cut -c1-16)"
+          {
+            echo "ubuntu_codename=${UBUNTU_CODENAME}"
+            echo "py_version=${PY_VERSION}"
+            echo "apt_hash=${APT_HASH}"
+            echo "py_deps_hash=${PY_DEPS_HASH}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache APT .deb archives (server doc runtime)
         uses: actions/cache@v4
         with:
-          path: ~/.cache/pip
-          key: pip-doc-tests-${{ runner.os }}-v1
+          path: ~/.cache/apt-archives-server-doc
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-${{ steps.env-keys.outputs.apt_hash }}
+          restore-keys: |
+            apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-
+
+      - name: Cache Python document test venv
+        id: py-venv-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/agy-doc-venv
+            ~/.cache/pip
+          key: py-doc-venv-${{ runner.os }}-${{ steps.env-keys.outputs.py_version }}-${{ steps.env-keys.outputs.py_deps_hash }}
+          restore-keys: |
+            py-doc-venv-${{ runner.os }}-${{ steps.env-keys.outputs.py_version }}-
+
+      - name: Cache SmartArt test fixture
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/agy-test-fixtures
+          key: smartart-fixture-v1
 
       - name: Setup Python document test runtime
         run: |
-          sudo apt-get update
+          bash scripts/ci-apt-cache.sh prepare "$HOME/.cache/apt-archives-server-doc"
+          sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils pandoc qpdf ffmpeg librsvg2-bin
-          python3 -m venv "${RUNNER_TEMP}/artifact-doc-tests"
-          "${RUNNER_TEMP}/artifact-doc-tests/bin/pip" install lxml openpyxl python-docx python-pptx pillow pypdf reportlab
+          bash scripts/ci-apt-cache.sh sync "$HOME/.cache/apt-archives-server-doc"
+          if [ "${{ steps.py-venv-cache.outputs.cache-hit }}" != "true" ] || [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
+            if [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
+              python3 -m venv "$HOME/.cache/agy-doc-venv"
+            fi
+            "$HOME/.cache/agy-doc-venv/bin/pip" install --quiet lxml openpyxl python-docx python-pptx pillow pypdf reportlab
+          fi
 
       - name: Run automated test suite
-        env:
-          ARTIFACT_DOC_PYTHON: ${{ runner.temp }}/artifact-doc-tests/bin/python
-        run: npm test
+        run: ARTIFACT_DOC_PYTHON="$HOME/.cache/agy-doc-venv/bin/python" npm test
 
       - name: Round-trip real document fixtures
         run: |
-          curl --fail --silent --show-error --retry 3 \
-            https://raw.githubusercontent.com/apache/poi/cc7fcdfab3aad498c568ac6a562a48bd82df4030/test-data/slideshow/smartart-simple.pptx \
-            -o "${RUNNER_TEMP}/smartart-simple.pptx"
-          AGY_TEST_SMARTART_FILE="${RUNNER_TEMP}/smartart-simple.pptx" \
-            "${RUNNER_TEMP}/artifact-doc-tests/bin/python" -m unittest discover -s server/tests -p artifact_doc_worker_test.py
+          mkdir -p "$HOME/.cache/agy-test-fixtures"
+          if [ ! -s "$HOME/.cache/agy-test-fixtures/smartart-simple.pptx" ]; then
+            curl --fail --silent --show-error --retry 3 \
+              https://raw.githubusercontent.com/apache/poi/cc7fcdfab3aad498c568ac6a562a48bd82df4030/test-data/slideshow/smartart-simple.pptx \
+              -o "$HOME/.cache/agy-test-fixtures/smartart-simple.pptx"
+          fi
+          AGY_TEST_SMARTART_FILE="$HOME/.cache/agy-test-fixtures/smartart-simple.pptx" \
+            "$HOME/.cache/agy-doc-venv/bin/python" server/tests/run_doc_worker_tests.py
 
       - name: Package self-contained runtime bundle
         run: |
@@ -226,10 +268,20 @@ jobs:
           fi
 
   ui-layout-test:
-    name: UI Layout & Content Zoom Inspection (Chromium + WebKit)
+    name: UI Layout & Content Zoom Inspection (${{ matrix.label }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: pc-chromium
+            browser: chromium
+            label: PC Chromium
+          - project: iphone-webkit
+            browser: webkit
+            label: iPhone WebKit
 
     steps:
       - name: Checkout repository
@@ -244,52 +296,100 @@ jobs:
       - name: Install workspace dependencies
         run: npm ci
 
-      - name: Cache Playwright browsers
+      - name: Compute environment cache keys
+        id: env-keys
+        run: |
+          UBUNTU_CODENAME="$(lsb_release -cs)"
+          PW_VERSION="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
+          PY_VERSION="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+          APT_PKGS="${{ matrix.browser }}:${PW_VERSION}:libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils"
+          PY_PKGS="lxml openpyxl python-docx python-pptx pillow pypdf reportlab"
+          APT_HASH="$(printf '%s\n' "$APT_PKGS" "$(sha256sum scripts/ci-apt-cache.sh)" | sha256sum | cut -c1-16)"
+          PY_DEPS_HASH="$(printf '%s' "$PY_PKGS" | sha256sum | cut -c1-16)"
+          {
+            echo "ubuntu_codename=${UBUNTU_CODENAME}"
+            echo "pw_version=${PW_VERSION}"
+            echo "py_version=${PY_VERSION}"
+            echo "apt_hash=${APT_HASH}"
+            echo "py_deps_hash=${PY_DEPS_HASH}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browser (${{ matrix.browser }})
         id: playwright-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ steps.env-keys.outputs.pw_version }}
 
-      - name: Install Playwright Chromium & WebKit
+      - name: Cache APT .deb archives (UI ${{ matrix.browser }})
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/apt-archives-ui-${{ matrix.browser }}
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-${{ steps.env-keys.outputs.apt_hash }}
+          restore-keys: |
+            apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-
+
+      - name: Cache Python document test venv
+        id: py-venv-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/agy-doc-venv
+            ~/.cache/pip
+          key: py-doc-venv-${{ runner.os }}-${{ steps.env-keys.outputs.py_version }}-${{ steps.env-keys.outputs.py_deps_hash }}
+          restore-keys: |
+            py-doc-venv-${{ runner.os }}-${{ steps.env-keys.outputs.py_version }}-
+
+      - name: Cache real document E2E fixtures
+        id: fixtures-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/agy-e2e-fixtures
+          key: e2e-fixtures-${{ runner.os }}-${{ hashFiles('e2e/prototype/make-fixtures.py') }}
+
+      - name: Setup Playwright (${{ matrix.browser }}), OS runtime & document fixtures
         run: |
+          bash scripts/ci-apt-cache.sh prepare "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}"
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
-            npx playwright install --with-deps chromium webkit
+            npx playwright install --with-deps ${{ matrix.browser }}
           else
-            npx playwright install-deps chromium webkit
+            npx playwright install-deps ${{ matrix.browser }}
           fi
+          sudo apt-get install -y --no-install-recommends libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils
+          bash scripts/ci-apt-cache.sh sync "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}"
+
+          if [ "${{ steps.py-venv-cache.outputs.cache-hit }}" != "true" ] || [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
+            if [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
+              python3 -m venv "$HOME/.cache/agy-doc-venv"
+            fi
+            "$HOME/.cache/agy-doc-venv/bin/pip" install --quiet lxml openpyxl python-docx python-pptx pillow pypdf reportlab
+          fi
+
+          mkdir -p "${RUNNER_TEMP}/pr3a-runtime"
+          ln -sfn "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" "${RUNNER_TEMP}/pr3a-runtime/playwright"
+          ln -sfn "$HOME/.cache/agy-doc-venv" "${RUNNER_TEMP}/pr3a-runtime/venv"
+
+          if [ "${{ steps.fixtures-cache.outputs.cache-hit }}" != "true" ] || [ ! -f "$HOME/.cache/agy-e2e-fixtures/sample.pptx" ]; then
+            rm -rf "$HOME/.cache/agy-e2e-fixtures"
+            "$HOME/.cache/agy-doc-venv/bin/python" e2e/prototype/make-fixtures.py "$HOME/.cache/agy-e2e-fixtures"
+          fi
+
+          echo "AGY_PR3A_RUNTIME_DIR=${RUNNER_TEMP}/pr3a-runtime" >> "$GITHUB_ENV"
+          echo "AGY_PR3A_FIXTURE_DIR=$HOME/.cache/agy-e2e-fixtures" >> "$GITHUB_ENV"
 
       - name: Build web production bundle
         run: npm --workspace=web run build
 
-      - name: Cache Python document test wheels
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: pip-doc-tests-${{ runner.os }}-v1
-
-      - name: Prepare real document fixtures for browser integration
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils
-          mkdir -p "${RUNNER_TEMP}/pr3a-runtime"
-          ln -s "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" "${RUNNER_TEMP}/pr3a-runtime/playwright"
-          python3 -m venv "${RUNNER_TEMP}/pr3a-runtime/venv"
-          "${RUNNER_TEMP}/pr3a-runtime/venv/bin/pip" install lxml openpyxl python-docx python-pptx pillow pypdf reportlab
-          "${RUNNER_TEMP}/pr3a-runtime/venv/bin/python" e2e/prototype/make-fixtures.py "${RUNNER_TEMP}/pr3a-fixtures"
-          echo "AGY_PR3A_RUNTIME_DIR=${RUNNER_TEMP}/pr3a-runtime" >> "$GITHUB_ENV"
-          echo "AGY_PR3A_FIXTURE_DIR=${RUNNER_TEMP}/pr3a-fixtures" >> "$GITHUB_ENV"
-
       - name: Run mechanical UI layout, zoom & real-file integration tests
         env:
           AGY_PR3A_PROFILE: full
-        run: npm run test:ui
+        run: npx playwright test --project=${{ matrix.project }}
 
       - name: Upload browser verification captures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-verification-captures
+          name: browser-verification-captures-${{ matrix.project }}
           path: |
             test-results/**/*.png
             test-results/**/real-file-evidence.json
@@ -300,7 +400,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-ui-layout-report
+          name: playwright-ui-layout-report-${{ matrix.project }}
           path: |
             playwright-report/
             test-results/

@@ -732,29 +732,40 @@ main().catch((err) => {
     const verifiedKinds = new Set<TargetSelectorKind>();
     const createdRequests: Array<{ kind: TargetSelectorKind; artifactId: string; requestId: string }> = [];
 
-    const verifySelector = async (artifactId: string, baseRevision: number, selector: Record<string, unknown>) => {
-      const kind = selector.kind as TargetSelectorKind;
-      const resolveRes = await client.request<{ resolution: { status: string } }>(
-        'POST',
-        `/api/files/${artifactId}/resolve-target`,
-        { selector, baseRevision },
-      );
-      expect(resolveRes.status, `resolve-target HTTP status for ${kind}`).toBe(200);
-      expect(resolveRes.data.resolution.status, `resolve-target status for ${kind}`).toBe('resolved');
+    const pendingSelectors: Array<{ artifactId: string; baseRevision: number; selector: Record<string, unknown> }> = [];
+    const verifySelector = (artifactId: string, baseRevision: number, selector: Record<string, unknown>) => {
+      pendingSelectors.push({ artifactId, baseRevision, selector });
+    };
+    const flushQueuedSelectors = async () => {
+      for (let i = 0; i < pendingSelectors.length; i += 4) {
+        const batch = pendingSelectors.slice(i, i + 4);
+        await Promise.all(
+          batch.map(async ({ artifactId, baseRevision, selector }) => {
+            const kind = selector.kind as TargetSelectorKind;
+            const resolveRes = await client.request<{ resolution: { status: string } }>(
+              'POST',
+              `/api/files/${artifactId}/resolve-target`,
+              { selector, baseRevision },
+            );
+            expect(resolveRes.status, `resolve-target HTTP status for ${kind}`).toBe(200);
+            expect(resolveRes.data.resolution.status, `resolve-target status for ${kind}`).toBe('resolved');
 
-      const createReqRes = await client.request<{ request: { id: string } }>(
-        'POST',
-        `/api/chats/${chatId}/edit-requests`,
-        {
-          targetKind: 'artifact',
-          artifactId,
-          selector,
-          instruction: `Verify registered selector ${kind}`,
-        },
-      );
-      expect(createReqRes.status, `create edit-request status for ${kind}`).toBe(201);
-      createdRequests.push({ kind, artifactId, requestId: createReqRes.data.request.id });
-      verifiedKinds.add(kind);
+            const createReqRes = await client.request<{ request: { id: string } }>(
+              'POST',
+              `/api/chats/${chatId}/edit-requests`,
+              {
+                targetKind: 'artifact',
+                artifactId,
+                selector,
+                instruction: `Verify registered selector ${kind}`,
+              },
+            );
+            expect(createReqRes.status, `create edit-request status for ${kind}`).toBe(201);
+            createdRequests.push({ kind, artifactId, requestId: createReqRes.data.request.id });
+            verifiedKinds.add(kind);
+          }),
+        );
+      }
     };
 
     // 1-3. PPTX: pptx_slide, pptx_element, pptx_region
@@ -1077,6 +1088,8 @@ main().catch((err) => {
       expectedDurationSec: audioStruct.durationSeconds,
       expectedMediaSha256: audioStruct.sha256,
     });
+
+    await flushQueuedSelectors();
 
     // Explicitly send all 24 edit requests grouped by artifactId and verify MCP edit_request_get (getForAgent) for every single one
     const byArtifact = new Map<string, typeof createdRequests>();

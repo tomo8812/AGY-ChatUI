@@ -254,6 +254,11 @@ describe('Artifact non-overwrite, Rich sync ordering, target re-resolution, HTML
     expect(sandboxRes.headers.get('content-security-policy')).toBe(HTML_SANDBOX_CSP);
     expect(sandboxRes.data).toContain('Unsaved Draft');
     expect(sandboxRes.data).toContain('agy-sandbox-zoom');
+    const oversizedPreviewRes = await client.request<{ error: string }>('POST', `/api/files/${htmlArtId}/sandbox-preview`, {
+      html: 'a'.repeat(4 * 1024 * 1024 + 1),
+    });
+    expect(oversizedPreviewRes.status).toBe(400);
+    expect(oversizedPreviewRes.data.error).toBe('INVALID_INPUT');
 
     // E03: CSV gridCell rejects >512KiB cell with 413, and hashOnly produces exact SHA-256 for >4KB fields
     const bigHeader = 'h'.repeat(5000);

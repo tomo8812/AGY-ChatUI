@@ -440,6 +440,8 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
   });
 
   const MAX_HTML_DRAFT_PREVIEW_ENTRIES = 64;
+  const MAX_HTML_DRAFT_PREVIEW_PER_USER = 8;
+  const MAX_HTML_DRAFT_PREVIEW_ENTRY_BYTES = 4 * 1024 * 1024;
   const MAX_HTML_DRAFT_PREVIEW_TOTAL_BYTES = 16 * 1024 * 1024;
   const htmlDraftPreviews = new Map<
     string,
@@ -454,10 +456,21 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     htmlDraftPreviewTotalBytes = Math.max(0, htmlDraftPreviewTotalBytes - existing.bytes);
   };
 
-  const pruneHtmlDraftPreviews = (incomingBytes = 0) => {
+  const pruneHtmlDraftPreviews = (incomingBytes = 0, userId?: string) => {
     const now = Date.now();
     for (const [k, v] of htmlDraftPreviews) {
       if (v.expiresAt <= now) deleteHtmlDraftPreview(k);
+    }
+    if (userId) {
+      const userTokens: string[] = [];
+      for (const [k, v] of htmlDraftPreviews) {
+        if (v.userId === userId) userTokens.push(k);
+      }
+      while (userTokens.length >= MAX_HTML_DRAFT_PREVIEW_PER_USER) {
+        const oldestForUser = userTokens.shift();
+        if (oldestForUser === undefined) break;
+        deleteHtmlDraftPreview(oldestForUser);
+      }
     }
     while (
       htmlDraftPreviews.size > 0 &&
@@ -478,11 +491,11 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     if (!artifact || artifact.previewKind !== 'html') {
       return reply.code(404).send({ error: 'NOT_FOUND' });
     }
-    const parsed = z.object({ html: z.string().max(10 * 1024 * 1024) }).safeParse(req.body);
+    const parsed = z.object({ html: z.string().max(MAX_HTML_DRAFT_PREVIEW_ENTRY_BYTES) }).safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
 
     const bytes = Buffer.byteLength(parsed.data.html, 'utf8');
-    if (bytes > 10 * 1024 * 1024) return reply.code(400).send({ error: 'INVALID_INPUT' });
+    if (bytes > MAX_HTML_DRAFT_PREVIEW_ENTRY_BYTES) return reply.code(400).send({ error: 'INVALID_INPUT' });
 
     // Replace any previous draft preview for the same (user, artifact) to prevent accumulation.
     for (const [k, v] of htmlDraftPreviews) {
@@ -490,7 +503,7 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
         deleteHtmlDraftPreview(k);
       }
     }
-    pruneHtmlDraftPreviews(bytes);
+    pruneHtmlDraftPreviews(bytes, session.user.id);
     const previewToken = crypto.randomUUID();
     htmlDraftPreviews.set(previewToken, {
       userId: session.user.id,
