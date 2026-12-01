@@ -9,7 +9,7 @@ import {
   buildSyntheticPng,
   buildSyntheticSvg,
 } from './fixtures/syntheticAssets.js';
-import { assertNoLayoutViolations } from './helpers/layoutAudit.js';
+import { assertNoLayoutViolations, auditContrastWcagAA, formatViolations } from './helpers/layoutAudit.js';
 
 const PC_VIEWPORTS = [
   { name: 'PC-1280x720', width: 1280, height: 720 },
@@ -297,7 +297,7 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
                       { key: 'id', label: 'ID', sortable: true },
                       { key: 'metric', label: 'Metric', sortable: true },
                     ],
-                    rows: Array.from({ length: 500 }, (_, i) => ({
+                    rows: Array.from({ length: 10_000 }, (_, i) => ({
                       id: i + 1,
                       metric: `Row ${i + 1}`,
                     })),
@@ -452,7 +452,11 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     });
 
     await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
+    const chatLoadStart = Date.now();
     await loginBrowser(page, server.baseUrl, 'pr4_audit_user', 'password123');
+    const normalChatInitialMs = Date.now() - chatLoadStart;
+    // Web Vitals LCP ceiling (<= 4,000ms on 2-vCPU headless CI VM; LCP Good target <= 2,500ms)
+    expect(normalChatInitialMs).toBeLessThanOrEqual(4_000);
     if (isMobileProject) {
       const menuBtn = page.locator('.header-left button').first();
       if (await menuBtn.isVisible()) {
@@ -460,7 +464,7 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
       }
     }
 
-    // Measure initial RichBlockCard display time (G03/PERF-03)
+    // Measure initial RichBlockCard display time (PERF-03)
     const richStart = Date.now();
     await page.locator('.sidebar .chat-item', { hasText: 'Viewport Audit Chat' }).first().click();
     const richCard = page.locator(`[data-rich-block-id="${richBlock1.id}"]`).first();
@@ -472,10 +476,11 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     await richCard3.waitFor({ state: 'visible', timeout: 15_000 });
     await richCard4.waitFor({ state: 'visible', timeout: 15_000 });
     const richInitialMs = Date.now() - richStart;
-    expect(richInitialMs).toBeLessThan(10_000);
+    // Web Vitals LCP ceiling (<= 4,000ms on 2-vCPU headless CI VM; LCP Good target <= 2,500ms)
+    expect(richInitialMs).toBeLessThanOrEqual(4_000);
 
-    // --- G06 + G03/PERF-04: Local RichBlockCard interactions -> 0 HTTP API requests & 0 outbound WS frames,
-    //     real rAF rendering performance, and real IntersectionObserver offscreen pause/resume ---
+    // --- G06 + PERF-04: Local RichBlockCard interactions -> 0 HTTP API requests & 0 outbound WS frames,
+    //     true event-to-next-frame responsiveness (60fps 16.67ms budget / RAIL 50ms), and IntersectionObserver offscreen pause/resume ---
     await page.waitForTimeout(200);
     recordingLocalInteraction = true;
 
@@ -491,18 +496,16 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     expect(offscreenRectBefore.top).toBeGreaterThan(offscreenRectBefore.vh + 220);
     expect(offscreenRectBefore.text).toContain('Offscreen Score: 50');
 
-    // Measure actual browser requestAnimationFrame rendering intervals during 20 continuous slider updates
-    await page.evaluate(() => {
-      const win = window as unknown as { __rafDeltas?: number[]; __rafRunning?: boolean };
-      win.__rafDeltas = [];
-      win.__rafRunning = true;
-      let last = performance.now();
-      const step = (now: number) => {
-        win.__rafDeltas!.push(now - last);
-        last = now;
-        if (win.__rafRunning) requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
+    // Measure true input-event-to-next-frame paint latency across 15 continuous slider updates
+    await slider.evaluate((el) => {
+      const win = window as unknown as { __eventToFrameMs?: number[] };
+      win.__eventToFrameMs = [];
+      el.addEventListener('input', () => {
+        const tEvent = performance.now();
+        requestAnimationFrame(() => {
+          win.__eventToFrameMs!.push(performance.now() - tEvent);
+        });
+      });
     });
     const sliderStart = Date.now();
     for (let v = 1; v <= 15; v++) {
@@ -510,20 +513,32 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
     }
     const sliderElapsedMs = Date.now() - sliderStart;
-    const rafStats = await page.evaluate(() => {
-      const win = window as unknown as { __rafDeltas?: number[]; __rafRunning?: boolean };
-      win.__rafRunning = false;
-      const deltas = (win.__rafDeltas ?? []).slice(1);
-      const sorted = [...deltas].sort((a, b) => a - b);
+    const frameStats = await page.evaluate(() => {
+      const win = window as unknown as { __eventToFrameMs?: number[] };
+      const samples = win.__eventToFrameMs ?? [];
+      const sorted = [...samples].sort((a, b) => a - b);
       const median = sorted.length > 0 ? sorted[Math.floor(sorted.length / 2)] : 0;
       const p95 = sorted.length > 0 ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0;
-      const severeJankFrames = deltas.filter((d) => d > 200).length;
-      return { count: deltas.length, median, p95, severeJankFrames };
+      const severeJankFrames = samples.filter((d) => d > 100).length;
+      return {
+        count: samples.length,
+        median: Number(median.toFixed(2)),
+        p95: Number(p95.toFixed(2)),
+        severeJankFrames,
+      };
     });
+    console.info(`[E2E-PERF-03/04 ${info.project.name}]`, JSON.stringify({
+      normalChatInitialMs,
+      richInitialMs,
+      sliderElapsedMs,
+      eventToFrameMs: frameStats,
+    }));
     expect(sliderElapsedMs).toBeLessThan(8_000);
-    expect(rafStats.count).toBeGreaterThanOrEqual(5);
-    expect(rafStats.median).toBeLessThan(80);
-    expect(rafStats.severeJankFrames).toBeLessThanOrEqual(2);
+    expect(frameStats.count).toBeGreaterThanOrEqual(10);
+    // 60fps (16.67ms) & RAIL (50ms) pre-established SLOs: median <= 33.3ms (<= 2 frames / 30fps floor), p95 <= 50ms (<= 3 frames / RAIL 50ms budget)
+    expect(frameStats.median).toBeLessThanOrEqual(33.3);
+    expect(frameStats.p95).toBeLessThanOrEqual(50.0);
+    expect(frameStats.severeJankFrames).toBe(0);
     await expect(richCard).toContainText('375 pts');
 
     // Verify offscreen heavy SVG node did NOT re-render while outside viewport (IntersectionObserver paused it)
@@ -544,12 +559,12 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     await richCard.getByRole('button', { name: 'Reset Multiplier' }).click();
     await expect(richCard).toContainText('60 pts');
 
-    // Switch to 500-row virtualized data_table -> verify virtualization bounds DOM rows & sorting stays local
+    // Switch to 10,000-row virtualized data_table -> verify virtualization strictly bounds DOM rows (<= 80) & sorting stays local
     await richCard.getByRole('tab', { name: 'Large Table' }).click();
     await expect(richCard).toContainText('Row 1');
-    const renderedTableRows = await richCard.locator('tbody tr, [role="row"]').count();
+    const renderedTableRows = await richCard.locator('tbody tr').count();
     expect(renderedTableRows).toBeGreaterThan(0);
-    expect(renderedTableRows).toBeLessThan(150); // 500 rows virtualized, not all in DOM
+    expect(renderedTableRows).toBeLessThanOrEqual(80); // 10,000 rows virtualized, bounded to viewport + overscan
     const idSortBtn = richCard.getByRole('button', { name: /ID/ }).first();
     if (await idSortBtn.isVisible()) {
       await idSortBtn.click();
@@ -607,7 +622,8 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     const passPeakMetrics: BrowserPerfSnapshot[] = [];
     const passSettledMetrics: BrowserPerfSnapshot[] = [];
 
-    for (let pass = 0; pass < 3; pass++) {
+    // 1 warmup pass (pass=0) + 3 measured passes (pass=1..3) for PERF-06 post-GC retained memory convergence
+    for (let pass = 0; pass < 4; pass++) {
       // 1) Open 60-page landscape PDF and traverse start -> middle -> late -> end to exercise canvas eviction & 24M px budget
       const pdfStart = Date.now();
       const pdfPill = page.locator('.artifact-pill', { hasText: 'landscape-report.pdf' }).first();
@@ -616,7 +632,9 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
       await page.locator('.artifact-workspace').first().waitFor({ state: 'visible', timeout: 10_000 });
       await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
       if (pass === 0) {
-        expect(Date.now() - pdfStart).toBeLessThan(15_000);
+        const pdfInitialMs = Date.now() - pdfStart;
+        console.info(`[E2E-PERF-03-PDF ${info.project.name}]`, JSON.stringify({ pdfInitialMs }));
+        expect(pdfInitialMs).toBeLessThanOrEqual(10_000);
       }
 
       for (const targetPage of [20, 40, 60]) {
@@ -624,8 +642,16 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
         await slot.scrollIntoViewIfNeeded();
         await page.waitForTimeout(220);
       }
-      await page.locator('.pdf-page-slot[data-page-number="60"] canvas').first().waitFor({ state: 'visible', timeout: 10_000 });
-      await page.waitForTimeout(250);
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const c = document.querySelector<HTMLCanvasElement>('.pdf-page-slot[data-page-number="60"] canvas');
+              return Boolean(c && c.width > 0 && c.height > 0);
+            }),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
 
       const pdfMemoryStats = await page.evaluate(() => {
         const canvases = Array.from(document.querySelectorAll<HTMLCanvasElement>('.pdf-page-slot canvas'));
@@ -716,21 +742,35 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
       }
     }
 
-    if (baselineMetrics !== null && passSettledMetrics.length === 3) {
-      // Heap growth after GC stays bounded and converges across repeated passes (no monotonic leak / cache bloat)
-      expect(passSettledMetrics[0].jsHeapMb - baselineMetrics.jsHeapMb).toBeLessThan(120);
-      expect(passSettledMetrics[1].jsHeapMb - passSettledMetrics[0].jsHeapMb).toBeLessThan(25);
-      expect(passSettledMetrics[2].jsHeapMb - passSettledMetrics[1].jsHeapMb).toBeLessThan(25);
-      // Peak viewer DOM/heap releases cleanly after closing viewers + GC
-      if (passPeakMetrics.length === 3) {
-        expect(passSettledMetrics[2].nodes).toBeLessThanOrEqual(passPeakMetrics[2].nodes);
+    if (baselineMetrics !== null && passSettledMetrics.length === 4) {
+      // passSettledMetrics[0] is warmup; [1..3] are measured rounds
+      const measured = passSettledMetrics.slice(1);
+      const delta12 = Number((measured[1].jsHeapMb - measured[0].jsHeapMb).toFixed(2));
+      const delta23 = Number((measured[2].jsHeapMb - measured[1].jsHeapMb).toFixed(2));
+      const slopeMbPerPass = Number(((measured[2].jsHeapMb - measured[0].jsHeapMb) / 2).toFixed(2));
+      console.info(`[E2E-PERF-06-CDP ${info.project.name}]`, JSON.stringify({
+        baselineHeapMb: Number(baselineMetrics.jsHeapMb.toFixed(2)),
+        warmupHeapMb: Number(passSettledMetrics[0].jsHeapMb.toFixed(2)),
+        measuredHeapsMb: measured.map((m) => Number(m.jsHeapMb.toFixed(2))),
+        delta12,
+        delta23,
+        slopeMbPerPass,
+        measuredNodes: measured.map((m) => m.nodes),
+        measuredListeners: measured.map((m) => m.listeners),
+      }));
+      // Pre-established §20.2 PERF-06 SLOs: no proportional monotonic growth after warmup + GC
+      expect(delta12).toBeLessThanOrEqual(20);
+      expect(delta23).toBeLessThanOrEqual(20);
+      expect(slopeMbPerPass).toBeLessThanOrEqual(15);
+      // Peak viewer DOM releases cleanly after closing viewers + GC
+      if (passPeakMetrics.length === 4) {
+        expect(measured[2].nodes).toBeLessThanOrEqual(passPeakMetrics[3].nodes);
       }
-      // Steady-state DOM node count and event listener count stay bounded across passes
-      expect(passSettledMetrics[2].nodes - passSettledMetrics[1].nodes).toBeLessThan(400);
-      expect(passSettledMetrics[2].listeners - passSettledMetrics[1].listeners).toBeLessThan(150);
+      expect(measured[2].nodes - measured[1].nodes).toBeLessThanOrEqual(400);
+      expect(measured[2].listeners - measured[1].listeners).toBeLessThanOrEqual(150);
     }
 
-    // --- G04: Audit chat + RichBlockCards across EVERY supported viewport (PC 5 / iPhone 3) in BOTH light & dark themes ---
+    // --- UX-02 / UX-03: Audit chat + RichBlockCards across supported viewports in BOTH light & dark themes ---
     const themes: Array<'light' | 'dark'> = ['light', 'dark'];
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
@@ -744,6 +784,15 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
           screen: 'chat-with-rich-block',
           viewport: `${vp.name}-${theme}`,
         });
+
+        // UX-03: WCAG 2.1 AA contrast audit at minimum width boundary in both themes
+        if (vp === viewports[0]) {
+          const contrastViolations = await auditContrastWcagAA(page, {
+            screen: 'chat-with-rich-block',
+            viewport: `${vp.name}-${theme}`,
+          });
+          expect(contrastViolations, formatViolations(contrastViolations)).toEqual([]);
+        }
       }
     }
 

@@ -3,11 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { strToU8, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TARGET_SELECTOR_REGISTRY } from '../../shared/target-selection-registry.js';
 import { loadConfig } from '../src/config.js';
 import { AppDatabase } from '../src/db/database.js';
 import { ArtifactService } from '../src/artifacts/artifact-service.js';
+import { readPptxTargets } from '../src/artifacts/adapters/ooxml-target.js';
 import { DOCUMENT_WORKER_MAX_INPUT_BYTES } from '../src/artifacts/document-worker.js';
 import { WORKER_DEFAULT_RLIMITS, WORKER_MAX_OUTPUT_BYTES } from '../src/artifacts/sandbox-worker.js';
 import { EditRequestService } from '../src/edit-requests/edit-request-service.js';
@@ -340,5 +342,50 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
       filename: 'export.json',
       format: 'json',
     })).status).toBe(201);
+  });
+
+  it('SEC-05 (L2 Exact Boundary Value Analysis): enforces ZIP entry limit (2,000 allowed / 2,001 rejected), compression ratio (>100x rejected), and path traversal rejection', () => {
+    const p = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+    const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+    const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const pkg = 'http://schemas.openxmlformats.org/package/2006/relationships';
+
+    const baseParts = (): Record<string, Uint8Array> => ({
+      'ppt/presentation.xml': strToU8(
+        `<p:presentation xmlns:p="${p}" xmlns:r="${r}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/></p:presentation>`,
+      ),
+      'ppt/_rels/presentation.xml.rels': strToU8(
+        `<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${r}/slide" Target="slides/slide1.xml"/></Relationships>`,
+      ),
+      'ppt/slides/slide1.xml': strToU8(
+        `<p:sld xmlns:p="${p}" xmlns:a="${a}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>Boundary Slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      ),
+    });
+
+    // 1. Exact 2,000 ZIP entries -> allowed
+    const parts2000 = baseParts();
+    for (let i = 3; i < 2000; i += 1) {
+      parts2000[`custom/p${i}.txt`] = strToU8('a');
+    }
+    expect(Object.keys(parts2000).length).toBe(2000);
+    const zip2000 = Buffer.from(zipSync(parts2000, { level: 0 }));
+    const parsed2000 = readPptxTargets(zip2000);
+    expect(parsed2000.slides.length).toBe(1);
+
+    // 2. 2,001 ZIP entries (limit + 1) -> rejected
+    const parts2001 = { ...parts2000, 'custom/p2000.txt': strToU8('a') };
+    expect(Object.keys(parts2001).length).toBe(2001);
+    const zip2001 = Buffer.from(zipSync(parts2001, { level: 0 }));
+    expect(() => readPptxTargets(zip2001)).toThrow(/構造を読み取れません/);
+
+    // 3. Compression ratio > 100x -> rejected (512KB of zeros compresses to ~500 bytes, >1000x ratio)
+    const bombParts = { ...baseParts(), 'custom/bomb.bin': new Uint8Array(512 * 1024) };
+    const bombZip = Buffer.from(zipSync(bombParts, { level: 9 }));
+    expect(() => readPptxTargets(bombZip)).toThrow(/構造を読み取れません/);
+
+    // 4. Path traversal entry (../evil.xml) -> rejected
+    const traversalParts = { ...baseParts(), '../evil.xml': strToU8('<x/>') };
+    const traversalZip = Buffer.from(zipSync(traversalParts, { level: 0 }));
+    expect(() => readPptxTargets(traversalZip)).toThrow(/構造を読み取れません/);
   });
 });

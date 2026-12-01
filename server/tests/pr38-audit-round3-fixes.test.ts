@@ -553,7 +553,17 @@ describe('PR #38 round-3 integrated design conformance fixes (A01-A09, B01-B06, 
     expect(userDraft.artifact.revision).toBe(3);
   });
 
-  it('B03 & B04: Python worker selectively invalidates only downstream XLSX formulas and allows grid mutation when unrelated drawings/charts exist on another sheet', () => {
+  const hasPythonLxml = (() => {
+    const pyBin = process.env.ARTIFACT_DOC_PYTHON || (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3');
+    try {
+      execFileSync(pyBin, ['-c', 'import lxml'], { stdio: 'ignore', timeout: 5_000 });
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  it.skipIf(!hasPythonLxml)('B03 & B04: Python worker selectively invalidates only downstream XLSX formulas and allows grid mutation when unrelated drawings/charts exist on another sheet', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-xlsx-'));
     cleanups.push(async () => fs.rmSync(tmp, { recursive: true, force: true }));
     const workerPath = path.resolve(process.cwd(), 'scripts/artifact_doc_worker.py');

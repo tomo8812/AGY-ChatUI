@@ -248,21 +248,31 @@ function walkCss(dir: string): string[] {
   });
 }
 
-describe('PR3A/PR4 frontend architecture boundaries & legacy removal',()=>{
-  it('ARCH-11 / ARCH-12 / RICH-ARCH-01: registry-removal graph, single ownership, and zero legacy modal/CSS/shims',()=>{
+describe('Frontend Architecture Permanent Invariants (ARCH-11, ARCH-12, RICH-ARCH-01, UX-09, UX-10) & Inspector Meta-Tests (NEG-03, NEG-04, NEG-11)',()=>{
+  it('Permanent Invariants (L1 — ARCH-11 / ARCH-12 / RICH-ARCH-01): registry-removal dependency graph and single engine/shell ownership',()=>{
     const sources=new Map(walk(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
     const cssSources=new Map(walkCss(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
     const graph=graphFromSources(sources);
     expect(graph.has(REGISTRY)).toBe(true);
     expect(checkWorkspace(graph)).toEqual([]);
     expect(checkPdfOwnership(sources)).toEqual([]);
-    expect(checkLegacyRemovalAndOwnership(sources, cssSources)).toEqual([]);
+    const permanentViolations = checkLegacyRemovalAndOwnership(sources, cssSources).filter(
+      (v) => !v.startsWith('legacy-symbol:') && !v.startsWith('legacy-css:'),
+    );
+    expect(permanentViolations).toEqual([]);
+  });
+  it('PR 4 One-Shot Migration Audit (L1 — ARCH-12 transition): zero legacy ArtifactViewerModal, legacy CSS, transition shims, or deprecated PPTX wrapper',()=>{
+    const sources=new Map(walk(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
+    const cssSources=new Map(walkCss(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
+    const migrationViolations = checkLegacyRemovalAndOwnership(sources, cssSources).filter(
+      (v) => v.startsWith('legacy-symbol:') || v.startsWith('legacy-css:'),
+    );
+    expect(migrationViolations).toEqual([]);
     expect(fs.existsSync(path.join(WEB,'components/ArtifactViewerModal.tsx'))).toBe(false);
-    // F01: deprecated convertPresentationToPdfCached wrapper must be removed from server/src
     const legacyArtifactsSrc = fs.readFileSync(path.join(ROOT, 'server/src/files/artifacts.ts'), 'utf8');
     expect(legacyArtifactsSrc).not.toContain('convertPresentationToPdfCached');
   });
-  it('NEG-04 (ARCH-11 negative): catches transitive shell bypass, cross-format import and cycle',()=>{
+  it('NEG-04 (L1 Meta-Test — ARCH-11 inspector false-negative prevention): catches transitive shell bypass, cross-format import and cycle',()=>{
     const a=MODULES+'Alpha.tsx',b=MODULES+'Beta.tsx',helper=WORKSPACE+'helper.ts';
     const sources=new Map([[SHELL,"import './helper'"],[helper,"import './modules/Alpha'"],[a,"import './Beta'"],[b,"import '../helper'"],[REGISTRY,"import './Alpha';import './Beta'"]]);
     const violations=checkWorkspace(graphFromSources(sources));
@@ -270,7 +280,7 @@ describe('PR3A/PR4 frontend architecture boundaries & legacy removal',()=>{
     const cycle=new Map([[SHELL,"import './helper'"],[helper,"import './WorkspaceShell'"],[REGISTRY,'']]);
     expect(checkWorkspace(graphFromSources(cycle)).some(v=>v.startsWith('cycle:'))).toBe(true);
   });
-  it('NEG-03: detects aliased ArtifactViewerModal, duplicate UnifiedViewerZoomShell, duplicate pdfjs-dist/d3-scale/codemirror/dagre, and legacy CSS',()=>{
+  it('NEG-03 (L1 Meta-Test — duplicate/legacy inspector false-negative prevention): detects aliased legacy modal, duplicate zoom shell, duplicate engines, and legacy CSS',()=>{
     expect(checkPdfOwnership(new Map([['web/src/clone.ts',"import('pdfjs-dist')"]]))).not.toEqual([]);
     const badSources = new Map([
       ['web/src/components/LegacyAlias.tsx', 'const Modal = () => null; export { Modal as ArtifactViewerModal };'],
@@ -290,7 +300,7 @@ describe('PR3A/PR4 frontend architecture boundaries & legacy removal',()=>{
     expect(violations.some(v => v.startsWith('duplicate-diagram-engine:'))).toBe(true);
     expect(violations.some(v => v.startsWith('legacy-css:'))).toBe(true);
   });
-  it('UX-09: enforces output boundary across all web/src TSX files and catches injected internal leaks (static & dynamic)',()=>{
+  it('UX-09 (L1 Permanent Output Boundary + Meta-Test): enforces output boundary across all web/src TSX files and catches injected internal leaks (static & dynamic)',()=>{
     const sources=new Map(walk(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
     expect(checkUx09OutputBoundary(sources)).toEqual([]);
     const leaked = new Map([
@@ -302,12 +312,12 @@ describe('PR3A/PR4 frontend architecture boundaries & legacy removal',()=>{
     expect(violations.some(v => v.startsWith('ux09-jsx-attr-expr:'))).toBe(true);
     expect(violations.some(v => v.startsWith('ux09-jsx-expr:'))).toBe(true);
   });
-  it('NEG-11: production graph rejects test assets but accepts user-facing code and external dependencies',()=>{
+  it('NEG-11 (L1 Meta-Test — UX-10 production graph inspector): rejects test assets while accepting user-facing code and external dependencies',()=>{
     const fixture=path.join(ROOT,'e2e/fixtures/syntheticAssets.ts');
     expect(()=>assertProductionModulePaths([fixture],ROOT)).toThrow('test-only modules');
     expect(()=>assertProductionModulePaths([path.join(ROOT,'web/src/components/ArtifactWorkspace/index.tsx'),path.join(ROOT,'node_modules/lib/tests/asset.js')],ROOT)).not.toThrow();
   });
-  it('NEG-11: detects hard-coded sample content inside an otherwise ordinary product module',()=>{
+  it('NEG-11 (L1 Meta-Test — UX-10 fixture-hygiene inspector): detects hard-coded sample content inside an otherwise ordinary product module',()=>{
     const module='web/src/components/Overview.tsx';
     expect(()=>assertProductionModuleContent(module, "const headline={city:'Tokyo',temperature:25,condition:'Sunny'}")).toThrow('fixed demo data');
     expect(()=>assertProductionModuleContent(module, "const prices=[{ticker:'TEST',price:42,change:2}]")).toThrow('fixed demo data');

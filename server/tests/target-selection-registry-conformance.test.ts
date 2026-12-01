@@ -243,18 +243,18 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
     expect(afterDrift.status).toBe('needs_review');
   });
 
-  it('scales dynamic target inspection budget for 12GB hosts and protects low-RAM hosts', () => {
-    // 12GB RAM host with ~9GB available easily accommodates a 64 MiB document
+  it('scales dynamic target inspection budget with available memory headroom and fails closed when headroom is insufficient', () => {
+    // Sufficient available memory accommodates a 64 MiB document without a fixed input size cap
     const largeBudget = computeTargetInspectionBudget({
       inputBytes: 64 * 1024 * 1024,
       isDocumentOrMedia: true,
-      memAvailableMb: 9_000,
+      memAvailableMb: 4_096,
     });
     expect(largeBudget.rssLimitMb).toBeGreaterThan(640);
     expect(largeBudget.maxOldSpaceMb).toBeGreaterThan(256);
     expect(largeBudget.timeoutMs).toBe(60_000);
 
-    // Low-RAM host (<500MB available) rejects heavy target inspection cleanly with 503 RESOURCE_BUSY
+    // Insufficient available memory headroom degrades cleanly with 503 RESOURCE_BUSY
     expect(() => computeTargetInspectionBudget({
       inputBytes: 64 * 1024 * 1024,
       isDocumentOrMedia: true,
