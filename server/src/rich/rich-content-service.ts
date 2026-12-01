@@ -210,6 +210,9 @@ export class RichContentService {
         .get(params.chatId) as { max_seq: number };
       const createdSeq = Number(seqRow.max_seq) + 1;
 
+      // By design (RICH-ARCH-06 / PERF-05): rich blocks share ordinary chat-history retention with no
+      // separate per-user rich-only quota; per-block size is bounded by RICH_LIMITS.maxJsonBytes (4 MB)
+      // and maxRuntimeStateBytes (2 MB), and rows cascade-delete with the parent chat.
       this.db.db
         .prepare(
           `INSERT INTO rich_blocks (
