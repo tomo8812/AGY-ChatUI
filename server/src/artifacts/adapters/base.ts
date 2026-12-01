@@ -214,7 +214,6 @@ export function resolveTextSnippetByContext(params: {
   mediaDurationSeconds?: number;
   startCol?: number;
   endCol?: number;
-  allowLegacyCharContext?: boolean;
 }): TargetResolutionResult {
   const { startLine: start, endLine: end, expectedSnippetHash, contextBeforeHash, contextAfterHash } = params;
   if (!isSha256(expectedSnippetHash)) return { status: 'needs_review', reason: 'missing_expected_snippet_hash' };
@@ -250,9 +249,8 @@ export function resolveTextSnippetByContext(params: {
   };
   const contextMatches = (i: number) => {
     if (!(params.matchRange?.(i + 1, i + span) ?? true)) return false;
-    const matches = ({ before, after }: ReturnType<typeof contextAt>) =>
-      sha256Text(before) === contextBeforeHash && sha256Text(after) === contextAfterHash;
-    return matches(contextAt(i)) || (params.allowLegacyCharContext && matches(sourceRangeContext(lines, i, span)));
+    const { before, after } = contextAt(i);
+    return sha256Text(before) === contextBeforeHash && sha256Text(after) === contextAfterHash;
   };
   if (lastStart < 0) return { status: 'stale', reason: 'line_range_out_of_bounds' };
 
@@ -262,7 +260,7 @@ export function resolveTextSnippetByContext(params: {
     if (snippet !== undefined && sha256Text(snippet) !== expectedSnippetHash) snippet = undefined;
   }
   if (snippet === undefined) {
-    // Legacy requests may have no snapshot. Test context before hashing candidate spans.
+    // Requests without a snippetHint can still resolve by testing context before hashing candidate spans.
     for (let i = 0; i <= lastStart; i++) {
       if (!contextMatches(i)) continue;
       const candidate = snippetAt(i);

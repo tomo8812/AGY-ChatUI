@@ -7164,7 +7164,7 @@ export class ArtifactService {
         baseSnapshot = { path: base.blobPath, sizeBytes: base.sizeBytes, sha256: base.revision.sha256 };
       } catch {
         if (needsGridBase) return { status: 'needs_review', reason: 'base_revision_content_unavailable' };
-        // A legacy source request can still resolve from a hash-verified snippet and context.
+        // A source request without a base snapshot can still resolve from a hash-verified snippet and context.
       }
     }
     try {

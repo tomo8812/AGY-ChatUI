@@ -51,7 +51,7 @@ async function connectBuiltinMcp(srv: Awaited<ReturnType<typeof createTestServer
   return mcp;
 }
 
-describe('round-2 integrated design conformance fixes (A01-A02, B01-B02, C02-C04)', () => {
+describe('Artifact dependencies, immutable serving, MCP validation, and source coordinate contracts', () => {
   it('extracts HTML actual attributes (ignoring data-src/data-href) and Markdown balanced-paren image URLs with propagation & restore', async () => {
     const { srv, userId, chatId, workspaceDir } = await setupUserAndChat();
     const { artifactService } = srv.ctx;
@@ -478,7 +478,6 @@ describe('round-2 integrated design conformance fixes (A01-A02, B01-B02, C02-C04
         startCol: 1,
         endLine: 4,
         endCol: 2,
-        contextVersion: 2,
         expectedSnippetHash: charInspect.data.expectedSnippetHash,
         contextBeforeHash: charInspect.data.contextBeforeHash,
         contextAfterHash: charInspect.data.contextAfterHash,

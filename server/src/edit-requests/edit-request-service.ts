@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import type { AppDatabase } from '../db/database.js';
 import type { SyncHub } from '../sync/hub.js';
 import { detectArtifactFormat } from '../artifacts/adapters/registry.js';
-import { pointRegionPt } from '../artifacts/region-png.js';
 import type { ArtifactService } from '../artifacts/artifact-service.js';
 import { ArtifactError, unsupportedOperationError } from '../artifacts/errors.js';
 import type { TargetResolutionResult, TargetSelector } from '../artifacts/types.js';
@@ -100,23 +99,6 @@ export class EditRequestService {
     private readonly hub: SyncHub,
     private readonly artifactService: ArtifactService,
   ) {
-    // Older clients could persist a selector without its content fingerprint.
-    const legacyRows = this.db.db.prepare(`SELECT * FROM ai_edit_requests
-      WHERE target_kind = 'artifact'
-        AND (status IN ('draft', 'sent', 'stale')
-         OR (status = 'applied_unverified' AND sent_message_id IS NULL))`).all();
-    for (const row of legacyRows) {
-      const request = this.mapRow(row);
-      if (['sent', 'applied_unverified'].includes(request.status) && !request.sentMessageId) {
-        this.updateAndPublish(request, () => {
-          this.db.db.prepare(`UPDATE ai_edit_requests SET status = 'needs_review', batch_id = NULL,
-            agent_base_revision = NULL, applied_revision = NULL, updated_at = ? WHERE id = ?`)
-            .run(Date.now(), request.id);
-        }, { status: 'needs_review', reason: 'missing_sent_message' });
-      } else if (!selectorIsValid(request) || !selectorIsAvailable(request.selector)) {
-        this.persistRevalidation(request, { status: 'needs_review', reason: 'invalid_target_selector' });
-      }
-    }
     // Automatically re-validate open edit requests whenever an artifact is updated
     this.artifactService.onArtifactUpdated((artifact) => {
       if (artifact.scopeKind === 'chat' && artifact.chatId) {
@@ -155,36 +137,14 @@ export class EditRequestService {
       if (target.selector[selectorField] !== undefined && result.resolvedRange?.[resolvedField] !== undefined &&
           target.selector[selectorField] !== result.resolvedRange[resolvedField]) throw targetConflict();
     }
-    let selector = target.selector;
-    let contentCoords = result.resolvedCoords ?? null;
-    let range = result.resolvedRange ?? null;
-    // Older clients submit the point separately from the slide selector.
-    // Bind it to dimensions and a slide index verified by the adapter.
-    const submittedPoint = details.contentCoords;
-    if (selector.kind === 'pptx_slide' && selector.pointPt === undefined && submittedPoint &&
-        ('xPt' in submittedPoint || 'yPt' in submittedPoint)) {
-      const { xPt, yPt, unit, pageIndex } = submittedPoint;
-      const { widthPt, heightPt } = contentCoords ?? {};
-      if (unit !== 'pt' || pageIndex !== contentCoords?.pageIndex ||
-          typeof widthPt !== 'number' || !Number.isFinite(widthPt) || widthPt <= 0 ||
-          typeof heightPt !== 'number' || !Number.isFinite(heightPt) || heightPt <= 0 ||
-          typeof xPt !== 'number' || !Number.isFinite(xPt) || xPt < 0 || xPt > widthPt ||
-          typeof yPt !== 'number' || !Number.isFinite(yPt) || yPt < 0 || yPt > heightPt) {
-        throw targetConflict();
-      }
-      selector = { ...selector, pointPt: { xPt, yPt, widthPt, heightPt } };
-      const point = { xPt, yPt, widthPt, heightPt };
-      contentCoords = { pageIndex, unit, ...point, region: pointRegionPt(point) };
-      if (range) range = { ...range, selector };
-    }
     return {
       ...details,
-      selector,
+      selector: target.selector,
       viewStateSnapshot,
       selectedContentSnapshot: (result.resolvedSnippet ?? details.selectedContentSnapshot)?.slice(0, 50_000),
       surroundingContext: (result.surroundingContext ?? details.surroundingContext)?.slice(0, 20_000),
-      range,
-      contentCoords,
+      range: result.resolvedRange ?? null,
+      contentCoords: result.resolvedCoords ?? null,
     };
   }
 

@@ -304,6 +304,8 @@ export class AppDatabase {
         dependency_manifest_hash TEXT,
         source_artifact_id TEXT REFERENCES artifacts(id) ON DELETE SET NULL,
         source_base_revision INTEGER,
+        deleted_source_artifact_id TEXT,
+        deleted_source_base_revision INTEGER,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         CHECK (
@@ -376,6 +378,7 @@ export class AppDatabase {
         PRIMARY KEY (user_id, scope_key, idempotency_key)
       );
 
+      -- New table in this release (absent in main); no incremental ALTER TABLE migrations needed.
       -- Intentionally NO foreign key CASCADE on artifact_id so audit/recovery survives pending_create cleanup
       CREATE TABLE IF NOT EXISTS artifact_commit_journal (
         commit_id TEXT PRIMARY KEY,
@@ -718,6 +721,8 @@ export class AppDatabase {
           dependency_manifest_hash TEXT,
           source_artifact_id TEXT REFERENCES artifacts(id) ON DELETE SET NULL,
           source_base_revision INTEGER,
+          deleted_source_artifact_id TEXT,
+          deleted_source_base_revision INTEGER,
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL,
           CHECK (
@@ -730,13 +735,14 @@ export class AppDatabase {
           id, user_id, scope_kind, chat_id, project_id, message_id, run_id, rel_path, filename,
           mime_type, size_bytes, sha256, source, preview_kind, diff_patch,
           lifecycle_state, deleted_on_disk, revision, dependency_manifest_hash,
-          source_artifact_id, source_base_revision, created_at, updated_at
+          source_artifact_id, source_base_revision, deleted_source_artifact_id, deleted_source_base_revision,
+          created_at, updated_at
         )
         SELECT
           id, user_id, 'chat', chat_id, NULL, message_id, run_id, rel_path, filename,
           mime_type, size_bytes, sha256, source, preview_kind, diff_patch,
           'active', 0, 1, NULL,
-          NULL, NULL, created_at, updated_at
+          NULL, NULL, NULL, NULL, created_at, updated_at
         FROM artifacts;
         DROP TABLE artifacts;
         ALTER TABLE artifacts_new RENAME TO artifacts;
@@ -859,15 +865,6 @@ export class AppDatabase {
         ON sync_events(user_id, user_seq) WHERE user_seq > 0;
     `);
 
-    const provenanceCols = this.db.prepare('PRAGMA table_info(artifacts)').all();
-    if (!provenanceCols.some(col => col.name === 'deleted_source_artifact_id')) {
-      this.db.exec(`
-        BEGIN IMMEDIATE;
-        ALTER TABLE artifacts ADD COLUMN deleted_source_artifact_id TEXT;
-        ALTER TABLE artifacts ADD COLUMN deleted_source_base_revision INTEGER;
-        COMMIT;
-      `);
-    }
     this.db.exec(`
       CREATE TRIGGER IF NOT EXISTS preserve_artifact_source_before_delete
       BEFORE DELETE ON artifacts

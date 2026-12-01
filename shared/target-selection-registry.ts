@@ -7,10 +7,8 @@
  * - Builtin MCP (`artifact_capabilities`, `rich_capabilities`, `edit_request_*`)
  * - Format adapters & `target-selector-schema.ts`
  *
- * Any selector kind outside `TARGET_SELECTOR_REGISTRY` is rejected for new
- * target creation and excluded from capability advertisements. Saved edit
- * requests referencing deprecated kinds remain readable in history and prompt
- * the user to re-select with a registered method.
+ * Any selector kind outside `TARGET_SELECTOR_REGISTRY` is rejected and
+ * excluded from capability advertisements.
  */
 
 export type PinSelectionPrimitive =

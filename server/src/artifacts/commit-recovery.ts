@@ -270,7 +270,7 @@ export function recoverPendingCommits(host: CommitRecoveryHost): RecoveryReport 
   const rollForwardToT6 = (j: ArtifactCommitJournalRow, rootDir: string | null) => {
     if ((j.operationType === 'reflect_from_chat_working_copy' && !j.finalization?.updateWorkingCopyId) ||
         (j.operationType === 'project_sync' && (!j.finalization?.sourceArtifactId || j.finalization.sourceBaseRevision == null))) {
-      markQuarantined(j, 'project_provenance_missing_from_legacy_journal');
+      markQuarantined(j, 'project_provenance_missing_from_journal');
       return;
     }
     let envelopes: ReturnType<AppDatabase['insertSyncEventInTx']>[];

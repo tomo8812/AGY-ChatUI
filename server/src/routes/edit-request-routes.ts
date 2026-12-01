@@ -31,7 +31,6 @@ const targetDetails = {
   contentCoords: z.record(z.unknown()).optional().nullable(),
   selectedContentSnapshot: z.string().max(50_000).optional(),
   surroundingContext: z.string().max(20_000).optional().nullable(),
-  regionImagePngBase64: z.string().max(8_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional().nullable(),
   viewStateSnapshot: z.record(z.unknown()).optional().nullable(),
 };
 
@@ -40,10 +39,6 @@ function parseSelector(selector: unknown, baseRevision?: number) {
     baseRevision !== undefined && selector && typeof selector === 'object'
       ? { baseRevision, ...selector } : selector
   );
-}
-
-function targetInput<T extends { regionImagePngBase64?: string | null }>({ regionImagePngBase64: _legacyImage, ...data }: T) {
-  return data;
 }
 
 export async function registerEditRequestRoutes(app: FastifyInstance, deps: EditRequestRouteDeps): Promise<void> {
@@ -83,7 +78,7 @@ export async function registerEditRequestRoutes(app: FastifyInstance, deps: Edit
 
     try {
       const request = await editRequestService.createRequest({
-        ...targetInput(parsed.data),
+        ...parsed.data,
         userId: session.user.id,
         chatId,
       });
@@ -126,7 +121,7 @@ export async function registerEditRequestRoutes(app: FastifyInstance, deps: Edit
 
     try {
       const request = await editRequestService.updateRequest({
-        ...targetInput(parsed.data),
+        ...parsed.data,
         userId: session.user.id,
         chatId,
         requestId,
@@ -222,7 +217,7 @@ export async function registerEditRequestRoutes(app: FastifyInstance, deps: Edit
     if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
     try {
       const request = await editRequestService.reconfirmByUser({
-        ...targetInput(parsed.data),
+        ...parsed.data,
         userId: session.user.id,
         chatId,
         requestId,

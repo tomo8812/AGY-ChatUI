@@ -100,7 +100,7 @@ const fields = {
 
   // Code / Text
   code_line_range: { ...lineRange, ...snippet },
-  code_char_range: { ...lineRange, startCol: positive, endCol: positive, contextVersion: z.literal(2).optional(), ...snippet },
+  code_char_range: { ...lineRange, startCol: positive, endCol: positive, ...snippet },
 
   // Diff
   diff_hunk: { filePath: text, hunkHeader: text, expectedHunkHash: hash },
