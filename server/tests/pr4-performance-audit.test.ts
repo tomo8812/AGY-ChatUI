@@ -1,21 +1,140 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { execFileSync } from 'node:child_process';
+import { strToU8, zipSync } from 'fflate';
 import { describe, it, expect, afterEach } from 'vitest';
+import { TARGET_SELECTOR_REGISTRY, type TargetSelectorKind } from '../../shared/target-selection-registry.js';
 import { loadConfig } from '../src/config.js';
 import { AppDatabase } from '../src/db/database.js';
-import { ResourceGovernor, computeTargetInspectionBudget, detectRuntimeProfile } from '../src/artifacts/resource-governor.js';
+import {
+  ResourceGovernor,
+  computeTargetInspectionBudget,
+  detectRuntimeProfile,
+} from '../src/artifacts/resource-governor.js';
 import { DocWorkerSandbox } from '../src/artifacts/sandbox-worker.js';
 import { PerUserBlobManager } from '../src/artifacts/blob-store.js';
 import { ArtifactService } from '../src/artifacts/artifact-service.js';
+import {
+  readDocxAllParagraphTargets,
+  readPptxSlideTargets,
+  readXlsxRangeTarget,
+  readXlsxRowColTarget,
+  readXlsxSheetTarget,
+} from '../src/artifacts/adapters/ooxml-target.js';
+import { computePdfRegionDigest, inspectPdfDocument } from '../src/artifacts/adapters/pdf-target.js';
 import { RichContentService } from '../src/rich/rich-content-service.js';
 import { SyncHub } from '../src/sync/hub.js';
 import { RichStateStore } from '../../web/src/components/shared-ui/RichStateStore.js';
-import { ByteLruCache, isStaleArtifactVersion } from '../../web/src/utils/viewerCache.js';
+import {
+  ByteLruCache,
+  artifactTextCache,
+  clearAllViewerCaches,
+  isStaleArtifactVersion,
+  pdfBytesCache,
+  pdfPageBitmapCache,
+  tableSheetsCache,
+} from '../../web/src/utils/viewerCache.js';
+import {
+  buildSyntheticDocx,
+  buildSyntheticPdf,
+  buildSyntheticPng,
+  buildSyntheticSvg,
+} from '../../e2e/fixtures/syntheticAssets.js';
 import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
+
+function buildMinimalPptx(slideText: string): Buffer {
+  const p = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const pkg = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  return Buffer.from(
+    zipSync(
+      Object.fromEntries(
+        Object.entries({
+          'ppt/presentation.xml': `<p:presentation xmlns:p="${p}" xmlns:r="${r}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/></p:presentation>`,
+          'ppt/_rels/presentation.xml.rels': `<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${r}/slide" Target="slides/slide1.xml"/></Relationships>`,
+          'ppt/slides/slide1.xml': `<p:sld xmlns:p="${p}" xmlns:a="${a}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="457200" y="457200"/><a:ext cx="4572000" cy="914400"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>${slideText}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+        }).map(([name, xml]) => [name, strToU8(xml)]),
+      ),
+    ),
+  );
+}
+
+function buildMinimalXlsx(rowCount: number): Buffer {
+  const rowsXml = [
+    '<row r="1"><c r="A1" t="inlineStr"><is><t>ID</t></is></c><c r="B1" t="inlineStr"><is><t>Item</t></is></c><c r="C1" t="inlineStr"><is><t>Score</t></is></c></row>',
+    ...Array.from({ length: rowCount }, (_, i) => {
+      const r = i + 2;
+      return `<row r="${r}"><c r="A${r}"><v>${i + 1}</v></c><c r="B${r}" t="inlineStr"><is><t>Row ${i + 1}</t></is></c><c r="C${r}"><v>${(i + 1) * 10}</v></c></row>`;
+    }),
+  ].join('');
+  return Buffer.from(
+    zipSync({
+      '[Content_Types].xml': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+      ),
+      '_rels/.rels': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      ),
+      'xl/workbook.xml': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Metrics" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+      ),
+      'xl/worksheets/sheet1.xml': strToU8(
+        `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rowsXml}</sheetData></worksheet>`,
+      ),
+    }),
+  );
+}
+
+function buildMinimalWav(durationSec = 1, sampleRate = 8000): Buffer {
+  const numSamples = Math.floor(durationSec * sampleRate);
+  const dataSize = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataSize, 40);
+  return buf;
+}
+
+function canUseDockerCgroupRunner(): boolean {
+  if (process.platform !== 'linux') return false;
+  try {
+    execFileSync('docker', ['info'], { stdio: 'ignore', timeout: 5_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ensureLocalEmptyDockerImage(): string {
+  const imageTag = 'agy-lowram-runner:local';
+  try {
+    execFileSync('docker', ['image', 'inspect', imageTag], { stdio: 'ignore', timeout: 5_000 });
+    return imageTag;
+  } catch {
+    const emptyTar = execFileSync('tar', ['-cf', '-', '-T', '/dev/null'], { timeout: 5_000 });
+    execFileSync('docker', ['import', '-', imageTag], { input: emptyTar, stdio: ['pipe', 'ignore', 'pipe'], timeout: 10_000 });
+    return imageTag;
+  }
+}
 
 describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
   const tempDirs: string[] = [];
@@ -37,8 +156,8 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
     return dir;
   }
 
-  it('PERF-01: Base ChatUI runs Pure-JS artifacts + Rich UI without doc runtime and safely rejects low-RAM target inspection', async () => {
-    const tmp = makeTempDir('agy-pr4-perf01-');
+  it('PERF-01 (Simulated Memory Values): Base ChatUI runs Pure-JS artifacts + Rich UI without doc runtime and safely rejects simulated low-RAM limits', async () => {
+    const tmp = makeTempDir('agy-pr4-perf01-sim-');
     const config = loadConfig({
       dataRoot: path.join(tmp, 'data'),
       installDocRuntime: 'off',
@@ -46,7 +165,7 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
     });
     expect(detectRuntimeProfile(config)).toBe('base_chatui');
 
-    // Low-RAM host (<2.2GB / tight MemAvailable=320MB) safely rejects heavy document target inspection
+    // Simulated low-RAM value (<2.2GB / tight MemAvailable=320MB) safely rejects heavy document target inspection
     expect(() =>
       computeTargetInspectionBudget({
         inputBytes: 12 * 1024 * 1024,
@@ -55,14 +174,12 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
       }),
     ).toThrow(/メモリが不足/);
 
-    // Normal 12GB host computes a bounded budget cleanly
-    const normalBudget = computeTargetInspectionBudget({
-      inputBytes: 12 * 1024 * 1024,
-      isDocumentOrMedia: true,
-      memAvailableMb: 8192,
+    // Simulated low-RAM MemAvailable=128MB triggers 503 RESOURCE_BUSY in ResourceGovernor
+    const lowRamGovernor = new ResourceGovernor(config, () => 128);
+    await expect(lowRamGovernor.runWithBudget('libreoffice', async () => 'nope')).rejects.toMatchObject({
+      statusCode: 503,
+      code: 'RESOURCE_BUSY',
     });
-    expect(normalBudget.rssLimitMb).toBeGreaterThanOrEqual(222);
-    expect(normalBudget.timeoutMs).toBe(30_000);
 
     // Pure-JS artifact + Rich UI work in Base ChatUI with minimal latency & zero external runtime
     const db = new AppDatabase(path.join(tmp, 'data', 'app.db'));
@@ -122,144 +239,777 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
     expect(elapsedMs).toBeLessThan(5000);
 
     db.close();
+  }, 30_000);
 
-    // Comparative low-RAM non-regression benchmark on a real Base ChatUI server:
-    // Compare baseline normal chat + existing artifact read latency & RSS BEFORE vs AFTER
-    // Pure-JS artifact edits, Rich UI blocks, and low-RAM (MemAvailable=128MB) heavy-op rejections.
-    const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
-    cleanups.push(srv.cleanup);
-    const { client, userId: baseUserId } = await registerAndBindAgy(srv.baseUrl, 'perf_base_u1', 'perf-base@example.com');
-    const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Base ACP Check' });
-    const baseChatId = chatRes.data.chat.id;
+  it('PERF-01 (Actual Memory-Limited Environment < 2.2GB): normal chat, ACP non-blocking, and existing viewers show no regression under real OS/cgroup memory limits', async () => {
+    const tmp = makeTempDir('agy-pr4-perf01-memlimit-');
+    const runnerScript = path.join(tmp, 'lowram-benchmark.ts');
+
+    // Standalone benchmark executed inside an actual memory-limited environment:
+    // - Docker cgroup v2 (--memory=1800m --memory-swap=1800m, i.e. 1.76 GiB < 2.2 GiB, no extra swap) when available
+    // - Linux prlimit (--as=2147483648, 2.0 GiB) + Node --max-old-space-size=512 fallback otherwise
+    fs.writeFileSync(
+      runnerScript,
+      `
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { loadConfig } from '${path.join(REPO_ROOT, 'server/src/config.ts')}';
+import {
+  ResourceGovernor,
+  detectRuntimeProfile,
+  getEffectiveTotalMemoryBytes,
+  readMemAvailableMb,
+} from '${path.join(REPO_ROOT, 'server/src/artifacts/resource-governor.ts')}';
+import { buildSyntheticPdf } from '${path.join(REPO_ROOT, 'e2e/fixtures/syntheticAssets.ts')}';
+import { createTestServer, seedAuthenticatedMockProfile, TestApiClient } from '${path.join(REPO_ROOT, 'server/tests/helpers/test-harness.ts')}';
+
+function readCgroupMb(file: string): number | null {
+  try {
+    const raw = fs.readFileSync(file, 'utf8').trim();
+    if (!raw || raw === 'max') return null;
+    return Number((Number(raw) / (1024 * 1024)).toFixed(2));
+  } catch {
+    return null;
+  }
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+async function main() {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lowram-probe-'));
+  // Seed a dummy doc runtime dir with venv/bin/python3 + playwright so 'auto' profile
+  // detection genuinely relies on actual constrained memory (<2.2 GiB) rather than missing files.
+  const fakeRuntimeDir = path.join(workDir, 'fake-doc-runtime');
+  fs.mkdirSync(path.join(fakeRuntimeDir, 'venv/bin'), { recursive: true });
+  fs.mkdirSync(path.join(fakeRuntimeDir, 'playwright'), { recursive: true });
+  fs.writeFileSync(path.join(fakeRuntimeDir, 'venv/bin/python3'), '#!/bin/sh\\nexit 0\\n');
+
+  const autoConfig = loadConfig({
+    dataRoot: path.join(workDir, 'data-auto'),
+    installDocRuntime: 'auto',
+    docRuntimeDir: fakeRuntimeDir,
+  });
+  const effectiveTotalMb = Math.round(getEffectiveTotalMemoryBytes() / (1024 * 1024));
+  const constrainedMb = typeof process.constrainedMemory === 'function'
+    ? Math.round(process.constrainedMemory() / (1024 * 1024))
+    : 0;
+  const memAvailableMb = readMemAvailableMb();
+  const autoDetectedProfile = detectRuntimeProfile(autoConfig);
+  const autoGovernor = new ResourceGovernor(autoConfig);
+
+  const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
+  try {
+    const client = new TestApiClient(srv.baseUrl);
+    const regRes = await client.request<{ user: { id: string } }>('POST', '/api/auth/register', {
+      username: 'lowram_u1',
+      displayName: 'LowRAM U1',
+      password: 'password123',
+    });
+    if (regRes.status !== 201) throw new Error(\`Register failed: \${regRes.status}\`);
+    const userId = regRes.data.user.id;
+    seedAuthenticatedMockProfile(srv.ctx, userId);
+    const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Low-RAM Real Limit Chat' });
+    const chatId = chatRes.data.chat.id;
+
+    // Seed existing viewer artifacts (TS, MD, CSV, multi-page PDF)
+    const pdfBuf = buildSyntheticPdf(Array.from({ length: 10 }, (_, i) => ({ width: 842, height: 595, label: \`LowRAM Page \${i + 1}\` })));
+    const seededArtifacts: Array<{ id: string; relPath: string }> = [];
+    for (const seed of [
+      { relPath: 'sample.ts', content: Buffer.from('export const x = 1;\\nexport const targetLine = 42;\\n', 'utf8') },
+      { relPath: 'notes.md', content: Buffer.from('# Low RAM Notes\\n\\nExisting viewer baseline.\\n', 'utf8') },
+      { relPath: 'metrics.csv', content: Buffer.from('k,v\\na,1\\nb,2\\nc,3\\n', 'utf8') },
+      { relPath: 'report.pdf', content: pdfBuf },
+    ]) {
+      const res = await client.request<{ artifact: { id: string } }>('POST', \`/api/chats/\${chatId}/artifacts\`, {
+        relPath: seed.relPath,
+        contentBase64: seed.content.toString('base64'),
+      });
+      if (res.status !== 201) throw new Error(\`Seed failed for \${seed.relPath}: \${res.status}\`);
+      seededArtifacts.push({ id: res.data.artifact.id, relPath: seed.relPath });
+    }
 
     const runNormalChatTurn = async (seq: number): Promise<number> => {
-      const tStart = performance.now();
-      const msgRes = await client.request<{ run: { id: string } }>('POST', `/api/chats/${baseChatId}/messages`, {
-        text: `Hello Base ChatUI turn ${seq}`,
-        clientMessageId: `perf-base-msg-${seq}`,
+      const t0 = performance.now();
+      const msgRes = await client.request('POST', \`/api/chats/\${chatId}/messages\`, {
+        text: \`Low-RAM normal chat turn \${seq}\`,
+        clientMessageId: \`lowram-msg-\${seq}\`,
       });
-      expect(msgRes.status).toBe(202);
-      const deadline = Date.now() + 10_000;
-      let settled = false;
+      if (msgRes.status !== 202) throw new Error(\`POST message failed: \${msgRes.status}\`);
+      const deadline = Date.now() + 15_000;
       while (Date.now() < deadline) {
-        const detail = await client.request<{ messages: Array<{ role: string; status: string }> }>('GET', `/api/chats/${baseChatId}`);
-        const completedCount = detail.data.messages.filter((m) => m.role === 'assistant' && m.status === 'completed').length;
-        if (completedCount >= seq) {
-          settled = true;
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 40));
+        const detail = await client.request<{ messages: Array<{ role: string; status: string }> }>('GET', \`/api/chats/\${chatId}\`);
+        const completed = detail.data.messages.filter((m) => m.role === 'assistant' && m.status === 'completed').length;
+        if (completed >= seq) return performance.now() - t0;
+        await new Promise((r) => setTimeout(r, 30));
       }
-      expect(settled).toBe(true);
-      return performance.now() - tStart;
+      throw new Error(\`Timed out waiting for chat turn \${seq}\`);
     };
 
-    const median = (values: number[]) => {
-      const sorted = [...values].sort((a, b) => a - b);
-      return sorted[Math.floor(sorted.length / 2)];
-    };
-
-    // Existing artifact seed for read latency comparison
-    const artRes = await client.request<{ artifact: { id: string; revision: number } }>('POST', `/api/chats/${baseChatId}/artifacts`, {
-      relPath: 'sample.ts',
-      contentBase64: Buffer.from('line1\ntargetLine\nline3\n').toString('base64'),
-    });
-    expect(artRes.status).toBe(201);
-    const sampleArtId = artRes.data.artifact.id;
-
-    const measureArtifactReads = async (count: number): Promise<number> => {
+    const measureExistingViewerReads = async (): Promise<number> => {
       const latencies: number[] = [];
-      for (let i = 0; i < count; i++) {
-        const tStart = performance.now();
-        const rawRead = await client.request<string>('GET', `/api/files/${sampleArtId}/content`);
-        expect(rawRead.status).toBe(200);
-        expect(rawRead.data).toContain('targetLine');
-        latencies.push(performance.now() - tStart);
+      for (let round = 0; round < 4; round++) {
+        for (const art of seededArtifacts) {
+          const t0 = performance.now();
+          const res = await client.request<string>('GET', \`/api/files/\${art.id}/content\`);
+          if (res.status !== 200) throw new Error(\`Read failed for \${art.relPath}: \${res.status}\`);
+          latencies.push(performance.now() - t0);
+        }
       }
       return median(latencies);
     };
 
-    // Phase 1: Baseline normal chat & existing artifact read (before Rich UI / Pure-JS / low-RAM pressure)
-    const baselineChatLatencies = [
+    // Phase 1: Baseline normal chat & existing viewer reads
+    const baselineChatMedianMs = median([
       await runNormalChatTurn(1),
       await runNormalChatTurn(2),
       await runNormalChatTurn(3),
-    ];
-    const baselineChatMedianMs = median(baselineChatLatencies);
-    const baselineReadMedianMs = await measureArtifactReads(8);
-    const baselineRssMb = process.memoryUsage().rss / (1024 * 1024);
+    ]);
+    const baselineReadMedianMs = await measureExistingViewerReads();
+    const baselineRssMb = Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(2));
+    const baselineCgroupCurrentMb = readCgroupMb('/sys/fs/cgroup/memory.current');
 
-    // Phase 2: Pure-JS artifacts + Rich UI blocks + low-RAM rejection pressure
+    // Phase 2: Pure-JS artifact edits + Rich UI blocks + prove ACP is NOT blocked while ResourceGovernor worker budget is saturated
     for (let i = 0; i < 5; i++) {
-      const createdArt = await client.request<{ artifact: { id: string } }>('POST', `/api/chats/${baseChatId}/artifacts`, {
-        relPath: `note-${i}.md`,
-        contentBase64: Buffer.from(`# Note ${i}\n\nBase ChatUI payload ${i}\n`).toString('base64'),
+      const created = await client.request('POST', \`/api/chats/\${chatId}/artifacts\`, {
+        relPath: \`pure-js-\${i}.md\`,
+        contentBase64: Buffer.from(\`# Pure JS \${i}\\n\\nContent \${i}\\n\`, 'utf8').toString('base64'),
       });
-      expect(createdArt.status).toBe(201);
+      if (created.status !== 201) throw new Error(\`Pure-JS artifact create failed: \${created.status}\`);
       srv.ctx.richContentService.createBlock({
-        userId: baseUserId,
-        chatId: baseChatId,
+        userId,
+        chatId,
         document: {
           schemaVersion: 1,
-          title: `Base Rich ${i}`,
+          title: \`Low-RAM Rich \${i}\`,
           state: { n: i + 1 },
-          computed: { v: '$state.n * 5' },
-          root: { id: `r-${i}`, type: 'text', content: { expr: 'concat("Val: ", $computed.v)' } },
+          computed: { v: '$state.n * 10' },
+          root: { id: \`lr-\${i}\`, type: 'text', content: { expr: 'concat("LowRAM Val: ", $computed.v)' } },
         },
         tentativeMessageId: null,
       });
     }
-    const lowRamGovernor = new ResourceGovernor(config, () => 128);
-    await expect(lowRamGovernor.runWithBudget('libreoffice', async () => 'nope')).rejects.toMatchObject({
-      statusCode: 503,
-      code: 'RESOURCE_BUSY',
+
+    // Saturate ResourceGovernor external worker budget (weight=2/2) and verify normal ACP chat turn finishes concurrently without blocking
+    let releaseWorker!: () => void;
+    const workerHold = srv.ctx.artifactService.governor.runWithBudget('libreoffice', async () => {
+      await new Promise<void>((resolve) => {
+        releaseWorker = resolve;
+      });
+      return 'done';
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const usedWeightDuringChat = srv.ctx.artifactService.governor.getUsedWeight();
+    const concurrentAcpChatMs = await runNormalChatTurn(4);
+    releaseWorker();
+    await workerHold;
+
+    // Phase 3: Post-load comparative measurement
+    const postLoadChatMedianMs = median([
+      await runNormalChatTurn(5),
+      await runNormalChatTurn(6),
+      await runNormalChatTurn(7),
+    ]);
+    const postLoadReadMedianMs = await measureExistingViewerReads();
+    const postLoadRssMb = Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(2));
+    const postLoadCgroupCurrentMb = readCgroupMb('/sys/fs/cgroup/memory.current');
+    const cgroupPeakMb = readCgroupMb('/sys/fs/cgroup/memory.peak');
+
+    console.log(JSON.stringify({
+      effectiveTotalMb,
+      constrainedMb,
+      memAvailableMb,
+      autoDetectedProfile,
+      autoGovernorMaxWeight: autoGovernor.maxWeightBudget,
+      baselineChatMedianMs: Number(baselineChatMedianMs.toFixed(2)),
+      postLoadChatMedianMs: Number(postLoadChatMedianMs.toFixed(2)),
+      concurrentAcpChatMs: Number(concurrentAcpChatMs.toFixed(2)),
+      usedWeightDuringChat,
+      baselineReadMedianMs: Number(baselineReadMedianMs.toFixed(2)),
+      postLoadReadMedianMs: Number(postLoadReadMedianMs.toFixed(2)),
+      baselineRssMb,
+      postLoadRssMb,
+      rssDeltaMb: Number((postLoadRssMb - baselineRssMb).toFixed(2)),
+      baselineCgroupCurrentMb,
+      postLoadCgroupCurrentMb,
+      cgroupPeakMb,
+    }));
+  } finally {
+    await srv.cleanup();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`,
+      'utf8',
+    );
+
+    const tsxCli = path.join(REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
+    const useDockerCgroup = canUseDockerCgroupRunner();
+    let stdout = '';
+
+    if (useDockerCgroup) {
+      const imageTag = ensureLocalEmptyDockerImage();
+      const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+      const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
+      const nodeBaseDir = path.dirname(path.dirname(fs.realpathSync(process.execPath)));
+      const mountArgs = [
+        '-u', `${uid}:${gid}`,
+        '-v', '/lib:/lib:ro',
+        '-v', '/lib64:/lib64:ro',
+        '-v', '/usr/lib:/usr/lib:ro',
+        '-v', `${nodeBaseDir}:${nodeBaseDir}:ro`,
+        '-v', `${REPO_ROOT}:${REPO_ROOT}:ro`,
+        '-v', `${tmp}:/tmp:rw`,
+        '-v', `${tmp}:${tmp}:rw`,
+      ];
+      stdout = execFileSync(
+        'docker',
+        [
+          'run', '--rm',
+          '--memory=1800m',
+          '--memory-swap=1800m',
+          ...mountArgs,
+          '-e', 'TMPDIR=/tmp',
+          '-e', 'HOME=/tmp',
+          '-w', REPO_ROOT,
+          '--entrypoint', fs.realpathSync(process.execPath),
+          imageTag,
+          '--max-old-space-size=768',
+          tsxCli,
+          runnerScript,
+        ],
+        { encoding: 'utf8', timeout: 55_000 },
+      );
+    } else {
+      // Fallback: real OS virtual address space limit (< 2.2 GiB) + V8 heap cap
+      const hasPrlimit = process.platform === 'linux' && fs.existsSync('/usr/bin/prlimit');
+      const cmd = hasPrlimit ? '/usr/bin/prlimit' : process.execPath;
+      const args = hasPrlimit
+        ? ['--as=2147483648', '--', process.execPath, '--max-old-space-size=512', tsxCli, runnerScript]
+        : ['--max-old-space-size=512', tsxCli, runnerScript];
+      stdout = execFileSync(cmd, args, {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        timeout: 55_000,
+      });
+    }
+
+    const jsonLine = stdout.trim().split('\n').reverse().find((line) => line.startsWith('{') && line.endsWith('}'));
+    expect(jsonLine, `Expected JSON metrics from memory-limited runner, got:\n${stdout}`).toBeTruthy();
+    const metrics = JSON.parse(jsonLine!) as {
+      effectiveTotalMb: number;
+      constrainedMb: number;
+      memAvailableMb: number | null;
+      autoDetectedProfile: string;
+      autoGovernorMaxWeight: number;
+      baselineChatMedianMs: number;
+      postLoadChatMedianMs: number;
+      concurrentAcpChatMs: number;
+      usedWeightDuringChat: number;
+      baselineReadMedianMs: number;
+      postLoadReadMedianMs: number;
+      baselineRssMb: number;
+      postLoadRssMb: number;
+      rssDeltaMb: number;
+      baselineCgroupCurrentMb: number | null;
+      postLoadCgroupCurrentMb: number | null;
+      cgroupPeakMb: number | null;
+    };
+
+    if (useDockerCgroup) {
+      // Real Linux cgroup v2 1800 MiB (< 2.2 GiB) verification with zero simulated memory values
+      expect(metrics.constrainedMb).toBeLessThanOrEqual(1800);
+      expect(metrics.effectiveTotalMb).toBeLessThan(Math.floor(2.2 * 1024));
+      expect(metrics.autoDetectedProfile).toBe('base_chatui');
+      expect(metrics.autoGovernorMaxWeight).toBe(2);
+      if (metrics.memAvailableMb !== null) {
+        expect(metrics.memAvailableMb).toBeLessThanOrEqual(1800);
+      }
+      if (metrics.cgroupPeakMb !== null) {
+        expect(metrics.cgroupPeakMb).toBeLessThan(1800);
+      }
+    }
+
+    // ACP non-blocking independence while external worker budget is saturated
+    expect(metrics.usedWeightDuringChat).toBeGreaterThanOrEqual(2);
+    expect(metrics.concurrentAcpChatMs).toBeLessThan(5_000);
+
+    // Non-regression of normal chat & existing viewer reads under actual memory limit
+    expect(metrics.postLoadChatMedianMs).toBeLessThan(5_000);
+    expect(metrics.postLoadChatMedianMs).toBeLessThanOrEqual(
+      Math.max(metrics.baselineChatMedianMs * 2.5, metrics.baselineChatMedianMs + 500),
+    );
+    expect(metrics.postLoadReadMedianMs).toBeLessThan(500);
+    expect(metrics.postLoadReadMedianMs).toBeLessThanOrEqual(
+      Math.max(metrics.baselineReadMedianMs * 3, metrics.baselineReadMedianMs + 50),
+    );
+    expect(metrics.rssDeltaMb).toBeLessThan(128);
+  }, 60_000);
+
+  it('PERF-01 (RAM 12GB Profile — All 24 Registered Target Selectors): every registered selector across all 13 file formats resolves and creates inspectable edit requests', async () => {
+    // 1) RAM 12GB host budget checks (12 GiB total / ~9 GiB available) for both document/media and text inputs
+    const budget12Mb = computeTargetInspectionBudget({
+      inputBytes: 12 * 1024 * 1024,
+      isDocumentOrMedia: true,
+      memAvailableMb: 9_000,
+    });
+    expect(budget12Mb.rssLimitMb).toBeGreaterThanOrEqual(222);
+    expect(budget12Mb.timeoutMs).toBe(30_000);
+
+    const budget64Mb = computeTargetInspectionBudget({
+      inputBytes: 64 * 1024 * 1024,
+      isDocumentOrMedia: true,
+      memAvailableMb: 9_000,
+    });
+    expect(budget64Mb.rssLimitMb).toBeGreaterThan(640);
+    expect(budget64Mb.maxOldSpaceMb).toBeGreaterThan(256);
+    expect(budget64Mb.timeoutMs).toBe(60_000);
+
+    // 2) Exercise ALL 24 registered target selector kinds across ALL 13 supported file formats via real HTTP + SQLite
+    const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
+    cleanups.push(srv.cleanup);
+    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'perf_12gb_u1', 'perf-12gb@example.com');
+    const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'RAM 12GB All 24 Selectors' });
+    const chatId = chatRes.data.chat.id;
+
+    const createArt = async (relPath: string, content: Buffer, mimeType?: string) => {
+      const { artifact } = await srv.ctx.artifactService.createArtifact({
+        userId,
+        chatId,
+        scopeKind: 'chat',
+        relPath,
+        mimeType,
+        content,
+        actorKind: 'user',
+        actorId: userId,
+        summary: `seed ${relPath}`,
+      });
+      return artifact;
+    };
+
+    const pptxBuf = buildMinimalPptx('Slide Title Target');
+    const docxBuf = buildSyntheticDocx();
+    const xlsxBuf = buildMinimalXlsx(20);
+    const csvBuf = Buffer.from('id,name,score\n1,Alpha,10\n2,Beta,20\n3,Gamma,30\n', 'utf8');
+    const pdfBuf = buildSyntheticPdf([
+      { width: 612, height: 792, label: 'Target PDF Page 1' },
+      { width: 612, height: 792, label: 'Target PDF Page 2' },
+    ]);
+    const pngBuf = buildSyntheticPng(160, 120);
+    const svgBuf = Buffer.from(buildSyntheticSvg(400, 200), 'utf8');
+    const htmlBuf = Buffer.from('<!doctype html>\n<html>\n<body>\n<h1>Target Heading</h1>\n</body>\n</html>\n', 'utf8');
+    const mdBuf = Buffer.from('# Target Doc\n\nImportant paragraph line.\n', 'utf8');
+    const codeBuf = Buffer.from('export function compute(x: number): number {\n  return x * 2;\n}\n', 'utf8');
+    const diffBuf = Buffer.from('--- a/calc.ts\n+++ b/calc.ts\n@@ -1,2 +1,2 @@\n-const factor = 2;\n+const factor = 3;\n export { factor };\n', 'utf8');
+    const mmdBuf = Buffer.from('flowchart LR\n  A[Input] --> B[Output]\n', 'utf8');
+    const mp4Buf = fs.readFileSync(path.join(REPO_ROOT, 'server/tests/fixtures/target-frame-red-blue.mp4'));
+    const wavBuf = buildMinimalWav(1);
+
+    const pptxArt = await createArt('deck.pptx', pptxBuf);
+    const docxArt = await createArt('doc.docx', docxBuf);
+    const xlsxArt = await createArt('sheet.xlsx', xlsxBuf);
+    const csvArt = await createArt('table.csv', csvBuf, 'text/csv');
+    const pdfArt = await createArt('report.pdf', pdfBuf, 'application/pdf');
+    const pngArt = await createArt('photo.png', pngBuf, 'image/png');
+    const svgArt = await createArt('graphic.svg', svgBuf, 'image/svg+xml');
+    const htmlArt = await createArt('page.html', htmlBuf, 'text/html');
+    const mdArt = await createArt('notes.md', mdBuf, 'text/markdown');
+    const codeArt = await createArt('app.ts', codeBuf, 'text/typescript');
+    const diffArt = await createArt('patch.diff', diffBuf, 'text/x-diff');
+    const mmdArt = await createArt('diagram.mmd', mmdBuf, 'text/plain');
+    const mp4Art = await createArt('clip.mp4', mp4Buf, 'video/mp4');
+    const wavArt = await createArt('audio.wav', wavBuf, 'audio/wav');
+
+    const t0 = performance.now();
+    const rssBeforeMb = process.memoryUsage().rss / (1024 * 1024);
+    const verifiedKinds = new Set<TargetSelectorKind>();
+    const createdRequests: Array<{ kind: TargetSelectorKind; artifactId: string; requestId: string }> = [];
+
+    const verifySelector = async (artifactId: string, baseRevision: number, selector: Record<string, unknown>) => {
+      const kind = selector.kind as TargetSelectorKind;
+      const resolveRes = await client.request<{ resolution: { status: string } }>(
+        'POST',
+        `/api/files/${artifactId}/resolve-target`,
+        { selector, baseRevision },
+      );
+      expect(resolveRes.status, `resolve-target HTTP status for ${kind}`).toBe(200);
+      expect(resolveRes.data.resolution.status, `resolve-target status for ${kind}`).toBe('resolved');
+
+      const createReqRes = await client.request<{ request: { id: string } }>(
+        'POST',
+        `/api/chats/${chatId}/edit-requests`,
+        {
+          targetKind: 'artifact',
+          artifactId,
+          selector,
+          instruction: `Verify registered selector ${kind}`,
+        },
+      );
+      expect(createReqRes.status, `create edit-request status for ${kind}`).toBe(201);
+      createdRequests.push({ kind, artifactId, requestId: createReqRes.data.request.id });
+      verifiedKinds.add(kind);
+    };
+
+    // 1-3. PPTX: pptx_slide, pptx_element, pptx_region
+    const pptxStruct = await srv.ctx.artifactService.getStructure(userId, pptxArt.id) as {
+      slides: Array<{ id: string; part: string }>;
+    };
+    const pptxSlideMeta = pptxStruct.slides[0];
+    const slide0 = readPptxSlideTargets(pptxBuf, pptxSlideMeta.part);
+    await verifySelector(pptxArt.id, pptxArt.revision, {
+      kind: 'pptx_slide',
+      baseRevision: pptxArt.revision,
+      slideId: pptxSlideMeta.id,
+      expectedSlideHash: slide0.slideHash,
+      pointPt: { xPt: 100, yPt: 100, widthPt: 720, heightPt: 405 },
+    });
+    await verifySelector(pptxArt.id, pptxArt.revision, {
+      kind: 'pptx_element',
+      baseRevision: pptxArt.revision,
+      slideId: pptxSlideMeta.id,
+      shapeId: slide0.shapes[0].id,
+      expectedElementFingerprint: slide0.shapes[0].fingerprint,
+    });
+    await verifySelector(pptxArt.id, pptxArt.revision, {
+      kind: 'pptx_region',
+      baseRevision: pptxArt.revision,
+      slideId: pptxSlideMeta.id,
+      rectPt: [40, 40, 200, 120],
+      expectedSlideHash: slide0.slideHash,
     });
 
-    // Pure-JS target resolution on Base ChatUI
-    const targetHashes = await client.request<{
+    // 4. DOCX: docx_paragraph
+    const docxTargets = readDocxAllParagraphTargets(docxBuf);
+    const para0 = docxTargets.paragraphs[0];
+    await verifySelector(docxArt.id, docxArt.revision, {
+      kind: 'docx_paragraph',
+      baseRevision: docxArt.revision,
+      blockIndex: para0.blockIndex,
+      ...(para0.paraId ? { paraId: para0.paraId } : {}),
+      expectedBlockHash: para0.fingerprint,
+      ...(para0.contextBeforeHash !== undefined ? { contextBeforeHash: para0.contextBeforeHash } : {}),
+      ...(para0.contextAfterHash !== undefined ? { contextAfterHash: para0.contextAfterHash } : {}),
+    });
+
+    // 5-7. XLSX: xlsx_range, xlsx_row_col, xlsx_sheet
+    const xlsxRange = readXlsxRangeTarget(xlsxBuf, '1', 'A1:C3')!;
+    await verifySelector(xlsxArt.id, xlsxArt.revision, {
+      kind: 'xlsx_range',
+      baseRevision: xlsxArt.revision,
+      sheetId: '1',
+      rangeA1: 'A1:C3',
+      expectedSheetStructHash: xlsxRange.expectedSheetStructHash,
+      expectedRangeValuesHash: xlsxRange.expectedRangeValuesHash,
+      expectedOrderKeysHash: xlsxRange.expectedOrderKeysHash,
+    });
+    const xlsxRowCol = readXlsxRowColTarget(xlsxBuf, '1', 'row', 0, 2)!;
+    await verifySelector(xlsxArt.id, xlsxArt.revision, {
+      kind: 'xlsx_row_col',
+      baseRevision: xlsxArt.revision,
+      sheetId: '1',
+      axis: 'row',
+      start: 0,
+      end: 2,
+      expectedSheetStructHash: xlsxRowCol.expectedSheetStructHash,
+      expectedRangeValuesHash: xlsxRowCol.expectedRangeValuesHash,
+    });
+    const xlsxSheet = readXlsxSheetTarget(xlsxBuf, '1')!;
+    await verifySelector(xlsxArt.id, xlsxArt.revision, {
+      kind: 'xlsx_sheet',
+      baseRevision: xlsxArt.revision,
+      sheetId: '1',
+      expectedSheetStructHash: xlsxSheet.expectedSheetStructHash,
+      expectedSheetContentHash: xlsxSheet.expectedSheetContentHash,
+    });
+
+    // 8-9. CSV: csv_range, csv_row_col
+    const csvRangeMeta = await client.request<{ target: Record<string, unknown> }>(
+      'GET',
+      `/api/files/${csvArt.id}/range?targetMetadata=true&kind=csv_range&startRow=0&endRow=2&startCol=0&endCol=2`,
+    );
+    expect(csvRangeMeta.status).toBe(200);
+    await verifySelector(csvArt.id, csvArt.revision, {
+      ...csvRangeMeta.data.target,
+      kind: 'csv_range',
+      baseRevision: csvArt.revision,
+    });
+    const csvRowColMeta = await client.request<{ target: Record<string, unknown> }>(
+      'GET',
+      `/api/files/${csvArt.id}/range?targetMetadata=true&kind=csv_row_col&axis=row&start=0&end=2`,
+    );
+    expect(csvRowColMeta.status).toBe(200);
+    await verifySelector(csvArt.id, csvArt.revision, {
+      ...csvRowColMeta.data.target,
+      kind: 'csv_row_col',
+      baseRevision: csvArt.revision,
+    });
+
+    // 10-12. PDF: pdf_page, pdf_pin, pdf_region
+    const pdfDoc = inspectPdfDocument(pdfBuf);
+    const pdfPage0 = pdfDoc.pages[0];
+    await verifySelector(pdfArt.id, pdfArt.revision, {
+      kind: 'pdf_page',
+      baseRevision: pdfArt.revision,
+      pageIndex: 0,
+      expectedPageCount: pdfDoc.pageCount,
+      expectedPageContentHash: pdfPage0.pageContentHash,
+    });
+    await verifySelector(pdfArt.id, pdfArt.revision, {
+      kind: 'pdf_pin',
+      baseRevision: pdfArt.revision,
+      pageIndex: 0,
+      expectedPageCount: pdfDoc.pageCount,
+      expectedPageContentHash: pdfPage0.pageContentHash,
+      expectedRegionDigest: computePdfRegionDigest(pdfPage0, [100, 100, 0, 0]),
+      xPt: 100,
+      yPt: 100,
+    });
+    await verifySelector(pdfArt.id, pdfArt.revision, {
+      kind: 'pdf_region',
+      baseRevision: pdfArt.revision,
+      pageIndex: 0,
+      expectedPageCount: pdfDoc.pageCount,
+      expectedPageContentHash: pdfPage0.pageContentHash,
+      expectedRegionDigest: computePdfRegionDigest(pdfPage0, [40, 40, 200, 120]),
+      rectPt: [40, 40, 200, 120],
+    });
+
+    // 13-14. Image: image_pin, image_rect
+    const imgPinMeta = await client.request<{ target: Record<string, unknown> }>(
+      'GET',
+      `/api/files/${pngArt.id}/range?targetMetadata=true&kind=image_pin&xNorm=0.5&yNorm=0.5`,
+    );
+    expect(imgPinMeta.status).toBe(200);
+    await verifySelector(pngArt.id, pngArt.revision, {
+      kind: 'image_pin',
+      baseRevision: pngArt.revision,
+      xNorm: 0.5,
+      yNorm: 0.5,
+      expectedWidthPx: imgPinMeta.data.target.expectedWidthPx,
+      expectedHeightPx: imgPinMeta.data.target.expectedHeightPx,
+      expectedImageSha256: imgPinMeta.data.target.expectedImageSha256,
+      expectedRegionSha256: imgPinMeta.data.target.expectedRegionSha256,
+    });
+    const imgRectMeta = await client.request<{ target: Record<string, unknown> }>(
+      'GET',
+      `/api/files/${pngArt.id}/range?targetMetadata=true&kind=image_rect&xNorm=0.1&yNorm=0.1&wNorm=0.4&hNorm=0.4`,
+    );
+    expect(imgRectMeta.status).toBe(200);
+    await verifySelector(pngArt.id, pngArt.revision, {
+      kind: 'image_rect',
+      baseRevision: pngArt.revision,
+      xNorm: 0.1,
+      yNorm: 0.1,
+      wNorm: 0.4,
+      hNorm: 0.4,
+      expectedWidthPx: imgRectMeta.data.target.expectedWidthPx,
+      expectedHeightPx: imgRectMeta.data.target.expectedHeightPx,
+      expectedImageSha256: imgRectMeta.data.target.expectedImageSha256,
+      expectedRegionSha256: imgRectMeta.data.target.expectedRegionSha256,
+    });
+
+    // 15. SVG: svg_region
+    const svgMeta = await client.request<{ target: { expectedViewBox: string; expectedSvgSha256: string } }>(
+      'GET',
+      `/api/files/${svgArt.id}/range?targetMetadata=true`,
+    );
+    expect(svgMeta.status).toBe(200);
+    await verifySelector(svgArt.id, svgArt.revision, {
+      kind: 'svg_region',
+      baseRevision: svgArt.revision,
+      rectViewBox: [10, 10, 120, 80],
+      expectedViewBox: svgMeta.data.target.expectedViewBox,
+      expectedSvgSha256: svgMeta.data.target.expectedSvgSha256,
+    });
+
+    const pickTextHashes = (d: {
       expectedSnippetHash: string;
       contextBeforeHash: string;
       contextAfterHash: string;
       occurrenceIndex: number;
-    }>('GET', `/api/files/${sampleArtId}/range?targetHashes=true&startLine=2&endLine=2`);
-    expect(targetHashes.status).toBe(200);
-    const resolved = await client.request<{ resolution: { status: string } }>(
-      'POST',
-      `/api/files/${sampleArtId}/resolve-target`,
-      {
-        selector: {
-          kind: 'code_line_range',
-          baseRevision: artRes.data.artifact.revision,
-          startLine: 2,
-          endLine: 2,
-          expectedSnippetHash: targetHashes.data.expectedSnippetHash,
-          contextBeforeHash: targetHashes.data.contextBeforeHash,
-          contextAfterHash: targetHashes.data.contextAfterHash,
-          occurrenceIndex: targetHashes.data.occurrenceIndex,
-        },
-        baseRevision: artRes.data.artifact.revision,
-        snippetHint: 'targetLine',
-      }
-    );
-    expect(resolved.status).toBe(200);
-    expect(resolved.data.resolution.status).toBe('resolved');
+    }) => ({
+      expectedSnippetHash: d.expectedSnippetHash,
+      contextBeforeHash: d.contextBeforeHash,
+      contextAfterHash: d.contextAfterHash,
+      occurrenceIndex: d.occurrenceIndex,
+    });
 
-    // Phase 3: Post-load comparative measurement — normal chat & existing reads MUST NOT regress
-    const postLoadChatLatencies = [
-      await runNormalChatTurn(4),
-      await runNormalChatTurn(5),
-      await runNormalChatTurn(6),
-    ];
-    const postLoadChatMedianMs = median(postLoadChatLatencies);
-    const postLoadReadMedianMs = await measureArtifactReads(8);
-    const postLoadRssMb = process.memoryUsage().rss / (1024 * 1024);
+    // 16. HTML: html_source_range
+    const htmlHash = await client.request<{
+      expectedSnippetHash: string;
+      contextBeforeHash: string;
+      contextAfterHash: string;
+      occurrenceIndex: number;
+    }>('GET', `/api/files/${htmlArt.id}/range?targetHashes=true&startLine=4&endLine=4`);
+    expect(htmlHash.status).toBe(200);
+    await verifySelector(htmlArt.id, htmlArt.revision, {
+      kind: 'html_source_range',
+      baseRevision: htmlArt.revision,
+      startLine: 4,
+      endLine: 4,
+      ...pickTextHashes(htmlHash.data),
+    });
 
-    expect(postLoadChatMedianMs).toBeLessThan(5_000);
-    expect(postLoadChatMedianMs).toBeLessThanOrEqual(Math.max(baselineChatMedianMs * 2.5, baselineChatMedianMs + 500));
-    expect(postLoadReadMedianMs).toBeLessThan(500);
-    expect(postLoadReadMedianMs).toBeLessThanOrEqual(Math.max(baselineReadMedianMs * 3, baselineReadMedianMs + 50));
-    expect(postLoadRssMb - baselineRssMb).toBeLessThan(128);
-  });
+    // 17. Markdown: md_text_range
+    const mdHash = await client.request<{
+      expectedSnippetHash: string;
+      contextBeforeHash: string;
+      contextAfterHash: string;
+      occurrenceIndex: number;
+    }>('GET', `/api/files/${mdArt.id}/range?targetHashes=true&startLine=3&endLine=3`);
+    expect(mdHash.status).toBe(200);
+    await verifySelector(mdArt.id, mdArt.revision, {
+      kind: 'md_text_range',
+      baseRevision: mdArt.revision,
+      startLine: 3,
+      endLine: 3,
+      ...pickTextHashes(mdHash.data),
+    });
+
+    // 18-19. Code: code_line_range, code_char_range
+    const codeLineHash = await client.request<{
+      expectedSnippetHash: string;
+      contextBeforeHash: string;
+      contextAfterHash: string;
+      occurrenceIndex: number;
+    }>('GET', `/api/files/${codeArt.id}/range?targetHashes=true&startLine=2&endLine=2`);
+    expect(codeLineHash.status).toBe(200);
+    await verifySelector(codeArt.id, codeArt.revision, {
+      kind: 'code_line_range',
+      baseRevision: codeArt.revision,
+      startLine: 2,
+      endLine: 2,
+      ...pickTextHashes(codeLineHash.data),
+    });
+    const codeCharHash = await client.request<{
+      expectedSnippetHash: string;
+      contextBeforeHash: string;
+      contextAfterHash: string;
+      occurrenceIndex: number;
+    }>('GET', `/api/files/${codeArt.id}/range?targetHashes=true&startLine=2&startCol=3&endLine=2&endCol=15`);
+    expect(codeCharHash.status).toBe(200);
+    await verifySelector(codeArt.id, codeArt.revision, {
+      kind: 'code_char_range',
+      baseRevision: codeArt.revision,
+      startLine: 2,
+      startCol: 3,
+      endLine: 2,
+      endCol: 15,
+      ...pickTextHashes(codeCharHash.data),
+    });
+
+    // 20-21. Diff: diff_hunk, diff_line_range
+    const diffMeta = await client.request<{
+      hunks: Array<{ filePath: string; hunkHeader: string; expectedHunkHash: string; startLine: number; endLine: number }>;
+    }>('GET', `/api/files/${diffArt.id}/range?targetMetadata=true`);
+    expect(diffMeta.status).toBe(200);
+    const hunk = diffMeta.data.hunks[0];
+    await verifySelector(diffArt.id, diffArt.revision, {
+      kind: 'diff_hunk',
+      baseRevision: diffArt.revision,
+      filePath: hunk.filePath,
+      hunkHeader: hunk.hunkHeader,
+      expectedHunkHash: hunk.expectedHunkHash,
+    });
+    const diffLineHash = await client.request<{
+      expectedSnippetHash: string;
+      contextBeforeHash: string;
+      contextAfterHash: string;
+      occurrenceIndex: number;
+    }>('GET', `/api/files/${diffArt.id}/range?targetHashes=true&startLine=${hunk.startLine}&endLine=${hunk.startLine + 1}`);
+    expect(diffLineHash.status).toBe(200);
+    await verifySelector(diffArt.id, diffArt.revision, {
+      kind: 'diff_line_range',
+      baseRevision: diffArt.revision,
+      filePath: hunk.filePath,
+      hunkHeader: hunk.hunkHeader,
+      startLine: hunk.startLine,
+      endLine: hunk.startLine + 1,
+      ...pickTextHashes(diffLineHash.data),
+    });
+
+    // 22. Mermaid: mermaid_source_range
+    const mmdHash = await client.request<{
+      expectedSnippetHash: string;
+      contextBeforeHash: string;
+      contextAfterHash: string;
+      occurrenceIndex: number;
+    }>('GET', `/api/files/${mmdArt.id}/range?targetHashes=true&startLine=2&endLine=2`);
+    expect(mmdHash.status).toBe(200);
+    await verifySelector(mmdArt.id, mmdArt.revision, {
+      kind: 'mermaid_source_range',
+      baseRevision: mmdArt.revision,
+      startLine: 2,
+      endLine: 2,
+      ...pickTextHashes(mmdHash.data),
+    });
+
+    // 23. Video: video_time_range
+    const videoMeta = await srv.ctx.artifactService.readRange(userId, mp4Art.id, { targetMetadata: true }) as {
+      durationSeconds: number;
+    };
+    await verifySelector(mp4Art.id, mp4Art.revision, {
+      kind: 'video_time_range',
+      baseRevision: mp4Art.revision,
+      startSec: 0.25,
+      endSec: 1.5,
+      expectedDurationSec: videoMeta.durationSeconds,
+      expectedMediaSha256: mp4Art.sha256,
+    });
+
+    // 24. Audio: audio_time_range
+    const audioStruct = await srv.ctx.artifactService.getStructure(userId, wavArt.id) as {
+      durationSeconds: number;
+      sha256: string;
+    };
+    await verifySelector(wavArt.id, wavArt.revision, {
+      kind: 'audio_time_range',
+      baseRevision: wavArt.revision,
+      startSec: 0.1,
+      endSec: 0.9,
+      expectedDurationSec: audioStruct.durationSeconds,
+      expectedMediaSha256: audioStruct.sha256,
+    });
+
+    // Explicitly send all 24 edit requests grouped by artifactId and verify MCP edit_request_get (getForAgent) for every single one
+    const byArtifact = new Map<string, typeof createdRequests>();
+    for (const item of createdRequests) {
+      const list = byArtifact.get(item.artifactId) ?? [];
+      list.push(item);
+      byArtifact.set(item.artifactId, list);
+    }
+    for (const [, items] of byArtifact) {
+      const sendBatchRes = await client.request('POST', `/api/chats/${chatId}/edit-requests/send-batch`, {
+        requestIds: items.map((r) => r.requestId),
+        clientMessageId: crypto.randomUUID(),
+      });
+      expect(sendBatchRes.status).toBe(200);
+    }
+
+    for (const item of createdRequests) {
+      const inspected = await srv.ctx.editRequestService.getForAgent(userId, chatId, item.requestId);
+      expect(inspected.id, `getForAgent id for ${item.kind}`).toBe(item.requestId);
+      expect(inspected.reResolution.status, `getForAgent reResolution for ${item.kind}`).toBe('resolved');
+    }
+
+    const elapsedMs = performance.now() - t0;
+    const rssAfterMb = process.memoryUsage().rss / (1024 * 1024);
+
+    // Every single registered selector in TARGET_SELECTOR_REGISTRY (24/24) MUST be verified
+    const expectedAllKinds = new Set(TARGET_SELECTOR_REGISTRY.map((entry) => entry.kind));
+    expect(verifiedKinds.size).toBe(expectedAllKinds.size);
+    expect([...verifiedKinds].sort()).toEqual([...expectedAllKinds].sort());
+    expect(elapsedMs).toBeLessThan(150_000);
+    expect(rssAfterMb - rssBeforeMb).toBeLessThan(128);
+  }, 180_000);
 
   it('PERF-02: ResourceGovernor enforces weighted concurrency budget, queues bursts, and real DocWorkerSandbox enforces timeout, RSS kill & cleanup', async () => {
     const tmp = makeTempDir('agy-pr4-perf02-');
@@ -445,7 +1195,8 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
     db.close();
   });
 
-  it('PERF-06: ByteLruCache bounds memory under 200-item churn and monotonic version guard blocks stale overwrites', () => {
+  it('PERF-06: ByteLruCache & production viewerCache instances bound memory under repeated large-PDF/XLSX churn and release cleanly', () => {
+    // 1) Synthetic tight ByteLruCache 200-item churn
     const cache = new ByteLruCache<string, Uint8Array>({
       maxBytes: 256 * 1024,
       maxEntries: 16,
@@ -458,7 +1209,77 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
     expect(cache.entryCount).toBeLessThanOrEqual(8);
     expect(cache.totalBytes).toBeLessThanOrEqual(256 * 1024);
 
-    // Monotonic guard: older revision is treated as stale even with newer timestamp
+    // 2) Production viewerCache instances under 3-pass repeated large-PDF (60 pages) & large-XLSX churn
+    clearAllViewerCaches();
+    try {
+      for (let pass = 0; pass < 3; pass++) {
+        // 60-page PDF bytes + rendered page bitmap churn
+        for (let docIdx = 0; docIdx < 8; docIdx++) {
+          pdfBytesCache.set(`/api/files/pdf-${pass}-${docIdx}/content?rev=1`, new Uint8Array(4 * 1024 * 1024));
+        }
+        for (let p = 1; p <= 60; p++) {
+          const fakeBitmap = { width: 1200, height: 800, close: () => {} } as unknown as HTMLCanvasElement;
+          pdfPageBitmapCache.set(`pdf-doc:rev1:page=${p}:pass=${pass}`, {
+            bitmap: fakeBitmap,
+            cssWidth: 600,
+            cssHeight: 400,
+            dpr: 2,
+          });
+        }
+
+        // Large XLSX sheet churn
+        const bigRows = Array.from({ length: 1500 }, (_, r) => [`${r + 1}`, `Item-${r + 1}`, `${r * 10}`]);
+        for (let s = 0; s < 12; s++) {
+          tableSheetsCache.set(`xlsx-${pass}-${s}:rev1`, [{ name: `Sheet${s}`, rows: bigRows }]);
+          artifactTextCache.set(`text-${pass}-${s}:rev1`, 'X'.repeat(128 * 1024));
+        }
+
+        // Strict upper bounds must never bloat across passes
+        expect(pdfBytesCache.entryCount).toBeLessThanOrEqual(15);
+        expect(pdfBytesCache.totalBytes).toBeLessThanOrEqual(64 * 1024 * 1024);
+        expect(pdfPageBitmapCache.entryCount).toBeLessThanOrEqual(36);
+        expect(pdfPageBitmapCache.totalBytes).toBeLessThanOrEqual(48 * 1024 * 1024);
+        expect(tableSheetsCache.entryCount).toBeLessThanOrEqual(20);
+        expect(tableSheetsCache.totalBytes).toBeLessThanOrEqual(14 * 1024 * 1024);
+        expect(artifactTextCache.entryCount).toBeLessThanOrEqual(60);
+        expect(artifactTextCache.totalBytes).toBeLessThanOrEqual(16 * 1024 * 1024);
+      }
+
+      // 3) GridModule-equivalent tile LRU cache (maxEntries=48, maxBytes=24MB) under 150-tile scroll churn
+      const gridTileCache = new ByteLruCache<string, { rows: string[][] }>({
+        maxEntries: 48,
+        maxBytes: 24 * 1024 * 1024,
+        maxSingleEntryBytes: 20 * 1024 * 1024,
+        sizeOf: (tile) =>
+          tile.rows.reduce((bytes, row) => bytes + 40 + row.reduce((size, value) => size + 16 + value.length * 2, 0), 0),
+      });
+      for (let tileIdx = 0; tileIdx < 150; tileIdx++) {
+        gridTileCache.set(
+          `${tileIdx}:0`,
+          { rows: Array.from({ length: 80 }, (_, r) => [`${tileIdx}-${r}`, 'CellPayload'.repeat(4), `${r * 7}`]) },
+        );
+      }
+      expect(gridTileCache.entryCount).toBeLessThanOrEqual(48);
+      expect(gridTileCache.totalBytes).toBeLessThanOrEqual(24 * 1024 * 1024);
+      gridTileCache.clear();
+      expect(gridTileCache.entryCount).toBe(0);
+      expect(gridTileCache.totalBytes).toBe(0);
+
+      // 4) Full release clears all production caches back to zero
+      clearAllViewerCaches();
+      expect(pdfBytesCache.entryCount).toBe(0);
+      expect(pdfBytesCache.totalBytes).toBe(0);
+      expect(pdfPageBitmapCache.entryCount).toBe(0);
+      expect(pdfPageBitmapCache.totalBytes).toBe(0);
+      expect(tableSheetsCache.entryCount).toBe(0);
+      expect(tableSheetsCache.totalBytes).toBe(0);
+      expect(artifactTextCache.entryCount).toBe(0);
+      expect(artifactTextCache.totalBytes).toBe(0);
+    } finally {
+      clearAllViewerCaches();
+    }
+
+    // 5) Monotonic guard: older revision is treated as stale even with newer timestamp
     expect(
       isStaleArtifactVersion(
         { id: 'a1', revision: 5, contentSha256: 'new', updatedAt: 2000 },

@@ -15,15 +15,41 @@ const WORKER_WEIGHTS: Record<DocWorkerKind, number> = {
   resvg: 1,
 };
 
+export function getEffectiveTotalMemoryBytes(): number {
+  const hostTotal = os.totalmem();
+  const constrained = typeof process.constrainedMemory === 'function'
+    ? process.constrainedMemory()
+    : 0;
+  if (Number.isFinite(constrained) && constrained > 0) {
+    return Math.min(hostTotal, constrained);
+  }
+  return hostTotal;
+}
+
 export function readMemAvailableMb(): number | null {
+  let procAvailMb: number | null = null;
   try {
     const content = fs.readFileSync('/proc/meminfo', 'utf8');
     const match = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(content);
-    if (!match) return null;
-    return Math.floor(Number(match[1]) / 1024);
+    if (match) {
+      procAvailMb = Math.floor(Number(match[1]) / 1024);
+    }
   } catch {
-    return null;
+    procAvailMb = null;
   }
+
+  let cgroupAvailMb: number | null = null;
+  if (typeof process.availableMemory === 'function') {
+    const availBytes = process.availableMemory();
+    if (Number.isFinite(availBytes) && availBytes >= 0) {
+      cgroupAvailMb = Math.floor(availBytes / (1024 * 1024));
+    }
+  }
+
+  if (procAvailMb !== null && cgroupAvailMb !== null) {
+    return Math.min(procAvailMb, cgroupAvailMb);
+  }
+  return cgroupAvailMb ?? procAvailMb;
 }
 
 export interface TargetInspectionBudget {
@@ -76,7 +102,7 @@ export function detectRuntimeProfile(config: AppConfig): RuntimeProfile {
   if (!fs.existsSync(path.join(config.docRuntimeDir, 'venv/bin/python3'))) {
     return 'base_chatui';
   }
-  const totalRamGib = os.totalmem() / (1024 ** 3);
+  const totalRamGib = getEffectiveTotalMemoryBytes() / (1024 ** 3);
   const forcedCompact = ['1', 'true', 'yes', 'on', 'compact', 'compact_doc_runtime'].includes(explicit);
   const forcedFull = explicit === 'full' || explicit === 'full_runtime';
   if (!forcedCompact && !forcedFull && totalRamGib < 2.2) return 'base_chatui';
@@ -106,7 +132,7 @@ export class ResourceGovernor {
     if (config.docWorkerBudget !== null) {
       this.maxWeightBudget = Math.max(1, config.docWorkerBudget);
     } else {
-      const totalRamGb = os.totalmem() / (1024 * 1024 * 1024);
+      const totalRamGb = getEffectiveTotalMemoryBytes() / (1024 * 1024 * 1024);
       this.maxWeightBudget = totalRamGb >= 8 ? 4 : 2;
     }
   }

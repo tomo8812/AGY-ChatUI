@@ -123,9 +123,9 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Viewport Audit Chat' });
     const chatId = chat.id;
 
-    // Seed all 14 Artifact formats (including 25-page landscape PDF & 300-row XLSX for G03 continuous viewing & eviction)
+    // Seed all 14 Artifact formats (including 60-page landscape PDF & 1,500-row XLSX for G03 continuous viewing, eviction & cache bounds)
     const landscapePdf = buildSyntheticPdf(
-      Array.from({ length: 25 }, (_, idx) => ({
+      Array.from({ length: 60 }, (_, idx) => ({
         width: 842,
         height: 595,
         label: `Landscape Report Page ${idx + 1}`,
@@ -151,7 +151,7 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     const all14Artifacts = [
       await createArt('deck.pptx', buildMinimalPptx('Audit Slide Deck')),
       await createArt('doc.docx', buildSyntheticDocx()),
-      await createArt('large-sheet.xlsx', buildLargeXlsx(300)),
+      await createArt('large-sheet.xlsx', buildLargeXlsx(1500)),
       await createArt('metrics.csv', Buffer.from(csvRows, 'utf8'), 'text/csv'),
       await createArt('landscape-report.pdf', landscapePdf, 'application/pdf'),
       await createArt('chart.png', buildSyntheticPng(320, 200), 'image/png'),
@@ -322,6 +322,54 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
         ],
       },
     };
+    const richDoc3: RichDocumentV1 = {
+      schemaVersion: 1,
+      title: 'Tertiary Telemetry Block',
+      state: { threshold: 5 },
+      computed: { limitVal: '$state.threshold * 100' },
+      root: {
+        id: 'ter-root',
+        type: 'stack',
+        direction: 'col',
+        children: [
+          { id: 'ter-kpi', type: 'kpi_card', label: 'Threshold Limit', value: { expr: 'concat($computed.limitVal, " ms")' } },
+          { id: 'ter-slider', type: 'slider', bind: 'threshold', label: 'Threshold', min: 1, max: 10, step: 1 },
+          {
+            id: 'ter-table',
+            type: 'data_table',
+            columns: [
+              { key: 'seq', label: 'Seq', sortable: true },
+              { key: 'label', label: 'Series', sortable: true },
+            ],
+            rows: Array.from({ length: 500 }, (_, i) => ({
+              seq: i + 1,
+              label: `Series ${i + 1}`,
+            })),
+          },
+        ],
+      },
+    };
+    const richDoc4: RichDocumentV1 = {
+      schemaVersion: 1,
+      title: 'Quaternary Diagram Block',
+      root: {
+        id: 'quat-root',
+        type: 'stack',
+        direction: 'col',
+        children: [
+          { id: 'quat-kpi', type: 'kpi_card', label: 'Cache Hit Rate', value: '98.4%' },
+          {
+            id: 'quat-svg',
+            type: 'svg_scene',
+            viewBox: '0 0 280 48',
+            elements: [
+              { id: 'quat-bg', tag: 'rect', attrs: { x: 0, y: 0, width: 280, height: 48, rx: 6, fill: '#0f172a' } },
+              { id: 'quat-txt', tag: 'text', attrs: { x: 14, y: 30, fill: '#e2e8f0', fontSize: 14 }, textContent: 'Quaternary SVG Scene' },
+            ],
+          },
+        ],
+      },
+    };
 
     const msgId = crypto.randomUUID();
     const now = Date.now();
@@ -337,13 +385,36 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
       document: richDoc2,
       tentativeMessageId: null,
     });
+    const { block: richBlock3 } = server.ctx.richContentService.createBlock({
+      userId,
+      chatId,
+      document: richDoc3,
+      tentativeMessageId: null,
+    });
+    const { block: richBlock4 } = server.ctx.richContentService.createBlock({
+      userId,
+      chatId,
+      document: richDoc4,
+      tentativeMessageId: null,
+    });
     server.ctx.db.createMessage({
       id: msgId,
       chatId,
       userId,
       clientMessageId: null,
       role: 'assistant',
-      contentText: `Review the interactive metrics below:\n\n[Interactive Audit Block](agy-rich://${richBlock1.id})\n\n[Secondary Metrics Block](agy-rich://${richBlock2.id})\n`,
+      contentText: [
+        'Review the interactive metrics below:',
+        '',
+        `[Interactive Audit Block](agy-rich://${richBlock1.id})`,
+        '',
+        `[Secondary Metrics Block](agy-rich://${richBlock2.id})`,
+        '',
+        `[Tertiary Telemetry Block](agy-rich://${richBlock3.id})`,
+        '',
+        `[Quaternary Diagram Block](agy-rich://${richBlock4.id})`,
+        '',
+      ].join('\n'),
       thoughtsText: '',
       toolCalls: [],
       attachments: [],
@@ -354,22 +425,16 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
       createdAt: now,
       updatedAt: now,
     });
-    server.ctx.richContentService.confirmBlockBinding({
-      userId,
-      chatId,
-      blockId: richBlock1.id,
-      messageId: msgId,
-      runId: 'run-pr4',
-      toolCallId: 'tc-pr4-1',
-    });
-    server.ctx.richContentService.confirmBlockBinding({
-      userId,
-      chatId,
-      blockId: richBlock2.id,
-      messageId: msgId,
-      runId: 'run-pr4',
-      toolCallId: 'tc-pr4-2',
-    });
+    for (const [idx, block] of [richBlock1, richBlock2, richBlock3, richBlock4].entries()) {
+      server.ctx.richContentService.confirmBlockBinding({
+        userId,
+        chatId,
+        blockId: block.id,
+        messageId: msgId,
+        runId: 'run-pr4',
+        toolCallId: `tc-pr4-${idx + 1}`,
+      });
+    }
 
     // Attach HTTP + WebSocket monitors BEFORE login so the active WS connection is captured (G06)
     let recordingLocalInteraction = false;
@@ -400,8 +465,12 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     await page.locator('.sidebar .chat-item', { hasText: 'Viewport Audit Chat' }).first().click();
     const richCard = page.locator(`[data-rich-block-id="${richBlock1.id}"]`).first();
     const richCard2 = page.locator(`[data-rich-block-id="${richBlock2.id}"]`).first();
+    const richCard3 = page.locator(`[data-rich-block-id="${richBlock3.id}"]`).first();
+    const richCard4 = page.locator(`[data-rich-block-id="${richBlock4.id}"]`).first();
     await richCard.waitFor({ state: 'visible', timeout: 15_000 });
     await richCard2.waitFor({ state: 'visible', timeout: 15_000 });
+    await richCard3.waitFor({ state: 'visible', timeout: 15_000 });
+    await richCard4.waitFor({ state: 'visible', timeout: 15_000 });
     const richInitialMs = Date.now() - richStart;
     expect(richInitialMs).toBeLessThan(10_000);
 
@@ -508,24 +577,38 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     await page.keyboard.press('Escape');
     await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
 
-    // --- G03 / PERF-06: Continuous viewing memory growth & release verification
-    //     (25-page PDF canvas eviction + 24M px pixel budget, 300-row XLSX, multiple RichBlockCards, + CDP JSHeapUsedSize on Chromium) ---
+    // --- G03 / PERF-06: Continuous repeated viewing memory growth, release, & cache bound verification
+    //     (3 passes × [60-page PDF full traversal + canvas eviction + 24M px pixel budget + close release,
+    //      1,500-row XLSX actual virtual grid scrolling + DOM cap + close release,
+    //      4 RichBlockCards with 500-row virtual tables scrolled], + CDP JSHeapUsedSize / Nodes / JSEventListeners) ---
     const cdp = !isMobileProject ? await page.context().newCDPSession(page) : null;
-    const measureJsHeapMb = async (): Promise<number | null> => {
+    interface BrowserPerfSnapshot {
+      jsHeapMb: number;
+      nodes: number;
+      listeners: number;
+    }
+    const measureBrowserMetrics = async (collectGc: boolean): Promise<BrowserPerfSnapshot | null> => {
       if (!cdp) return null;
       await cdp.send('HeapProfiler.enable');
-      await cdp.send('HeapProfiler.collectGarbage');
+      if (collectGc) {
+        await cdp.send('HeapProfiler.collectGarbage');
+      }
       await cdp.send('Performance.enable');
       const { metrics } = await cdp.send('Performance.getMetrics');
-      const used = metrics.find((m) => m.name === 'JSHeapUsedSize')?.value ?? 0;
-      return used / (1024 * 1024);
+      const getVal = (name: string) => metrics.find((m) => m.name === name)?.value ?? 0;
+      return {
+        jsHeapMb: getVal('JSHeapUsedSize') / (1024 * 1024),
+        nodes: getVal('Nodes'),
+        listeners: getVal('JSEventListeners'),
+      };
     };
 
-    const baselineHeapMb = await measureJsHeapMb();
-    const passHeapsMb: number[] = [];
+    const baselineMetrics = await measureBrowserMetrics(true);
+    const passPeakMetrics: BrowserPerfSnapshot[] = [];
+    const passSettledMetrics: BrowserPerfSnapshot[] = [];
 
-    for (let pass = 0; pass < 2; pass++) {
-      // 1) Open 25-page landscape PDF and navigate across pages to exercise canvas eviction & 24M px budget
+    for (let pass = 0; pass < 3; pass++) {
+      // 1) Open 60-page landscape PDF and traverse start -> middle -> late -> end to exercise canvas eviction & 24M px budget
       const pdfStart = Date.now();
       const pdfPill = page.locator('.artifact-pill', { hasText: 'landscape-report.pdf' }).first();
       await pdfPill.scrollIntoViewIfNeeded();
@@ -536,12 +619,12 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
         expect(Date.now() - pdfStart).toBeLessThan(15_000);
       }
 
-      const nextBtn = page.locator('.pdf-nav-group').getByRole('button', { name: /次/ });
-      for (let step = 0; step < 12; step++) {
-        await nextBtn.click();
-        await page.waitForTimeout(60);
+      for (const targetPage of [20, 40, 60]) {
+        const slot = page.locator(`.pdf-page-slot[data-page-number="${targetPage}"]`).first();
+        await slot.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(220);
       }
-      await expect(page.locator('.pdf-page-indicator')).toHaveText('13 / 25');
+      await page.locator('.pdf-page-slot[data-page-number="60"] canvas').first().waitFor({ state: 'visible', timeout: 10_000 });
       await page.waitForTimeout(250);
 
       const pdfMemoryStats = await page.evaluate(() => {
@@ -554,41 +637,97 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
           totalBackingPixels,
         };
       });
-      expect(pdfMemoryStats.totalSlots).toBe(25);
+      expect(pdfMemoryStats.totalSlots).toBe(60);
       expect(pdfMemoryStats.liveCanvasCount).toBeGreaterThan(0);
-      expect(pdfMemoryStats.liveCanvasCount).toBeLessThan(25); // Offscreen pages evicted/released
+      expect(pdfMemoryStats.liveCanvasCount).toBeLessThan(25); // Offscreen pages evicted/released out of 60 pages
       expect(pdfMemoryStats.totalBackingPixels).toBeLessThanOrEqual(24_000_000);
+
+      const peakSnap = await measureBrowserMetrics(false);
+      if (peakSnap) passPeakMetrics.push(peakSnap);
 
       await page.keyboard.press('Escape');
       await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
+      // Verify PDF canvases are completely released from DOM on close
+      expect(await page.locator('.pdf-page-slot canvas').count()).toBe(0);
 
-      // 2) Open 300-row XLSX and scroll grid
+      // 2) Open 1,500-row XLSX and actually scroll virtual grid (top -> middle -> bottom -> top)
       const xlsxPill = page.locator('.artifact-pill', { hasText: 'large-sheet.xlsx' }).first();
       await xlsxPill.scrollIntoViewIfNeeded();
       await xlsxPill.click();
       await expect(page.getByRole('dialog', { name: 'large-sheet.xlsx' })).toBeVisible({ timeout: 10_000 });
-      await page.waitForTimeout(150);
+      const virtualGrid = page.locator('.workspace-virtual-grid').first();
+      await virtualGrid.waitFor({ state: 'visible', timeout: 10_000 });
+      await expect(virtualGrid).toContainText('Record 1', { timeout: 10_000 });
+
+      const scrollTargets = [
+        { label: 'data-mid', ratio: 750 / 1_048_576, expectPattern: /Record [678]\d\d/ },
+        { label: 'data-end', ratio: 1485 / 1_048_576, expectPattern: /Record 1[45]\d\d/ },
+        { label: 'sheet-bottom', ratio: 1.0, expectPattern: /1048576/ },
+        { label: 'top', ratio: 0.0, expectPattern: /Record 1/ },
+      ];
+      for (const target of scrollTargets) {
+        await virtualGrid.evaluate((el, r) => {
+          el.scrollTop = Math.floor((el.scrollHeight - el.clientHeight) * r);
+        }, target.ratio);
+        await page.waitForTimeout(250);
+        const gridDomRows = await virtualGrid.locator('[role="row"]').count();
+        const gridDomCells = await virtualGrid.locator('[role="gridcell"]').count();
+        // 1,500 populated rows inside 1,048,576-row Excel grid; 2D virtualization must keep live DOM tightly bounded
+        expect(gridDomRows, `virtualGrid DOM rows at ${target.label}`).toBeGreaterThan(0);
+        expect(gridDomRows, `virtualGrid DOM rows at ${target.label}`).toBeLessThan(80);
+        expect(gridDomCells, `virtualGrid DOM cells at ${target.label}`).toBeGreaterThan(0);
+        expect(gridDomCells, `virtualGrid DOM cells at ${target.label}`).toBeLessThan(1500);
+        await expect(virtualGrid).toContainText(target.expectPattern, { timeout: 10_000 });
+      }
+
       await page.keyboard.press('Escape');
       await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
+      expect(await page.locator('.workspace-virtual-grid').count()).toBe(0);
 
-      // 3) Browse both RichBlockCards including 500-row virtual table
+      // 3) Browse all 4 RichBlockCards including scrolling 500-row virtual tables and interacting with sliders
       await richCard.scrollIntoViewIfNeeded();
       await richCard.getByRole('tab', { name: 'Large Table' }).click();
       await expect(richCard).toContainText('Row 1');
+      const richTable1 = richCard.locator('.rich-table-scroll, [data-rich-node-id="audit-table"]').first();
+      await richTable1.evaluate((el) => {
+        const scroller = el.querySelector<HTMLElement>('[style*="overflow"]') ?? el;
+        scroller.scrollTop = scroller.scrollHeight;
+      });
+      await page.waitForTimeout(120);
+      expect(await richCard.locator('tbody tr').count()).toBeLessThanOrEqual(80);
       await richCard.getByRole('tab', { name: 'Overview' }).click();
+
       await richCard2.scrollIntoViewIfNeeded();
       await expect(richCard2).toContainText('99.9%');
 
-      const afterPassHeap = await measureJsHeapMb();
-      if (afterPassHeap !== null) {
-        passHeapsMb.push(afterPassHeap);
+      await richCard3.scrollIntoViewIfNeeded();
+      await expect(richCard3).toContainText('Series 1');
+      const terSlider = richCard3.locator('input[type="range"]').first();
+      await terSlider.fill(String(3 + pass));
+      await expect(richCard3).toContainText(`${(3 + pass) * 100} ms`);
+      expect(await richCard3.locator('tbody tr').count()).toBeLessThanOrEqual(80);
+
+      await richCard4.scrollIntoViewIfNeeded();
+      await expect(richCard4).toContainText('98.4%');
+
+      const settledSnap = await measureBrowserMetrics(true);
+      if (settledSnap) {
+        passSettledMetrics.push(settledSnap);
       }
     }
 
-    if (baselineHeapMb !== null && passHeapsMb.length === 2) {
-      // Heap growth after GC stays bounded and does not leak monotonically across passes
-      expect(passHeapsMb[0] - baselineHeapMb).toBeLessThan(120);
-      expect(passHeapsMb[1] - passHeapsMb[0]).toBeLessThan(35);
+    if (baselineMetrics !== null && passSettledMetrics.length === 3) {
+      // Heap growth after GC stays bounded and converges across repeated passes (no monotonic leak / cache bloat)
+      expect(passSettledMetrics[0].jsHeapMb - baselineMetrics.jsHeapMb).toBeLessThan(120);
+      expect(passSettledMetrics[1].jsHeapMb - passSettledMetrics[0].jsHeapMb).toBeLessThan(25);
+      expect(passSettledMetrics[2].jsHeapMb - passSettledMetrics[1].jsHeapMb).toBeLessThan(25);
+      // Peak viewer DOM/heap releases cleanly after closing viewers + GC
+      if (passPeakMetrics.length === 3) {
+        expect(passSettledMetrics[2].nodes).toBeLessThanOrEqual(passPeakMetrics[2].nodes);
+      }
+      // Steady-state DOM node count and event listener count stay bounded across passes
+      expect(passSettledMetrics[2].nodes - passSettledMetrics[1].nodes).toBeLessThan(400);
+      expect(passSettledMetrics[2].listeners - passSettledMetrics[1].listeners).toBeLessThan(150);
     }
 
     // --- G04: Audit chat + RichBlockCards across EVERY supported viewport (PC 5 / iPhone 3) in BOTH light & dark themes ---
