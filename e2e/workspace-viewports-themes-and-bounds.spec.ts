@@ -734,7 +734,6 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
           }
         }
       };
-      await ensureSidebarOpen();
       const newChatBtn = page.getByRole('button', { name: /新しいチャット|New chat/i }).first();
       if (await newChatBtn.isVisible()) {
         await newChatBtn.click();

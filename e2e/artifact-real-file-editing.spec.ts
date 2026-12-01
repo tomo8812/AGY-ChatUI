@@ -158,7 +158,7 @@ for(const vp of targets){
   test('Real-file rendering, editing, SSIM consistency, and persistence ['+group.name+'] at '+vp.width+'x'+vp.height,async({page},info)=>{
     test.skip(info.project.name!==vp.project||!runtime||!fixtureDir);
     test.setTimeout(600000);
-    const srv=await createTestServer({docRuntimeDir:runtime!,installDocRuntime:profile,sandboxMode:'off',allowUnsandboxedDocWorkers:true,docWorkerBudget:2});
+    const srv=await createTestServer({docRuntimeDir:runtime!,installDocRuntime:profile,sandboxMode:'off',allowUnsandboxedDocWorkers:true,docWorkerBudget:6});
     const evidence:unknown[]=[];
     const failures:string[]=[];
     try{
