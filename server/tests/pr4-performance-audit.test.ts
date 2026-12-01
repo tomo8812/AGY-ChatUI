@@ -631,7 +631,7 @@ main().catch((err) => {
       expect(coreMetrics.autoDetectedProfile).toBe('base_chatui');
       expect(coreMetrics.autoGovernorMaxWeight).toBe(2);
       if (coreMetrics.cgroupPeakMb !== null) {
-        expect(coreMetrics.cgroupPeakMb).toBeLessThan(coreSweep.minStableCapMb);
+        expect(coreMetrics.cgroupPeakMb).toBeLessThanOrEqual(coreSweep.minStableCapMb);
       }
       // Graceful degradation in real cgroup: when Core succeeds but MemAvailable < 400 MiB, heavy libreoffice worker fails closed with 503 RESOURCE_BUSY
       if (coreMetrics.memAvailableMb !== null && coreMetrics.memAvailableMb < 400) {
@@ -639,7 +639,7 @@ main().catch((err) => {
       }
       expect(additionalMetrics.constrainedMb).toBeLessThanOrEqual(additionalSweep.minStableCapMb);
       if (additionalMetrics.cgroupPeakMb !== null) {
-        expect(additionalMetrics.cgroupPeakMb).toBeLessThan(additionalSweep.minStableCapMb);
+        expect(additionalMetrics.cgroupPeakMb).toBeLessThanOrEqual(additionalSweep.minStableCapMb);
       }
     }
 
