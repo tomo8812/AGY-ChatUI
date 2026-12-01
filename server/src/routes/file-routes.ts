@@ -439,16 +439,34 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     }
   });
 
-  const htmlDraftPreviews = new Map<string, { userId: string; artifactId: string; html: string; expiresAt: number }>();
-  const pruneHtmlDraftPreviews = () => {
+  const MAX_HTML_DRAFT_PREVIEW_ENTRIES = 64;
+  const MAX_HTML_DRAFT_PREVIEW_TOTAL_BYTES = 16 * 1024 * 1024;
+  const htmlDraftPreviews = new Map<
+    string,
+    { userId: string; artifactId: string; html: string; bytes: number; expiresAt: number }
+  >();
+  let htmlDraftPreviewTotalBytes = 0;
+
+  const deleteHtmlDraftPreview = (token: string) => {
+    const existing = htmlDraftPreviews.get(token);
+    if (!existing) return;
+    htmlDraftPreviews.delete(token);
+    htmlDraftPreviewTotalBytes = Math.max(0, htmlDraftPreviewTotalBytes - existing.bytes);
+  };
+
+  const pruneHtmlDraftPreviews = (incomingBytes = 0) => {
     const now = Date.now();
     for (const [k, v] of htmlDraftPreviews) {
-      if (v.expiresAt <= now) htmlDraftPreviews.delete(k);
+      if (v.expiresAt <= now) deleteHtmlDraftPreview(k);
     }
-    while (htmlDraftPreviews.size > 64) {
+    while (
+      htmlDraftPreviews.size > 0 &&
+      (htmlDraftPreviews.size >= MAX_HTML_DRAFT_PREVIEW_ENTRIES ||
+        htmlDraftPreviewTotalBytes + incomingBytes > MAX_HTML_DRAFT_PREVIEW_TOTAL_BYTES)
+    ) {
       const oldest = htmlDraftPreviews.keys().next().value;
       if (oldest === undefined) break;
-      htmlDraftPreviews.delete(oldest);
+      deleteHtmlDraftPreview(oldest);
     }
   };
 
@@ -463,14 +481,25 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     const parsed = z.object({ html: z.string().max(10 * 1024 * 1024) }).safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
 
-    pruneHtmlDraftPreviews();
+    const bytes = Buffer.byteLength(parsed.data.html, 'utf8');
+    if (bytes > 10 * 1024 * 1024) return reply.code(400).send({ error: 'INVALID_INPUT' });
+
+    // Replace any previous draft preview for the same (user, artifact) to prevent accumulation.
+    for (const [k, v] of htmlDraftPreviews) {
+      if (v.userId === session.user.id && v.artifactId === artifactId) {
+        deleteHtmlDraftPreview(k);
+      }
+    }
+    pruneHtmlDraftPreviews(bytes);
     const previewToken = crypto.randomUUID();
     htmlDraftPreviews.set(previewToken, {
       userId: session.user.id,
       artifactId,
       html: parsed.data.html,
+      bytes,
       expiresAt: Date.now() + 5 * 60_000,
     });
+    htmlDraftPreviewTotalBytes += bytes;
     return { previewToken };
   });
 

@@ -404,7 +404,7 @@ function WorkspaceShellInner({
   const save = async (expectedRevision = draft?.baseRevision, allowCurrentRevisionOverride = false) => {
     if (!draft || !expectedRevision || busyRef.current || !capsReady || !canEdit) return;
     const latestKnownRev = currentArtifact.current.revision;
-    if (latestKnownRev !== undefined && expectedRevision !== latestKnownRev) {
+    if (!allowCurrentRevisionOverride && latestKnownRev !== undefined && expectedRevision !== latestKnownRev) {
       openDirectEditConflict(latestKnownRev);
       return;
     }
