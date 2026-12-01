@@ -86,12 +86,12 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 | プロファイル | 条件（`auto` しきい値） | 利用可能な機能 |
 | --- | --- | --- |
-| **`Base ChatUI`** | RAM `< 2.2 GiB` または `/opt/agy-doc-runtime` 未導入 | 通常チャット、軽量リッチ UI 全機能、Pure-JS Artifact（Markdown/Code/CSV/SVG/Diff/Mermaid/HTML/Media 閲覧・編集）、Pure-JS 構造読取・対象指定、既存 PPTX→PDF 閲覧非退行 |
+| **`Base ChatUI`** | RAM `< 2.2 GiB` または `/opt/agy-doc-runtime` 未導入 | 通常チャット、軽量リッチ UI 全機能、Pure-JS Artifact（Markdown/Code/CSV/SVG/Diff/Mermaid/HTML 閲覧・編集、Media 閲覧・対象指定）、Pure-JS 構造読取・対象指定、既存 PPTX→PDF 閲覧非退行 |
 | **`Compact Doc Runtime`** | `2.2 GiB ≤` RAM `< 3.5 GiB`（Python venv + LibreOffice + Poppler + Pandoc + qpdf + ffmpeg） | 上記に加え PPTX/DOCX/XLSX/PDF/画像/メディアの高度解析・編集・描画・検証・変換 |
 | **`Full Runtime`** | RAM `≥ 3.5 GiB`（`Compact Doc Runtime` + 隔離 Chromium + resvg） | 上記に加え HTML/Mermaid/Markdown のサーバー側ヘッドレス描画・レイアウト検証 |
 
-- `ResourceGovernor`（`server/src/artifacts/resource-governor.ts`）は外部ワーカーの重み付き同時実行予算（`libreoffice`/`chromium` 重み 2、`python`/`ffmpeg`/`resvg` 重み 1）と `/proc/meminfo` 空きメモリ保護を独立管理し、ACP `ExecutionScheduler` に一切干渉しない。
-- `DocWorkerSandbox`（`server/src/artifacts/sandbox-worker.ts`）は `bwrap --unshare-all --unshare-net`・RLIMIT（標準タイムアウト `600,000ms`、大規模エクスポート `1,800,000ms`、出力ファイル上限 `512MB`、Zip 展開総量 `512MB`）・一時ディレクトリ隔離・出力 `NOFOLLOW` 検証で外部ワーカーを隔離する。
+- `ResourceGovernor`（`server/src/artifacts/resource-governor.ts`）は外部ワーカーの重み付き同時実行予算（`libreoffice`/`chromium` 重み 2、`python`/`ffmpeg`/`resvg` 重み 1）と cgroup / `/proc/meminfo` 空きメモリ保護を独立管理し、予算超過時は無期限待機せず即座に `503 RESOURCE_BUSY` を返却し、ACP `ExecutionScheduler` に一切干渉しない。
+- `DocWorkerSandbox`（`server/src/artifacts/sandbox-worker.ts`）は `bwrap --unshare-all --unshare-net`・RLIMIT（標準タイムアウト `600,000ms`、大規模エクスポート `1,800,000ms`、出力ファイル上限 `512MB`、Zip 展開総量 `512MB`）・一時ディレクトリ隔離・出力 `NOFOLLOW` 検証で外部ワーカーを隔離する。外部ランタイム導入環境で `bwrap` 不在かつ `ALLOW_UNSANDBOXED_DOC_WORKERS=1` 未許可の場合は `503 SANDBOX_REQUIRED` を返却する。
 
 ### 4.2 14 形式アダプターと能力 API
 
@@ -116,6 +116,7 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 - **クライアント完結状態管理 (`RichStateStore.ts`)**: 状態キー単位・プロジェクション単位購読により、スライダー・タブ・ソート・式再計算・テーマ切替時にサーバー通信・LLM 要求を 0 件に保つ。
 - **副作用アクション分離 (`RichActionRunner.ts`)**: `onChange`・選択・状態復元からの `RichSideEffectAction` 発火を遮断し、ユーザーの明示クリック/送信時のみ検証付きで実行する。
 - **2 層 ACP ターン関連付け**: `confirmed_by_tool_call`（`confirmed_message_id` 非 NULL）のみ回答直下へ自動添付し、`tentative_sole_turn` / `unattached` は推測昇格・自動添付しない。他ユーザー/他チャット `agy-rich://<blockId>` 参照はサーバー・クライアント双方で無条件拒否する。
+- **モデル向け常時スキーマ・利用指針提供 (`server/src/rich/rich-mcp-contract.ts`)**: 内蔵 MCP サーバーは MCP `instructions` と `rich_create`（`_meta['antigravity/alwaysLoad']: true`）の静的ツール定義に利用指針・ノード/式/アクション/上限の単一ソース契約を内蔵し、全 21 ツールの `tools/list` 総量を `agy acp` の Eager 予算内に収めることで、`rich_capabilities` の事前呼出なしに直接 `rich_create` を利用可能とする（`rich_capabilities` も同一契約ソースを共有）。
 
 ---
 

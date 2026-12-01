@@ -180,21 +180,18 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
       title,
       root: { type: 'text', id: 't1', content: text },
     });
-    const { block: b1 } = server.ctx.richContentService.createBlock({
-      userId, chatId: chat.id, document: makeDoc('Q1 Summary', 'Revenue up 12%'), bindingState: 'unattached', tentativeMessageId: null,
-    });
-    const { block: b2 } = server.ctx.richContentService.createBlock({
-      userId, chatId: chat.id, document: makeDoc('Auto Attached Card', 'Attached below answer'), bindingState: 'unattached', tentativeMessageId: null,
-    });
-    const { block: bTentative } = server.ctx.richContentService.createBlock({
-      userId, chatId: chat.id, document: makeDoc('Tentative Only', 'Must not auto-attach'), bindingState: 'tentative_sole_turn', tentativeMessageId: null,
-    });
-    const { block: bOther } = server.ctx.richContentService.createBlock({
-      userId, chatId: otherChat.id, document: makeDoc('Secret Other Chat', 'Cross-chat leak'), bindingState: 'unattached', tentativeMessageId: null,
-    });
-
     const msg1Id = crypto.randomUUID();
     const msg2Id = crypto.randomUUID();
+    const { block: b1 } = server.ctx.richContentService.createBlock({
+      userId, chatId: chat.id, document: makeDoc('Q1 Summary', 'Revenue up 12%'), tentativeMessageId: null,
+    });
+    const { block: b2 } = server.ctx.richContentService.createBlock({
+      userId, chatId: chat.id, document: makeDoc('Auto Attached Card', 'Attached below answer'), tentativeMessageId: null,
+    });
+    const { block: bOther } = server.ctx.richContentService.createBlock({
+      userId, chatId: otherChat.id, document: makeDoc('Secret Other Chat', 'Cross-chat leak'), tentativeMessageId: null,
+    });
+
     const now = Date.now();
     server.ctx.db.createMessage({
       id: msg1Id, chatId: chat.id, userId, clientMessageId: null, role: 'assistant',
@@ -227,8 +224,13 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     server.ctx.richContentService.confirmBlockBinding({
       userId, chatId: chat.id, blockId: b2.id, messageId: msg2Id, runId: 'run2', toolCallId: 'tc2',
     });
-    // Explicitly point tentative block's tentative_message_id at msg2Id to verify it STILL does not auto-attach
-    server.ctx.db.db.prepare('UPDATE rich_blocks SET tentative_message_id = ? WHERE id = ?').run(msg2Id, bTentative.id);
+    // B06: Create a genuine tentative_sole_turn block through the normal createBlock contract and verify its state
+    const { block: bTentative } = server.ctx.richContentService.createBlock({
+      userId, chatId: chat.id, document: makeDoc('Tentative Only', 'Must not auto-attach'), tentativeMessageId: msg2Id, runId: 'run-tentative',
+    });
+    expect(bTentative.bindingState).toBe('tentative_sole_turn');
+    expect(bTentative.tentativeMessageId).toBe(msg2Id);
+    expect(bTentative.confirmedMessageId).toBeNull();
 
     await page.setViewportSize({ width: 1280, height: 720 });
     await loginBrowser(page, server.baseUrl, 'pr3b_ui', 'password123');

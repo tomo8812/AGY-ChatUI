@@ -47,10 +47,10 @@ function graphFromSources(sources:Map<string,string>):Graph{
 function checkWorkspace(graph:Graph):string[]{
   const violations:string[]=[];
   const formats=[...graph.keys()].filter(file=>file.startsWith(MODULES)&&file!==REGISTRY);
-  function reach(start:string,forbidden:Set<string>){
+  function reach(start:string,forbidden:Set<string>,allowRegistry:boolean){
     const visited=new Set<string>(),active=new Set<string>();
     function dfs(file:string,chain:string[]){
-      if(file===REGISTRY)return;
+      if(allowRegistry&&file===REGISTRY)return;
       if(active.has(file)){violations.push('cycle: '+[...chain,file].join(' -> '));return}
       if(visited.has(file))return;
       if(forbidden.has(file)){violations.push('reverse/cross dependency: '+[...chain,file].join(' -> '));return}
@@ -60,8 +60,8 @@ function checkWorkspace(graph:Graph):string[]{
     }
     dfs(start,[]);
   }
-  reach(SHELL,new Set(formats));
-  for(const format of formats)reach(format,new Set(formats.filter(f=>f!==format)));
+  reach(SHELL,new Set(formats),true);
+  for(const format of formats)reach(format,new Set(formats.filter(f=>f!==format)),false);
   return violations;
 }
 function checkPdfOwnership(sources:Map<string,string>):string[]{
@@ -272,27 +272,38 @@ describe('Frontend Architecture Permanent Invariants (ARCH-11, ARCH-12, RICH-ARC
     const legacyArtifactsSrc = fs.readFileSync(path.join(ROOT, 'server/src/files/artifacts.ts'), 'utf8');
     expect(legacyArtifactsSrc).not.toContain('convertPresentationToPdfCached');
   });
-  it('NEG-04 (L1 Meta-Test — ARCH-11 inspector false-negative prevention): catches transitive shell bypass, cross-format import and cycle',()=>{
+  it('NEG-04 (L1 Meta-Test — ARCH-11 inspector false-negative prevention): catches transitive shell bypass, cross-format import, direct cycle, and format->registry->format cycle',()=>{
     const a=MODULES+'Alpha.tsx',b=MODULES+'Beta.tsx',helper=WORKSPACE+'helper.ts';
     const sources=new Map([[SHELL,"import './helper'"],[helper,"import './modules/Alpha'"],[a,"import './Beta'"],[b,"import '../helper'"],[REGISTRY,"import './Alpha';import './Beta'"]]);
     const violations=checkWorkspace(graphFromSources(sources));
     expect(violations.some(v=>v.includes('reverse/cross dependency')&&v.includes(helper))).toBe(true);
     const cycle=new Map([[SHELL,"import './helper'"],[helper,"import './WorkspaceShell'"],[REGISTRY,'']]);
     expect(checkWorkspace(graphFromSources(cycle)).some(v=>v.startsWith('cycle:'))).toBe(true);
+    const registryCycle=new Map([[SHELL,"import './modules/registry'"],[REGISTRY,"import './Alpha';import './Beta'"],[a,"import './registry'"],[b,'']]);
+    const registryViolations=checkWorkspace(graphFromSources(registryCycle));
+    expect(registryViolations.some(v=>v.startsWith('cycle:')&&v.includes(REGISTRY)&&v.includes(a))).toBe(true);
+    expect(registryViolations.some(v=>v.startsWith('reverse/cross dependency:')&&v.includes(REGISTRY)&&v.includes(b))).toBe(true);
   });
-  it('NEG-03 (L1 Meta-Test — duplicate/legacy inspector false-negative prevention): detects aliased legacy modal, duplicate zoom shell, duplicate engines, and legacy CSS',()=>{
-    expect(checkPdfOwnership(new Map([['web/src/clone.ts',"import('pdfjs-dist')"]]))).not.toEqual([]);
-    const badSources = new Map([
-      ['web/src/components/LegacyAlias.tsx', 'const Modal = () => null; export { Modal as ArtifactViewerModal };'],
-      ['web/src/components/CopyZoom.tsx', 'export function UnifiedViewerZoomShell() { return null; }'],
-      ['web/src/components/ArtifactWorkspace/modules/BadChart.tsx', "import { scaleLinear } from 'd3-scale'; export const s = scaleLinear;"],
-      ['web/src/components/ArtifactWorkspace/modules/BadEditor.tsx', "import { EditorView } from '@codemirror/view'; export const v = EditorView;"],
-      ['web/src/components/ArtifactWorkspace/modules/BadDiagram.tsx', "import dagre from '@dagrejs/dagre'; export const d = dagre;"],
-    ]);
-    const badCss = new Map([
-      ['web/src/styles/leaked.css', '.viewer-modal { max-width: 900px; }'],
-    ]);
-    const violations = checkLegacyRemovalAndOwnership(badSources, badCss);
+  it('NEG-03 (L1 Meta-Test — duplicate/legacy inspector false-negative prevention): detects duplicates injected alongside real canonical owners and legacy CSS',()=>{
+    const realSources=new Map(walk(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
+    const realCss=new Map(walkCss(WEB).map(file=>[rel(file),fs.readFileSync(file,'utf8')]));
+    expect(checkPdfOwnership(realSources)).toEqual([]);
+    expect(checkLegacyRemovalAndOwnership(realSources, realCss)).toEqual([]);
+
+    const dupPdfSources = new Map(realSources);
+    dupPdfSources.set('web/src/components/ArtifactWorkspace/modules/DuplicatePdf.tsx', "import('pdfjs-dist'); export const dup = 1;");
+    expect(checkPdfOwnership(dupPdfSources).some(v => v.includes('DuplicatePdf.tsx'))).toBe(true);
+
+    const mutatedSources = new Map(realSources);
+    mutatedSources.set('web/src/components/LegacyAlias.tsx', 'const Modal = () => null; export { Modal as ArtifactViewerModal };');
+    mutatedSources.set('web/src/components/CopyZoom.tsx', 'export function UnifiedViewerZoomShell() { return null; }');
+    mutatedSources.set('web/src/components/ArtifactWorkspace/modules/BadChart.tsx', "import { scaleLinear } from 'd3-scale'; export const s = scaleLinear;");
+    mutatedSources.set('web/src/components/ArtifactWorkspace/modules/BadEditor.tsx', "import { EditorView } from '@codemirror/view'; export const v = EditorView;");
+    mutatedSources.set('web/src/components/ArtifactWorkspace/modules/BadDiagram.tsx', "import dagre from '@dagrejs/dagre'; export const d = dagre;");
+    const mutatedCss = new Map(realCss);
+    mutatedCss.set('web/src/styles/leaked.css', '.viewer-modal { max-width: 900px; }');
+
+    const violations = checkLegacyRemovalAndOwnership(mutatedSources, mutatedCss);
     expect(violations.some(v => v.startsWith('legacy-symbol:'))).toBe(true);
     expect(violations.some(v => v.startsWith('duplicate-zoom-shell:'))).toBe(true);
     expect(violations.some(v => v.startsWith('duplicate-chart-engine:'))).toBe(true);

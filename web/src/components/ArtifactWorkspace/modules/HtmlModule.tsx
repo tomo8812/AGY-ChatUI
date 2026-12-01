@@ -38,6 +38,36 @@ export function HtmlModule({
   const [viewport, setViewport] = useState<ViewportPreset>('full');
   const [showSource, setShowSource] = useState(false);
   const editorRef = useRef<SourceEditorHandle | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const scrollStateRef = useRef<{ artifactId: string; scrollX: number; scrollY: number }>({
+    artifactId: artifact.id,
+    scrollX: 0,
+    scrollY: 0,
+  });
+
+  if (scrollStateRef.current.artifactId !== artifact.id) {
+    scrollStateRef.current = { artifactId: artifact.id, scrollX: 0, scrollY: 0 };
+  }
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win || event.source !== win || !event.data || typeof event.data !== 'object') return;
+      const msg = event.data as { type?: string; scrollX?: unknown; scrollY?: unknown };
+      if (msg.type === 'agy-sandbox-scroll') {
+        const scrollX = typeof msg.scrollX === 'number' && Number.isFinite(msg.scrollX) ? msg.scrollX : 0;
+        const scrollY = typeof msg.scrollY === 'number' && Number.isFinite(msg.scrollY) ? msg.scrollY : 0;
+        scrollStateRef.current = { artifactId: artifact.id, scrollX, scrollY };
+      } else if (msg.type === 'agy-sandbox-ready') {
+        const { scrollX, scrollY } = scrollStateRef.current;
+        if (scrollX > 0 || scrollY > 0) {
+          win.postMessage({ type: 'agy-sandbox-restore-scroll', scrollX, scrollY }, '*');
+        }
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [artifact.id]);
 
   const pin = useRegisteredPinModes({
     format: 'html',
@@ -219,6 +249,7 @@ export function HtmlModule({
       )}
       {isSandboxView ? (
         <iframe
+          ref={iframeRef}
           sandbox="allow-scripts"
           src={sandboxUrl}
           title={artifact.filename}
@@ -252,6 +283,7 @@ export function HtmlModule({
           ) : mode === 'edit' ? (
             <div className="workspace-html-preview-wrap">
               <iframe
+                ref={iframeRef}
                 key={editPreviewSrc}
                 sandbox="allow-scripts"
                 src={editPreviewSrc}

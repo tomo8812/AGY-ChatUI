@@ -26,6 +26,21 @@ export function getEffectiveTotalMemoryBytes(): number {
   return hostTotal;
 }
 
+function readProcessAvailableMemoryMb(): number | null {
+  if (typeof process.availableMemory !== 'function') return null;
+  const availBytes = process.availableMemory();
+  if (!Number.isFinite(availBytes) || availBytes < 0) return null;
+  if (availBytes === 0) {
+    const constrained = typeof process.constrainedMemory === 'function'
+      ? process.constrainedMemory()
+      : 0;
+    const hasCgroupLimit = Number.isFinite(constrained) && constrained > 0;
+    if (!hasCgroupLimit) return null;
+    return 0;
+  }
+  return Math.floor(availBytes / (1024 * 1024));
+}
+
 export function readMemAvailableMb(): number | null {
   let procAvailMb: number | null = null;
   try {
@@ -38,13 +53,7 @@ export function readMemAvailableMb(): number | null {
     procAvailMb = null;
   }
 
-  let cgroupAvailMb: number | null = null;
-  if (typeof process.availableMemory === 'function') {
-    const availBytes = process.availableMemory();
-    if (Number.isFinite(availBytes) && availBytes > 0) {
-      cgroupAvailMb = Math.floor(availBytes / (1024 * 1024));
-    }
-  }
+  const cgroupAvailMb = readProcessAvailableMemoryMb();
 
   if (procAvailMb !== null && cgroupAvailMb !== null) {
     return Math.min(procAvailMb, cgroupAvailMb);
@@ -76,9 +85,7 @@ export function computeTargetInspectionBudget(params: {
   const physicalAvailable = params.memAvailableMb !== undefined
     ? (params.memAvailableMb ?? Infinity)
     : (readMemAvailableMb() ?? Infinity);
-  const processAvailable = typeof process.availableMemory === 'function'
-    ? process.availableMemory() / (1024 ** 2)
-    : Infinity;
+  const processAvailable = readProcessAvailableMemoryMb() ?? Infinity;
   const availableMemoryMb = Math.min(physicalAvailable, processAvailable);
   const reserveMb = params.minReserveMb ?? 256;
   const usableMb = availableMemoryMb - reserveMb;
@@ -111,11 +118,6 @@ export function detectRuntimeProfile(config: AppConfig): RuntimeProfile {
   return 'compact_doc_runtime';
 }
 
-interface Waiter {
-  weight: number;
-  resolve: () => void;
-}
-
 /**
  * Weighted concurrency & memory governor exclusively for external doc/media workers.
  * Completely independent from ACP `ExecutionScheduler` so heavy document work never blocks ACP (`PERF-01`, `PERF-02`).
@@ -123,7 +125,6 @@ interface Waiter {
 export class ResourceGovernor {
   public readonly maxWeightBudget: number;
   private usedWeight = 0;
-  private readonly waiters: Waiter[] = [];
 
   constructor(
     private readonly config: AppConfig,
@@ -166,34 +167,20 @@ export class ResourceGovernor {
     const weight = Math.min(WORKER_WEIGHTS[kind], this.maxWeightBudget);
     await this.ensureMemAvailableForHeavyWorker(kind);
 
-    if (this.usedWeight + weight <= this.maxWeightBudget) {
-      this.usedWeight += weight;
-    } else {
-      await new Promise<void>((resolve) => {
-        this.waiters.push({ weight, resolve });
-      });
-      // Weight was reserved atomically by drainWaiters() before resolving this waiter.
+    if (this.usedWeight + weight > this.maxWeightBudget) {
+      throw new ArtifactError(
+        'RESOURCE_BUSY',
+        'ドキュメント処理の同時実行予算が飽和しているため、しばらく待ってから再試行してください。',
+        503
+      );
     }
+    this.usedWeight += weight;
 
     try {
       await this.ensureMemAvailableForHeavyWorker(kind);
       return await fn(() => this.ensureMemAvailableForHeavyWorker(kind));
     } finally {
       this.usedWeight = Math.max(0, this.usedWeight - weight);
-      this.drainWaiters();
-    }
-  }
-
-  private drainWaiters(): void {
-    for (let i = 0; i < this.waiters.length; ) {
-      const w = this.waiters[i];
-      if (this.usedWeight + w.weight <= this.maxWeightBudget) {
-        this.waiters.splice(i, 1);
-        this.usedWeight += w.weight;
-        w.resolve();
-      } else {
-        i += 1;
-      }
     }
   }
 }

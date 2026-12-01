@@ -1265,15 +1265,13 @@ function WorkspaceShellInner({
             }}
             onForceApply={
               conflictDialog.kind === 'direct_edit'
-                ? () => {
-                    const approvedRev = conflictDialog.currentRevision;
+                ? (approvedRev) => {
                     if (window.confirm(`バージョン ${approvedRev} へ未保存の変更を明示的に上書き保存しますか？`)) {
                       void save(approvedRev, true);
                     }
                   }
                 : conflictDialog.latestProjectRevision !== undefined
-                  ? () => {
-                      const approvedProjRev = conflictDialog.latestProjectRevision;
+                  ? (approvedProjRev) => {
                       if (window.confirm(`最新のプロジェクト原本 (v${approvedProjRev}) を上書きして反映しますか？`)) {
                         void reflectToProject(approvedProjRev);
                       }

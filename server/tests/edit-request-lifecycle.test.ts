@@ -171,20 +171,20 @@ it('validates source pins through REST, rolls back reorder and state events, and
   otherDevice.closeWs();
 }, 50_000);
 
-it('rechecks memory after a queued heavy worker gets its slot and releases the slot on 503', async () => {
+it('safely stops heavy workers with 503 RESOURCE_BUSY on budget saturation and low memory, then allows work after release', async () => {
   let available = 800;
   const governor = new ResourceGovernor({ ...loadConfig(), docWorkerBudget: 2, minMemAvailableMb: 400 }, () => available);
   let finish!: () => void;
   const first = governor.runWithBudget('libreoffice', () => new Promise<void>(resolve => { finish = resolve; }));
   await expect.poll(() => Boolean(finish)).toBe(true);
   const start = vi.fn(async () => 'started');
-  const waiting = governor.runWithBudget('chromium', start);
+  await expect(governor.runWithBudget('chromium', start)).rejects.toMatchObject({ code: 'RESOURCE_BUSY', statusCode: 503 });
   expect(start).not.toHaveBeenCalled();
-  await Promise.resolve();
-  available = 399;
   finish();
   await first;
-  await expect(waiting).rejects.toMatchObject({ code: 'RESOURCE_BUSY', statusCode: 503 });
+  expect(governor.getUsedWeight()).toBe(0);
+  available = 399;
+  await expect(governor.runWithBudget('chromium', start)).rejects.toMatchObject({ code: 'RESOURCE_BUSY', statusCode: 503 });
   expect(start).not.toHaveBeenCalled();
   expect(governor.getUsedWeight()).toBe(0);
   available = 400;

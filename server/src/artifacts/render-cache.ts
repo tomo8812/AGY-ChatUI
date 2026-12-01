@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AppConfig } from '../config.js';
 import { fsyncDir } from '../files/workspace.js';
+import { ArtifactError } from './errors.js';
 import { canonicalJson } from './idempotency-coordinator.js';
 
 import type { DocWorkerSandbox } from './sandbox-worker.js';
@@ -139,9 +140,22 @@ export class RenderCacheManager {
           fs.rmSync(tmpPath, { force: true });
           return null;
         }
+        const maxBytes = this.config.artifactCacheMaxMb * 1024 * 1024;
+        const producedSize = fs.statSync(tmpPath).size;
+        if (producedSize > maxBytes) {
+          fs.rmSync(tmpPath, { force: true });
+          if (params.rethrowErrors) {
+            throw new ArtifactError(
+              'RESOURCE_BUSY',
+              '描画結果がキャッシュ容量上限を超えたため保存できません。',
+              503
+            );
+          }
+          return null;
+        }
         fs.renameSync(tmpPath, finalPath);
         fsyncDir(parentDir);
-        this.enforceLruBudget();
+        this.enforceLruBudget(undefined, new Set([finalPath]));
         return finalPath;
       } catch (err) {
         fs.rmSync(tmpPath, { force: true });
@@ -216,18 +230,18 @@ export class RenderCacheManager {
               kind: 'libreoffice',
               command: this.config.libreOfficeBin,
               args: [
-                '-env:UserInstallation=file:///tmp/lo-profile',
+                '-env:UserInstallation=file:///work/tmp/lo-profile',
                 '--headless',
                 '--norestore',
                 '--convert-to',
                 'pdf',
                 '--outdir',
-                '/out',
-                `/in/${stagedName}`,
+                '/work/out',
+                `/work/in/${stagedName}`,
               ],
               inputFiles: [{ hostPath: stagedInputPath, sandboxName: stagedName }],
               expectedOutputRelPath: expectedPdfName,
-              env: { SAL_USE_VCLPLUGIN: 'svp', HOME: '/tmp' },
+              env: { SAL_USE_VCLPLUGIN: 'svp', HOME: '/work/tmp' },
             });
             if (sandboxRes.exitCode !== 0 || !sandboxRes.outputBuffer || sandboxRes.outputBuffer.length === 0) {
               return false;
@@ -276,7 +290,7 @@ export class RenderCacheManager {
     });
   }
 
-  enforceLruBudget(maxBytesOverride?: number): { deletedFiles: number; reclaimedBytes: number } {
+  enforceLruBudget(maxBytesOverride?: number, protectedPaths?: ReadonlySet<string>): { deletedFiles: number; reclaimedBytes: number } {
     const maxBytes = maxBytesOverride ?? this.config.artifactCacheMaxMb * 1024 * 1024;
     const entries: Array<{ fullPath: string; size: number; atimeMs: number }> = [];
     const walk = (dir: string) => {
@@ -305,6 +319,7 @@ export class RenderCacheManager {
     let reclaimedBytes = 0;
     for (const item of entries) {
       if (totalBytes <= maxBytes) break;
+      if (protectedPaths?.has(item.fullPath)) continue;
       try {
         fs.unlinkSync(item.fullPath);
         totalBytes -= item.size;

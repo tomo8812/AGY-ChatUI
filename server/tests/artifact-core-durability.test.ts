@@ -1788,13 +1788,13 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
       code: 'SANDBOX_REQUIRED',
     });
 
-    // 3. Concurrent waiters never exceed maxWeightBudget on wakeup
+    // 3. Budget saturation safely rejects excess workers with 503 RESOURCE_BUSY and releases cleanly for subsequent work (A01)
     const budgetCfg = loadConfig({ dataRoot: tmp, docWorkerBudget: 2 });
     const budgetGov = new ResourceGovernor(budgetCfg, () => 2048);
     let peakUsedWeight = 0;
     let activeCount = 0;
     let peakActive = 0;
-    await Promise.all(
+    const settled = await Promise.allSettled(
       Array.from({ length: 5 }, () =>
         budgetGov.runWithBudget('python', async () => {
           activeCount += 1;
@@ -1802,12 +1802,21 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
           peakUsedWeight = Math.max(peakUsedWeight, budgetGov.getUsedWeight());
           await new Promise((r) => setTimeout(r, 25));
           activeCount -= 1;
+          return 'ok';
         })
       )
     );
+    const fulfilled = settled.filter((r) => r.status === 'fulfilled');
+    const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(fulfilled.length).toBe(2);
+    expect(rejected.length).toBe(3);
+    for (const r of rejected) {
+      expect(r.reason).toMatchObject({ code: 'RESOURCE_BUSY', statusCode: 503 });
+    }
     expect(peakUsedWeight).toBeLessThanOrEqual(2);
     expect(peakActive).toBeLessThanOrEqual(2);
     expect(budgetGov.getUsedWeight()).toBe(0);
+    await expect(budgetGov.runWithBudget('python', async () => 'after-release')).resolves.toBe('after-release');
   });
 
   it('Finding #2 (ARCH-03 / Sec 3.2): serializes concurrent ingestWorkspaceFile and editArtifact through ArtifactLockManager', async () => {

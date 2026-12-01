@@ -252,11 +252,32 @@ export class ArtifactService {
     return status.active && status.backend === 'bwrap' ? 'bwrap_mount_isolated' : 'non_isolated_same_uid';
   }
 
-  private assertSameFilesystem(stagingDir: string, targetRootDir: string): void {
+  private resolveDeepestExistingDir(rootDir: string, relPath?: string): string {
+    if (!relPath) return rootDir;
+    const normalized = normalizeRelPath(relPath);
+    const segments = normalized.split('/');
+    segments.pop(); // drop leaf filename
+    let current = rootDir;
+    for (const seg of segments) {
+      if (!seg || seg === '.') continue;
+      const next = path.join(current, seg);
+      try {
+        const st = fs.lstatSync(next);
+        if (st.isSymbolicLink() || !st.isDirectory()) break;
+        current = next;
+      } catch {
+        break;
+      }
+    }
+    return current;
+  }
+
+  private assertSameFilesystem(stagingDir: string, targetRootDir: string, relPath?: string): void {
     fs.mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(targetRootDir, { recursive: true, mode: 0o700 });
+    const targetCheckDir = this.resolveDeepestExistingDir(targetRootDir, relPath);
     const checker = this.sameFsCheckOverride ?? checkSameFilesystem;
-    if (!checker(stagingDir, targetRootDir)) {
+    if (!checker(stagingDir, targetCheckDir)) {
       throw new ArtifactError(
         'UNSUPPORTED_CROSS_FS_STORAGE',
         'artifact-history とワークスペース/プロジェクトが異なるファイルシステム上にあるため、安全な原子的保存を実行できません。同一ファイルシステムに配置してください。',
@@ -1125,7 +1146,7 @@ export class ArtifactService {
       throw new ArtifactError('IDEMPOTENCY_IN_PROGRESS', '前回の保存処理の復旧が完了していません。', 409);
     }
     const stagingDir = this.blobManager.getUserStagingDir(params.userId);
-    this.assertSameFilesystem(stagingDir, params.rootDir);
+    this.assertSameFilesystem(stagingDir, params.rootDir, normalizedRel);
     const stagingIsolation = this.getStagingIsolation();
 
     const newSha256 = crypto.createHash('sha256').update(params.newBuffer).digest('hex');
@@ -1440,13 +1461,29 @@ export class ArtifactService {
       });
       const verifiedTargetViaProc = `/proc/self/fd/${dirFd}/${leafName}`;
       try {
+        const checker = this.sameFsCheckOverride ?? checkSameFilesystem;
+        if (!checker(stagingDir, absDirPath)) {
+          throw new ArtifactError(
+            'UNSUPPORTED_CROSS_FS_STORAGE',
+            'artifact-history とワークスペース/プロジェクトが異なるファイルシステム上にあるため、安全な原子的保存を実行できません。同一ファイルシステムに配置してください。',
+            503
+          );
+        }
         if (params.isCreate) {
           try {
             // link(2) atomically fails with EEXIST if file already exists
             fs.linkSync(privateStagePath, verifiedTargetViaProc);
           } catch (err) {
-            if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+            const code = (err as NodeJS.ErrnoException).code;
+            if (code === 'EEXIST') {
               throw artifactConflictError('指定パスにすでにファイルが存在します。', { relPath: normalizedRel });
+            }
+            if (code === 'EXDEV') {
+              throw new ArtifactError(
+                'UNSUPPORTED_CROSS_FS_STORAGE',
+                'artifact-history とワークスペース/プロジェクトが異なるファイルシステム上にあるため、安全な原子的保存を実行できません。同一ファイルシステムに配置してください。',
+                503
+              );
             }
             throw err;
           }
@@ -1469,7 +1506,18 @@ export class ArtifactService {
           fs.unlinkSync(privateStagePath);
           fsyncDir(stagingDir);
         } else {
-          fs.renameSync(privateStagePath, verifiedTargetViaProc);
+          try {
+            fs.renameSync(privateStagePath, verifiedTargetViaProc);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code === 'EXDEV') {
+              throw new ArtifactError(
+                'UNSUPPORTED_CROSS_FS_STORAGE',
+                'artifact-history とワークスペース/プロジェクトが異なるファイルシステム上にあるため、安全な原子的保存を実行できません。同一ファイルシステムに配置してください。',
+                503
+              );
+            }
+            throw err;
+          }
           fs.fsyncSync(dirFd);
           fsyncDir(stagingDir);
           if (stagingIsolation === 'non_isolated_same_uid') {
@@ -1573,12 +1621,17 @@ export class ArtifactService {
       committed = true;
       return { artifact: committedArtifact, noOp: false };
     } catch (err) {
-      // If we failed cleanly BEFORE replacing (journal is still 'prepared'), clean up stage & abort
+      // If we failed cleanly BEFORE replacing (journal is still 'prepared'), or with kernel-guaranteed
+      // no-op EXDEV / cross-FS refusal during T4 before any placement occurred, clean up stage & abort.
       if (journalInserted && !this.commitFaultHook) {
         const row = this.db.db
           .prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?')
           .get(commitId) as { state: string } | undefined;
-        if (row?.state === 'prepared') {
+        const isSafeNoOpCrossFs =
+          row?.state === 'replacing' &&
+          err instanceof ArtifactError &&
+          err.code === 'UNSUPPORTED_CROSS_FS_STORAGE';
+        if (row?.state === 'prepared' || isSafeNoOpCrossFs) {
           this.db.db.exec('BEGIN IMMEDIATE;');
           try {
             if (params.isCreate) {
@@ -1761,6 +1814,13 @@ export class ArtifactService {
         );
       }
       if (createCap.availability === 'disabled_by_resource_tier') {
+        if (caps.runtimeProfile !== 'base_chatui' && caps.sandboxIsolation === 'sandbox_required_blocked') {
+          throw new ArtifactError(
+            'SANDBOX_REQUIRED',
+            '外部ドキュメントワーカーの実行には bubblewrap (bwrap) サンドボックスが必要です。開発/CI環境で明示許可する場合のみ ALLOW_UNSANDBOXED_DOC_WORKERS=1 を設定してください。',
+            503
+          );
+        }
         throw unsupportedOperationError(
           'create',
           'disabled_by_resource_tier',
@@ -4259,15 +4319,39 @@ export class ArtifactService {
             let newDir: ReturnType<typeof ensureContainedDirectoryNoFollow> | null = null;
             try {
               newDir = ensureContainedDirectoryNoFollow(liveProj.storageDir, newParentRel, { createMissing: true });
+              const checker = this.sameFsCheckOverride ?? checkSameFilesystem;
+              if (!checker(oldDir.absDirPath, newDir.absDirPath)) {
+                this.inImmediateTransaction(() => {
+                  this.db.db.prepare("UPDATE artifact_commit_journal SET state = 'aborted', audit_note = 'cross_fs_rename_refused', updated_at = ? WHERE commit_id = ?").run(Date.now(), commitId);
+                  this.db.db.prepare('DELETE FROM artifact_idempotency WHERE user_id = ? AND commit_id = ?').run(params.userId, commitId);
+                });
+                throw new ArtifactError(
+                  'UNSUPPORTED_CROSS_FS_STORAGE',
+                  'リネーム元とリネーム先が異なるファイルシステム上にあるため、安全な原子的リネームを実行できません。同一ファイルシステムに配置してください。',
+                  503
+                );
+              }
               const oldProcPath = `/proc/self/fd/${oldDir.dirFd}/${oldLeaf}`;
               const newProcPath = `/proc/self/fd/${newDir.dirFd}/${newLeaf}`;
               try {
                 fs.linkSync(oldProcPath, newProcPath);
               } catch (err) {
-                if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
+                const code = (err as NodeJS.ErrnoException)?.code;
+                if (code === 'EEXIST') {
                   throw artifactConflictError('リネーム先パスにすでにファイルが存在します。', {
                     relPath: targetRelPath,
                   });
+                }
+                if (code === 'EXDEV') {
+                  this.inImmediateTransaction(() => {
+                    this.db.db.prepare("UPDATE artifact_commit_journal SET state = 'aborted', audit_note = 'cross_fs_rename_refused', updated_at = ? WHERE commit_id = ?").run(Date.now(), commitId);
+                    this.db.db.prepare('DELETE FROM artifact_idempotency WHERE user_id = ? AND commit_id = ?').run(params.userId, commitId);
+                  });
+                  throw new ArtifactError(
+                    'UNSUPPORTED_CROSS_FS_STORAGE',
+                    'リネーム元とリネーム先が異なるファイルシステム上にあるため、安全な原子的リネームを実行できません。同一ファイルシステムに配置してください。',
+                    503
+                  );
                 }
                 throw err;
               }
@@ -4628,85 +4712,153 @@ export class ArtifactService {
         ? safeName
         : `${parentDir}/${safeName}`
     );
-
-    const existing =
-      srcArtifact.scopeKind === 'project' && srcArtifact.projectId
-        ? this.db.findProjectArtifactByRelPath(params.userId, srcArtifact.projectId, relPath)
-        : srcArtifact.chatId
-          ? this.db.findArtifactByRelPath(params.userId, srcArtifact.chatId, relPath)
-          : null;
-    if (existing) {
-      throw artifactConflictError('同名のファイルが既に存在します。別のファイル名を指定してください。', {
-        conflictKind: 'filename_exists',
-        relPath,
-        existingArtifactId: existing.id,
-        existingRevision: existing.revision,
-      });
+    const scopeId = srcArtifact.scopeKind === 'project' ? srcArtifact.projectId : srcArtifact.chatId;
+    if (!scopeId) {
+      throw new ArtifactError('INVALID_INPUT', '保存先スコープが見つかりません。', 400);
     }
 
     const ops = params.operations ?? [];
-    const singleReplaceSource =
-      ops.length === 1 && ops[0].op === 'replace_source' && typeof ops[0].content === 'string'
-        ? ops[0].content
-        : null;
-
-    let initialBuffer: Buffer | null = null;
-    if (singleReplaceSource !== null) {
-      initialBuffer = Buffer.from(singleReplaceSource, 'utf8');
-    } else {
-      if (params.baseRevision !== undefined) {
-        const revRow = this.db.db
-          .prepare('SELECT blob_sha256, blob_available FROM artifact_revisions WHERE artifact_id = ? AND user_id = ? AND revision = ?')
-          .get(srcArtifact.id, params.userId, params.baseRevision) as
-          | { blob_sha256: string | null; blob_available: number }
-          | undefined;
-        if (revRow?.blob_sha256 && revRow.blob_available) {
-          initialBuffer = this.blobManager.readBlob(params.userId, revRow.blob_sha256);
-        }
-        if (!initialBuffer) {
-          if (params.baseRevision === srcArtifact.revision) {
-            initialBuffer = this.readArtifactBytesStrictly(srcArtifact);
-          } else {
-            throw new ArtifactError('REVISION_SNAPSHOT_UNAVAILABLE', '指定された版のスナップショットが利用できません。', 422);
-          }
-        }
-      } else {
-        initialBuffer = this.readArtifactBytesStrictly(srcArtifact);
-      }
-    }
-
-    const created = await this.createArtifact({
-      userId: params.userId,
-      scopeKind: srcArtifact.scopeKind,
-      chatId: srcArtifact.chatId,
-      projectId: srcArtifact.projectId,
-      relPath,
-      filename: safeName,
-      mimeType: srcArtifact.mimeType,
-      content: initialBuffer,
-      source: srcArtifact.scopeKind === 'project' ? 'project_upload' : 'user_edit',
+    const scopeKey = `create:${srcArtifact.scopeKind}:${scopeId}`;
+    const fingerprint = computeRequestFingerprint({
       actorKind: 'user',
       actorId: params.userId,
-      idempotencyKey: params.idempotencyKey ? `${params.idempotencyKey}:create` : undefined,
-      operationSummary: `Saved copy as ${safeName}`,
-      assertAuthorized: params.assertAuthorized,
+      operationType: 'save_as',
+      target: {
+        sourceArtifactId: srcArtifact.id,
+        scopeKind: srcArtifact.scopeKind,
+        scopeId,
+        relPath,
+      },
+      operations: ops,
+      baseRevision: params.baseRevision ?? null,
     });
 
-    if (singleReplaceSource === null && ops.length > 0) {
-      const edited = await this.editArtifact({
+    const reverifyAuth = async () => {
+      await params.assertAuthorized?.();
+      const rootDir = this.resolveScopeRootDir(
+        params.userId,
+        srcArtifact.scopeKind,
+        srcArtifact.chatId ?? null,
+        srcArtifact.projectId ?? null
+      );
+      if (!rootDir) {
+        throw new ArtifactError('NOT_FOUND', '対象のチャットまたはプロジェクトが見つからないか権限がありません。', 404);
+      }
+      const liveSrc = this.db.getArtifact(params.userId, params.artifactId);
+      if (!liveSrc) {
+        throw new ArtifactError('ARTIFACT_NOT_FOUND', '保存元の成果物が見つかりません。', 404);
+      }
+    };
+
+    const runSaveAs = async () => {
+      const existing =
+        srcArtifact.scopeKind === 'project' && srcArtifact.projectId
+          ? this.db.findProjectArtifactByRelPath(params.userId, srcArtifact.projectId, relPath)
+          : srcArtifact.chatId
+            ? this.db.findArtifactByRelPath(params.userId, srcArtifact.chatId, relPath)
+            : null;
+      if (existing) {
+        throw artifactConflictError('同名のファイルが既に存在します。別のファイル名を指定してください。', {
+          conflictKind: 'filename_exists',
+          relPath,
+          existingArtifactId: existing.id,
+          existingRevision: existing.revision,
+        });
+      }
+
+      const singleReplaceSource =
+        ops.length === 1 && ops[0].op === 'replace_source' && typeof ops[0].content === 'string'
+          ? ops[0].content
+          : null;
+
+      let initialBuffer: Buffer | null = null;
+      if (singleReplaceSource !== null) {
+        initialBuffer = Buffer.from(singleReplaceSource, 'utf8');
+      } else {
+        if (params.baseRevision !== undefined) {
+          const revRow = this.db.db
+            .prepare('SELECT blob_sha256, blob_available FROM artifact_revisions WHERE artifact_id = ? AND user_id = ? AND revision = ?')
+            .get(srcArtifact.id, params.userId, params.baseRevision) as
+            | { blob_sha256: string | null; blob_available: number }
+            | undefined;
+          if (revRow?.blob_sha256 && revRow.blob_available) {
+            initialBuffer = this.blobManager.readBlob(params.userId, revRow.blob_sha256);
+          }
+          if (!initialBuffer) {
+            if (params.baseRevision === srcArtifact.revision) {
+              initialBuffer = this.readArtifactBytesStrictly(srcArtifact);
+            } else {
+              throw new ArtifactError('REVISION_SNAPSHOT_UNAVAILABLE', '指定された版のスナップショットが利用できません。', 422);
+            }
+          }
+        } else {
+          initialBuffer = this.readArtifactBytesStrictly(srcArtifact);
+        }
+      }
+
+      let finalBuffer = initialBuffer;
+      if (singleReplaceSource === null && ops.length > 0) {
+        const adapter = this.registry.resolve(safeName, srcArtifact.previewKind);
+        if (isDocumentFormat(adapter.format)) {
+          const supported = DOCUMENT_ACTIONS[adapter.format];
+          const unsupported = ops.find(({ op }) => !supported.includes(op) || !op.includes('.') || op.endsWith('.get_structure'));
+          if (unsupported) {
+            throw unsupportedOperationError(
+              unsupported.op,
+              'unsupported_by_format',
+              `Cannot apply '${unsupported.op}' to '${adapter.format}'.`
+            );
+          }
+          finalBuffer = await this.documentWorker.run(adapter.format, safeName, initialBuffer, {
+            action: 'edit',
+            operations: ops,
+          });
+        } else {
+          const edited = adapter.applyOperations(initialBuffer, ops, {
+            ...srcArtifact,
+            filename: safeName,
+            relPath,
+          });
+          finalBuffer = edited.buffer;
+        }
+      }
+
+      const created = await this.createArtifact({
         userId: params.userId,
-        artifactId: created.artifact.id,
-        expectedRevision: created.artifact.revision,
-        operations: ops,
+        scopeKind: srcArtifact.scopeKind,
+        chatId: srcArtifact.chatId,
+        projectId: srcArtifact.projectId,
+        relPath,
+        filename: safeName,
+        mimeType: srcArtifact.mimeType,
+        content: finalBuffer,
+        source: srcArtifact.scopeKind === 'project' ? 'project_upload' : 'user_edit',
         actorKind: 'user',
         actorId: params.userId,
-        idempotencyKey: params.idempotencyKey ? `${params.idempotencyKey}:apply` : undefined,
+        preclaimedIdempotency: params.idempotencyKey
+          ? { scopeKey, idempotencyKey: params.idempotencyKey, fingerprint }
+          : undefined,
+        operationSummary: `Saved copy as ${safeName}`,
         assertAuthorized: params.assertAuthorized,
       });
-      return { artifact: edited.artifact };
-    }
 
-    return { artifact: created.artifact };
+      return {
+        result: { artifact: created.artifact },
+        committedRevision: created.artifact.revision,
+        noOp: created.noOp,
+      };
+    };
+
+    return this.idempotency.execute<{ artifact: ArtifactRecord }>({
+      userId: params.userId,
+      scopeKey,
+      idempotencyKey: params.idempotencyKey,
+      actorKind: 'user',
+      actorId: params.userId,
+      fingerprint,
+      reverifyAuth,
+      run: runSaveAs,
+    });
   }
 
   /**
@@ -6258,8 +6410,24 @@ export class ArtifactService {
           });
           return { ...fallback, artifactId: artifact.id, revision: revision.revision, sha256: revision.sha256 };
         }
-        const fallback = adapter.readRange(Buffer.alloc(0), range, artifact);
-        return { ...fallback, artifactId: artifact.id, revision: revision.revision, sha256: revision.sha256 };
+        try {
+          const fallback = adapter.readRange(Buffer.alloc(0), range, artifact);
+          return { ...fallback, artifactId: artifact.id, revision: revision.revision, sha256: revision.sha256 };
+        } catch (err) {
+          if (
+            err instanceof ArtifactError &&
+            err.code === 'UNSUPPORTED_OPERATION' &&
+            this.governor.getRuntimeProfile() !== 'base_chatui' &&
+            this.sandboxWorker.getIsolationStatus() === 'sandbox_required_blocked'
+          ) {
+            throw new ArtifactError(
+              'SANDBOX_REQUIRED',
+              '外部ドキュメントワーカーの実行には bubblewrap (bwrap) サンドボックスが必要です。開発/CI環境で明示許可する場合のみ ALLOW_UNSANDBOXED_DOC_WORKERS=1 を設定してください。',
+              503
+            );
+          }
+          throw err;
+        }
       }
 
       if (format === 'csv') {
@@ -6528,6 +6696,13 @@ export class ArtifactService {
       throw unsupportedOperationError('export:pdf', 'unsupported_by_format', 'A DOCX or XLSX snapshot is required.');
     }
     if (!this.documentWorker.available) {
+      if (this.governor.getRuntimeProfile() !== 'base_chatui' && this.sandboxWorker.getIsolationStatus() === 'sandbox_required_blocked') {
+        throw new ArtifactError(
+          'SANDBOX_REQUIRED',
+          '外部ドキュメントワーカーの実行には bubblewrap (bwrap) サンドボックスが必要です。開発/CI環境で明示許可する場合のみ ALLOW_UNSANDBOXED_DOC_WORKERS=1 を設定してください。',
+          503
+        );
+      }
       throw unsupportedOperationError('export:pdf', 'disabled_by_resource_tier', 'Document runtime is unavailable.');
     }
     const snapshot = this.readRevisionSnapshot(pinned, DOCUMENT_WORKER_MAX_INPUT_BYTES);

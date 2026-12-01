@@ -290,6 +290,7 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
                   {
                     id: 'audit-table',
                     type: 'data_table',
+                    pageSize: 500,
                     columns: [
                       { key: 'id', label: 'ID', sortable: true },
                       { key: 'metric', label: 'Metric', sortable: true },
@@ -530,16 +531,35 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
     await richCard.getByRole('button', { name: 'Reset Multiplier' }).click();
     await expect(richCard).toContainText('60 pts');
 
-    // Switch to 10,000-row virtualized data_table -> verify virtualization strictly bounds DOM rows (<= 80) & sorting stays local
+    // Switch to 10,000-row virtualized data_table (pageSize=500) -> verify virtualization bounds DOM rows (<= 80),
+    // scrolling updates rendered rows, and sorting actually changes row order locally (B04: PERF-04/06)
     await richCard.getByRole('tab', { name: 'Large Table' }).click();
     await expect(richCard).toContainText('Row 1');
     const renderedTableRows = await richCard.locator('tbody tr').count();
     expect(renderedTableRows).toBeGreaterThan(0);
-    expect(renderedTableRows).toBeLessThanOrEqual(80); // 10,000 rows virtualized, bounded to viewport + overscan
+    expect(renderedTableRows).toBeLessThanOrEqual(80); // 500-row page of 10,000 rows MUST be virtualized to viewport + overscan
+    const tableScroller = richCard.locator('.rich-table-scroll').first();
+    await tableScroller.evaluate((el) => {
+      el.scrollTop = Math.floor(el.scrollHeight * 0.6);
+    });
+    await page.waitForTimeout(120);
+    const scrolledRows = await richCard.locator('tbody tr').count();
+    expect(scrolledRows).toBeGreaterThan(0);
+    expect(scrolledRows).toBeLessThanOrEqual(80);
+    const scrolledText = await richCard.locator('tbody').innerText();
+    expect(scrolledText).not.toContain('Row 1\n');
+    expect(/Row [1-4]\d\d/.test(scrolledText)).toBe(true);
+    await tableScroller.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await page.waitForTimeout(80);
     const idSortBtn = richCard.getByRole('button', { name: /ID/ }).first();
-    if (await idSortBtn.isVisible()) {
-      await idSortBtn.click();
-    }
+    await expect(idSortBtn).toBeVisible();
+    await idSortBtn.click(); // asc
+    await idSortBtn.click(); // desc -> Row 10000 first
+    await expect(richCard.locator('tbody')).toContainText('Row 10000', { timeout: 5_000 });
+    await idSortBtn.click(); // back to asc -> Row 1 first
+    await expect(richCard.locator('tbody')).toContainText('Row 1', { timeout: 5_000 });
     await richCard.getByRole('tab', { name: 'Overview' }).click();
     await page.evaluate(() => {
       document.documentElement.dataset.theme = 'dark';
@@ -701,9 +721,22 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       await richCard4.scrollIntoViewIfNeeded();
       await expect(richCard4).toContainText('98.4%');
 
+      // B11: Unmount all RichBlockCards by switching to a fresh empty chat, verify full DOM release,
+      // measure settled heap/DOM/listeners, then remount the main chat for the next pass.
+      const newChatBtn = page.getByRole('button', { name: /新しいチャット|New chat/i }).first();
+      if (await newChatBtn.isVisible()) {
+        await newChatBtn.click();
+        await expect(page.locator('.rich-block-card')).toHaveCount(0, { timeout: 10_000 });
+      }
       const settledSnap = await measureBrowserMetrics(true);
       if (settledSnap) {
         passSettledMetrics.push(settledSnap);
+      }
+      if ((await page.locator('.rich-block-card').count()) === 0) {
+        const mainChatItem = page.locator('.sidebar .chat-item', { hasText: 'Viewport Audit Chat' }).first();
+        await expect(mainChatItem).toBeVisible({ timeout: 10_000 });
+        await mainChatItem.click();
+        await expect(richCard).toBeVisible({ timeout: 10_000 });
       }
     }
 
@@ -735,15 +768,24 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       expect(measured[2].listeners - measured[1].listeners).toBeLessThanOrEqual(150);
     }
 
+    // Helper (B18): switch theme and wait for CSS transitions (e.g. .btn 120ms background-color transition)
+    // to fully settle so contrast is measured on the actual steady-state light/dark theme colors.
+    const applyThemeAndSettle = async (theme: 'light' | 'dark') => {
+      await page.evaluate(async (t) => {
+        document.documentElement.dataset.theme = t;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const anims = typeof document.getAnimations === 'function' ? document.getAnimations() : [];
+        await Promise.all(anims.map((a) => a.finished.catch(() => {})));
+        await new Promise((r) => requestAnimationFrame(r));
+      }, theme);
+    };
+
     // --- UX-02 / UX-03: Audit chat + RichBlockCards across supported viewports in BOTH light & dark themes ---
     const themes: Array<'light' | 'dark'> = ['light', 'dark'];
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       for (const theme of themes) {
-        await page.evaluate((t) => {
-          document.documentElement.dataset.theme = t;
-        }, theme);
-        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        await applyThemeAndSettle(theme);
 
         await assertNoLayoutViolations(page, {
           screen: 'chat-with-rich-block',
@@ -782,9 +824,7 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
     for (const fmt of formatChecks) {
       // Open at the tightest viewport for this device class
       await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
-      await page.evaluate(() => {
-        document.documentElement.dataset.theme = 'light';
-      });
+      await applyThemeAndSettle('light');
       const pill = page.locator('.artifact-pill', { hasText: fmt.filename }).first();
       await pill.scrollIntoViewIfNeeded();
       await pill.click();
@@ -799,10 +839,7 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       for (const vp of viewports) {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         for (const theme of themes) {
-          await page.evaluate((t) => {
-            document.documentElement.dataset.theme = t;
-          }, theme);
-          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+          await applyThemeAndSettle(theme);
 
           await assertNoLayoutViolations(page, {
             screen: `format-${fmt.filename}`,
@@ -810,6 +847,15 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
             expectModal: true,
             viewerKind: fmt.viewerKind,
           });
+
+          // B09 (UX-03): WCAG 2.1 AA contrast audit inside Workspace for both light & dark themes at minimum width
+          if (vp === viewports[0]) {
+            const wsContrastViolations = await auditContrastWcagAA(page, {
+              screen: `format-${fmt.filename}`,
+              viewport: `${vp.name}-${theme}`,
+            });
+            expect(wsContrastViolations, formatViolations(wsContrastViolations)).toEqual([]);
+          }
         }
       }
 

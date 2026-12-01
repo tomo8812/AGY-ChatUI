@@ -501,8 +501,9 @@ function RichHeavyViewport(props: NodeProps) {
     observer.observe(element);
     return()=>observer.disconnect();
   },[]);
-  return <div ref={paintRef} className={'rich-node'+(node.layout?.hideOn?' rich-hide-'+node.layout.hideOn:'')}
-    data-rich-node-id={node.id} style={styleLayout(node.layout)} onFocusCapture={()=>{setVisible(true);setEvicted(false)}}
+  const responsive = node.type === 'responsive_box';
+  return <div ref={paintRef} className={'rich-node'+(responsive?' rich-responsive-layout':node.layout?.hideOn?' rich-hide-'+node.layout.hideOn:'')}
+    data-rich-node-id={node.id} style={responsive?responsiveLayout(node.layout,node.pc,node.mobile):styleLayout(node.layout)} onFocusCapture={()=>{setVisible(true);setEvicted(false)}}
     onBlurCapture={event=>{if(!intersects.current&&!event.currentTarget.contains(event.relatedTarget))setVisible(false)}}>
     {evicted
       ? <div className="rich-paused-placeholder" aria-hidden="true" style={evictedHeight.current>0?{minHeight:evictedHeight.current}:undefined}/>

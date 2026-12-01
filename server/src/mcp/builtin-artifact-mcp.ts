@@ -10,6 +10,12 @@ import { ArtifactError } from '../artifacts/errors.js';
 import type { AppDatabase } from '../db/database.js';
 import type { EditRequestService } from '../edit-requests/edit-request-service.js';
 import type { RichContentService } from '../rich/rich-content-service.js';
+import {
+  BUILTIN_MCP_INSTRUCTIONS,
+  RICH_CREATE_DESCRIPTION,
+  RICH_DOCUMENT_ZOD_SCHEMA,
+  RICH_VALIDATE_DESCRIPTION,
+} from '../rich/rich-mcp-contract.js';
 
 export const BUILTIN_ARTIFACT_MCP_NAME = 'agy_artifact';
 export const BUILTIN_ARTIFACT_TOOLS = {
@@ -213,7 +219,10 @@ export class BuiltinArtifactMcpServer {
     const { userId, chatId } = binding;
     const context = { userId, chatId };
     const actor = { actorKind: 'ai' as const, actorId: userId };
-    const server = new McpServer({ name: BUILTIN_ARTIFACT_MCP_NAME, version: '1.0.0' });
+    const server = new McpServer(
+      { name: BUILTIN_ARTIFACT_MCP_NAME, version: '1.0.0' },
+      { instructions: BUILTIN_MCP_INSTRUCTIONS }
+    );
     const currentPolicy = () => {
       const chat = this.db.getChat(userId, chatId);
       return chat && effectiveBuiltinMcpPolicy(this.db, userId, chat.projectId, chatId);
@@ -235,12 +244,16 @@ export class BuiltinArtifactMcpServer {
       name: keyof typeof BUILTIN_ARTIFACT_TOOLS,
       description: string,
       shape: T,
-      handler: (input: z.objectOutputType<T, z.ZodTypeAny>, authorize: () => void) => unknown
+      handler: (input: z.objectOutputType<T, z.ZodTypeAny>, authorize: () => void) => unknown,
+      meta?: Record<string, unknown>
     ) => {
       if (!policy?.enabled || policy.disabledTools.includes(name)) return;
       // Parse at the call boundary as well so handler types stay tied to the same schema.
-        const schema = z.object(shape);
-      server.registerTool(name, { description, inputSchema: shape as z.ZodRawShape }, async (input): Promise<CallToolResult> => {
+      const schema = z.object(shape);
+      server.registerTool(
+        name,
+        { description, inputSchema: shape as z.ZodRawShape, ...(meta ? { _meta: meta } : {}) },
+        async (input): Promise<CallToolResult> => {
         try {
           const authorize = () => assertToolAuthorized(name);
           authorize();
@@ -380,7 +393,7 @@ export class BuiltinArtifactMcpServer {
     tool('edit_request_list', 'List submitted editing requests in this chat.', {}, () =>
       this.editRequests.listRequests(userId, chatId).filter(({ batchId, sentMessageId }) => batchId !== null && sentMessageId !== null));
     tool('edit_request_get', 'Read a submitted editing request and its target.', requestId, async ({ requestId }, authorize) => {
-      const { regionImagePngBase64, ...payload } = await this.editRequests.getForAgent(userId, chatId, requestId);
+      const { regionImagePngBase64, ...payload } = await this.editRequests.getForAgent(userId, chatId, requestId, authorize);
       authorize();
       const content: CallToolResult['content'] = [{ type: 'text', text: JSON.stringify(payload) }];
       if (regionImagePngBase64) content.push({ type: 'image', mimeType: 'image/png', data: regionImagePngBase64 });
@@ -390,12 +403,12 @@ export class BuiltinArtifactMcpServer {
       ...requestId, appliedRevision: revision,
     }, input => this.editRequests.markAppliedByAgent({ ...context, ...input }));
 
-    tool('rich_capabilities', 'Get the rich content schema and limits.', {}, () => this.rich.getCapabilities());
-    tool('rich_validate', 'Validate a rich document without writing it.', {
-      document: z.unknown().refine((value) => value !== undefined),
+    tool('rich_capabilities', 'Get the machine-readable Rich UI schema contract and limits.', {}, () => this.rich.getCapabilities());
+    tool('rich_validate', RICH_VALIDATE_DESCRIPTION, {
+      document: z.record(z.unknown()),
     }, ({ document }) => this.rich.validateDocument(userId, chatId, document));
-    tool('rich_create', 'Save a rich document and return its inline reference URL.', {
-      document: z.unknown().refine((value) => value !== undefined), title: z.string().max(256).optional(),
+    tool('rich_create', RICH_CREATE_DESCRIPTION, {
+      document: RICH_DOCUMENT_ZOD_SCHEMA, title: z.string().max(256).optional(),
     }, ({ document, title }) => {
       const turn = binding.tentativeTurn();
       const created = this.rich.createBlock({
@@ -405,7 +418,7 @@ export class BuiltinArtifactMcpServer {
       });
       binding.createdBlocks.add(created.block.id);
       return { blockId: created.block.id, referenceUrl: created.referenceUrl };
-    });
+    }, { 'antigravity/alwaysLoad': true });
     tool('rich_get', 'Get a rich block in this chat.', blockId, ({ blockId }) => {
       const block = this.rich.getBlock(userId, chatId, blockId);
       if (!block) throw new ArtifactError('NOT_FOUND', 'Rich block was not found in this chat.', 404);

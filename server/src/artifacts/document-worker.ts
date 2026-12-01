@@ -93,6 +93,13 @@ export class DocumentWorker {
       (request.targetFormat === 'docx' || (request.targetFormat === 'pdf' && profile !== 'full_runtime'));
     const browserVerification = request.action === 'verify' && (format === 'html' || format === 'svg');
     if (browserVerification && !this.browserVerificationAvailable) {
+      if (profile === 'full_runtime' && this.sandbox.getIsolationStatus() === 'sandbox_required_blocked') {
+        throw new ArtifactError(
+          'SANDBOX_REQUIRED',
+          '外部ドキュメントワーカーの実行には bubblewrap (bwrap) サンドボックスが必要です。開発/CI環境で明示許可する場合のみ ALLOW_UNSANDBOXED_DOC_WORKERS=1 を設定してください。',
+          503
+        );
+      }
       throw unsupportedOperationError(operation, 'disabled_by_resource_tier', 'Browser verification requires Full Runtime with bwrap.');
     }
     const web = browserVerification || (isWebRenderFormat(format) && !markdownDocExport);

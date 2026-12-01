@@ -533,7 +533,13 @@ export class EditRequestService {
   /**
    * Returns strictly separated `userInstruction` and `untrustedTargetContent` for AI/MCP consumption (`PIN-05`).
    */
-  async getForAgent(userId: string, chatId: string, requestId: string): Promise<AgentEditRequestPayload> {
+  async getForAgent(
+    userId: string,
+    chatId: string,
+    requestId: string,
+    assertAuthorized?: () => void | Promise<void>
+  ): Promise<AgentEditRequestPayload> {
+    await assertAuthorized?.();
     const req = this.getRequest(userId, chatId, requestId);
     if (!req?.batchId || !req.sentMessageId) throw new ArtifactError('NOT_FOUND', '送信済みの編集依頼が見つかりません。', 404);
     const revision = this.currentRevision(req);
@@ -544,8 +550,31 @@ export class EditRequestService {
       : req.status === 'applied_unverified' || req.status === 'resolved'
         ? this.appliedTargetResolution(req, revision)
         : await this.resolveRequestTarget(req);
+    await assertAuthorized?.();
     this.assertCurrentRequest(req);
     if (this.currentRevision(req) !== revision) throw targetConflict();
+
+    let regionImagePngBase64: string | undefined;
+    if (req.status === 'sent' && !inProgress && req.artifactId && revision !== undefined && reResolution.status === 'resolved') {
+      let png: Buffer | null = null;
+      try {
+        png = await this.artifactService.renderTargetRegion(userId, req.artifactId, revision, req.selector, reResolution);
+      } catch (error) {
+        if (!(error instanceof ArtifactError) ||
+            !['RESOURCE_BUSY', 'DOCUMENT_WORKER_REJECTED', 'DOC_WORKER_INPUT_TOO_LARGE', 'INVALID_RENDER_IMAGE'].includes(error.code)) throw error;
+      }
+      await assertAuthorized?.();
+      this.assertCurrentRequest(req);
+      if (this.currentRevision(req) !== revision) throw targetConflict();
+      if (png && !this.artifactService.matchesCurrentArtifactFile(userId, req.artifactId, revision)) throw targetConflict();
+      if (png) regionImagePngBase64 = png.toString('base64');
+    }
+
+    // Re-verify authorization immediately before any persistent DB mutation or sync event broadcast.
+    await assertAuthorized?.();
+    this.assertCurrentRequest(req);
+    if (this.currentRevision(req) !== revision) throw targetConflict();
+
     let status = req.status;
     if (req.status === 'sent' && !inProgress && reResolution.status === 'resolved') {
       this.db.db.prepare('UPDATE ai_edit_requests SET agent_base_revision = ? WHERE id = ? AND status = ?')
@@ -555,20 +584,6 @@ export class EditRequestService {
     }
     if ((status === 'needs_review' || status === 'stale') && reResolution.status === 'resolved') {
       reResolution = { status, reason: 'target_reconfirmation_required' };
-    }
-    let regionImagePngBase64: string | undefined;
-    if (status === 'sent' && !inProgress && req.artifactId && revision !== undefined && reResolution.status === 'resolved') {
-      let png: Buffer | null = null;
-      try {
-        png = await this.artifactService.renderTargetRegion(userId, req.artifactId, revision, req.selector, reResolution);
-      } catch (error) {
-        if (!(error instanceof ArtifactError) ||
-            !['RESOURCE_BUSY', 'DOCUMENT_WORKER_REJECTED', 'DOC_WORKER_INPUT_TOO_LARGE', 'INVALID_RENDER_IMAGE'].includes(error.code)) throw error;
-      }
-      this.assertCurrentRequest(req);
-      if (this.currentRevision(req) !== revision) throw targetConflict();
-      if (png && !this.artifactService.matchesCurrentArtifactFile(userId, req.artifactId, revision)) throw targetConflict();
-      if (png) regionImagePngBase64 = png.toString('base64');
     }
     const { resolvedSnippet, surroundingContext, ...resolution } = reResolution;
     return {

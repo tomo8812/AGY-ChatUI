@@ -28,7 +28,7 @@ export interface ConflictResolverDialogProps {
   busy?: boolean;
   onClose: () => void;
   onReloadLatest: () => void;
-  onForceApply?: () => void;
+  onForceApply?: (approvedRevision: number) => void;
   onSaveAs?: (filename: string) => void;
   onOpenSourceOriginal?: (sourceArtifactId: string) => void;
   onSaveToProject?: (projectId: string, filename: string) => void;
@@ -127,8 +127,40 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
   const [latestText, setLatestText] = useState<string | null>(null);
   const [workingText, setWorkingText] = useState<string | null>(null);
   const [sourceArtifactMeta, setSourceArtifactMeta] = useState<ArtifactRecord | null>(null);
+  const [comparedRevision, setComparedRevision] = useState<number | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
+  const [diffReady, setDiffReady] = useState(false);
+
+  const summarizeOperationDetails = (op: Record<string, unknown>): string => {
+    const parts: string[] = [];
+    for (const key of ['sheetName', 'sheetId', 'cell', 'range', 'slideIndex', 'paragraphIndex', 'pageIndex', 'target', 'selector', 'text', 'value', 'formula', 'title', 'name', 'startTime', 'endTime']) {
+      const val = op[key];
+      if (val === undefined || val === null || val === '') continue;
+      const text = typeof val === 'string' ? val : JSON.stringify(val);
+      parts.push(`${key}: ${text.length > 80 ? `${text.slice(0, 77)}...` : text}`);
+    }
+    return parts.join(', ');
+  };
+
+  const formatArtifactSnapshotSummary = (art: ArtifactRecord, structure: Record<string, unknown> | null): string => {
+    const lines = [
+      `ファイル名: ${art.filename}`,
+      `バージョン: v${art.revision ?? '?'}`,
+      `サイズ: ${art.sizeBytes} bytes`,
+      `SHA-256: ${art.sha256 ? art.sha256.slice(0, 16) : '不明'}`,
+    ];
+    if (structure) {
+      try {
+        const serialized = JSON.stringify(structure, null, 2);
+        lines.push('構造サマリー:');
+        lines.push(serialized.length > 4000 ? `${serialized.slice(0, 4000)}\n...(省略)` : serialized);
+      } catch {
+        // ignore serialization error
+      }
+    }
+    return lines.join('\n');
+  };
 
   useEffect(() => {
     setSaveAsFilename(suggestCopyFilename(artifact.filename));
@@ -150,19 +182,54 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
     setLatestText(null);
     setWorkingText(null);
     setSourceArtifactMeta(null);
+    setComparedRevision(null);
     setDiffError(null);
+    setDiffReady(false);
 
     if (conflict.kind === 'direct_edit') {
-      if (draftSourceText === null && !isTextComparable(artifact)) return;
       setDiffLoading(true);
       void api
         .getArtifact(artifact.id)
-        .then((res) => workspaceApi.text(res.artifact, controller.signal))
-        .then((text) => {
-          if (!controller.signal.aborted) setLatestText(text);
+        .then(async (res) => {
+          if (controller.signal.aborted) return;
+          const latestMeta = res.artifact;
+          const rev = latestMeta.revision ?? conflict.currentRevision;
+          setComparedRevision(rev);
+          if (draftSourceText !== null && isTextComparable(latestMeta)) {
+            const text = await workspaceApi.text(latestMeta, controller.signal);
+            if (!controller.signal.aborted) {
+              setLatestText(text);
+              setWorkingText(draftSourceText);
+              setDiffReady(true);
+            }
+            return;
+          }
+          let structure: Record<string, unknown> | null = null;
+          try {
+            structure = (await workspaceApi.structure(latestMeta.id, controller.signal)) as Record<string, unknown>;
+          } catch {
+            structure = null;
+          }
+          if (!controller.signal.aborted) {
+            const latestSummary = formatArtifactSnapshotSummary(latestMeta, structure);
+            const pendingLines = [
+              `編集開始時バージョン: v${conflict.baseRevision}`,
+              `未保存の変更 (${conflict.entries.length} 件):`,
+              ...conflict.entries.map((entry, idx) => {
+                const detail = summarizeOperationDetails(entry.operation as Record<string, unknown>);
+                return `${idx + 1}. ${entry.label}${detail ? ` — ${detail}` : ''}`;
+              }),
+            ].join('\n');
+            setLatestText(latestSummary);
+            setWorkingText(pendingLines);
+            setDiffReady(true);
+          }
         })
         .catch(() => {
-          if (!controller.signal.aborted) setDiffError('最新版の内容を取得できませんでした。');
+          if (!controller.signal.aborted) {
+            setDiffError('最新版の内容を取得できませんでした。再読み込みして確認してください。');
+            setDiffReady(false);
+          }
         })
         .finally(() => {
           if (!controller.signal.aborted) setDiffLoading(false);
@@ -171,24 +238,43 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
     }
 
     setDiffLoading(true);
-    void api
-      .getArtifact(conflict.sourceArtifactId)
-      .then(async (res) => {
+    void Promise.all([
+      api.getArtifact(conflict.sourceArtifactId),
+      api.getArtifact(artifact.id),
+    ])
+      .then(async ([origRes, workRes]) => {
         if (controller.signal.aborted) return;
-        setSourceArtifactMeta(res.artifact);
-        if (isTextComparable(artifact) && isTextComparable(res.artifact)) {
+        const origMeta = origRes.artifact;
+        const workMeta = workRes.artifact;
+        setSourceArtifactMeta(origMeta);
+        setComparedRevision(origMeta.revision ?? conflict.latestProjectRevision ?? null);
+        if (isTextComparable(workMeta) && isTextComparable(origMeta)) {
           const [origText, workText] = await Promise.all([
-            workspaceApi.text(res.artifact, controller.signal),
-            workspaceApi.text(artifact, controller.signal),
+            workspaceApi.text(origMeta, controller.signal),
+            workspaceApi.text(workMeta, controller.signal),
           ]);
           if (!controller.signal.aborted) {
             setLatestText(origText);
             setWorkingText(workText);
+            setDiffReady(true);
           }
+          return;
+        }
+        const [origStruct, workStruct] = await Promise.all([
+          workspaceApi.structure(origMeta.id, controller.signal).catch(() => null),
+          workspaceApi.structure(workMeta.id, controller.signal).catch(() => null),
+        ]);
+        if (!controller.signal.aborted) {
+          setLatestText(formatArtifactSnapshotSummary(origMeta, origStruct as Record<string, unknown> | null));
+          setWorkingText(formatArtifactSnapshotSummary(workMeta, workStruct as Record<string, unknown> | null));
+          setDiffReady(true);
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setDiffError('最新原本の比較情報を取得できませんでした。');
+        if (!controller.signal.aborted) {
+          setDiffError('最新原本の比較情報を取得できませんでした。');
+          setDiffReady(false);
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setDiffLoading(false);
@@ -198,13 +284,15 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
 
   if (conflict.kind === 'direct_edit') {
     const trimmedSaveAs = saveAsFilename.trim();
+    const effectiveRevision = comparedRevision ?? conflict.currentRevision;
+    const canForceApply = !busy && !diffLoading && !diffError && diffReady && comparedRevision !== null;
     return (
       <ModalDialog label="編集の競合" size="workspace-conflict" onClose={onClose}>
         <div className="workspace-conflict-body" role="alertdialog" aria-label="編集の競合">
           <h3>編集内容が競合しました</h3>
           <p>
-            編集開始時のバージョン: <strong>{conflict.baseRevision}</strong> ／ 現在の最新バージョン:{' '}
-            <strong>{conflict.currentRevision}</strong>
+            編集開始時のバージョン: <strong>{conflict.baseRevision}</strong> ／ 比較中の最新バージョン:{' '}
+            <strong>{effectiveRevision}</strong>
           </p>
           <p className="muted-sm">
             別の操作によりファイルが更新されたため、自動上書きは行いません。差分を確認して処理を選択してください。
@@ -220,25 +308,24 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
           {showDetails && (
             <div style={{ marginTop: 8 }}>
               {diffLoading && <p className="muted-xs">最新版との差分を読み込み中…</p>}
-              {diffError && <p className="muted-xs">{diffError}</p>}
-              {!diffLoading && draftSourceText !== null && latestText !== null ? (
+              {diffError && <p className="muted-xs" role="alert">{diffError}</p>}
+              {!diffLoading && latestText !== null && workingText !== null ? (
                 <DiffBlock
-                  beforeLabel={`最新版 (v${conflict.currentRevision})`}
+                  beforeLabel={`最新版 (v${effectiveRevision})`}
                   afterLabel={`未保存の変更 (base v${conflict.baseRevision})`}
                   beforeText={latestText}
-                  afterText={draftSourceText}
+                  afterText={workingText}
                 />
               ) : (
-                <ul className="workspace-conflict-list">
-                  {conflict.entries.map((entry) => (
-                    <li key={entry.key}>
-                      <strong>{entry.label}</strong>
-                      <span className="muted-xs" style={{ marginLeft: 6 }}>
-                        ({entry.operation.op})
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                !diffLoading && (
+                  <ul className="workspace-conflict-list">
+                    {conflict.entries.map((entry) => (
+                      <li key={entry.key}>
+                        <strong>{entry.label}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                )
               )}
             </div>
           )}
@@ -258,10 +345,12 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy}
-                onClick={onForceApply}
+                disabled={!canForceApply}
+                onClick={() => {
+                  if (comparedRevision !== null) onForceApply(comparedRevision);
+                }}
               >
-                v{conflict.currentRevision} へ明示上書き
+                v{effectiveRevision} へ明示上書き
               </button>
             )}
           </div>
@@ -296,6 +385,8 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
   }
 
   const trimmedProjectSaveAs = saveAsFilename.trim();
+  const effectiveProjectRev = comparedRevision ?? conflict.latestProjectRevision;
+  const canForceProjectApply = !busy && !diffLoading && !diffError && diffReady && comparedRevision !== null;
   return (
     <ModalDialog label="プロジェクト資料への反映競合" size="workspace-conflict" onClose={onClose}>
       <div className="workspace-conflict-body" role="alertdialog" aria-label="プロジェクト資料への反映競合">
@@ -303,10 +394,10 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
         <p>
           作業コピー作成時の原本バージョン:{' '}
           <strong>{conflict.sourceBaseRevision ?? '不明'}</strong>
-          {conflict.latestProjectRevision !== undefined && (
+          {effectiveProjectRev !== undefined && (
             <>
               {' '}
-              ／ 最新の原本バージョン: <strong>{conflict.latestProjectRevision}</strong>
+              ／ 比較中の最新原本バージョン: <strong>{effectiveProjectRev}</strong>
             </>
           )}
         </p>
@@ -316,10 +407,10 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
         </p>
         <div style={{ marginTop: 8 }}>
           {diffLoading && <p className="muted-xs">最新原本と作業コピーの差分を読み込み中…</p>}
-          {diffError && <p className="muted-xs">{diffError}</p>}
+          {diffError && <p className="muted-xs" role="alert">{diffError}</p>}
           {!diffLoading && latestText !== null && workingText !== null ? (
             <DiffBlock
-              beforeLabel={`最新原本 (v${conflict.latestProjectRevision ?? sourceArtifactMeta?.revision ?? '?'})`}
+              beforeLabel={`最新原本 (v${effectiveProjectRev ?? sourceArtifactMeta?.revision ?? '?'})`}
               afterLabel={`作業コピー (v${artifact.revision ?? '?'})`}
               beforeText={latestText}
               afterText={workingText}
@@ -345,14 +436,16 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
               最新原本を確認
             </button>
           )}
-          {onForceApply && (
+          {onForceApply && effectiveProjectRev !== undefined && (
             <button
               type="button"
               className="btn btn-danger-outline"
-              disabled={busy}
-              onClick={onForceApply}
+              disabled={!canForceProjectApply}
+              onClick={() => {
+                if (comparedRevision !== null) onForceApply(comparedRevision);
+              }}
             >
-              最新原本 (v{conflict.latestProjectRevision}) を明示上書き
+              最新原本 (v{effectiveProjectRev}) を明示上書き
             </button>
           )}
           <button type="button" className="btn btn-ghost" disabled={busy} onClick={onClose}>

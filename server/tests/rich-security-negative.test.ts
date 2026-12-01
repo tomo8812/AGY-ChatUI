@@ -372,38 +372,35 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     expect(stateRes.valid).toBe(false);
     expect(stateRes.primaryErrorCode).toBe('RICH_STATE_TOO_LARGE');
 
-    // 5. Cumulative AST step limit boundary: within 100,000 steps allowed, >100,000 steps rejected
-    const stepItemsOk = Array.from({ length: 4_000 }, (_, i) => ({ v: i }));
-    const stepOkDoc = makeValidDoc({
-      state: { rows: stepItemsOk },
-      computed: {
-        s1: 'sum(pluck($state.rows, "v"))',
-        s2: 'sum(pluck($state.rows, "v"))',
-      },
-      root: { id: 't-ok', type: 'text', content: { expr: 'concat($computed.s1, $computed.s2)' } },
-    });
-    expect(validateRichDocument(stepOkDoc).valid).toBe(true);
+    // 5. Cumulative AST step limit exact boundary (B14: SEC-06 / NEG-08):
+    //    exact 100,000 steps MUST pass, exact 100,001 steps MUST be rejected with RICH_STEP_LIMIT_EXCEEDED.
+    const makeTailDoc = (tailLen: number) => {
+      const computed: Record<string, string> = {};
+      for (let i = 1; i <= 19; i += 1) computed[`s${i}`] = 'sum($state.rows)';
+      computed.tail = 'sum($state.tail)';
+      return makeValidDoc({
+        state: {
+          rows: Array.from({ length: 5_000 }, () => 1),
+          tail: Array.from({ length: tailLen }, () => 1),
+        },
+        computed,
+        root: { id: 't-tail', type: 'text', content: { expr: 'concat($computed.s1, $computed.tail)' } },
+      });
+    };
+    const tailProbeA = validateRichDocument(makeTailDoc(10));
+    const tailProbeB = validateRichDocument(makeTailDoc(11));
+    expect(tailProbeA.valid).toBe(true);
+    expect(tailProbeB.valid).toBe(true);
+    const stepPerTail = tailProbeB.stats.astStepsUsed - tailProbeA.stats.astStepsUsed;
+    expect(stepPerTail).toBe(1);
+    const exactTailLen = 10 + (100_000 - tailProbeA.stats.astStepsUsed);
+    const exact100k = validateRichDocument(makeTailDoc(exactTailLen));
+    expect(exact100k.valid).toBe(true);
+    expect(exact100k.stats.astStepsUsed).toBe(100_000);
 
-    const stepItemsOver = Array.from({ length: 7_000 }, (_, i) => ({ v: i }));
-    const stepBomb = makeValidDoc({
-      state: { rows: stepItemsOver },
-      computed: {
-        s1: 'sum(pluck($state.rows, "v"))',
-        s2: 'sum(pluck($state.rows, "v"))',
-        s3: 'sum(pluck($state.rows, "v"))',
-        s4: 'sum(pluck($state.rows, "v"))',
-        s5: 'sum(pluck($state.rows, "v"))',
-        s6: 'sum(pluck($state.rows, "v"))',
-        s7: 'sum(pluck($state.rows, "v"))',
-        s8: 'sum(pluck($state.rows, "v"))',
-        s9: 'sum(pluck($state.rows, "v"))',
-        s10: 'sum(pluck($state.rows, "v"))',
-      },
-      root: { id: 't', type: 'text', content: { expr: 'concat($computed.s1, $computed.s10)' } },
-    });
-    const stepRes = validateRichDocument(stepBomb);
-    expect(stepRes.valid).toBe(false);
-    expect(stepRes.primaryErrorCode).toBe('RICH_STEP_LIMIT_EXCEEDED');
+    const exact100kPlus1 = validateRichDocument(makeTailDoc(exactTailLen + 1));
+    expect(exact100kPlus1.valid).toBe(false);
+    expect(exact100kPlus1.primaryErrorCode).toBe('RICH_STEP_LIMIT_EXCEEDED');
 
     // 6. Popover/tooltip without trigger is handled cleanly without crashing evalNodePost
     const popoverMissingTrigger = makeValidDoc({
@@ -531,6 +528,41 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
       expect(validation.valid, `Generated trial #${trial} failed validation: ${JSON.stringify(validation.issues)}`).toBe(true);
 
       const store = new RichStateStore(doc);
+      const evalOutputs = () => {
+        const ctx = store.context();
+        const evalVal = (v: unknown) =>
+          v && typeof v === 'object' && 'expr' in v && typeof (v as { expr: unknown }).expr === 'string'
+            ? evaluateRichExpr((v as { expr: string }).expr, ctx)
+            : v;
+        const results: Record<string, unknown> = {};
+        const walk = (node: Record<string, unknown>) => {
+          const id = String(node.id);
+          if (typeof node.visibleWhen === 'string') {
+            results[`${id}.visible`] = Boolean(evaluateRichExpr(node.visibleWhen, ctx));
+          }
+          if (node.type === 'text' || node.type === 'stat' || node.type === 'kpi_card') {
+            results[`${id}.value`] = evalVal(node.value ?? node.content);
+          } else if (node.type === 'progress') {
+            results[`${id}.value`] = evalVal(node.value);
+          } else if (node.type === 'chart' && Array.isArray(node.series)) {
+            results[`${id}.series`] = (node.series as Array<Record<string, unknown>>).map((s) => evalVal(s.data));
+          } else if (node.type === 'svg_scene' && Array.isArray(node.elements)) {
+            results[`${id}.widths`] = (node.elements as Array<Record<string, unknown>>)
+              .map((e) => (e.attrs && typeof e.attrs === 'object' ? (e.attrs as Record<string, unknown>).width : e.width))
+              .filter((w) => w !== undefined)
+              .map((w) => evalVal(w));
+          } else if (node.type === 'data_table') {
+            results[`${id}.rows`] = evalVal(node.rows);
+          }
+          if (Array.isArray(node.children)) {
+            for (const ch of node.children) walk(ch as Record<string, unknown>);
+          }
+        };
+        walk(doc.root as unknown as Record<string, unknown>);
+        return results;
+      };
+
+      const initialOutputs = evalOutputs();
       let unrelatedHits = 0;
       let hop2Hits = 0;
       store.subscribeKey('unrelated', () => {
@@ -540,7 +572,7 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
         hop2Hits += 1;
       });
 
-      // Mutate multiple inputs and verify DAG invariants across every generated composition
+      // Mutate multiple inputs and verify DAG invariants AND all dependent output node values
       const nextA = randInt(21, 45);
       const nextB = randInt(11, 30);
       const nextFlag = !(trial % 2 === 0);
@@ -549,6 +581,7 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
       store.set('flag', nextFlag);
 
       const snap = store.getSnapshot();
+      const updatedOutputs = evalOutputs();
       const expectedHop1 = nextA * scale + nextB;
       const expectedHop2 = expectedHop1 + (nextFlag ? c0 * 10 : 0);
       const expectedBarWidth = Math.max(10, Math.min(200, expectedHop2));
@@ -556,9 +589,79 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
       expect(snap.computed.hop1).toBe(expectedHop1);
       expect(snap.computed.hop2).toBe(expectedHop2);
       expect(snap.computed.barWidth).toBe(expectedBarWidth);
+      // Verify every dependent output node actually reflects the updated state/computed values
+      expect(updatedOutputs[`chart-${trial}.series`]).toEqual([[nextA, expectedHop1, expectedHop2]]);
+      expect(updatedOutputs[`chart-${trial}.series`]).not.toEqual(initialOutputs[`chart-${trial}.series`]);
+      const svgWidthKey = Object.keys(updatedOutputs).find((k) => k.endsWith('.widths'));
+      if (svgWidthKey) {
+        expect(updatedOutputs[svgWidthKey]).toContain(expectedBarWidth);
+      }
+      const kpiKey = Object.keys(updatedOutputs).find((k) => k.startsWith(`kpi-`) || k.startsWith(`stat-`));
+      if (kpiKey) {
+        expect(updatedOutputs[kpiKey]).toBe(expectedHop2);
+      }
       expect(hop2Hits).toBeGreaterThanOrEqual(2);
       expect(unrelatedHits).toBe(0);
     }
+  });
+
+  it('A09, A12, A17: enforces exact trimmed non-empty Artifact IDs, strict Markdown entity/multiline/HTML checks, and common diagram limits without custom 500/1000 cap', () => {
+    // A09: whitespace-padded static media_asset, empty dynamic media_asset, and whitespace-padded open_artifact MUST fail validation
+    const paddedStatic = makeValidDoc({
+      root: { id: 'm1', type: 'media_asset', sourceKind: 'artifact', artifactId: ' art-1 ', alt: 'img' },
+    });
+    expect(validateRichDocument(paddedStatic, { authorizedArtifactIds: new Set(['art-1']) }).valid).toBe(false);
+
+    const emptyDynamic = makeValidDoc({
+      state: { targetId: '' },
+      root: { id: 'm2', type: 'media_asset', sourceKind: 'artifact', artifactId: { expr: '$state.targetId' }, alt: 'img' },
+    });
+    expect(validateRichDocument(emptyDynamic, { authorizedArtifactIds: new Set(['art-1']) }).valid).toBe(false);
+
+    const paddedAction = makeValidDoc({
+      state: { targetId: ' art-1 ' },
+      root: {
+        id: 'b1',
+        type: 'button',
+        label: 'Open',
+        onClick: [{ type: 'open_artifact', artifactIdExpr: '$state.targetId' }],
+      },
+    });
+    expect(validateRichDocument(paddedAction, { authorizedArtifactIds: new Set(['art-1']) }).valid).toBe(false);
+
+    // A12: character-entity javascript: URI, multiline reference image, and raw HTML tags rejected; normal Markdown + code spans allowed
+    const entityLink = makeValidDoc({
+      root: { id: 'md1', type: 'markdown', content: '[click](&#106;avascript:alert(1))' },
+    });
+    expect(validateRichDocument(entityLink).valid).toBe(false);
+
+    const multilineRefImg = makeValidDoc({
+      root: { id: 'md2', type: 'markdown', content: '![pic][ext]\n\n[ext]:\n  https://evil.example/a.png' },
+    });
+    expect(validateRichDocument(multilineRefImg).valid).toBe(false);
+
+    const rawDetails = makeValidDoc({
+      root: { id: 'md3', type: 'markdown', content: '<details><summary>Hi</summary></details>' },
+    });
+    expect(validateRichDocument(rawDetails).valid).toBe(false);
+
+    const normalMd = makeValidDoc({
+      root: { id: 'md4', type: 'markdown', content: '# Heading\n\n`<div>ok in code</div>` and [docs](https://example.com) and x < y.' },
+    });
+    expect(validateRichDocument(normalMd).valid).toBe(true);
+
+    // A17: node_edge_diagram is governed by common SVG/array limits (not custom 500/1000 cap)
+    // 100 vertices with 0 edges = 300 SVG elements <= 1000 -> allowed
+    const okDiagram = makeValidDoc({
+      root: {
+        id: 'diag-ok',
+        type: 'node_edge_diagram',
+        diagramLayout: 'manual',
+        nodes: Array.from({ length: 100 }, (_, i) => ({ id: `n${i}`, label: `N${i}`, x: i * 10, y: 0 })),
+        edges: [],
+      },
+    });
+    expect(validateRichDocument(okDiagram).valid).toBe(true);
   });
 
   it('NEG-09 & ACP-01: enforces strict cross-chat/cross-user scope isolation, 2-layer binding invariant, and explicit ArtifactService save in Base ChatUI', async () => {

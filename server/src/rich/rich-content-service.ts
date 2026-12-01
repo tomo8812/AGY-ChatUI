@@ -11,6 +11,7 @@ import type { SyncHub } from '../sync/hub.js';
 import type { ArtifactRecord } from '../types.js';
 import { validateDeclaredFormatFilename } from '../files/workspace.js';
 import { RICH_PERMITTED_FUNCTIONS } from './rich-expr-evaluator.js';
+import { RICH_CAPABILITIES_CONTRACT } from './rich-mcp-contract.js';
 import {
   RICH_LIMITS,
   validateRichDocument,
@@ -131,6 +132,7 @@ export class RichContentService {
         'save_to_artifact',
         'submit_to_chat',
       ],
+      documentContract: RICH_CAPABILITIES_CONTRACT,
     };
   }
 

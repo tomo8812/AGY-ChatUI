@@ -11,7 +11,6 @@ interface Edge{id?:string;from:string;to:string;label?:string;style?:'solid'|'da
 export function renderNodeEdgeDiagram(node:Node,context:RichEvalContext,cycle:RenderCycle,select:SelectValue,prefix:string){
   const vertices=safeArray<Vertex>(evaluate(node.nodes,context,cycle),cycle);
   const edges=safeArray<Edge>(evaluate(node.edges,context,cycle),cycle);
-  if(vertices.length>500||edges.length>1000)throw Error('図の項目数が上限を超えました。');
   const ids=new Set<string>();for(const v of vertices){if(ids.has(v.id))throw Error('図の項目が重複しています。');ids.add(v.id)}
   if(edges.some(edge=>!ids.has(edge.from)||!ids.has(edge.to)))throw Error('図の接続先が無効です。');
   const valid=edges;

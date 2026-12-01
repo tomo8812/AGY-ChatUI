@@ -106,12 +106,14 @@ jobs:
             echo "py_deps_hash=${PY_DEPS_HASH}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Cache APT .deb archives (server doc runtime)
-        uses: actions/cache@v4
+      - name: Restore APT .deb archives (server doc runtime)
+        id: apt-cache-server
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/apt-archives-server-doc
-          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-${{ steps.env-keys.outputs.apt_hash }}
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-${{ steps.env-keys.outputs.apt_hash }}-
           restore-keys: |
+            apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-${{ steps.env-keys.outputs.apt_hash }}-
             apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-
 
       - name: Cache Python document test venv
@@ -132,17 +134,35 @@ jobs:
           key: smartart-fixture-v1
 
       - name: Setup Python document test runtime
+        id: setup-server-doc
         run: |
+          BEFORE_HASH="$(find "$HOME/.cache/apt-archives-server-doc" -maxdepth 1 -name '*.deb' -printf '%f\n' 2>/dev/null | sort | sha256sum | cut -c1-12)"
           bash scripts/ci-apt-cache.sh prepare "$HOME/.cache/apt-archives-server-doc"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils pandoc qpdf ffmpeg librsvg2-bin
           bash scripts/ci-apt-cache.sh sync "$HOME/.cache/apt-archives-server-doc"
+          AFTER_HASH="$(find "$HOME/.cache/apt-archives-server-doc" -maxdepth 1 -name '*.deb' -printf '%f\n' 2>/dev/null | sort | sha256sum | cut -c1-12)"
+          {
+            echo "debs_hash=${AFTER_HASH}"
+            if [ "$BEFORE_HASH" != "$AFTER_HASH" ] || [ -z "${{ steps.apt-cache-server.outputs.cache-matched-key }}" ]; then
+              echo "apt_changed=true"
+            else
+              echo "apt_changed=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
           if [ "${{ steps.py-venv-cache.outputs.cache-hit }}" != "true" ] || [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
             if [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
               python3 -m venv "$HOME/.cache/agy-doc-venv"
             fi
             "$HOME/.cache/agy-doc-venv/bin/pip" install --quiet lxml openpyxl python-docx python-pptx pillow pypdf reportlab
           fi
+
+      - name: Save updated APT .deb archives (server doc runtime)
+        if: steps.setup-server-doc.outputs.apt_changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/apt-archives-server-doc
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-${{ steps.env-keys.outputs.apt_hash }}-${{ steps.setup-server-doc.outputs.debs_hash }}
 
       - name: Run automated test suite
         run: ARTIFACT_DOC_PYTHON="$HOME/.cache/agy-doc-venv/bin/python" npm test
@@ -321,12 +341,14 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ steps.env-keys.outputs.pw_version }}
 
-      - name: Cache APT .deb archives (UI ${{ matrix.browser }})
-        uses: actions/cache@v4
+      - name: Restore APT .deb archives (UI ${{ matrix.browser }})
+        id: apt-cache-ui
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/apt-archives-ui-${{ matrix.browser }}
-          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-${{ steps.env-keys.outputs.apt_hash }}
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-${{ steps.env-keys.outputs.apt_hash }}-
           restore-keys: |
+            apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-${{ steps.env-keys.outputs.apt_hash }}-
             apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-
 
       - name: Cache Python document test venv
@@ -348,7 +370,9 @@ jobs:
           key: e2e-fixtures-${{ runner.os }}-${{ hashFiles('e2e/prototype/make-fixtures.py') }}
 
       - name: Setup Playwright (${{ matrix.browser }}), OS runtime & document fixtures
+        id: setup-ui-env
         run: |
+          BEFORE_HASH="$(find "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}" -maxdepth 1 -name '*.deb' -printf '%f\n' 2>/dev/null | sort | sha256sum | cut -c1-12)"
           bash scripts/ci-apt-cache.sh prepare "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}"
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
             npx playwright install --with-deps ${{ matrix.browser }}
@@ -357,6 +381,15 @@ jobs:
           fi
           sudo apt-get install -y --no-install-recommends libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils
           bash scripts/ci-apt-cache.sh sync "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}"
+          AFTER_HASH="$(find "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}" -maxdepth 1 -name '*.deb' -printf '%f\n' 2>/dev/null | sort | sha256sum | cut -c1-12)"
+          {
+            echo "debs_hash=${AFTER_HASH}"
+            if [ "$BEFORE_HASH" != "$AFTER_HASH" ] || [ -z "${{ steps.apt-cache-ui.outputs.cache-matched-key }}" ]; then
+              echo "apt_changed=true"
+            else
+              echo "apt_changed=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
 
           if [ "${{ steps.py-venv-cache.outputs.cache-hit }}" != "true" ] || [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
             if [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
@@ -376,6 +409,13 @@ jobs:
 
           echo "AGY_PR3A_RUNTIME_DIR=${RUNNER_TEMP}/pr3a-runtime" >> "$GITHUB_ENV"
           echo "AGY_PR3A_FIXTURE_DIR=$HOME/.cache/agy-e2e-fixtures" >> "$GITHUB_ENV"
+
+      - name: Save updated APT .deb archives (UI ${{ matrix.browser }})
+        if: steps.setup-ui-env.outputs.apt_changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/apt-archives-ui-${{ matrix.browser }}
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-${{ steps.env-keys.outputs.apt_hash }}-${{ steps.setup-ui-env.outputs.debs_hash }}
 
       - name: Build web production bundle
         run: npm --workspace=web run build

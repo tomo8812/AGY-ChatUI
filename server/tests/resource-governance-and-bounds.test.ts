@@ -13,6 +13,7 @@ import {
   ResourceGovernor,
   computeTargetInspectionBudget,
   detectRuntimeProfile,
+  readMemAvailableMb,
 } from '../src/artifacts/resource-governor.js';
 import { DocWorkerSandbox, WORKER_MAX_OUTPUT_BYTES, WORKER_RSS_LIMIT_MB } from '../src/artifacts/sandbox-worker.js';
 import { PerUserBlobManager } from '../src/artifacts/blob-store.js';
@@ -437,12 +438,16 @@ async function main() {
       throw new Error('Timed out waiting for chat turn ' + seq);
     };
 
-    // 2) Core normal chat + mock ACP turn (concurrency 1) and existing viewer reads
+    // 2) Core normal chat + mock ACP turn (concurrency 1) and existing viewer reads with content verification
     const initialChatMs = await runNormalChatTurn(1);
     let viewerReadsOk = 0;
     for (const art of seededArtifacts) {
       const res = await apiRequest(baseUrl, cookies, 'GET', '/api/files/' + art.id + '/content');
       if (res.status !== 200) throw new Error('Read failed for ' + art.relPath + ': ' + res.status);
+      const bodyStr = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
+      if (!bodyStr || bodyStr.length === 0) throw new Error('Empty viewer content for ' + art.relPath);
+      if (art.relPath === 'notes.md' && !bodyStr.includes('#')) throw new Error('Unexpected notes.md content');
+      if (art.relPath === 'data.csv' && !bodyStr.includes(',')) throw new Error('Unexpected data.csv content');
       viewerReadsOk += 1;
     }
 
@@ -488,23 +493,28 @@ async function main() {
     if (resolveRes.status !== 200) throw new Error('Target resolve failed: ' + resolveRes.status);
     const resolution = resolveRes.data.resolution;
 
-    //    3c) Lightweight Rich UI creation + REST retrieval
+    //    3c) Lightweight Rich UI creation + REST retrieval + computed document integrity
+    const richDoc = {
+      schemaVersion: 1,
+      title: 'Base ChatUI Rich Summary',
+      state: { n: 5 },
+      computed: { v: '$state.n * 10' },
+      root: { id: 'min-rich', type: 'text', content: { expr: 'concat("Val: ", $computed.v)' } },
+    };
     const richCreate = await apiRequest(baseUrl, cookies, 'POST', '/api/chats/' + chatId + '/rich-blocks', {
       title: 'Base ChatUI Rich Summary',
-      document: {
-        schemaVersion: 1,
-        title: 'Base ChatUI Rich Summary',
-        state: { n: 5 },
-        computed: { v: '$state.n * 10' },
-        root: { id: 'min-rich', type: 'text', content: { expr: 'concat("Val: ", $computed.v)' } },
-      },
+      document: richDoc,
     });
     if (richCreate.status !== 201) throw new Error('Rich create failed: ' + richCreate.status);
     const richGet = await apiRequest(baseUrl, cookies, 'GET', '/api/chats/' + chatId + '/rich-blocks/' + richCreate.data.block.id);
-    if (richGet.status !== 200) throw new Error('Rich get failed: ' + richGet.status);
+    if (richGet.status !== 200 || richGet.data.block?.document?.computed?.v !== '$state.n * 10') {
+      throw new Error('Rich get content mismatch: ' + richGet.status);
+    }
 
-    // 4) Saturate external worker weight budget (2/2) -> core mock ACP chat MUST still complete without blocking,
-    //    and budget MUST release cleanly to 0 afterward so subsequent permitted work runs.
+    // 4) Saturate external worker weight budget (2/2):
+    //    - Additional worker request MUST safely stop with 503 RESOURCE_BUSY (A01/B08)
+    //    - Core mock ACP chat AND existing artifact viewing MUST still complete without blocking
+    //    - Budget MUST release cleanly to 0 afterward so subsequent permitted work runs
     let releaseWorker1 = null;
     let releaseWorker2 = null;
     const w1 = ctx.artifactService.governor.runWithBudget('python', async () => {
@@ -517,6 +527,19 @@ async function main() {
     });
     await new Promise((r) => setTimeout(r, 30));
     const usedWeightDuringChat = ctx.artifactService.governor.getUsedWeight();
+    let saturatedRejectionCode = null;
+    try {
+      await ctx.artifactService.governor.runWithBudget('python', async () => 'should-reject');
+    } catch (err) {
+      saturatedRejectionCode = err && typeof err === 'object' ? err.code : String(err);
+    }
+    if (saturatedRejectionCode !== 'RESOURCE_BUSY') {
+      throw new Error('Expected RESOURCE_BUSY during saturation, got: ' + saturatedRejectionCode);
+    }
+    const viewerDuringSaturation = await apiRequest(baseUrl, cookies, 'GET', '/api/files/' + notesArt.id + '/content');
+    if (viewerDuringSaturation.status !== 200 || viewerDuringSaturation.data !== updatedMd) {
+      throw new Error('Existing viewer failed during worker saturation: ' + viewerDuringSaturation.status);
+    }
     const concurrentAcpChatMs = await runNormalChatTurn(2);
     if (releaseWorker1) releaseWorker1();
     if (releaseWorker2) releaseWorker2();
@@ -1158,7 +1181,8 @@ main().catch((err) => {
     await expect(lowMemGovernor.runWithBudget('libreoffice', async () => 'nope')).rejects.toThrow(/利用可能メモリが不足/);
     expect(lowMemGovernor.getUsedWeight()).toBe(0);
 
-    // Enforces weighted slot exclusivity (libreoffice weight=2 blocks python weight=1 until released)
+    // Enforces weighted slot exclusivity: saturating budget safely rejects additional work with 503 RESOURCE_BUSY,
+    // and releases cleanly so subsequent permitted work succeeds (A01: §4.2, PERF-01②③)
     const governor = new ResourceGovernor(config, () => 4096);
     expect(governor.maxWeightBudget).toBe(2);
     const events: string[] = [];
@@ -1173,19 +1197,49 @@ main().catch((err) => {
       return 'lo';
     });
 
-    const secondDone = governor.runWithBudget('python', async () => {
-      events.push('py-start');
-      return 'py';
-    });
-
     await new Promise((r) => setTimeout(r, 15));
+    expect(events).toEqual(['lo-start']);
+    await expect(
+      governor.runWithBudget('python', async () => {
+        events.push('py-should-not-run');
+        return 'py';
+      })
+    ).rejects.toMatchObject({ code: 'RESOURCE_BUSY', statusCode: 503 });
     expect(events).toEqual(['lo-start']);
 
     releaseFirst();
-    const [r1, r2] = await Promise.all([firstDone, secondDone]);
-    expect([r1, r2]).toEqual(['lo', 'py']);
-    expect(events).toEqual(['lo-start', 'lo-end', 'py-start']);
+    const r1 = await firstDone;
+    expect(r1).toBe('lo');
     expect(governor.getUsedWeight()).toBe(0);
+    const r2 = await governor.runWithBudget('python', async () => {
+      events.push('py-after-release');
+      return 'py';
+    });
+    expect(r2).toBe('py');
+    expect(events).toEqual(['lo-start', 'lo-end', 'py-after-release']);
+    expect(governor.getUsedWeight()).toBe(0);
+
+    // A14: Distinguish real zero cgroup headroom (constrainedMemory > 0 && availableMemory === 0)
+    //      from unavailable zero (constrainedMemory === 0 && availableMemory === 0).
+    const origAvail = process.availableMemory;
+    const origConstrained = process.constrainedMemory;
+    try {
+      process.constrainedMemory = () => 512 * 1024 * 1024;
+      process.availableMemory = () => 0;
+      expect(readMemAvailableMb()).toBe(0);
+      expect(() => computeTargetInspectionBudget({ inputBytes: 1024, isDocumentOrMedia: false })).toThrow(/メモリが不足/);
+
+      process.constrainedMemory = () => 0;
+      process.availableMemory = () => 0;
+      const fallbackMb = readMemAvailableMb();
+      if (process.platform === 'linux') {
+        expect(fallbackMb).not.toBeNull();
+        expect(fallbackMb!).toBeGreaterThan(0);
+      }
+    } finally {
+      process.availableMemory = origAvail;
+      process.constrainedMemory = origConstrained;
+    }
 
     // Releases weight even if task throws
     await expect(
@@ -1226,11 +1280,60 @@ main().catch((err) => {
       expect(governor.getUsedWeight()).toBe(0);
     }
 
+    // 3) Strict bwrap PID-namespace grandchild kill & network isolation (B01 / C01)
+    const bwrapTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-perf02-bwrap-'));
+    try {
+      const strictCfg = loadConfig({
+        dataRoot: bwrapTmpDir,
+        docWorkerBudget: 2,
+        minMemAvailableMb: 400,
+        sandboxMode: 'strict',
+        allowUnsandboxedDocWorkers: false,
+      });
+      const strictSandbox = new DocWorkerSandbox(strictCfg, governor);
+      if (strictSandbox.getIsolationStatus() === 'bwrap') {
+        const markerFile = path.join(bwrapTmpDir, 'grandchild-marker.txt');
+        // Spawn a shell inside bwrap PID namespace that forks a detached grandchild writing to /work/out;
+        // on timeout SIGKILL, the entire PID namespace (including grandchild) MUST terminate immediately.
+        await expect(
+          strictSandbox.run({
+            kind: 'python',
+            command: '/bin/sh',
+            args: ['-c', '(sleep 0.6; echo leaked > /work/out/leaked.txt) & sleep 30'],
+            inputFiles: [],
+            timeoutMs: 250,
+          })
+        ).rejects.toMatchObject({ code: 'DOC_WORKER_TIMEOUT' });
+        await new Promise((r) => setTimeout(r, 800));
+        expect(fs.existsSync(markerFile)).toBe(false);
+        expect(governor.getUsedWeight()).toBe(0);
+        // Verify --unshare-net blocks external network sockets inside bwrap
+        const netRes = await strictSandbox.run({
+          kind: 'python',
+          command: '/usr/bin/python3',
+          args: [
+            '-c',
+            'import socket; s=socket.socket(); s.settimeout(0.5)\ntry:\n s.connect(("1.1.1.1", 80)); print("NET_OPEN")\nexcept OSError as e:\n print("NET_BLOCKED:" + str(e.errno))',
+          ],
+          inputFiles: [],
+          timeoutMs: 3000,
+        });
+        expect(netRes.exitCode).toBe(0);
+        expect(netRes.stdout).toContain('NET_BLOCKED');
+        expect(netRes.stdout).not.toContain('NET_OPEN');
+        expect(governor.getUsedWeight()).toBe(0);
+      } else {
+        console.info('[B01/C01-STRICT-BWRAP] UNVERIFIED: bwrap unavailable in current runner; non-isolated test does not substitute for PID-namespace kill or --unshare-net.');
+      }
+    } finally {
+      fs.rmSync(bwrapTmpDir, { recursive: true, force: true });
+    }
+
     const leftoverTempDirs = listWorkerTempDirs().filter((entry) => !tempDirsBefore.has(entry));
     expect(leftoverTempDirs).toEqual([]);
   });
 
-  it('PERF-03 (L3 Real Production Bundle Contract): initial HTML entry & modulepreload chunks exclude heavy format modules', () => {
+  it('PERF-03 (L3 Real Production Bundle Dependency Graph): initial static JS dependency graph excludes heavy format/viewer/editor modules regardless of chunk names (B10)', () => {
     const distDir = path.join(REPO_ROOT, 'web', 'dist');
     const indexHtmlPath = path.join(distDir, 'index.html');
     const assetsDir = path.join(distDir, 'assets');
@@ -1244,23 +1347,40 @@ main().catch((err) => {
     ];
     expect(initialAssetUrls.length).toBeGreaterThan(0);
 
-    // Contract invariant: NO heavyweight format/viewer/editor modules may be eagerly loaded in initial chat entry or modulepreload graph
-    const forbiddenInitialPatterns = [
-      /ArtifactWorkspace/i,
-      /RichBlockCard/i,
-      /DocxModule/i,
-      /GridModule/i,
-      /SourceEditor/i,
-      /PdfCanvasCore/i,
-      /PdfModule/i,
-      /\/pdf-[^/]+\.js$/i,
-      /mermaid/i,
-      /codemirror/i,
-      /tiptap/i,
+    // Recursively traverse static ES imports from every initial script/modulepreload chunk
+    const eagerChunks = new Set<string>();
+    const queue = initialAssetUrls.map((u) => path.basename(u));
+    const staticImportRe = /\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?["'](\.\/[^"']+\.js)["']/g;
+    while (queue.length > 0) {
+      const chunkName = queue.shift()!;
+      if (eagerChunks.has(chunkName)) continue;
+      const fullPath = path.join(assetsDir, chunkName);
+      if (!fs.existsSync(fullPath)) continue;
+      eagerChunks.add(chunkName);
+      const code = fs.readFileSync(fullPath, 'utf8');
+      for (const m of code.matchAll(staticImportRe)) {
+        const dep = path.basename(m[1]);
+        if (!eagerChunks.has(dep)) queue.push(dep);
+      }
+    }
+
+    // Contract invariant (B10): NO heavyweight format/viewer/editor/PDF/CodeMirror/Tiptap/Mermaid/Chart code
+    // may be present anywhere in the eagerly loaded static import closure, regardless of chunk filenames.
+    const forbiddenChunkSignatures: Array<{ name: string; pattern: RegExp }> = [
+      { name: 'ArtifactWorkspace', pattern: /workspace-conflict-body|workspace-shell-header/ },
+      { name: 'PdfCanvasCore / pdfjs-dist', pattern: /pdfjs-dist|PDFWorker|getDocument\(/ },
+      { name: 'CodeMirror 6', pattern: /cm-editor|cm-scroller|EditorView/ },
+      { name: 'Tiptap / ProseMirror', pattern: /ProseMirror|tiptap/ },
+      { name: 'Mermaid', pattern: /mermaidAPI|flowchart-v2/ },
+      { name: 'Dagre diagram engine', pattern: /dagre.*graphlib|ranksep/ },
     ];
-    for (const assetUrl of initialAssetUrls) {
-      for (const pattern of forbiddenInitialPatterns) {
-        expect(pattern.test(assetUrl), `Heavy module ${assetUrl} must not be eagerly loaded in initial index.html`).toBe(false);
+    for (const chunkName of eagerChunks) {
+      const code = fs.readFileSync(path.join(assetsDir, chunkName), 'utf8');
+      for (const sig of forbiddenChunkSignatures) {
+        expect(
+          sig.pattern.test(code),
+          `Heavy module signature (${sig.name}) leaked into eagerly loaded chunk ${chunkName}`
+        ).toBe(false);
       }
     }
 
@@ -1275,6 +1395,7 @@ main().catch((err) => {
     const entryGzipKb = Number((zlib.gzipSync(entryRaw).length / 1024).toFixed(2));
     console.info('[PERF-03-BUNDLE-METRICS]', JSON.stringify({
       initialAssetCount: initialAssetUrls.length,
+      eagerStaticChunkCount: eagerChunks.size,
       entryGzipKb,
       totalAssetFiles: allAssets.length,
     }));

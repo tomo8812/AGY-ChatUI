@@ -76,7 +76,8 @@
   min-width:var(--rich-pc-minWidth,0);max-width:var(--rich-pc-maxWidth,100%);
   flex-grow:var(--rich-pc-flexGrow,0);flex-shrink:var(--rich-pc-flexShrink,1)
 }
-.rich-responsive-layout>.rich-responsive-box{
+.rich-responsive-layout>.rich-responsive-box,
+.rich-responsive-layout>div>.rich-responsive-box{
   align-items:var(--rich-pc-alignItems,stretch);justify-content:var(--rich-pc-justifyContent,normal);
   gap:var(--rich-pc-gap,8px);padding:var(--rich-pc-padding,0);flex-wrap:var(--rich-pc-flexWrap,nowrap)
 }
@@ -86,7 +87,8 @@
    min-width:var(--rich-mobile-minWidth,0);max-width:var(--rich-mobile-maxWidth,100%);
    flex-grow:var(--rich-mobile-flexGrow,0);flex-shrink:var(--rich-mobile-flexShrink,1)
  }
- .rich-responsive-layout>.rich-responsive-box{
+ .rich-responsive-layout>.rich-responsive-box,
+ .rich-responsive-layout>div>.rich-responsive-box{
    align-items:var(--rich-mobile-alignItems,stretch);justify-content:var(--rich-mobile-justifyContent,normal);
    gap:var(--rich-mobile-gap,8px);padding:var(--rich-mobile-padding,0);flex-wrap:var(--rich-mobile-flexWrap,nowrap)
  }

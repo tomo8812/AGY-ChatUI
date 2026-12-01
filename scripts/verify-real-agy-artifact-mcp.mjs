@@ -158,11 +158,82 @@ const blockId = /agy-rich:\/\/([0-9a-f-]{36})/i.exec(output.contentText)?.[1];
 assert(blockId, 'The reply did not include a rich_create reference.');
 const { block } = await api(`${chatPath}/rich-blocks/${blockId}`);
 assert(JSON.stringify(block.document).includes(marker), 'The returned rich block did not contain the test marker.');
-assert.equal(block.bindingState, 'confirmed_by_tool_call');
-assert.equal(block.confirmedMessageId, output.id);
-assert(output.richBlockIds?.includes(blockId));
-report('agent-reported exact inventory of all 21 tool names (no deprecated/extra tools) and Rich reference mixed with ordinary text');
+// Correlation-based 2-layer binding check (ACP-01 / B05):
+// Only require confirmed_by_tool_call & auto-attachment when real agy emitted a correlated tool call;
+// otherwise require non-confirmed state (no auto-attach) with explicit agy-rich:// reference in reply text.
+const richCreateCall = output.toolCalls?.find(
+  (call) => JSON.stringify([call.name, call.toolName]).includes('rich_create') && call.status === 'completed'
+);
+const hasCorrelatedRichCall = Boolean(
+  richCreateCall && JSON.stringify(richCreateCall.rawOutput ?? '').includes(blockId)
+);
+if (hasCorrelatedRichCall) {
+  assert.equal(block.bindingState, 'confirmed_by_tool_call');
+  assert.equal(block.confirmedMessageId, output.id);
+  assert(output.richBlockIds?.includes(blockId), 'Confirmed rich block must be listed in output.richBlockIds.');
+} else {
+  assert.notEqual(block.bindingState, 'confirmed_by_tool_call', 'Uncorrelated rich block must not be marked confirmed_by_tool_call.');
+  assert(!output.richBlockIds?.includes(blockId), 'Uncorrelated rich block must not auto-attach in output.richBlockIds.');
+  assert(output.contentText.includes(`agy-rich://${blockId}`), 'Uncorrelated rich block must rely on explicit agy-rich:// reference.');
+}
+report('agent-reported exact inventory of all 21 tool names, rich_capabilities contract, and correlation-consistent 2-layer Rich binding');
 
+// 2. Real target-pinned edit -> save -> edit_request_mark_applied -> persisted content verification (PIN-05 / MCP-15 / B05)
+const mdTargetOriginal = ['# Real AGY Target Edit', '', `TARGET_BEFORE_${nonce}`, 'Keep this line unchanged.'].join('\n');
+const mdTargetAfter = `TARGET_AFTER_${nonce}`;
+const { artifact: mdArt } = await api(`${chatPath}/artifacts`, {
+  relPath: `target-edit-${nonce}.md`,
+  content: mdTargetOriginal,
+});
+const mdRange = await api(`/api/files/${mdArt.id}/range?startLine=3&endLine=3&targetHashes=true`);
+assert(mdRange?.expectedSnippetHash, 'md_text_range target hash inspection must succeed.');
+const { request: mdEditReq } = await api(`${chatPath}/edit-requests`, {
+  targetKind: 'artifact',
+  artifactId: mdArt.id,
+  selector: {
+    kind: 'md_text_range',
+    baseRevision: mdArt.revision,
+    startLine: 3,
+    endLine: 3,
+    expectedSnippetHash: mdRange.expectedSnippetHash,
+    contextBeforeHash: mdRange.contextBeforeHash,
+    contextAfterHash: mdRange.contextAfterHash,
+    occurrenceIndex: mdRange.occurrenceIndex,
+  },
+  instruction: [
+    `Call edit_request_list and edit_request_get for request ${mdArt.id}.`,
+    `Then call artifact_capabilities and artifact_edit on artifact ${mdArt.id} (include editRequestIds) to replace line 3 "${`TARGET_BEFORE_${nonce}`}" with "${mdTargetAfter}".`,
+    `Finally call edit_request_mark_applied with the new revision and artifact_history to confirm revision 2.`,
+  ].join(' '),
+});
+const { requests: mdSentReqs } = await api(`${chatPath}/edit-requests/send-batch`, {
+  requestIds: [mdEditReq.id],
+  clientMessageId: crypto.randomUUID(),
+});
+const mdChatAfterSend = await api(chatPath);
+const mdSubmittedMsg = mdChatAfterSend.messages.find((m) => m.id === mdSentReqs[0].sentMessageId);
+assert(mdSubmittedMsg?.runId, 'Target edit batch submission must start an ACP run.');
+const { output: mdEditOut } = await waitForRun(mdSubmittedMsg.runId);
+assertToolCall(mdEditOut, 'edit_request_get');
+assertToolCall(mdEditOut, 'artifact_edit');
+assertToolCall(mdEditOut, 'edit_request_mark_applied');
+const mdUpdatedMeta = await api(`/api/files/${mdArt.id}`);
+assert.equal(mdUpdatedMeta.artifact.revision, 2, 'Target-pinned artifact_edit must advance revision to 2.');
+const mdUpdatedTextRes = await fetch(new URL(`/api/files/${mdArt.id}/content`, origin), {
+  headers: { cookie: AGY_REAL_TEST_COOKIE },
+  redirect: 'error',
+  signal: AbortSignal.timeout(15_000),
+});
+assert(mdUpdatedTextRes.ok, 'Updated markdown content fetch must succeed.');
+const mdUpdatedText = await mdUpdatedTextRes.text();
+assert(mdUpdatedText.includes(mdTargetAfter), 'Saved artifact content must contain the edited target text.');
+assert(mdUpdatedText.includes('Keep this line unchanged.'), 'Non-target lines must remain intact.');
+const mdReqListAfter = await api(`${chatPath}/edit-requests`);
+const mdReqAfter = mdReqListAfter.requests?.find((r) => r.id === mdEditReq.id);
+assert.equal(mdReqAfter?.status, 'applied_unverified', 'edit_request_mark_applied must transition request to applied_unverified.');
+report('real target-pinned edit -> save -> edit_request_mark_applied -> persisted content verification');
+
+// 3. Real MCP PDF point-crop visual access & artifact_render
 const { artifact } = await api(`${chatPath}/artifacts`, {
   relPath: `panel-${nonce}.pdf`, contentBase64: makeColorPdf(),
 });
@@ -207,6 +278,20 @@ const { output: normal } = await waitForRun(await send(`Give the exact reply ${n
 assert(normal.contentText.includes(normalMarker));
 assert(!normal.richBlockIds?.length && !normal.toolCalls?.length);
 report('ordinary ACP reply in an MCP-enabled session');
+
+// 4. Direct rich_create using eager tool definition without calling rich_capabilities first (A16)
+const directTitle = `Interactive Calculator ${nonce}`;
+const { output: directRich } = await waitForRun(await send(
+  `Create an interactive compound-interest calculator with sliders for principal and rate and a live KPI output titled "${directTitle}" using rich_create directly without calling rich_capabilities first. Include the returned agy-rich:// reference in your reply.`
+));
+assertToolCall(directRich, 'rich_create');
+assert(!directRich.toolCalls?.some((c) => JSON.stringify([c.name, c.toolName]).includes('rich_capabilities')),
+  'Direct rich_create turn should not require a preceding rich_capabilities call.');
+const directBlockId = /agy-rich:\/\/([0-9a-f-]{36})/i.exec(directRich.contentText)?.[1];
+assert(directBlockId, 'Direct rich_create reply must include agy-rich:// reference.');
+const { block: directBlock } = await api(`${chatPath}/rich-blocks/${directBlockId}`);
+assert.equal(directBlock.schemaVersion, 1);
+report('direct rich_create from eager native MCP definition without prior rich_capabilities call');
 
 if (AGY_REAL_TEST_RESUME_STATE) {
   assert(state.chat.acpSessionId);

@@ -46,7 +46,7 @@ export async function runExplicitRichActions(actions:readonly RichAction[],store
       }
       case 'open_artifact': {
         const id=boundedText(val(action.artifactIdExpr),200);
-        if(!host.authorizeArtifact(id)||!host.openArtifact)throw Error('ファイルを開けません。');
+        if(!id||id!==id.trim()||!host.authorizeArtifact(id)||!host.openArtifact)throw Error('ファイルを開けません。');
         await host.openArtifact(id);break;
       }
       case 'save_to_artifact': {

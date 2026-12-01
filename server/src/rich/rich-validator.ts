@@ -874,10 +874,13 @@ export function validateRichDocument(
           if (node.artifactId === undefined) {
             issues.push({ code: 'RICH_INVALID_SCHEMA', path: `${p}.artifactId`, message: 'media_asset(artifact) requires artifactId.', severity: 'error' });
           } else if (typeof node.artifactId === 'string') {
-            if (/^(?:https?:|data:|blob:|\/\/)/i.test(node.artifactId.trim())) {
+            const rawId = node.artifactId;
+            if (!rawId || rawId !== rawId.trim()) {
+              issues.push({ code: 'RICH_INVALID_SCHEMA', path: `${p}.artifactId`, message: 'media_asset.artifactId must be a non-empty trimmed artifact ID.', severity: 'error' });
+            } else if (/^(?:https?:|data:|blob:|\/\/)/i.test(rawId)) {
               issues.push({ code: 'RICH_FORBIDDEN_EXTERNAL_MEDIA', path: `${p}.artifactId`, message: 'External URLs are forbidden in media_asset.artifactId.', severity: 'error' });
             } else {
-              referencedArtifacts.add(node.artifactId.trim());
+              referencedArtifacts.add(rawId);
             }
           } else {
             checkRichValueStatic(node.artifactId, `${p}.artifactId`);
@@ -1682,15 +1685,22 @@ export function evaluateRichDynamicState(
             });
           }
         } else if (act.type === 'open_artifact') {
-          const artId = String(evaluateRichAst(plan.getAst(act.artifactIdExpr), ctx, budget) ?? '').trim();
-          if (artId) {
-            referencedArtifacts.add(artId);
-            localArtifacts.push(artId);
-            if (opts.authorizedArtifactIds && !opts.authorizedArtifactIds.has(artId)) {
+          const rawArtId = String(evaluateRichAst(plan.getAst(act.artifactIdExpr), ctx, budget) ?? '');
+          if (!rawArtId || rawArtId !== rawArtId.trim()) {
+            issues.push({
+              code: 'RICH_INVALID_SCHEMA',
+              path: `${ap}.artifactIdExpr`,
+              message: 'Evaluated open_artifact artifactId must be a non-empty trimmed artifact ID.',
+              severity: 'error',
+            });
+          } else {
+            referencedArtifacts.add(rawArtId);
+            localArtifacts.push(rawArtId);
+            if (opts.authorizedArtifactIds && !opts.authorizedArtifactIds.has(rawArtId)) {
               issues.push({
                 code: 'RICH_FORBIDDEN_ARTIFACT_REF',
                 path: `${ap}.artifactIdExpr`,
-                message: `Artifact '${artId}' is not authorized in this chat.`,
+                message: `Artifact '${rawArtId}' is not authorized in this chat.`,
                 severity: 'error',
               });
             }
@@ -1868,9 +1878,6 @@ export function evaluateRichDynamicState(
       } else if (node.type === 'node_edge_diagram') {
         const vertices = checkExpandedArray(evalField(node.nodes), p + '.nodes');
         const edges = checkExpandedArray(evalField(node.edges), p + '.edges');
-        if (vertices.length > 500 || edges.length > 1000) {
-          throw new RichExprError('RICH_EXPANDED_ARRAY_LIMIT_EXCEEDED', 'Diagram exceeds vertex/edge limits.', 422);
-        }
         const vertexIds = new Set<string>();
         const edgeIds = new Set<string>();
         for (const vertex of vertices) {
@@ -1922,15 +1929,22 @@ export function evaluateRichDynamicState(
         evalSvgScenePost(node, p, ctx);
       } else if (node.type === 'media_asset') {
         if (node.sourceKind === 'artifact' && node.artifactId !== undefined) {
-          const evaluated = String(evalField(node.artifactId) ?? '').trim();
-          if (/^(?:https?:|data:|blob:|\/\/)/i.test(evaluated)) {
+          const evaluated = String(evalField(node.artifactId) ?? '');
+          if (!evaluated || evaluated !== evaluated.trim()) {
+            issues.push({
+              code: 'RICH_INVALID_SCHEMA',
+              path: `${p}.artifactId`,
+              message: 'Evaluated media_asset artifactId must be a non-empty trimmed artifact ID.',
+              severity: 'error',
+            });
+          } else if (/^(?:https?:|data:|blob:|\/\/)/i.test(evaluated)) {
             issues.push({
               code: 'RICH_POST_EVAL_FORBIDDEN_MEDIA',
               path: `${p}.artifactId`,
               message: `Evaluated media_asset artifactId '${evaluated}' cannot be an external URL.`,
               severity: 'error',
             });
-          } else if (evaluated) {
+          } else {
             referencedArtifacts.add(evaluated);
             localArtifacts.push(evaluated);
             if (opts.authorizedArtifactIds && !opts.authorizedArtifactIds.has(evaluated)) {
