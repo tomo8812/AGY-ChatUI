@@ -207,9 +207,9 @@ export function recoverPendingCommits(host: CommitRecoveryHost): RecoveryReport 
     )
     .all() as Array<Record<string, unknown>>;
 
-  const syncExternal = (j: ArtifactCommitJournalRow, rootDir: string | null) => {
+  const syncExternal = (j: ArtifactCommitJournalRow, rootDir: string | null, artifactActive: boolean) => {
     if (!rootDir) throw new Error('Cannot resolve scope for commit recovery');
-    if (j.isCreate) {
+    if (j.isCreate && !artifactActive) {
       host.ingestExternalCreatedFileOnRecovery?.({
         userId: j.userId,
         scopeKind: j.scopeKind,
@@ -227,7 +227,7 @@ export function recoverPendingCommits(host: CommitRecoveryHost): RecoveryReport 
 
   const finishTerminal = (j: ArtifactCommitJournalRow, note: string, needsExternalSync: boolean) => {
     if (needsExternalSync) {
-      syncExternal(j, host.resolveScopeRootDir(j.userId, j.scopeKind, j.chatId, j.projectId));
+      syncExternal(j, host.resolveScopeRootDir(j.userId, j.scopeKind, j.chatId, j.projectId), false);
     }
     removeStageAndSync(j.privateStagePath);
     host.db.db.prepare('UPDATE artifact_commit_journal SET audit_note = ? WHERE commit_id = ?')
@@ -284,7 +284,7 @@ export function recoverPendingCommits(host: CommitRecoveryHost): RecoveryReport 
     }
     removeStageAndSync(j.privateStagePath);
     for (const env of envelopes) host.hub.broadcastPersistedEvent(env);
-    syncExternal(j, rootDir);
+    syncExternal(j, rootDir, true);
     host.db.db.prepare('DELETE FROM artifact_commit_journal WHERE commit_id = ?').run(j.commitId);
     report.rolledForward += 1;
   };
@@ -403,7 +403,7 @@ export function recoverPendingCommits(host: CommitRecoveryHost): RecoveryReport 
         removeStageAndSync(j.privateStagePath);
         for (const envelope of outbox) host.hub.broadcastPersistedEvent(envelope);
         if (!j.operationType.startsWith('delete_')) {
-          syncExternal(j, host.resolveScopeRootDir(j.userId, j.scopeKind, j.chatId, j.projectId));
+          syncExternal(j, host.resolveScopeRootDir(j.userId, j.scopeKind, j.chatId, j.projectId), true);
         }
         host.db.db.prepare('DELETE FROM artifact_commit_journal WHERE commit_id = ?').run(j.commitId);
         report.completedOutbox += 1;

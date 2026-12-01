@@ -598,6 +598,412 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     srv.ctx.artifactService.setStagingIsolationOverride(undefined);
   });
 
+  it('ARCH-05 (G07 complete T1..T7 pre/post & §3.2 matrix 7-invariant audit): verifies real file, revisions, DB, blobs+GC, journal, idempotency, and outbox across all stages and edge cases', async () => {
+    const srv = await createTestServer();
+    cleanups.push(srv.cleanup);
+
+    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice_g07_full', 'user:alice-g07-full@gmail.com');
+    const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'G07 Full Audit' })).data.chat.id;
+    const chat = srv.ctx.db.getChat(userId, chatId)!;
+    const blobManager = srv.ctx.artifactService.blobManager;
+
+    const allStages: CommitFaultStage[] = [
+      'before_T1', 'after_T1',
+      'before_T2', 'after_T2',
+      'before_T3', 'after_T3',
+      'before_T4', 'after_T4',
+      'before_T5', 'after_T5',
+      'before_T6', 'after_T6',
+      'before_T7', 'after_T7',
+    ];
+
+    const getIdemRow = (key: string) =>
+      srv.ctx.db.db
+        .prepare('SELECT status, response_json FROM artifact_idempotency WHERE user_id = ? AND idempotency_key = ?')
+        .get(userId, key) as { status: string; response_json: string | null } | undefined;
+
+    const getOutboxEvents = (artifactId: string) =>
+      srv.ctx.db.db
+        .prepare("SELECT event_type, payload_json FROM sync_events WHERE user_id = ? AND payload_json LIKE ? ORDER BY seq ASC")
+        .all(userId, `%${artifactId}%`) as Array<{ event_type: string; payload_json: string }>;
+
+    // 1. Exhaustive pre/post T1..T7 for CREATE across both isolation modes with full 7-invariant verification
+    for (const mode of ['bwrap_mount_isolated', 'non_isolated_same_uid'] as const) {
+      for (const stage of allStages) {
+        const relPath = `full-create-${mode}-${stage}.txt`;
+        const content = `create-${mode}-${stage}`;
+        const contentHash = sha256(content);
+        const idemKey = `idem-full-create-${mode}-${stage}`;
+        const absPath = path.join(chat.workspaceDir, relPath);
+
+        srv.ctx.artifactService.setStagingIsolationOverride(mode);
+        srv.ctx.artifactService.commitFaultHook = (s) => {
+          if (s === stage) throw new Error(`FULL_CREATE_${stage}`);
+        };
+        await expect(
+          srv.ctx.artifactService.createArtifact({
+            userId, scopeKind: 'chat', chatId, relPath,
+            content: Buffer.from(content, 'utf8'),
+            actorKind: 'user', actorId: userId,
+            idempotencyKey: idemKey,
+          })
+        ).rejects.toThrow(`FULL_CREATE_${stage}`);
+        srv.ctx.artifactService.commitFaultHook = undefined;
+
+        const jPre = srv.ctx.db.db
+          .prepare('SELECT commit_id, private_stage_path, artifact_id FROM artifact_commit_journal WHERE rel_path = ? ORDER BY created_at DESC LIMIT 1')
+          .get(relPath) as { commit_id: string; private_stage_path: string; artifact_id: string } | undefined;
+
+        await srv.ctx.artifactService.recoverOnStartup();
+        const secondRun = await srv.ctx.artifactService.recoverOnStartup();
+        expect(secondRun.commits.rolledForward + secondRun.commits.aborted + secondRun.commits.quarantined + secondRun.commits.completedOutbox).toBe(0);
+
+        if (jPre?.private_stage_path) {
+          expect(fs.existsSync(jPre.private_stage_path)).toBe(false);
+        }
+
+        const rawArtRows = srv.ctx.db.db
+          .prepare('SELECT id, lifecycle_state, revision, sha256, deleted_on_disk FROM artifacts WHERE user_id = ? AND chat_id = ? AND rel_path = ?')
+          .all(userId, chatId, relPath) as Array<{ id: string; lifecycle_state: string; revision: number; sha256: string; deleted_on_disk: number }>;
+
+        if (stage === 'before_T1') {
+          expect(fs.existsSync(absPath)).toBe(false);
+          expect(rawArtRows).toHaveLength(0);
+          expect(jPre).toBeUndefined();
+          expect(getIdemRow(idemKey)).toBeUndefined();
+        } else if (stage === 'after_T1' || stage === 'before_T2' || stage === 'after_T2' || stage === 'before_T3') {
+          expect(fs.existsSync(absPath)).toBe(false);
+          expect(rawArtRows).toHaveLength(0); // pending_create cleaned up
+          const jPost = srv.ctx.db.db.prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?').get(jPre!.commit_id) as { state: string };
+          expect(jPost.state).toBe('aborted');
+          expect(getIdemRow(idemKey)).toBeUndefined();
+          expect(getOutboxEvents(jPre!.artifact_id)).toHaveLength(0);
+        } else if (stage === 'after_T3' || stage === 'before_T4') {
+          // replacing(is_create=1) without target placed -> MUST quarantine (never aborted)
+          expect(fs.existsSync(absPath)).toBe(false);
+          expect(rawArtRows).toHaveLength(0);
+          const jPost = srv.ctx.db.db.prepare('SELECT state, new_blob_sha256 FROM artifact_commit_journal WHERE commit_id = ?').get(jPre!.commit_id) as { state: string; new_blob_sha256: string };
+          expect(jPost.state).toBe('ambiguous_quarantined');
+          expect(getIdemRow(idemKey)?.status).toBe('ambiguous_quarantined');
+          blobManager.runGcForUser(userId, srv.ctx.db);
+          expect(blobManager.hasBlob(userId, jPost.new_blob_sha256)).toBe(true);
+          expect(getOutboxEvents(jPre!.artifact_id)).toHaveLength(0);
+        } else {
+          // after_T4, before_T5, after_T5, before_T6, after_T6, before_T7, after_T7 -> active rev 1
+          expect(fs.existsSync(absPath)).toBe(true);
+          expect(sha256(fs.readFileSync(absPath))).toBe(contentHash);
+          expect(rawArtRows).toHaveLength(1);
+          expect(rawArtRows[0]).toMatchObject({ lifecycle_state: 'active', revision: 1, sha256: contentHash, deleted_on_disk: 0 });
+          const artId = rawArtRows[0].id;
+          const revs = srv.ctx.db.db
+            .prepare('SELECT revision, sha256, operation_type, actor_kind, actor_id FROM artifact_revisions WHERE artifact_id = ? ORDER BY revision ASC')
+            .all(artId) as Array<{ revision: number; sha256: string; operation_type: string; actor_kind: string; actor_id: string }>;
+          expect(revs).toEqual([{ revision: 1, sha256: contentHash, operation_type: 'create', actor_kind: 'user', actor_id: userId }]);
+          expect(blobManager.hasBlob(userId, contentHash)).toBe(true);
+          if (jPre) {
+            expect(srv.ctx.db.db.prepare('SELECT 1 FROM artifact_commit_journal WHERE commit_id = ?').get(jPre.commit_id)).toBeUndefined();
+          }
+          const idem = getIdemRow(idemKey);
+          expect(idem?.status).toBe('completed');
+          expect(idem?.response_json).toBeTruthy();
+          const outbox = getOutboxEvents(artId);
+          expect(outbox.some((e) => e.event_type === 'artifact.created')).toBe(true);
+        }
+      }
+    }
+
+    // 2. Exhaustive pre/post T1..T7 for UPDATE across both isolation modes with full 7-invariant verification
+    for (const mode of ['bwrap_mount_isolated', 'non_isolated_same_uid'] as const) {
+      for (const stage of allStages) {
+        const relPath = `full-upd-${mode}-${stage}.txt`;
+        const absPath = path.join(chat.workspaceDir, relPath);
+        const idemKey = `idem-full-upd-${mode}-${stage}`;
+        srv.ctx.artifactService.setStagingIsolationOverride(mode);
+        const base = await srv.ctx.artifactService.createArtifact({
+          userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+        });
+        const v1Hash = sha256('v1');
+        const v2Hash = sha256('v2');
+
+        srv.ctx.artifactService.commitFaultHook = (s) => {
+          if (s === stage) throw new Error(`FULL_UPD_${stage}`);
+        };
+        await expect(
+          srv.ctx.artifactService.replaceArtifactBytes({
+            userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+            actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2',
+            idempotencyKey: idemKey,
+          })
+        ).rejects.toThrow(`FULL_UPD_${stage}`);
+        srv.ctx.artifactService.commitFaultHook = undefined;
+
+        const jPre = srv.ctx.db.db
+          .prepare('SELECT commit_id, private_stage_path FROM artifact_commit_journal WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 1')
+          .get(base.artifact.id) as { commit_id: string; private_stage_path: string } | undefined;
+
+        await srv.ctx.artifactService.recoverOnStartup();
+        const secondRun = await srv.ctx.artifactService.recoverOnStartup();
+        expect(secondRun.commits.rolledForward + secondRun.commits.aborted + secondRun.commits.quarantined + secondRun.commits.completedOutbox).toBe(0);
+
+        if (jPre?.private_stage_path) {
+          expect(fs.existsSync(jPre.private_stage_path)).toBe(false);
+        }
+
+        const after = srv.ctx.db.getArtifact(userId, base.artifact.id)!;
+        const revs = srv.ctx.db.db
+          .prepare('SELECT revision, sha256, operation_type FROM artifact_revisions WHERE artifact_id = ? ORDER BY revision ASC')
+          .all(base.artifact.id) as Array<{ revision: number; sha256: string; operation_type: string }>;
+        const outbox = getOutboxEvents(base.artifact.id);
+
+        if (stage === 'before_T1') {
+          expect(sha256(fs.readFileSync(absPath))).toBe(v1Hash);
+          expect(after.revision).toBe(1);
+          expect(revs).toHaveLength(1);
+          expect(getIdemRow(idemKey)).toBeUndefined();
+          expect(outbox.filter((e) => e.event_type === 'artifact.updated')).toHaveLength(0);
+        } else if (stage === 'after_T1' || stage === 'before_T2' || stage === 'after_T2' || stage === 'before_T3') {
+          expect(sha256(fs.readFileSync(absPath))).toBe(v1Hash);
+          expect(after.revision).toBe(1);
+          expect(revs).toHaveLength(1);
+          const jPost = srv.ctx.db.db.prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?').get(jPre!.commit_id) as { state: string };
+          expect(jPost.state).toBe('aborted');
+          expect(getIdemRow(idemKey)).toBeUndefined();
+          expect(outbox.filter((e) => e.event_type === 'artifact.updated')).toHaveLength(0);
+        } else if (stage === 'after_T3' || stage === 'before_T4') {
+          expect(sha256(fs.readFileSync(absPath))).toBe(v1Hash);
+          expect(after.revision).toBe(1);
+          expect(revs).toHaveLength(1);
+          const jPost = srv.ctx.db.db.prepare('SELECT state, new_blob_sha256 FROM artifact_commit_journal WHERE commit_id = ?').get(jPre!.commit_id) as { state: string; new_blob_sha256: string };
+          if (mode === 'bwrap_mount_isolated') {
+            expect(jPost.state).toBe('aborted');
+            expect(getIdemRow(idemKey)).toBeUndefined();
+          } else {
+            expect(jPost.state).toBe('ambiguous_quarantined');
+            expect(getIdemRow(idemKey)?.status).toBe('ambiguous_quarantined');
+            blobManager.runGcForUser(userId, srv.ctx.db);
+            expect(blobManager.hasBlob(userId, jPost.new_blob_sha256)).toBe(true);
+          }
+          expect(outbox.filter((e) => e.event_type === 'artifact.updated')).toHaveLength(0);
+        } else {
+          // after_T4 .. after_T7 -> rolled forward / finalized to rev 2
+          expect(sha256(fs.readFileSync(absPath))).toBe(v2Hash);
+          expect(after.revision).toBe(2);
+          expect(after.sha256).toBe(v2Hash);
+          expect(revs).toEqual([
+            { revision: 1, sha256: v1Hash, operation_type: 'create' },
+            { revision: 2, sha256: v2Hash, operation_type: 'edit' },
+          ]);
+          expect(blobManager.hasBlob(userId, v1Hash)).toBe(true);
+          expect(blobManager.hasBlob(userId, v2Hash)).toBe(true);
+          if (jPre) {
+            expect(srv.ctx.db.db.prepare('SELECT 1 FROM artifact_commit_journal WHERE commit_id = ?').get(jPre.commit_id)).toBeUndefined();
+          }
+          expect(getIdemRow(idemKey)?.status).toBe('completed');
+          expect(outbox.some((e) => e.event_type === 'artifact.updated')).toBe(true);
+        }
+      }
+    }
+
+    // 3. Remaining §3.2 matrix edge cases with full 7-invariant checks
+    // 3a. prepared (is_create=1) + stage missing -> ambiguous_quarantined, pending_create deleted, blob preserved across GC
+    {
+      const relPath = 'edge-prep-create-stage-missing.txt';
+      const idemKey = 'idem-edge-prep-create-stage-missing';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      srv.ctx.artifactService.commitFaultHook = (s) => { if (s === 'after_T2') throw new Error('STOP'); };
+      await expect(srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('prep-c-miss', 'utf8'),
+        actorKind: 'user', actorId: userId, idempotencyKey: idemKey,
+      })).rejects.toThrow('STOP');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+      const jPre = srv.ctx.db.db.prepare('SELECT commit_id, private_stage_path, new_blob_sha256 FROM artifact_commit_journal WHERE rel_path = ? ORDER BY created_at DESC LIMIT 1').get(relPath) as { commit_id: string; private_stage_path: string; new_blob_sha256: string };
+      fs.unlinkSync(jPre.private_stage_path);
+      await srv.ctx.artifactService.recoverOnStartup();
+      expect((srv.ctx.db.db.prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?').get(jPre.commit_id) as { state: string }).state).toBe('ambiguous_quarantined');
+      expect(srv.ctx.db.db.prepare('SELECT 1 FROM artifacts WHERE user_id = ? AND chat_id = ? AND rel_path = ?').get(userId, chatId, relPath)).toBeUndefined();
+      expect(getIdemRow(idemKey)?.status).toBe('ambiguous_quarantined');
+      blobManager.runGcForUser(userId, srv.ctx.db);
+      expect(blobManager.hasBlob(userId, jPre.new_blob_sha256)).toBe(true);
+    }
+
+    // 3b. prepared (is_create=1) + external file created at target path -> ambiguous_quarantined + external file ingested
+    {
+      const relPath = 'edge-prep-create-ext-file.txt';
+      const idemKey = 'idem-edge-prep-create-ext-file';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      srv.ctx.artifactService.commitFaultHook = (s) => { if (s === 'after_T2') throw new Error('STOP'); };
+      await expect(srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('prep-c-intended', 'utf8'),
+        actorKind: 'user', actorId: userId, idempotencyKey: idemKey,
+      })).rejects.toThrow('STOP');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+      const jPre = srv.ctx.db.db.prepare('SELECT commit_id, private_stage_path, new_blob_sha256 FROM artifact_commit_journal WHERE rel_path = ? ORDER BY created_at DESC LIMIT 1').get(relPath) as { commit_id: string; private_stage_path: string; new_blob_sha256: string };
+      fs.writeFileSync(path.join(chat.workspaceDir, relPath), 'external-created-first');
+      await srv.ctx.artifactService.recoverOnStartup();
+      expect((srv.ctx.db.db.prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?').get(jPre.commit_id) as { state: string }).state).toBe('ambiguous_quarantined');
+      expect(fs.existsSync(jPre.private_stage_path)).toBe(false);
+      expect(getIdemRow(idemKey)?.status).toBe('ambiguous_quarantined');
+      blobManager.runGcForUser(userId, srv.ctx.db);
+      expect(blobManager.hasBlob(userId, jPre.new_blob_sha256)).toBe(true);
+      const ingested = srv.ctx.db.findArtifactByRelPath(userId, chatId, relPath);
+      expect(ingested).not.toBeNull();
+      expect(ingested!.sha256).toBe(sha256('external-created-first'));
+    }
+
+    // 3c. prepared (is_create=0) + stage missing -> ambiguous_quarantined, real file unchanged, blob preserved across GC
+    {
+      const relPath = 'edge-prep-upd-stage-missing.txt';
+      const idemKey = 'idem-edge-prep-upd-stage-missing';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => { if (s === 'after_T2') throw new Error('STOP'); };
+      await expect(srv.ctx.artifactService.replaceArtifactBytes({
+        userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+        actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2', idempotencyKey: idemKey,
+      })).rejects.toThrow('STOP');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+      const jPre = srv.ctx.db.db.prepare('SELECT commit_id, private_stage_path, new_blob_sha256 FROM artifact_commit_journal WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 1').get(base.artifact.id) as { commit_id: string; private_stage_path: string; new_blob_sha256: string };
+      fs.unlinkSync(jPre.private_stage_path);
+      await srv.ctx.artifactService.recoverOnStartup();
+      expect((srv.ctx.db.db.prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?').get(jPre.commit_id) as { state: string }).state).toBe('ambiguous_quarantined');
+      expect(getIdemRow(idemKey)?.status).toBe('ambiguous_quarantined');
+      expect(srv.ctx.db.getArtifact(userId, base.artifact.id)!.revision).toBe(1);
+      blobManager.runGcForUser(userId, srv.ctx.db);
+      expect(blobManager.hasBlob(userId, jPre.new_blob_sha256)).toBe(true);
+    }
+
+    // 3d. replacing (is_create=0) + stage tampered -> ambiguous_quarantined
+    {
+      const relPath = 'edge-repl-upd-stage-tampered.txt';
+      const idemKey = 'idem-edge-repl-upd-stage-tampered';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => { if (s === 'after_T3') throw new Error('STOP'); };
+      await expect(srv.ctx.artifactService.replaceArtifactBytes({
+        userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+        actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2', idempotencyKey: idemKey,
+      })).rejects.toThrow('STOP');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+      const jPre = srv.ctx.db.db.prepare('SELECT commit_id, private_stage_path, new_blob_sha256 FROM artifact_commit_journal WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 1').get(base.artifact.id) as { commit_id: string; private_stage_path: string; new_blob_sha256: string };
+      fs.writeFileSync(jPre.private_stage_path, 'tampered-in-replacing');
+      await srv.ctx.artifactService.recoverOnStartup();
+      expect((srv.ctx.db.db.prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?').get(jPre.commit_id) as { state: string }).state).toBe('ambiguous_quarantined');
+      expect(getIdemRow(idemKey)?.status).toBe('ambiguous_quarantined');
+      expect(fs.existsSync(jPre.private_stage_path)).toBe(false);
+      blobManager.runGcForUser(userId, srv.ctx.db);
+      expect(blobManager.hasBlob(userId, jPre.new_blob_sha256)).toBe(true);
+    }
+
+    // 3e. replacing (is_create=1) all non-matching variants -> MUST quarantine:
+    //     (i) stage present + target different ino, (ii) stage absent + target absent, (iii) stage absent + target different ino
+    for (const variant of ['stage_present_diff_ino', 'stage_absent_target_absent', 'stage_absent_diff_ino'] as const) {
+      const relPath = `edge-repl-create-${variant}.txt`;
+      const idemKey = `idem-edge-repl-create-${variant}`;
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      srv.ctx.artifactService.commitFaultHook = (s) => { if (s === 'after_T3') throw new Error('STOP'); };
+      await expect(srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from(`intended-${variant}`, 'utf8'),
+        actorKind: 'user', actorId: userId, idempotencyKey: idemKey,
+      })).rejects.toThrow('STOP');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+      const jPre = srv.ctx.db.db.prepare('SELECT commit_id, private_stage_path, new_blob_sha256 FROM artifact_commit_journal WHERE rel_path = ? ORDER BY created_at DESC LIMIT 1').get(relPath) as { commit_id: string; private_stage_path: string; new_blob_sha256: string };
+      if (variant === 'stage_present_diff_ino') {
+        fs.writeFileSync(path.join(chat.workspaceDir, relPath), 'different-ino-file');
+      } else if (variant === 'stage_absent_target_absent') {
+        fs.unlinkSync(jPre.private_stage_path);
+      } else {
+        fs.unlinkSync(jPre.private_stage_path);
+        fs.writeFileSync(path.join(chat.workspaceDir, relPath), 'different-ino-file');
+      }
+      await srv.ctx.artifactService.recoverOnStartup();
+      expect((srv.ctx.db.db.prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?').get(jPre.commit_id) as { state: string }).state).toBe('ambiguous_quarantined');
+      expect(srv.ctx.db.db.prepare('SELECT 1 FROM artifacts WHERE user_id = ? AND chat_id = ? AND rel_path = ?').get(userId, chatId, relPath)).toBeUndefined();
+      expect(fs.existsSync(jPre.private_stage_path)).toBe(false);
+      expect(getIdemRow(idemKey)?.status).toBe('ambiguous_quarantined');
+      blobManager.runGcForUser(userId, srv.ctx.db);
+      expect(blobManager.hasBlob(userId, jPre.new_blob_sha256)).toBe(true);
+    }
+
+    // 3f. file_replaced (is_create=0) + external subsequent deletion -> roll forward rev 2 + deleted_on_disk=1
+    {
+      const relPath = 'edge-t5-upd-ext-del.txt';
+      const idemKey = 'idem-edge-t5-upd-ext-del';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => { if (s === 'after_T5') throw new Error('STOP'); };
+      await expect(srv.ctx.artifactService.replaceArtifactBytes({
+        userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+        actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2', idempotencyKey: idemKey,
+      })).rejects.toThrow('STOP');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+      fs.unlinkSync(path.join(chat.workspaceDir, relPath));
+      await srv.ctx.artifactService.recoverOnStartup();
+      const after = srv.ctx.db.getArtifact(userId, base.artifact.id)!;
+      expect(after.revision).toBe(2);
+      expect(after.deletedOnDisk).toBe(true);
+      expect(getIdemRow(idemKey)?.status).toBe('completed');
+      expect(srv.ctx.db.db.prepare('SELECT 1 FROM artifact_commit_journal WHERE artifact_id = ?').get(base.artifact.id)).toBeUndefined();
+      expect(getOutboxEvents(base.artifact.id).some((e) => e.event_type === 'artifact.updated')).toBe(true);
+    }
+
+    // 3g. file_replaced (is_create=1) + external subsequent deletion -> roll forward rev 1 + deleted_on_disk=1
+    {
+      const relPath = 'edge-t5-create-ext-del.txt';
+      const idemKey = 'idem-edge-t5-create-ext-del';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      srv.ctx.artifactService.commitFaultHook = (s) => { if (s === 'after_T5') throw new Error('STOP'); };
+      await expect(srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('created-then-deleted', 'utf8'),
+        actorKind: 'user', actorId: userId, idempotencyKey: idemKey,
+      })).rejects.toThrow('STOP');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+      fs.unlinkSync(path.join(chat.workspaceDir, relPath));
+      await srv.ctx.artifactService.recoverOnStartup();
+      const after = srv.ctx.db.findArtifactByRelPath(userId, chatId, relPath)!;
+      expect(after).not.toBeNull();
+      expect(after.revision).toBe(1);
+      expect(after.lifecycleState).toBe('active');
+      expect(after.deletedOnDisk).toBe(true);
+      expect(getIdemRow(idemKey)?.status).toBe('completed');
+      expect(srv.ctx.db.db.prepare('SELECT 1 FROM artifact_commit_journal WHERE artifact_id = ?').get(after.id)).toBeUndefined();
+      expect(getOutboxEvents(after.id).some((e) => e.event_type === 'artifact.created')).toBe(true);
+    }
+
+    // 3h. file_replaced (is_create=1) + external subsequent modification -> roll forward rev 1 + external_sync rev 2
+    {
+      const relPath = 'edge-t5-create-ext-mod.txt';
+      const idemKey = 'idem-edge-t5-create-ext-mod';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      srv.ctx.artifactService.commitFaultHook = (s) => { if (s === 'after_T5') throw new Error('STOP'); };
+      await expect(srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('created-v1', 'utf8'),
+        actorKind: 'user', actorId: userId, idempotencyKey: idemKey,
+      })).rejects.toThrow('STOP');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+      fs.writeFileSync(path.join(chat.workspaceDir, relPath), 'modified-after-create');
+      await srv.ctx.artifactService.recoverOnStartup();
+      const after = srv.ctx.db.findArtifactByRelPath(userId, chatId, relPath)!;
+      expect(after.revision).toBe(2);
+      expect(after.sha256).toBe(sha256('modified-after-create'));
+      const revs = srv.ctx.db.db
+        .prepare('SELECT revision, sha256, operation_type FROM artifact_revisions WHERE artifact_id = ? ORDER BY revision ASC')
+        .all(after.id) as Array<{ revision: number; sha256: string; operation_type: string }>;
+      expect(revs).toEqual([
+        { revision: 1, sha256: sha256('created-v1'), operation_type: 'create' },
+        { revision: 2, sha256: sha256('modified-after-create'), operation_type: 'external_sync' },
+      ]);
+      expect(getIdemRow(idemKey)?.status).toBe('completed');
+    }
+
+    srv.ctx.artifactService.setStagingIsolationOverride(undefined);
+  });
+
   it('ARCH-06: coalesces concurrent idempotent writes, rejects key reuse mismatch (409), reverifies auth on replay, and cleans stale boot rows', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);

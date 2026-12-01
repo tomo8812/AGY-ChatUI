@@ -101,7 +101,7 @@ async function loginBrowser(page: Page, baseUrl: string, username: string, passw
 }
 
 test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewports, light/dark themes, RichBlockCard local vs explicit actions, & browser performance', async ({ page }, info) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const isMobileProject = info.project.name === 'iphone-webkit';
   const viewports = isMobileProject ? IPHONE_VIEWPORTS : PC_VIEWPORTS;
 
@@ -123,9 +123,9 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Viewport Audit Chat' });
     const chatId = chat.id;
 
-    // Seed all 14 Artifact formats (including 10-page landscape PDF & 300-row XLSX for G03 continuous viewing)
+    // Seed all 14 Artifact formats (including 25-page landscape PDF & 300-row XLSX for G03 continuous viewing & eviction)
     const landscapePdf = buildSyntheticPdf(
-      Array.from({ length: 10 }, (_, idx) => ({
+      Array.from({ length: 25 }, (_, idx) => ({
         width: 842,
         height: 595,
         label: `Landscape Report Page ${idx + 1}`,
@@ -256,6 +256,34 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
                       },
                     ],
                   },
+                  {
+                    id: 'audit-offscreen-spacer',
+                    type: 'stack',
+                    direction: 'col',
+                    children: Array.from({ length: 30 }, (_, idx) => ({
+                      id: `audit-spacer-note-${idx}`,
+                      type: 'note' as const,
+                      content: `Audit section ${idx + 1}: vertical spacing to place the dynamic SVG scene outside IntersectionObserver rootMargin.`,
+                    })),
+                  },
+                  {
+                    id: 'audit-offscreen-svg',
+                    type: 'svg_scene',
+                    viewBox: '0 0 320 60',
+                    elements: [
+                      {
+                        id: 'offscreen-bg',
+                        tag: 'rect',
+                        attrs: { x: 0, y: 0, width: 320, height: 60, rx: 6, fill: '#1e293b' },
+                      },
+                      {
+                        id: 'offscreen-label',
+                        tag: 'text',
+                        attrs: { x: 16, y: 36, fill: '#f8fafc', fontSize: 16 },
+                        textContent: { expr: 'concat("Offscreen Score: ", $computed.score)' },
+                      },
+                    ],
+                  },
                 ],
               },
               {
@@ -377,18 +405,68 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     const richInitialMs = Date.now() - richStart;
     expect(richInitialMs).toBeLessThan(10_000);
 
-    // --- G06 + G03/PERF-04: Local RichBlockCard interactions -> 0 HTTP API requests & 0 outbound WS frames ---
+    // --- G06 + G03/PERF-04: Local RichBlockCard interactions -> 0 HTTP API requests & 0 outbound WS frames,
+    //     real rAF rendering performance, and real IntersectionObserver offscreen pause/resume ---
     await page.waitForTimeout(200);
     recordingLocalInteraction = true;
+
+    // Ensure slider is in view and audit-offscreen-svg is well below viewport (>250px past fold) so IntersectionObserver pauses it
     const slider = richCard.locator('input[type="range"]').first();
+    await slider.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    const offscreenSvg = richCard.locator('[data-rich-node-id="audit-offscreen-svg"]').first();
+    const offscreenRectBefore = await offscreenSvg.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, vh: window.innerHeight, text: el.textContent ?? '' };
+    });
+    expect(offscreenRectBefore.top).toBeGreaterThan(offscreenRectBefore.vh + 220);
+    expect(offscreenRectBefore.text).toContain('Offscreen Score: 50');
+
+    // Measure actual browser requestAnimationFrame rendering intervals during 20 continuous slider updates
+    await page.evaluate(() => {
+      const win = window as unknown as { __rafDeltas?: number[]; __rafRunning?: boolean };
+      win.__rafDeltas = [];
+      win.__rafRunning = true;
+      let last = performance.now();
+      const step = (now: number) => {
+        win.__rafDeltas!.push(now - last);
+        last = now;
+        if (win.__rafRunning) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
     const sliderStart = Date.now();
     for (let v = 1; v <= 15; v++) {
       await slider.fill(String(v));
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
     }
     const sliderElapsedMs = Date.now() - sliderStart;
-    expect(sliderElapsedMs).toBeLessThan(5_000);
+    const rafStats = await page.evaluate(() => {
+      const win = window as unknown as { __rafDeltas?: number[]; __rafRunning?: boolean };
+      win.__rafRunning = false;
+      const deltas = (win.__rafDeltas ?? []).slice(1);
+      const sorted = [...deltas].sort((a, b) => a - b);
+      const median = sorted.length > 0 ? sorted[Math.floor(sorted.length / 2)] : 0;
+      const p95 = sorted.length > 0 ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0;
+      const severeJankFrames = deltas.filter((d) => d > 200).length;
+      return { count: deltas.length, median, p95, severeJankFrames };
+    });
+    expect(sliderElapsedMs).toBeLessThan(8_000);
+    expect(rafStats.count).toBeGreaterThanOrEqual(5);
+    expect(rafStats.median).toBeLessThan(80);
+    expect(rafStats.severeJankFrames).toBeLessThanOrEqual(2);
     await expect(richCard).toContainText('375 pts');
 
+    // Verify offscreen heavy SVG node did NOT re-render while outside viewport (IntersectionObserver paused it)
+    const offscreenTextWhilePaused = await offscreenSvg.evaluate((el) => el.textContent ?? '');
+    expect(offscreenTextWhilePaused).toContain('Offscreen Score: 50');
+
+    // Scroll offscreen SVG into view -> MUST immediately wake up and render latest state (375)
+    await offscreenSvg.scrollIntoViewIfNeeded();
+    await expect(offscreenSvg).toContainText('Offscreen Score: 375', { timeout: 5_000 });
+
+    // Return to top of richCard for remaining local controls
+    await slider.scrollIntoViewIfNeeded();
     const textInput = richCard.getByLabel('Local Note');
     await textInput.fill('Pure local edit');
     const checkbox = richCard.getByLabel('Include Bonus');
@@ -430,75 +508,115 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
     await page.keyboard.press('Escape');
     await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
 
-    // --- G04: Audit every supported viewport (PC 5 / iPhone 3) in both light & dark themes ---
-    for (const vp of viewports) {
-      const themes: Array<'light' | 'dark'> = ['light', 'dark'];
-      await page.setViewportSize({ width: vp.width, height: vp.height });
+    // --- G03 / PERF-06: Continuous viewing memory growth & release verification
+    //     (25-page PDF canvas eviction + 24M px pixel budget, 300-row XLSX, multiple RichBlockCards, + CDP JSHeapUsedSize on Chromium) ---
+    const cdp = !isMobileProject ? await page.context().newCDPSession(page) : null;
+    const measureJsHeapMb = async (): Promise<number | null> => {
+      if (!cdp) return null;
+      await cdp.send('HeapProfiler.enable');
+      await cdp.send('HeapProfiler.collectGarbage');
+      await cdp.send('Performance.enable');
+      const { metrics } = await cdp.send('Performance.getMetrics');
+      const used = metrics.find((m) => m.name === 'JSHeapUsedSize')?.value ?? 0;
+      return used / (1024 * 1024);
+    };
 
+    const baselineHeapMb = await measureJsHeapMb();
+    const passHeapsMb: number[] = [];
+
+    for (let pass = 0; pass < 2; pass++) {
+      // 1) Open 25-page landscape PDF and navigate across pages to exercise canvas eviction & 24M px budget
+      const pdfStart = Date.now();
+      const pdfPill = page.locator('.artifact-pill', { hasText: 'landscape-report.pdf' }).first();
+      await pdfPill.scrollIntoViewIfNeeded();
+      await pdfPill.click();
+      await page.locator('.artifact-workspace').first().waitFor({ state: 'visible', timeout: 10_000 });
+      await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
+      if (pass === 0) {
+        expect(Date.now() - pdfStart).toBeLessThan(15_000);
+      }
+
+      const nextBtn = page.locator('.pdf-nav-group').getByRole('button', { name: /次/ });
+      for (let step = 0; step < 12; step++) {
+        await nextBtn.click();
+        await page.waitForTimeout(60);
+      }
+      await expect(page.locator('.pdf-page-indicator')).toHaveText('13 / 25');
+      await page.waitForTimeout(250);
+
+      const pdfMemoryStats = await page.evaluate(() => {
+        const canvases = Array.from(document.querySelectorAll<HTMLCanvasElement>('.pdf-page-slot canvas'));
+        const liveCanvases = canvases.filter((c) => c.width > 0 && c.height > 0);
+        const totalBackingPixels = liveCanvases.reduce((sum, c) => sum + c.width * c.height, 0);
+        return {
+          totalSlots: document.querySelectorAll('.pdf-page-slot').length,
+          liveCanvasCount: liveCanvases.length,
+          totalBackingPixels,
+        };
+      });
+      expect(pdfMemoryStats.totalSlots).toBe(25);
+      expect(pdfMemoryStats.liveCanvasCount).toBeGreaterThan(0);
+      expect(pdfMemoryStats.liveCanvasCount).toBeLessThan(25); // Offscreen pages evicted/released
+      expect(pdfMemoryStats.totalBackingPixels).toBeLessThanOrEqual(24_000_000);
+
+      await page.keyboard.press('Escape');
+      await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
+
+      // 2) Open 300-row XLSX and scroll grid
+      const xlsxPill = page.locator('.artifact-pill', { hasText: 'large-sheet.xlsx' }).first();
+      await xlsxPill.scrollIntoViewIfNeeded();
+      await xlsxPill.click();
+      await expect(page.getByRole('dialog', { name: 'large-sheet.xlsx' })).toBeVisible({ timeout: 10_000 });
+      await page.waitForTimeout(150);
+      await page.keyboard.press('Escape');
+      await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
+
+      // 3) Browse both RichBlockCards including 500-row virtual table
+      await richCard.scrollIntoViewIfNeeded();
+      await richCard.getByRole('tab', { name: 'Large Table' }).click();
+      await expect(richCard).toContainText('Row 1');
+      await richCard.getByRole('tab', { name: 'Overview' }).click();
+      await richCard2.scrollIntoViewIfNeeded();
+      await expect(richCard2).toContainText('99.9%');
+
+      const afterPassHeap = await measureJsHeapMb();
+      if (afterPassHeap !== null) {
+        passHeapsMb.push(afterPassHeap);
+      }
+    }
+
+    if (baselineHeapMb !== null && passHeapsMb.length === 2) {
+      // Heap growth after GC stays bounded and does not leak monotonically across passes
+      expect(passHeapsMb[0] - baselineHeapMb).toBeLessThan(120);
+      expect(passHeapsMb[1] - passHeapsMb[0]).toBeLessThan(35);
+    }
+
+    // --- G04: Audit chat + RichBlockCards across EVERY supported viewport (PC 5 / iPhone 3) in BOTH light & dark themes ---
+    const themes: Array<'light' | 'dark'> = ['light', 'dark'];
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
       for (const theme of themes) {
         await page.evaluate((t) => {
           document.documentElement.dataset.theme = t;
         }, theme);
-        await page.waitForTimeout(80);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
-        const vpLabel = `${vp.name}-${theme}`;
         await assertNoLayoutViolations(page, {
           screen: 'chat-with-rich-block',
-          viewport: vpLabel,
+          viewport: `${vp.name}-${theme}`,
         });
-
-        // Open landscape PDF inside ArtifactWorkspace (UX-07) & measure initial display on first pass
-        const pdfStart = Date.now();
-        const pdfPill = page.locator('.artifact-pill', { hasText: 'landscape-report.pdf' }).first();
-        await pdfPill.scrollIntoViewIfNeeded();
-        await pdfPill.click();
-        await page.locator('.artifact-workspace').first().waitFor({ state: 'visible', timeout: 10_000 });
-        await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
-        const pdfDisplayMs = Date.now() - pdfStart;
-        expect(pdfDisplayMs).toBeLessThan(15_000);
-
-        // Legacy modal class must not exist anywhere in DOM (ARCH-12)
-        expect(await page.locator('.viewer-modal').count()).toBe(0);
-
-        // Native <dialog> ARIA role and accessible name must be present (UX-04)
-        const dialog = page.getByRole('dialog', { name: 'landscape-report.pdf' });
-        await expect(dialog).toBeVisible();
-
-        await assertNoLayoutViolations(page, {
-          screen: 'workspace-landscape-pdf',
-          viewport: vpLabel,
-          expectModal: true,
-          viewerKind: 'pdf',
-        });
-
-        // On first viewport light pass, page through 10-page PDF to verify bounded canvas count (G03/PERF-06)
-        if (vp.name === viewports[0].name && theme === 'light') {
-          for (let step = 0; step < 4; step++) {
-            await page.locator('.pdf-nav-group').getByRole('button', { name: /次/ }).click();
-            await page.waitForTimeout(100);
-          }
-          await expect(page.locator('.pdf-page-indicator')).toHaveText('5 / 10');
-          const canvasCount = await page.locator('.pdf-page-slot canvas').count();
-          expect(canvasCount).toBeGreaterThan(0);
-          expect(canvasCount).toBeLessThanOrEqual(10);
-        }
-
-        // Close via Escape keyboard shortcut (UX-04)
-        await page.keyboard.press('Escape');
-        await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
       }
     }
 
-    // --- G04 + G03: Audit ALL 14 formats in both light & dark themes (layout, ARIA dialog, Escape close) ---
-    await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
-    const formatChecks: Array<{ filename: string; viewerKind?: 'pdf' | 'default' }> = [
+    // --- G04: Audit ALL 14 formats across EVERY supported viewport (PC 5 / iPhone 3) in BOTH light & dark themes ---
+    const formatChecks: Array<{ filename: string; viewerKind?: 'pdf' | 'image' | 'svg' }> = [
       { filename: 'deck.pptx' },
       { filename: 'doc.docx' },
       { filename: 'large-sheet.xlsx' },
       { filename: 'metrics.csv' },
       { filename: 'landscape-report.pdf', viewerKind: 'pdf' },
-      { filename: 'chart.png' },
-      { filename: 'diagram.svg' },
+      { filename: 'chart.png', viewerKind: 'image' },
+      { filename: 'diagram.svg', viewerKind: 'svg' },
       { filename: 'preview.html' },
       { filename: 'summary.md' },
       { filename: 'sample.ts' },
@@ -507,28 +625,43 @@ test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewpor
       { filename: 'tone.wav' },
       { filename: 'blob.bin' },
     ];
-    for (const theme of ['light', 'dark'] as const) {
-      await page.evaluate((t) => {
-        document.documentElement.dataset.theme = t;
-      }, theme);
-      for (const fmt of formatChecks) {
-        const pill = page.locator('.artifact-pill', { hasText: fmt.filename }).first();
-        await pill.scrollIntoViewIfNeeded();
-        await pill.click();
-        const dialog = page.getByRole('dialog', { name: fmt.filename });
-        await expect(dialog).toBeVisible({ timeout: 10_000 });
-        if (fmt.viewerKind === 'pdf') {
-          await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
-        }
-        await assertNoLayoutViolations(page, {
-          screen: `format-${fmt.filename}`,
-          viewport: `${viewports[0].name}-${theme}`,
-          expectModal: true,
-          viewerKind: fmt.viewerKind,
-        });
-        await page.keyboard.press('Escape');
-        await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    for (const fmt of formatChecks) {
+      // Open at the tightest viewport for this device class
+      await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
+      await page.evaluate(() => {
+        document.documentElement.dataset.theme = 'light';
+      });
+      const pill = page.locator('.artifact-pill', { hasText: fmt.filename }).first();
+      await pill.scrollIntoViewIfNeeded();
+      await pill.click();
+
+      const dialog = page.getByRole('dialog', { name: fmt.filename });
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      expect(await page.locator('.viewer-modal').count()).toBe(0);
+      if (fmt.viewerKind === 'pdf') {
+        await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
       }
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        for (const theme of themes) {
+          await page.evaluate((t) => {
+            document.documentElement.dataset.theme = t;
+          }, theme);
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+          await assertNoLayoutViolations(page, {
+            screen: `format-${fmt.filename}`,
+            viewport: `${vp.name}-${theme}`,
+            expectModal: true,
+            viewerKind: fmt.viewerKind,
+          });
+        }
+      }
+
+      await page.keyboard.press('Escape');
+      await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
     }
   } finally {
     await server.cleanup();
