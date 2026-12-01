@@ -524,7 +524,7 @@ async function main() {
     const usedWeightAfterRelease = ctx.artifactService.governor.getUsedWeight();
     const postReleaseRun = await ctx.artifactService.governor.runWithBudget('python', async () => 'after-release-ok');
 
-    console.log(JSON.stringify({
+    console.log('__PERF01B_RESULT__:' + JSON.stringify({
       effectiveTotalMb,
       constrainedMb,
       memAvailableMb,
@@ -596,9 +596,10 @@ main().catch((err) => {
       { encoding: 'utf8', timeout: 75_000, stdio: ['ignore', 'pipe', 'pipe'] },
     );
 
-    const jsonLine = stdout.trim().split('\n').reverse().find((line) => line.startsWith('{') && line.endsWith('}'));
-    expect(jsonLine, 'Minimum deployment verification script must emit JSON result').toBeTruthy();
-    const metrics = JSON.parse(jsonLine!) as {
+    const resultPrefix = '__PERF01B_RESULT__:';
+    const resultLine = stdout.trim().split('\n').reverse().find((line) => line.startsWith(resultPrefix));
+    expect(resultLine, 'Minimum deployment verification script must emit prefixed JSON result').toBeTruthy();
+    const metrics = JSON.parse(resultLine!.slice(resultPrefix.length)) as {
       effectiveTotalMb: number;
       constrainedMb: number;
       memAvailableMb: number | null;
