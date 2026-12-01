@@ -33,10 +33,13 @@ Google の公式 CLI（[`agy`](https://antigravity.google)）を **無改変の�
 - **クロスデバイス・リアルタイム同期**
   - バックエンド主導のタスク実行・公平スケジューラ + SQLite (`node:sqlite` WAL) + 単調増分 `sinceSeq` 付き WebSocket リプレイにより、PC で送信した応答の途中から iPhone で参加したり、ツール承認カードをどちらの端末からでも競合安全（二重承認時 HTTP `409`）に操作できます。
 
-## Oracle Cloud Always Free (Ubuntu) 推奨構成
+## 最低導入条件とランタイム構成区分
 
-- **最推奨**: **`VM.Standard.A1.Flex` (Ampere ARM64, 最大 2 OCPU / 12 GB RAM — 月 1,500 OCPU時間・9,000 GB時間)** — 1台の **2 OCPU / 12 GB VM** に集約する構成が最適です。12 GB RAM は Node 24 サーバー・複数 `agy acp` ワーカー・`pdftoppm` に対して十分余裕がありますが、ローカルツール実行時は **2 コアの CPU がボトルネック** になりやすいため、ビルド作業を GitHub Actions 側に逃がしつつデフォルトを **`MAX_CONCURRENT_ACP=2`、`MAX_ACP_PER_USER=2`、`IDLE_WORKER_MS=600000`（10分）** に最適化し、`INSTALL_DOC_RUNTIME=auto`（デフォルト）によりメモリ十分な環境では隔離ドキュメントランタイム（`/opt/agy-doc-runtime`・LibreOffice・フォント含む）を自動整備します（`/etc/antigravity-chat/env` で `INSTALL_DOC_RUNTIME=0` 指定時はスキップ、`=1` 指定時はメモリ量に関わらず強制導入）。
-- **軽量単体向け**: **`VM.Standard.E2.1.Micro` (1/8 OCPU, 1 GB RAM)** — Actions 事前ビルドバンドル運用なら VM 上で `npm ci` / `vite build` を行わないため 1GB RAM でも更新負荷を抑えられます（`INSTALL_DOC_RUNTIME=auto` では低メモリ環境として追加導入を自動スキップします。実行時は `MAX_CONCURRENT_ACP=1`、`MAX_ACP_PER_USER=1`、`IDLE_WORKER_MS=180000` 推奨）。
+- **最低導入条件（`Base ChatUI`）**: **1 GB RAM / 1/8 OCPU**、GitHub Actions 事前ビルド済みバンドル（サーバー上で `npm ci` / `vite build` を行わない運用）、ACP 同時実行数 1（`MAX_CONCURRENT_ACP=1`、`MAX_ACP_PER_USER=1`）を動作保証の目標とします。通常チャット・ACP・既存閲覧・軽量リッチ UI・Pure-JS 形式編集・登録済み Pure-JS 対象指定が利用可能です。
+- **ランタイム自動導入プロファイル（`deploy/setup-doc-runtime.sh`）**: `INSTALL_DOC_RUNTIME=auto`（既定）時の RAM しきい値は自動導入プロファイルの判定基準であり、機器の推奨構成ではありません（`INSTALL_DOC_RUNTIME=0` / `compact` / `full` で明示上書き可能）。
+  - **`Base ChatUI`**（`auto` RAM `< 2.2 GiB` または追加ランタイム未導入）: 通常チャット、軽量リッチ UI 全機能、既存閲覧、Pure-JS 7 形式の直接編集・対象指定。
+  - **`Compact Doc Runtime`**（`auto` RAM `≥ 2.2 GiB` かつ `< 3.5 GiB`、または `INSTALL_DOC_RUNTIME=compact`）: 上記に加え Office / PDF / 画像 / メディアの隔離外部ワーカー処理。
+  - **`Full Runtime`**（`auto` RAM `≥ 3.5 GiB`、または `INSTALL_DOC_RUNTIME=full`）: 上記に加え HTML / Mermaid / Markdown の隔離ヘッドレス PNG 描画・検証。
 - 詳しい運用ノート（Tailscale Serve による HTTPS 公開と Ubuntu `iptables` 回避、7日間アイドル回収ルール、コンシューマ版 `oauth-personal` 利用規約上の注意）は [docs/architecture.md](docs/architecture.md) を参照してください。
 
 ## セットアップ ＆ ビルド

@@ -3,7 +3,7 @@ import type { RichDocumentV1 } from '../../shared/rich-schema.js';
 import { evaluateRichExpr } from '../src/rich/rich-expr-evaluator.js';
 import { validateRichDocument } from '../src/rich/rich-validator.js';
 import { RichStateStore } from '../../web/src/components/shared-ui/RichStateStore.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 function makeValidDoc(overrides: Partial<RichDocumentV1> = {}): RichDocumentV1 {
   return {
@@ -565,8 +565,8 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId: aliceId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice, userId: aliceId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
 
     const chat1 = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Chat 1' })).data.chat.id;
     const chat2 = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Chat 2' })).data.chat.id;
@@ -643,7 +643,7 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId: aliceId } = await registerAndBindAgy(srv.baseUrl, 'rich_lifecycle_alice', 'lifecycle-code');
+    const { client: alice, userId: aliceId } = await registerAndSeedAgy(srv, 'rich_lifecycle_alice', 'lifecycle-code');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich Lifecycle Chat' })).data.chat.id;
 
     const makePaddedDoc = (tag: string) => ({

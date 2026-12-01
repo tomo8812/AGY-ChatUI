@@ -13,7 +13,7 @@ import { loadConfig } from '../src/config.js';
 import { AppDatabase } from '../src/db/database.js';
 import { openContainedRegularFileNoFollow, PathContainmentError } from '../src/files/workspace.js';
 import { SyncHub } from '../src/sync/hub.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 function sha256(s: string | Buffer): string {
   return crypto.createHash('sha256').update(s).digest('hex');
@@ -64,7 +64,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'CrossFS' })).data.chat.id;
 
     // First create normally on same FS
@@ -93,7 +93,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
   it('recovers a retention-expired T6 event and preserves a T6 journal whose event was lost', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Outbox recovery' })).data.chat.id;
     const { db, artifactService } = srv.ctx;
     artifactService.commitFaultHook = stage => {
@@ -133,7 +133,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Faults' })).data.chat.id;
 
     const stages: CommitFaultStage[] = [
@@ -254,7 +254,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice_g07', 'user:alice-g07@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice_g07', 'user:alice-g07@gmail.com');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'G07 Matrix' })).data.chat.id;
     const chat = srv.ctx.db.getChat(userId, chatId)!;
 
@@ -602,7 +602,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice_g07_full', 'user:alice-g07-full@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice_g07_full', 'user:alice-g07-full@gmail.com');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'G07 Full Audit' })).data.chat.id;
     const chat = srv.ctx.db.getChat(userId, chatId)!;
     const blobManager = srv.ctx.artifactService.blobManager;
@@ -1008,7 +1008,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Idemp' })).data.chat.id;
 
     // Concurrent identical create requests with same idempotencyKey coalesce cleanly
@@ -1085,7 +1085,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const data = Buffer.from('uncommitted-blob-data-' + crypto.randomUUID(), 'utf8');
 
     const lease = srv.ctx.artifactService.blobManager.putBlobWithLease(userId, data);
@@ -1107,7 +1107,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'BatchDeps' })).data.chat.id;
 
     // Create shared CSS + two HTML parents (index.html and sibling.html)
@@ -1258,7 +1258,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const projId = (await alice.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'SpecProj' })).data.project.id;
 
     const fd = new FormData();
@@ -1326,7 +1326,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'UndoTest' })).data.chat.id;
 
     const c = await srv.ctx.artifactService.createArtifact({
@@ -1380,7 +1380,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'PinTests' })).data.chat.id;
 
     // 0. Binary rejects target_pin with 422 unsupported_by_format
@@ -1655,7 +1655,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const hello = await alice.connectWs({ clientId: 'sync-client-1' });
     expect(typeof hello.latestUserSeq).toBe('number');
 
@@ -1814,7 +1814,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'lock_alice', 'lock-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'lock_alice', 'lock-code');
     const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>('POST', '/api/chats', { title: 'Lock Chat' });
     const chatId = chatRes.data.chat.id;
     const workspaceDir = chatRes.data.chat.workspaceDir;
@@ -1872,7 +1872,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'batch_t6_alice', 't6-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'batch_t6_alice', 't6-code');
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Batch T6 Chat' });
     const chatId = chatRes.data.chat.id;
 
@@ -1969,7 +1969,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'proj_del_alice', 'projdel-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'proj_del_alice', 'projdel-code');
 
     // 1. Create project & upload ref.css
     const projRes = await alice.request<{ project: { id: string; storageDir: string } }>('POST', '/api/projects', {
@@ -2072,7 +2072,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'iso_alice', 'iso-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'iso_alice', 'iso-code');
     const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>('POST', '/api/chats', { title: 'Iso Chat' });
     const chatId = chatRes.data.chat.id;
     const workspaceDir = chatRes.data.chat.workspaceDir;
@@ -2155,7 +2155,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'auth_reverify_alice', 'auth-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'auth_reverify_alice', 'auth-code');
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Auth Chat' });
     const chatId = chatRes.data.chat.id;
     const created = await alice.request<{ artifact: { id: string } }>('POST', `/api/chats/${chatId}/artifacts`, {
@@ -2251,7 +2251,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'pptx_pin_alice', 'pptx-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'pptx_pin_alice', 'pptx-code');
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'PPTX Chat' });
     const chatId = chatRes.data.chat.id;
 
@@ -2425,7 +2425,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'del_rec_alice', 'delrec-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'del_rec_alice', 'delrec-code');
     const projRes = await alice.request<{ project: { id: string; storageDir: string } }>('POST', '/api/projects', {
       name: 'Delete Recovery Project',
     });
@@ -2555,7 +2555,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'dep_cons_alice', 'depcons-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'dep_cons_alice', 'depcons-code');
     const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>('POST', '/api/chats', {
       title: 'Dep Consistency Chat',
     });
@@ -2639,7 +2639,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'acp_trans_alice', 'acptrans-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'acp_trans_alice', 'acptrans-code');
     await alice.connectWs();
     cleanups.push(async () => alice.closeWs());
 
@@ -2697,7 +2697,7 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'del_id_alice', 'delid-code');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'del_id_alice', 'delid-code');
 
     // Helper: create a project with files
     const projRes = await alice.request<{ project: { id: string; storageDir: string } }>('POST', '/api/projects', {

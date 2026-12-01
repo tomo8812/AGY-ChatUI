@@ -6,7 +6,7 @@ import { getChatBrainHostDir } from '../src/acp/env-isolation.js';
 import { normalizeLinkCandidatePath } from '../src/files/link-resolver.js';
 import { mockArtifactBytes } from './mock-artifact-fixtures.js';
 import type { ArtifactRecord, MessageRecord } from '../src/types.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -32,8 +32,8 @@ describe('subagent artifact delivery across file formats and ACP channels', () =
   it('preserves links, bytes, metadata and isolation after end_turn across every content channel', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
     await alice.connectWs();
     cleanups.push(() => alice.closeWs());
     const chat = (await alice.request<{ chat: { id: string; workspaceDir: string } }>(

@@ -14,7 +14,7 @@ import {
   SANDBOX_WORKSPACE_MOUNT,
 } from '../src/acp/env-isolation.js';
 import { loadConfig } from '../src/config.js';
-import { createTestServer, registerAndBindAgy, TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
 function hasContiguousSlice(arr: string[], sub: string[]): boolean {
   for (let i = 0; i <= arr.length - sub.length; i++) {
@@ -37,7 +37,7 @@ describe('Draft Chat History Filtering & Workspace Sandbox', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs({ clientId: 'alice-draft-test' });
 
     const projRes = await alice.request<{ project: { id: string } }>('POST', '/api/projects', {
@@ -119,7 +119,7 @@ describe('Draft Chat History Filtering & Workspace Sandbox', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>(
@@ -334,7 +334,7 @@ describe('Draft Chat History Filtering & Workspace Sandbox', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>(
@@ -426,7 +426,7 @@ describe('Draft Chat History Filtering & Workspace Sandbox', () => {
     expect(anonBoot.data.authenticated).toBe(false);
     expect(anonBoot.data.sandbox).toBeNull();
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const authBoot = await alice.request<{
       authenticated: boolean;
       sandbox: { mode: string; active: boolean; backend: string } | null;
@@ -468,7 +468,7 @@ describe('Draft Chat History Filtering & Workspace Sandbox', () => {
     // API workspace check: chat-1 has generated artifact, chat-2 has none
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs({ clientId: 'alice-ws-iso' });
 
     const c1 = (await alice.request<{ chat: { id: string; workspaceDir: string } }>('POST', '/api/chats', { title: 'Chat 1' })).data.chat;

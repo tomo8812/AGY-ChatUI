@@ -11,7 +11,7 @@ import { AppDatabase } from '../src/db/database.js';
 import { normalizeLinkCandidatePath, resolveArtifactFile, resolveAuthorizedChatFileReference } from '../src/files/link-resolver.js';
 import { SyncHub } from '../src/sync/hub.js';
 import type { ArtifactRecord } from '../src/types.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -78,8 +78,8 @@ describe('native and legacy file links', () => {
   it('serves a file listed in generated through the screenshot link without requiring the brain source', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
     const createChat = async () => (await alice.request<{ chat: { id: string; workspaceDir: string } }>(
       'POST', '/api/chats', { title: 'Generated file link' }
     )).data.chat;
@@ -138,7 +138,7 @@ describe('native and legacy file links', () => {
   it('preserves uploaded filenames, MIME types and preview kinds when refreshing by ID or path', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const chat = (await alice.request<{ chat: { id: string; workspaceDir: string } }>(
       'POST', '/api/chats', { title: 'Attachment refresh' }
     )).data.chat;
@@ -171,7 +171,7 @@ describe('native and legacy file links', () => {
   it('keeps every streamed Markdown reference resolvable and delta offsets contiguous', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
     cleanups.push(() => alice.closeWs());
     const chat = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Stream links' })).data.chat;
@@ -234,8 +234,8 @@ describe('native and legacy file links', () => {
   it('resolves non-sensitive user profile files while blocking secrets, other chats, and other profiles', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice, userId: aliceId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob, userId: bobId } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice, userId: aliceId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob, userId: bobId } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
 
     const aliceChat = (await alice.request<{ chat: { id: string; workspaceDir: string } }>(
       'POST', '/api/chats', { title: 'Alice skills' }

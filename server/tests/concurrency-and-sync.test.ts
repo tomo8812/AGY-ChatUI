@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createTestServer, registerAndBindAgy, TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
 describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Recovery', () => {
   const cleanups: Array<() => Promise<void>> = [];
@@ -13,8 +13,8 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
 
   it('snapshot uses the same active-run priority across chats and excludes other users', async () => {
     const srv=await createTestServer();cleanups.push(srv.cleanup);
-    const {client:alice,userId}=await registerAndBindAgy(srv.baseUrl,'alice','user:alice@gmail.com');
-    const {client:bob,userId:bobId}=await registerAndBindAgy(srv.baseUrl,'bob','user:bob@gmail.com');
+    const {client:alice,userId}=await registerAndSeedAgy(srv,'alice','user:alice@gmail.com');
+    const {client:bob,userId:bobId}=await registerAndSeedAgy(srv,'bob','user:bob@gmail.com');
     const createChat=async(client:TestApiClient)=>(await client.request<{chat:{id:string}}>('POST','/api/chats',{})).data.chat.id;
     const a=await createChat(alice),b=await createChat(alice),other=await createChat(bob);
     const db=srv.ctx.db;
@@ -35,8 +35,8 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
 
     await alice.connectWs({ clientId: 'alice-dev1' });
     await bob.connectWs({ clientId: 'bob-dev1' });
@@ -74,7 +74,7 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: aliceA } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: aliceA } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await aliceA.connectWs({ clientId: 'alice-pc' });
 
     const chatId = (await aliceA.request<{ chat: { id: string } }>('POST', '/api/chats', {})).data.chat.id;
@@ -141,7 +141,7 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: devA, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: devA, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const devB = new TestApiClient(srv.baseUrl);
     await devB.request('POST', '/api/auth/login', { username: 'alice', password: 'password123' });
 
@@ -232,7 +232,7 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     expect(rootHtml.status).toBe(200);
     expect(await rootHtml.text()).toContain('<div id="root"></div>');
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs({ clientId: 'alice-cancel' });
 
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {})).data.chat.id;

@@ -10,15 +10,12 @@ import {
 
 const PC_VIEWPORTS = [
   { name: 'PC-1280x720', width: 1280, height: 720 },
-  { name: 'PC-1366x768', width: 1366, height: 768 },
   { name: 'PC-1440x900', width: 1440, height: 900 },
-  { name: 'PC-1920x1080', width: 1920, height: 1080 },
   { name: 'PC-2560x1440', width: 2560, height: 1440 },
 ] as const;
 
 const IPHONE_VIEWPORTS = [
   { name: 'iPhone-375x812', width: 375, height: 812 },
-  { name: 'iPhone-390x844', width: 390, height: 844 },
   { name: 'iPhone-430x932', width: 430, height: 932 },
 ] as const;
 

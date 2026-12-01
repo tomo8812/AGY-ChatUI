@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { expect, it, vi } from 'vitest';
 import { BUILTIN_ARTIFACT_TOOLS } from '../src/mcp/builtin-artifact-mcp.js';
 import { deriveAgyPermissionRule } from '../src/acp/client-manager.js';
-import { createTestServer, registerAndBindAgy, seedAuthenticatedMockProfile, TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, seedAuthenticatedMockProfile, TestApiClient } from './helpers/test-harness.js';
 
 const fullRuntimeDir = process.env.AGY_TEST_FULL_RUNTIME_DIR?.trim() || '';
 const canRunRealBwrap = Boolean(
@@ -41,9 +41,9 @@ async function createStrictRuntimeChat(srv: Awaited<ReturnType<typeof createTest
 }
 
 it('uses the native ACP HTTP transport and attaches only a completed rich_create receipt', async () => {
-  const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'richmcp', 'user:richmcp');
+    const { client, userId } = await registerAndSeedAgy(srv, 'richmcp', 'user:richmcp');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich MCP' });
     await client.connectWs({ clientId: 'rich-mcp-test' });
     const response = await client.request('POST', `/api/chats/${chat.id}/messages`, { text: '[MCP_RICH_CREATE]' });
@@ -59,9 +59,9 @@ it('uses the native ACP HTTP transport and attaches only a completed rich_create
 });
 
 it('does not promote a provisional binding when the turn finishes without a tool receipt', async () => {
-  const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'unattached', 'user:unattached');
+    const { client, userId } = await registerAndSeedAgy(srv, 'unattached', 'user:unattached');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Provisional block' });
     await client.connectWs({ clientId: 'unattached-mcp-test' });
     const response = await client.request('POST', `/api/chats/${chat.id}/messages`, { text: '[MCP_RICH_UNATTACHED]' });
@@ -79,9 +79,9 @@ it('does not promote a provisional binding when the turn finishes without a tool
 });
 
 it('enforces loopback headers, token revocation and boundaries over HTTP', async () => {
-  const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'mcpowner', 'user:mcpowner');
+    const { client, userId } = await registerAndSeedAgy(srv, 'mcpowner', 'user:mcpowner');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Current chat' });
     const { data: { chat: other } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Other chat' });
     const { artifact } = await srv.ctx.artifactService.createArtifact({
@@ -173,9 +173,9 @@ it.each([
   ['CHILD', 'confirmed_by_tool_call'],
   ['UNTRACKED', 'tentative_sole_turn'],
 ] as const)('uses ACP child-session provenance for %s notifications', async (mode, bindingState) => {
-  const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'richchild', 'user:richchild');
+    const { client, userId } = await registerAndSeedAgy(srv, 'richchild', 'user:richchild');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Child session' });
     await client.connectWs({ clientId: 'child-mcp-test' });
     const { data: { run } } = await client.request<{ run: { id: string } }>(
@@ -192,9 +192,9 @@ it.each([
 });
 
 it('binds a delayed completion to the turn that owns its tool call during a subsequent turn', async () => {
-  const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'richdelay', 'user:richdelay');
+    const { client, userId } = await registerAndSeedAgy(srv, 'richdelay', 'user:richdelay');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Delayed receipt' });
     await client.connectWs({ clientId: 'delayed-mcp-test' });
     const send = async (text: string) => {
@@ -219,9 +219,9 @@ it('binds a delayed completion to the turn that owns its tool call during a subs
 });
 
 it('keeps a created block provisional when the turn is cancelled before the ACP completion', async () => {
-  const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'richcancel', 'user:richcancel');
+    const { client, userId } = await registerAndSeedAgy(srv, 'richcancel', 'user:richcancel');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Cancelled receipt' });
     await client.connectWs({ clientId: 'cancelled-mcp-test' });
     const { data: { run } } = await client.request<{ run: { id: string } }>(
@@ -242,7 +242,7 @@ it.each(['load', 'resume'] as const)('restores the MCP connection via session/%s
   vi.stubEnv('MOCK_ACP_RESTORE_METHOD', method);
   const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'restoretest', 'user:restoretest');
+    const { client, userId } = await registerAndSeedAgy(srv, 'restoretest', 'user:restoretest');
     const newChat = async (title: string) => (
       await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title })
     ).data.chat.id;
@@ -293,9 +293,9 @@ it.each(['load', 'resume'] as const)('restores the MCP connection via session/%s
 }, 35_000);
 
 it('exports CSV to valid OOXML XLSX and renders real Markdown HTML in Base ChatUI without external workers', async () => {
-  const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'purejs', 'user:purejs');
+    const { client, userId } = await registerAndSeedAgy(srv, 'purejs', 'user:purejs');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Pure-JS Exports' });
 
     // 1. CSV -> XLSX in Base ChatUI + UTF-8/quote/column verify
@@ -373,9 +373,9 @@ it('exports CSV to valid OOXML XLSX and renders real Markdown HTML in Base ChatU
 });
 
 it('streams bounded ranges for large text/CSV artifacts without full-file reads and enforces runtime availability on Office/PDF readRange', async () => {
-  const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
+  const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'streamrange', 'user:streamrange');
+    const { client, userId } = await registerAndSeedAgy(srv, 'streamrange', 'user:streamrange');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Streaming Range' });
 
     // 1. ~3MB multi-line log/text artifact (40,000 lines)

@@ -14,7 +14,7 @@ import { readPptxSlideTargets, readPptxTargets } from '../src/artifacts/adapters
 import { targetSelectorSchema } from '../src/artifacts/target-selector-schema.js';
 import { computeTargetInspectionBudget } from '../src/artifacts/resource-governor.js';
 import { strToU8, zipSync } from 'fflate';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 function buildMinimalPptx(slideText: string): Buffer {
   const p = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -94,7 +94,7 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
     const srv = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     cleanups.push(srv.cleanup);
     const { ctx } = srv;
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'selector-user', 'user:selector@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'selector-user', 'user:selector@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Selector lifecycle' })).data.chat.id;
 
     // 1. All abolished kinds (including former rich_* selectors) are rejected by targetSelectorSchema
@@ -190,7 +190,7 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
     const srv = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     cleanups.push(srv.cleanup);
     const { ctx } = srv;
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'pptx-user', 'user:pptx@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'pptx-user', 'user:pptx@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'PPTX region' })).data.chat.id;
 
     const pptxV1 = buildMinimalPptx('Quarterly Review');
@@ -430,7 +430,7 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
     const srv = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     cleanups.push(srv.cleanup);
     const { ctx } = srv;
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'csv-large-user', 'user:csvlarge@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'csv-large-user', 'user:csvlarge@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Large CSV range' })).data.chat.id;
 
     // Build a ~720 KiB CSV (600 rows x 2 cols, well above the 512 KiB display response cap)

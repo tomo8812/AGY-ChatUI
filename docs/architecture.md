@@ -12,18 +12,21 @@ Absolute design boundaries upheld in every module:
 
 ---
 
-## 2. Oracle Cloud Always Free (Ubuntu) Evaluation & Sizing
+## 2. Minimum Deployment Condition & Runtime Profiles (Ubuntu)
 
-| Oracle Always Free Shape | Specs | Verdict for Antigravity Chat UI | Recommended Server Tuning |
-|---|---|---|---|
-| **`VM.Standard.A1.Flex` (Ampere ARM64)** | Up to **2 OCPUs, 12 GB RAM** (1,500 OCPU-hours & 9,000 GB-hours/month free), 200 GB total boot/block storage | **Strongly Recommended (provision as 1× 2 OCPU / 12 GB VM rather than splitting into two 1-OCPU VMs).** Official `agy` releases native `linux_arm64` binaries (glibc >= 2.28, supported on Ubuntu 22.04/24.04 LTS). **12 GB RAM** remains plenty for Ubuntu + Node 24 server + `vite build` + multiple `agy acp` workers (~150–350 MB each) + `pdftoppm`. **2 OCPUs** are the primary bottleneck if ACP workers invoke local builds/grep/LibreOffice in parallel, so capping concurrency at 2 keeps Web/WS/Tailscale responsive. | `MAX_CONCURRENT_ACP=2` (or `3` if streaming-only)<br>`MAX_ACP_PER_USER=2`<br>`IDLE_WORKER_MS=600000` (10m)<br>`INSTALL_LIBREOFFICE=0` (default) |
-| **`VM.Standard.E2.1.Micro` (AMD x86_64)** | **1/8 OCPU (2 vCPU burstable), 1 GB RAM** | **Possible only for lightweight single-user use.** Needs a 2 GB `/swapfile` (auto-configured by `deploy/ubuntu-setup.sh`), zero heavy conversion tools, and strict ACP worker cap so concurrent processes do not OOM. | `MAX_CONCURRENT_ACP=1`<br>`MAX_ACP_PER_USER=1`<br>`IDLE_WORKER_MS=180000` (3m)<br>`INSTALL_LIBREOFFICE=0` |
+- **Minimum Deployment Condition (`Base ChatUI`)**: **1 GB RAM / 1/8 OCPU**, prebuilt GitHub Actions bundle (no on-host `npm ci` / `vite build`), and ACP concurrency 1 (`MAX_CONCURRENT_ACP=1`, `MAX_ACP_PER_USER=1`, `IDLE_WORKER_MS=180000`, `INSTALL_DOC_RUNTIME=0` or `auto`). Normal chat, ACP, existing viewers, lightweight Rich UI, and Pure-JS artifact operations remain available without requiring additional runtimes.
+- **Automatic Document Runtime Profiles (`deploy/setup-doc-runtime.sh`)**: The RAM thresholds below are profile selection thresholds for `INSTALL_DOC_RUNTIME=auto` (overridable via `INSTALL_DOC_RUNTIME=0|compact|full`), not hardware recommendations.
 
-### Important Oracle Cloud Always Free Operational Notes
+| Runtime Profile | `INSTALL_DOC_RUNTIME=auto` Threshold | Additional Capabilities |
+|---|---|---|
+| **`Base ChatUI`** | RAM `< 2.2 GiB` (or runtime not installed) | Normal chat, ACP, existing viewers, Lightweight Rich UI, Pure-JS 7 formats editing & target selection |
+| **`Compact Doc Runtime`** | `2.2 GiB ≤` RAM `< 3.5 GiB` (or `compact`) | Isolated Office / PDF / Image / Media external workers |
+| **`Full Runtime`** | RAM `≥ 3.5 GiB` (or `full`) | Compact + isolated headless Chromium / `resvg` PNG rendering for HTML / Mermaid / Markdown |
+
+### Important Ubuntu / Cloud VM Operational Notes
 1. **Default Ubuntu iptables**: Oracle Ubuntu images ship with restrictive `iptables` rules in `/etc/iptables/rules.v4` blocking non-SSH inbound ports even if OCI Security Lists allow them. Using **Tailscale (`tailscale serve --bg http://127.0.0.1:3000`)** completely avoids opening any public TCP port on OCI or `iptables`, gives valid automatic HTTPS certificates (`https://<node>.tailnet.ts.net`) required for mobile Safari PWA & Secure cookies, and keeps access inside your tailnet.
 2. **Oracle Idle VM Reclamation**: Always Free VMs that stay below 20% CPU, network, AND (for A1) memory utilization continuously over a 7-day rolling window can be reclaimed by Oracle. Normal periodic Web/ACP usage keeps utilization healthy; keep backups off-VM and monitor Oracle Cloud notices.
-3. **ARM64 Capacity & Shape Sizing**: Always Free `VM.Standard.A1.Flex` allowance is 1,500 OCPU-hours and 9,000 GB-hours/month (equivalent to 2 OCPUs + 12 GB RAM running 24/7). Allocate all 2 OCPUs and 12 GB into a single VM so the Node server and ACP workers share both cores cleanly (avoid splitting into 1 OCPU/6 GB unless isolating workloads). Note that capacity can temporarily run out in popular regions (Tokyo/Osaka); retry during off-peak hours or bootstrap on `E2.1.Micro` first.
-4. **Zero Native C++ Addons**: This codebase intentionally uses Node 24 built-in `node:sqlite`, Python 3 stdlib `pty`, and Node `crypto.scrypt` so `npm ci` compiles zero native C++/Rust modules across ARM64 Ubuntu, x64 Ubuntu, Debian, and Windows.
+3. **Zero Native C++ Addons**: This codebase intentionally uses Node 24 built-in `node:sqlite`, Python 3 stdlib `pty`, and Node `crypto.scrypt` so `npm ci` compiles zero native C++/Rust modules across ARM64 Ubuntu, x64 Ubuntu, Debian, and Windows.
 
 ---
 

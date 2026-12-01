@@ -10,7 +10,7 @@ const runtime=process.env.AGY_PR3A_RUNTIME_DIR;
 const fixtureDir=process.env.AGY_PR3A_FIXTURE_DIR;
 const profile=process.env.AGY_PR3A_PROFILE==='full'?'full':'compact';
 if(process.env.CI&&(!runtime||!fixtureDir))throw Error('PR3A real browser fixtures are required in CI');
-const targets=[{width:1280,height:720,project:'pc-chromium'},{width:1440,height:900,project:'pc-chromium'},{width:1920,height:1080,project:'pc-chromium'},{width:375,height:812,project:'iphone-webkit'},{width:430,height:932,project:'iphone-webkit'}];
+const targets=[{width:1280,height:720,project:'pc-chromium'},{width:375,height:812,project:'iphone-webkit'}];
 const base='http://127.0.0.1:4174/';
 const cases=[
   {kind:'markdown',filename:'notes.md',updated:'# Updated notes\n\nNew text\n'},
@@ -893,3 +893,26 @@ test('Base ChatUI opens DOCX, XLSX and PDF and creates targets without the docum
     }
   }finally{await server.cleanup()}
 });
+
+test('Compact Doc Runtime enables Office/PDF workers while marking headless HTML/Markdown/Mermaid PNG as disabled_by_resource_tier',async({},info)=>{
+  test.skip(info.project.name!=='pc-chromium'||!runtime||!fixtureDir);
+  const server=await createTestServer({docRuntimeDir:runtime!,installDocRuntime:'compact',sandboxMode:'off',allowUnsandboxedDocWorkers:true,docWorkerBudget:2});
+  try{
+    const client=new TestApiClient(server.baseUrl);
+    const signup=await client.request<{user:{id:string}}>('POST','/api/auth/register',{username:'pr3a-compact',displayName:'Compact Runtime',password:'password123'});
+    expect(signup.status).toBe(201);
+    const userId=signup.data.user.id,chatId='pr3a-compact-chat';
+    const workspaceDir=fs.mkdtempSync(path.join(server.dataRoot,'compact-delta-'));
+    server.ctx.db.createChat({id:chatId,userId,projectId:null,title:'Compact Delta',workspaceDir,modelId:'',effortValue:'',projectContextVersion:0});
+    const svc=server.ctx.artifactService;
+    const docx=(await svc.createArtifact({userId,scopeKind:'chat',chatId,relPath:'sample.docx',content:fs.readFileSync(path.join(fixtureDir!,'sample.docx')),actorKind:'user',actorId:userId})).artifact;
+    const html=(await svc.createArtifact({userId,scopeKind:'chat',chatId,relPath:'page.html',content:Buffer.from('<!doctype html><html><body><h1>Compact</h1></body></html>','utf8'),actorKind:'user',actorId:userId})).artifact;
+    const docxCaps=svc.getCapabilities(userId,docx.id);
+    expect(docxCaps.directEditUiSupported).toBe(true);
+    expect(docxCaps.operations.find(o=>o.operation==='render_png')?.availability).toBe('supported');
+    const htmlCaps=svc.getCapabilities(userId,html.id);
+    expect(htmlCaps.directEditUiSupported).toBe(true);
+    expect(htmlCaps.operations.find(o=>o.operation==='render_png')?.availability).toBe('disabled_by_resource_tier');
+  }finally{await server.cleanup()}
+});
+

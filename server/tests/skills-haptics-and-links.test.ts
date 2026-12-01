@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AppDatabase } from '../src/db/database.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 function decryptAes128GcmPayload(params: {
   encryptedBody: Buffer;
@@ -55,13 +55,11 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId: aliceId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: alice, userId: aliceId } = await registerAndSeedAgy(srv,
       'alice',
       'user:alice@gmail.com'
     );
-    const { client: bob, userId: bobId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: bob, userId: bobId } = await registerAndSeedAgy(srv,
       'bob',
       'user:bob@gmail.com'
     );
@@ -215,7 +213,7 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs({ clientId: 'alice-haptic' });
     cleanups.push(() => alice.closeWs());
 
@@ -303,8 +301,7 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: alice, userId } = await registerAndSeedAgy(srv,
       'alice',
       'user:alice@gmail.com'
     );
@@ -368,8 +365,7 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: alice, userId } = await registerAndSeedAgy(srv,
       'alice',
       'user:alice@gmail.com'
     );

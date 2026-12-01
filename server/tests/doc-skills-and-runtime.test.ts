@@ -30,7 +30,7 @@ import {
   readProfileDisabledBuiltins,
   resolveActiveBuiltinSkillsForProfile,
 } from '../src/skills/builtin-skills.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 function writeSkillDir(
   parentDir: string,
@@ -124,8 +124,8 @@ describe('Anthropic doc skills and runtime isolation', () => {
     const srv = await createTestServer({ builtinSkillsDir });
 
     try {
-      const alice = await registerAndBindAgy(srv.baseUrl, 'alice_doc', 'alice-doc');
-      const bob = await registerAndBindAgy(srv.baseUrl, 'bob_doc', 'bob-doc');
+      const alice = await registerAndSeedAgy(srv, 'alice_doc', 'alice-doc');
+      const bob = await registerAndSeedAgy(srv, 'bob_doc', 'bob-doc');
 
       // 1. Both users see Built-in skills with origin='builtin', zero files copied to profileDir
       const aliceList1 = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
@@ -350,7 +350,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
     const srv = await createTestServer({ builtinSkillsDir });
 
     try {
-      const alice = await registerAndBindAgy(srv.baseUrl, 'alice_migrate', 'alice-mig');
+      const alice = await registerAndSeedAgy(srv, 'alice_migrate', 'alice-mig');
       const aliceProfile = srv.ctx.db.getAgyProfile(alice.userId)!;
       const enabledDir = path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills');
       const disabledDir = path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills-disabled');

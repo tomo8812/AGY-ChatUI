@@ -7,7 +7,7 @@ import { MermaidAdapter } from '../src/artifacts/adapters/mermaid-adapter.js';
 import { SvgAdapter } from '../src/artifacts/adapters/svg-adapter.js';
 import { sha256Text, type FormatAdapter } from '../src/artifacts/adapters/base.js';
 import type { AdapterOperation } from '../src/artifacts/types.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const meta = { filename: 'test', relPath: 'test', mimeType: 'text/plain' };
 const apply = (adapter: FormatAdapter, source: string, operations: AdapterOperation[]) =>
@@ -157,7 +157,7 @@ describe('Pure-JS artifact structure edits', () => {
   it('publishes editable operations and commits through the revision and dependency path', async () => {
     const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
     try {
-      const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'structured', 'user:structured');
+      const { client, userId } = await registerAndSeedAgy(srv, 'structured', 'user:structured');
       const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Structure edits' });
       const { artifact } = await srv.ctx.artifactService.createArtifact({
         userId, scopeKind: 'chat', chatId: chat.id, relPath: 'document.html',

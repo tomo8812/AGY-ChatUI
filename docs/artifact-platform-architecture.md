@@ -82,11 +82,13 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ### 4.1 3 実行プロファイルと `ResourceGovernor`
 
-| プロファイル | 条件 | 利用可能な機能 |
+最低導入条件は **`Base ChatUI`（1 GB RAM / 1/8 OCPU、事前ビルド済みバンドル、ACP 同時実行数 1）** とする。下表の RAM 数値は `deploy/setup-doc-runtime.sh` の自動導入プロファイル判定しきい値（`INSTALL_DOC_RUNTIME=0|compact|full` で上書き可能）であり、機器の推奨構成ではない。
+
+| プロファイル | 条件（`auto` しきい値） | 利用可能な機能 |
 | --- | --- | --- |
-| **`Base ChatUI`** | RAM `< 2.2GB` または `/opt/agy-doc-runtime` 未導入 | 通常チャット、軽量リッチ UI 全機能、Pure-JS Artifact（Markdown/Code/CSV/SVG/Diff/Mermaid/HTML/Media 閲覧・編集）、Pure-JS 構造読取・対象指定、既存 PPTX→PDF 閲覧非退行 |
-| **`Compact Runtime`** | Python venv + LibreOffice + Poppler + Pandoc + qpdf + ffmpeg | 上記に加え PPTX/DOCX/XLSX/PDF/画像/メディアの高度解析・編集・描画・検証・変換 |
-| **`Full Runtime`** | `Compact Runtime` + 隔離 Chromium + resvg | 上記に加え HTML/Mermaid のサーバー側ヘッドレス描画・レイアウト検証 |
+| **`Base ChatUI`** | RAM `< 2.2 GiB` または `/opt/agy-doc-runtime` 未導入 | 通常チャット、軽量リッチ UI 全機能、Pure-JS Artifact（Markdown/Code/CSV/SVG/Diff/Mermaid/HTML/Media 閲覧・編集）、Pure-JS 構造読取・対象指定、既存 PPTX→PDF 閲覧非退行 |
+| **`Compact Doc Runtime`** | `2.2 GiB ≤` RAM `< 3.5 GiB`（Python venv + LibreOffice + Poppler + Pandoc + qpdf + ffmpeg） | 上記に加え PPTX/DOCX/XLSX/PDF/画像/メディアの高度解析・編集・描画・検証・変換 |
+| **`Full Runtime`** | RAM `≥ 3.5 GiB`（`Compact Doc Runtime` + 隔離 Chromium + resvg） | 上記に加え HTML/Mermaid/Markdown のサーバー側ヘッドレス描画・レイアウト検証 |
 
 - `ResourceGovernor`（`server/src/artifacts/resource-governor.ts`）は外部ワーカーの重み付き同時実行予算（`libreoffice`/`chromium` 重み 2、`python`/`ffmpeg`/`resvg` 重み 1）と `/proc/meminfo` 空きメモリ保護を独立管理し、ACP `ExecutionScheduler` に一切干渉しない。
 - `DocWorkerSandbox`（`server/src/artifacts/sandbox-worker.ts`）は `bwrap --unshare-all --unshare-net`・RLIMIT（標準タイムアウト `600,000ms`、大規模エクスポート `1,800,000ms`、出力ファイル上限 `512MB`、Zip 展開総量 `512MB`）・一時ディレクトリ隔離・出力 `NOFOLLOW` 検証で外部ワーカーを隔離する。

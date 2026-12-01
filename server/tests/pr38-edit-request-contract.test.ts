@@ -14,7 +14,7 @@ import { readPptxSlideTargets } from '../src/artifacts/adapters/ooxml-target.js'
 import { strToU8, zipSync } from 'fflate';
 import { buildSyntheticPng } from '../../e2e/fixtures/syntheticAssets.js';
 import { loadConfig } from '../src/config.js';
-import { createTestServer, registerAndBindAgy, seedAuthenticatedMockProfile, TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, seedAuthenticatedMockProfile, TestApiClient } from './helpers/test-harness.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMFAAAAAASUVORK5CYII=', 'base64');
@@ -28,7 +28,7 @@ it('validates source pins through REST, rolls back reorder and state events, and
   const srv = await createTestServer();
   cleanups.push(srv.cleanup);
   const { ctx } = srv;
-  const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+  const { client, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
   const { data: { chat: { id: chatId } } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Edit requests' });
   const base = `/api/chats/${chatId}/edit-requests`;
   const { artifact } = await ctx.artifactService.createArtifact({
@@ -215,7 +215,7 @@ it('uses Base ChatUI media duration and verifies the exact time range against so
   const srv = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
   cleanups.push(srv.cleanup);
   const { ctx } = srv;
-  const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+  const { client, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
   const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Media target' })).data.chat.id;
   const wav = Buffer.alloc(44 + 16_000);
   wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4);
@@ -273,7 +273,7 @@ it('validates persisted rich state and rejects abolished rich_block edit request
   const srv = await createTestServer();
   cleanups.push(srv.cleanup);
   const { ctx } = srv;
-  const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+  const { client, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
   const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich targets' })).data.chat.id;
   const rows = [{ name: 'first', value: 'same' }, { name: 'second', value: 'same' }];
   const document = { schemaVersion: 1, state: { items: rows }, root: {
@@ -307,7 +307,7 @@ it('returns a verified PPTX point crop as an MCP image and retains the target in
   const srv = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
   cleanups.push(srv.cleanup);
   const { ctx } = srv;
-  const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'pptx-pin', 'user:pptx-pin@gmail.com');
+  const { client, userId } = await registerAndSeedAgy(srv, 'pptx-pin', 'user:pptx-pin@gmail.com');
   const { data: { chat: { id: chatId } } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'PPTX region' });
   const p = 'http://schemas.openxmlformats.org/presentationml/2006/main';
   const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

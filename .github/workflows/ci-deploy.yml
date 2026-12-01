@@ -90,6 +90,12 @@ jobs:
             --version "${{ steps.ver.outputs.version }}" \
             --sha "${{ steps.ver.outputs.short_sha }}"
 
+      - name: Cache Python document test wheels
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-doc-tests-${{ runner.os }}-v1
+
       - name: Setup Python document test runtime
         run: |
           sudo apt-get update
@@ -256,6 +262,12 @@ jobs:
       - name: Build web production bundle
         run: npm --workspace=web run build
 
+      - name: Cache Python document test wheels
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-doc-tests-${{ runner.os }}-v1
+
       - name: Prepare real document fixtures for browser integration
         run: |
           sudo apt-get update
@@ -268,14 +280,10 @@ jobs:
           echo "AGY_PR3A_RUNTIME_DIR=${RUNNER_TEMP}/pr3a-runtime" >> "$GITHUB_ENV"
           echo "AGY_PR3A_FIXTURE_DIR=${RUNNER_TEMP}/pr3a-fixtures" >> "$GITHUB_ENV"
 
-      - name: Run mechanical UI layout & zoom tests
-        run: npm run test:ui
-
-      - name: Repeat PR3A real-file operations with Full Runtime
-        if: success() || failure()
+      - name: Run mechanical UI layout, zoom & real-file integration tests
         env:
           AGY_PR3A_PROFILE: full
-        run: npm run test:ui -- e2e/pr3a-real.spec.ts --output=test-results-full
+        run: npm run test:ui
 
       - name: Upload PR3A browser captures
         if: always()
@@ -285,8 +293,6 @@ jobs:
           path: |
             test-results/**/*.png
             test-results/**/pr3a-evidence.json
-            test-results-full/**/*.png
-            test-results-full/**/pr3a-evidence.json
           retention-days: 7
           if-no-files-found: ignore
 

@@ -5,7 +5,7 @@ import { TARGET_SELECTOR_REGISTRY } from '../../shared/target-selection-registry
 import type { RichDocumentV1 } from '../../shared/rich-schema.js';
 import { ArtifactError } from '../src/artifacts/errors.js';
 import { replaceLineRangePreservingLineEndings } from '../src/artifacts/adapters/base.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const cleanups: Array<() => Promise<void>> = [];
@@ -94,7 +94,7 @@ describe('PR3B Full Format Expansion, Target Selection, Project Working Copy & C
     const srv = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     cleanups.push(srv.cleanup);
     const { ctx } = srv;
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'pr3b-targets', 'user:pr3b-targets@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'pr3b-targets', 'user:pr3b-targets@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'PR3B Targets' })).data.chat.id;
 
     // 1. Image (image_pin & image_rect) + PIN-02 Case 1 (same-dimension replacement)
@@ -282,7 +282,7 @@ describe('PR3B Full Format Expansion, Target Selection, Project Working Copy & C
     const srv = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     cleanups.push(srv.cleanup);
     const { ctx } = srv;
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'pr3b-rich', 'user:pr3b-rich@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'pr3b-rich', 'user:pr3b-rich@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich Target Chat' })).data.chat.id;
 
     const doc: RichDocumentV1 = {
@@ -359,7 +359,7 @@ describe('PR3B Full Format Expansion, Target Selection, Project Working Copy & C
     const srv = await createTestServer({ installDocRuntime: 'off', sandboxMode: 'off', allowUnsandboxedDocWorkers: false });
     cleanups.push(srv.cleanup);
     const { ctx } = srv;
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'pr3b-proj', 'user:pr3b-proj@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'pr3b-proj', 'user:pr3b-proj@gmail.com');
 
     const projRes = await client.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'Spec Project' });
     const projectId = projRes.data.project.id;

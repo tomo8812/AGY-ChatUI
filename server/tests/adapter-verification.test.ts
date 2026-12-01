@@ -9,7 +9,7 @@ import { MarkdownAdapter } from '../src/artifacts/adapters/markdown-adapter.js';
 import { SvgAdapter } from '../src/artifacts/adapters/svg-adapter.js';
 import { MAX_TEXT_VERIFY_BYTES, MAX_VERIFY_DIAGNOSTICS } from '../src/artifacts/adapters/text-verification.js';
 import type { AdapterVerifyResult } from '../src/artifacts/types.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const code = new CodeAdapter();
 const html = new HtmlAdapter();
@@ -266,7 +266,7 @@ describe('HTML syntax, revision references and viewer CSP', () => {
   it('keeps revision manifest results separate from what the sandbox will load', async () => {
     const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
     try {
-      const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'htmlverify', 'user:htmlverify');
+      const { client, userId } = await registerAndSeedAgy(srv, 'htmlverify', 'user:htmlverify');
       const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'HTML Verify' });
       const create = (relPath: string, content: Buffer) => srv.ctx.artifactService.createArtifact({
         userId, scopeKind: 'chat', chatId: chat.id, relPath, content, actorKind: 'user',
@@ -298,7 +298,7 @@ describe('HTML syntax, revision references and viewer CSP', () => {
     let browser: Browser | undefined;
     try {
       browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH, args: ['--no-sandbox'] });
-      const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'browserverify', 'user:browserverify');
+      const { client, userId } = await registerAndSeedAgy(srv, 'browserverify', 'user:browserverify');
       const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'CSP' });
       const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLj0AAAAASUVORK5CYII=';
       const { artifact } = await srv.ctx.artifactService.createArtifact({

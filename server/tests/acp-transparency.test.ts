@@ -7,7 +7,7 @@ import type { AcpConfigOption, MessageRecord } from '../src/types.js';
 import { PathContainmentError, resolveContainedWriteTarget, supportsWorkspaceTextWrites, writeWorkspaceTextFile } from '../src/files/workspace.js';
 import { getMessageActivity } from '../../web/src/utils/messageActivity.js';
 import { newerMessage } from '../../web/src/utils/messageSnapshot.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -22,7 +22,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
   it('passes the saved agent mode to new sessions and leaves restored sessions to ACP', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     type ChatResponse = {
       chat: { id: string };
       sessionOptions: { configOptions: AcpConfigOption[] } | null;
@@ -68,7 +68,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
   it.skipIf(!supportsWorkspaceTextWrites)('relays native ACP permission requests and replays activity in ACP order', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await client.connectWs();
 
     const { data: { chat } } = await client.request<{ chat: { id: string; workspaceDir: string } }>(
@@ -179,7 +179,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>(
@@ -255,7 +255,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>(
@@ -318,7 +318,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {
@@ -361,7 +361,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {
@@ -460,7 +460,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {
@@ -638,7 +638,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     // Register known MCP server for Alice with cached discovered tool `safe_fetch`
@@ -724,7 +724,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {
@@ -988,7 +988,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alicebgelicit', 'user:alice-bg-elicit');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alicebgelicit', 'user:alice-bg-elicit');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {

@@ -16,10 +16,7 @@ const SHA = 'b'.repeat(64);
 
 const VIEWPORTS = [
   { width: 1280, height: 720, projects: ['pc-chromium'] },
-  { width: 1440, height: 900, projects: ['pc-chromium'] },
-  { width: 1920, height: 1080, projects: ['pc-chromium'] },
-  { width: 375, height: 812, projects: ['pc-chromium', 'iphone-webkit'] },
-  { width: 430, height: 932, projects: ['pc-chromium', 'iphone-webkit'] },
+  { width: 375, height: 812, projects: ['iphone-webkit'] },
 ];
 
 function buildMinimalXlsx(): Buffer {

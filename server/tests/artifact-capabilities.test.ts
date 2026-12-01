@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { MERMAID_STRUCTURE_OPS } from '../src/artifacts/adapters/mermaid-structure.js';
 import { FormatAdapterRegistry } from '../src/artifacts/adapters/registry.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 function makeGif(frames: number): Buffer {
   const header = Buffer.from([
@@ -265,7 +265,7 @@ it('reports Mermaid structure edit capabilities accurately per diagram type', ()
 it('reflects committed revision content in ArtifactService.getCapabilities for Mermaid and animated images', async () => {
   const srv = await createTestServer({ INSTALL_DOC_RUNTIME: '0' });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'caps', 'user:caps');
+    const { client, userId } = await registerAndSeedAgy(srv, 'caps', 'user:caps');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Capabilities' });
 
     const { artifact: flow } = await srv.ctx.artifactService.createArtifact({

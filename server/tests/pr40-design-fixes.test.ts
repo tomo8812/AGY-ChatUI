@@ -6,7 +6,7 @@ import { sanitizeLegacyRichDocument } from '../../shared/rich-schema.js';
 import { validateRichDocument } from '../src/rich/rich-validator.js';
 import { SvgAdapter } from '../src/artifacts/adapters/svg-adapter.js';
 import { HTML_SANDBOX_CSP } from '../src/files/sandbox-bridge.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -21,7 +21,7 @@ describe('PR #40 design mismatch regression suite (A01-F02)', () => {
   it('A02/A04: save-as and copy-to-project never overwrite existing files and reject symlinks/hardlinks', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'pr40_a02', 'pr40-a02@example.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'pr40_a02', 'pr40-a02@example.com');
 
     const projRes = await client.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'ConflictProj' });
     expect(projRes.status).toBe(201);
@@ -93,7 +93,7 @@ describe('PR #40 design mismatch regression suite (A01-F02)', () => {
   it('B01/B02/B04/B05: sync snapshot includes ordered richBlocks, explicit save-as-artifact preserves content, and legacy start_pin_edit is sanitized on read only', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'pr40_b01', 'pr40-b01@example.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'pr40_b01', 'pr40-b01@example.com');
 
     const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich Chat' });
     const chatId = chatRes.data.chat.id;
@@ -175,7 +175,7 @@ describe('PR #40 design mismatch regression suite (A01-F02)', () => {
   it('C01/D03/D05/E03: target re-resolution across revisions, width/height-only SVG, HTML draftToken CSP, and CSV memory bounds', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
-    const { client } = await registerAndBindAgy(srv.baseUrl, 'pr40_c01', 'pr40-c01@example.com');
+    const { client } = await registerAndSeedAgy(srv, 'pr40_c01', 'pr40-c01@example.com');
 
     const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'C01/D05/E03 Chat' });
     const chatId = chatRes.data.chat.id;

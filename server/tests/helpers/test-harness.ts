@@ -240,12 +240,41 @@ export async function registerAndBindAgy(
 }
 
 /** Seed a mock profile for integration tests that exercise features after sign-in. */
-export function seedAuthenticatedMockProfile(ctx: AppContext, userId: string): void {
+export function seedAuthenticatedMockProfile(
+  ctx: AppContext,
+  userId: string,
+  accountLabel = 'test-account'
+): void {
   const profile = ctx.db.getAgyProfile(userId);
   if (!profile || ctx.config.agyMode !== 'mock') throw new Error('A registered mock profile is required.');
   fs.mkdirSync(profile.profileDir, { recursive: true });
   fs.writeFileSync(path.join(profile.profileDir, '.mock-agy-auth.json'), JSON.stringify({
-    authenticated: true, label: 'test-account', method: 'oauth-personal',
+    authenticated: true, label: accountLabel, method: 'oauth-personal',
   }), { mode: 0o600 });
-  ctx.db.updateAgyProfile(userId, { authStatus: 'authenticated', lastVerifiedAt: Date.now() });
+  ctx.db.updateAgyProfile(userId, {
+    authStatus: 'authenticated',
+    authMethod: 'oauth-personal',
+    accountLabel,
+    lastVerifiedAt: Date.now(),
+  });
 }
+
+/** Register a Web user and seed mock Antigravity auth without spawning the PTY login bridge. */
+export async function registerAndSeedAgy(
+  srv: { baseUrl: string; ctx: AppContext },
+  username: string,
+  accountLabel = `${username}@example.test`
+): Promise<{ client: TestApiClient; userId: string }> {
+  const client = new TestApiClient(srv.baseUrl);
+  const reg = await client.request<{ user: { id: string } }>('POST', '/api/auth/register', {
+    username,
+    displayName: username,
+    password: 'password123',
+  });
+  if (reg.status !== 201) {
+    throw new Error(`Register failed: ${reg.status} ${JSON.stringify(reg.data)}`);
+  }
+  seedAuthenticatedMockProfile(srv.ctx, reg.data.user.id, accountLabel);
+  return { client, userId: reg.data.user.id };
+}
+

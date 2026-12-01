@@ -18,7 +18,7 @@ import { RichContentService } from '../src/rich/rich-content-service.js';
 import { RICH_MAX_AST_STEPS, RICH_MAX_EXPR_LENGTH } from '../src/rich/rich-expr-evaluator.js';
 import { RICH_LIMITS, validateRichDocument } from '../src/rich/rich-validator.js';
 import { SyncHub } from '../src/sync/hub.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
@@ -315,7 +315,7 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
   it('rejects abolished REST routes while preserving rich create, get, ui-state, and save-as-artifact', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: 'off' });
     cleanups.push(srv.cleanup);
-    const { client } = await registerAndBindAgy(srv.baseUrl, 'revised-rest', 'user:revised-rest@gmail.com');
+    const { client } = await registerAndSeedAgy(srv, 'revised-rest', 'user:revised-rest@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Revised REST' })).data.chat.id;
 
     // Create a practical >512KB rich block through REST

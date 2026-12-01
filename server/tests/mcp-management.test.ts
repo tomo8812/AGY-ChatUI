@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getAgyPermissionRules } from '../src/acp/profile-settings.js';
 import {
   createTestServer,
-  registerAndBindAgy,
+  registerAndSeedAgy,
   TestApiClient,
 } from './helpers/test-harness.js';
 
@@ -56,8 +56,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     servers.push(srv);
 
     // First registered user is admin, second is regular user
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'mcpadmin', 'user:admin-a');
-    const { client: regular } = await registerAndBindAgy(srv.baseUrl, 'mcpuser', 'user:regular-b');
+    const { client: admin } = await registerAndSeedAgy(srv, 'mcpadmin', 'user:admin-a');
+    const { client: regular } = await registerAndSeedAgy(srv, 'mcpuser', 'user:regular-b');
 
     const adminMe = await admin.request<{ user: { role: string } }>('GET', '/api/auth/me');
     const regularMe = await regular.request<{ user: { role: string } }>('GET', '/api/auth/me');
@@ -302,8 +302,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'oauthadmin', 'user:oauth-a');
-    const { client: regular } = await registerAndBindAgy(srv.baseUrl, 'oauthuser', 'user:oauth-b');
+    const { client: admin } = await registerAndSeedAgy(srv, 'oauthadmin', 'user:oauth-a');
+    const { client: regular } = await registerAndSeedAgy(srv, 'oauthuser', 'user:oauth-b');
     await admin.connectWs({ clientId: 'oauth-admin-ws' });
 
     // Local mock OAuth 2.1 + Remote Streamable HTTP MCP server
@@ -673,7 +673,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
 
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'mcptestadmin', 'user:admin-t');
+    const { client: admin } = await registerAndSeedAgy(srv, 'mcptestadmin', 'user:admin-t');
 
     // 1) Non-MCP stdio process that just prints "ok" and exits must fail test
     const badStdio = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
@@ -767,7 +767,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'toolsadmin', 'user:tools-a');
+    const { client: admin } = await registerAndSeedAgy(srv, 'toolsadmin', 'user:tools-a');
     await admin.connectWs({ clientId: 'tools-admin-ws' });
 
     const upstreamCalls: string[] = [];
@@ -1245,8 +1245,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'iospwaadmin', 'user:ios-admin');
-    const { client: regular } = await registerAndBindAgy(srv.baseUrl, 'iospwauser', 'user:ios-user');
+    const { client: admin } = await registerAndSeedAgy(srv, 'iospwaadmin', 'user:ios-admin');
+    const { client: regular } = await registerAndSeedAgy(srv, 'iospwauser', 'user:ios-user');
 
     let mockBaseUrl = '';
     let expectedPkceChallenge = '';
@@ -1452,8 +1452,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin, userId: adminUserId } = await registerAndBindAgy(srv.baseUrl, 'syncadmin', 'user:sync-admin');
-    const { userId: memberUserId } = await registerAndBindAgy(srv.baseUrl, 'syncmember', 'user:sync-member');
+    const { client: admin, userId: adminUserId } = await registerAndSeedAgy(srv, 'syncadmin', 'user:sync-admin');
+    const { userId: memberUserId } = await registerAndSeedAgy(srv, 'syncmember', 'user:sync-member');
 
     let remoteBaseUrl = '';
     const mockHttpMcp = http.createServer(async (req, res) => {
@@ -1570,7 +1570,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(listJson.result.tools.map((t) => t.name)).toEqual(['tool_alpha', 'tool_gamma']);
 
     // 6) Newly registered user also receives shared alwaysAllow rules in settings.json
-    const { userId: newUserId } = await registerAndBindAgy(srv.baseUrl, 'latejoiner', 'user:late@gmail.com');
+    const { userId: newUserId } = await registerAndSeedAgy(srv, 'latejoiner', 'user:late@gmail.com');
     const lateProfile = srv.ctx.db.getAgyProfile(newUserId)!;
     expect(getAgyPermissionRules(lateProfile.profileDir).allow).toContain('mcp(perm-sync-mcp/tool_alpha)');
 
@@ -1628,8 +1628,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const port = (mockHttpMcp.address() as { port: number }).port;
     const upstreamUrl = `http://127.0.0.1:${port}`;
 
-    const { client: admin, userId: adminUserId } = await registerAndBindAgy(srv.baseUrl, 'admin', 'user:admin@gmail.com');
-    const { client: member, userId: memberUserId } = await registerAndBindAgy(srv.baseUrl, 'member', 'user:member@gmail.com');
+    const { client: admin, userId: adminUserId } = await registerAndSeedAgy(srv, 'admin', 'user:admin@gmail.com');
+    const { client: member, userId: memberUserId } = await registerAndSeedAgy(srv, 'member', 'user:member@gmail.com');
 
     // Create shared MCP with disabledTools BEFORE any discovery (discoveredToolsJson stays '[]')
     const sharedCreate = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
@@ -1752,7 +1752,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const port = (mockHttpMcp.address() as { port: number }).port;
     const upstreamUrl = `http://127.0.0.1:${port}`;
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'busyadmin', 'user:busy-admin@gmail.com');
+    const { client: admin } = await registerAndSeedAgy(srv, 'busyadmin', 'user:busy-admin@gmail.com');
     await admin.connectWs();
 
     const createRes = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
@@ -1845,13 +1845,11 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin, userId: adminUserId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: admin, userId: adminUserId } = await registerAndSeedAgy(srv,
       'iso_admin',
       'user:iso-admin@gmail.com'
     );
-    const { userId: memberUserId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { userId: memberUserId } = await registerAndSeedAgy(srv,
       'iso_member',
       'user:iso-member@gmail.com'
     );
@@ -1987,7 +1985,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const port = (mockHttpMcp.address() as { port: number }).port;
     const upstreamUrl = `http://127.0.0.1:${port}`;
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'bgmcpadmin', 'user:bg-mcp-admin@gmail.com');
+    const { client: admin } = await registerAndSeedAgy(srv, 'bgmcpadmin', 'user:bg-mcp-admin@gmail.com');
     await admin.connectWs();
 
     const createRes = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
@@ -2079,8 +2077,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin, userId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: admin, userId } = await registerAndSeedAgy(srv,
       'scopedmcpadmin',
       'user:scoped-admin'
     );
@@ -2198,8 +2195,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin, userId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: admin, userId } = await registerAndSeedAgy(srv,
       'projdeladmin',
       'user:projdel-admin'
     );

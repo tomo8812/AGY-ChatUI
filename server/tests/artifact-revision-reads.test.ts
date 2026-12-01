@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 it('reads the committed revision while an ACP write awaits ingestion', async () => {
   const srv = await createTestServer();
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'snapshot', 'user:snapshot');
+    const { client, userId } = await registerAndSeedAgy(srv, 'snapshot', 'user:snapshot');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Snapshot' });
     const { artifact } = await srv.ctx.artifactService.createArtifact({
       userId, scopeKind: 'chat', chatId: chat.id, relPath: 'sample.md',
@@ -39,7 +39,7 @@ it.skipIf(!runtime)('renders only the current revision’s CSS and images throug
     sandboxMode: 'off', allowUnsandboxedDocWorkers: true,
   });
   try {
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'render', 'user:render');
+    const { client, userId } = await registerAndSeedAgy(srv, 'render', 'user:render');
     const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Render' });
     const workspaceDir = srv.ctx.db.getChat(userId, chat.id)!.workspaceDir;
     const service = srv.ctx.artifactService;
