@@ -829,6 +829,16 @@ export class AppDatabase {
       }
     }
 
+    // Ensure incremental columns exist on databases created by earlier feature branches
+    const journalCols = this.db.prepare('PRAGMA table_info(artifact_commit_journal)').all() as Array<{ name: string }>;
+    if (!journalCols.some((col) => col.name === 'finalization_json')) {
+      this.db.exec('ALTER TABLE artifact_commit_journal ADD COLUMN finalization_json TEXT;');
+    }
+    const editReqCols = this.db.prepare('PRAGMA table_info(ai_edit_requests)').all() as Array<{ name: string }>;
+    if (!editReqCols.some((col) => col.name === 'agent_base_revision')) {
+      this.db.exec('ALTER TABLE ai_edit_requests ADD COLUMN agent_base_revision INTEGER;');
+    }
+
     // Add sync_events.user_seq if absent and backfill monotonically per user
     const syncCols = this.db.prepare('PRAGMA table_info(sync_events)').all() as Array<{ name: string }>;
     if (!syncCols.some((col) => col.name === 'user_seq')) {
