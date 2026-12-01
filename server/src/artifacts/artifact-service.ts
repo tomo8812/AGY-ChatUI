@@ -7,6 +7,7 @@ import { inspectArtifactTarget } from './target-inspection.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { createTwoFilesPatch } from 'diff';
 import { probeBwrapSandbox } from '../acp/env-isolation.js';
@@ -6271,6 +6272,223 @@ export class ArtifactService {
       return { ...fallback, artifactId: artifact.id, revision: revision.revision, sha256: revision.sha256 };
     } finally {
       pinned.releasePin();
+    }
+  }
+
+  async openCsvCellStream(
+    userId: string,
+    artifactId: string,
+    range: Record<string, unknown>
+  ): Promise<
+    | { found: true; stream: Readable; revision: number; sha256: string }
+    | { found: false; revision: number; sha256: string }
+    | null
+  > {
+    const pinned = this.openPinnedBlobMeta(userId, artifactId);
+    let ownershipTransferred = false;
+    try {
+      const { artifact, revision, blobPath } = pinned;
+      const adapter = this.registry.resolve(artifact.filename, artifact.previewKind);
+      if (adapter.format !== 'csv') return null;
+
+      const safeIndex = (value: unknown, fallback: number) => {
+        const number = Number(value ?? fallback);
+        return Number.isSafeInteger(number) && number >= 0 ? number : fallback;
+      };
+      const dimensionsOnly = range.gridDimensions === true || range.gridDimensions === 'true';
+      const searchQuery = typeof range.gridSearch === 'string' ? range.gridSearch.trim() : '';
+      const filter = typeof range.gridFilter === 'string' ? range.gridFilter.trim() : '';
+      const startRow = safeIndex(range.startRow, -1);
+      const endRow = safeIndex(range.endRow, -1);
+      const startCol = safeIndex(range.startCol, -1);
+      const endCol = safeIndex(range.endCol, -1);
+      if (
+        startRow < 0 ||
+        endRow !== startRow ||
+        startCol < 0 ||
+        endCol !== startCol ||
+        dimensionsOnly ||
+        searchQuery.length > 0 ||
+        filter.length > 0
+      ) {
+        throw new ArtifactError('INVALID_INPUT', 'Specify one cell to read its complete value.', 400);
+      }
+
+      const delimiter = artifact.filename.toLowerCase().endsWith('.tsv') ? '\t' : ',';
+      const CHUNK_FLUSH_CHARS = 16_384;
+
+      async function* streamCell(): AsyncGenerator<string> {
+        const fileStream = fs.createReadStream(blobPath, { highWaterMark: 64 * 1024 });
+        const decoder = new StringDecoder('utf8');
+        let rowIndex = 0;
+        let fieldCount = 0;
+        let fieldHasValue = false;
+        let csvState: 'field_start' | 'in_quoted' | 'after_closing_quote' | 'in_unquoted' = 'field_start';
+        let expectLfAfterCr = false;
+        let firstChar = true;
+        let stoppedEarly = false;
+        let outBuf = '';
+        let emittedAnyForCell = false;
+
+        const isRequestedCell = () => rowIndex === startRow && fieldCount === startCol;
+        const pendingYields: string[] = [];
+
+        function flushOutBuf(forceEmpty = false) {
+          if (outBuf.length > 0 || (forceEmpty && !emittedAnyForCell)) {
+            pendingYields.push(outBuf);
+            outBuf = '';
+            emittedAnyForCell = true;
+          }
+        }
+
+        function append(ch: string) {
+          fieldHasValue = true;
+          if (isRequestedCell()) {
+            outBuf += ch;
+            if (outBuf.length >= CHUNK_FLUSH_CHARS) flushOutBuf();
+          }
+        }
+
+        function commitField() {
+          if (isRequestedCell()) {
+            flushOutBuf(true);
+            stoppedEarly = true;
+          }
+          fieldCount++;
+          fieldHasValue = false;
+        }
+
+        function commitRow(): boolean {
+          commitField();
+          fieldCount = 0;
+          rowIndex++;
+          if (rowIndex > startRow) stoppedEarly = true;
+          return !stoppedEarly;
+        }
+
+        function feed(ch: string): boolean {
+          if (expectLfAfterCr) {
+            expectLfAfterCr = false;
+            if (ch === '\n') return !stoppedEarly;
+          }
+          if (csvState === 'in_quoted') {
+            if (ch === '"') {
+              csvState = 'after_closing_quote';
+            } else {
+              append(ch);
+            }
+            return !stoppedEarly;
+          }
+          if (csvState === 'after_closing_quote') {
+            if (ch === '"') {
+              append('"');
+              csvState = 'in_quoted';
+            } else if (ch === delimiter) {
+              commitField();
+              csvState = 'field_start';
+            } else if (ch === '\r') {
+              csvState = 'field_start';
+              expectLfAfterCr = true;
+              return commitRow();
+            } else if (ch === '\n') {
+              csvState = 'field_start';
+              return commitRow();
+            } else {
+              append(ch);
+              csvState = 'in_unquoted';
+            }
+            return !stoppedEarly;
+          }
+          if (csvState === 'field_start') {
+            if (ch === '"') {
+              fieldHasValue = true;
+              csvState = 'in_quoted';
+            } else if (ch === delimiter) {
+              commitField();
+            } else if (ch === '\r') {
+              expectLfAfterCr = true;
+              return commitRow();
+            } else if (ch === '\n') {
+              return commitRow();
+            } else {
+              append(ch);
+              csvState = 'in_unquoted';
+            }
+            return !stoppedEarly;
+          }
+          // csvState === 'in_unquoted'
+          if (ch === delimiter) {
+            commitField();
+            csvState = 'field_start';
+          } else if (ch === '\r') {
+            csvState = 'field_start';
+            expectLfAfterCr = true;
+            return commitRow();
+          } else if (ch === '\n') {
+            csvState = 'field_start';
+            return commitRow();
+          } else {
+            append(ch);
+          }
+          return !stoppedEarly;
+        }
+
+        function processText(text: string): boolean {
+          for (const ch of text) {
+            if (firstChar) {
+              firstChar = false;
+              if (ch === '\uFEFF') continue;
+            }
+            if (!feed(ch)) return false;
+          }
+          return true;
+        }
+
+        try {
+          for await (const chunk of fileStream) {
+            const keepGoing = processText(decoder.write(chunk as Buffer));
+            if (isRequestedCell() && outBuf.length > 0) flushOutBuf();
+            while (pendingYields.length > 0) {
+              yield pendingYields.shift()!;
+            }
+            if (!keepGoing) break;
+          }
+          if (!stoppedEarly) {
+            processText(decoder.end());
+            if (!stoppedEarly && (fieldHasValue || fieldCount > 0)) commitRow();
+            while (pendingYields.length > 0) {
+              yield pendingYields.shift()!;
+            }
+          }
+        } finally {
+          fileStream.destroy();
+          pinned.releasePin();
+        }
+      }
+
+      ownershipTransferred = true;
+      const iter = streamCell();
+      const first = await iter.next();
+      if (first.done) {
+        return { found: false, revision: revision.revision, sha256: revision.sha256 };
+      }
+      const readable = Readable.from(
+        (async function* () {
+          try {
+            if (first.value.length > 0) yield first.value;
+            for await (const piece of iter) {
+              if (piece.length > 0) yield piece;
+            }
+          } finally {
+            await iter.return(undefined);
+          }
+        })()
+      );
+      return { found: true, stream: readable, revision: revision.revision, sha256: revision.sha256 };
+    } finally {
+      if (!ownershipTransferred) {
+        pinned.releasePin();
+      }
     }
   }
 

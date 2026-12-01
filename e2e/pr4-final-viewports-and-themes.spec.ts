@@ -171,16 +171,26 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
     const richCard = page.locator(`[data-rich-block-id="${richBlock.id}"]`).first();
     await richCard.waitFor({ state: 'visible', timeout: 15_000 });
 
-    // Verify client-side RichBlockCard interaction triggers 0 network requests (RICH-ARCH-04)
+    // Verify client-side RichBlockCard interaction triggers 0 HTTP API requests and 0 outbound WS chat/LLM frames (RICH-ARCH-04, G06)
     const networkCalls: string[] = [];
+    const wsSentPayloads: string[] = [];
     page.on('request', (req) => {
       if (req.url().includes('/api/')) networkCalls.push(req.url());
+    });
+    page.on('websocket', (ws) => {
+      ws.on('framesent', (frame) => {
+        const payload = typeof frame.payload === 'string' ? frame.payload : '';
+        if (payload && !payload.includes('"ping"')) wsSentPayloads.push(payload);
+      });
     });
     const slider = richCard.locator('input[type="range"]').first();
     await slider.fill('4');
     await expect(richCard).toContainText('100 pts');
+    await slider.fill('2');
+    await expect(richCard).toContainText('50 pts');
     await page.waitForTimeout(250);
     expect(networkCalls).toEqual([]);
+    expect(wsSentPayloads).toEqual([]);
 
     // Audit every supported viewport in both light and dark themes (UX-02, UX-03, UX-07, UX-08)
     for (const vp of viewports) {

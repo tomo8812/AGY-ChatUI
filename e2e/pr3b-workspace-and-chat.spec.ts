@@ -198,8 +198,15 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
 
     await page.locator('.artifact-pill', { hasText: 'patch.diff' }).first().click();
     await expect(page.locator('.artifact-workspace .diff-patch-view')).toBeVisible();
+    await expect(page.locator('.artifact-workspace .diff-patch-view .cm-editor')).toBeVisible();
+    const nextHunkBtn = page.locator('.artifact-workspace').getByRole('button', { name: '次のハンク' });
+    if (await nextHunkBtn.isVisible()) {
+      await nextHunkBtn.click();
+      await page.locator('.artifact-workspace').getByRole('button', { name: '前のハンク' }).click();
+    }
     await page.getByRole('button', { name: '左右比較' }).click();
     await expect(page.locator('.workspace-diff-split')).toBeVisible();
+    await expect(page.locator('.workspace-diff-split .cm-mergeView .cm-editor')).toHaveCount(2);
     await page.getByRole('button', { name: '閉じる' }).click();
 
     await page.locator('.artifact-pill', { hasText: 'archive.bin' }).first().click();
@@ -242,7 +249,10 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
     await expect(page.locator('.artifact-workspace')).toBeVisible();
     await expect(page.getByRole('button', { name: '作業コピーで依頼' })).toBeVisible();
     await page.getByRole('button', { name: '作業コピーで依頼' }).click();
-    await expect(page.getByRole('button', { name: 'プロジェクト資料へ反映' })).toBeVisible({ timeout: 10_000 });
+    // D07: reflect-to-project lives exclusively in the overflow menu (not duplicated in status bar)
+    await expect(page.locator('.workspace-status').getByRole('button', { name: 'プロジェクト資料へ反映' })).toHaveCount(0);
+    await page.locator('.artifact-workspace').getByRole('button', { name: 'その他の操作' }).click();
+    await expect(page.locator('.workspace-menu').getByRole('button', { name: 'プロジェクト資料へ反映' })).toBeVisible({ timeout: 10_000 });
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
     await page.getByRole('dialog', { name: 'プロジェクト設定' }).getByRole('button', { name: '閉じる', exact: true }).click();
 

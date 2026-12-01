@@ -427,7 +427,7 @@ export function DiffModule({
       )}
 
       {resource.data !== null && mode === 'view' && (
-        <div className="workspace-diff-view">
+        <div className={`workspace-diff-view ${layout === 'split' ? 'workspace-diff-split' : 'diff-patch-view'}`}>
           <CodeMirrorMergeDiffView
             original={beforeAfter.original}
             modified={beforeAfter.modified}

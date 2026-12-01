@@ -609,13 +609,14 @@ PR #40 最新 HEAD（`449d652add3b353e0b8d2035ced04121f34fc83b`）に対し、�
 - **E01〜E03（処理時間・メモリ安全性）**:
   - `document-worker.ts` から `request.json` の `timeoutMs` 経由で `artifact_doc_worker.py`（SmartArt LibreOffice 再レイアウト）および `artifact_web_renderer.mjs`（Playwright 描画）へ外側タイムアウト（10 分 / 30 分）を伝播。
   - Base 環境の Office `getStructure` / `readRange` を隔離ワーカー（`inspectArtifactTarget`）へ統一し、親プロセスの大容量読取・同期解凍を解消。
-  - `streamCsvRangeFromBlob` の単一セル読取を `512 KiB` で上限保護（413）し、`headerDigest`・`hashOnly` を 4KB ストリーミングハッシュ化。
+  - `openCsvCellStream` により HTTP 単一セル読取（`GET /api/files/:id/range?gridCell=true`）を O(1) メモリでストリーミング配信して正常な大容量セル取得とメモリ安全性を両立し、非ストリーミング JSON/MCP `readRange` 経路では 512 KiB 上限（413）を維持。`headerDigest`・`hashOnly` を 4KB ストリーミングハッシュ化。
 - **F01〜F02（旧実装撤去・製品配布境界）**:
   - 旧 `convertPresentationToPdfCached` ラッパーを完全撤去し `renderCache.renderPresentationToPdf` へ統合。
   - `mock-acp-agent.ts`・`mock-artifact-fixtures.ts` を `server/tests/` へ移設し、通常ビルド `server/dist/` からの混入を完全排除。
 - **G01〜G10・H（検証・適合性資料・追加確認）**:
   - `frontend-architecture-conformance.test.ts` の UX-09 検査を全 21 ツール＋JSX 式/動的属性へ拡張し、`NEG-03` に `@codemirror/*`・`@dagrejs/dagre` 重複検出を追加。
   - `rich-security-negative.test.ts` の `NEG-08` に展開後 SVG 10,000 要素超・実行時 state 2MB 超の陰性検証を追加。
+  - `e2e/pr3b-workspace-and-chat.spec.ts` で `@codemirror/merge` 統合/左右比較・ハンク移動・オーバーフローメニュー反映導線を検証、`e2e/pr4-final-viewports-and-themes.spec.ts` でローカル操作時の HTTP＋WebSocket 送信ゼロ（G06）を検証。
   - `scripts/verify-real-agy-artifact-mcp.mjs` を 21 ツール厳密一致＋廃止ツール不存在検証へ整合。
   - `server/tests/pr40-design-fixes.test.ts` を追加し、A02/A04/B01/B02/B04/B05/C01/D03/D05/E03 の回帰検証を実施。
   - H 確認結果: `assertRenderPng` / `region-png.ts` の PNG 16MiB 上限は MCP `image` Base64 / プレビュー応答専用であり 512MiB ファイル入出力を阻害しないため維持。親プロセス保護は E02 の Office パス渡し化と既存 `ResourceGovernor` / RSS ウォッチドッグで担保。

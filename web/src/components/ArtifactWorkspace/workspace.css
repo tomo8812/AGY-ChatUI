@@ -147,7 +147,12 @@
 .workspace-mermaid-canvas{max-width:100%;overflow:auto;padding:8px}
 .workspace-mermaid-canvas svg{max-width:100%;height:auto}
 .workspace-diff-view{flex:1;min-height:0;overflow:auto;font-family:var(--font-mono,monospace);font-size:12.5px}
-.workspace-diff-split{display:flex;flex-direction:column;min-width:640px}
+.workspace-cm-merge-host{width:100%;min-height:120px}
+.workspace-cm-merge-host .cm-editor{background:var(--bg-surface,transparent);color:var(--text-primary,inherit);font-size:12.5px}
+.workspace-cm-merge-host .cm-gutters{background:var(--bg-subtle,transparent);border-right:1px solid var(--border-subtle,rgba(128,128,128,0.2))}
+.workspace-cm-merge-host .cm-mergeView,.workspace-cm-merge-host .cm-mergeViewEditors{width:100%;display:flex;align-items:stretch}
+.workspace-cm-merge-host .cm-mergeViewEditor{flex:1 1 50%;min-width:0;overflow:auto}
+.workspace-diff-split{display:flex;flex-direction:column;min-width:0}
 .workspace-diff-split-row{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--border-subtle,rgba(128,128,128,0.12))}
 .workspace-diff-cell{display:flex;gap:8px;padding:1px 8px;white-space:pre-wrap;word-break:break-all}
 .workspace-diff-hunk-list{display:flex;flex-direction:column;gap:8px;overflow:auto;padding:8px}

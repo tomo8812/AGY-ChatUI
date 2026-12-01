@@ -678,6 +678,18 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     const { artifactId } = req.params as { artifactId: string };
     const query = (req.query ?? {}) as Record<string, unknown>;
     try {
+      if (query.gridCell === 'true') {
+        const cellStream = await artifactService.openCsvCellStream(session.user.id, artifactId, query);
+        if (cellStream) {
+          if (!cellStream.found) return reply.code(404).send({ error: 'CELL_NOT_FOUND' });
+          return reply
+            .type('text/plain; charset=utf-8')
+            .header('Cache-Control', 'private, no-store')
+            .header('X-Artifact-Revision', cellStream.revision)
+            .header('X-Artifact-Sha256', cellStream.sha256)
+            .send(cellStream.stream);
+        }
+      }
       const result = await artifactService.readRange(session.user.id, artifactId, {
         ...query, ...(query.evaluate === 'true' ? { evaluate: true } : {}),
       });

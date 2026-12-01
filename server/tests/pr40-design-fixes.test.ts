@@ -283,15 +283,29 @@ describe('PR #40 design mismatch regression suite (A01-F02)', () => {
     expect(hashRes.data.target.expectedHeaderHash).toBe(expectedHeaderHash);
     expect(hashRes.data.target.expectedRangeValuesHash).toBe(expectedValuesHash);
 
-    const hugeCellCsv = `col1\n${'A'.repeat(600 * 1024)}\n`;
-    const hugeCsvRes = await client.request<{ artifact: { id: string } }>('POST', `/api/chats/${chatId}/artifacts`, {
+    const hugeCellValue = 'A'.repeat(600 * 1024);
+    const hugeCellCsv = `col1\n${hugeCellValue}\n`;
+    const hugeCsvRes = await client.request<{ artifact: { id: string; userId: string } }>('POST', `/api/chats/${chatId}/artifacts`, {
       relPath: 'huge-cell.csv',
       contentBase64: Buffer.from(hugeCellCsv).toString('base64'),
     });
-    const hugeCellRead = await client.request(
+    const hugeArt = hugeCsvRes.data.artifact;
+    // HTTP gridCell=true streams in O(1) memory and returns the full normal cell (200)
+    const hugeCellHttp = await client.request<string>(
       'GET',
-      `/api/files/${hugeCsvRes.data.artifact.id}/range?gridCell=true&startRow=1&endRow=1&startCol=0&endCol=0`
+      `/api/files/${hugeArt.id}/range?gridCell=true&startRow=1&endRow=1&startCol=0&endCol=0`
     );
-    expect(hugeCellRead.status).toBe(413);
+    expect(hugeCellHttp.status).toBe(200);
+    expect(hugeCellHttp.data).toBe(hugeCellValue);
+    // Non-streaming JSON/MCP readRange keeps the 512 KiB in-memory cap (413)
+    await expect(
+      srv.ctx.artifactService.readRange(hugeArt.userId, hugeArt.id, {
+        gridCell: true,
+        startRow: 1,
+        endRow: 1,
+        startCol: 0,
+        endCol: 0,
+      })
+    ).rejects.toMatchObject({ statusCode: 413, code: 'RESPONSE_TOO_LARGE' });
   });
 });
