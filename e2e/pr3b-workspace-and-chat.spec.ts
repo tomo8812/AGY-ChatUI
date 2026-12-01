@@ -2,6 +2,27 @@ import { expect, test, type Page } from '@playwright/test';
 import crypto from 'node:crypto';
 import type { RichDocumentV1 } from '../shared/rich-schema.js';
 import { createTestServer, seedAuthenticatedMockProfile, TestApiClient } from '../server/tests/helpers/test-harness.js';
+import { buildSyntheticPdf } from './fixtures/syntheticAssets.js';
+
+function buildMinimalWav(durationSec = 2, sampleRate = 8000): Buffer {
+  const numSamples = Math.floor(durationSec * sampleRate);
+  const dataSize = numSamples * 2; // 16-bit mono PCM
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16); // PCM chunk size
+  buf.writeUInt16LE(1, 20); // audio format PCM
+  buf.writeUInt16LE(1, 22); // mono
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataSize, 40);
+  return buf;
+}
 
 function buildMinimalPng(): Buffer {
   const crcTable = new Uint32Array(256);
@@ -124,6 +145,30 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
       content: Buffer.from('# Notes\nInitial line\n'),
       actorKind: 'ai',
     });
+    const longMdLines = Array.from({ length: 80 }, (_, idx) =>
+      idx === 9 ? 'TargetLine: Important section ten' : idx === 35 ? 'MarkerLine: Searchable milestone' : `Line ${idx + 1}: Scrollable body text for realtime preservation verification.`,
+    );
+    const { artifact: longNoteArt } = await server.ctx.artifactService.createArtifact({
+      userId, chatId: chat.id, scopeKind: 'chat', relPath: 'long-notes.md',
+      content: Buffer.from(`# Long Notes\n${longMdLines.join('\n')}\n`),
+      actorKind: 'ai',
+    });
+    const pdfV1 = buildSyntheticPdf([
+      { width: 612, height: 792, label: 'Alpha Page One' },
+      { width: 612, height: 792, label: 'Beta Page Two' },
+    ]);
+    const { artifact: pdfArt } = await server.ctx.artifactService.createArtifact({
+      userId, chatId: chat.id, scopeKind: 'chat', relPath: 'report.pdf',
+      mimeType: 'application/pdf',
+      content: pdfV1,
+      actorKind: 'ai',
+    });
+    const { artifact: wavArt } = await server.ctx.artifactService.createArtifact({
+      userId, chatId: chat.id, scopeKind: 'chat', relPath: 'clip.wav',
+      mimeType: 'audio/wav',
+      content: buildMinimalWav(2),
+      actorKind: 'ai',
+    });
 
     // Seed rich blocks:
     // 1. Confirmed block owned by msg1 (embedded twice in msg1, referenced in msg2 as past_reference)
@@ -166,7 +211,7 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
         },
       ],
       attachments: [],
-      artifactIds: [imgArt.id, svgArt.id, htmlArt.id, diffArt.id, binArt.id, noteArt.id],
+      artifactIds: [imgArt.id, svgArt.id, htmlArt.id, diffArt.id, binArt.id, noteArt.id, longNoteArt.id, pdfArt.id, wavArt.id],
       status: 'completed', runId: null, errorMessage: null, createdAt: now, updatedAt: now,
     });
     server.ctx.richContentService.confirmBlockBinding({
@@ -210,11 +255,13 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
     await page.locator('.artifact-pill', { hasText: 'patch.diff' }).first().click();
     await expect(page.locator('.artifact-workspace .diff-patch-view')).toBeVisible();
     await expect(page.locator('.artifact-workspace .diff-patch-view .cm-editor')).toBeVisible();
+    // Unconditional hunk navigation & side-by-side merge view verification
     const nextHunkBtn = page.locator('.artifact-workspace').getByRole('button', { name: '次のハンク' });
-    if (await nextHunkBtn.isVisible()) {
-      await nextHunkBtn.click();
-      await page.locator('.artifact-workspace').getByRole('button', { name: '前のハンク' }).click();
-    }
+    await expect(nextHunkBtn).toBeVisible();
+    await nextHunkBtn.click();
+    const prevHunkBtn = page.locator('.artifact-workspace').getByRole('button', { name: '前のハンク' });
+    await expect(prevHunkBtn).toBeVisible();
+    await prevHunkBtn.click();
     await page.getByRole('button', { name: '左右比較' }).click();
     await expect(page.locator('.workspace-diff-split')).toBeVisible();
     await expect(page.locator('.workspace-diff-split .cm-mergeView .cm-editor')).toHaveCount(2);
@@ -226,9 +273,10 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
     await expect(page.locator('.workspace-modes button', { hasText: '依頼' })).toHaveCount(0);
     await page.getByRole('button', { name: '閉じる' }).click();
 
-    // --- Launch Path #2: Inline Markdown workspace link -> ArtifactWorkspace + Realtime 8-State Preservation (UX-05) ---
+    // --- Launch Path #2: Inline Markdown workspace link -> ArtifactWorkspace + State #4 (Mode) & #7 (Unsaved changes & ConflictResolverDialog) ---
     await page.locator('.workspace-file-link', { hasText: 'notes.md' }).first().click();
     await expect(page.locator('.artifact-workspace')).toBeVisible();
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 1');
     await page.locator('.artifact-workspace').getByRole('button', { name: '編集', exact: true }).click();
     const editor = page.locator('.cm-content').first();
     await editor.waitFor({ state: 'visible' });
@@ -244,10 +292,19 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
       operations: [{ op: 'replace_source', content: '# Notes\nExternal AI update\n' }],
       actorKind: 'ai',
     });
-    // Workspace must remain open, stay in edit mode, keep unsaved draft, and show conflict banner
-    await expect(page.locator('.artifact-workspace')).toBeVisible();
+    // Confirm new revision arrived + edit mode preserved + unsaved draft preserved + ConflictResolverDialog works
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 2', { timeout: 10_000 });
     await expect(page.locator('.workspace-conflict-banner')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.workspace-modes button[aria-pressed="true"]')).toContainText('編集');
     await expect(page.locator('.workspace-status')).toContainText('未保存の変更');
+    await page.locator('.workspace-conflict-banner').getByRole('button', { name: '確認' }).click();
+    const conflictDialog = page.getByRole('alertdialog', { name: '編集の競合' });
+    await expect(conflictDialog).toBeVisible();
+    await expect(conflictDialog.getByRole('button', { name: '最新を読み直す' })).toBeVisible();
+    await expect(conflictDialog.getByRole('button', { name: /v2 へ明示上書き/ })).toBeVisible();
+    await expect(conflictDialog.getByRole('button', { name: '別名保存' })).toBeVisible();
+    await conflictDialog.getByRole('button', { name: '変更を保持して閉じる' }).click();
+    await expect(conflictDialog).toHaveCount(0);
     page.once('dialog', (d) => void d.accept());
     await page.locator('.artifact-workspace').getByRole('button', { name: '破棄', exact: true }).click();
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
@@ -267,26 +324,179 @@ test('PR3B: 4 launch paths, remaining formats, agy-rich:// rules, and realtime 8
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
     await page.getByRole('dialog', { name: 'プロジェクト設定' }).getByRole('button', { name: '閉じる', exact: true }).click();
 
-    // --- Launch Path #4: Tool-output Artifact card -> ArtifactWorkspace + zoom preservation on realtime update (G05, UX-05) ---
-    await page.locator('.owui-tool-toggle', { hasText: 'Write notes.md' }).first().click();
+    // --- Launch Path #4: Tool-output Artifact card -> ArtifactWorkspace ---
+    await page.getByText('作業の履歴').first().click();
+    await page.locator('.activity-tools > summary.activity-summary').first().click();
+    await page.locator('.owui-tool-head', { hasText: 'Write notes.md' }).first().click();
     await page.locator('.owui-tool-body .workspace-file-link', { hasText: 'notes.md' }).first().click();
     await expect(page.locator('.artifact-workspace')).toBeVisible();
-    const zoomInBtn = page.locator('.artifact-workspace').getByRole('button', { name: '拡大' });
-    if (await zoomInBtn.isVisible()) {
-      await zoomInBtn.click();
-      const zoomBefore = await page.locator('.artifact-workspace .zoom-pct, .artifact-workspace .unified-zoom-pct').first().textContent().catch(() => null);
-      await server.ctx.artifactService.editArtifact({
-        userId,
-        artifactId: noteArt.id,
-        expectedRevision: 2,
-        operations: [{ op: 'replace_source', content: '# Notes\nExternal AI update v3\n' }],
-        actorKind: 'ai',
-      });
-      await expect(page.locator('.artifact-workspace')).toBeVisible();
-      if (zoomBefore) {
-        await expect(page.locator('.artifact-workspace .zoom-pct, .artifact-workspace .unified-zoom-pct').first()).toHaveText(zoomBefore);
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 2');
+    await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
+
+    // --- Realtime UX-05 States #1 (Page + Clamp), #3 (Zoom & FitMode), #5 (PDF Search) ---
+    await page.locator('.artifact-pill', { hasText: 'report.pdf' }).first().click();
+    await expect(page.locator('.artifact-workspace')).toBeVisible();
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 1');
+    await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
+    // Navigate to page 2
+    await page.locator('.pdf-nav-group').getByRole('button', { name: /次/ }).click();
+    await expect(page.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+    // Zoom in (manual fitMode)
+    const pdfZoomIn = page.locator('.pdf-zoom-group').getByRole('button', { name: '拡大' });
+    await expect(pdfZoomIn).toBeVisible();
+    await pdfZoomIn.click();
+    const pdfSurface = page.locator('.pdf-canvas-scroll[data-viewer-zoom-surface="true"]');
+    await expect(pdfSurface).toHaveAttribute('data-fit-mode', 'manual');
+    const pdfZoomBefore = await pdfSurface.getAttribute('data-zoom-scale');
+    expect(Number(pdfZoomBefore)).toBeGreaterThan(0);
+    // Open PDF navigation search and search for "Alpha"
+    await page.locator('.pdf-nav-group').getByRole('button', { name: 'ナビゲーション' }).click();
+    await page.locator('.pdf-panel-tabs').getByRole('button', { name: '検索' }).click();
+    const pdfSearchInput = page.getByLabel('PDF全文検索');
+    await pdfSearchInput.fill('Alpha');
+    await page.locator('.pdf-panel-search').getByRole('button', { name: '検索実行' }).click();
+
+    // Update report.pdf to 2-page rev 2 -> verify rev 2 arrived, page 2, manual zoom, and search query preserved
+    const pdfV2 = buildSyntheticPdf([
+      { width: 612, height: 792, label: 'Alpha Page One v2' },
+      { width: 612, height: 792, label: 'Beta Page Two v2' },
+    ]);
+    await server.ctx.artifactService.replaceArtifactBytes({
+      userId,
+      artifactId: pdfArt.id,
+      expectedRevision: 1,
+      newBuffer: pdfV2,
+      actorKind: 'ai',
+      actorId: null,
+      operationType: 'replace_bytes',
+      operationSummary: 'pdf rev 2',
+    });
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 2', { timeout: 10_000 });
+    await expect(page.locator('.pdf-page-indicator')).toHaveText('2 / 2', { timeout: 10_000 });
+    await expect(pdfSurface).toHaveAttribute('data-fit-mode', 'manual');
+    await expect(pdfSurface).toHaveAttribute('data-zoom-scale', pdfZoomBefore!);
+    await expect(pdfSearchInput).toHaveValue('Alpha');
+
+    // Update report.pdf to 1-page rev 3 -> verify viewing page clamps cleanly to 1 / 1
+    const pdfV3 = buildSyntheticPdf([
+      { width: 612, height: 792, label: 'Alpha Only Page v3' },
+    ]);
+    await server.ctx.artifactService.replaceArtifactBytes({
+      userId,
+      artifactId: pdfArt.id,
+      expectedRevision: 2,
+      newBuffer: pdfV3,
+      actorKind: 'ai',
+      actorId: null,
+      operationType: 'replace_bytes',
+      operationSummary: 'pdf rev 3 single page',
+    });
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 3', { timeout: 10_000 });
+    await expect(page.locator('.pdf-page-indicator')).toHaveText('1 / 1', { timeout: 10_000 });
+    await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).first().click();
+
+    // --- Realtime UX-05 States #2 (Scroll), #5 (Source Search), #6 (Selected Target: re-resolve vs stale reconfirm) ---
+    await page.locator('.artifact-pill', { hasText: 'long-notes.md' }).first().click();
+    await expect(page.locator('.artifact-workspace')).toBeVisible();
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 1');
+    // Set search query & scroll down
+    const sourceSearch = page.locator('.artifact-workspace').getByLabel('検索');
+    await sourceSearch.fill('MarkerLine');
+    await expect(page.locator('.artifact-workspace').getByRole('button', { name: '次の一致' })).toBeVisible();
+    const scrollContainer = page.locator('.artifact-workspace .viewer-zoom-scroll').first();
+    await scrollContainer.evaluate((el) => {
+      el.scrollTop = 240;
+    });
+    const scrollBefore = await scrollContainer.evaluate((el) => el.scrollTop);
+    expect(scrollBefore).toBeGreaterThan(100);
+
+    // Trigger rev 2 update to long-notes.md -> confirm rev 2 arrived, scroll & search query preserved
+    const longMdV2 = [...longMdLines];
+    longMdV2[75] = 'Line 76: Updated tail line in rev 2.';
+    await server.ctx.artifactService.editArtifact({
+      userId,
+      artifactId: longNoteArt.id,
+      expectedRevision: 1,
+      operations: [{ op: 'replace_source', content: `# Long Notes\n${longMdV2.join('\n')}\n` }],
+      actorKind: 'ai',
+    });
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 2', { timeout: 10_000 });
+    await expect(sourceSearch).toHaveValue('MarkerLine');
+    const scrollAfter = await scrollContainer.evaluate((el) => el.scrollTop);
+    expect(scrollAfter).toBeGreaterThan(100);
+
+    // State #6: Switch to pin mode ('依頼'), select TargetLine, verify unrelated edit re-resolves & conflicting edit marks stale
+    await page.locator('.artifact-workspace').getByRole('button', { name: '依頼', exact: true }).click();
+    await expect(page.locator('.workspace-modes button[aria-pressed="true"]')).toContainText('依頼');
+    const pinEditor = page.locator('.artifact-workspace .cm-content').first();
+    await pinEditor.waitFor({ state: 'visible' });
+    // Click on the line containing TargetLine
+    const targetLineEl = page.locator('.artifact-workspace .cm-line', { hasText: 'TargetLine' }).first();
+    await targetLineEl.click();
+    // Click the line-range target selection button
+    const selectTargetBtn = page.locator('.artifact-workspace').getByRole('button', { name: /行を対象にする|選択範囲を対象にする/ }).first();
+    await expect(selectTargetBtn).toBeVisible();
+    await selectTargetBtn.click();
+    await expect(page.locator('.workspace-selection')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.workspace-edit-requests').getByRole('button', { name: '依頼を追加' })).toBeVisible();
+
+    // Unrelated edit (line 70) -> target must re-resolve cleanly onto rev 3 (still submittable, no stale banner)
+    const longMdV3 = [...longMdV2];
+    longMdV3[70] = 'Line 71: Unrelated change in rev 3.';
+    await server.ctx.artifactService.editArtifact({
+      userId,
+      artifactId: longNoteArt.id,
+      expectedRevision: 2,
+      operations: [{ op: 'replace_source', content: `# Long Notes\n${longMdV3.join('\n')}\n` }],
+      actorKind: 'ai',
+    });
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 3', { timeout: 10_000 });
+    await expect(page.locator('.workspace-selection')).toBeVisible();
+    await expect(page.locator('.workspace-edit-requests').getByRole('button', { name: '依頼を追加' })).toBeVisible({ timeout: 10_000 });
+
+    // Conflicting edit (modifies TargetLine itself) -> old selection stays visible, stale warning shown, submission blocked
+    const longMdV4 = [...longMdV3];
+    longMdV4[9] = 'TargetLine: Completely rewritten in rev 4';
+    await server.ctx.artifactService.editArtifact({
+      userId,
+      artifactId: longNoteArt.id,
+      expectedRevision: 3,
+      operations: [{ op: 'replace_source', content: `# Long Notes\n${longMdV4.join('\n')}\n` }],
+      actorKind: 'ai',
+    });
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 4', { timeout: 10_000 });
+    await expect(page.locator('.workspace-selection')).toBeVisible();
+    await expect(page.locator('.workspace-edit-requests .warn-banner')).toContainText('ファイルが更新されました。対象を選び直してください。', { timeout: 10_000 });
+    await expect(page.locator('.workspace-edit-requests').getByRole('button', { name: '依頼を追加' })).toHaveCount(0);
+    await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
+
+    // --- Realtime UX-05 State #8 (Media playback position) ---
+    await page.locator('.artifact-pill', { hasText: 'clip.wav' }).first().click();
+    await expect(page.locator('.artifact-workspace')).toBeVisible();
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 1');
+    const audioEl = page.locator('.artifact-workspace audio.workspace-audio-player').first();
+    await expect(audioEl).toBeVisible();
+    await audioEl.evaluate(async (el: HTMLAudioElement) => {
+      if (el.readyState < 1) {
+        await new Promise<void>((resolve) => el.addEventListener('loadedmetadata', () => resolve(), { once: true }));
       }
-    }
+      el.currentTime = 0.7;
+      el.dispatchEvent(new Event('timeupdate'));
+    });
+    await server.ctx.artifactService.replaceArtifactBytes({
+      userId,
+      artifactId: wavArt.id,
+      expectedRevision: 1,
+      newBuffer: buildMinimalWav(2.5),
+      actorKind: 'ai',
+      actorId: null,
+      operationType: 'replace_bytes',
+      operationSummary: 'wav rev 2',
+    });
+    await expect(page.locator('.workspace-status')).toContainText('バージョン 2', { timeout: 10_000 });
+    await expect
+      .poll(async () => audioEl.evaluate((el: HTMLAudioElement) => el.currentTime), { timeout: 10_000 })
+      .toBeGreaterThanOrEqual(0.5);
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
 
     // --- iPhone viewport sanity check (375x812) ---

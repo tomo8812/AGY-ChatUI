@@ -45,7 +45,18 @@ export function MediaModule({
   const latestPlaybackRef = useRef<{ time: number; wasPlaying: boolean }>({ time: 0, wasPlaying: false });
   const prevSrcRef = useRef(src);
 
+  // Snapshot previous playback position BEFORE React commits the new `src` to <audio>/<video>,
+  // preventing the browser's src-change reset (currentTime=0 / fast loadedmetadata) from racing useEffect.
+  if (prevSrcRef.current !== src) {
+    prevSrcRef.current = src;
+    const latest = latestPlaybackRef.current;
+    if (latest.time > 0 || latest.wasPlaying) {
+      savedPlaybackRef.current = { ...latest };
+    }
+  }
+
   const recordPlayback = () => {
+    if (savedPlaybackRef.current) return;
     const el = mediaRef.current;
     if (!el || !Number.isFinite(el.currentTime)) return;
     latestPlaybackRef.current = { time: el.currentTime, wasPlaying: !el.paused && !el.ended };
@@ -53,14 +64,16 @@ export function MediaModule({
 
   // Preserve playback position across realtime revision updates (UX-05 state #8).
   useEffect(() => {
-    if (prevSrcRef.current !== src) {
-      prevSrcRef.current = src;
-      const latest = latestPlaybackRef.current;
-      if (latest.time > 0 || latest.wasPlaying) {
-        savedPlaybackRef.current = { ...latest };
-      }
-    }
     setLoadError(null);
+    const el = mediaRef.current;
+    const saved = savedPlaybackRef.current;
+    if (el && saved && el.readyState >= 1 && Number.isFinite(el.duration) && el.duration > 0) {
+      el.currentTime = Math.min(saved.time, el.duration);
+      if (saved.wasPlaying) {
+        void el.play().catch(() => {});
+      }
+      savedPlaybackRef.current = null;
+    }
   }, [src]);
 
   useEffect(() => {

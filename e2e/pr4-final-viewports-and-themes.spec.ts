@@ -1,8 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import crypto from 'node:crypto';
+import { strToU8, zipSync } from 'fflate';
 import type { RichDocumentV1 } from '../shared/rich-schema.js';
 import { createTestServer, seedAuthenticatedMockProfile, TestApiClient } from '../server/tests/helpers/test-harness.js';
-import { buildSyntheticPdf } from './fixtures/syntheticAssets.js';
+import {
+  buildSyntheticDocx,
+  buildSyntheticPdf,
+  buildSyntheticPng,
+  buildSyntheticSvg,
+} from './fixtures/syntheticAssets.js';
 import { assertNoLayoutViolations } from './helpers/layoutAudit.js';
 
 const PC_VIEWPORTS = [
@@ -19,6 +25,73 @@ const IPHONE_VIEWPORTS = [
   { name: 'iPhone-430x932', width: 430, height: 932 },
 ] as const;
 
+function buildMinimalPptx(slideText: string): Buffer {
+  const p = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const pkg = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  return Buffer.from(
+    zipSync(
+      Object.fromEntries(
+        Object.entries({
+          'ppt/presentation.xml': `<p:presentation xmlns:p="${p}" xmlns:r="${r}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/></p:presentation>`,
+          'ppt/_rels/presentation.xml.rels': `<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${r}/slide" Target="slides/slide1.xml"/></Relationships>`,
+          'ppt/slides/slide1.xml': `<p:sld xmlns:p="${p}" xmlns:a="${a}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>${slideText}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+        }).map(([name, xml]) => [name, strToU8(xml)]),
+      ),
+    ),
+  );
+}
+
+function buildLargeXlsx(rowCount: number): Buffer {
+  const rowsXml = [
+    '<row r="1"><c r="A1" t="inlineStr"><is><t>ID</t></is></c><c r="B1" t="inlineStr"><is><t>Item</t></is></c><c r="C1" t="inlineStr"><is><t>Amount</t></is></c></row>',
+    ...Array.from({ length: rowCount }, (_, i) => {
+      const r = i + 2;
+      return `<row r="${r}"><c r="A${r}"><v>${i + 1}</v></c><c r="B${r}" t="inlineStr"><is><t>Record ${i + 1}</t></is></c><c r="C${r}"><v>${(i + 1) * 10}</v></c></row>`;
+    }),
+  ].join('');
+  return Buffer.from(
+    zipSync({
+      '[Content_Types].xml': strToU8(
+        `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+      ),
+      '_rels/.rels': strToU8(
+        `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+      ),
+      'xl/workbook.xml': strToU8(
+        `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Metrics" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(
+        `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+      ),
+      'xl/worksheets/sheet1.xml': strToU8(
+        `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rowsXml}</sheetData></worksheet>`,
+      ),
+    }),
+  );
+}
+
+function buildMinimalWav(durationSec = 1, sampleRate = 8000): Buffer {
+  const numSamples = Math.floor(durationSec * sampleRate);
+  const dataSize = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataSize, 40);
+  return buf;
+}
+
 async function loginBrowser(page: Page, baseUrl: string, username: string, password: string) {
   await page.goto(baseUrl);
   await page.getByLabel('ユーザー名').fill(username);
@@ -27,8 +100,8 @@ async function loginBrowser(page: Page, baseUrl: string, username: string, passw
   await page.locator('.header-bar').waitFor({ state: 'visible', timeout: 15_000 });
 }
 
-test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, landscape PDF, RichBlockCard, ARIA & keyboard', async ({ page }, info) => {
-  test.setTimeout(150_000);
+test('PR4 Final Audit (G03/G04/G06): all 14 formats, PC (5) & iPhone (3) viewports, light/dark themes, RichBlockCard local vs explicit actions, & browser performance', async ({ page }, info) => {
+  test.setTimeout(240_000);
   const isMobileProject = info.project.name === 'iphone-webkit';
   const viewports = isMobileProject ? IPHONE_VIEWPORTS : PC_VIEWPORTS;
 
@@ -50,41 +123,54 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
     } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Viewport Audit Chat' });
     const chatId = chat.id;
 
-    // Seed landscape PDF (842x595pt) and Markdown artifacts
-    const landscapePdf = buildSyntheticPdf([
-      { width: 842, height: 595, label: 'Landscape Report Page 1' },
-      { width: 842, height: 595, label: 'Landscape Report Page 2' },
-    ]);
-    const { artifact: pdfArt } = await server.ctx.artifactService.createArtifact({
-      userId,
-      chatId,
-      scopeKind: 'chat',
-      relPath: 'landscape-report.pdf',
-      mimeType: 'application/pdf',
-      content: landscapePdf,
-      actorKind: 'ai',
-      actorId: 'test',
-      summary: 'seed landscape pdf',
-    });
+    // Seed all 14 Artifact formats (including 10-page landscape PDF & 300-row XLSX for G03 continuous viewing)
+    const landscapePdf = buildSyntheticPdf(
+      Array.from({ length: 10 }, (_, idx) => ({
+        width: 842,
+        height: 595,
+        label: `Landscape Report Page ${idx + 1}`,
+      })),
+    );
+    const csvRows = ['id,name,score', ...Array.from({ length: 300 }, (_, i) => `${i + 1},Entry ${i + 1},${(i + 1) * 3}`)].join('\n');
 
-    const { artifact: mdArt } = await server.ctx.artifactService.createArtifact({
-      userId,
-      chatId,
-      scopeKind: 'chat',
-      relPath: 'summary.md',
-      mimeType: 'text/markdown',
-      content: Buffer.from('# Executive Summary\n\nAll systems nominal across viewports.\n', 'utf8'),
-      actorKind: 'ai',
-      actorId: 'test',
-      summary: 'seed markdown',
-    });
+    const createArt = async (relPath: string, content: Buffer, mimeType?: string) => {
+      const { artifact } = await server.ctx.artifactService.createArtifact({
+        userId,
+        chatId,
+        scopeKind: 'chat',
+        relPath,
+        mimeType,
+        content,
+        actorKind: 'ai',
+        actorId: 'test',
+        summary: `seed ${relPath}`,
+      });
+      return artifact;
+    };
 
-    // Seed confirmed interactive RichBlockCard
-    const richDoc: RichDocumentV1 = {
+    const all14Artifacts = [
+      await createArt('deck.pptx', buildMinimalPptx('Audit Slide Deck')),
+      await createArt('doc.docx', buildSyntheticDocx()),
+      await createArt('large-sheet.xlsx', buildLargeXlsx(300)),
+      await createArt('metrics.csv', Buffer.from(csvRows, 'utf8'), 'text/csv'),
+      await createArt('landscape-report.pdf', landscapePdf, 'application/pdf'),
+      await createArt('chart.png', buildSyntheticPng(320, 200), 'image/png'),
+      await createArt('diagram.svg', Buffer.from(buildSyntheticSvg(800, 500), 'utf8'), 'image/svg+xml'),
+      await createArt('preview.html', Buffer.from('<!doctype html><html><body><h1>Sandboxed HTML</h1><p>Audit ok</p></body></html>', 'utf8'), 'text/html'),
+      await createArt('summary.md', Buffer.from('# Executive Summary\n\nAll 14 formats verified.\n', 'utf8'), 'text/markdown'),
+      await createArt('sample.ts', Buffer.from('export function greet(name: string): string {\n  return `Hello, ${name}`;\n}\n', 'utf8'), 'text/typescript'),
+      await createArt('changes.diff', Buffer.from('--- a/app.ts\n+++ b/app.ts\n@@ -1,2 +1,2 @@\n-const v = 1;\n+const v = 2;\n export { v };\n', 'utf8'), 'text/x-diff'),
+      await createArt('flow.mmd', Buffer.from('graph LR\n  A[Start] --> B[Verify]\n  B --> C[Done]\n', 'utf8'), 'text/plain'),
+      await createArt('tone.wav', buildMinimalWav(1), 'audio/wav'),
+      await createArt('blob.bin', Buffer.from([0x00, 0x01, 0x02, 0x03, 0xff]), 'application/octet-stream'),
+    ];
+
+    // Seed 2 confirmed interactive RichBlockCards (G03 multiple blocks + 500-row virtual table + G06 local vs explicit actions)
+    const richDoc1: RichDocumentV1 = {
       schemaVersion: 1,
       title: 'Interactive Audit Block',
-      state: { multiplier: 2, activeTab: 'overview' },
-      computed: { score: '$state.multiplier * 25' },
+      state: { multiplier: 2, activeTab: 'overview', note: '', includeBonus: false },
+      computed: { score: '$state.multiplier * 25 + ($state.includeBonus ? 10 : 0)' },
       root: {
         id: 'audit-root',
         type: 'stack',
@@ -102,14 +188,47 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
             bind: 'multiplier',
             label: 'Multiplier',
             min: 1,
-            max: 10,
+            max: 20,
             step: 1,
           },
           {
-            id: 'audit-reset-btn',
-            type: 'button',
-            label: 'Reset Multiplier',
-            onClick: [{ type: 'set_state', key: 'multiplier', valueExpr: '2' }],
+            id: 'audit-text-input',
+            type: 'text_input',
+            bind: 'note',
+            label: 'Local Note',
+            placeholder: 'Type locally',
+          },
+          {
+            id: 'audit-checkbox',
+            type: 'checkbox',
+            bind: 'includeBonus',
+            label: 'Include Bonus',
+          },
+          {
+            id: 'audit-btn-row',
+            type: 'stack',
+            direction: 'row',
+            children: [
+              {
+                id: 'audit-reset-btn',
+                type: 'button',
+                label: 'Reset Multiplier',
+                onClick: [{ type: 'set_state', key: 'multiplier', valueExpr: '2' }],
+              },
+              {
+                id: 'audit-save-btn',
+                type: 'button',
+                label: 'Save Snapshot',
+                onClick: [
+                  {
+                    type: 'save_to_artifact',
+                    filenameExpr: '"rich-snapshot.md"',
+                    format: 'md',
+                    contentExpr: 'concat("# Snapshot\\nScore: ", $computed.score, "\\n")',
+                  },
+                ],
+              },
+            ],
           },
           {
             id: 'audit-tabs',
@@ -147,8 +266,8 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
                     id: 'audit-table',
                     type: 'data_table',
                     columns: [
-                      { key: 'id', label: 'ID' },
-                      { key: 'metric', label: 'Metric' },
+                      { key: 'id', label: 'ID', sortable: true },
+                      { key: 'metric', label: 'Metric', sortable: true },
                     ],
                     rows: Array.from({ length: 500 }, (_, i) => ({
                       id: i + 1,
@@ -162,12 +281,32 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
         ],
       },
     };
+    const richDoc2: RichDocumentV1 = {
+      schemaVersion: 1,
+      title: 'Secondary Metrics Block',
+      root: {
+        id: 'sec-root',
+        type: 'stack',
+        direction: 'col',
+        children: [
+          { id: 'sec-kpi', type: 'kpi_card', label: 'Availability', value: '99.9%' },
+          { id: 'sec-text', type: 'text', content: 'Secondary rich block coexists cleanly.' },
+        ],
+      },
+    };
+
     const msgId = crypto.randomUUID();
     const now = Date.now();
-    const { block: richBlock } = server.ctx.richContentService.createBlock({
+    const { block: richBlock1 } = server.ctx.richContentService.createBlock({
       userId,
       chatId,
-      document: richDoc,
+      document: richDoc1,
+      tentativeMessageId: null,
+    });
+    const { block: richBlock2 } = server.ctx.richContentService.createBlock({
+      userId,
+      chatId,
+      document: richDoc2,
       tentativeMessageId: null,
     });
     server.ctx.db.createMessage({
@@ -176,11 +315,11 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
       userId,
       clientMessageId: null,
       role: 'assistant',
-      contentText: `Review the interactive metrics below:\n\n[Interactive Audit Block](agy-rich://${richBlock.id})\n`,
+      contentText: `Review the interactive metrics below:\n\n[Interactive Audit Block](agy-rich://${richBlock1.id})\n\n[Secondary Metrics Block](agy-rich://${richBlock2.id})\n`,
       thoughtsText: '',
       toolCalls: [],
       attachments: [],
-      artifactIds: [pdfArt.id, mdArt.id],
+      artifactIds: all14Artifacts.map((a) => a.id),
       status: 'completed',
       runId: null,
       errorMessage: null,
@@ -190,10 +329,18 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
     server.ctx.richContentService.confirmBlockBinding({
       userId,
       chatId,
-      blockId: richBlock.id,
+      blockId: richBlock1.id,
       messageId: msgId,
       runId: 'run-pr4',
-      toolCallId: 'tc-pr4',
+      toolCallId: 'tc-pr4-1',
+    });
+    server.ctx.richContentService.confirmBlockBinding({
+      userId,
+      chatId,
+      blockId: richBlock2.id,
+      messageId: msgId,
+      runId: 'run-pr4',
+      toolCallId: 'tc-pr4-2',
     });
 
     // Attach HTTP + WebSocket monitors BEFORE login so the active WS connection is captured (G06)
@@ -219,28 +366,71 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
         await menuBtn.click();
       }
     }
-    await page.locator('.sidebar .chat-item', { hasText: 'Viewport Audit Chat' }).first().click();
-    const richCard = page.locator(`[data-rich-block-id="${richBlock.id}"]`).first();
-    await richCard.waitFor({ state: 'visible', timeout: 15_000 });
 
-    // Verify client-side RichBlockCard local interactions (slider, reset button, tab switch to 500-row virtual table, theme toggle)
-    // trigger 0 HTTP API requests and 0 outbound WS chat/LLM frames (RICH-ARCH-04, G03/PERF-04, G06)
+    // Measure initial RichBlockCard display time (G03/PERF-03)
+    const richStart = Date.now();
+    await page.locator('.sidebar .chat-item', { hasText: 'Viewport Audit Chat' }).first().click();
+    const richCard = page.locator(`[data-rich-block-id="${richBlock1.id}"]`).first();
+    const richCard2 = page.locator(`[data-rich-block-id="${richBlock2.id}"]`).first();
+    await richCard.waitFor({ state: 'visible', timeout: 15_000 });
+    await richCard2.waitFor({ state: 'visible', timeout: 15_000 });
+    const richInitialMs = Date.now() - richStart;
+    expect(richInitialMs).toBeLessThan(10_000);
+
+    // --- G06 + G03/PERF-04: Local RichBlockCard interactions -> 0 HTTP API requests & 0 outbound WS frames ---
     await page.waitForTimeout(200);
     recordingLocalInteraction = true;
     const slider = richCard.locator('input[type="range"]').first();
-    await slider.fill('4');
-    await expect(richCard).toContainText('100 pts');
+    const sliderStart = Date.now();
+    for (let v = 1; v <= 15; v++) {
+      await slider.fill(String(v));
+    }
+    const sliderElapsedMs = Date.now() - sliderStart;
+    expect(sliderElapsedMs).toBeLessThan(5_000);
+    await expect(richCard).toContainText('375 pts');
+
+    const textInput = richCard.getByLabel('Local Note');
+    await textInput.fill('Pure local edit');
+    const checkbox = richCard.getByLabel('Include Bonus');
+    await checkbox.check();
+    await expect(richCard).toContainText('385 pts');
     await richCard.getByRole('button', { name: 'Reset Multiplier' }).click();
-    await expect(richCard).toContainText('50 pts');
+    await expect(richCard).toContainText('60 pts');
+
+    // Switch to 500-row virtualized data_table -> verify virtualization bounds DOM rows & sorting stays local
     await richCard.getByRole('tab', { name: 'Large Table' }).click();
     await expect(richCard).toContainText('Row 1');
+    const renderedTableRows = await richCard.locator('tbody tr, [role="row"]').count();
+    expect(renderedTableRows).toBeGreaterThan(0);
+    expect(renderedTableRows).toBeLessThan(150); // 500 rows virtualized, not all in DOM
+    const idSortBtn = richCard.getByRole('button', { name: /ID/ }).first();
+    if (await idSortBtn.isVisible()) {
+      await idSortBtn.click();
+    }
     await richCard.getByRole('tab', { name: 'Overview' }).click();
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = 'dark';
+      document.documentElement.dataset.theme = 'light';
+    });
     await page.waitForTimeout(250);
     recordingLocalInteraction = false;
     expect(networkCalls).toEqual([]);
     expect(wsSentPayloads).toEqual([]);
 
-    // Audit every supported viewport in both light and dark themes (UX-02, UX-03, UX-07, UX-08)
+    // --- G06: Explicit side-effect action (save_to_artifact) MUST NOT be blocked ---
+    const saveResponsePromise = page.waitForResponse(
+      (res) => res.url().includes(`/api/chats/${chatId}/rich-blocks/${richBlock1.id}/save-as-artifact`) && res.request().method() === 'POST',
+      { timeout: 10_000 },
+    );
+    page.once('dialog', (d) => void d.accept());
+    await richCard.getByRole('button', { name: 'Save Snapshot' }).click();
+    const saveRes = await saveResponsePromise;
+    expect(saveRes.status()).toBe(201);
+    await expect(page.getByRole('dialog', { name: 'rich-snapshot.md' })).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // --- G04: Audit every supported viewport (PC 5 / iPhone 3) in both light & dark themes ---
     for (const vp of viewports) {
       const themes: Array<'light' | 'dark'> = ['light', 'dark'];
       await page.setViewportSize({ width: vp.width, height: vp.height });
@@ -249,7 +439,7 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
         await page.evaluate((t) => {
           document.documentElement.dataset.theme = t;
         }, theme);
-        await page.waitForTimeout(100);
+        await page.waitForTimeout(80);
 
         const vpLabel = `${vp.name}-${theme}`;
         await assertNoLayoutViolations(page, {
@@ -257,12 +447,15 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
           viewport: vpLabel,
         });
 
-        // Open landscape PDF inside ArtifactWorkspace (UX-07)
+        // Open landscape PDF inside ArtifactWorkspace (UX-07) & measure initial display on first pass
+        const pdfStart = Date.now();
         const pdfPill = page.locator('.artifact-pill', { hasText: 'landscape-report.pdf' }).first();
         await pdfPill.scrollIntoViewIfNeeded();
         await pdfPill.click();
         await page.locator('.artifact-workspace').first().waitFor({ state: 'visible', timeout: 10_000 });
         await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
+        const pdfDisplayMs = Date.now() - pdfStart;
+        expect(pdfDisplayMs).toBeLessThan(15_000);
 
         // Legacy modal class must not exist anywhere in DOM (ARCH-12)
         expect(await page.locator('.viewer-modal').count()).toBe(0);
@@ -278,20 +471,65 @@ test('PR4 Final Audit: all PC (5) & iPhone (3) viewports, light/dark themes, lan
           viewerKind: 'pdf',
         });
 
+        // On first viewport light pass, page through 10-page PDF to verify bounded canvas count (G03/PERF-06)
+        if (vp.name === viewports[0].name && theme === 'light') {
+          for (let step = 0; step < 4; step++) {
+            await page.locator('.pdf-nav-group').getByRole('button', { name: /次/ }).click();
+            await page.waitForTimeout(100);
+          }
+          await expect(page.locator('.pdf-page-indicator')).toHaveText('5 / 10');
+          const canvasCount = await page.locator('.pdf-page-slot canvas').count();
+          expect(canvasCount).toBeGreaterThan(0);
+          expect(canvasCount).toBeLessThanOrEqual(10);
+        }
+
         // Close via Escape keyboard shortcut (UX-04)
         await page.keyboard.press('Escape');
         await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
       }
     }
 
-    // Verify Markdown opens cleanly in ArtifactWorkspace and closes via close button
-    const mdPill = page.locator('.artifact-pill', { hasText: 'summary.md' }).first();
-    await mdPill.scrollIntoViewIfNeeded();
-    await mdPill.click();
-    await page.locator('.artifact-workspace').first().waitFor({ state: 'visible', timeout: 10_000 });
-    await expect(page.locator('.artifact-workspace')).toContainText('Executive Summary');
-    await page.keyboard.press('Escape');
-    await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
+    // --- G04 + G03: Audit ALL 14 formats in both light & dark themes (layout, ARIA dialog, Escape close) ---
+    await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
+    const formatChecks: Array<{ filename: string; viewerKind?: 'pdf' | 'default' }> = [
+      { filename: 'deck.pptx' },
+      { filename: 'doc.docx' },
+      { filename: 'large-sheet.xlsx' },
+      { filename: 'metrics.csv' },
+      { filename: 'landscape-report.pdf', viewerKind: 'pdf' },
+      { filename: 'chart.png' },
+      { filename: 'diagram.svg' },
+      { filename: 'preview.html' },
+      { filename: 'summary.md' },
+      { filename: 'sample.ts' },
+      { filename: 'changes.diff' },
+      { filename: 'flow.mmd' },
+      { filename: 'tone.wav' },
+      { filename: 'blob.bin' },
+    ];
+    for (const theme of ['light', 'dark'] as const) {
+      await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t;
+      }, theme);
+      for (const fmt of formatChecks) {
+        const pill = page.locator('.artifact-pill', { hasText: fmt.filename }).first();
+        await pill.scrollIntoViewIfNeeded();
+        await pill.click();
+        const dialog = page.getByRole('dialog', { name: fmt.filename });
+        await expect(dialog).toBeVisible({ timeout: 10_000 });
+        if (fmt.viewerKind === 'pdf') {
+          await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
+        }
+        await assertNoLayoutViolations(page, {
+          screen: `format-${fmt.filename}`,
+          viewport: `${viewports[0].name}-${theme}`,
+          expectModal: true,
+          viewerKind: fmt.viewerKind,
+        });
+        await page.keyboard.press('Escape');
+        await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
+      }
+    }
   } finally {
     await server.cleanup();
   }

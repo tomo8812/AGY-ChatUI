@@ -58,9 +58,9 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 | --- | --- |
 | `artifacts` | チャット成果物（`scope_kind = 'chat'`）とプロジェクト資料（`scope_kind = 'project'`）を統合管理。`lifecycle_state`（`pending_create` / `active` / `deleted` / `ambiguous_quarantined`）、`source_artifact_id`、`source_base_revision` を保持 |
 | `artifact_revisions` | Revision 履歴・操作主体（`actor_kind`: `user` / `ai` / `system`）・`content_sha256`・`blob_available`・構造メタ情報 |
-| `artifact_commits` | `T0`〜`T7` コミットジャーナル（`private_stage_path`, `prev_blob_sha256`, `new_blob_sha256`, `stage`, `server_boot_id`） |
+| `artifact_commit_journal` | `T0`〜`T7` コミットジャーナル（`commit_id`, `private_stage_path`, `prev_blob_sha256`, `new_blob_sha256`, `stage`, `server_boot_id`, `staging_isolation_mode`） |
 | `artifact_idempotency` | `idempotencyKey` の処理中/確定済みレスポンスと再返却時権限検証メタデータ |
-| `artifact_dependencies`, `artifact_dep_propagation_queue`, `artifact_restore_batches` | 依存マニフェスト・永続伝播キュー・依存込みバッチ復元（`failed_partial` 時の未復元親伝播を含む） |
+| `artifact_revision_deps`, `artifact_dep_propagation_queue`, `artifact_restore_batches`, `artifact_restore_batch_items` | 依存マニフェスト・永続伝播キュー・依存込みバッチ復元（`failed_partial` 時の未復元親伝播を含む） |
 | `ai_edit_requests` | ファイル対象指定型 AI 編集依頼（`target_kind = 'artifact'`、`selector_json`, `status`: `draft` / `sent` / `applied_unverified` / `resolved` / `needs_review` / `stale`） |
 | `rich_blocks` | 軽量リッチ UI ブロックの生成データ永続化（通常チャット履歴と同等の保持・削除、専用版管理・容量制限なし）と 2 層ターン関連付け（`run_id`, `tool_call_id`, `confirmed_message_id`, `binding_state`） |
 | `sync_events` | ユーザー単位単調連番 `user_seq` による Outbox / WebSocket 再同期イベントログ |
@@ -68,7 +68,7 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 ### 3.2 同一 FS ステージング・`T0`〜`T7` 永続化・復旧マトリクス
 
 1. **同一 FS 要件**: 対象ファイルと同一ファイルシステム上の非マウント一時領域（`private_stage_path`）へ書き出し `fsync` する。異 FS 構成時は `503 UNSUPPORTED_CROSS_FS_STORAGE` で安全拒否する。
-2. **シンボリックリンク・パス走査防御**: 全中間ディレクトリを `O_NOFOLLOW` で検証する `openContainedRegularFileNoFollow`（`server/src/files/workspace.ts`）を全ファイル入出力に適用する。
+2. **シンボリックリンク・パス走査防御**: 全中間ディレクトリを `O_NOFOLLOW` で検証する `openContainedRegularFileNoFollow` / `readContainedRegularFileNoFollowStable`（`server/src/files/workspace.ts`）を全ファイル入出力（プロジェクトへのコピー経路および `openCsvCellStream` 単一セルストリーミング読取を含む）に適用する。
 3. **原子配置と復旧 (`server/src/artifacts/commit-recovery.ts`)**: `T0`（ブロブリース獲得）→ `T1`（ジャーナル記録）→ `T2`（ステージ書込・`fsync`）→ `T3`（ライブ DB 権限/楽観ロック再検証）→ `T4`（原子 `rename`＋親ディレクトリ `fsync`）→ `T5`（配置後ハッシュ検証）→ `T6`（DB 確定＋`sync_events` 記録）→ `T7`（ジャーナル完了＋リース解放・同期 GC）。起動時 `recoverPendingCommits` は全中間状態を再実行冪等に収束させ、判定不能な外部競合時は必ず `ambiguous_quarantined` へ隔離する。
 
 ### 3.3 同期・配信・キャッシュ整合性
@@ -121,7 +121,7 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 - **全 4 起動経路の統一**: チャット添付ピル、Markdown 内リンク、ツール出力 Artifact カード、プロジェクト資料モーダルの 4 経路すべてが `ArtifactWorkspace` を起動する。旧 `ArtifactViewerModal.tsx`・旧 CSS・移行シム（`prototypeModuleFor`）は PR 4 で完全撤去済み。
 - **単一所有と非循環構造**: `web/src/components/ArtifactWorkspace/modules/registry.ts` が唯一のコンポジションルートであり、共通シェル→形式モジュール逆依存 0 件、形式モジュール間依存 0 件、循環依存 0 件を維持する。
-- **共通 UI 実共用**: `PdfCanvasCore`（`pdfjs-dist` 単一所有）、`UnifiedViewerZoomShell`（単一ズーム/パン基盤）、`RichChartRenderer`（`d3-scale`/`d3-shape` 単一所有）、`NodeEdgeDiagram`（`@dagrejs/dagre` 単一所有）、`SourceEditor`（`@codemirror/*` 単一所有）を `shared-ui` / 共通コンポーネントとして実共用する。
+- **共通 UI 実共用**: `PdfCanvasCore`（`pdfjs-dist` 単一所有）、`UnifiedViewerZoomShell`（単一ズーム/パン基盤）、`RichChartRenderer`（`d3-scale`/`d3-shape` 単一所有）、`NodeEdgeDiagram`（`@dagrejs/dagre` 単一所有）、`shared-ui/editor/`（`SourceEditor` / `CodeMirrorMergeDiffView`、`@codemirror/*` 単一所有）を `shared-ui` / 共通コンポーネントとして実共用する。
 - **リアルタイム 8 状態維持**: `artifact.updated` 受信時もビューアーを閉じず、頁・スクロール・ズーム・モード・検索・選択・未保存編集・メディア再生位置を維持する。
 
 ---

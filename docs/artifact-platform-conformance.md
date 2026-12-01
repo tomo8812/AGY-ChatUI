@@ -536,12 +536,12 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 
 | 要件 ID | 検証項目 | 結果および検証区分（単体検証と実環境実測を明確に区別） |
 | --- | --- | --- |
-| **`PERF-01`** | `Base ChatUI`（`INSTALL_DOC_RUNTIME=off`）での通常チャット＋モック ACP ターン＋既存閲覧＋Pure-JS 対象指定、および低 RAM（`MemAvailable=320MB` 模擬値）予算判定 | `VERIFIED (REAL RUNTIME)`（Base ChatUI 実サーバーでの CSV/RichBlock 作成・既存ファイル取得・`resolve-target`）＋ `VERIFIED (MOCK / EMULATION)`（モック ACP 通常ターン完走・低 RAM 予算判定 `503 RESOURCE_BUSY`・12GB 予算算出） |
-| **`PERF-02`** | `ResourceGovernor` 重み付き同時実行予算（budget=2）、低メモリ保護（模擬値 `128MB`）、および実 `DocWorkerSandbox` 子プロセスタイムアウト・解放（カーネル RLIMIT は `artifact-core-durability.test.ts`） | `VERIFIED (REAL RUNTIME)`（実 `DocWorkerSandbox` 子プロセス `DOC_WORKER_TIMEOUT` 強制終了・スロット重み 0 解放・カーネル RLIMIT 実測）＋ 単体検証（`ResourceGovernor` 重み排他・低メモリ拒否） |
-| **`PERF-03`** | `web/dist/assets/` 本番ビルドの `React.lazy` コード分割実測 | `VERIFIED (REAL RUNTIME)`：メインエントリ `index-*.js` は **351.41 kB（gzip 97.62 kB）**（上限 500 kB / gzip 150 kB 未満）。`ArtifactWorkspace`・`RichBlockCard`・`DocxModule`・`GridModule`・`SourceEditor`・`PdfCanvasCore` がすべて非同期遅延チャンクへ分離 |
-| **`PERF-04`** | `RichStateStore` キー単位購読隔離・1,000 回連続更新（単体）＋ 実ブラウザ 500 行仮想 `data_table` 切替・連続操作（`pr4-final-viewports-and-themes.spec.ts`） | 単体検証（1,000 回連続更新 ~105ms、無関係キー通知 0 回）＋ `VERIFIED (MOCK / EMULATION)`（Chromium / WebKit での 500 行仮想テーブル描画・連続操作） |
+| **`PERF-01`** | `Base ChatUI` 実サーバーでの通常チャット応答遅延・実 `process.memoryUsage().rss` 増分・Pure-JS 閲覧/編集・低メモリ拒否（`pr4-performance-audit.test.ts`） | `VERIFIED (REAL RUNTIME)`（実 Fastify + SQLite + Mock ACP ターン・実 RSS 増分・応答時間・既存閲覧非退行・409/503 安全拒否）＋ 物理低 RAM 実機は `UNVERIFIED` |
+| **`PERF-02`** | `ResourceGovernor` 重み付き同時実行予算（budget=2）、低メモリ保護、および実 `DocWorkerSandbox` 子プロセス強制終了（タイムアウト＋250ms RSS ウォッチドッグ＋RLIMIT） | `VERIFIED (REAL RUNTIME)`（実 `DocWorkerSandbox` 子プロセス `DOC_WORKER_TIMEOUT`・64MB 確保に対する `DOC_WORKER_RSS_EXCEEDED` 強制終了・スロット重み 0 解放・カーネル RLIMIT 実測）＋ 単体検証（`ResourceGovernor` 重み排他・低メモリ模擬値 `128MB` 拒否） |
+| **`PERF-03`** | `web/dist/assets/` 本番ビルドの `React.lazy` コード分割実測＋実 Chrome での `ArtifactWorkspace` / `RichBlockCard` 初期表示時間実測（`pr4-final-viewports-and-themes.spec.ts`） | `VERIFIED (REAL RUNTIME)`（メインエントリ `index-*.js` **351.41 kB / gzip 97.62 kB**、非同期チャンク分離）＋ `VERIFIED (MOCK / EMULATION)`（実 Chrome での初期表示時間実測） |
+| **`PERF-04`** | `RichStateStore` キー単位購読隔離・1,000 回連続更新（単体）＋ 実 Chrome での複数 `RichBlockCard`・スライダー連続操作・500 行仮想 `data_table` 実 DOM 行数上限検証（`pr4-final-viewports-and-themes.spec.ts`） | 単体検証（1,000 回連続更新 ~105ms、無関係キー通知 0 回）＋ `VERIFIED (MOCK / EMULATION)`（実 Chrome / CI WebKit での連続操作・仮想化 DOM 行数・画面外停止） |
 | **`PERF-05`** | `PerUserBlobManager` SHA-256 重複排除＋リース保護付き同期 GC＋リッチ回答専用容量制限撤去 | `VERIFIED (REAL RUNTIME)`（64KB ペイロード重複排除・リース保持中 GC 非削除・解放後回収、`rich-security-negative.test.ts` でのチャット削除連動カスケード確認） |
-| **`PERF-06`** | `ByteLruCache` 200 件連続投入上限制御＋単調増加ガード（単体）＋ 複数ビューポート/テーマ連続 PDF 閲覧（`pr4-final-viewports-and-themes.spec.ts`） | 単体検証（256KB 上限下で `entryCount <= 8`・`totalBytes <= 256KB`・旧 Revision 上書き遮断）＋ `VERIFIED (MOCK / EMULATION)`（CI ブラウザでの連続閲覧） |
+| **`PERF-06`** | `ByteLruCache` 200 件連続投入上限制御＋単調増加ガード（単体）＋ 実 Chrome での 10 頁横長 PDF・300 行 XLSX・複数リッチブロック連続閲覧時の canvas 上限検証（`pr4-final-viewports-and-themes.spec.ts`） | 単体検証（256KB 上限下で `entryCount <= 8`・`totalBytes <= 256KB`・旧 Revision 上書き遮断）＋ `VERIFIED (MOCK / EMULATION)`（実 Chrome / CI WebKit での連続閲覧） |
 
 ### 17.3 全要件 ID 最終トレーサビリティサマリ（設計書 §11.1 全 111 有効要件、`MCP-21` は廃止・欠番）
 
@@ -577,7 +577,7 @@ HEAD `807e4ff` 以降の設計書（4.3 節、5.2 節、6.2 節、7.1 節、PIN-
 
 ## 18. 改訂版設計書適合（リッチ回答の簡素化・専用管理の廃止・固定制限値の緩和）
 
-PR #40 最新 HEAD（`449d652add3b353e0b8d2035ced04121f34fc83b`）に対し、改訂版設計書の以下 3 方針を全面反映した。
+PR #40 途上コミット `449d652add3b353e0b8d2035ced04121f34fc83b` を起点に、改訂版設計書の以下 3 方針を全面反映した。
 
 1. **リッチ回答の通常チャット回答化と廃止実装の撤去**:
    - 内蔵 MCP から `rich_update`（要件 ID `MCP-21` 廃止・欠番）を撤去し、21 ツール（Artifact 13 + 対象指定 3 + 軽量リッチ UI 5）へ統一。
@@ -617,12 +617,16 @@ PR #40 最新 HEAD（`449d652add3b353e0b8d2035ced04121f34fc83b`）に対し、�
 - **F01〜F02（旧実装撤去・製品配布境界）**:
   - 旧 `convertPresentationToPdfCached` ラッパーを完全撤去し `renderCache.renderPresentationToPdf` へ統合。
   - `mock-acp-agent.ts`・`mock-artifact-fixtures.ts` を `server/tests/` へ移設し、通常ビルド `server/dist/` からの混入を完全排除。
-- **G01〜G10・H（検証・適合性資料・追加確認）**:
-  - `frontend-architecture-conformance.test.ts` の UX-09 検査を全 21 ツール＋JSX 式/動的属性へ拡張し、`NEG-03` に `@codemirror/*`・`@dagrejs/dagre` 重複検出を追加。
-  - `rich-security-negative.test.ts` の `NEG-08` に展開後 SVG 10,000 要素超・実行時 state 2MB 超の陰性検証を追加。
-  - `e2e/pr3b-workspace-and-chat.spec.ts` で `@codemirror/merge` 統合/左右比較・ハンク移動・オーバーフローメニュー反映導線を検証、`e2e/pr4-final-viewports-and-themes.spec.ts` でローカル操作時の HTTP＋WebSocket 送信ゼロ（G06）を検証。
-  - `scripts/verify-real-agy-artifact-mcp.mjs` を 21 ツール厳密一致＋廃止ツール不存在検証へ整合。
-  - `server/tests/pr40-design-fixes.test.ts` を追加し、A02/A04/B01/B02/B04/B05/C01/D03/D05/E03 の回帰検証を実施。
-  - H 確認結果: `assertRenderPng` / `region-png.ts` の PNG 16MiB 上限は MCP `image` Base64 / プレビュー応答専用であり 512MiB ファイル入出力を阻害しないため維持。親プロセス保護は E02 の Office パス渡し化と既存 `ResourceGovernor` / RSS ウォッチドッグで担保。
+- **G01〜G10・H（受入検証・適合性資料の最終完了）**:
+  - **G01/G02/G08**: `frontend-architecture-conformance.test.ts` の UX-09 検査を全 21 ツール＋JSX 式/動的属性へ拡張し、`NEG-03` に `@codemirror/*`・`@dagrejs/dagre` 重複検出を追加。`rich-security-negative.test.ts` の `NEG-08` に展開後 SVG 10,000 要素超・実行時 state 2MB 超の陰性検証を追加。`server/tests/pr40-design-fixes.test.ts` で A02/A04/B01/B02/B04/B05/C01/D03/D05/E03 の回帰を検証。
+  - **G03（性能・低リソース）**: `server/tests/pr4-performance-audit.test.ts` に Base ChatUI 実サーバーの RSS 増分・応答遅延計測および実 `DocWorkerSandbox` 250ms RSS ウォッチドッグ強制終了（`DOC_WORKER_RSS_EXCEEDED`）＋スロット解放を追加。`e2e/pr4-final-viewports-and-themes.spec.ts` で実 Chrome における初期表示時間・スライダー連続操作・500 行仮想 `data_table` DOM 行数上限・10 頁 PDF / 300 行 XLSX / 複数リッチブロック連続閲覧を実測。
+  - **G04（UI/UX 全 14 形式）**: `e2e/pr4-final-viewports-and-themes.spec.ts` に全 14 形式（PPTX/DOCX/XLSX/CSV/PDF/PNG/SVG/HTML/MD/TS/DIFF/MMD/WAV/BIN）および 2 種 `RichBlockCard` を投入し、PC 5 解像度（実 Chrome）・iPhone 3 解像度（CI WebKit）・ライト/ダーク両テーマ・ARIA `role="dialog"`・キーボード操作を検証。
+  - **G05（全 4 起動経路＋リアルタイム 8 状態維持）**: `e2e/pr3b-workspace-and-chat.spec.ts` から条件分岐バイパス（`if (isVisible())`）を撤去し、全 4 起動経路および新 Revision 受信確認後の 8 状態（頁維持＋クランプ・スクロール・手動ズーム/フィット・モード・PDF/ソース検索・選択対象の非競合再解決 vs 競合時再確認・未保存編集＋`ConflictResolverDialog`・WAV メディア再生位置）を無条件検証。実 Chrome 検証で検出した `MediaModule.tsx` の `src` 更新と `useEffect` のレース条件を修正し、再ビルド後に全件合格を確認。
+  - **G06（リッチ回答ローカル操作 vs 明示アクション）**: `e2e/pr4-final-viewports-and-themes.spec.ts` でログイン前から HTTP/WebSocket を監視し、スライダー・テキスト入力・チェックボックス・リセットボタン・タブ切替・ソート・テーマ切替で通信 0 件を確認したうえで、明示的 `save_to_artifact` が確認ダイアログ経由で `201` 保存・プレビュー表示まで正常動作することを確認。
+  - **G07（ARCH-05 コミット障害復旧）**: `server/tests/artifact-core-durability.test.ts` に §3.2 復旧マトリクス全行（`prepared` 外部変更隔離、`replacing` ステージ有無×ディスク削除の隔離/非隔離、`file_replaced` 後外部変更のロールフォワード＋`external_sync`、Revision/実ファイル/ブロブ/ジャーナル/冪等性/Outbox 整合）を網羅。
+  - **G09（実 `agy` 再現スイート）**: `scripts/verify-real-agy-artifact-mcp.mjs` に `GET /api/mcp/builtin-artifact?scope=chat&id=<chatId>` による実サーバー公開ツール 21 件厳密一致検証を追加し、LLM 自己申告のみに依存しない証明へ強化（実 `agy` バイナリ実行自体は `UNVERIFIED (REQUIRES REAL AGY)`）。
+  - **G10（適合性資料整合）**: `docs/artifact-platform-architecture.md`（実 SQLite テーブル名 `artifact_commit_journal` / `artifact_revision_deps`、`shared-ui/editor/` 単一所有、`openCsvCellStream` / `readContainedRegularFileNoFollowStable`）および本適合性レポートの旧 HEAD 記載・検証区分を最新実装と整合。
+  - **H 確認結果**: `assertRenderPng` / `region-png.ts` の PNG 16MiB 上限は MCP `image` Base64 / プレビュー応答専用であり 512MiB ファイル入出力を阻害しないため維持。親プロセス保護は E02 の Office パス渡し化と既存 `ResourceGovernor` / RSS ウォッチドッグで担保。
+
 
 

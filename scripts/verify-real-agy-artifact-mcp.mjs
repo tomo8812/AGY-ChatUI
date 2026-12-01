@@ -114,6 +114,19 @@ if (AGY_REAL_TEST_RESUME_ONLY === '1') {
   process.exit(0);
 }
 
+// 1. Server-side proof of actual built-in MCP tool exposure (not solely LLM self-reporting)
+const builtinInfo = await api(`/api/mcp/builtin-artifact?scope=chat&id=${encodeURIComponent(AGY_REAL_TEST_CHAT_ID)}`);
+assert.equal(builtinInfo.effective?.enabled, true, 'Built-in artifact MCP server must be enabled for the test chat.');
+const serverExposedTools = [...new Set((builtinInfo.tools ?? []).map((t) => String(t.name)))].sort();
+const normalizedExpected = [...tools].sort();
+assert.equal(normalizedExpected.length, 21);
+assert.deepEqual(
+  serverExposedTools,
+  normalizedExpected,
+  'Live server /api/mcp/builtin-artifact tool list must match the exact 21-tool contract with no extra or deprecated tools.'
+);
+report('server-side verified exact 21-tool built-in MCP registration (zero deprecated/extra tools)');
+
 const nonce = crypto.randomUUID();
 const marker = `Artifact MCP runtime check ${nonce}`;
 const plain = `PLAIN-${nonce}`;
@@ -125,20 +138,20 @@ const { output, state } = await waitForRun(await send([
   `In your final response include both the exact agy-rich:// reference from rich_create and this ordinary text line: ${plain}`,
 ].join('\n')));
 for (const name of ['artifact_list', 'rich_capabilities', 'rich_create']) assertToolCall(output, name);
+const richCapCall = assertToolCall(output, 'rich_capabilities');
+assert(!JSON.stringify(richCapCall.rawOutput ?? '').includes('start_pin_edit'), 'rich_capabilities must not expose abolished start_pin_edit action.');
 const inventoryMatch = /AVAILABLE_TOOLS\s*=\s*(\[[^\]]*\])/.exec(output.contentText);
 assert(inventoryMatch, 'The agent must output AVAILABLE_TOOLS=[...] JSON array so exact 21-tool set membership (and absence of extra/deprecated tools) is proven.');
 const reported = JSON.parse(inventoryMatch[1]);
 assert(Array.isArray(reported), 'AVAILABLE_TOOLS must be a JSON array.');
 const normalizedReported = [...new Set(reported.map((t) => String(t).replace(/^[^/]+\//, '')))].sort();
-const normalizedExpected = [...tools].sort();
-assert.equal(normalizedExpected.length, 21);
 assert.deepEqual(
   normalizedReported,
   normalizedExpected,
-  'Built-in MCP tool inventory must match the exact 21-tool contract with no extra or deprecated tools.'
+  'Built-in MCP tool inventory reported by agent must match the exact 21-tool contract with no extra or deprecated tools.'
 );
 for (const retired of deprecatedTools) {
-  assert(!normalizedReported.includes(retired), `Deprecated tool ${retired} must not be exposed.`);
+  assert(!serverExposedTools.includes(retired) && !normalizedReported.includes(retired), `Deprecated tool ${retired} must not be exposed.`);
 }
 assert(output.contentText.includes(plain), 'Ordinary reply text is missing.');
 const blockId = /agy-rich:\/\/([0-9a-f-]{36})/i.exec(output.contentText)?.[1];

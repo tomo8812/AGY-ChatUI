@@ -456,6 +456,145 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
       expect(art!.sha256).toBe(sha256('linked-content'));
     }
 
+    // 7. prepared (after_T2) with target externally modified -> ambiguous_quarantined + external_sync
+    {
+      const relPath = 'prepared-ext-target.txt';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => {
+        if (s === 'after_T2') throw new Error('PREP_EXT_TARGET');
+      };
+      await expect(
+        srv.ctx.artifactService.replaceArtifactBytes({
+          userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+          actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2',
+          idempotencyKey: 'idem-prep-ext-target',
+        })
+      ).rejects.toThrow('PREP_EXT_TARGET');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+
+      const jPre = srv.ctx.db.db
+        .prepare('SELECT commit_id FROM artifact_commit_journal WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get(base.artifact.id) as { commit_id: string };
+      fs.writeFileSync(path.join(chat.workspaceDir, relPath), 'external-during-prepared');
+      await srv.ctx.artifactService.recoverOnStartup();
+      const jPost = srv.ctx.db.db
+        .prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?')
+        .get(jPre.commit_id) as { state: string };
+      expect(jPost.state).toBe('ambiguous_quarantined');
+      const after = srv.ctx.db.getArtifact(userId, base.artifact.id)!;
+      expect(after.sha256).toBe(sha256('external-during-prepared'));
+    }
+
+    // 8. replacing (is_create=0) with stage present + target deleted on disk
+    //    bwrap_mount_isolated -> aborted + deleted_on_disk=1; non_isolated_same_uid -> ambiguous_quarantined
+    for (const mode of ['bwrap_mount_isolated', 'non_isolated_same_uid'] as const) {
+      const relPath = `replacing-deleted-present-${mode}.txt`;
+      srv.ctx.artifactService.setStagingIsolationOverride(mode);
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => {
+        if (s === 'after_T3') throw new Error('REPL_DEL_PRESENT');
+      };
+      await expect(
+        srv.ctx.artifactService.replaceArtifactBytes({
+          userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+          actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2',
+        })
+      ).rejects.toThrow('REPL_DEL_PRESENT');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+
+      const jPre = srv.ctx.db.db
+        .prepare('SELECT commit_id FROM artifact_commit_journal WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get(base.artifact.id) as { commit_id: string };
+      fs.unlinkSync(path.join(chat.workspaceDir, relPath));
+      await srv.ctx.artifactService.recoverOnStartup();
+      const jPost = srv.ctx.db.db
+        .prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?')
+        .get(jPre.commit_id) as { state: string };
+      expect(jPost.state).toBe(mode === 'bwrap_mount_isolated' ? 'aborted' : 'ambiguous_quarantined');
+      if (mode === 'bwrap_mount_isolated') {
+        const after = srv.ctx.db.getArtifact(userId, base.artifact.id)!;
+        expect(after.deletedOnDisk).toBe(true);
+      }
+    }
+
+    // 9. replacing (is_create=0) with stage absent + target deleted on disk
+    //    bwrap_mount_isolated -> roll forward rev 2 + deleted_on_disk=1; non_isolated_same_uid -> ambiguous_quarantined
+    for (const mode of ['bwrap_mount_isolated', 'non_isolated_same_uid'] as const) {
+      const relPath = `replacing-deleted-absent-${mode}.txt`;
+      srv.ctx.artifactService.setStagingIsolationOverride(mode);
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => {
+        if (s === 'after_T3') throw new Error('REPL_DEL_ABSENT');
+      };
+      await expect(
+        srv.ctx.artifactService.replaceArtifactBytes({
+          userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+          actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2',
+        })
+      ).rejects.toThrow('REPL_DEL_ABSENT');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+
+      const jPre = srv.ctx.db.db
+        .prepare('SELECT commit_id, private_stage_path FROM artifact_commit_journal WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get(base.artifact.id) as { commit_id: string; private_stage_path: string };
+      fs.unlinkSync(jPre.private_stage_path);
+      fs.unlinkSync(path.join(chat.workspaceDir, relPath));
+      await srv.ctx.artifactService.recoverOnStartup();
+      const after = srv.ctx.db.getArtifact(userId, base.artifact.id)!;
+      if (mode === 'bwrap_mount_isolated') {
+        expect(after.revision).toBe(2);
+        expect(after.deletedOnDisk).toBe(true);
+      } else {
+        const jPost = srv.ctx.db.db
+          .prepare('SELECT state FROM artifact_commit_journal WHERE commit_id = ?')
+          .get(jPre.commit_id) as { state: string };
+        expect(jPost.state).toBe('ambiguous_quarantined');
+      }
+    }
+
+    // 10. file_replaced (after_T5) + external subsequent modification -> roll forward rev 2 + external_sync rev 3 + sync_events outbox
+    {
+      const relPath = 'file-replaced-ext-after.txt';
+      srv.ctx.artifactService.setStagingIsolationOverride('bwrap_mount_isolated');
+      const base = await srv.ctx.artifactService.createArtifact({
+        userId, scopeKind: 'chat', chatId, relPath, content: Buffer.from('v1', 'utf8'), actorKind: 'user', actorId: userId,
+      });
+      srv.ctx.artifactService.commitFaultHook = (s) => {
+        if (s === 'after_T5') throw new Error('AFTER_T5_EXT');
+      };
+      await expect(
+        srv.ctx.artifactService.replaceArtifactBytes({
+          userId, artifactId: base.artifact.id, expectedRevision: 1, newBuffer: Buffer.from('v2', 'utf8'),
+          actorKind: 'user', actorId: userId, operationType: 'edit', operationSummary: 'v2',
+          idempotencyKey: 'idem-after-t5-ext',
+        })
+      ).rejects.toThrow('AFTER_T5_EXT');
+      srv.ctx.artifactService.commitFaultHook = undefined;
+
+      fs.writeFileSync(path.join(chat.workspaceDir, relPath), 'v3-external');
+      await srv.ctx.artifactService.recoverOnStartup();
+      const after = srv.ctx.db.getArtifact(userId, base.artifact.id)!;
+      expect(after.revision).toBe(3);
+      expect(after.sha256).toBe(sha256('v3-external'));
+      const revRows = srv.ctx.db.db
+        .prepare('SELECT revision, sha256 FROM artifact_revisions WHERE artifact_id = ? ORDER BY revision ASC')
+        .all(base.artifact.id) as Array<{ revision: number; sha256: string }>;
+      expect(revRows.map((r) => r.revision)).toEqual([1, 2, 3]);
+      expect(revRows[1].sha256).toBe(sha256('v2'));
+      expect(revRows[2].sha256).toBe(sha256('v3-external'));
+      const outbox = srv.ctx.db.db
+        .prepare("SELECT COUNT(*) AS cnt FROM sync_events WHERE user_id = ? AND event_type = 'artifact.updated' AND payload_json LIKE ?")
+        .get(userId, `%${base.artifact.id}%`) as { cnt: number };
+      expect(outbox.cnt).toBeGreaterThanOrEqual(2);
+    }
+
     srv.ctx.artifactService.setStagingIsolationOverride(undefined);
   });
 

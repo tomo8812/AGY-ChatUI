@@ -123,12 +123,14 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
 
     db.close();
 
-    // Real Base ChatUI server: normal chat + mock ACP turn + existing artifact read + target resolution
+    // Real Base ChatUI server: normal chat + mock ACP turn + existing artifact read + target resolution + RSS measurement
+    const rssBeforeMb = process.memoryUsage().rss / (1024 * 1024);
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
     const { client } = await registerAndBindAgy(srv.baseUrl, 'perf_base_u1', 'perf-base@example.com');
     const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Base ACP Check' });
     const baseChatId = chatRes.data.chat.id;
+    const chatT0 = performance.now();
     const msgRes = await client.request<{ run: { id: string } }>('POST', `/api/chats/${baseChatId}/messages`, {
       text: 'Hello Base ChatUI',
       clientMessageId: 'perf-base-msg-1',
@@ -146,6 +148,7 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
       await new Promise((r) => setTimeout(r, 100));
     }
     expect(settled).toBe(true);
+    expect(performance.now() - chatT0).toBeLessThan(10_000);
 
     // Existing artifact read + Pure-JS target resolution on Base ChatUI
     const artRes = await client.request<{ artifact: { id: string; revision: number } }>('POST', `/api/chats/${baseChatId}/artifacts`, {
@@ -183,9 +186,11 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
     );
     expect(resolved.status).toBe(200);
     expect(resolved.data.resolution.status).toBe('resolved');
+    const rssAfterMb = process.memoryUsage().rss / (1024 * 1024);
+    expect(rssAfterMb - rssBeforeMb).toBeLessThan(256);
   });
 
-  it('PERF-02: ResourceGovernor enforces weighted concurrency budget, queues bursts, and real DocWorkerSandbox enforces timeout & cleanup', async () => {
+  it('PERF-02: ResourceGovernor enforces weighted concurrency budget, queues bursts, and real DocWorkerSandbox enforces timeout, RSS kill & cleanup', async () => {
     const tmp = makeTempDir('agy-pr4-perf02-');
     const config = loadConfig({
       dataRoot: path.join(tmp, 'data'),
@@ -249,6 +254,21 @@ describe('PR4 Low-Resource & Performance Audit (PERF-01..PERF-06)', () => {
       })
     ).rejects.toMatchObject({ code: 'DOC_WORKER_TIMEOUT' });
     expect(governor.getUsedWeight()).toBe(0);
+
+    // Real DocWorkerSandbox 250ms RSS watchdog forced kill + slot release
+    if (process.platform === 'linux') {
+      await expect(
+        sandbox.run({
+          kind: 'python',
+          command: process.execPath,
+          args: ['-e', 'const b = Buffer.alloc(64 * 1024 * 1024, 1); setTimeout(() => console.log(b[0]), 15000);'],
+          inputFiles: [],
+          timeoutMs: 5000,
+          rssLimitMb: 20,
+        })
+      ).rejects.toMatchObject({ code: 'DOC_WORKER_RSS_EXCEEDED' });
+      expect(governor.getUsedWeight()).toBe(0);
+    }
   });
 
   it('PERF-03: Web production bundle uses React.lazy code splitting to keep initial entry chunk bounded', () => {
