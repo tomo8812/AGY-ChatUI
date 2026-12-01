@@ -48,6 +48,52 @@ export interface WorkspaceRevision {
   createdAt: number;
 }
 
+const BUSY_RETRY_DELAYS_MS = [200, 400, 700, 1100, 1500, 2000];
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function withBusyRetry<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      const retryable =
+        err instanceof ApiError &&
+        err.status === 503 &&
+        err.code !== 'SANDBOX_REQUIRED' &&
+        err.code !== 'UNSUPPORTED_CROSS_FS_STORAGE';
+      if (!retryable || attempt >= BUSY_RETRY_DELAYS_MS.length || signal?.aborted) {
+        throw err;
+      }
+      await sleepAbortable(BUSY_RETRY_DELAYS_MS[attempt], signal);
+    }
+  }
+}
+
+async function readErrorCode(res: Response): Promise<string | null> {
+  try {
+    const ct = res.headers.get('content-type') ?? '';
+    if (!ct.includes('application/json')) return null;
+    const data = (await res.json()) as { code?: unknown };
+    return typeof data?.code === 'string' ? data.code : null;
+  } catch {
+    return null;
+  }
+}
+
 export const workspaceApi={
   async text(artifact:ArtifactRecord,signal?:AbortSignal):Promise<string>{
     const res=await fetch(buildArtifactContentUrl(artifact),{signal,credentials:'include'});
@@ -55,10 +101,10 @@ export const workspaceApi={
     return res.text();
   },
   capabilities:(id:string,signal?:AbortSignal)=>apiFetch<WorkspaceCapabilities>(path(id,'capabilities'),{signal}),
-  structure:<T extends object>(id:string,signal?:AbortSignal)=>apiFetch<T&RevisionResponse>(path(id,'structure'),{signal}),
-  range:<T extends object>(id:string,query:Record<string,string|number|boolean>,signal?:AbortSignal)=>apiFetch<T&RevisionResponse>(path(id,'range')+'?'+new URLSearchParams(Object.entries(query).map(([k,v])=>[k,String(v)])),{signal}),
+  structure:<T extends object>(id:string,signal?:AbortSignal)=>withBusyRetry(()=>apiFetch<T&RevisionResponse>(path(id,'structure'),{signal}),signal),
+  range:<T extends object>(id:string,query:Record<string,string|number|boolean>,signal?:AbortSignal)=>withBusyRetry(()=>apiFetch<T&RevisionResponse>(path(id,'range')+'?'+new URLSearchParams(Object.entries(query).map(([k,v])=>[k,String(v)])),{signal}),signal),
   xlsxDraftRange:<T extends object>(artifact:ArtifactRecord,body:{sheetName:string;rangeA1:string;operations:EditOperation[]},signal:AbortSignal)=>
-    apiFetch<T&RevisionResponse>(path(artifact.id,'xlsx-draft-range'),{method:'POST',signal,body:{...body,expectedRevision:artifact.revision}}),
+    withBusyRetry(()=>apiFetch<T&RevisionResponse>(path(artifact.id,'xlsx-draft-range'),{method:'POST',signal,body:{...body,expectedRevision:artifact.revision}}),signal),
   async csvCell(artifact:ArtifactRecord,row:number,col:number,signal:AbortSignal):Promise<string>{
     const query=new URLSearchParams({gridCell:'true',startRow:String(row),endRow:String(row),startCol:String(col),endCol:String(col)});
     const res=await fetch(path(artifact.id,'range')+'?'+query,{signal,credentials:'include'});
@@ -67,30 +113,36 @@ export const workspaceApi={
     // Response.text strips a leading BOM, which can be literal cell content.
     return new TextDecoder('utf-8',{ignoreBOM:true}).decode(await res.arrayBuffer());
   },
-  async render(artifact:ArtifactRecord,query:Record<string,string|number>,signal?:AbortSignal):Promise<Blob>{
-    const res=await fetch(path(artifact.id,'render')+'?'+new URLSearchParams(Object.entries(query).map(([k,v])=>[k,String(v)])),{signal,credentials:'include'});
-    if(!res.ok)throw new ApiError(res.status,'RENDER_FAILED','描画できませんでした。');
-    if(Number(res.headers.get('X-Artifact-Revision'))!==artifact.revision||res.headers.get('X-Artifact-Sha256')!==artifact.sha256)throw new ApiError(409,'ARTIFACT_CHANGED','ファイルが更新されました。');
-    if(!res.headers.get('content-type')?.includes('image/png'))throw new Error('画像形式が無効です。');
-    return res.blob();
+  render(artifact:ArtifactRecord,query:Record<string,string|number>,signal?:AbortSignal):Promise<Blob>{
+    return withBusyRetry(async()=>{
+      const res=await fetch(path(artifact.id,'render')+'?'+new URLSearchParams(Object.entries(query).map(([k,v])=>[k,String(v)])),{signal,credentials:'include'});
+      if(!res.ok)throw new ApiError(res.status,(await readErrorCode(res))??'RENDER_FAILED','描画できませんでした。');
+      if(Number(res.headers.get('X-Artifact-Revision'))!==artifact.revision||res.headers.get('X-Artifact-Sha256')!==artifact.sha256)throw new ApiError(409,'ARTIFACT_CHANGED','ファイルが更新されました。');
+      if(!res.headers.get('content-type')?.includes('image/png'))throw new Error('画像形式が無効です。');
+      return res.blob();
+    },signal);
   },
-  async renderDraftSprite(artifact:ArtifactRecord,query:{pageIndex:number;shapeId:number;cropSprite?:boolean;text?:string;boundsPt?:[number,number,number,number];style?:{bold?:boolean;italic?:boolean;fontSizePt?:number;fontColor?:string;fill?:string};cells?:WorkspaceTableCellEdit[]},signal?:AbortSignal):Promise<Blob>{
-    const res=await fetch(path(artifact.id,'render-draft-sprite'),{method:'POST',credentials:'include',signal,
-      headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},
-      body:JSON.stringify({...query,expectedRevision:artifact.revision})});
-    if(!res.ok)throw new ApiError(res.status,'DRAFT_RENDER_FAILED','変更後の描画に失敗しました。');
-    if(Number(res.headers.get('X-Artifact-Revision'))!==artifact.revision||res.headers.get('X-Artifact-Sha256')!==artifact.sha256||
-      !res.headers.get('content-type')?.includes('image/png'))throw new ApiError(409,'ARTIFACT_CHANGED','ファイルが更新されました。');
-    return res.blob();
+  renderDraftSprite(artifact:ArtifactRecord,query:{pageIndex:number;shapeId:number;cropSprite?:boolean;text?:string;boundsPt?:[number,number,number,number];style?:{bold?:boolean;italic?:boolean;fontSizePt?:number;fontColor?:string;fill?:string};cells?:WorkspaceTableCellEdit[]},signal?:AbortSignal):Promise<Blob>{
+    return withBusyRetry(async()=>{
+      const res=await fetch(path(artifact.id,'render-draft-sprite'),{method:'POST',credentials:'include',signal,
+        headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},
+        body:JSON.stringify({...query,expectedRevision:artifact.revision})});
+      if(!res.ok)throw new ApiError(res.status,(await readErrorCode(res))??'DRAFT_RENDER_FAILED','変更後の描画に失敗しました。');
+      if(Number(res.headers.get('X-Artifact-Revision'))!==artifact.revision||res.headers.get('X-Artifact-Sha256')!==artifact.sha256||
+        !res.headers.get('content-type')?.includes('image/png'))throw new ApiError(409,'ARTIFACT_CHANGED','ファイルが更新されました。');
+      return res.blob();
+    },signal);
   },
-  async renderDraftSlide(artifact:ArtifactRecord,query:{pageIndex:number;operations:EditOperation[];variant?:'background'|'sprite';draftShapeKey?:string},signal?:AbortSignal):Promise<Blob>{
-    const res=await fetch(path(artifact.id,'render-draft-slide'),{method:'POST',credentials:'include',signal,
-      headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},
-      body:JSON.stringify({...query,expectedRevision:artifact.revision})});
-    if(!res.ok)throw new ApiError(res.status,'DRAFT_RENDER_FAILED','変更後の描画に失敗しました。');
-    if(Number(res.headers.get('X-Artifact-Revision'))!==artifact.revision||res.headers.get('X-Artifact-Sha256')!==artifact.sha256||
-       !res.headers.get('content-type')?.includes('image/png'))throw new ApiError(409,'ARTIFACT_CHANGED','ファイルが更新されました。');
-    return res.blob();
+  renderDraftSlide(artifact:ArtifactRecord,query:{pageIndex:number;operations:EditOperation[];variant?:'background'|'sprite';draftShapeKey?:string},signal?:AbortSignal):Promise<Blob>{
+    return withBusyRetry(async()=>{
+      const res=await fetch(path(artifact.id,'render-draft-slide'),{method:'POST',credentials:'include',signal,
+        headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},
+        body:JSON.stringify({...query,expectedRevision:artifact.revision})});
+      if(!res.ok)throw new ApiError(res.status,(await readErrorCode(res))??'DRAFT_RENDER_FAILED','変更後の描画に失敗しました。');
+      if(Number(res.headers.get('X-Artifact-Revision'))!==artifact.revision||res.headers.get('X-Artifact-Sha256')!==artifact.sha256||
+         !res.headers.get('content-type')?.includes('image/png'))throw new ApiError(409,'ARTIFACT_CHANGED','ファイルが更新されました。');
+      return res.blob();
+    },signal);
   },
   edit(id:string,expectedRevision:number,operations:EditOperation[],idempotencyKey:string){
     const source=operations.length===1&&operations[0].op==='replace_source'&&typeof operations[0].content==='string'

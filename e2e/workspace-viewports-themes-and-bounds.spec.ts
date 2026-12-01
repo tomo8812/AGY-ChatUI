@@ -723,6 +723,18 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
 
       // B11: Unmount all RichBlockCards by switching to a fresh empty chat, verify full DOM release,
       // measure settled heap/DOM/listeners, then remount the main chat for the next pass.
+      const ensureSidebarOpen = async () => {
+        if (isMobileProject) {
+          const sidebarVisible = await page.locator('.sidebar .chat-item').first().isVisible().catch(() => false);
+          if (!sidebarVisible) {
+            const menuBtn = page.locator('.header-left button').first();
+            if (await menuBtn.isVisible()) {
+              await menuBtn.click();
+            }
+          }
+        }
+      };
+      await ensureSidebarOpen();
       const newChatBtn = page.getByRole('button', { name: /新しいチャット|New chat/i }).first();
       if (await newChatBtn.isVisible()) {
         await newChatBtn.click();
@@ -733,6 +745,7 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
         passSettledMetrics.push(settledSnap);
       }
       if ((await page.locator('.rich-block-card').count()) === 0) {
+        await ensureSidebarOpen();
         const mainChatItem = page.locator('.sidebar .chat-item', { hasText: 'Viewport Audit Chat' }).first();
         await expect(mainChatItem).toBeVisible({ timeout: 10_000 });
         await mainChatItem.click();
