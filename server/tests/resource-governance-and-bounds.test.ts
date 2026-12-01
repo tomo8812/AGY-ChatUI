@@ -117,8 +117,12 @@ function buildMinimalWav(durationSec = 1, sampleRate = 8000): Buffer {
 function canUseDockerCgroupRunner(): boolean {
   if (process.platform !== 'linux') return false;
   try {
-    execFileSync('docker', ['info'], { stdio: 'ignore', timeout: 5_000 });
-    return true;
+    const out = execFileSync('docker', ['version', '--format', '{{.Server.Version}}'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 15_000,
+    });
+    return out.trim().length > 0;
   } catch {
     return false;
   }
@@ -127,11 +131,11 @@ function canUseDockerCgroupRunner(): boolean {
 function ensureLocalEmptyDockerImage(): string {
   const imageTag = 'agy-lowram-runner:local';
   try {
-    execFileSync('docker', ['image', 'inspect', imageTag], { stdio: 'ignore', timeout: 5_000 });
+    execFileSync('docker', ['image', 'inspect', imageTag], { stdio: 'ignore', timeout: 15_000 });
     return imageTag;
   } catch {
-    const emptyTar = execFileSync('tar', ['-cf', '-', '-T', '/dev/null'], { timeout: 5_000 });
-    execFileSync('docker', ['import', '-', imageTag], { input: emptyTar, stdio: ['pipe', 'ignore', 'pipe'], timeout: 10_000 });
+    const emptyTar = execFileSync('tar', ['-cf', '-', '-T', '/dev/null'], { timeout: 10_000 });
+    execFileSync('docker', ['import', '-', imageTag], { input: emptyTar, stdio: ['pipe', 'ignore', 'pipe'], timeout: 20_000 });
     return imageTag;
   }
 }

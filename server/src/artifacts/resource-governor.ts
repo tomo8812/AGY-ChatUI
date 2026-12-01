@@ -41,7 +41,7 @@ export function readMemAvailableMb(): number | null {
   let cgroupAvailMb: number | null = null;
   if (typeof process.availableMemory === 'function') {
     const availBytes = process.availableMemory();
-    if (Number.isFinite(availBytes) && availBytes >= 0) {
+    if (Number.isFinite(availBytes) && availBytes > 0) {
       cgroupAvailMb = Math.floor(availBytes / (1024 * 1024));
     }
   }

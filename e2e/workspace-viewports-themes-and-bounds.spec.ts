@@ -505,7 +505,6 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
     }
     const sliderElapsedMs = Date.now() - sliderStart;
     console.info(`[E2E-PERF-03/04 ${info.project.name}]`, JSON.stringify({
-      normalChatInitialMs,
       richInitialMs,
       sliderElapsedMs,
     }));
