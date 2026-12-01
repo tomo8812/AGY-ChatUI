@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TARGET_SELECTOR_REGISTRY } from '../../shared/target-selection-registry.js';
@@ -201,12 +200,11 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
     expect(pinActionRes.valid).toBe(false);
   });
 
-  it('preserves existing saved chats and legacy DB schemas (legacy size_bytes/rich_block_revisions/rich_block edit requests)', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-legacy-rich-db-'));
+  it('persists confirmed rich blocks and UI state across DB reopen/restart without data loss', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rich-restart-'));
     cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
-    const dbPath = path.join(tmpDir, 'legacy.db');
+    const dbPath = path.join(tmpDir, 'current.db');
 
-    // Bootstrap a legacy-shaped DB with revision/size_bytes on rich_blocks, rich_block_revisions, and a legacy rich_block edit request
     const config = loadConfig({
       dataRoot: tmpDir,
       dbPath,
@@ -214,77 +212,58 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
       installDocRuntime: 'off',
     });
     const initialDb = new AppDatabase(dbPath);
+    const initialHub = new SyncHub(initialDb);
+    const initialArtifactService = new ArtifactService(config, initialDb, initialHub);
+    const initialRichService = new RichContentService(config, initialDb, initialHub, initialArtifactService);
     const user = initialDb.createUser({
-      id: 'u-legacy',
-      username: 'legacy',
-      displayName: 'Legacy User',
+      id: 'u-restart',
+      username: 'restart_user',
+      displayName: 'Restart User',
       passwordHash: 'hash',
       role: 'user',
-      profileDir: path.join(tmpDir, 'profiles', 'u-legacy'),
+      profileDir: path.join(tmpDir, 'profiles', 'u-restart'),
     });
     const chat = initialDb.createChat({
-      id: 'c-legacy',
+      id: 'c-restart',
       userId: user.id,
       projectId: null,
-      title: 'Legacy Chat',
-      workspaceDir: path.join(tmpDir, 'workspaces', 'c-legacy'),
+      title: 'Restart Chat',
+      workspaceDir: path.join(tmpDir, 'workspaces', 'c-restart'),
       modelId: '',
       effortValue: '',
       projectContextVersion: 0,
     });
+    const created = initialRichService.createBlock({
+      userId: user.id,
+      chatId: chat.id,
+      title: 'Saved Rich Answer',
+      document: {
+        schemaVersion: 1,
+        title: 'Saved Rich Answer',
+        state: { step: 1 },
+        root: { id: 'r', type: 'text', content: 'Preserved content' },
+      },
+    });
     const msg = initialDb.createMessage({
-      id: 'm-legacy',
+      id: 'm-restart',
       chatId: chat.id,
       userId: user.id,
       role: 'assistant',
-      contentText: 'Existing rich answer agy-rich://legacy-block-1',
+      contentText: `Existing rich answer agy-rich://${created.block.id}`,
       status: 'complete',
     });
+    initialRichService.confirmBlockBinding({
+      userId: user.id,
+      chatId: chat.id,
+      blockId: created.block.id,
+      messageId: msg.id,
+      runId: 'run-1',
+      toolCallId: 'tc-1',
+    });
+    initialRichService.updateUiStateSnapshot(user.id, chat.id, created.block.id, { step: 3 });
     initialDb.close();
 
-    // Mutate raw SQLite to mimic a pre-revision DB schema
-    const raw = new DatabaseSync(dbPath);
-    raw.exec('PRAGMA foreign_keys = OFF;');
-    raw.exec('ALTER TABLE rich_blocks ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;');
-    raw.exec('ALTER TABLE rich_blocks ADD COLUMN size_bytes INTEGER NOT NULL DEFAULT 0;');
-    raw.exec('ALTER TABLE ai_edit_requests ADD COLUMN rich_block_id TEXT;');
-    raw.exec(`
-      CREATE TABLE rich_block_revisions (
-        id TEXT PRIMARY KEY,
-        rich_block_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        chat_id TEXT NOT NULL,
-        revision INTEGER NOT NULL,
-        schema_version INTEGER NOT NULL,
-        document_json TEXT NOT NULL,
-        actor_kind TEXT NOT NULL,
-        actor_id TEXT,
-        operation_summary TEXT NOT NULL DEFAULT '',
-        created_at INTEGER NOT NULL
-      );
-    `);
-    const now = Date.now();
-    const docJson = JSON.stringify({
-      schemaVersion: 1,
-      title: 'Legacy Saved Rich Answer',
-      root: { id: 'r', type: 'text', content: 'Preserved content' },
-    });
-    raw.prepare(`
-      INSERT INTO rich_blocks (
-        id, user_id, chat_id, confirmed_message_id, tentative_message_id, run_id, tool_call_id,
-        binding_state, created_seq, schema_version, revision, title, document_json,
-        ui_state_snapshot_json, referenced_artifact_ids_json, size_bytes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, NULL, NULL, 'tc-1', 'confirmed_by_tool_call', 1, 1, 2, 'Legacy Saved Rich Answer', ?, NULL, '[]', ?, ?, ?)
-    `).run('legacy-block-1', user.id, chat.id, msg.id, docJson, Buffer.byteLength(docJson, 'utf8'), now, now);
-    raw.prepare(`
-      INSERT INTO ai_edit_requests (
-        id, user_id, chat_id, target_kind, artifact_id, rich_block_id, base_revision, format,
-        selector_json, instruction, status, sort_order, created_at, updated_at
-      ) VALUES ('legacy-rich-req', ?, ?, 'rich_block', '', 'legacy-block-1', 1, 'rich_block', '{"kind":"rich_block","baseRevision":1,"blockId":"legacy-block-1"}', 'Old rich pin', 'draft', 1, ?, ?)
-    `).run(user.id, chat.id, now, now);
-    raw.close();
-
-    // Reopen with current AppDatabase / RichContentService / EditRequestService
+    // Reopen fresh instances against the same SQLite DB to simulate server restart
     const reopenedDb = new AppDatabase(dbPath);
     cleanups.push(() => reopenedDb.close());
     const hub = new SyncHub(reopenedDb);
@@ -292,24 +271,22 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
     const richService = new RichContentService(config, reopenedDb, hub, artifactService);
     const editRequestService = new EditRequestService(reopenedDb, hub, artifactService);
 
-    // 1. Existing chat message and existing rich block remain readable without data loss
-    expect(reopenedDb.getMessage(user.id, msg.id)?.contentText).toContain('agy-rich://legacy-block-1');
-    const existingBlock = richService.getBlock(user.id, chat.id, 'legacy-block-1');
+    // 1. Existing chat message, confirmed rich block, and UI state remain readable after restart
+    expect(reopenedDb.getMessage(user.id, msg.id)?.contentText).toContain(`agy-rich://${created.block.id}`);
+    const existingBlock = richService.getBlock(user.id, chat.id, created.block.id);
     expect(existingBlock).not.toBeNull();
-    expect(existingBlock?.title).toBe('Legacy Saved Rich Answer');
+    expect(existingBlock?.title).toBe('Saved Rich Answer');
     expect(existingBlock?.bindingState).toBe('confirmed_by_tool_call');
+    expect(existingBlock?.uiStateSnapshot).toEqual({ step: 3 });
 
-    // 2. Creating a new rich block on the legacy-schema DB succeeds seamlessly
+    // 2. Creating a new rich block after restart succeeds cleanly
     const newBlock = richService.createBlock({
       userId: user.id,
       chatId: chat.id,
-      document: { schemaVersion: 1, root: { id: 'r2', type: 'text', content: 'New answer on legacy DB' } },
+      document: { schemaVersion: 1, root: { id: 'r2', type: 'text', content: 'New answer after restart' } },
     });
     expect(newBlock.block.id).toBeTruthy();
-
-    // 3. Legacy rich_block edit request is excluded from active listRequests / getRequest
     expect(editRequestService.listRequests(user.id, chat.id)).toEqual([]);
-    expect(editRequestService.getRequest(user.id, chat.id, 'legacy-rich-req')).toBeNull();
   });
 
   it('rejects abolished REST routes while preserving rich create, get, ui-state, and save-as-artifact', async () => {

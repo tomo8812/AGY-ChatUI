@@ -253,34 +253,54 @@ describe('Resource Governance, Minimum Deployment Condition, and Memory Bounds (
     db.close();
   }, 30_000);
 
-  it('PERF-01b (L3 Minimum Deployment Condition): Base ChatUI runs core chat, ACP (concurrency 1), existing viewers, and available Pure-JS/Rich features inside an isolated 1 GB RAM / 1/8 OCPU (0.25 vCPU) environment using the prebuilt bundle without crash or hang', async () => {
-    const tmp = makeTempDir('agy-pr4-perf01-min-deploy-');
+  it('PERF-01b (L3 Minimum Deployment Condition — Docker cgroup v2 1 GB RAM / 0.25 vCPU + prebuilt dist + mock ACP): verifies Base ChatUI core chat, existing viewers, Pure-JS edit/save, target identity resolution, and Rich UI without crash or hang', async (testCtx) => {
     const prebuiltAppJs = path.join(REPO_ROOT, 'server/dist/app.js');
     const prebuiltConfigJs = path.join(REPO_ROOT, 'server/dist/config.js');
     const prebuiltGovJs = path.join(REPO_ROOT, 'server/dist/artifacts/resource-governor.js');
-    const usePrebuilt = fs.existsSync(prebuiltAppJs) && fs.existsSync(prebuiltConfigJs) && fs.existsSync(prebuiltGovJs);
-    const runnerScript = path.join(tmp, usePrebuilt ? 'min-deployment-check.mjs' : 'min-deployment-check.ts');
-    const appImport = usePrebuilt ? prebuiltAppJs : path.join(REPO_ROOT, 'server/src/app.ts');
-    const configImport = usePrebuilt ? prebuiltConfigJs : path.join(REPO_ROOT, 'server/src/config.ts');
-    const govImport = usePrebuilt ? prebuiltGovJs : path.join(REPO_ROOT, 'server/src/artifacts/resource-governor.ts');
+    const prebuiltWebIndex = path.join(REPO_ROOT, 'web/dist/index.html');
+    const hasPrebuiltBundle =
+      fs.existsSync(prebuiltAppJs) &&
+      fs.existsSync(prebuiltConfigJs) &&
+      fs.existsSync(prebuiltGovJs) &&
+      fs.existsSync(prebuiltWebIndex);
+    const useDockerCgroup = canUseDockerCgroupRunner();
+
+    // Never silently fall back to an unconstrained host or unbuilt source run and count it as
+    // minimum-deployment verified: fail in CI if prerequisites are missing, skip locally.
+    if (!useDockerCgroup || !hasPrebuiltBundle) {
+      if (process.env.CI === 'true') {
+        expect(useDockerCgroup, 'CI must run PERF-01b inside Docker cgroup v2 (1 GB RAM / 0.25 vCPU)').toBe(true);
+        expect(hasPrebuiltBundle, 'CI must run PERF-01b against prebuilt server/dist + web/dist').toBe(true);
+      }
+      console.info('[PERF-01b-SKIPPED]', JSON.stringify({
+        reason: !useDockerCgroup ? 'docker_cgroup_unavailable' : 'prebuilt_dist_missing',
+        useDockerCgroup,
+        hasPrebuiltBundle,
+      }));
+      testCtx.skip();
+      return;
+    }
+
+    const tmp = makeTempDir('agy-pr4-perf01-min-deploy-');
+    const runnerScript = path.join(tmp, 'min-deployment-check.mjs');
 
     // Runs inside an isolated OS/cgroup v2 environment matching §4.2 minimum deployment condition:
     // Base ChatUI = 1 GB RAM / 1/8 OCPU (--memory=1024m --memory-swap=1024m --cpus=0.25),
-    // prebuilt bundle (server/dist + web/dist), ACP concurrency = 1 (maxConcurrentAcp=1, maxAcpPerUser=1).
+    // prebuilt bundle (server/dist + web/dist), ACP concurrency = 1 (mock ACP; real agy acp is separate L5).
     fs.writeFileSync(
       runnerScript,
       `
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createApp } from '${appImport}';
-import { loadConfig } from '${configImport}';
+import { createApp } from '${prebuiltAppJs}';
+import { loadConfig } from '${prebuiltConfigJs}';
 import {
   ResourceGovernor,
   detectRuntimeProfile,
   getEffectiveTotalMemoryBytes,
   readMemAvailableMb,
-} from '${govImport}';
+} from '${prebuiltGovJs}';
 
 async function apiRequest(baseUrl, cookieJar, method, urlPath, body) {
   const headers = {};
@@ -338,11 +358,12 @@ async function main() {
 
   const dataRoot = path.join(workDir, 'data');
   const ctx = await createApp({
-    nodeEnv: 'test',
+    nodeEnv: 'production',
     host: '127.0.0.1',
     port: 0,
     agyMode: 'mock',
     dataRoot,
+    webDistDir: '${path.join(REPO_ROOT, 'web/dist')}',
     builtinSkillsDir: path.join(dataRoot, '.empty-builtin-skills'),
     docRuntimeDir: path.join(dataRoot, '.empty-doc-runtime'),
     sandboxMode: 'off',
@@ -356,6 +377,12 @@ async function main() {
   const baseUrl = await ctx.app.listen({ host: '127.0.0.1', port: 0 });
   const cookies = new Map();
   try {
+    // 0) Verify prebuilt web/dist/index.html is served by the prebuilt server/dist bundle
+    const indexRes = await fetch(baseUrl + '/');
+    const indexHtml = await indexRes.text();
+    const prebuiltWebServed = indexRes.status === 200 && /<html/i.test(indexHtml);
+    if (!prebuiltWebServed) throw new Error('Prebuilt web/dist/index.html not served: status=' + indexRes.status);
+
     const regRes = await apiRequest(baseUrl, cookies, 'POST', '/api/auth/register', {
       username: 'mindeploy_u1',
       displayName: 'MinDeploy U1',
@@ -406,7 +433,7 @@ async function main() {
       throw new Error('Timed out waiting for chat turn ' + seq);
     };
 
-    // 2) Core normal chat + ACP turn (concurrency 1) and existing viewer reads
+    // 2) Core normal chat + mock ACP turn (concurrency 1) and existing viewer reads
     const initialChatMs = await runNormalChatTurn(1);
     let viewerReadsOk = 0;
     for (const art of seededArtifacts) {
@@ -415,15 +442,51 @@ async function main() {
       viewerReadsOk += 1;
     }
 
-    // 3) Available Base ChatUI additional features (Pure-JS artifact edit, Lightweight Rich UI, target resolution)
-    const createdMd = await apiRequest(baseUrl, cookies, 'POST', '/api/chats/' + chatId + '/artifacts', {
-      relPath: 'base-edit.md',
-      contentBase64: Buffer.from('# Base ChatUI\\n\\nEditable line.\\n', 'utf8').toString('base64'),
+    // 3) Available Base ChatUI features:
+    //    3a) Pure-JS edit & save of an EXISTING Markdown file + persisted content verification
+    const notesArt = seededArtifacts.find((a) => a.relPath === 'notes.md');
+    const updatedMd = '# Minimum Deployment Notes\\n\\nUpdated under minimum deployment.\\n';
+    const editRes = await apiRequest(baseUrl, cookies, 'POST', '/api/files/' + notesArt.id + '/edit', {
+      expectedRevision: 1,
+      operations: [{ op: 'replace_source', content: updatedMd }],
     });
-    if (createdMd.status !== 201) throw new Error('Pure-JS artifact create failed: ' + createdMd.status);
-    const rich = ctx.richContentService.createBlock({
-      userId,
-      chatId,
+    if (editRes.status !== 200 || editRes.data.artifact?.revision !== 2) {
+      throw new Error('Pure-JS edit/save failed: status=' + editRes.status + ' rev=' + editRes.data.artifact?.revision);
+    }
+    const afterEditContent = await apiRequest(baseUrl, cookies, 'GET', '/api/files/' + notesArt.id + '/content');
+    if (afterEditContent.status !== 200 || afterEditContent.data !== updatedMd) {
+      throw new Error('Persisted edited Markdown content mismatch');
+    }
+
+    //    3b) Target inspection + target identity resolution with registered md_text_range selector
+    const rangeRes = await apiRequest(
+      baseUrl,
+      cookies,
+      'GET',
+      '/api/files/' + notesArt.id + '/range?startLine=3&endLine=3&targetHashes=true',
+    );
+    if (rangeRes.status !== 200 || !rangeRes.data.expectedSnippetHash) {
+      throw new Error('Target range inspection failed: status=' + rangeRes.status);
+    }
+    const resolveRes = await apiRequest(baseUrl, cookies, 'POST', '/api/files/' + notesArt.id + '/resolve-target', {
+      baseRevision: 2,
+      selector: {
+        kind: 'md_text_range',
+        baseRevision: 2,
+        startLine: 3,
+        endLine: 3,
+        expectedSnippetHash: rangeRes.data.expectedSnippetHash,
+        contextBeforeHash: rangeRes.data.contextBeforeHash,
+        contextAfterHash: rangeRes.data.contextAfterHash,
+        occurrenceIndex: rangeRes.data.occurrenceIndex,
+      },
+    });
+    if (resolveRes.status !== 200) throw new Error('Target resolve failed: ' + resolveRes.status);
+    const resolution = resolveRes.data.resolution;
+
+    //    3c) Lightweight Rich UI creation + REST retrieval
+    const richCreate = await apiRequest(baseUrl, cookies, 'POST', '/api/chats/' + chatId + '/rich-blocks', {
+      title: 'Base ChatUI Rich Summary',
       document: {
         schemaVersion: 1,
         title: 'Base ChatUI Rich Summary',
@@ -431,14 +494,12 @@ async function main() {
         computed: { v: '$state.n * 10' },
         root: { id: 'min-rich', type: 'text', content: { expr: 'concat("Val: ", $computed.v)' } },
       },
-      tentativeMessageId: null,
     });
-    const resolveRes = await apiRequest(baseUrl, cookies, 'POST', '/api/files/' + createdMd.data.artifact.id + '/resolve-target', {
-      selector: { kind: 'text_lines', startLine: 1, endLine: 2 },
-    });
-    if (resolveRes.status !== 200) throw new Error('Target resolve failed: ' + resolveRes.status);
+    if (richCreate.status !== 201) throw new Error('Rich create failed: ' + richCreate.status);
+    const richGet = await apiRequest(baseUrl, cookies, 'GET', '/api/chats/' + chatId + '/rich-blocks/' + richCreate.data.block.id);
+    if (richGet.status !== 200) throw new Error('Rich get failed: ' + richGet.status);
 
-    // 4) Saturate external worker weight budget (2/2) -> core ACP chat MUST still complete without blocking,
+    // 4) Saturate external worker weight budget (2/2) -> core mock ACP chat MUST still complete without blocking,
     //    and budget MUST release cleanly to 0 afterward so subsequent permitted work runs.
     let releaseWorker1 = null;
     let releaseWorker2 = null;
@@ -465,15 +526,21 @@ async function main() {
       memAvailableMb,
       autoDetectedProfile,
       autoGovernorMaxWeight: autoGovernor.maxWeightBudget,
+      prebuiltWebServed,
       initialChatMs: Number(initialChatMs.toFixed(2)),
       concurrentAcpChatMs: Number(concurrentAcpChatMs.toFixed(2)),
       viewerReadsOk,
-      richBlockId: rich.block.id,
+      editedRevision: editRes.data.artifact.revision,
+      editedContentVerified: afterEditContent.data === updatedMd,
+      targetResolutionStatus: resolution?.status,
+      targetResolvedStartLine: resolution?.resolvedRange?.startLine,
+      targetResolvedSnippet: resolution?.resolvedSnippet,
+      richBlockId: richGet.data.block?.id,
+      richBlockTitle: richGet.data.block?.title,
       usedWeightDuringChat,
       usedWeightAfterRelease,
       postReleaseRun,
-      prebuiltBundleUsed: ${JSON.stringify(usePrebuilt)},
-      prebuiltWebDistExists: fs.existsSync('${path.join(REPO_ROOT, 'web/dist/index.html')}'),
+      prebuiltBundleUsed: true,
     }));
   } finally {
     await ctx.shutdown();
@@ -489,62 +556,41 @@ main().catch((err) => {
       'utf8',
     );
 
-    const tsxCli = path.join(REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
-    const useDockerCgroup = canUseDockerCgroupRunner();
     const MIN_RAM_MB = 1024;
     // 1/8 OCPU = 0.25 vCPU (1 OCPU = 2 vCPUs on x86_64/Oracle E2.1.Micro)
     const MIN_CPUS = '0.25';
-    const nodeExecArgs = usePrebuilt
-      ? ['--max-old-space-size=512', runnerScript]
-      : ['--max-old-space-size=512', tsxCli, runnerScript];
-
-    let stdout = '';
-    if (useDockerCgroup) {
-      const imageTag = ensureLocalEmptyDockerImage();
-      const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
-      const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
-      const nodeBaseDir = path.dirname(path.dirname(fs.realpathSync(process.execPath)));
-      const mountArgs = [
-        '-u', `${uid}:${gid}`,
-        '-v', '/lib:/lib:ro',
-        '-v', '/lib64:/lib64:ro',
-        '-v', '/usr/lib:/usr/lib:ro',
-        '-v', `${nodeBaseDir}:${nodeBaseDir}:ro`,
-        '-v', `${REPO_ROOT}:${REPO_ROOT}:ro`,
-        '-v', `${tmp}:/tmp:rw`,
-        '-v', `${tmp}:${tmp}:rw`,
-      ];
-      stdout = execFileSync(
-        'docker',
-        [
-          'run', '--rm',
-          `--memory=${MIN_RAM_MB}m`,
-          `--memory-swap=${MIN_RAM_MB}m`,
-          `--cpus=${MIN_CPUS}`,
-          ...mountArgs,
-          '-e', 'TMPDIR=/tmp',
-          '-e', 'HOME=/tmp',
-          '-w', REPO_ROOT,
-          '--entrypoint', fs.realpathSync(process.execPath),
-          imageTag,
-          ...nodeExecArgs,
-        ],
-        { encoding: 'utf8', timeout: 75_000, stdio: ['ignore', 'pipe', 'pipe'] },
-      );
-    } else {
-      const hasPrlimit = process.platform === 'linux' && fs.existsSync('/usr/bin/prlimit');
-      const cmd = hasPrlimit ? '/usr/bin/prlimit' : process.execPath;
-      const args = hasPrlimit
-        ? ['--as=2147483648', '--', process.execPath, ...nodeExecArgs]
-        : nodeExecArgs;
-      stdout = execFileSync(cmd, args, {
-        cwd: REPO_ROOT,
-        env: { ...process.env },
-        encoding: 'utf8',
-        timeout: 75_000,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    }
+    const imageTag = ensureLocalEmptyDockerImage();
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+    const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
+    const nodeBaseDir = path.dirname(path.dirname(fs.realpathSync(process.execPath)));
+    const mountArgs = [
+      '-u', `${uid}:${gid}`,
+      '-v', '/lib:/lib:ro',
+      '-v', '/lib64:/lib64:ro',
+      '-v', '/usr/lib:/usr/lib:ro',
+      '-v', `${nodeBaseDir}:${nodeBaseDir}:ro`,
+      '-v', `${REPO_ROOT}:${REPO_ROOT}:ro`,
+      '-v', `${tmp}:/tmp:rw`,
+      '-v', `${tmp}:${tmp}:rw`,
+    ];
+    const stdout = execFileSync(
+      'docker',
+      [
+        'run', '--rm',
+        `--memory=${MIN_RAM_MB}m`,
+        `--memory-swap=${MIN_RAM_MB}m`,
+        `--cpus=${MIN_CPUS}`,
+        ...mountArgs,
+        '-e', 'TMPDIR=/tmp',
+        '-e', 'HOME=/tmp',
+        '-w', REPO_ROOT,
+        '--entrypoint', fs.realpathSync(process.execPath),
+        imageTag,
+        '--max-old-space-size=512',
+        runnerScript,
+      ],
+      { encoding: 'utf8', timeout: 75_000, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
 
     const jsonLine = stdout.trim().split('\n').reverse().find((line) => line.startsWith('{') && line.endsWith('}'));
     expect(jsonLine, 'Minimum deployment verification script must emit JSON result').toBeTruthy();
@@ -554,19 +600,25 @@ main().catch((err) => {
       memAvailableMb: number | null;
       autoDetectedProfile: string;
       autoGovernorMaxWeight: number;
+      prebuiltWebServed: boolean;
       initialChatMs: number;
       concurrentAcpChatMs: number;
       viewerReadsOk: number;
+      editedRevision: number;
+      editedContentVerified: boolean;
+      targetResolutionStatus: string;
+      targetResolvedStartLine: number;
+      targetResolvedSnippet: string;
       richBlockId: string;
+      richBlockTitle: string;
       usedWeightDuringChat: number;
       usedWeightAfterRelease: number;
       postReleaseRun: string;
       prebuiltBundleUsed: boolean;
-      prebuiltWebDistExists: boolean;
     };
 
     console.info('[PERF-01b-MIN-DEPLOY]', JSON.stringify({
-      useDockerCgroup,
+      isolation: 'docker_cgroup_v2',
       ramMb: MIN_RAM_MB,
       cpus: MIN_CPUS,
       maxConcurrentAcp: 1,
@@ -574,13 +626,20 @@ main().catch((err) => {
       ...metrics,
     }));
 
-    if (useDockerCgroup) {
-      expect(metrics.constrainedMb).toBeLessThanOrEqual(MIN_RAM_MB);
-      expect(metrics.autoDetectedProfile).toBe('base_chatui');
-      expect(metrics.autoGovernorMaxWeight).toBe(2);
-    }
+    expect(metrics.prebuiltBundleUsed).toBe(true);
+    expect(metrics.prebuiltWebServed).toBe(true);
+    expect(metrics.constrainedMb).toBeGreaterThan(0);
+    expect(metrics.constrainedMb).toBeLessThanOrEqual(MIN_RAM_MB);
+    expect(metrics.autoDetectedProfile).toBe('base_chatui');
+    expect(metrics.autoGovernorMaxWeight).toBe(2);
     expect(metrics.viewerReadsOk).toBe(4);
+    expect(metrics.editedRevision).toBe(2);
+    expect(metrics.editedContentVerified).toBe(true);
+    expect(metrics.targetResolutionStatus).toBe('resolved');
+    expect(metrics.targetResolvedStartLine).toBe(3);
+    expect(metrics.targetResolvedSnippet).toBe('Updated under minimum deployment.');
     expect(metrics.richBlockId).toBeTruthy();
+    expect(metrics.richBlockTitle).toBe('Base ChatUI Rich Summary');
     expect(metrics.usedWeightDuringChat).toBeGreaterThanOrEqual(2);
     expect(metrics.usedWeightAfterRelease).toBe(0);
     expect(metrics.postReleaseRun).toBe('after-release-ok');

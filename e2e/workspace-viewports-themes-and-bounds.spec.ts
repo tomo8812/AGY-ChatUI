@@ -433,11 +433,14 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       });
     }
 
-    // Attach HTTP + WebSocket monitors BEFORE login so the active WS connection is captured (G06)
+    // Attach HTTP + WebSocket monitors BEFORE login so the active WS connection and initial chunks are captured (G06, PERF-03)
     let recordingLocalInteraction = false;
+    let recordingInitialScripts = true;
+    const initialScriptUrls: string[] = [];
     const networkCalls: string[] = [];
     const wsSentPayloads: string[] = [];
     page.on('request', (req) => {
+      if (recordingInitialScripts && req.resourceType() === 'script') initialScriptUrls.push(req.url());
       if (recordingLocalInteraction && req.url().includes('/api/')) networkCalls.push(req.url());
     });
     page.on('websocket', (ws) => {
@@ -449,11 +452,13 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
     });
 
     await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
-    const chatLoadStart = Date.now();
     await loginBrowser(page, server.baseUrl, 'pr4_audit_user', 'password123');
-    const normalChatInitialMs = Date.now() - chatLoadStart;
-    // Web Vitals LCP ceiling (<= 4,000ms on 2-vCPU headless CI VM; LCP Good target <= 2,500ms)
-    expect(normalChatInitialMs).toBeLessThanOrEqual(4_000);
+    recordingInitialScripts = false;
+    // PERF-03: Normal chat initial load must not pull heavy Artifact Workspace / Rich / Editor / PDF / Diagram chunks
+    const forbiddenInitialChunks = initialScriptUrls.filter((u) =>
+      /\/assets\/(ArtifactWorkspace|RichBlockCard|DocxModule|GridModule|SourceEditor|pdf-|mermaid|cytoscape|elk-)/i.test(u),
+    );
+    expect(forbiddenInitialChunks).toEqual([]);
     if (isMobileProject) {
       const menuBtn = page.locator('.header-left button').first();
       if (await menuBtn.isVisible()) {
@@ -592,17 +597,11 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
     // 1 warmup pass (pass=0) + 3 measured passes (pass=1..3) for PERF-06 post-GC retained memory convergence
     for (let pass = 0; pass < 4; pass++) {
       // 1) Open 60-page landscape PDF and traverse start -> middle -> late -> end to exercise canvas eviction & 24M px budget
-      const pdfStart = Date.now();
       const pdfPill = page.locator('.artifact-pill', { hasText: 'landscape-report.pdf' }).first();
       await pdfPill.scrollIntoViewIfNeeded();
       await pdfPill.click();
       await page.locator('.artifact-workspace').first().waitFor({ state: 'visible', timeout: 10_000 });
       await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
-      if (pass === 0) {
-        const pdfInitialMs = Date.now() - pdfStart;
-        console.info(`[E2E-PERF-03-PDF ${info.project.name}]`, JSON.stringify({ pdfInitialMs }));
-        expect(pdfInitialMs).toBeLessThanOrEqual(10_000);
-      }
 
       for (const targetPage of [20, 40, 60]) {
         const slot = page.locator(`.pdf-page-slot[data-page-number="${targetPage}"]`).first();

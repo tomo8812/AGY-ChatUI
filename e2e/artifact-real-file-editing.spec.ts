@@ -894,7 +894,7 @@ test('Base ChatUI opens DOCX, XLSX and PDF and creates targets without the docum
   }finally{await server.cleanup()}
 });
 
-test('Compact Doc Runtime enables Office/PDF workers while marking headless HTML/Markdown/Mermaid PNG as disabled_by_resource_tier',async({},info)=>{
+test('Compact Doc Runtime executes Office/PDF workers while rejecting Full-only headless web render at runtime',async({},info)=>{
   test.skip(info.project.name!=='pc-chromium'||!runtime||!fixtureDir);
   const server=await createTestServer({docRuntimeDir:runtime!,installDocRuntime:'compact',sandboxMode:'off',allowUnsandboxedDocWorkers:true,docWorkerBudget:2});
   try{
@@ -907,12 +907,22 @@ test('Compact Doc Runtime enables Office/PDF workers while marking headless HTML
     const svc=server.ctx.artifactService;
     const docx=(await svc.createArtifact({userId,scopeKind:'chat',chatId,relPath:'sample.docx',content:fs.readFileSync(path.join(fixtureDir!,'sample.docx')),actorKind:'user',actorId:userId})).artifact;
     const html=(await svc.createArtifact({userId,scopeKind:'chat',chatId,relPath:'page.html',content:Buffer.from('<!doctype html><html><body><h1>Compact</h1></body></html>','utf8'),actorKind:'user',actorId:userId})).artifact;
+    // 1) Capability advertisement distinguishes Compact-permitted Office worker vs Full-only headless web render
     const docxCaps=svc.getCapabilities(userId,docx.id);
     expect(docxCaps.directEditUiSupported).toBe(true);
     expect(docxCaps.operations.find(o=>o.operation==='render_png')?.availability).toBe('supported');
     const htmlCaps=svc.getCapabilities(userId,html.id);
     expect(htmlCaps.directEditUiSupported).toBe(true);
     expect(htmlCaps.operations.find(o=>o.operation==='render_png')?.availability).toBe('disabled_by_resource_tier');
+    // 2) Real runtime execution: Compact DOCX render_png succeeds via LibreOffice/pdftoppm worker and produces valid PNG bytes
+    const renderedDocx=await svc.renderPng(userId,docx.id,{pageIndex:0});
+    expect(renderedDocx.png.length).toBeGreaterThan(100);
+    expect(renderedDocx.png.subarray(0,4).equals(Buffer.from([0x89,0x50,0x4e,0x47]))).toBe(true);
+    // 3) Real runtime rejection: Full-only HTML render_png is rejected with 422 disabled_by_resource_tier
+    const htmlRenderRes=await client.request<{error?:string;details?:{availability?:string}}>('GET',`/api/files/${html.id}/render`);
+    expect(htmlRenderRes.status).toBe(422);
+    expect(htmlRenderRes.data.error).toBe('UNSUPPORTED_OPERATION');
+    expect(htmlRenderRes.data.details?.availability).toBe('disabled_by_resource_tier');
   }finally{await server.cleanup()}
 });
 
