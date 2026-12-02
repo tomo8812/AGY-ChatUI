@@ -50,7 +50,6 @@ export function temporaryMcpPermissionResponse(
   options: readonly PermissionOptionItem[],
   registeredNames: readonly string[]
 ): RequestPermissionResponse | null {
-  if (process.env.AGY_MCP_PERMISSION_COMPAT === '0') return null;
   const target = identifyMcpTool(toolCall, registeredNames);
   if (!target) return null;
   const allow = options.filter((o) => o.kind === 'allow_once');
