@@ -778,7 +778,7 @@ for(const vp of targets){
               expect(srv.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(revision);
               const previewPath=info.outputPath(op.replace('.','-')+'-draft-'+revision+'.png');
               const chrome=await page.addStyleTag({content:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
-              try{await scene.screenshot({path:previewPath,scale:'css'});}finally{await chrome.evaluate(el=>el.remove())}
+              try{await scene.screenshot({path:previewPath,scale:'device'});}finally{await chrome.evaluate(el=>el.remove())}
               await page.getByRole('button',{name:'保存',exact:true}).click();revision++;
               await expect(page.locator('.workspace-status')).toContainText('バージョン '+revision,{timeout:90000});
               await expect(page.locator('.workspace-status')).toContainText('保存済み');
@@ -812,7 +812,7 @@ for(const vp of targets){
               if(sceneBox&&overlapBox){
                 const afterRemovePath=info.outputPath('pptx-after-remove-shape.png');
                 const style=await page.addStyleTag({content:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
-                try{await page.locator('[data-slide-canvas="true"]').screenshot({path:afterRemovePath,scale:'css'});}finally{await style.evaluate(el=>el.remove())}
+                try{await page.locator('[data-slide-canvas="true"]').screenshot({path:afterRemovePath,scale:'device'});}finally{await style.evaluate(el=>el.remove())}
                 const savedAfterRemove=await svc.renderPng(userId,artifact.id,{pageIndex:0});
                 const actualRm=decodePng(fs.readFileSync(afterRemovePath));
                 const expectedRm=decodePng(savedAfterRemove.png);
