@@ -9,6 +9,7 @@ if (process.env.AGY_REAL_TEST !== '1') {
 
 const {
   AGY_REAL_TEST_URL, AGY_REAL_TEST_COOKIE, AGY_REAL_TEST_CHAT_ID,
+  AGY_REAL_TEST_FRESH_CHAT_ID,
   AGY_REAL_TEST_EXTERNAL_TOOL, AGY_REAL_TEST_EXTERNAL_RESULT,
   AGY_REAL_TEST_RESUME_STATE, AGY_REAL_TEST_RESUME_ONLY,
 } = process.env;
@@ -43,10 +44,10 @@ async function api(path, body) {
   return response.json();
 }
 
-async function waitForRun(runId, expectedStatus = 'completed') {
+async function waitForRun(runId, expectedStatus = 'completed', targetChatPath = chatPath) {
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
-    const state = await api(chatPath);
+    const state = await api(targetChatPath);
     const output = state.messages.find(message => message.role === 'assistant' && message.runId === runId);
     if (output && ['completed', 'cancelled', 'error'].includes(output.status)) {
       assert.equal(output.status, expectedStatus, 'The real ACP turn finished in an unexpected state.');
@@ -56,7 +57,8 @@ async function waitForRun(runId, expectedStatus = 'completed') {
   }
   assert.fail('The real ACP turn did not finish before the deadline.');
 }
-const send = async text => (await api(`${chatPath}/messages`, { text, clientMessageId: crypto.randomUUID() })).run.id;
+const send = async (text, targetChatPath = chatPath) =>
+  (await api(`${targetChatPath}/messages`, { text, clientMessageId: crypto.randomUUID() })).run.id;
 const report = description => console.log(`VERIFIED (REAL RUNTIME): ${description}`);
 const pending = description => console.log(`UNVERIFIED (REQUIRES REAL AGY / PHYSICAL IPHONE): ${description}`);
 
@@ -201,9 +203,9 @@ const { request: mdEditReq } = await api(`${chatPath}/edit-requests`, {
     occurrenceIndex: mdRange.occurrenceIndex,
   },
   instruction: [
-    `Call edit_request_list and edit_request_get for request ${mdArt.id}.`,
-    `Then call artifact_capabilities and artifact_edit on artifact ${mdArt.id} (include editRequestIds) to replace line 3 "${`TARGET_BEFORE_${nonce}`}" with "${mdTargetAfter}".`,
-    `Finally call edit_request_mark_applied with the new revision and artifact_history to confirm revision 2.`,
+    `Call edit_request_list to locate this submitted edit request's requestId (distinct from artifactId ${mdArt.id}) and call edit_request_get with that requestId.`,
+    `Then call artifact_capabilities and artifact_edit on artifact ${mdArt.id} (passing editRequestIds with that requestId) to replace line 3 "${`TARGET_BEFORE_${nonce}`}" with "${mdTargetAfter}".`,
+    `Finally call edit_request_mark_applied with that requestId and appliedRevision 2, and call artifact_history to confirm revision 2.`,
   ].join(' '),
 });
 const { requests: mdSentReqs } = await api(`${chatPath}/edit-requests/send-batch`, {
@@ -214,7 +216,12 @@ const mdChatAfterSend = await api(chatPath);
 const mdSubmittedMsg = mdChatAfterSend.messages.find((m) => m.id === mdSentReqs[0].sentMessageId);
 assert(mdSubmittedMsg?.runId, 'Target edit batch submission must start an ACP run.');
 const { output: mdEditOut } = await waitForRun(mdSubmittedMsg.runId);
-assertToolCall(mdEditOut, 'edit_request_get');
+const mdGetCall = assertToolCall(mdEditOut, 'edit_request_get');
+if (mdGetCall.rawInput !== undefined) {
+  const getInputJson = JSON.stringify(mdGetCall.rawInput);
+  assert(getInputJson.includes(mdEditReq.id), 'edit_request_get must be called with the submitted edit request ID.');
+  assert(!getInputJson.includes(mdArt.id), 'edit_request_get must not be called with the artifact ID.');
+}
 assertToolCall(mdEditOut, 'artifact_edit');
 assertToolCall(mdEditOut, 'edit_request_mark_applied');
 const mdUpdatedMeta = await api(`/api/files/${mdArt.id}`);
@@ -279,19 +286,88 @@ assert(normal.contentText.includes(normalMarker));
 assert(!normal.richBlockIds?.length && !normal.toolCalls?.length);
 report('ordinary ACP reply in an MCP-enabled session');
 
-// 4. Direct rich_create using eager tool definition without calling rich_capabilities first (A16)
+// 4. Independent fresh chat/ACP session: ordinary prose choice + direct eager rich_create without ANY prior rich_capabilities (A16)
+let freshChatId = AGY_REAL_TEST_FRESH_CHAT_ID;
+if (!freshChatId) {
+  const createdFresh = await api('/api/chats', {
+    title: `Real AGY Eager Rich Check ${nonce.slice(0, 8)}`,
+    projectId: state.chat.projectId ?? undefined,
+    modelId: state.chat.modelId || undefined,
+    effortValue: state.chat.effortValue || undefined,
+  });
+  freshChatId = createdFresh.chat.id;
+}
+assert.notEqual(freshChatId, AGY_REAL_TEST_CHAT_ID, 'Fresh eager rich_create check must run in an independent chat/ACP session.');
+const freshChatPath = `/api/chats/${encodeURIComponent(freshChatId)}`;
+
+// 4a. Ordinary prose choice in a fresh MCP-enabled session (no unnecessary rich_create / rich_capabilities)
+const freshPlainMarker = `PLAIN-CHOICE-${nonce.slice(0, 8)}`;
+const { output: freshPlainOut } = await waitForRun(
+  await send(`Answer briefly in plain text: what is 2 + 2? Include ${freshPlainMarker} in your reply.`, freshChatPath),
+  'completed',
+  freshChatPath,
+);
+assert(freshPlainOut.contentText.includes(freshPlainMarker) && freshPlainOut.contentText.includes('4'),
+  'Ordinary plain-text question must receive a direct prose answer.');
+assert(!freshPlainOut.richBlockIds?.length, 'Simple plain-text question should not create an unnecessary Rich block.');
+assert(!freshPlainOut.toolCalls?.some((c) => JSON.stringify([c.name, c.toolName]).includes('rich_create')),
+  'Simple plain-text question should not invoke rich_create.');
+report('ordinary prose answer selection in a fresh MCP-enabled session');
+
+// 4b. Direct rich_create using eager native MCP definition with zero prior rich_capabilities calls in this session
 const directTitle = `Interactive Calculator ${nonce}`;
-const { output: directRich } = await waitForRun(await send(
-  `Create an interactive compound-interest calculator with sliders for principal and rate and a live KPI output titled "${directTitle}" using rich_create directly without calling rich_capabilities first. Include the returned agy-rich:// reference in your reply.`
-));
+const { output: directRich, state: freshStateAfterRich } = await waitForRun(
+  await send(
+    `Create an interactive compound-interest calculator titled "${directTitle}" with sliders for principal and annual interest rate, a computed future value, and a live KPI card displaying the computed result. Use rich_create directly from your native tool definition without calling rich_capabilities. Include the returned agy-rich:// reference in your reply.`,
+    freshChatPath,
+  ),
+  'completed',
+  freshChatPath,
+);
 assertToolCall(directRich, 'rich_create');
-assert(!directRich.toolCalls?.some((c) => JSON.stringify([c.name, c.toolName]).includes('rich_capabilities')),
-  'Direct rich_create turn should not require a preceding rich_capabilities call.');
+const anyPriorCapabilitiesCall = (freshStateAfterRich.messages ?? []).some((msg) =>
+  (msg.toolCalls ?? []).some((c) => JSON.stringify([c.name, c.toolName]).includes('rich_capabilities')),
+);
+assert(!anyPriorCapabilitiesCall,
+  'Independent fresh session must never have called rich_capabilities prior to or during direct rich_create.');
 const directBlockId = /agy-rich:\/\/([0-9a-f-]{36})/i.exec(directRich.contentText)?.[1];
 assert(directBlockId, 'Direct rich_create reply must include agy-rich:// reference.');
-const { block: directBlock } = await api(`${chatPath}/rich-blocks/${directBlockId}`);
+const { block: directBlock } = await api(`${freshChatPath}/rich-blocks/${directBlockId}`);
 assert.equal(directBlock.schemaVersion, 1);
-report('direct rich_create from eager native MCP definition without prior rich_capabilities call');
+
+// Verify real interactive document content & reactive linkage (without overfitting exact key names)
+const doc = directBlock.document ?? {};
+const stateKeys = Object.keys(doc.state ?? {});
+assert(stateKeys.length >= 2, 'Interactive calculator document must define at least 2 state variables (e.g. principal and rate).');
+const collectedNodes = [];
+const walkNodes = (node) => {
+  if (!node || typeof node !== 'object') return;
+  collectedNodes.push(node);
+  if (Array.isArray(node.children)) node.children.forEach(walkNodes);
+  if (node.headerAction) walkNodes(node.headerAction);
+  if (node.footer) walkNodes(node.footer);
+  if (node.trigger) walkNodes(node.trigger);
+  if (Array.isArray(node.content)) node.content.forEach(walkNodes);
+  if (Array.isArray(node.items)) {
+    for (const item of node.items) {
+      if (item && Array.isArray(item.content)) item.content.forEach(walkNodes);
+    }
+  }
+};
+walkNodes(doc.root);
+const boundControls = collectedNodes.filter(
+  (n) => (n.type === 'slider' || n.type === 'number_input') && typeof n.bind === 'string' && stateKeys.includes(n.bind),
+);
+const distinctBoundKeys = new Set(boundControls.map((n) => n.bind));
+assert(distinctBoundKeys.size >= 2, 'Interactive calculator must include at least 2 numeric controls (slider/number_input) bound to state.');
+const hasDisplayOutput = collectedNodes.some((n) => ['kpi_card', 'stat', 'text', 'markdown', 'chart'].includes(n.type));
+assert(hasDisplayOutput, 'Interactive calculator must include a KPI/stat/display output node.');
+const serializedDoc = JSON.stringify(doc);
+const hasComputedOrExprLinkage =
+  Object.keys(doc.computed ?? {}).length > 0 ||
+  /\$state\.[a-zA-Z0-9_]+|\$computed\.[a-zA-Z0-9_]+/.test(serializedDoc);
+assert(hasComputedOrExprLinkage, 'Interactive calculator output must be reactively linked to state/computed expressions.');
+report('independent fresh-session direct rich_create from eager native MCP definition with verified interactive controls & reactive linkage');
 
 if (AGY_REAL_TEST_RESUME_STATE) {
   assert(state.chat.acpSessionId);

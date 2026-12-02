@@ -1254,17 +1254,94 @@ main().catch((err) => {
       fs.readdirSync(os.tmpdir()).filter((entry) => entry.startsWith('agy-doc-worker-'));
     const tempDirsBefore = new Set(listWorkerTempDirs());
 
+    const findHostPidsByCmdlineToken = (token: string): number[] => {
+      if (process.platform !== 'linux') return [];
+      const matches: number[] = [];
+      for (const entry of fs.readdirSync('/proc')) {
+        if (!/^\d+$/.test(entry)) continue;
+        try {
+          const cmdline = fs.readFileSync(`/proc/${entry}/cmdline`, 'utf8');
+          if (cmdline.split('\0').includes(token)) {
+            matches.push(Number(entry));
+          }
+        } catch {
+          // Process exited between readdir and readFile
+        }
+      }
+      return matches;
+    };
+
+    const isPidAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (err: unknown) {
+        return (err as NodeJS.ErrnoException)?.code !== 'ESRCH';
+      }
+    };
+
+    const assertGrandchildKilledOnTimeout = async (targetSandbox: DocWorkerSandbox) => {
+      const baseTag = `agy-gc-${crypto.randomUUID().slice(0, 8)}`;
+      const grandchildTag = `${baseTag}-gc`;
+      const observedPids = new Set<number>();
+      let polling = true;
+      const pollPromise = (async () => {
+        while (polling) {
+          for (const pid of findHostPidsByCmdlineToken(grandchildTag)) {
+            observedPids.add(pid);
+          }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      })();
+      try {
+        await expect(
+          targetSandbox.run({
+            kind: 'python',
+            command: '/bin/sh',
+            args: ['-c', '(/bin/sh -c "sleep 30" "${1}-gc") & sleep 30', '_', baseTag],
+            inputFiles: [],
+            timeoutMs: 700,
+          })
+        ).rejects.toMatchObject({ code: 'DOC_WORKER_TIMEOUT' });
+      } finally {
+        polling = false;
+        await pollPromise;
+      }
+      try {
+        await new Promise((r) => setTimeout(r, 150));
+        expect(observedPids.size, 'Grandchild process must be observed running before timeout SIGKILL').toBeGreaterThan(0);
+        for (const pid of observedPids) {
+          expect(isPidAlive(pid), `Grandchild PID ${pid} must be terminated after timeout SIGKILL`).toBe(false);
+        }
+        expect(findHostPidsByCmdlineToken(grandchildTag)).toEqual([]);
+        expect(governor.getUsedWeight()).toBe(0);
+      } finally {
+        // Test-hygiene safeguard if a failure ever leaves a grandchild behind
+        for (const pid of [...observedPids, ...findHostPidsByCmdlineToken(grandchildTag)]) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // Already exited
+          }
+        }
+      }
+    };
+
     const sandbox = new DocWorkerSandbox(config, governor);
-    await expect(
-      sandbox.run({
-        kind: 'python',
-        command: process.execPath,
-        args: ['-e', 'setTimeout(() => {}, 30000)'],
-        inputFiles: [],
-        timeoutMs: 300,
-      })
-    ).rejects.toMatchObject({ code: 'DOC_WORKER_TIMEOUT' });
-    expect(governor.getUsedWeight()).toBe(0);
+    if (process.platform === 'linux') {
+      await assertGrandchildKilledOnTimeout(sandbox);
+    } else {
+      await expect(
+        sandbox.run({
+          kind: 'python',
+          command: process.execPath,
+          args: ['-e', 'setTimeout(() => {}, 30000)'],
+          inputFiles: [],
+          timeoutMs: 300,
+        })
+      ).rejects.toMatchObject({ code: 'DOC_WORKER_TIMEOUT' });
+      expect(governor.getUsedWeight()).toBe(0);
+    }
 
     if (process.platform === 'linux') {
       await expect(
@@ -1292,21 +1369,9 @@ main().catch((err) => {
       });
       const strictSandbox = new DocWorkerSandbox(strictCfg, governor);
       if (strictSandbox.getIsolationStatus() === 'bwrap') {
-        const markerFile = path.join(bwrapTmpDir, 'grandchild-marker.txt');
-        // Spawn a shell inside bwrap PID namespace that forks a detached grandchild writing to /work/out;
-        // on timeout SIGKILL, the entire PID namespace (including grandchild) MUST terminate immediately.
-        await expect(
-          strictSandbox.run({
-            kind: 'python',
-            command: '/bin/sh',
-            args: ['-c', '(sleep 0.6; echo leaked > /work/out/leaked.txt) & sleep 30'],
-            inputFiles: [],
-            timeoutMs: 250,
-          })
-        ).rejects.toMatchObject({ code: 'DOC_WORKER_TIMEOUT' });
-        await new Promise((r) => setTimeout(r, 800));
-        expect(fs.existsSync(markerFile)).toBe(false);
-        expect(governor.getUsedWeight()).toBe(0);
+        // Spawn a shell inside bwrap PID namespace that forks a grandchild sleeping 30s;
+        // verify host /proc observes the grandchild alive before timeout and dead immediately after SIGKILL.
+        await assertGrandchildKilledOnTimeout(strictSandbox);
         // Verify --unshare-net blocks external network sockets inside bwrap
         const netRes = await strictSandbox.run({
           kind: 'python',

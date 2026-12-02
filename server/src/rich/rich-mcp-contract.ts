@@ -1,12 +1,18 @@
 import { z } from 'zod';
+import type { RichAction, RichNode } from '../../../shared/rich-schema.js';
 import { RICH_PERMITTED_FUNCTIONS } from './rich-expr-evaluator.js';
+import { SVG_ATTRS, SVG_TAGS } from './rich-svg-contract.js';
+import { RICH_LIMITS } from './rich-validator.js';
 
 /**
  * Single source of truth for the model-facing Rich UI MCP contract (`A16`, `MCP-17/18/19`).
  *
- * Shared across:
- * - `BuiltinArtifactMcpServer` (`rich_create` eager description + `inputSchema`, `rich_validate` schema, MCP `instructions`)
- * - `RichContentService.getCapabilities()` (`rich_capabilities`)
+ * All model-facing artifacts are derived from the shared schema/runtime definitions below:
+ * - `RICH_DOCUMENT_ZOD_SCHEMA`: machine-readable `rich_create` inputSchema
+ * - `RICH_CREATE_DESCRIPTION`: compact eager description generated from `RICH_NODE_SPECS`,
+ *   `RICH_NESTED_TYPES`, `RICH_ACTION_SPECS`, `RICH_PERMITTED_FUNCTIONS`, and `RICH_LIMITS`
+ * - `RICH_CAPABILITIES_CONTRACT`, `RICH_NODE_TYPES_BY_CATEGORY`, `RICH_STATE_ACTION_TYPES`,
+ *   `RICH_SIDE_EFFECT_ACTION_TYPES`: returned by `RichContentService.getCapabilities()` (`rich_capabilities`)
  *
  * Kept static, deterministic, and compact so all 21 built-in MCP tools fit comfortably within
  * Antigravity's eager tool budget without evicting any tool or invalidating prompt/KV caches.
@@ -19,31 +25,512 @@ export const BUILTIN_MCP_INSTRUCTIONS = [
   'Honesty & embedding: preserve exact units, labels, provenance (sources), and uncertainty (missingReason/valueStatus); never fabricate data/sources. Combine rich blocks naturally with surrounding text using the exact referenceUrl ("agy-rich://<blockId>") returned by rich_create; never invent IDs or claim success if rich_create fails.',
 ].join('\n');
 
-export const RICH_CREATE_DESCRIPTION = `Create inline interactive Rich UI (RichDocumentV1)->{blockId,referenceUrl}. Embed exact referenceUrl.
-DOC:{schemaVersion:1,title?:RV<str>,sources?:[{id,name,url?,fetchedAt?,asOf?,timezone?,unit?,currency?,period?,valueStatus?:"preliminary"|"final"|"delayed"|"unavailable",delayNotice?}],state?:Record<str,val>,computed?:Record<str,expr>,referencedArtifactIds?:str[],root:Node}. RV<T>=T|{expr:str}.
-BASE:{id,type,visibleWhen?:expr,repeat?:{itemsExpr,as,keyField?},layout?:{span?:n|{pc?,mobile?},align?:"start"|"center"|"end"|"stretch",justify?:"start"|"center"|"end"|"between"|"around",gap?|padding?:"none"|"xs"|"sm"|"md"|"lg",minWidthPx?,maxWidthPx?,grow?,shrink?,wrap?,hideOn?:"pc"|"mobile"},ariaLabel?:RV<str>}.
-EXPR:$state.<k>,$computed.<k>,$item,$index,$theme,$<repeat.as>; ops +-*/% === !== < <= > >= && || ! ?: ??; plain obj/arr only; fns:${RICH_PERMITTED_FUNCTIONS.join(',')}. Controls bind must exist in state.
-NODES:
-Layout:stack(direction:"row"|"col"|{pc,mobile},children),grid(columns:n|{pc,mobile}|"auto-fit",minColWidthPx?,children),columns(ratios?,keepRowOnMobile?,children),container(variant?:"default"|"subtle"|"outline"|"accent",children),card(title?,subtitle?,variant?,headerAction?,footer?,children),divider(orientation?:"horizontal"|"vertical",label?),spacer(size:"xs"|"sm"|"md"|"lg"),scroll_area(axis:"x"|"y"|"both",maxHeightPx?,children),carousel(itemMinWidthPx?,showIndicators?,children),responsive_box(pc?,mobile?,children).
-Display:text|caption|note|quote|emphasis(content,tone?,align?,mono?),heading(level:1..4,content,tone?),markdown(content;strict),icon(name,size?:"sm"|"md"|"lg",tone?,decorative?),badge|status(label,tone?,dot?),stat|kpi_card(label,value,unit?,delta?,deltaTone?:"neutral"|"positive"|"negative",missingLabel?,missingReason?,sourceId?,asOf?,fetchedAt?,children?),progress(value,max?,label?,showPercent?,tone?),list|checklist|steps|timeline(items?:[{id?,title,description?,meta?,status?,checked?,sourceId?,asOf?}],bindKey?,children?),data_table(columns:[{key,label,align?,format?,unit?,sortable?,missingLabel?}],rows,sortable?,searchable?,pageSize?,selectedRowBind?,onRowSelect?),source_attribution(sourceIds?,compact?).
-Viz:mermaid(code;strict,zoomable?),svg_scene(viewBox:"0 0 W H",aspectRatio?,title?,interactiveRole?,zoomable?,defs?,elements:[{tag:g|rect|circle|ellipse|line|polyline|polygon|path|text|tspan,id?,visibleWhen?,repeat?,attrs?,textContent?,tooltip?,onClick?,children?}]),node_edge_diagram(diagramLayout:"dag_tb"|"dag_lr"|"radial"|"manual",nodes:[{id,label,sublabel?,group?,tone?,x?,y?}],edges:[{id?,from,to,label?,style?:"solid"|"dashed",directed?}],selectedNodeBind?,onNodeSelect?,zoomable?),chart(chartType:"line"|"bar"|"hbar"|"pie"|"donut"|"scatter"|"area"|"stacked_bar"|"stacked_area"|"combo",title?,heightPx?,legend?,connectNulls?,xAxis?,yAxis?,yAxisRight?,categories?,series:[{key,label,type?,yAxisId?,colorToken?,unit?,sourceId?,asOf?,data}],referenceLines?,selectedPointBind?,onPointSelect?).
-Controls:button(label,variant?:"primary"|"secondary"|"ghost"|"danger",icon?,disabledWhen?,onClick),clickable|selectable_card(selectedWhen?,onClick,children),text_input|textarea(bind,label?,placeholder?,maxLength?),number_input|slider(bind,label?,min,max,step?,unit?),checkbox|toggle(bind,label),radio_group|select|segmented(bind,label?,options:[{value,label,disabled?}]),date_input(bind,label?,min?,max?),tabs(bind?,items:[{id,label,badge?,content:Node[]}]),collapsible(title,bind?,defaultOpen?,children),popover|tooltip(trigger:Node,content:RV<str>|Node[]),form(onSubmit,children).
-Media:editable_draft(bind,label?,format?:"text"|"markdown"|"code",language?,saveAction?),code_block(code,language?,copyable?),diff_block(oldText,newText,language?),math_block(tex,displayMode?),media_asset(sourceKind:"artifact"|"inline_svg",artifactId?,svgScene?,alt,caption?).
-ACTIONS:State:set_state{key,valueExpr},toggle_state{key},increment_state{key,deltaExpr?,min?,max?},reset_state{keys?}. Side-effect(button.onClick/form.onSubmit/editable_draft.saveAction only):copy_text{textExpr},open_external_url{urlExpr},open_artifact{artifactIdExpr},save_to_artifact{filenameExpr,format:"svg"|"md"|"txt"|"csv"|"json"|"code",contentExpr},submit_to_chat{textExpr,requireConfirm?}.
-LIMITS:JSON<=4MB,state<=2MB,static<=2000,expanded<=10000,depth<=32,repeat<=5,points<=50000,svg<=10000,ast<=100000.`;
-
 export const RICH_VALIDATE_DESCRIPTION =
   'Validate a RichDocumentV1 without saving (same schema/nodes/expressions/actions/limits as rich_create).';
 
-const richValueStringSchema = z.union([
-  z.string(),
-  z.object({ expr: z.string().min(1) }),
-]);
+// ── 1. Canonical enum tuples (aligned 1:1 with shared/rich-schema.ts) ─────────
+
+export const RICH_ENUMS = {
+  tone: ['default', 'muted', 'info', 'success', 'warning', 'danger'] as const,
+  colorToken: [
+    'primary', 'secondary', 'accent', 'muted', 'info', 'success', 'warning', 'danger',
+    'series1', 'series2', 'series3', 'series4', 'series5', 'series6',
+  ] as const,
+  valueStatus: ['preliminary', 'final', 'delayed', 'unavailable'] as const,
+  align: ['start', 'center', 'end', 'stretch'] as const,
+  justify: ['start', 'center', 'end', 'between', 'around'] as const,
+  spaceSize: ['none', 'xs', 'sm', 'md', 'lg'] as const,
+  spacerSize: ['xs', 'sm', 'md', 'lg'] as const,
+  hideOn: ['pc', 'mobile'] as const,
+  containerVariant: ['default', 'subtle', 'outline', 'accent'] as const,
+  textAlign: ['left', 'center', 'right'] as const,
+  iconSize: ['sm', 'md', 'lg'] as const,
+  deltaTone: ['neutral', 'positive', 'negative'] as const,
+  listStatus: ['pending', 'active', 'done', 'error', 'missing'] as const,
+  tableFormat: ['text', 'number', 'currency', 'percent', 'date', 'badge'] as const,
+  svgRole: ['diagram', 'wireframe', 'interactive'] as const,
+  diagramLayout: ['dag_tb', 'dag_lr', 'radial', 'manual'] as const,
+  edgeStyle: ['solid', 'dashed'] as const,
+  chartType: [
+    'line', 'bar', 'hbar', 'pie', 'donut', 'scatter', 'area', 'stacked_bar', 'stacked_area', 'combo',
+  ] as const,
+  chartSeriesType: ['line', 'bar', 'area', 'scatter'] as const,
+  chartLegend: ['top', 'bottom', 'none'] as const,
+  xAxisType: ['category', 'number', 'time'] as const,
+  yAxisId: ['left', 'right'] as const,
+  refLineAxis: ['x', 'y'] as const,
+  buttonVariant: ['primary', 'secondary', 'ghost', 'danger'] as const,
+  draftFormat: ['text', 'markdown', 'code'] as const,
+  mediaSourceKind: ['artifact', 'inline_svg'] as const,
+  saveFormat: ['svg', 'md', 'txt', 'csv', 'json', 'code'] as const,
+} as const;
+
+const enumUnion = (values: readonly string[]): string => values.map((v) => `"${v}"`).join('|');
+
+// ── 2. Canonical nested-type contracts (zero unexpanded type names) ───────────
+
+const SVG_TAG_LIST = [...SVG_TAGS];
+const SVG_ATTR_LIST = [...SVG_ATTRS];
+
+export const RICH_NESTED_TYPES = {
+  RichValue: 'T|{expr:str}',
+  RichTone: enumUnion(RICH_ENUMS.tone),
+  RichColorToken: enumUnion(RICH_ENUMS.colorToken),
+  RichSourceEntry: `{id:str,name:str,url?:str,fetchedAt?:str,asOf?:str,timezone?:str,unit?:str,currency?:str,period?:str,valueStatus?:${enumUnion(RICH_ENUMS.valueStatus)},delayNotice?:str}`,
+  RichLayoutProps: `{span?:num|{pc?:num,mobile?:num},align?:${enumUnion(RICH_ENUMS.align)},justify?:${enumUnion(RICH_ENUMS.justify)},gap?:${enumUnion(RICH_ENUMS.spaceSize)},padding?:${enumUnion(RICH_ENUMS.spaceSize)},minWidthPx?:num,maxWidthPx?:num,grow?:num,shrink?:num,wrap?:bool,hideOn?:${enumUnion(RICH_ENUMS.hideOn)}}`,
+  RichRepeatSpec: '{itemsExpr:str,as:str,keyField?:str}',
+  RichCellObject: '{value:prim,missingReason?:str,sourceId?:str,asOf?:str,fetchedAt?:str,tone?:RichTone}',
+  RichListItem: `{id?:str,title:str,description?:str,meta?:str,status?:${enumUnion(RICH_ENUMS.listStatus)},checked?:bool,sourceId?:str,asOf?:str}`,
+  RichTableColumn: `{key:str,label:str,align?:${enumUnion(RICH_ENUMS.textAlign)},format?:${enumUnion(RICH_ENUMS.tableFormat)},unit?:str,sortable?:bool,missingLabel?:str}`,
+  RichSvgDef:
+    '{kind:"linearGradient",id:str,x1?:str,y1?:str,x2?:str,y2?:str,stops:[{offset:str,color:RV<str>,opacity?:RV<num>}]' +
+    '}|{kind:"radialGradient",id:str,cx?:str,cy?:str,r?:str,stops:[{offset:str,color:RV<str>,opacity?:RV<num>}]' +
+    '}|{kind:"marker",id:str,viewBox:str,refX:num,refY:num,markerWidth:num,markerHeight:num,orient?:"auto"|"auto-start-reverse"|num,pathD:str,fill?:RV<str>' +
+    '}|{kind:"clipPath",id:str,shape:"rect"|"circle"|"polygon",attrs:Record<str,RV<str|num>>}',
+  RichSvgElement: `{tag:${enumUnion(SVG_TAG_LIST)},id?:str,visibleWhen?:str,repeat?:RichRepeatSpec,attrs?:{${SVG_ATTR_LIST.join('|')}},textContent?:RV<str>,tooltip?:RV<str>,onClick?:StateAct[],children?:RichSvgElement[]}`,
+  DiagramVertex: '{id:str,label:str,sublabel?:str,group?:str,tone?:RichTone,x?:num,y?:num}',
+  DiagramEdge: `{id?:str,from:str,to:str,label?:str,style?:${enumUnion(RICH_ENUMS.edgeStyle)},directed?:bool}`,
+  RichAxisXConfig: `{label?:str,type?:${enumUnion(RICH_ENUMS.xAxisType)},unit?:str,format?:str}`,
+  RichAxisYConfig: '{label?:str,min?:RV<num>,max?:RV<num>,unit?:str,format?:str}',
+  RichChartDatum: '{x?:str|num,y:num|null,label?:str,missingReason?:str,sourceId?:str,asOf?:str}',
+  RichChartSeries: `{key:str,label:RV<str>,type?:${enumUnion(RICH_ENUMS.chartSeriesType)},yAxisId?:${enumUnion(RICH_ENUMS.yAxisId)},colorToken?:RichColorToken,unit?:str,sourceId?:str,asOf?:RV<str>,data:RV<(num|null|RichChartDatum)[]>}`,
+  RichReferenceLine: `{axis:${enumUnion(RICH_ENUMS.refLineAxis)},value:RV<num|str>,label?:RV<str>,tone?:RichTone}`,
+  RichOption: '{value:str|num,label:str,disabled?:bool}',
+  RichTabItem: '{id:str,label:RV<str>,badge?:RV<str>,content:Node[]}',
+} as const;
+
+// ── 3. Canonical node & action specs (compile-time exhaustive vs shared/rich-schema.ts) ──
+
+export type RichNodeCategory = 'layout' | 'display' | 'diagram' | 'chart' | 'control' | 'mediaDoc';
+
+interface RichNodeSpec {
+  readonly category: RichNodeCategory;
+  readonly props: Readonly<Record<string, string>>;
+}
+
+const TEXT_DISPLAY_PROPS = {
+  content: 'RV<str>',
+  tone: 'RichTone?',
+  align: `${enumUnion(RICH_ENUMS.textAlign)}?`,
+  mono: 'bool?',
+} as const;
+
+const STAT_DISPLAY_PROPS = {
+  label: 'RV<str>',
+  value: 'RV<str|num|null>',
+  unit: 'RV<str>?',
+  delta: 'RV<str|num|null>?',
+  deltaTone: `RV<${enumUnion(RICH_ENUMS.deltaTone)}>?`,
+  missingLabel: 'str?',
+  missingReason: 'RV<str>?',
+  sourceId: 'str?',
+  asOf: 'RV<str>?',
+  fetchedAt: 'RV<str>?',
+  children: 'Node[]?',
+} as const;
+
+const LIST_DISPLAY_PROPS = {
+  items: 'RV<RichListItem[]>?',
+  bindKey: 'str?',
+  children: 'Node[]?',
+} as const;
+
+const OPTION_CONTROL_PROPS = {
+  bind: 'str',
+  label: 'RV<str>?',
+  options: 'RV<RichOption[]>',
+  onChange: 'StateAct[]?',
+} as const;
+
+export const RICH_NODE_SPECS = {
+  // Layout
+  stack: { category: 'layout', props: { direction: '"row"|"col"|{pc:"row"|"col",mobile:"row"|"col"}', children: 'Node[]' } },
+  grid: { category: 'layout', props: { columns: 'num|"auto-fit"|{pc:num,mobile:num}', minColWidthPx: 'num?', children: 'Node[]' } },
+  columns: { category: 'layout', props: { ratios: 'num[]?', keepRowOnMobile: 'bool?', children: 'Node[]' } },
+  container: { category: 'layout', props: { variant: `${enumUnion(RICH_ENUMS.containerVariant)}?`, children: 'Node[]' } },
+  card: {
+    category: 'layout',
+    props: {
+      title: 'RV<str>?', subtitle: 'RV<str>?', variant: `${enumUnion(RICH_ENUMS.containerVariant)}?`,
+      headerAction: 'Node?', footer: 'Node?', children: 'Node[]',
+    },
+  },
+  divider: { category: 'layout', props: { orientation: '"horizontal"|"vertical"?', label: 'RV<str>?' } },
+  spacer: { category: 'layout', props: { size: enumUnion(RICH_ENUMS.spacerSize) } },
+  scroll_area: { category: 'layout', props: { axis: '"x"|"y"|"both"', maxHeightPx: 'num?', children: 'Node[]' } },
+  carousel: { category: 'layout', props: { itemMinWidthPx: 'num?', showIndicators: 'bool?', children: 'Node[]' } },
+  responsive_box: { category: 'layout', props: { pc: 'Partial<RichLayoutProps>?', mobile: 'Partial<RichLayoutProps>?', children: 'Node[]' } },
+
+  // Display
+  text: { category: 'display', props: TEXT_DISPLAY_PROPS },
+  caption: { category: 'display', props: TEXT_DISPLAY_PROPS },
+  note: { category: 'display', props: TEXT_DISPLAY_PROPS },
+  quote: { category: 'display', props: TEXT_DISPLAY_PROPS },
+  emphasis: { category: 'display', props: TEXT_DISPLAY_PROPS },
+  heading: { category: 'display', props: { level: '1|2|3|4', content: 'RV<str>', tone: 'RichTone?' } },
+  markdown: { category: 'display', props: { content: 'RV<str>(strict:no raw HTML/external img)' } },
+  icon: { category: 'display', props: { name: 'str', size: `${enumUnion(RICH_ENUMS.iconSize)}?`, tone: 'RichTone?', decorative: 'bool?' } },
+  badge: { category: 'display', props: { label: 'RV<str>', tone: 'RichTone?', dot: 'bool?' } },
+  status: { category: 'display', props: { label: 'RV<str>', tone: 'RichTone?', dot: 'bool?' } },
+  stat: { category: 'display', props: STAT_DISPLAY_PROPS },
+  kpi_card: { category: 'display', props: STAT_DISPLAY_PROPS },
+  progress: { category: 'display', props: { value: 'RV<num>', max: 'RV<num>?', label: 'RV<str>?', showPercent: 'bool?', tone: 'RichTone?' } },
+  list: { category: 'display', props: LIST_DISPLAY_PROPS },
+  checklist: { category: 'display', props: LIST_DISPLAY_PROPS },
+  steps: { category: 'display', props: LIST_DISPLAY_PROPS },
+  timeline: { category: 'display', props: LIST_DISPLAY_PROPS },
+  data_table: {
+    category: 'display',
+    props: {
+      columns: 'RichTableColumn[]', rows: 'RV<Record<str,prim|RichCellObject>[]>',
+      sortable: 'bool?', searchable: 'bool?', pageSize: 'num?', selectedRowBind: 'str?', onRowSelect: 'StateAct[]?',
+    },
+  },
+  source_attribution: { category: 'display', props: { sourceIds: 'str[]?', compact: 'bool?' } },
+
+  // Diagram
+  mermaid: { category: 'diagram', props: { code: 'RV<str>(strict)', zoomable: 'bool?' } },
+  svg_scene: {
+    category: 'diagram',
+    props: {
+      viewBox: 'str("x y w h")', aspectRatio: 'str?', title: 'RV<str>?',
+      interactiveRole: `${enumUnion(RICH_ENUMS.svgRole)}?`, zoomable: 'bool?',
+      defs: 'RichSvgDef[]?', elements: 'RichSvgElement[]',
+    },
+  },
+  node_edge_diagram: {
+    category: 'diagram',
+    props: {
+      diagramLayout: enumUnion(RICH_ENUMS.diagramLayout), nodes: 'RV<DiagramVertex[]>', edges: 'RV<DiagramEdge[]>',
+      selectedNodeBind: 'str?', onNodeSelect: 'StateAct[]?', zoomable: 'bool?',
+    },
+  },
+
+  // Chart
+  chart: {
+    category: 'chart',
+    props: {
+      chartType: enumUnion(RICH_ENUMS.chartType), title: 'RV<str>?', heightPx: 'num?',
+      legend: `${enumUnion(RICH_ENUMS.chartLegend)}?`, connectNulls: 'bool?',
+      xAxis: 'RichAxisXConfig?', yAxis: 'RichAxisYConfig?', yAxisRight: 'RichAxisYConfig?',
+      categories: 'RV<(str|num)[]>?', series: 'RichChartSeries[]', referenceLines: 'RichReferenceLine[]?',
+      selectedPointBind: 'str?', onPointSelect: 'StateAct[]?',
+    },
+  },
+
+  // Control
+  button: {
+    category: 'control',
+    props: {
+      label: 'RV<str>', variant: `${enumUnion(RICH_ENUMS.buttonVariant)}?`, icon: 'str?',
+      disabledWhen: 'str?', onClick: '[Action,...Action[]]',
+    },
+  },
+  clickable: { category: 'control', props: { selectedWhen: 'str?', onClick: '[StateAct,...StateAct[]]', children: 'Node[]' } },
+  selectable_card: { category: 'control', props: { selectedWhen: 'str?', onClick: '[StateAct,...StateAct[]]', children: 'Node[]' } },
+  text_input: { category: 'control', props: { bind: 'str', label: 'RV<str>?', placeholder: 'str?', maxLength: 'num?', onChange: 'StateAct[]?' } },
+  textarea: { category: 'control', props: { bind: 'str', label: 'RV<str>?', placeholder: 'str?', maxLength: 'num?', onChange: 'StateAct[]?' } },
+  number_input: { category: 'control', props: { bind: 'str', label: 'RV<str>?', min: 'RV<num>', max: 'RV<num>', step: 'RV<num>?', unit: 'str?', onChange: 'StateAct[]?' } },
+  slider: { category: 'control', props: { bind: 'str', label: 'RV<str>?', min: 'RV<num>', max: 'RV<num>', step: 'RV<num>?', unit: 'str?', onChange: 'StateAct[]?' } },
+  checkbox: { category: 'control', props: { bind: 'str', label: 'RV<str>', onChange: 'StateAct[]?' } },
+  toggle: { category: 'control', props: { bind: 'str', label: 'RV<str>', onChange: 'StateAct[]?' } },
+  radio_group: { category: 'control', props: OPTION_CONTROL_PROPS },
+  select: { category: 'control', props: OPTION_CONTROL_PROPS },
+  segmented: { category: 'control', props: OPTION_CONTROL_PROPS },
+  date_input: { category: 'control', props: { bind: 'str', label: 'RV<str>?', min: 'str?', max: 'str?', onChange: 'StateAct[]?' } },
+  tabs: { category: 'control', props: { bind: 'str?', items: 'RichTabItem[]' } },
+  collapsible: { category: 'control', props: { title: 'RV<str>', bind: 'str?', defaultOpen: 'bool?', children: 'Node[]' } },
+  popover: { category: 'control', props: { trigger: 'Node', content: 'RV<str>|Node[]' } },
+  tooltip: { category: 'control', props: { trigger: 'Node', content: 'RV<str>|Node[]' } },
+  form: { category: 'control', props: { onSubmit: '[Action,...Action[]]', children: 'Node[]' } },
+
+  // Media & document
+  editable_draft: {
+    category: 'mediaDoc',
+    props: {
+      bind: 'str', label: 'RV<str>?', format: `${enumUnion(RICH_ENUMS.draftFormat)}?`,
+      language: 'str?', saveAction: 'save_to_artifact?',
+    },
+  },
+  code_block: { category: 'mediaDoc', props: { code: 'RV<str>', language: 'str?', copyable: 'bool?' } },
+  diff_block: { category: 'mediaDoc', props: { oldText: 'RV<str>', newText: 'RV<str>', language: 'str?' } },
+  math_block: { category: 'mediaDoc', props: { tex: 'RV<str>', displayMode: 'bool?' } },
+  media_asset: {
+    category: 'mediaDoc',
+    props: {
+      sourceKind: enumUnion(RICH_ENUMS.mediaSourceKind),
+      artifactId: 'RV<str>?(exact chat artifact ID)', svgScene: 'svg_scene?', alt: 'RV<str>', caption: 'RV<str>?',
+    },
+  },
+} as const satisfies Record<RichNode['type'], RichNodeSpec>;
+
+interface RichActionSpec {
+  readonly kind: 'state' | 'sideEffect';
+  readonly fields: Readonly<Record<string, string>>;
+}
+
+export const RICH_ACTION_SPECS = {
+  set_state: { kind: 'state', fields: { key: 'str', valueExpr: 'str' } },
+  toggle_state: { kind: 'state', fields: { key: 'str' } },
+  increment_state: { kind: 'state', fields: { key: 'str', deltaExpr: 'str?', min: 'num?', max: 'num?' } },
+  reset_state: { kind: 'state', fields: { keys: 'str[]?' } },
+  copy_text: { kind: 'sideEffect', fields: { textExpr: 'str' } },
+  open_external_url: { kind: 'sideEffect', fields: { urlExpr: 'str(http/https,confirmed)' } },
+  open_artifact: { kind: 'sideEffect', fields: { artifactIdExpr: 'str(chat artifact ID)' } },
+  save_to_artifact: {
+    kind: 'sideEffect',
+    fields: { filenameExpr: 'str', format: enumUnion(RICH_ENUMS.saveFormat), contentExpr: 'str' },
+  },
+  submit_to_chat: { kind: 'sideEffect', fields: { textExpr: 'str(confirmed)', requireConfirm: 'bool?' } },
+} as const satisfies Record<RichAction['type'], RichActionSpec>;
+
+// ── 4. Derived node/action lists (shared with RichContentService.getCapabilities) ──
+
+type RichNodeType = keyof typeof RICH_NODE_SPECS;
+type RichActionType = keyof typeof RICH_ACTION_SPECS;
+
+export const RICH_ALL_NODE_TYPES = Object.keys(RICH_NODE_SPECS) as [RichNodeType, ...RichNodeType[]];
+
+const nodesForCategory = (cat: RichNodeCategory): RichNodeType[] =>
+  (Object.entries(RICH_NODE_SPECS) as Array<[RichNodeType, RichNodeSpec]>)
+    .filter(([, spec]) => spec.category === cat)
+    .map(([type]) => type);
+
+export const RICH_NODE_TYPES_BY_CATEGORY = {
+  layout: nodesForCategory('layout'),
+  display: nodesForCategory('display'),
+  diagram: nodesForCategory('diagram'),
+  chart: nodesForCategory('chart'),
+  control: nodesForCategory('control'),
+  mediaDoc: nodesForCategory('mediaDoc'),
+} as const;
+
+export const RICH_STATE_ACTION_TYPES = (Object.entries(RICH_ACTION_SPECS) as Array<[RichActionType, RichActionSpec]>)
+  .filter(([, spec]) => spec.kind === 'state')
+  .map(([type]) => type) as [string, ...string[]];
+
+export const RICH_SIDE_EFFECT_ACTION_TYPES = (Object.entries(RICH_ACTION_SPECS) as Array<[RichActionType, RichActionSpec]>)
+  .filter(([, spec]) => spec.kind === 'sideEffect')
+  .map(([type]) => type) as [string, ...string[]];
+
+export const RICH_ALL_ACTION_TYPES = Object.keys(RICH_ACTION_SPECS) as [RichActionType, ...RichActionType[]];
+
+// ── 5. Derived RICH_CAPABILITIES_CONTRACT (zero hand-written duplication) ─────
+
+const derivedNodeContracts = Object.fromEntries(
+  Object.entries(RICH_NODE_SPECS).map(([type, spec]) => [type, spec.props])
+) as unknown as Record<RichNodeType, Readonly<Record<string, string>>>;
+
+const derivedActionContracts = Object.fromEntries(
+  Object.entries(RICH_ACTION_SPECS).map(([type, spec]) => [type, spec.fields])
+) as unknown as Record<RichActionType, Readonly<Record<string, string>>>;
+
+export const RICH_CAPABILITIES_CONTRACT = {
+  topLevel: {
+    schemaVersion: 'literal 1 (required)',
+    title: 'RV<str> (optional)',
+    sources: 'RichSourceEntry[] (optional)',
+    state: 'Record<str, RichStateValue> (optional initial client state)',
+    computed: 'Record<str, str> (optional derived expression map)',
+    referencedArtifactIds: 'str[] (optional)',
+    root: 'Node (required root node)',
+  },
+  richValue: RICH_NESTED_TYPES.RichValue,
+  nodeBase: {
+    id: 'str (required, unique in document)',
+    type: 'str (required, one of nodeTypes)',
+    visibleWhen: 'str expression (optional)',
+    repeat: `${RICH_NESTED_TYPES.RichRepeatSpec} (optional)`,
+    layout: `${RICH_NESTED_TYPES.RichLayoutProps} (optional)`,
+    ariaLabel: 'RV<str> (optional)',
+  },
+  expressionContract: {
+    contextVariables: ['$state', '$computed', '$item', '$index', '$theme', '$<repeat.as>'],
+    operators: ['+', '-', '*', '/', '%', '===', '!==', '<', '<=', '>', '>=', '&&', '||', '!', '?:', '??'],
+    memberAccess: 'dot and bracket lookup on plain objects/arrays only (prototype properties forbidden)',
+    bind: 'state key string (must exist in document.state)',
+  },
+  nestedTypes: RICH_NESTED_TYPES,
+  nodeContracts: derivedNodeContracts,
+  actionContracts: derivedActionContracts,
+} as const;
+
+// ── 6. Derived RICH_CREATE_DESCRIPTION (generated from SSOT + RICH_LIMITS) ────
+
+function formatPropsCompact(props: Readonly<Record<string, string>>): string {
+  return Object.entries(props)
+    .map(([k, v]) => {
+      // Avoid repeating long enums already present in inputSchema
+      const compactVal =
+        k === 'chartType' ? 'chartTypeEnum'
+        : k === 'diagramLayout' ? 'diagramLayoutEnum'
+        : v
+          .replaceAll('RichTone', 'Tone')
+          .replaceAll('RichColorToken', 'Color')
+          .replaceAll('RichCellObject', 'Cell')
+          .replaceAll('RichListItem', 'ListItem')
+          .replaceAll('RichTableColumn', 'Col')
+          .replaceAll('RichSvgDef', 'SvgDef')
+          .replaceAll('RichSvgElement', 'SvgEl')
+          .replaceAll('DiagramVertex', 'Vertex')
+          .replaceAll('DiagramEdge', 'Edge')
+          .replaceAll('RichAxisXConfig', 'AxisX')
+          .replaceAll('RichAxisYConfig', 'AxisY')
+          .replaceAll('RichChartDatum', 'Datum')
+          .replaceAll('RichChartSeries', 'Series')
+          .replaceAll('RichReferenceLine', 'RefLine')
+          .replaceAll('RichOption', 'Opt')
+          .replaceAll('RichTabItem', 'Tab')
+          .replaceAll('RichLayoutProps', 'LayoutProps')
+          .replaceAll('RichRepeatSpec', 'RepeatSpec');
+      return compactVal.endsWith('?') ? `${k}?:${compactVal.slice(0, -1)}` : `${k}:${compactVal}`;
+    })
+    .join(',');
+}
+
+function formatCategoryCompact(category: RichNodeCategory): string {
+  // Group identical-signature sibling node types (e.g. text|caption|note|quote|emphasis) compactly
+  const grouped = new Map<string, string[]>();
+  for (const type of RICH_NODE_TYPES_BY_CATEGORY[category]) {
+    const sig = formatPropsCompact(RICH_NODE_SPECS[type].props);
+    const list = grouped.get(sig);
+    if (list) list.push(type);
+    else grouped.set(sig, [type]);
+  }
+  return [...grouped.entries()].map(([sig, types]) => `${types.join('|')}(${sig})`).join('; ');
+}
+
+function formatActionsCompact(kind: 'state' | 'sideEffect'): string {
+  return (Object.entries(RICH_ACTION_SPECS) as Array<[RichActionType, RichActionSpec]>)
+    .filter(([, spec]) => spec.kind === kind)
+    .map(([type, spec]) => `${type}{${formatPropsCompact(spec.fields)}}`)
+    .join('; ');
+}
+
+function formatLimitsFromRichLimits(): string {
+  const mb = (bytes: number) => `${Math.round(bytes / (1024 * 1024))}MB`;
+  return [
+    `json<=${mb(RICH_LIMITS.maxJsonBytes)}`,
+    `state<=${mb(RICH_LIMITS.maxStateBytes)}`,
+    `static<=${RICH_LIMITS.maxStaticNodes}`,
+    `expanded<=${RICH_LIMITS.maxExpandedNodes}`,
+    `depth<=${RICH_LIMITS.maxTreeDepth}`,
+    `repeat<=${RICH_LIMITS.maxRepeatNestingDepth}`,
+    `points<=${RICH_LIMITS.maxArrayPoints}`,
+    `staticSvg<=${RICH_LIMITS.maxStaticSvgElements}`,
+    `expandedSvg<=${RICH_LIMITS.maxExpandedSvgElements}`,
+    `exprLen<=${RICH_LIMITS.maxExprLength}`,
+    `ast<=${RICH_LIMITS.maxAstSteps}`,
+  ].join(',');
+}
+
+const COMPACT_TYPE_ALIASES: Readonly<Record<string, string>> = {
+  RichTone: 'Tone',
+  RichColorToken: 'Color',
+  RichCellObject: 'Cell',
+  RichListItem: 'ListItem',
+  RichTableColumn: 'Col',
+  RichSvgDef: 'SvgDef',
+  RichSvgElement: 'SvgEl',
+  DiagramVertex: 'Vertex',
+  DiagramEdge: 'Edge',
+  RichAxisXConfig: 'AxisX',
+  RichAxisYConfig: 'AxisY',
+  RichChartDatum: 'Datum',
+  RichChartSeries: 'Series',
+  RichReferenceLine: 'RefLine',
+  RichOption: 'Opt',
+  RichTabItem: 'Tab',
+};
+
+function buildRichCreateDescription(): string {
+  const typeLines = Object.entries(COMPACT_TYPE_ALIASES)
+    .map(([full, short]) => {
+      const def = RICH_NESTED_TYPES[full as keyof typeof RICH_NESTED_TYPES]
+        .replaceAll('RichTone', 'Tone')
+        .replaceAll('RichColorToken', 'Color')
+        .replaceAll('RichChartDatum', 'Datum')
+        .replaceAll('RichRepeatSpec', 'RepeatSpec')
+        .replaceAll('RichSvgElement', 'SvgEl');
+      return `${short}=${def}`;
+    })
+    .join('; ');
+
+  return [
+    'Create inline interactive Rich UI (RichDocumentV1)->{blockId,referenceUrl}. Embed exact referenceUrl.',
+    `DOC:see inputSchema (sources,state,computed,referencedArtifactIds,root with id,type,visibleWhen,repeat,layout,ariaLabel). RV<T>=${RICH_NESTED_TYPES.RichValue}.`,
+    `EXPR:$state.<k>,$computed.<k>,$item,$index,$theme,$<repeat.as>; ops ${RICH_CAPABILITIES_CONTRACT.expressionContract.operators.join(' ')}; plain obj/arr only; fns:${RICH_PERMITTED_FUNCTIONS.join(',')}. Control bind must exist in state.`,
+    `NODES:`,
+    `Layout:${formatCategoryCompact('layout')}.`,
+    `Display:${formatCategoryCompact('display')}.`,
+    `Diagram:${formatCategoryCompact('diagram')}.`,
+    `Chart:${formatCategoryCompact('chart')}.`,
+    `Control:${formatCategoryCompact('control')}.`,
+    `Media:${formatCategoryCompact('mediaDoc')}.`,
+    `TYPES:${typeLines}.`,
+    `ACTIONS:StateAct:${formatActionsCompact('state')}. SideEffect(button.onClick/form.onSubmit/editable_draft.saveAction only):${formatActionsCompact('sideEffect')}.`,
+    `LIMITS:${formatLimitsFromRichLimits()}.`,
+  ].join('\n');
+}
+
+export const RICH_CREATE_DESCRIPTION = buildRichCreateDescription();
+
+// ── 7. Derived RICH_DOCUMENT_ZOD_SCHEMA (machine-readable, compact, non-narrowing) ──
+
+const richExprObjectSchema = z.object({ expr: z.string().min(1) });
+const richValueStringSchema = z.union([z.string(), richExprObjectSchema]);
 
 const richSourceEntrySchema = z
   .object({
     id: z.string().min(1),
     name: z.string().min(1),
+    url: z.string().optional(),
+    fetchedAt: z.string().optional(),
+    asOf: z.string().optional(),
+    timezone: z.string().optional(),
+    unit: z.string().optional(),
+    currency: z.string().optional(),
+    period: z.string().optional(),
+    valueStatus: z.enum(RICH_ENUMS.valueStatus).optional(),
+    delayNotice: z.string().optional(),
+  })
+  .passthrough();
+
+const richRepeatSpecSchema = z
+  .object({
+    itemsExpr: z.string().min(1),
+    as: z.string().min(1),
+    keyField: z.string().optional(),
+  })
+  .passthrough();
+
+const richLayoutPropsSchema = z
+  .object({
+    span: z.union([z.number(), z.object({ pc: z.number().optional(), mobile: z.number().optional() }).passthrough()]).optional(),
+    align: z.enum(RICH_ENUMS.align).optional(),
+    justify: z.enum(RICH_ENUMS.justify).optional(),
+    gap: z.enum(RICH_ENUMS.spaceSize).optional(),
+    padding: z.enum(RICH_ENUMS.spaceSize).optional(),
+    minWidthPx: z.number().optional(),
+    maxWidthPx: z.number().optional(),
+    grow: z.number().optional(),
+    shrink: z.number().optional(),
+    wrap: z.boolean().optional(),
+    hideOn: z.enum(RICH_ENUMS.hideOn).optional(),
+  })
+  .passthrough();
+
+export const RICH_NODE_ZOD_SCHEMA = z
+  .object({
+    id: z.string().min(1),
+    type: z.enum(RICH_ALL_NODE_TYPES),
+    visibleWhen: z.string().optional(),
+    repeat: richRepeatSpecSchema.optional(),
+    layout: richLayoutPropsSchema.optional(),
+    ariaLabel: richValueStringSchema.optional(),
+    children: z.array(z.record(z.unknown())).optional(),
+    chartType: z.enum(RICH_ENUMS.chartType).optional(),
+    diagramLayout: z.enum(RICH_ENUMS.diagramLayout).optional(),
   })
   .passthrough();
 
@@ -55,102 +542,6 @@ export const RICH_DOCUMENT_ZOD_SCHEMA = z
     state: z.record(z.unknown()).optional(),
     computed: z.record(z.string()).optional(),
     referencedArtifactIds: z.array(z.string()).optional(),
-    root: z.object({ id: z.string().min(1), type: z.string().min(1) }).passthrough(),
+    root: RICH_NODE_ZOD_SCHEMA,
   })
   .passthrough();
-
-export const RICH_CAPABILITIES_CONTRACT = {
-  topLevel: {
-    schemaVersion: 'literal 1 (required)',
-    title: 'RichValue<string> (optional)',
-    sources: 'RichSourceEntry[] ({ id, name, url?, fetchedAt?, asOf?, timezone?, unit?, currency?, period?, valueStatus?, delayNotice? })',
-    state: 'Record<string, RichStateValue> (optional initial client state)',
-    computed: 'Record<string, string> (optional derived expression map)',
-    referencedArtifactIds: 'string[] (optional)',
-    root: 'RichNode (required root node)',
-  },
-  richValue: 'literal value OR { expr: string }',
-  nodeBase: {
-    id: 'string (required, unique in document)',
-    type: 'string (required, one of nodeTypes)',
-    visibleWhen: 'string expression (optional)',
-    repeat: '{ itemsExpr: string; as: string; keyField?: string } (optional)',
-    layout: '{ span?: number|{pc?,mobile?}; align?: "start"|"center"|"end"|"stretch"; justify?: "start"|"center"|"end"|"between"|"around"; gap?: "none"|"xs"|"sm"|"md"|"lg"; padding?: "none"|"xs"|"sm"|"md"|"lg"; minWidthPx?: number; maxWidthPx?: number; grow?: number; shrink?: number; wrap?: boolean; hideOn?: "pc"|"mobile" } (optional)',
-    ariaLabel: 'RichValue<string> (optional)',
-  },
-  expressionContract: {
-    contextVariables: ['$state', '$computed', '$item', '$index', '$theme', '$<repeat.as>'],
-    operators: ['+', '-', '*', '/', '%', '===', '!==', '<', '<=', '>', '>=', '&&', '||', '!', '?:', '??'],
-    memberAccess: 'dot and bracket lookup on plain objects/arrays only (prototype properties forbidden)',
-    bind: 'state key string (must exist in document.state)',
-  },
-  nodeContracts: {
-    stack: { direction: '"row"|"col"|{ pc: "row"|"col"; mobile: "row"|"col" }', children: 'RichNode[]' },
-    grid: { columns: 'number|"auto-fit"|{ pc: number; mobile: number }', minColWidthPx: 'number?', children: 'RichNode[]' },
-    columns: { ratios: 'number[]?', keepRowOnMobile: 'boolean?', children: 'RichNode[]' },
-    container: { variant: '"default"|"subtle"|"outline"|"accent"?', children: 'RichNode[]' },
-    card: { title: 'RichValue<string>?', subtitle: 'RichValue<string>?', variant: '"default"|"subtle"|"outline"|"accent"?', headerAction: 'RichNode?', footer: 'RichNode?', children: 'RichNode[]' },
-    divider: { orientation: '"horizontal"|"vertical"?', label: 'RichValue<string>?' },
-    spacer: { size: '"xs"|"sm"|"md"|"lg"' },
-    scroll_area: { axis: '"x"|"y"|"both"', maxHeightPx: 'number?', children: 'RichNode[]' },
-    carousel: { itemMinWidthPx: 'number?', showIndicators: 'boolean?', children: 'RichNode[]' },
-    responsive_box: { pc: 'Partial<RichLayoutProps>?', mobile: 'Partial<RichLayoutProps>?', children: 'RichNode[]' },
-    text: { content: 'RichValue<string>', tone: 'RichTone?', align: '"left"|"center"|"right"?', mono: 'boolean?' },
-    caption: { content: 'RichValue<string>', tone: 'RichTone?', align: '"left"|"center"|"right"?', mono: 'boolean?' },
-    note: { content: 'RichValue<string>', tone: 'RichTone?', align: '"left"|"center"|"right"?', mono: 'boolean?' },
-    quote: { content: 'RichValue<string>', tone: 'RichTone?', align: '"left"|"center"|"right"?', mono: 'boolean?' },
-    emphasis: { content: 'RichValue<string>', tone: 'RichTone?', align: '"left"|"center"|"right"?', mono: 'boolean?' },
-    heading: { level: '1|2|3|4', content: 'RichValue<string>', tone: 'RichTone?' },
-    markdown: { content: 'RichValue<string> (strict mode: no raw HTML, no external/data images)' },
-    icon: { name: 'string', size: '"sm"|"md"|"lg"?', tone: 'RichTone?', decorative: 'boolean?' },
-    badge: { label: 'RichValue<string>', tone: 'RichTone?', dot: 'boolean?' },
-    status: { label: 'RichValue<string>', tone: 'RichTone?', dot: 'boolean?' },
-    stat: { label: 'RichValue<string>', value: 'RichValue<string|number|null>', unit: 'RichValue<string>?', delta: 'RichValue<string|number|null>?', deltaTone: 'RichValue<"neutral"|"positive"|"negative">?', missingLabel: 'string?', missingReason: 'RichValue<string>?', sourceId: 'string?', asOf: 'RichValue<string>?', fetchedAt: 'RichValue<string>?', children: 'RichNode[]?' },
-    kpi_card: { label: 'RichValue<string>', value: 'RichValue<string|number|null>', unit: 'RichValue<string>?', delta: 'RichValue<string|number|null>?', deltaTone: 'RichValue<"neutral"|"positive"|"negative">?', missingLabel: 'string?', missingReason: 'RichValue<string>?', sourceId: 'string?', asOf: 'RichValue<string>?', fetchedAt: 'RichValue<string>?', children: 'RichNode[]?' },
-    progress: { value: 'RichValue<number>', max: 'RichValue<number>?', label: 'RichValue<string>?', showPercent: 'boolean?', tone: 'RichTone?' },
-    list: { items: 'RichValue<RichListItem[]>?', bindKey: 'string?', children: 'RichNode[]?' },
-    checklist: { items: 'RichValue<RichListItem[]>?', bindKey: 'string?', children: 'RichNode[]?' },
-    steps: { items: 'RichValue<RichListItem[]>?', bindKey: 'string?', children: 'RichNode[]?' },
-    timeline: { items: 'RichValue<RichListItem[]>?', bindKey: 'string?', children: 'RichNode[]?' },
-    data_table: { columns: 'RichTableColumn[]', rows: 'RichValue<Record<string, RichPrimitive|RichCellObject>[]>', sortable: 'boolean?', searchable: 'boolean?', pageSize: 'number?', selectedRowBind: 'string?', onRowSelect: 'RichStateAction[]?' },
-    source_attribution: { sourceIds: 'string[]?', compact: 'boolean?' },
-    mermaid: { code: 'RichValue<string> (strict mode)', zoomable: 'boolean?' },
-    svg_scene: { viewBox: 'string ("x y w h")', aspectRatio: 'string?', title: 'RichValue<string>?', interactiveRole: '"diagram"|"wireframe"|"interactive"?', zoomable: 'boolean?', defs: 'RichSvgDef[]?', elements: 'RichSvgElement[]' },
-    node_edge_diagram: { diagramLayout: '"dag_tb"|"dag_lr"|"radial"|"manual"', nodes: 'RichValue<DiagramVertex[]>', edges: 'RichValue<DiagramEdge[]>', selectedNodeBind: 'string?', onNodeSelect: 'RichStateAction[]?', zoomable: 'boolean?' },
-    chart: { chartType: '"line"|"bar"|"hbar"|"pie"|"donut"|"scatter"|"area"|"stacked_bar"|"stacked_area"|"combo"', title: 'RichValue<string>?', heightPx: 'number?', legend: '"top"|"bottom"|"none"?', connectNulls: 'boolean?', xAxis: 'RichAxisConfig?', yAxis: 'RichAxisConfig?', yAxisRight: 'RichAxisConfig?', categories: 'RichValue<(string|number)[]>?', series: 'RichChartSeries[]', referenceLines: 'RichReferenceLine[]?', selectedPointBind: 'string?', onPointSelect: 'RichStateAction[]?' },
-    button: { label: 'RichValue<string>', variant: '"primary"|"secondary"|"ghost"|"danger"?', icon: 'string?', disabledWhen: 'string?', onClick: '[RichAction, ...RichAction[]]' },
-    clickable: { selectedWhen: 'string?', onClick: '[RichStateAction, ...RichStateAction[]]', children: 'RichNode[]' },
-    selectable_card: { selectedWhen: 'string?', onClick: '[RichStateAction, ...RichStateAction[]]', children: 'RichNode[]' },
-    text_input: { bind: 'string', label: 'RichValue<string>?', placeholder: 'string?', maxLength: 'number?', onChange: 'RichStateAction[]?' },
-    textarea: { bind: 'string', label: 'RichValue<string>?', placeholder: 'string?', maxLength: 'number?', onChange: 'RichStateAction[]?' },
-    number_input: { bind: 'string', label: 'RichValue<string>?', min: 'RichValue<number>', max: 'RichValue<number>', step: 'RichValue<number>?', unit: 'string?', onChange: 'RichStateAction[]?' },
-    slider: { bind: 'string', label: 'RichValue<string>?', min: 'RichValue<number>', max: 'RichValue<number>', step: 'RichValue<number>?', unit: 'string?', onChange: 'RichStateAction[]?' },
-    checkbox: { bind: 'string', label: 'RichValue<string>', onChange: 'RichStateAction[]?' },
-    toggle: { bind: 'string', label: 'RichValue<string>', onChange: 'RichStateAction[]?' },
-    radio_group: { bind: 'string', label: 'RichValue<string>?', options: 'RichValue<{ value: string|number; label: string; disabled?: boolean }[]>', onChange: 'RichStateAction[]?' },
-    select: { bind: 'string', label: 'RichValue<string>?', options: 'RichValue<{ value: string|number; label: string; disabled?: boolean }[]>', onChange: 'RichStateAction[]?' },
-    segmented: { bind: 'string', label: 'RichValue<string>?', options: 'RichValue<{ value: string|number; label: string; disabled?: boolean }[]>', onChange: 'RichStateAction[]?' },
-    date_input: { bind: 'string', label: 'RichValue<string>?', min: 'string?', max: 'string?', onChange: 'RichStateAction[]?' },
-    tabs: { bind: 'string?', items: '{ id: string; label: RichValue<string>; badge?: RichValue<string>; content: RichNode[] }[]' },
-    collapsible: { title: 'RichValue<string>', bind: 'string?', defaultOpen: 'boolean?', children: 'RichNode[]' },
-    popover: { trigger: 'RichNode', content: 'RichValue<string>|RichNode[]' },
-    tooltip: { trigger: 'RichNode', content: 'RichValue<string>|RichNode[]' },
-    form: { onSubmit: '[RichAction, ...RichAction[]]', children: 'RichNode[]' },
-    editable_draft: { bind: 'string', label: 'RichValue<string>?', format: '"text"|"markdown"|"code"?', language: 'string?', saveAction: 'save_to_artifact?' },
-    code_block: { code: 'RichValue<string>', language: 'string?', copyable: 'boolean?' },
-    diff_block: { oldText: 'RichValue<string>', newText: 'RichValue<string>', language: 'string?' },
-    math_block: { tex: 'RichValue<string>', displayMode: 'boolean?' },
-    media_asset: { sourceKind: '"artifact"|"inline_svg"', artifactId: 'RichValue<string>? (exact trimmed chat artifact ID)', svgScene: 'svg_scene?', alt: 'RichValue<string>', caption: 'RichValue<string>?' },
-  },
-  actionContracts: {
-    set_state: { key: 'string', valueExpr: 'string' },
-    toggle_state: { key: 'string' },
-    increment_state: { key: 'string', deltaExpr: 'string?', min: 'number?', max: 'number?' },
-    reset_state: { keys: 'string[]?' },
-    copy_text: { textExpr: 'string' },
-    open_external_url: { urlExpr: 'string (http/https only, user-confirmed)' },
-    open_artifact: { artifactIdExpr: 'string (exact trimmed chat artifact ID)' },
-    save_to_artifact: { filenameExpr: 'string', format: '"svg"|"md"|"txt"|"csv"|"json"|"code"', contentExpr: 'string' },
-    submit_to_chat: { textExpr: 'string (user-confirmed)', requireConfirm: 'boolean?' },
-  },
-} as const;

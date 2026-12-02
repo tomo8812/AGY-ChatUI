@@ -829,34 +829,9 @@ export class AppDatabase {
       }
     }
 
-    // Ensure incremental columns exist on databases created by earlier feature branches
-    const journalCols = this.db.prepare('PRAGMA table_info(artifact_commit_journal)').all() as Array<{ name: string }>;
-    if (!journalCols.some((col) => col.name === 'batch_seq')) {
-      this.db.exec('ALTER TABLE artifact_commit_journal ADD COLUMN batch_seq INTEGER;');
-    }
-    if (!journalCols.some((col) => col.name === 'staging_isolation_mode')) {
-      this.db.exec('ALTER TABLE artifact_commit_journal ADD COLUMN staging_isolation_mode TEXT;');
-    }
-    if (!journalCols.some((col) => col.name === 'finalization_json')) {
-      this.db.exec('ALTER TABLE artifact_commit_journal ADD COLUMN finalization_json TEXT;');
-    }
-    const editReqCols = this.db.prepare('PRAGMA table_info(ai_edit_requests)').all() as Array<{ name: string }>;
-    if (!editReqCols.some((col) => col.name === 'agent_base_revision')) {
-      this.db.exec('ALTER TABLE ai_edit_requests ADD COLUMN agent_base_revision INTEGER;');
-    }
-    if (!editReqCols.some((col) => col.name === 'sort_order')) {
-      this.db.exec(`
-        BEGIN IMMEDIATE;
-        ALTER TABLE ai_edit_requests ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
-        WITH ranked AS (
-          SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id, chat_id ORDER BY created_at, id) AS position
-          FROM ai_edit_requests
-        )
-        UPDATE ai_edit_requests
-        SET sort_order = (SELECT position FROM ranked WHERE ranked.id = ai_edit_requests.id);
-        COMMIT;
-      `);
-    }
+    // Note: artifact_commit_journal and ai_edit_requests are newly introduced tables (not present in main),
+    // so all their columns are created directly by CREATE TABLE above without unreleased dev-branch ALTER migrations.
+    // The artifacts table existed in main; retain PRAGMA-guarded provenance column migrations for upgrades from main.
     const artifactProvenanceCols = this.db.prepare('PRAGMA table_info(artifacts)').all() as Array<{ name: string }>;
     if (!artifactProvenanceCols.some((col) => col.name === 'deleted_source_artifact_id')) {
       this.db.exec('ALTER TABLE artifacts ADD COLUMN deleted_source_artifact_id TEXT;');

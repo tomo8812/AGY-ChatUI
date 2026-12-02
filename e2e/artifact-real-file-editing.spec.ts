@@ -208,29 +208,69 @@ for(const vp of targets){
         evidence.push({kind:'large-source-selection',bytes:Buffer.byteLength(content),revision:2});
       }
       await page.setViewportSize({width:vp.width,height:vp.height});
-      await page.route(url=>url.origin==='http://127.0.0.1:4174'&&url.pathname.startsWith('/api/'),async route=>{
-        const request=route.request(),url=new URL(request.url());
-        // Transport actual authenticated requests to the isolated Fastify server.
-        // No API payload or response is mocked; test authentication is scoped to this server.
-        const response=await route.fetch({url:srv.baseUrl+url.pathname+url.search,headers:{
-          ...request.headers(),cookie:client.cookieHeader,
-          ...(client.csrfToken?{'x-csrf-token':decodeURIComponent(client.csrfToken)}:{})
-        },timeout:90000});
-        await route.fulfill({response});
-      });
+      const useProductBuild=group.name==='pptx';
+      if(!useProductBuild){
+        await page.route(url=>url.origin==='http://127.0.0.1:4174'&&url.pathname.startsWith('/api/'),async route=>{
+          const request=route.request(),url=new URL(request.url());
+          // Transport actual authenticated requests to the isolated Fastify server.
+          // No API payload or response is mocked; test authentication is scoped to this server.
+          const response=await route.fetch({url:srv.baseUrl+url.pathname+url.search,headers:{
+            ...request.headers(),cookie:client.cookieHeader,
+            ...(client.csrfToken?{'x-csrf-token':decodeURIComponent(client.csrfToken)}:{})
+          },timeout:90000});
+          await route.fulfill({response});
+        });
+      }
       const artifacts:Record<string,Awaited<ReturnType<typeof svc.createArtifact>>['artifact']>={};
       for(const item of groupCases){
         artifacts[item.kind]=(await svc.createArtifact({userId,scopeKind:'chat',chatId,relPath:item.filename,content:fs.readFileSync(path.join(fixtureDir!,item.filename)),actorKind:'user',actorId:userId})).artifact;
       }
       expect(svc.getCapabilities(userId,artifacts[groupCases[0].kind].id).runtimeProfile).toBe(profile==='full'?'full_runtime':'compact_doc_runtime');
-      await page.addInitScript(records=>{
-        const kind=new URLSearchParams(location.search).get('kind')??'';
-        (window as Window&{__pr3aFixtureArtifact?:unknown}).__pr3aFixtureArtifact=records[kind];
-      },artifacts);
+      if(useProductBuild){
+        // B03: Verify PPTX editing SSIM/MAE and post-delete 0-ghosting directly on the real production build (web/dist served by srv.baseUrl).
+        const now=Date.now();
+        srv.ctx.db.insertMessage({
+          id:'pr3a-real-pptx-msg',
+          chatId,
+          userId,
+          role:'assistant',
+          contentText:'Real-file PPTX artifact attached for production-build visual integrity verification.',
+          thoughtsText:'',
+          toolCalls:[],
+          attachments:[],
+          artifactIds:groupCases.map(c=>artifacts[c.kind].id),
+          status:'completed',
+          runId:null,
+          errorMessage:null,
+          createdAt:now,
+          updatedAt:now,
+        });
+        await page.goto(srv.baseUrl);
+        await page.getByLabel('ユーザー名').fill('pr3a-real');
+        await page.getByLabel('パスワード').fill('password123');
+        await page.getByRole('button',{name:'ログイン'}).click();
+        await page.locator('.header-bar').waitFor({state:'visible',timeout:15000});
+        if(vp.project==='iphone-webkit'){
+          const menuBtn=page.locator('.header-left button').first();
+          if(await menuBtn.isVisible())await menuBtn.click();
+        }
+        await page.locator('.sidebar .chat-item',{hasText:'PR3A Real Files'}).first().click();
+      }else{
+        await page.addInitScript(records=>{
+          const kind=new URLSearchParams(location.search).get('kind')??'';
+          (window as Window&{__pr3aFixtureArtifact?:unknown}).__pr3aFixtureArtifact=records[kind];
+        },artifacts);
+      }
       for(const item of groupCases){
         try{await test.step(item.kind,async()=>{
           const artifact=artifacts[item.kind];
-          await page.goto(base+'?kind='+item.kind);
+          if(useProductBuild){
+            const pill=page.locator('.artifact-pill',{hasText:item.filename}).first();
+            await pill.waitFor({state:'visible',timeout:15000});
+            await pill.click();
+          }else{
+            await page.goto(base+'?kind='+item.kind);
+          }
           await expect(page.getByRole('dialog',{name:item.filename})).toBeVisible({timeout:30000});
           const record:Record<string,unknown>={kind:item.kind,artifactId:artifact.id,beforeRevision:artifact.revision};
           if(item.kind==='pdf'){
