@@ -82,7 +82,7 @@ async function capturePptx(page:Page,info:TestInfo,reference:Buffer,name:string)
     const box=await scene.boundingBox();
     if(box){
       const x=Math.ceil(box.x),y=Math.ceil(box.y);
-      const width=Math.floor(box.x+box.width)-x,height=Math.floor(box.y+box.height)-y;
+      const width=Math.round(box.width),height=Math.round(box.height);
       if(width>0&&height>0){
         await page.screenshot({path:outPath,clip:{x,y,width,height},scale:'css'});
         return;
