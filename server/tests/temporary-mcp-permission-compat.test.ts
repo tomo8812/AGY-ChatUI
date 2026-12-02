@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { temporaryMcpPermissionResponse } from '../src/acp/temporary-mcp-permission-compat.js';
 import { updateAgyPermissionRules } from '../src/acp/profile-settings.js';
 import type { ToolCallItem } from '../src/types.js';
 import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
 
-const env = 'AGY_MCP_PERMISSION_COMPAT';
 const tool: ToolCallItem = {
   toolCallId: 'tc-1', title: 'MCP call', name: 'mcp_known_mcp_safe_fetch', status: 'pending',
 };
@@ -22,13 +21,11 @@ describe('temporary MCP permission compatibility', () => {
   let dir: string;
   let file: string;
   beforeEach(() => {
-    vi.stubEnv(env, '1');
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-permission-compat-'));
     file = path.join(dir, '.gemini', 'antigravity-cli', 'settings.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
   });
   afterEach(() => {
-    vi.unstubAllEnvs();
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const write = (permissions: unknown) => fs.writeFileSync(file, JSON.stringify({ permissions }));
@@ -70,8 +67,6 @@ describe('temporary MCP permission compatibility', () => {
     expect(decide({ ...tool, name: 'call_mcp_tool', rawInput: { ServerName: 'known_mcp', serverName: 'other', ToolName: 'safe_fetch' } })).toBeNull();
     expect(decide(tool, ['known_mcp'], options.slice(0, 1))).toBeNull();
     expect(decide(tool, ['known_mcp'], [...options, { ...options[0]! }])).toBeNull();
-    vi.stubEnv(env, '0');
-    expect(decide()).toBeNull();
   });
 
   it('relays malformed or unsupported policy instead of auto-allowing', () => {
