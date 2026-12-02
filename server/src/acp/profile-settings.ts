@@ -185,7 +185,7 @@ function extractPermissionRules(settings: Record<string, unknown>): AgyPermissio
 
 export function getAgyPermissionRules(
   profileDir: string,
-  { createIfMissing = false } = {}
+  { createIfMissing = false, strict = false } = {}
 ): AgyPermissionRules {
   return withSettingsPath(profileDir, (file) => {
     if (createIfMissing) {
@@ -195,6 +195,20 @@ export function getAgyPermissionRules(
     }
     return withSettingsFile(file, fs.constants.O_RDONLY, (fd) => {
       const settings = parseSettings(fs.readFileSync(fd));
+      if (strict && settings.permissions !== undefined) {
+        const permissions = settings.permissions;
+        if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions)) {
+          throw new Error('Invalid Antigravity permission settings');
+        }
+        const lists = permissions as Record<string, unknown>;
+        for (const key of ['allow', 'ask', 'deny']) {
+          const value = lists[key];
+          if (value !== undefined && (!Array.isArray(value) ||
+              value.some((rule) => typeof rule !== 'string' || /[\r\n\0]/.test(rule)))) {
+            throw new Error('Invalid Antigravity permission list');
+          }
+        }
+      }
       return extractPermissionRules(settings);
     });
   });
