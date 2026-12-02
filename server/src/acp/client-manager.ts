@@ -74,6 +74,7 @@ import type {
 } from '../types.js';
 import type { SkillService } from '../skills/skill-service.js';
 import type { McpService } from '../mcp/mcp-service.js';
+import { temporaryMcpPermissionResponse } from './temporary-mcp-permission-compat.js';
 import {
   buildAgyCommandSpec,
   probeBwrapSandbox,
@@ -1732,6 +1733,14 @@ export class AcpClientManager {
           name: o.name,
           kind: o.kind,
         }));
+        // Temporary ACP compatibility only; never update settings or pending approval state here.
+        if (!signal.aborted) {
+          const response = temporaryMcpPermissionResponse(
+            workerRef.profileDir, toolCall, options, mcpServers.map(({ name }) => name)
+          );
+          if (response) return response;
+        }
+
         const isQuestion = toolCall.toolCallId.startsWith('interaction_');
         const isToolApproval =
           !isQuestion &&
