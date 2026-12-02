@@ -78,10 +78,22 @@ async function capturePptx(page:Page,info:TestInfo,reference:Buffer,name:string)
   expect(layoutAudit.zMonotonic,'PPTX layer DOM Z-order must be monotonic').toBe(true);
   const actual=info.outputPath(name+'-canvas.png'),expected=info.outputPath(name+'-reference.png');
   fs.writeFileSync(expected,reference);
+  const captureSlideClip=async(outPath:string)=>{
+    const box=await scene.boundingBox();
+    if(box){
+      const x=Math.ceil(box.x),y=Math.ceil(box.y);
+      const width=Math.floor(box.x+box.width)-x,height=Math.floor(box.y+box.height)-y;
+      if(width>0&&height>0){
+        await page.screenshot({path:outPath,clip:{x,y,width,height},scale:'css'});
+        return;
+      }
+    }
+    await scene.screenshot({path:outPath,scale:'css'});
+  };
   // The active selection outline is chrome, not document pixels. Temporarily hide
   // hit targets in this capture only; the canvas images remain the actual DOM output.
   const style=await page.addStyleTag({content:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
-  try{await scene.screenshot({path:actual,scale:'css'});}finally{await style.evaluate(el=>el.remove())}
+  try{await captureSlideClip(actual);}finally{await style.evaluate(el=>el.remove())}
   const result=comparePng(actual,expected);
   expect(result.ssim,'Browser layer composite vs formal LibreOffice PNG').toBeGreaterThanOrEqual(.95);
   expect(result.mae,'Browser layer mean absolute error').toBeLessThanOrEqual(5);
@@ -98,7 +110,7 @@ async function capturePptx(page:Page,info:TestInfo,reference:Buffer,name:string)
     el.append(img);
     return img;
   },'data:image/png;base64,'+reference.toString('base64'));
-  try{await scene.screenshot({path:alignedReference,scale:'css'});}
+  try{await captureSlideClip(alignedReference);}
   finally{await overlay.evaluate(img=>img.remove());await overlay.dispose();}
   const expectedImg=decodePng(fs.readFileSync(alignedReference));
   const scaleX=actualImg.width/Math.max(1,layoutAudit.width);
