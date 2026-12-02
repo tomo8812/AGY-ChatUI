@@ -859,6 +859,106 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     expect(collisionAllow.some((r) => r.startsWith(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/`))).toBe(false);
     expect(collisionAllow).toContain('mcp(agy_artifact_builtin/artifact_list)');
     expect(collisionAllow).toContain('mcp(agy_artifact_builtin/rich_create)');
+
+    // 5) Disabled -> later enabled: seed key is NOT burned while disabled, and enabling via updateBuiltinSettings seeds defaults
+    const disabledFirstId = randomUUID();
+    const disabledFirstDir = path.join(srv.dataRoot, 'profiles', disabledFirstId);
+    fs.mkdirSync(disabledFirstDir, { recursive: true });
+    srv.ctx.db.createUser({
+      id: disabledFirstId,
+      username: 'disabled_first_user',
+      displayName: 'Disabled First User',
+      passwordHash: 'hash',
+      role: 'user',
+      profileDir: disabledFirstDir,
+    });
+    srv.ctx.db.setBuiltinMcpSettings(`profile:${disabledFirstId}`, { enabled: false, disabledTools: null });
+    srv.ctx.mcpService.syncAllSharedMcpPermissionsToProfile(disabledFirstDir);
+    expect(getAgyPermissionRules(disabledFirstDir).allow.some((r) => r.startsWith(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/`))).toBe(false);
+    // Pre-existing explicit ask rule must still be preserved when enabled later
+    updateAgyPermissionRules(disabledFirstDir, (cur) => ({
+      allow: cur.allow,
+      ask: [...cur.ask, `mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_edit)`],
+      deny: cur.deny,
+    }));
+    srv.ctx.mcpService.updateBuiltinSettings(disabledFirstId, 'profile', undefined, { enabled: true, disabledTools: null });
+    const afterEnable = getAgyPermissionRules(disabledFirstDir);
+    expect(afterEnable.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`);
+    expect(afterEnable.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/rich_create)`);
+    expect(afterEnable.allow).not.toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_edit)`);
+    expect(afterEnable.ask).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_edit)`);
+
+    // 6) Post-seeding external MCP collision (disabled & other-chat scope):
+    //    - ACP bind name MUST match settings.json even in a chat where the external MCP is inactive/disabled
+    //    - External MCP MUST NOT inherit built-in allow rules
+    //    - Explicit user customizations (removed rule + ask rule) MUST be preserved across collision & deletion
+    const otherChatDir = path.join(srv.dataRoot, 'workspaces', adminId, 'other-chat');
+    fs.mkdirSync(otherChatDir, { recursive: true });
+    const otherChat = srv.ctx.db.createChat({
+      id: 'other-chat-id',
+      userId: adminId,
+      projectId: null,
+      title: 'Other Chat',
+      workspaceDir: otherChatDir,
+      modelId: '',
+      effortValue: '',
+      projectContextVersion: 0,
+    });
+    const activeChatDir = path.join(srv.dataRoot, 'workspaces', adminId, 'active-chat');
+    fs.mkdirSync(activeChatDir, { recursive: true });
+    const activeChat = srv.ctx.db.createChat({
+      id: 'active-chat-id',
+      userId: adminId,
+      projectId: null,
+      title: 'Active Chat',
+      workspaceDir: activeChatDir,
+      modelId: '',
+      effortValue: '',
+      projectContextVersion: 0,
+    });
+
+    const createdExternal = srv.ctx.mcpService.createServer(adminId, {
+      name: BUILTIN_ARTIFACT_MCP_NAME,
+      description: 'Disabled chat-scoped external MCP colliding with default built-in name',
+      scope: 'chat',
+      chatId: otherChat.id,
+      transport: 'http',
+      url: 'https://example.com/other-chat-mcp',
+      enabled: false,
+      alwaysAllowTools: [],
+    });
+
+    const migratedRules = getAgyPermissionRules(adminProfile.profileDir);
+    expect(migratedRules.allow.some((r) => r.startsWith(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/`))).toBe(false);
+    expect(migratedRules.allow).toContain('mcp(agy_artifact_builtin/artifact_list)');
+    expect(migratedRules.allow).not.toContain('mcp(agy_artifact_builtin/artifact_restore)');
+    expect(migratedRules.allow).not.toContain('mcp(agy_artifact_builtin/artifact_edit)');
+    expect(migratedRules.ask).toContain('mcp(agy_artifact_builtin/artifact_edit)');
+
+    // Bind in activeChat (where the disabled otherChat external MCP is NOT in servers[]):
+    // built-in MCP MUST still bind as agy_artifact_builtin to match settings.json!
+    const boundDuringCollision = await srv.ctx.mcpService.bindBuiltinArtifactServer(
+      { userId: adminId, chatId: activeChat.id, tentativeTurn: () => null },
+      [],
+    );
+    expect(boundDuringCollision?.server.name).toBe('agy_artifact_builtin');
+    boundDuringCollision?.revoke();
+
+    // Deleting the colliding external MCP migrates built-in rules back to agy_artifact, preserving explicit edits
+    srv.ctx.mcpService.deleteServer(adminId, createdExternal.id);
+    const restoredRules = getAgyPermissionRules(adminProfile.profileDir);
+    expect(restoredRules.allow.some((r) => r.startsWith('mcp(agy_artifact_builtin/'))).toBe(false);
+    expect(restoredRules.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`);
+    expect(restoredRules.allow).not.toContain(removedRule);
+    expect(restoredRules.allow).not.toContain(askedRule);
+    expect(restoredRules.ask).toContain(askedRule);
+
+    const boundAfterDelete = await srv.ctx.mcpService.bindBuiltinArtifactServer(
+      { userId: adminId, chatId: activeChat.id, tentativeTurn: () => null },
+      [],
+    );
+    expect(boundAfterDelete?.server.name).toBe(BUILTIN_ARTIFACT_MCP_NAME);
+    boundAfterDelete?.revoke();
   } finally {
     await srv.cleanup();
   }

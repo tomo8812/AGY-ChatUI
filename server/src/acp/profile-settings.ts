@@ -354,3 +354,31 @@ export function seedMcpServerDefaultAlwaysAllowRules(params: {
   });
 }
 
+export function migrateMcpServerPermissionRules(params: {
+  profileDir: string;
+  fromServerName: string;
+  toServerName: string;
+  tools: string[];
+}): void {
+  const fromName = params.fromServerName.trim();
+  const toName = params.toServerName.trim();
+  if (!params.profileDir || !fromName || !toName || fromName === toName) return;
+
+  const ruleMap = new Map<string, string>();
+  for (const tool of params.tools) {
+    const trimmed = tool.trim();
+    if (!trimmed || /[\r\n\0)]/.test(trimmed)) continue;
+    ruleMap.set(formatMcpPermissionRule(fromName, trimmed), formatMcpPermissionRule(toName, trimmed));
+  }
+  if (ruleMap.size === 0) return;
+
+  updateAgyPermissionRules(params.profileDir, (current) => {
+    const remap = (list: string[]) => list.map((rule) => ruleMap.get(rule) ?? rule);
+    return {
+      allow: remap(current.allow),
+      ask: remap(current.ask),
+      deny: remap(current.deny),
+    };
+  });
+}
+

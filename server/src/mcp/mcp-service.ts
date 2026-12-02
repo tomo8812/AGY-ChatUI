@@ -18,6 +18,7 @@ import { resolveHostExecutable } from '../acp/env-isolation.js';
 import {
   formatMcpPermissionRule,
   getAgyPermissionRules,
+  migrateMcpServerPermissionRules,
   seedMcpServerDefaultAlwaysAllowRules,
   syncMcpServerAlwaysAllowRules,
 } from '../acp/profile-settings.js';
@@ -1063,7 +1064,11 @@ export class McpService {
   }
 
   async bindBuiltinArtifactServer(binding: BuiltinMcpBinding, servers: readonly McpServer[]) {
-    return this.builtin?.bind(binding, new Set(servers.map(({ name }) => name)));
+    const usedNames = new Set([
+      ...servers.map(({ name }) => name),
+      ...this.db.listExternalMcpServerNamesForUser(binding.userId),
+    ]);
+    return this.builtin?.bind(binding, usedNames);
   }
 
   private decryptRecord(encrypted: string | null): Record<string, string> {
@@ -1323,6 +1328,8 @@ export class McpService {
       previousRow.scope !== row.scope ||
       previousRow.ownerUserId !== row.ownerUserId;
 
+    this.reconcileBuiltinMcpForProfiles(targetProfiles);
+
     this.syncEffectiveServerNamesForProfiles(serverNames, targetProfiles, {
       previousRow: previousRow ?? null,
       sourceRow: row,
@@ -1331,9 +1338,19 @@ export class McpService {
     });
   }
 
+  private reconcileBuiltinMcpForProfiles(
+    profiles: Array<{ userId: string; profileDir: string }>
+  ): void {
+    for (const profile of profiles) {
+      if (!profile.profileDir) continue;
+      this.seedBuiltinMcpDefaultAlwaysAllow(profile.profileDir, profile);
+    }
+  }
+
   private seedBuiltinMcpDefaultAlwaysAllow(
     profileDir: string,
-    matchedProfile: { userId: string; profileDir: string } | undefined
+    matchedProfile: { userId: string; profileDir: string } | undefined,
+    policyOverride?: { enabled: boolean; disabledTools: string[] }
   ): void {
     if (!this.builtin || !profileDir) return;
     const dirSeedKey = `builtin_mcp_always_allow_seeded:dir:${path.resolve(profileDir)}`;
@@ -1341,33 +1358,62 @@ export class McpService {
       ? `builtin_mcp_always_allow_seeded:user:${matchedProfile.userId}`
       : null;
 
-    if ((userSeedKey && this.db.getAppValue(userSeedKey) === '1') || this.db.getAppValue(dirSeedKey) === '1') {
-      if (userSeedKey && this.db.getAppValue(userSeedKey) !== '1') {
-        this.db.setAppValue(userSeedKey, '1');
+    const externalNames = new Set(this.db.listExternalMcpServerNamesForUser(matchedProfile?.userId));
+    const nextServerName = resolveBuiltinArtifactMcpName(externalNames);
+
+    const prevUserVal = userSeedKey ? this.db.getAppValue(userSeedKey) : null;
+    const prevDirVal = this.db.getAppValue(dirSeedKey);
+    const prevSeeded = prevUserVal ?? prevDirVal;
+
+    if (prevSeeded) {
+      // Already seeded: migrate existing built-in rules if external MCP changes altered the canonical built-in name,
+      // preserving all explicit user additions, removals, ask, and deny overrides.
+      if (prevSeeded !== '1' && prevSeeded !== nextServerName) {
+        this.db.withAgyProfileSettingsWrite(() => {
+          migrateMcpServerPermissionRules({
+            profileDir,
+            fromServerName: prevSeeded,
+            toServerName: nextServerName,
+            tools: Object.keys(BUILTIN_ARTIFACT_TOOLS),
+          });
+        });
+        this.db.setAppValue(dirSeedKey, nextServerName);
+        if (userSeedKey) {
+          this.db.setAppValue(userSeedKey, nextServerName);
+        }
+      } else {
+        if (userSeedKey && prevUserVal !== prevSeeded) {
+          this.db.setAppValue(userSeedKey, prevSeeded);
+        }
+        if (prevDirVal !== prevSeeded) {
+          this.db.setAppValue(dirSeedKey, prevSeeded);
+        }
       }
       return;
     }
 
-    const policy = effectiveBuiltinMcpPolicy(this.db, matchedProfile?.userId ?? '');
-    if (policy.enabled) {
-      const disabledSet = new Set(policy.disabledTools);
-      const toolsToSeed = Object.keys(BUILTIN_ARTIFACT_TOOLS).filter((tool) => !disabledSet.has(tool));
-      if (toolsToSeed.length > 0) {
-        const externalNames = new Set(this.db.listExternalMcpServerNamesForUser(matchedProfile?.userId));
-        const builtinServerName = resolveBuiltinArtifactMcpName(externalNames);
-        this.db.withAgyProfileSettingsWrite(() => {
-          seedMcpServerDefaultAlwaysAllowRules({
-            profileDir,
-            serverName: builtinServerName,
-            tools: toolsToSeed,
-          });
-        });
-      }
+    const policy = policyOverride ?? effectiveBuiltinMcpPolicy(this.db, matchedProfile?.userId ?? '');
+    if (!policy.enabled) {
+      return;
     }
 
-    this.db.setAppValue(dirSeedKey, '1');
+    const disabledSet = new Set(policy.disabledTools);
+    const toolsToSeed = Object.keys(BUILTIN_ARTIFACT_TOOLS).filter((tool) => !disabledSet.has(tool));
+    if (toolsToSeed.length === 0) {
+      return;
+    }
+
+    this.db.withAgyProfileSettingsWrite(() => {
+      seedMcpServerDefaultAlwaysAllowRules({
+        profileDir,
+        serverName: nextServerName,
+        tools: toolsToSeed,
+      });
+    });
+
+    this.db.setAppValue(dirSeedKey, nextServerName);
     if (userSeedKey) {
-      this.db.setAppValue(userSeedKey, '1');
+      this.db.setAppValue(userSeedKey, nextServerName);
     }
   }
 
@@ -1578,6 +1624,23 @@ export class McpService {
     }
     const key = scope === 'shared' ? 'shared' : `${scope}:${target.projectId ?? target.chatId ?? adminUserId}`;
     this.db.setBuiltinMcpSettings(key, settings);
+    const affectedProfiles =
+      scope === 'shared'
+        ? this.db.listAgyProfiles()
+        : this.db.listAgyProfiles().filter((p) => p.userId === target.ownerUserId);
+    for (const profile of affectedProfiles) {
+      if (!profile.profileDir) continue;
+      const chat = target.chatId ? this.db.getChat(profile.userId, target.chatId) : null;
+      const effective = effectiveBuiltinMcpPolicy(
+        this.db,
+        profile.userId,
+        target.projectId ?? chat?.projectId,
+        target.chatId
+      );
+      if (effective.enabled) {
+        this.seedBuiltinMcpDefaultAlwaysAllow(profile.profileDir, profile, effective);
+      }
+    }
     this.emitUpdated(scope, target.ownerUserId, 'builtin-artifact');
     return { scope, ...target };
   }
@@ -1929,6 +1992,7 @@ export class McpService {
         previousRow: existing,
         clearNonMatchingEntityRules: existing.scope === 'profile',
       });
+      this.reconcileBuiltinMcpForProfiles(targetProfiles);
       this.emitUpdated(existing.scope, existing.ownerUserId, existing.id);
     }
     return {
