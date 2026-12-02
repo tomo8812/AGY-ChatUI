@@ -117,7 +117,7 @@ async function capturePptx(page:Page,info:TestInfo,reference:Buffer,name:string)
     regionSpecs.push({
       id:hit.shapeId,
       label,
-      rectPx:{x:x0*scaleX-2,y:y0*scaleY-2,width:(x1-x0)*scaleX+4,height:(y1-y0)*scaleY+4},
+      rectPx:{x:x0*scaleX-2*scaleX,y:y0*scaleY-2*scaleY,width:(x1-x0)*scaleX+4*scaleX,height:(y1-y0)*scaleY+4*scaleY},
       minSsim:0.85,
       maxMae:10,
     });

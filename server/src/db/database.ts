@@ -2799,6 +2799,20 @@ export class AppDatabase {
     return rows.map((r) => this.mapMcpServerRow(r));
   }
 
+  listExternalMcpServerNamesForUser(userId?: string | null): string[] {
+    const rows = userId
+      ? (this.db
+          .prepare(
+            `SELECT DISTINCT name FROM mcp_servers
+             WHERE scope = 'shared' OR owner_user_id = ?`
+          )
+          .all(userId) as Array<{ name: string }>)
+      : (this.db
+          .prepare(`SELECT DISTINCT name FROM mcp_servers WHERE scope = 'shared'`)
+          .all() as Array<{ name: string }>);
+    return rows.map((r) => String(r.name));
+  }
+
   getBuiltinMcpSettings(scopeKey: string): { enabled: boolean | null; disabledTools: string[] | null } {
     const row = this.db.prepare(
       'SELECT enabled, disabled_tools_json FROM builtin_mcp_settings WHERE scope_key = ?'

@@ -330,3 +330,27 @@ export function syncMcpServerAlwaysAllowRules(params: {
   }
 }
 
+export function seedMcpServerDefaultAlwaysAllowRules(params: {
+  profileDir: string;
+  serverName: string;
+  tools: string[];
+}): void {
+  if (!params.profileDir) return;
+  const desiredRules = params.tools
+    .map((tool) => tool.trim())
+    .filter((tool) => tool.length > 0 && !/[\r\n\0)]/.test(tool))
+    .map((tool) => formatMcpPermissionRule(params.serverName, tool));
+  if (desiredRules.length === 0) return;
+
+  updateAgyPermissionRules(params.profileDir, (current) => {
+    const existing = new Set([...current.allow, ...current.ask, ...current.deny]);
+    const toAdd = desiredRules.filter((rule) => !existing.has(rule));
+    if (toAdd.length === 0) return current;
+    return {
+      allow: [...current.allow, ...toAdd],
+      ask: current.ask,
+      deny: current.deny,
+    };
+  });
+}
+

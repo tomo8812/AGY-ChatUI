@@ -4,13 +4,21 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import type { McpCapabilities, McpServer } from '@agentclientprotocol/sdk';
-import { BUILTIN_ARTIFACT_TOOLS, effectiveBuiltinMcpPolicy, type BuiltinArtifactMcpServer, type BuiltinMcpBinding } from './builtin-artifact-mcp.js';
+import {
+  BUILTIN_ARTIFACT_TOOLS,
+  effectiveBuiltinMcpPolicy,
+  resolveBuiltinArtifactMcpName,
+  type BuiltinArtifactMcpServer,
+  type BuiltinMcpBinding,
+} from './builtin-artifact-mcp.js';
 import { resolveHostExecutable } from '../acp/env-isolation.js';
 import {
   formatMcpPermissionRule,
   getAgyPermissionRules,
+  seedMcpServerDefaultAlwaysAllowRules,
   syncMcpServerAlwaysAllowRules,
 } from '../acp/profile-settings.js';
 import { decryptSmallSecret, encryptSmallSecret } from '../auth/password.js';
@@ -1323,6 +1331,46 @@ export class McpService {
     });
   }
 
+  private seedBuiltinMcpDefaultAlwaysAllow(
+    profileDir: string,
+    matchedProfile: { userId: string; profileDir: string } | undefined
+  ): void {
+    if (!this.builtin || !profileDir) return;
+    const dirSeedKey = `builtin_mcp_always_allow_seeded:dir:${path.resolve(profileDir)}`;
+    const userSeedKey = matchedProfile
+      ? `builtin_mcp_always_allow_seeded:user:${matchedProfile.userId}`
+      : null;
+
+    if ((userSeedKey && this.db.getAppValue(userSeedKey) === '1') || this.db.getAppValue(dirSeedKey) === '1') {
+      if (userSeedKey && this.db.getAppValue(userSeedKey) !== '1') {
+        this.db.setAppValue(userSeedKey, '1');
+      }
+      return;
+    }
+
+    const policy = effectiveBuiltinMcpPolicy(this.db, matchedProfile?.userId ?? '');
+    if (policy.enabled) {
+      const disabledSet = new Set(policy.disabledTools);
+      const toolsToSeed = Object.keys(BUILTIN_ARTIFACT_TOOLS).filter((tool) => !disabledSet.has(tool));
+      if (toolsToSeed.length > 0) {
+        const externalNames = new Set(this.db.listExternalMcpServerNamesForUser(matchedProfile?.userId));
+        const builtinServerName = resolveBuiltinArtifactMcpName(externalNames);
+        this.db.withAgyProfileSettingsWrite(() => {
+          seedMcpServerDefaultAlwaysAllowRules({
+            profileDir,
+            serverName: builtinServerName,
+            tools: toolsToSeed,
+          });
+        });
+      }
+    }
+
+    this.db.setAppValue(dirSeedKey, '1');
+    if (userSeedKey) {
+      this.db.setAppValue(userSeedKey, '1');
+    }
+  }
+
   syncAllSharedMcpPermissionsToProfile(profileDir: string): void {
     if (!profileDir) return;
     const matchedProfile = this.db.listAgyProfiles().find((p) => p.profileDir === profileDir);
@@ -1341,12 +1389,14 @@ export class McpService {
           });
         }
       });
+      this.seedBuiltinMcpDefaultAlwaysAllow(profileDir, undefined);
       return;
     }
 
     const allRows = this.db.listMcpServersForAdmin(matchedProfile.userId);
     const serverNames = allRows.map((row) => row.name);
     this.syncEffectiveServerNamesForProfiles(serverNames, [matchedProfile]);
+    this.seedBuiltinMcpDefaultAlwaysAllow(profileDir, matchedProfile);
   }
 
   recordToolAlwaysAllowFromChat(userId: string, serverName: string, toolName: string): void {
