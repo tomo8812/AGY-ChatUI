@@ -78,22 +78,10 @@ async function capturePptx(page:Page,info:TestInfo,reference:Buffer,name:string)
   expect(layoutAudit.zMonotonic,'PPTX layer DOM Z-order must be monotonic').toBe(true);
   const actual=info.outputPath(name+'-canvas.png'),expected=info.outputPath(name+'-reference.png');
   fs.writeFileSync(expected,reference);
-  const captureSlideClip=async(outPath:string)=>{
-    const box=await scene.boundingBox();
-    if(box){
-      const x=Math.ceil(box.x),y=Math.ceil(box.y);
-      const width=Math.round(box.width),height=Math.round(box.height);
-      if(width>0&&height>0){
-        await page.screenshot({path:outPath,clip:{x,y,width,height},scale:'css'});
-        return;
-      }
-    }
-    await scene.screenshot({path:outPath,scale:'css'});
-  };
   // The active selection outline is chrome, not document pixels. Temporarily hide
   // hit targets in this capture only; the canvas images remain the actual DOM output.
   const style=await page.addStyleTag({content:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
-  try{await captureSlideClip(actual);}finally{await style.evaluate(el=>el.remove())}
+  try{await scene.screenshot({path:actual,scale:'device'});}finally{await style.evaluate(el=>el.remove())}
   const result=comparePng(actual,expected);
   expect(result.ssim,'Browser layer composite vs formal LibreOffice PNG').toBeGreaterThanOrEqual(.95);
   expect(result.mae,'Browser layer mean absolute error').toBeLessThanOrEqual(5);
@@ -110,7 +98,7 @@ async function capturePptx(page:Page,info:TestInfo,reference:Buffer,name:string)
     el.append(img);
     return img;
   },'data:image/png;base64,'+reference.toString('base64'));
-  try{await captureSlideClip(alignedReference);}
+  try{await scene.screenshot({path:alignedReference,scale:'device'});}
   finally{await overlay.evaluate(img=>img.remove());await overlay.dispose();}
   const expectedImg=decodePng(fs.readFileSync(alignedReference));
   const scaleX=actualImg.width/Math.max(1,layoutAudit.width);
@@ -455,7 +443,7 @@ for(const vp of targets){
               expect(srv.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(1);
               await expect.poll(()=>page.locator('[data-slide-canvas] img').evaluateAll(imgs=>imgs.length===6&&imgs.every(img=>(img as HTMLImageElement).complete&&(img as HTMLImageElement).naturalWidth>0))).toBe(true);
               const style=await page.addStyleTag({content:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
-              try{await page.locator('[data-slide-canvas]').screenshot({path:info.outputPath('pptx-draft-canvas.png'),scale:'css'});}finally{await style.evaluate(el=>el.remove())}
+              try{await page.locator('[data-slide-canvas]').screenshot({path:info.outputPath('pptx-draft-canvas.png'),scale:'device'});}finally{await style.evaluate(el=>el.remove())}
               if(moveStageBox&&overlapBoxPre){
                 record.movedOverlapVacated={stage:moveStageBox,orig:overlapBoxPre};
               }
