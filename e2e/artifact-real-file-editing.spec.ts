@@ -229,10 +229,11 @@ for(const vp of targets){
       if(useProductBuild){
         // B03: Verify PPTX editing SSIM/MAE and post-delete 0-ghosting directly on the real production build (web/dist served by srv.baseUrl).
         const now=Date.now();
-        srv.ctx.db.insertMessage({
+        srv.ctx.db.createMessage({
           id:'pr3a-real-pptx-msg',
           chatId,
           userId,
+          clientMessageId:null,
           role:'assistant',
           contentText:'Real-file PPTX artifact attached for production-build visual integrity verification.',
           thoughtsText:'',
