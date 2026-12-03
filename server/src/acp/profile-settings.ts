@@ -5,7 +5,7 @@ import path from 'node:path';
 export const AGY_AGENT_MODES = ['auto', '', 'accept-edits', 'plan'] as const;
 type AgentMode = (typeof AGY_AGENT_MODES)[number];
 
-function withSettingsPath<T>(profileDir: string, operation: (file: string) => T): T {
+function withSettingsPath<T>(profileDir: string, operation: (file: string) => T, createDirs = true): T {
   // Anchor writes to the opened directories on Linux, where the ACP worker
   // can access the profile while the server is editing its settings.
   const useDirectoryFd = process.platform === 'linux' && fs.existsSync('/proc/self/fd');
@@ -14,7 +14,7 @@ function withSettingsPath<T>(profileDir: string, operation: (file: string) => T)
   try {
     for (const segment of ['', '.gemini', 'antigravity-cli']) {
       current = path.join(current, segment);
-      fs.mkdirSync(current, { recursive: true, mode: 0o700 });
+      if (createDirs) fs.mkdirSync(current, { recursive: true, mode: 0o700 });
       if (useDirectoryFd) {
         const next = fs.openSync(current, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
         if (directory !== undefined) fs.closeSync(directory);
@@ -185,7 +185,7 @@ function extractPermissionRules(settings: Record<string, unknown>): AgyPermissio
 
 export function getAgyPermissionRules(
   profileDir: string,
-  { createIfMissing = false } = {}
+  { createIfMissing = false, strict = false } = {}
 ): AgyPermissionRules {
   return withSettingsPath(profileDir, (file) => {
     if (createIfMissing) {
@@ -195,9 +195,23 @@ export function getAgyPermissionRules(
     }
     return withSettingsFile(file, fs.constants.O_RDONLY, (fd) => {
       const settings = parseSettings(fs.readFileSync(fd));
+      if (strict && settings.permissions !== undefined) {
+        const permissions = settings.permissions;
+        if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions)) {
+          throw new Error('Invalid Antigravity permission settings');
+        }
+        const lists = permissions as Record<string, unknown>;
+        for (const key of ['allow', 'ask', 'deny']) {
+          const value = lists[key];
+          if (value !== undefined && (!Array.isArray(value) ||
+              value.some((rule) => typeof rule !== 'string' || /[\r\n\0]/.test(rule)))) {
+            throw new Error('Invalid Antigravity permission list');
+          }
+        }
+      }
       return extractPermissionRules(settings);
     });
-  });
+  }, !strict || createIfMissing);
 }
 
 export function updateAgyPermissionRules(
