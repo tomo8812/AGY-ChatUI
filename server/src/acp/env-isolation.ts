@@ -606,21 +606,20 @@ export function ensurePerChatHomeDir(
     const chatSkillsDir = path.join(chatConfigDir, 'skills');
     fs.mkdirSync(chatSkillsDir, { recursive: true, mode: 0o700 });
     const desiredSkills = new Map<string, string>();
+    for (const builtin of activeBuiltins) {
+      desiredSkills.set(builtin.slug, builtin.dir);
+    }
     const profileSkillsDir = path.join(profileConfigDir, 'skills');
     if (fs.existsSync(profileSkillsDir)) {
       for (const entry of fs.readdirSync(profileSkillsDir, { withFileTypes: true })) {
         if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
         if (!isValidSkillSlug(entry.name)) continue;
+        if (desiredSkills.has(entry.name)) continue;
         const candidate = path.join(profileSkillsDir, entry.name);
         if (fs.existsSync(path.join(candidate, LEGACY_BUILTIN_SYNC_MARKER))) continue;
         if (fs.existsSync(path.join(candidate, 'SKILL.md'))) {
           desiredSkills.set(entry.name, candidate);
         }
-      }
-    }
-    for (const builtin of activeBuiltins) {
-      if (!desiredSkills.has(builtin.slug)) {
-        desiredSkills.set(builtin.slug, builtin.dir);
       }
     }
     for (const existing of fs.readdirSync(chatSkillsDir, { withFileTypes: true })) {
@@ -1032,11 +1031,21 @@ export function buildAgyCommandSpec(params: {
           '--tmpfs',
           `${SANDBOX_HOME_MOUNT}/.gemini/config/skills`,
         ];
+        const mountedSlugs = new Set<string>();
+        for (const builtin of activeBuiltins) {
+          mountedSlugs.add(builtin.slug);
+          skillMounts.push(
+            '--ro-bind',
+            builtin.dir,
+            `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/${builtin.slug}`
+          );
+        }
         if (hasCustomSkillsDir) {
           const customEntries = fs.readdirSync(customSkillsDir, { withFileTypes: true });
           for (const entry of customEntries) {
             if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
             if (!isValidSkillSlug(entry.name)) continue;
+            if (mountedSlugs.has(entry.name)) continue;
             const candidate = path.join(customSkillsDir, entry.name);
             if (fs.existsSync(path.join(candidate, LEGACY_BUILTIN_SYNC_MARKER))) continue;
             if (!fs.existsSync(path.join(candidate, 'SKILL.md'))) continue;
@@ -1052,13 +1061,6 @@ export function buildAgyCommandSpec(params: {
               `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/${entry.name}`
             );
           }
-        }
-        for (const builtin of activeBuiltins) {
-          skillMounts.push(
-            '--ro-bind',
-            builtin.dir,
-            `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/${builtin.slug}`
-          );
         }
         return skillMounts;
       })(),

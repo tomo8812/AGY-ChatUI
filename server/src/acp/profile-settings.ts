@@ -285,6 +285,7 @@ export function syncMcpServerAlwaysAllowRules(params: {
   previousServerName?: string | null;
   alwaysAllowTools: string[];
   revokeTools?: string[];
+  preserveRules?: string[];
   removeAllForServer?: boolean;
   clearExistingForServer?: boolean;
 }): void {
@@ -302,22 +303,27 @@ export function syncMcpServerAlwaysAllowRules(params: {
         .map((tool) => formatMcpPermissionRule(params.serverName, tool));
   const desiredSet = new Set(desiredRules);
 
+  const preserveSet = new Set(
+    (params.preserveRules ?? []).map((rule) => rule.trim()).filter(Boolean)
+  );
+
   const revokeSet = new Set(
     (params.revokeTools ?? [])
       .map((tool) => tool.trim())
       .filter((tool) => tool.length > 0 && !/[\r\n\0)]/.test(tool))
       .map((tool) => formatMcpPermissionRule(params.serverName, tool))
-      .filter((rule) => !desiredSet.has(rule))
+      .filter((rule) => !desiredSet.has(rule) && !preserveSet.has(rule))
   );
 
   for (const profileDir of params.profileDirs) {
     if (!profileDir) continue;
     updateAgyPermissionRules(profileDir, (current) => {
       const filteredAllow = current.allow.filter((rule) => {
+        if (desiredSet.has(rule)) return false;
+        if (preserveSet.has(rule)) return true;
         if (prefixPrev && rule.startsWith(prefixPrev) && rule.endsWith(')')) return false;
         if ((params.removeAllForServer || params.clearExistingForServer) && rule.startsWith(prefixCurrent) && rule.endsWith(')')) return false;
         if (revokeSet.has(rule)) return false;
-        if (desiredSet.has(rule)) return false;
         return true;
       });
       const filteredAsk = current.ask.filter((rule) => !desiredSet.has(rule));
@@ -350,34 +356,6 @@ export function seedMcpServerDefaultAlwaysAllowRules(params: {
       allow: [...current.allow, ...toAdd],
       ask: current.ask,
       deny: current.deny,
-    };
-  });
-}
-
-export function migrateMcpServerPermissionRules(params: {
-  profileDir: string;
-  fromServerName: string;
-  toServerName: string;
-  tools: string[];
-}): void {
-  const fromName = params.fromServerName.trim();
-  const toName = params.toServerName.trim();
-  if (!params.profileDir || !fromName || !toName || fromName === toName) return;
-
-  const ruleMap = new Map<string, string>();
-  for (const tool of params.tools) {
-    const trimmed = tool.trim();
-    if (!trimmed || /[\r\n\0)]/.test(trimmed)) continue;
-    ruleMap.set(formatMcpPermissionRule(fromName, trimmed), formatMcpPermissionRule(toName, trimmed));
-  }
-  if (ruleMap.size === 0) return;
-
-  updateAgyPermissionRules(params.profileDir, (current) => {
-    const remap = (list: string[]) => list.map((rule) => ruleMap.get(rule) ?? rule);
-    return {
-      allow: remap(current.allow),
-      ask: remap(current.ask),
-      deny: remap(current.deny),
     };
   });
 }

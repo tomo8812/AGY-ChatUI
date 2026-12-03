@@ -91,4 +91,79 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('delivers updated agy-chatui-ui.md to existing profiles and chats via both per-chat HOME and strict bwrap', async () => {
+    const {
+      buildAgyCommandSpec,
+      ensurePerChatHomeDir,
+      SANDBOX_HOME_MOUNT,
+    } = await import('../src/acp/env-isolation.js');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rules-runtime-'));
+    try {
+      const profileDir = path.join(tmpDir, 'profile');
+      const workspaceDir = path.join(tmpDir, 'workspaces', 'chat-1');
+      const mockBinDir = path.join(tmpDir, 'bin');
+      fs.mkdirSync(path.join(profileDir, '.gemini', 'config', 'rules'), { recursive: true });
+      fs.mkdirSync(workspaceDir, { recursive: true });
+      fs.mkdirSync(mockBinDir, { recursive: true });
+      const fakeBwrap = path.join(mockBinDir, 'bwrap');
+      const fakeAgy = path.join(mockBinDir, 'agy');
+      fs.writeFileSync(fakeBwrap, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      fs.writeFileSync(fakeAgy, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+      // Existing environment with stale built-in rule and user custom rule
+      const builtinRulePath = path.join(profileDir, BUILTIN_UI_RULE_REL_PATH);
+      const userRulePath = path.join(profileDir, '.gemini', 'config', 'rules', 'user-rule.md');
+      fs.writeFileSync(builtinRulePath, 'stale-v0-rule', 'utf8');
+      fs.writeFileSync(userRulePath, '---\ntrigger: always_on\n---\nUser rule\n', 'utf8');
+
+      // 1) Per-chat HOME path updates stale built-in rule and exposes it to existing chat
+      const chatHome = ensurePerChatHomeDir(profileDir, workspaceDir, null);
+      const chatRulePath = path.join(chatHome, BUILTIN_UI_RULE_REL_PATH);
+      expect(fs.readFileSync(chatRulePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
+      expect(fs.readFileSync(path.join(chatHome, '.gemini', 'config', 'rules', 'user-rule.md'), 'utf8')).toContain(
+        'User rule'
+      );
+
+      // 2) Strict bwrap path updates stale built-in rule and bind-mounts .gemini/config/rules
+      fs.writeFileSync(builtinRulePath, 'stale-v1-rule', 'utf8');
+      const spec = buildAgyCommandSpec({
+        config: {
+          nodeEnv: 'test',
+          host: '127.0.0.1',
+          port: 0,
+          dataRoot: tmpDir,
+          sessionSecret: 'test-secret',
+          agyMode: 'cli',
+          agyBin: fakeAgy,
+          mockAgentPath: '',
+          builtinSkillsDir: null,
+          docRuntimeDir: null,
+          maxConcurrentAcp: 2,
+          maxAcpPerUser: 1,
+          idleWorkerMs: 60_000,
+          allowPublicSignup: true,
+          secureCookies: 'never',
+          sandboxMode: 'bwrap',
+          bwrapBin: fakeBwrap,
+          libreOfficeBin: null,
+          artifactsCacheRoot: path.join(tmpDir, 'cache'),
+        },
+        subcommandArgs: ['acp'],
+        profileDir,
+        workspaceDir,
+        enableSandboxBwrap: true,
+      });
+
+      expect(spec.sandboxed).toBe(true);
+      expect(fs.readFileSync(builtinRulePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
+      const argsStr = spec.args.join('\n');
+      expect(argsStr).toContain(
+        `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'rules'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/rules`
+      );
+      expect(fs.readFileSync(userRulePath, 'utf8')).toContain('User rule');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

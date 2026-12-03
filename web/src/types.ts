@@ -70,7 +70,6 @@ export interface SkillSummary {
   description: string;
   scope: SkillScope;
   origin?: SkillOrigin;
-  hasBuiltinConflict?: boolean;
   projectId: string | null;
   chatId: string | null;
   enabled: boolean;

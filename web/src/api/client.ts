@@ -21,6 +21,7 @@ import type {
   SandboxStatus,
   SyncSnapshotResponse,
   SkillDetail,
+  SkillOrigin,
   SkillScope,
   SkillsListResponse,
   UserPreferences,
@@ -352,8 +353,13 @@ export const api = {
     return apiFetch<SkillsListResponse>(`/api/skills${suffix}`);
   },
 
-  getSkill: (scope: SkillScope, slug: string, params?: { projectId?: string | null; chatId?: string | null }) => {
+  getSkill: (
+    scope: SkillScope,
+    slug: string,
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+  ) => {
     const qs = new URLSearchParams();
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
@@ -380,6 +386,7 @@ export const api = {
     scope: SkillScope,
     slug: string,
     payload: {
+      origin?: SkillOrigin;
       projectId?: string | null;
       chatId?: string | null;
       name?: string;
@@ -399,7 +406,7 @@ export const api = {
     scope: SkillScope,
     slug: string,
     enabled: boolean,
-    params?: { projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
   ) =>
     apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}`,
@@ -407,14 +414,20 @@ export const api = {
         method: 'PUT',
         body: {
           enabled,
+          origin: params?.origin,
           projectId: params?.projectId ?? null,
           chatId: params?.chatId ?? null,
         },
       }
     ),
 
-  deleteSkill: (scope: SkillScope, slug: string, params?: { projectId?: string | null; chatId?: string | null }) => {
+  deleteSkill: (
+    scope: SkillScope,
+    slug: string,
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+  ) => {
     const qs = new URLSearchParams();
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
@@ -428,11 +441,12 @@ export const api = {
     scope: SkillScope,
     slug: string,
     files: File[],
-    params?: { projectId?: string | null; chatId?: string | null; folder?: string }
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null; folder?: string }
   ) => {
     const fd = new FormData();
     for (const f of files) fd.append('files', f, f.name);
     const qs = new URLSearchParams();
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     if (params?.folder) qs.set('folder', params.folder);
@@ -446,7 +460,7 @@ export const api = {
   saveSkillTextFile: (
     scope: SkillScope,
     slug: string,
-    payload: { relPath: string; content: string; projectId?: string | null; chatId?: string | null }
+    payload: { relPath: string; content: string; origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
   ) =>
     apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}/files`,
@@ -457,9 +471,10 @@ export const api = {
     scope: SkillScope,
     slug: string,
     filePath: string,
-    params?: { projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
   ) => {
     const qs = new URLSearchParams({ path: filePath });
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     return apiFetch<{ relPath: string; content: string }>(
@@ -471,9 +486,10 @@ export const api = {
     scope: SkillScope,
     slug: string,
     filePath: string,
-    params?: { projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
   ) => {
     const qs = new URLSearchParams({ path: filePath });
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     return apiFetch<{ skill: SkillDetail }>(

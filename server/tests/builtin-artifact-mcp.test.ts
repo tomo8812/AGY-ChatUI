@@ -81,16 +81,13 @@ it('enforces loopback headers, token revocation and boundaries over HTTP', async
     });
     const binding = await srv.ctx.mcpService.bindBuiltinArtifactServer({
       userId, chatId: chat.id,
-    }, [
-      { type: 'http', name: 'agy_artifact', url: 'https://example.com/mcp', headers: [] },
-      { type: 'http', name: 'agy_artifact_builtin', url: 'https://example.com/mcp', headers: [] },
-    ]);
-    expect(binding?.server.name).toBe('agy_artifact_builtin_2');
-    const restoreCall = { toolCallId: 'call', name: 'mcp__agy_artifact_builtin_2__artifact_restore_bundle', title: 'Restore', status: 'pending' };
+    });
+    expect(binding?.server.name).toBe(BUILTIN_ARTIFACT_MCP_NAME);
+    const restoreCall = { toolCallId: 'call', name: 'mcp__agy_artifact__artifact_restore_bundle', title: 'Restore', status: 'pending' };
     const restoreRule = () => deriveAgyPermissionRule({ toolCall: restoreCall, knownMcpServers: [binding!.permissionTarget()] });
-    expect(restoreRule()).toBe('mcp(agy_artifact_builtin_2/artifact_restore_bundle)');
+    expect(restoreRule()).toBe('mcp(agy_artifact/artifact_restore_bundle)');
     expect(deriveAgyPermissionRule({
-      toolCall: { ...restoreCall, name: 'mcp__agy_artifact__artifact_restore_bundle' },
+      toolCall: { ...restoreCall, name: 'mcp__agy_artifact__unknown_tool' },
       knownMcpServers: [binding!.permissionTarget()],
     })).toBeNull();
     srv.ctx.db.setBuiltinMcpSettings(`chat:${chat.id}`, { enabled: true, disabledTools: ['artifact_restore_bundle'] });
@@ -339,7 +336,7 @@ it.skipIf(!canRunRealBwrap)('supports Full Runtime Mermaid SVG export, parser sy
   });
   try {
     const { userId, chat } = await createStrictRuntimeChat(srv);
-    const binding = await srv.ctx.mcpService.bindBuiltinArtifactServer({ userId, chatId: chat.id }, []);
+    const binding = await srv.ctx.mcpService.bindBuiltinArtifactServer({ userId, chatId: chat.id });
     const auth = Object.fromEntries(binding!.server.headers.map(({ name, value }) => [name, value]));
     const mcp = new Client({ name: 'full-rt-test', version: '1.0.0' });
     await mcp.connect(new StreamableHTTPClientTransport(new URL(binding!.server.url), { requestInit: { headers: auth } }));
@@ -668,8 +665,7 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     expect(legacyRules.ask).toContain(existingAskRule);
     expect(legacyRules.deny).toContain(deniedRule);
 
-    // 4) External MCP collision protection: if an external MCP server is named agy_artifact,
-    //    built-in seeding MUST NOT add mcp(agy_artifact/...) and must seed under agy_artifact_builtin instead.
+    // 4) Same-name external MCP does NOT rename built-in MCP: built-in still seeds under fixed agy_artifact
     const collisionUserId = randomUUID();
     const collisionProfileDir = path.join(srv.dataRoot, 'profiles', collisionUserId);
     fs.mkdirSync(collisionProfileDir, { recursive: true });
@@ -711,9 +707,9 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     });
     srv.ctx.mcpService.syncAllSharedMcpPermissionsToProfile(collisionProfileDir);
     const collisionAllow = getAgyPermissionRules(collisionProfileDir).allow;
-    expect(collisionAllow.some((r) => r.startsWith(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/`))).toBe(false);
-    expect(collisionAllow).toContain('mcp(agy_artifact_builtin/artifact_list)');
-    expect(collisionAllow).toContain('mcp(agy_artifact_builtin/edit_request_list)');
+    expect(collisionAllow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`);
+    expect(collisionAllow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/edit_request_list)`);
+    expect(collisionAllow.some((r) => r.startsWith('mcp(agy_artifact_builtin/'))).toBe(false);
 
     // 5) Disabled -> later enabled: seed key is NOT burned while disabled, and enabling via updateBuiltinSettings seeds defaults
     const disabledFirstId = randomUUID();
@@ -743,10 +739,8 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     expect(afterEnable.allow).not.toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_edit)`);
     expect(afterEnable.ask).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_edit)`);
 
-    // 6) Post-seeding external MCP collision (disabled & other-chat scope):
-    //    - ACP bind name MUST match settings.json even in a chat where the external MCP is inactive/disabled
-    //    - External MCP MUST NOT inherit built-in allow rules
-    //    - Explicit user customizations (removed rule + ask rule) MUST be preserved across collision & deletion
+    // 6) Creating/deleting an external MCP named agy_artifact never renames built-in MCP
+    //    and preserves existing user allow/ask/removed rules for built-in tools
     const otherChatDir = path.join(srv.dataRoot, 'workspaces', adminId, 'other-chat');
     fs.mkdirSync(otherChatDir, { recursive: true });
     const otherChat = srv.ctx.db.createChat({
@@ -774,46 +768,114 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
 
     const createdExternal = srv.ctx.mcpService.createServer(adminId, {
       name: BUILTIN_ARTIFACT_MCP_NAME,
-      description: 'Disabled chat-scoped external MCP colliding with default built-in name',
-      scope: 'chat',
-      chatId: otherChat.id,
+      description: 'External MCP sharing the fixed built-in name',
+      scope: 'profile',
       transport: 'http',
       url: 'https://example.com/other-chat-mcp',
-      enabled: false,
-      alwaysAllowTools: [],
+      enabled: true,
+      alwaysAllowTools: ['custom_ext_tool'],
     });
 
-    const migratedRules = getAgyPermissionRules(adminProfile.profileDir);
-    expect(migratedRules.allow.some((r) => r.startsWith(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/`))).toBe(false);
-    expect(migratedRules.allow).toContain('mcp(agy_artifact_builtin/artifact_list)');
-    expect(migratedRules.allow).not.toContain('mcp(agy_artifact_builtin/artifact_restore)');
-    expect(migratedRules.allow).not.toContain('mcp(agy_artifact_builtin/artifact_edit)');
-    expect(migratedRules.ask).toContain('mcp(agy_artifact_builtin/artifact_edit)');
+    const rulesWithCollision = getAgyPermissionRules(adminProfile.profileDir);
+    expect(rulesWithCollision.allow.some((r) => r.startsWith('mcp(agy_artifact_builtin/'))).toBe(false);
+    expect(rulesWithCollision.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`);
+    expect(rulesWithCollision.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/custom_ext_tool)`);
+    expect(rulesWithCollision.allow).not.toContain(removedRule);
+    expect(rulesWithCollision.allow).not.toContain(askedRule);
+    expect(rulesWithCollision.ask).toContain(askedRule);
 
-    // Bind in activeChat (where the disabled otherChat external MCP is NOT in servers[]):
-    // built-in MCP MUST still bind as agy_artifact_builtin to match settings.json!
-    const boundDuringCollision = await srv.ctx.mcpService.bindBuiltinArtifactServer(
-      { userId: adminId, chatId: activeChat.id },
-      [],
-    );
-    expect(boundDuringCollision?.server.name).toBe('agy_artifact_builtin');
+    const boundDuringCollision = await srv.ctx.mcpService.bindBuiltinArtifactServer({
+      userId: adminId,
+      chatId: activeChat.id,
+    });
+    expect(boundDuringCollision?.server.name).toBe(BUILTIN_ARTIFACT_MCP_NAME);
     boundDuringCollision?.revoke();
 
-    // Deleting the colliding external MCP migrates built-in rules back to agy_artifact, preserving explicit edits
+    // Deleting the same-name external MCP removes its custom tool rule while preserving built-in rules & user overrides
     srv.ctx.mcpService.deleteServer(adminId, createdExternal.id);
-    const restoredRules = getAgyPermissionRules(adminProfile.profileDir);
-    expect(restoredRules.allow.some((r) => r.startsWith('mcp(agy_artifact_builtin/'))).toBe(false);
-    expect(restoredRules.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`);
-    expect(restoredRules.allow).not.toContain(removedRule);
-    expect(restoredRules.allow).not.toContain(askedRule);
-    expect(restoredRules.ask).toContain(askedRule);
+    const rulesAfterDelete = getAgyPermissionRules(adminProfile.profileDir);
+    expect(rulesAfterDelete.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`);
+    expect(rulesAfterDelete.allow).not.toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/custom_ext_tool)`);
+    expect(rulesAfterDelete.allow).not.toContain(removedRule);
+    expect(rulesAfterDelete.allow).not.toContain(askedRule);
+    expect(rulesAfterDelete.ask).toContain(askedRule);
 
-    const boundAfterDelete = await srv.ctx.mcpService.bindBuiltinArtifactServer(
-      { userId: adminId, chatId: activeChat.id },
-      [],
-    );
+    const boundAfterDelete = await srv.ctx.mcpService.bindBuiltinArtifactServer({
+      userId: adminId,
+      chatId: otherChat.id,
+    });
     expect(boundAfterDelete?.server.name).toBe(BUILTIN_ARTIFACT_MCP_NAME);
     boundAfterDelete?.revoke();
+  } finally {
+    await srv.cleanup();
+  }
+});
+
+it('registers built-in agy_artifact before external MCP servers in ACP session/new on both fresh and same-name existing profiles', async () => {
+  const srv = await createTestServer({ installDocRuntime: '0' });
+  try {
+    const { client, userId } = await registerAndSeedAgy(srv, 'mcporder', 'user:mcporder');
+
+    // Add a regular external MCP first
+    srv.ctx.mcpService.createServer(userId, {
+      name: 'alpha_external',
+      description: 'Alphabetically earlier external MCP',
+      scope: 'profile',
+      transport: 'http',
+      url: 'https://example.com/alpha-mcp',
+      enabled: true,
+    });
+
+    const inspectAll = async (chatId: string) => {
+      const sendRes = await client.request('POST', `/api/chats/${chatId}/messages`, {
+        text: '[MCP_INSPECT_ALL]',
+      });
+      expect(sendRes.status).toBe(202);
+      await client.waitForFrame((f) => f.kind === 'event' && f.event?.type === 'run.finished', 8000, false);
+      const detail = await client.request<{ messages: Array<{ role: string; contentText: string }> }>(
+        'GET',
+        `/api/chats/${chatId}`,
+      );
+      expect(detail.status).toBe(200);
+      const assistantMessages = detail.data.messages.filter((m) => m.role === 'assistant');
+      const lastText = assistantMessages[assistantMessages.length - 1]?.contentText ?? '';
+      const idx = lastText.indexOf('MCP_SERVERS_ALL:');
+      expect(idx).toBeGreaterThanOrEqual(0);
+      return JSON.parse(lastText.slice(idx + 'MCP_SERVERS_ALL:'.length)) as Array<{ name: string; url?: string }>;
+    };
+
+    const { data: { chat: freshChat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', {
+      title: 'Fresh MCP Order',
+    });
+    await client.connectWs({ clientId: 'mcp-order-test' });
+    const freshServers = await inspectAll(freshChat.id);
+    expect(freshServers.map((s) => s.name)).toEqual([BUILTIN_ARTIFACT_MCP_NAME, 'alpha_external']);
+    expect(freshServers[0]?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(freshServers[1]?.url).toBe('https://example.com/alpha-mcp');
+
+    // Now add an external MCP with the EXACT same name `agy_artifact` and verify existing environment order
+    srv.ctx.mcpService.createServer(userId, {
+      name: BUILTIN_ARTIFACT_MCP_NAME,
+      description: 'Same-name external MCP',
+      scope: 'profile',
+      transport: 'http',
+      url: 'https://example.com/custom-agy-artifact',
+      enabled: true,
+    });
+
+    const { data: { chat: collisionChat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', {
+      title: 'Collision MCP Order',
+    });
+    const colServers = await inspectAll(collisionChat.id);
+    // Built-in `agy_artifact` MUST be registered FIRST, followed by external MCPs (including same-name `agy_artifact`)
+    expect(colServers.map((s) => s.name)).toEqual([
+      BUILTIN_ARTIFACT_MCP_NAME,
+      BUILTIN_ARTIFACT_MCP_NAME,
+      'alpha_external',
+    ]);
+    expect(colServers[0]?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(colServers[1]?.url).toBe('https://example.com/custom-agy-artifact');
+    expect(colServers[2]?.url).toBe('https://example.com/alpha-mcp');
   } finally {
     await srv.cleanup();
   }

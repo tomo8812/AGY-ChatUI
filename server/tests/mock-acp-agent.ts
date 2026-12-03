@@ -565,6 +565,20 @@ function runAcpServer(): void {
         return { stopReason: 'end_turn' as const };
       }
 
+      if (promptText.includes('[MCP_INSPECT_ALL]')) {
+        await sendUpdate({
+          sessionId: state.id,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: {
+              type: 'text',
+              text: `MCP_SERVERS_ALL:${JSON.stringify(state.mcpServers)}`,
+            },
+          },
+        });
+        return { stopReason: 'end_turn' as const };
+      }
+
       if (promptText.includes('[MCP_INSPECT]')) {
         await sendUpdate({
           sessionId: state.id,
@@ -574,7 +588,7 @@ function runAcpServer(): void {
               type: 'text',
               text: `MCP_SERVERS:${JSON.stringify(state.mcpServers.filter((server) => {
                 const entry = server as { url?: string; name?: string };
-                return !/^agy_artifact(?:_builtin(?:_[0-9]+)?)?$/.test(entry.name ?? '') ||
+                return entry.name !== 'agy_artifact' ||
                   !/^http:\/\/127\.0\.0\.1:[0-9]+\/mcp$/.test(entry.url ?? '');
               }))}`,
             },

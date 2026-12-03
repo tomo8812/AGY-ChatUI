@@ -76,6 +76,7 @@ import type {
   ToolCallItem,
 } from '../types.js';
 import type { SkillService } from '../skills/skill-service.js';
+import { BUILTIN_ARTIFACT_TOOLS } from '../mcp/builtin-artifact-mcp.js';
 import type { McpService } from '../mcp/mcp-service.js';
 import {
   buildAgyCommandSpec,
@@ -1112,7 +1113,12 @@ export class AcpClientManager {
           });
           const mcpMatch = /^mcp\(([^/]+)\/(.+)\)$/.exec(existing.alwaysAllowRule);
           const builtinName = this.workers.get(`${params.userId}:${params.chatId}`)?.builtinMcp?.server.name;
-          if (mcpMatch && mcpMatch[1] !== builtinName) {
+          const isBuiltinToolRule = Boolean(
+            mcpMatch &&
+              mcpMatch[1] === builtinName &&
+              Object.hasOwn(BUILTIN_ARTIFACT_TOOLS, mcpMatch[2])
+          );
+          if (mcpMatch && !isBuiltinToolRule) {
             this.mcpService?.recordToolAlwaysAllowFromChat(params.userId, mcpMatch[1], mcpMatch[2]);
           }
         } catch (err) {
@@ -1791,6 +1797,8 @@ export class AcpClientManager {
         const knownMcpServers: KnownMcpServerPermissionTarget[] = (() => {
           if (!isToolApproval) return [];
           const byName = new Map<string, KnownMcpServerPermissionTarget>();
+          const builtin = workerRef!.builtinMcp?.permissionTarget();
+          if (builtin) byName.set(builtin.name, builtin);
           const chat = this.db.getChat(turn.userId, workerRef!.chatId);
           for (const s of this.db.listEffectiveMcpServersForUser(turn.userId, {
             projectId: chat?.projectId, chatId: chat?.id,
@@ -1811,10 +1819,20 @@ export class AcpClientManager {
             } catch {
               // ignore malformed cached discovery json
             }
-            byName.set(s.name, { name: s.name, discoveredTools });
+            const existing = byName.get(s.name);
+            if (!existing) {
+              byName.set(s.name, { name: s.name, discoveredTools });
+            } else if (discoveredTools.length === 0) {
+              byName.set(s.name, { name: s.name, discoveredTools: [] });
+            } else {
+              const merged = Array.from(new Set([...(existing.discoveredTools ?? []), ...discoveredTools]));
+              byName.set(s.name, {
+                name: s.name,
+                discoveredTools: merged,
+                strictTools: existing.strictTools,
+              });
+            }
           }
-          const builtin = workerRef!.builtinMcp?.permissionTarget();
-          if (builtin) byName.set(builtin.name, builtin);
           return [...byName.values()];
         })();
         const alwaysAllowRule = isToolApproval
@@ -2077,7 +2095,7 @@ export class AcpClientManager {
       currentEffortValue: null,
     };
 
-    const mcpServers = this.mcpService
+    const externalMcpServers = this.mcpService
       ? await this.mcpService.resolveAcpMcpServersForUser(
           userId,
           init.agentCapabilities?.mcpCapabilities,
@@ -2085,21 +2103,21 @@ export class AcpClientManager {
         )
       : [];
 
-    const externalMcpNames = new Set(mcpServers.map(({ name }) => name));
+    const externalMcpNames = new Set(externalMcpServers.map(({ name }) => name));
     const builtinMcp = init.agentCapabilities?.mcpCapabilities?.http === false
       ? undefined
       : await this.mcpService?.bindBuiltinArtifactServer({
           userId,
           chatId,
-        }, mcpServers).catch((error) => {
+        }).catch((error) => {
           console.warn('[acp] Built-in MCP listener could not start:', error);
           return undefined;
         });
     if (builtinMcp) {
       if (child.exitCode !== null || child.signalCode !== null) builtinMcp.revoke();
       else child.once('exit', builtinMcp.revoke);
-      mcpServers.push(builtinMcp.server);
     }
+    const mcpServers = builtinMcp ? [builtinMcp.server, ...externalMcpServers] : externalMcpServers;
 
     // Try load / resume existing ACP session seamlessly
     if (chat.acpSessionId) {

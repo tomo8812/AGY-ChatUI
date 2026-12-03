@@ -273,17 +273,14 @@ function resolveChatFile(
   };
 
   if (candidate.startsWith('~/')) {
-    return resolveFromChatHome() ?? resolveFromHome() ?? resolveFromBuiltinSkills();
+    return resolveFromBuiltinSkills() ?? resolveFromChatHome() ?? resolveFromHome();
   }
-
-  const inHome = resolveFromHome();
-  if (inHome) return inHome;
 
   if (homePrefix === SANDBOX_HOME_MOUNT) {
-    return resolveFromChatHome() ?? resolveFromBuiltinSkills();
+    return resolveFromBuiltinSkills() ?? resolveFromHome() ?? resolveFromChatHome();
   }
 
-  return null;
+  return resolveFromHome();
 }
 
 /** Resolve a stored artifact for every file endpoint, using the same chat boundary as link resolution. */

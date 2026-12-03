@@ -13,14 +13,6 @@ import { BUILTIN_MCP_INSTRUCTIONS } from '../rich/rich-mcp-contract.js';
 
 export const BUILTIN_ARTIFACT_MCP_NAME = 'agy_artifact';
 
-export function resolveBuiltinArtifactMcpName(usedNames: ReadonlySet<string>): string {
-  let name = BUILTIN_ARTIFACT_MCP_NAME;
-  for (let suffix = 1; usedNames.has(name); suffix++) {
-    name = suffix === 1 ? 'agy_artifact_builtin' : `agy_artifact_builtin_${suffix}`;
-  }
-  return name;
-}
-
 export const BUILTIN_ARTIFACT_TOOLS = {
   artifact_list: '成果物の一覧',
   artifact_capabilities: '利用できる成果物操作の確認',
@@ -82,13 +74,13 @@ export class BuiltinArtifactMcpServer {
     private readonly editRequests: EditRequestService
   ) {}
 
-  async bind(binding: BuiltinMcpBinding, usedNames: ReadonlySet<string>) {
+  async bind(binding: BuiltinMcpBinding) {
     const chat = this.db.getChat(binding.userId, binding.chatId);
     if (!chat || !effectiveBuiltinMcpPolicy(this.db, binding.userId, chat.projectId, chat.id).enabled) return undefined;
     const port = await (this.listening ??= this.listen());
     const token = crypto.randomBytes(32).toString('base64url');
     this.tokens.set(token, { ...binding });
-    const name = resolveBuiltinArtifactMcpName(usedNames);
+    const name = BUILTIN_ARTIFACT_MCP_NAME;
     return {
       server: {
         type: 'http' as const,

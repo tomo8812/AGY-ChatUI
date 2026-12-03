@@ -129,10 +129,14 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ---
 
-## 8. 内蔵 Artifact MCP サーバー（16 ツール）
+## 8. 内蔵 Artifact MCP サーバー（16 ツール）とビルトイン配布方針
 
 `server/src/mcp/builtin-artifact-mcp.ts` は `127.0.0.1` ループバック限定 Streamable HTTP で 16 ツール（`artifact_*` 13、`edit_request_*` 3）を提供する。
 
+- **固定名・先頭提供（ビルトイン共通方針）**: ChatUI の責務は、有効なビルトイン（Skills・MCP・Rules）を配布元の固定名で先に Antigravity（AGY）へ提供することであり、既存プロファイル・既存チャットでも更新版を同じ名前で反映する。同名カスタムが存在する場合も ChatUI 側で優先順位の逆転・除外・別名退避（改名）・追加拒否を行わず、ビルトインを先に提供した上で名前衝突の最終解決は AGY に委ねる。
+  - **Skills**: 有効な Built-in スキルを配布元の固定スラッグで先に提供し（一覧・取得・チャット別 HOME・strict `bwrap` の全経路）、カスタム Skill の内容・Built-in の読み取り専用・明示的無効化は維持する。
+  - **MCP**: 内蔵サーバーは常に固定名 `agy_artifact` で外部 MCP より先に ACP `mcpServers` へ登録する（改名・名称追跡・許可ルール移行は行わない）。既存の認可および利用者の `settings.json` 承認設定は維持する。
+  - **Rules**: `.gemini/config/rules/agy-chatui-ui.md` をビルトイン所有の固定配布先とし、初回配置・既存環境更新の両方で同期する（ユーザー自身の Rules には干渉しない）。
 - **認証・越境防御**: `Host` ヘッダー検証、セッション単位 Bearer トークン（即失効）、`Origin` ヘッダー無条件 `403` 拒否、入口および Stage T3 での 2 回ライブ DB 権限再検証を強制する。
 - **プロンプトインジェクション分離**: `edit_request_get` は `userInstruction` と `untrustedTargetContent`（および必要時の領域 PNG `image`）を厳密分離して返却する。
 

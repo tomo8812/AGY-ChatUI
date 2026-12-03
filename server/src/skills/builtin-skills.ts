@@ -33,16 +33,6 @@ export function isValidSkillSlug(rawSlug: string): boolean {
   return Boolean(normalized && normalized === rawSlug && VALID_SKILL_SLUG_RE.test(normalized));
 }
 
-export function getProfileCustomSkillScanDirs(profileDir: string): string[] {
-  const profileAbs = path.resolve(profileDir);
-  return [
-    path.join(profileAbs, '.gemini', 'config', 'skills'),
-    path.join(profileAbs, '.gemini', 'config', 'skills-disabled'),
-    path.join(profileAbs, '.gemini', 'skills'),
-    path.join(profileAbs, '.gemini', 'antigravity', 'skills'),
-  ];
-}
-
 /**
  * Computes the same deterministic SHA-256 directory digest as `scripts/fetch-anthropic-skills.mjs`
  * (excluding sync marker and VCS/cache metadata). Returns `null` if symlinks or read errors occur.
@@ -392,65 +382,28 @@ export function migrateLegacySyncedBuiltins(profileDir: string): LegacyMigration
 }
 
 /**
- * Lists all Custom global skill slugs across canonical, disabled, and legacy paths
- * so Built-in skills never overwrite or hide an existing user-authored skill.
- */
-export function listCustomGlobalSkillSlugs(profileDir: string): Set<string> {
-  const slugs = new Set<string>();
-  for (const baseDir of getProfileCustomSkillScanDirs(profileDir)) {
-    if (!fs.existsSync(baseDir)) continue;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(baseDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      const slug = entry.name.trim().toLowerCase();
-      if (!isValidSkillSlug(slug) || slug !== entry.name) continue;
-      const skillDir = path.join(baseDir, entry.name);
-      if (fs.existsSync(path.join(skillDir, LEGACY_BUILTIN_SYNC_MARKER))) continue;
-      if (fs.existsSync(path.join(skillDir, 'SKILL.md'))) {
-        slugs.add(slug);
-      }
-    }
-  }
-  return slugs;
-}
-
-/**
  * Resolves the active Built-in skills to expose to Antigravity for a given profile:
- * excludes user-disabled Built-in skills and any Built-in skill colliding with a
- * Custom global skill (including legacy paths).
+ * includes all cataloged Built-in skills except those explicitly disabled by the user.
  */
 export function resolveActiveBuiltinSkillsForProfile(
   profileDir: string,
   builtinSkillsDir?: string | null
 ): {
   active: BuiltinSkillEntry[];
-  conflicts: string[];
 } {
   const catalog = readBuiltinSkillsCatalog(builtinSkillsDir);
   if (catalog.size === 0) {
-    return { active: [], conflicts: [] };
+    return { active: [] };
   }
   const disabledSet = readProfileDisabledBuiltins(profileDir);
-  const customSlugs = listCustomGlobalSkillSlugs(profileDir);
 
   const active: BuiltinSkillEntry[] = [];
-  const conflicts: string[] = [];
-
   for (const [slug, entry] of catalog.entries()) {
-    if (customSlugs.has(slug)) {
-      conflicts.push(slug);
-      continue;
-    }
     if (disabledSet.has(slug)) {
       continue;
     }
     active.push(entry);
   }
 
-  return { active, conflicts };
+  return { active };
 }
