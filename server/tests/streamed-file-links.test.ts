@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { normalizeClientLinkReference } from '../../web/src/utils/viewerCache';
 import { afterEach, describe, expect, it } from 'vitest';
-import { getChatBrainHostDir } from '../src/acp/env-isolation.js';
+import { ensurePerChatHomeDir, getChatBrainHostDir } from '../src/acp/env-isolation.js';
 import { ArtifactService } from '../src/artifacts/artifact-service.js';
 import { loadConfig } from '../src/config.js';
 import { AppDatabase } from '../src/db/database.js';
@@ -384,11 +384,7 @@ describe('native and legacy file links', () => {
     fs.mkdirSync(path.dirname(chatOnlyFile), { recursive: true });
     fs.writeFileSync(chatOnlyFile, '# Chat Home Only');
     fs.writeFileSync(shadowedMemo, '# Chat Home Shadowed Memo');
-    const chatHomeGeminiConfig = path.join(aliceChatHome, '.gemini', 'config');
-    if (!fs.existsSync(chatHomeGeminiConfig)) {
-      fs.mkdirSync(path.dirname(chatHomeGeminiConfig), { recursive: true });
-      fs.symlinkSync(path.join(aliceProfile, '.gemini', 'config'), chatHomeGeminiConfig);
-    }
+    ensurePerChatHomeDir(aliceProfile, aliceChat.workspaceDir);
 
     const chatOnlyRes = await resolveAlice(`file://${chatOnlyFile}`);
     expect(chatOnlyRes.status).toBe(200);
@@ -421,7 +417,7 @@ describe('native and legacy file links', () => {
     expect((await resolveAlice(`file://${path.join(aliceChatHome, 'notes', 'home-only.md')}`)).status).toBe(404);
 
     const viaChatHomeSkill = await resolveAlice(
-      `file://${path.join(aliceChatHome, '.gemini', 'config', 'skills', 'algorithmic-art', 'SKILL.md')}`
+      `file://${path.join(aliceChatHome, '.gemini', 'antigravity', 'skills', 'algorithmic-art', 'SKILL.md')}`
     );
     expect(viaChatHomeSkill.status).toBe(200);
     expect(viaChatHomeSkill.data.artifact.id).toBe(fromFileUri.data.artifact.id);
