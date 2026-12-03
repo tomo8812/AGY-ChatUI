@@ -1908,9 +1908,7 @@ export class AcpClientManager {
             const existing = byName.get(s.name);
             if (!existing) {
               byName.set(s.name, { name: s.name, discoveredTools });
-            } else if (discoveredTools.length === 0) {
-              byName.set(s.name, { name: s.name, discoveredTools: [] });
-            } else {
+            } else if (discoveredTools.length > 0) {
               const merged = Array.from(new Set([...(existing.discoveredTools ?? []), ...discoveredTools]));
               byName.set(s.name, {
                 name: s.name,
