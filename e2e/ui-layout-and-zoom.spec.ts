@@ -660,7 +660,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         await page.locator('.modal-card').waitFor({ state: 'visible' });
         await page.locator('summary').filter({ hasText: '内蔵の成果物ツール' }).click();
         await page.getByLabel('操作ごとの許可を設定').check();
-        await expect(page.getByLabel('リッチ回答を成果物として保存')).toBeVisible();
+        await expect(page.getByLabel('関連ファイルを含む一括復元')).toBeVisible();
         await assertNoLayoutViolations(page, {
           screen: 'mcp-modal',
           viewport: vpLabel,

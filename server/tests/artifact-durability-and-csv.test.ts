@@ -610,38 +610,28 @@ describe('Artifact durability, CSV/TSV parsing, pre-save validation, and declare
       expect(validateDeclaredFormatFilename('code', 'script.ts').ok).toBe(true);
       expect(validateDeclaredFormatFilename('csv', 'result.csv').ok).toBe(true);
 
-      const { srv, userId, chatId } = await setupUserAndChat();
+      const { srv, client, userId, chatId } = await setupUserAndChat();
 
-      // B04: Rich save with mismatched extension rejected
-      const { block } = srv.ctx.richContentService.createBlock({
-        userId,
-        chatId,
-        title: 'Test',
-        document: {
-          schemaVersion: 1,
-          title: 'Test',
-          root: { id: 'r1', type: 'text', content: 'hello' },
-        },
-      });
-      await expect(
-        srv.ctx.richContentService.saveBlockAsArtifact({
-          userId,
-          chatId,
-          blockId: block.id,
-          filename: 'result.pdf',
-          format: 'csv',
-          content: 'a,b\n1,2\n',
-        })
-      ).rejects.toMatchObject({ code: 'FORMAT_FILENAME_MISMATCH', statusCode: 400 });
-
-      const savedCsv = await srv.ctx.richContentService.saveBlockAsArtifact({
-        userId,
-        chatId,
-        blockId: block.id,
-        filename: 'result.csv',
-        format: 'csv',
+      // B04: Declarative UI save_to_artifact with mismatched extension rejected via standard artifacts API
+      const mismatchRes = await client.request<{ error?: string }>('POST', `/api/chats/${chatId}/artifacts`, {
+        relPath: 'result.pdf',
+        declaredFormat: 'csv',
         content: 'a,b\n1,2\n',
       });
+      expect(mismatchRes.status).toBe(400);
+      expect(mismatchRes.data.error).toBe('FORMAT_FILENAME_MISMATCH');
+
+      const savedCsvRes = await client.request<{ artifact: { id: string; previewKind: string; mimeType: string } }>(
+        'POST',
+        `/api/chats/${chatId}/artifacts`,
+        {
+          relPath: 'result.csv',
+          declaredFormat: 'csv',
+          content: 'a,b\n1,2\n',
+        }
+      );
+      expect(savedCsvRes.status).toBe(201);
+      const savedCsv = savedCsvRes.data;
       expect(savedCsv.artifact.previewKind).toBe('table');
       expect(savedCsv.artifact.mimeType).toBe('text/csv');
 

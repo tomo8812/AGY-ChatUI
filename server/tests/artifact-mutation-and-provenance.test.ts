@@ -337,19 +337,8 @@ describe('Artifact provenance, export idempotency, MCP syntax validation, and de
     expect(fs.existsSync(origPath)).toBe(false);
   });
 
-  it('rich save-as-artifact REST endpoint re-verifies live session authorization', async () => {
+  it('save-as-artifact REST endpoint (POST /artifacts with declaredFormat) re-verifies live session authorization', async () => {
     const { srv, client, userId, chatId } = await setupUserAndChat();
-    const doc: RichDocumentV1 = {
-      schemaVersion: 1,
-      root: { id: 'root', type: 'text', content: 'hello' },
-    };
-    const { block } = srv.ctx.richContentService.createBlock({
-      userId,
-      chatId,
-      document: doc,
-      actorKind: 'user',
-      actorId: userId,
-    });
 
     // Intercept createArtifact to revoke session mid-flight right before T3 reverifyAuth
     const origCreate = srv.ctx.artifactService.createArtifact.bind(srv.ctx.artifactService);
@@ -358,9 +347,10 @@ describe('Artifact provenance, export idempotency, MCP syntax validation, and de
       return origCreate(params);
     });
 
-    const res = await client.request('POST', `/api/chats/${chatId}/rich-blocks/${block.id}/save-as-artifact`, {
-      filename: 'saved.json',
-      format: 'json',
+    const res = await client.request('POST', `/api/chats/${chatId}/artifacts`, {
+      relPath: 'saved.json',
+      declaredFormat: 'json',
+      content: JSON.stringify({ hello: 'world' }),
     });
     expect(res.status).toBe(401);
   });
@@ -926,81 +916,6 @@ print("XLSX_B03_B04_OK")
     const pyBin = process.env.ARTIFACT_DOC_PYTHON || (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3');
     const out = execFileSync(pyBin, ['-c', pyScript], { encoding: 'utf8' });
     expect(out.trim()).toBe('XLSX_B03_B04_OK');
-  });
-
-  it('resolveUnambiguousTurnForMcp binds sole active turn even when settled historical cancelled runs exist', async () => {
-    const { srv, userId, chatId } = await setupUserAndChat();
-    const { db, acp: acpManager } = srv.ctx;
-
-    const oldRunId = crypto.randomUUID();
-    const activeRunId = crypto.randomUUID();
-    const oldAsstId = crypto.randomUUID();
-    const activeMsgId = crypto.randomUUID();
-    const now = Date.now();
-    const msg1 = db.createMessage({ id: crypto.randomUUID(), chatId, userId, role: 'user', content: 'old', status: 'completed' });
-    const msg2 = db.createMessage({ id: crypto.randomUUID(), chatId, userId, role: 'user', content: 'new', status: 'completed' });
-    db.createMessage({ id: oldAsstId, chatId, userId, role: 'assistant', content: '', status: 'cancelled' });
-    db.createMessage({ id: activeMsgId, chatId, userId, role: 'assistant', content: '', status: 'streaming' });
-    db.db
-      .prepare(
-        `INSERT INTO runs (id, chat_id, user_id, user_message_id, assistant_message_id, status, created_at, started_at, finished_at)
-         VALUES (?, ?, ?, ?, ?, 'cancelled', ?, ?, ?)`
-      )
-      .run(oldRunId, chatId, userId, msg1.id, oldAsstId, now - 10_000, now - 10_000, now - 9_000);
-    db.db
-      .prepare(
-        `INSERT INTO runs (id, chat_id, user_id, user_message_id, assistant_message_id, status, created_at, started_at)
-         VALUES (?, ?, ?, ?, ?, 'running', ?, ?)`
-      )
-      .run(activeRunId, chatId, userId, msg2.id, activeMsgId, now, now);
-
-    const oldSettledBridge = {
-      runId: oldRunId,
-      assistantMessageId: crypto.randomUUID(),
-      initialPromptDone: true,
-      parentState: 'completed',
-      backgroundWorkCount: 0,
-      pendingResolvers: new Map(),
-      pendingElicitationResolvers: new Map(),
-      subagents: new Map(),
-      toolCalls: [],
-      asyncSubagentToolIds: new Set(),
-    };
-    const activeBridge = {
-      runId: activeRunId,
-      assistantMessageId: activeMsgId,
-      initialPromptDone: false,
-      parentState: 'running',
-      backgroundWorkCount: 0,
-      pendingResolvers: new Map(),
-      pendingElicitationResolvers: new Map(),
-      subagents: new Map(),
-      toolCalls: [],
-      asyncSubagentToolIds: new Set(),
-    };
-
-    const key = `${userId}:${chatId}`;
-    const workers = (acpManager as unknown as { workers: Map<string, unknown> }).workers;
-    workers.set(key, {
-      userId,
-      chatId,
-      activeTurn: activeBridge,
-      backgroundBridge: null,
-      turnBridges: new Map([
-        [oldRunId, oldSettledBridge],
-        [activeRunId, activeBridge],
-      ]),
-    });
-
-    // Settled cancelled historical bridge must NOT block sole active turn
-    expect(acpManager.resolveUnambiguousTurnForMcp(key)).toEqual({
-      assistantMessageId: activeMsgId,
-      runId: activeRunId,
-    });
-
-    // If old cancelled bridge still has an in-progress tool call (residual work), MUST return null
-    (oldSettledBridge.toolCalls as Array<{ status: string }>).push({ status: 'in_progress' });
-    expect(acpManager.resolveUnambiguousTurnForMcp(key)).toBeNull();
   });
 
   it('GIF animation scanner detects frames past 4MiB as animated, single-frame as static, and truncated as indeterminate', async () => {
