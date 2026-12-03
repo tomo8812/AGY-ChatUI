@@ -5,7 +5,8 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import type { RichBlockRecord } from '../../../shared/rich-schema';
+import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
+import type { RichDocumentV1 } from '../../../shared/rich-schema';
 import type { ArtifactRecord, MessageRecord } from '../types';
 import {
   codeHighlightCache,
@@ -94,161 +95,9 @@ function enqueueMermaid<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-const AGY_RICH_INLINE_RE =
-  /(\[[^\]]*\]\()agy-rich:\/\/([A-Za-z0-9_-]+)(\))|(<)agy-rich:\/\/([A-Za-z0-9_-]+)(>)|\bagy-rich:\/\/([A-Za-z0-9_-]+)/g;
-
-/**
- * Walks Markdown text outside fenced code blocks (backtick/tilde), indented code blocks
- * (4+ spaces or leading tab after blank line / start of text), and inline code spans
- * (arbitrary matching N-backtick delimiters), invoking `transform` only on non-code slices.
- */
-function mapMarkdownOutsideCode(markdown: string, transform: (plain: string) => string): string {
-  const lines = markdown.split(/(\r?\n)/);
-  const out: string[] = [];
-  let inFence: { ch: string; len: number } | null = null;
-  let prevWasBlank = true;
-  let inIndentedCode = false;
-
-  // First pass: classify lines into code-block lines vs normal lines, then run inline-code scanner on normal runs
-  let plainBuf = '';
-  const flushPlain = () => {
-    if (!plainBuf) return;
-    out.push(mapOutsideInlineCodeSpans(plainBuf, transform));
-    plainBuf = '';
-  };
-
-  for (let idx = 0; idx < lines.length; idx += 2) {
-    const line = lines[idx];
-    const eol = lines[idx + 1] ?? '';
-    const isBlank = /^[ \t]*$/.test(line);
-
-    if (inFence) {
-      out.push(line, eol);
-      const closeRe = new RegExp(`^[ ]{0,3}${inFence.ch}{${inFence.len},}[ \\t]*$`);
-      if (closeRe.test(line)) {
-        inFence = null;
-        prevWasBlank = false;
-      }
-      continue;
-    }
-
-    const fenceOpen = /^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line);
-    if (fenceOpen && !(fenceOpen[1][0] === '`' && fenceOpen[2].includes('`'))) {
-      flushPlain();
-      inIndentedCode = false;
-      inFence = { ch: fenceOpen[1][0], len: fenceOpen[1].length };
-      out.push(line, eol);
-      prevWasBlank = false;
-      continue;
-    }
-
-    const isIndented = /^(?: {4}|\t)/.test(line);
-    if (inIndentedCode) {
-      if (isIndented || isBlank) {
-        out.push(line, eol);
-        prevWasBlank = isBlank;
-        continue;
-      }
-      inIndentedCode = false;
-    } else if (prevWasBlank && isIndented && !isBlank) {
-      flushPlain();
-      inIndentedCode = true;
-      out.push(line, eol);
-      prevWasBlank = false;
-      continue;
-    }
-
-    plainBuf += line + eol;
-    prevWasBlank = isBlank;
-  }
-  flushPlain();
-  return out.join('');
-}
-
-function mapOutsideInlineCodeSpans(text: string, transform: (plain: string) => string): string {
-  let result = '';
-  let plainStart = 0;
-  let i = 0;
-  while (i < text.length) {
-    if (text[i] === '`') {
-      let tickLen = 0;
-      while (i + tickLen < text.length && text[i + tickLen] === '`') tickLen += 1;
-      let j = i + tickLen;
-      let closed = -1;
-      while (j < text.length) {
-        if (text[j] === '`') {
-          let closeLen = 0;
-          while (j + closeLen < text.length && text[j + closeLen] === '`') closeLen += 1;
-          if (closeLen === tickLen) {
-            closed = j + closeLen;
-            break;
-          }
-          j += closeLen;
-        } else {
-          j += 1;
-        }
-      }
-      if (closed !== -1) {
-        if (i > plainStart) result += transform(text.slice(plainStart, i));
-        result += text.slice(i, closed);
-        i = closed;
-        plainStart = i;
-        continue;
-      }
-      i += tickLen;
-    } else {
-      i += 1;
-    }
-  }
-  if (plainStart < text.length) {
-    result += transform(text.slice(plainStart));
-  }
-  return result;
-}
-
-export function extractAgyRichBlockIds(markdown: string): string[] {
-  const seen = new Set<string>();
-  const ids: string[] = [];
-  if (!markdown || !markdown.includes('agy-rich://')) return ids;
-  mapMarkdownOutsideCode(markdown, (plain) => {
-    const re = new RegExp(AGY_RICH_INLINE_RE.source, 'g');
-    let match: RegExpExecArray | null;
-    while ((match = re.exec(plain)) !== null) {
-      const id = match[2] || match[5] || match[7];
-      if (id && !seen.has(id)) {
-        seen.add(id);
-        ids.push(id);
-      }
-    }
-    return plain;
-  });
-  return ids;
-}
-
-function preprocessRichMarkdown(markdown: string): string {
-  if (!markdown || !markdown.includes('agy-rich://')) return markdown;
-  const counts = new Map<string, number>();
-  const nextHref = (id: string) => {
-    const occ = counts.get(id) ?? 0;
-    counts.set(id, occ + 1);
-    return `agy-rich://${id}#occ=${occ}`;
-  };
-  return mapMarkdownOutsideCode(markdown, (plain) =>
-    plain.replace(
-      new RegExp(AGY_RICH_INLINE_RE.source, 'g'),
-      (full, linkPrefix, linkId, linkSuffix, _angleL, angleId, _angleR, bareId) => {
-        if (linkId) return `${linkPrefix}${nextHref(linkId)}${linkSuffix}`;
-        if (angleId) return `[${angleId}](${nextHref(angleId)})`;
-        if (bareId) return `[${bareId}](${nextHref(bareId)})`;
-        return full;
-      }
-    )
-  );
-}
-
 const markdownUrlTransform = (url: string): string => {
   const trimmed = url.trim();
-  if (/^(?:file|agy-rich):\/\//i.test(trimmed)) {
+  if (/^file:\/\//i.test(trimmed)) {
     return trimmed;
   }
   return defaultUrlTransform(url);
@@ -898,12 +747,8 @@ const WorkspaceImage: React.FC<{
   );
 });
 
-export interface RichMarkdownContext {
-  userId: string;
-  chatId: string;
-  messageId: string;
-  richBlocks: ReadonlyMap<string, RichBlockRecord>;
-  renderRichBlock: (block: RichBlockRecord, variant: 'inline' | 'past_reference') => React.ReactNode;
+export interface InteractiveUiContext {
+  renderDocument: (document: RichDocumentV1) => React.ReactNode;
 }
 
 interface MarkdownRenderContextValue {
@@ -912,7 +757,6 @@ interface MarkdownRenderContextValue {
   messageStatus?: MessageRecord['status'];
   artifactContext?: MarkdownArtifactContext;
   richSvgAccounting?: RichSvgAccountingHook;
-  richContext?: RichMarkdownContext;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
   onWorkspaceHref: (href: string) => void;
 }
@@ -966,48 +810,8 @@ const FileLinkButton: React.FC<{
 );
 
 const MarkdownLink: React.FC<{ href?: string; children?: React.ReactNode }> = React.memo(({ href, children }) => {
-  const { onWorkspaceHref, strictRich, richContext } = useContext(MarkdownRenderContext);
+  const { onWorkspaceHref, strictRich } = useContext(MarkdownRenderContext);
   const rawHref = (href ?? '').trim();
-  if (/^agy-rich:\/\//i.test(rawHref)) {
-    if (strictRich || !richContext) {
-      return <span className="rich-block-unauth-notice">参照ブロックを表示できません。</span>;
-    }
-    const stripped = rawHref.replace(/^agy-rich:\/\//i, '');
-    const [blockId, hashPart] = stripped.split('#');
-    const occMatch = /^occ=(\d+)$/.exec(hashPart ?? '');
-    const occ = occMatch ? Number(occMatch[1]) : 0;
-    const block = richContext.richBlocks.get(blockId);
-    if (!block || block.userId !== richContext.userId || block.chatId !== richContext.chatId) {
-      return (
-        <span className="rich-block-unauth-notice" data-rich-ref-rejected={blockId}>
-          このチャットでは表示できない参照です。
-        </span>
-      );
-    }
-    if (occ > 0) {
-      return (
-        <button
-          type="button"
-          className="rich-block-ref-chip"
-          data-rich-ref-chip={block.id}
-          onClick={() => {
-            const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(block.id) : block.id;
-            document.querySelector(`[data-rich-block-id="${escaped}"]`)?.scrollIntoView({
-              behavior: 'smooth',
-              block: 'center',
-            });
-          }}
-        >
-          {typeof block.document?.title === 'string' && block.document.title.trim()
-            ? block.document.title
-            : block.title || '参照ブロック'}
-        </button>
-      );
-    }
-    const isPastRef =
-      block.bindingState === 'confirmed_by_tool_call' && block.confirmedMessageId !== richContext.messageId;
-    return <>{richContext.renderRichBlock(block, isPastRef ? 'past_reference' : 'inline')}</>;
-  }
   if (strictRich && !isValidHttpUrl(rawHref)) return <span>{children}</span>;
   if (rawHref.startsWith('#')) {
     const rawTarget = rawHref.slice(1);
@@ -1094,7 +898,7 @@ export interface MarkdownContentProps {
   messageStatus?: MessageRecord['status'];
   artifactContext?: MarkdownArtifactContext;
   richSvgAccounting?: RichSvgAccountingHook;
-  richContext?: RichMarkdownContext;
+  interactiveUi?: InteractiveUiContext;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
   onResolveError?: (message: string) => void;
 }
@@ -1169,7 +973,7 @@ function createStrictRichMathSvgRehypePlugin(hook?: RichSvgAccountingHook) {
 }
 
 export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
-  ({ content, chatId, messageStatus, artifactContext, richSvgAccounting, richContext, onOpenArtifact, onResolveError, strictRich = false }) => {
+  ({ content, chatId, messageStatus, artifactContext, richSvgAccounting, interactiveUi, onOpenArtifact, onResolveError, strictRich = false }) => {
     const handleWorkspaceHref = useOpenFileReference({ chatId, artifactContext, onOpenArtifact, onResolveError });
     const accountingInstance = richSvgAccounting?.accounting;
     const mathScopePath = strictRich && richSvgAccounting ? `${richSvgAccounting.scopePath}:math` : undefined;
@@ -1200,9 +1004,13 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
       [strictRich, richSvgAccounting, accountingVersion]
     );
 
-    const renderedContent = useMemo(
-      () => (strictRich ? content : preprocessRichMarkdown(content)),
-      [content, strictRich]
+    const isStreaming = messageStatus === 'streaming';
+    const segments = useMemo(
+      () =>
+        !strictRich && interactiveUi
+          ? splitMarkdownWithDeclarativeUi(content, { isStreaming })
+          : null,
+      [content, strictRich, interactiveUi, isStreaming]
     );
 
     const contextValue = useMemo<MarkdownRenderContextValue>(
@@ -1211,26 +1019,75 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
         messageStatus,
         artifactContext,
         richSvgAccounting,
-        richContext: strictRich ? undefined : richContext,
         onOpenArtifact,
         onWorkspaceHref: handleWorkspaceHref,
         strictRich,
       }),
-      [chatId, messageStatus, artifactContext, richSvgAccounting, richContext, onOpenArtifact, handleWorkspaceHref, strictRich]
+      [chatId, messageStatus, artifactContext, richSvgAccounting, onOpenArtifact, handleWorkspaceHref, strictRich]
     );
+
+    const urlTransform = strictRich
+      ? (url: string, key: string) => (key === 'href' && isValidHttpUrl(url) ? url : '')
+      : markdownUrlTransform;
+
+    if (!segments || (segments.length === 1 && segments[0].kind === 'markdown')) {
+      return (
+        <div className="md-body">
+          <MarkdownRenderContext.Provider value={contextValue}>
+            <ReactMarkdown
+              skipHtml={strictRich}
+              urlTransform={urlTransform}
+              remarkPlugins={REMARK_PLUGINS}
+              rehypePlugins={rehypePlugins}
+              components={MARKDOWN_COMPONENTS}
+            >
+              {content}
+            </ReactMarkdown>
+          </MarkdownRenderContext.Provider>
+        </div>
+      );
+    }
 
     return (
       <div className="md-body">
         <MarkdownRenderContext.Provider value={contextValue}>
-          <ReactMarkdown
-            skipHtml={strictRich}
-            urlTransform={strictRich ? (url, key) => key === 'href' && isValidHttpUrl(url) ? url : '' : markdownUrlTransform}
-            remarkPlugins={REMARK_PLUGINS}
-            rehypePlugins={rehypePlugins}
-            components={MARKDOWN_COMPONENTS}
-          >
-            {renderedContent}
-          </ReactMarkdown>
+          {segments.map((seg, idx) => {
+            if (seg.kind === 'markdown') {
+              return (
+                <ReactMarkdown
+                  key={`md_${idx}`}
+                  skipHtml={false}
+                  urlTransform={urlTransform}
+                  remarkPlugins={REMARK_PLUGINS}
+                  rehypePlugins={rehypePlugins}
+                  components={MARKDOWN_COMPONENTS}
+                >
+                  {seg.text}
+                </ReactMarkdown>
+              );
+            }
+            if (seg.kind === 'ui_pending') {
+              return (
+                <div key={seg.key} className="rich-inline-pending" role="status" data-rich-pending="true">
+                  UIを構築中...
+                </div>
+              );
+            }
+            if (seg.kind === 'ui_invalid') {
+              return (
+                <div key={seg.key} className="rich-inline-fallback" role="note" data-rich-fallback="parse">
+                  <span className="rich-inline-fallback-label">
+                    このインタラクティブUIは表示できませんでした。
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <React.Fragment key={seg.key}>
+                {interactiveUi!.renderDocument(seg.document)}
+              </React.Fragment>
+            );
+          })}
         </MarkdownRenderContext.Provider>
       </div>
     );

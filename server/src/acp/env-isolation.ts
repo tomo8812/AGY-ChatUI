@@ -9,6 +9,7 @@ import {
   LEGACY_BUILTIN_SYNC_MARKER,
   resolveActiveBuiltinSkillsForProfile,
 } from '../skills/builtin-skills.js';
+import { syncBuiltinUiRulesToProfile } from '../rich/builtin-ui-rules.js';
 import type { SandboxStatus } from '../types.js';
 
 const require = createRequire(import.meta.url);
@@ -573,6 +574,7 @@ export function ensurePerChatHomeDir(
   const chatGemini = path.join(chatHomeDir, '.gemini');
   ensurePrivateDir(chatGemini);
 
+  syncBuiltinUiRulesToProfile(profileAbs);
   const { active: activeBuiltins } = resolveActiveBuiltinSkillsForProfile(profileAbs, builtinSkillsDir);
   const isolatedVendorDirs = new Set(['antigravity', 'antigravity-cli', 'jetski']);
   const isolatedLeafDirs = new Set(['brain', 'scratch', 'playground', 'tmp', 'logs']);
@@ -966,6 +968,7 @@ export function buildAgyCommandSpec(params: {
       }
     }
 
+    syncBuiltinUiRulesToProfile(profileAbs);
     const profileConfigDir = path.join(profileGemini, 'config');
     const excludedConfigEntries = new Set([
       'skills',

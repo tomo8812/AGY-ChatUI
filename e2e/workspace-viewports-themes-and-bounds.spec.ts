@@ -369,32 +369,61 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       },
     };
 
+    const serializeRichNode = (node: Record<string, unknown>): string => {
+      const { type, children, headerAction, footer, items, trigger, content, svgScene, ...rest } = node;
+      const attrs: string[] = [];
+      for (const [k, v] of Object.entries(rest)) {
+        if (v === undefined) continue;
+        attrs.push(`${k}={${JSON.stringify(v)}}`);
+      }
+      if (type === 'tabs' && Array.isArray(items)) {
+        const tabsMarkup = (items as Array<Record<string, unknown>>)
+          .map((t) => {
+            const tabAttrs = [`id=${JSON.stringify(String(t.id))}`, `label={${JSON.stringify(t.label)}}`];
+            if (t.badge !== undefined) tabAttrs.push(`badge={${JSON.stringify(t.badge)}}`);
+            const body = Array.isArray(t.content) ? (t.content as Array<Record<string, unknown>>).map(serializeRichNode).join('\n') : '';
+            return `<ui:tab ${tabAttrs.join(' ')}>${body}</ui:tab>`;
+          })
+          .join('\n');
+        return `<ui:tabs ${attrs.join(' ')}>${tabsMarkup}</ui:tabs>`;
+      }
+      if (content !== undefined) {
+        attrs.push(`content={${JSON.stringify(content)}}`);
+      }
+      const childParts: string[] = [];
+      if (headerAction && typeof headerAction === 'object') {
+        childParts.push(`<ui:slot name="headerAction">${serializeRichNode(headerAction as Record<string, unknown>)}</ui:slot>`);
+      }
+      if (footer && typeof footer === 'object') {
+        childParts.push(`<ui:slot name="footer">${serializeRichNode(footer as Record<string, unknown>)}</ui:slot>`);
+      }
+      if (trigger && typeof trigger === 'object') {
+        childParts.push(`<ui:slot name="trigger">${serializeRichNode(trigger as Record<string, unknown>)}</ui:slot>`);
+      }
+      if (svgScene && typeof svgScene === 'object') {
+        childParts.push(serializeRichNode(svgScene as Record<string, unknown>));
+      }
+      if (Array.isArray(children)) {
+        for (const c of children) childParts.push(serializeRichNode(c as Record<string, unknown>));
+      }
+      if (type !== 'tabs' && items !== undefined) {
+        attrs.push(`items={${JSON.stringify(items)}}`);
+      }
+      const open = `<ui:${String(type)}${attrs.length ? ' ' + attrs.join(' ') : ''}`;
+      return childParts.length > 0 ? `${open}>\n${childParts.join('\n')}\n</ui:${String(type)}>` : `${open} />`;
+    };
+    const serializeRichDoc = (doc: RichDocumentV1): string => {
+      const attrs: string[] = [];
+      if (doc.title !== undefined) attrs.push(`title={${JSON.stringify(doc.title)}}`);
+      if (doc.sources !== undefined) attrs.push(`sources={${JSON.stringify(doc.sources)}}`);
+      if (doc.state !== undefined) attrs.push(`state={${JSON.stringify(doc.state)}}`);
+      if (doc.computed !== undefined) attrs.push(`computed={${JSON.stringify(doc.computed)}}`);
+      if (doc.referencedArtifactIds !== undefined) attrs.push(`referencedArtifactIds={${JSON.stringify(doc.referencedArtifactIds)}}`);
+      return `<ui${attrs.length ? ' ' + attrs.join(' ') : ''}>\n${serializeRichNode(doc.root as unknown as Record<string, unknown>)}\n</ui>`;
+    };
+
     const msgId = crypto.randomUUID();
     const now = Date.now();
-    const { block: richBlock1 } = server.ctx.richContentService.createBlock({
-      userId,
-      chatId,
-      document: richDoc1,
-      tentativeMessageId: null,
-    });
-    const { block: richBlock2 } = server.ctx.richContentService.createBlock({
-      userId,
-      chatId,
-      document: richDoc2,
-      tentativeMessageId: null,
-    });
-    const { block: richBlock3 } = server.ctx.richContentService.createBlock({
-      userId,
-      chatId,
-      document: richDoc3,
-      tentativeMessageId: null,
-    });
-    const { block: richBlock4 } = server.ctx.richContentService.createBlock({
-      userId,
-      chatId,
-      document: richDoc4,
-      tentativeMessageId: null,
-    });
     server.ctx.db.createMessage({
       id: msgId,
       chatId,
@@ -404,13 +433,13 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       contentText: [
         'Review the interactive metrics below:',
         '',
-        `[Interactive Audit Block](agy-rich://${richBlock1.id})`,
+        serializeRichDoc(richDoc1),
         '',
-        `[Secondary Metrics Block](agy-rich://${richBlock2.id})`,
+        serializeRichDoc(richDoc2),
         '',
-        `[Tertiary Telemetry Block](agy-rich://${richBlock3.id})`,
+        serializeRichDoc(richDoc3),
         '',
-        `[Quaternary Diagram Block](agy-rich://${richBlock4.id})`,
+        serializeRichDoc(richDoc4),
         '',
       ].join('\n'),
       thoughtsText: '',
@@ -423,16 +452,6 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       createdAt: now,
       updatedAt: now,
     });
-    for (const [idx, block] of [richBlock1, richBlock2, richBlock3, richBlock4].entries()) {
-      server.ctx.richContentService.confirmBlockBinding({
-        userId,
-        chatId,
-        blockId: block.id,
-        messageId: msgId,
-        runId: 'run-pr4',
-        toolCallId: `tc-pr4-${idx + 1}`,
-      });
-    }
 
     // Attach HTTP + WebSocket monitors BEFORE login so the active WS connection and initial chunks are captured (G06, PERF-03)
     let recordingLocalInteraction = false;
@@ -457,7 +476,7 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
     recordingInitialScripts = false;
     // PERF-03: Normal chat initial load must not pull heavy Artifact Workspace / Rich / Editor / PDF / Diagram chunks
     const forbiddenInitialChunks = initialScriptUrls.filter((u) =>
-      /\/assets\/(ArtifactWorkspace|RichBlockCard|DocxModule|GridModule|SourceEditor|pdf-|mermaid|cytoscape|elk-)/i.test(u),
+      /\/assets\/(ArtifactWorkspace|RichInlineBlock|DocxModule|GridModule|SourceEditor|pdf-|mermaid|cytoscape|elk-)/i.test(u),
     );
     expect(forbiddenInitialChunks).toEqual([]);
     if (isMobileProject) {
@@ -467,13 +486,14 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       }
     }
 
-    // Measure initial RichBlockCard display time (PERF-03)
+    // Measure initial declarative RichInlineBlock display time (PERF-03)
     const richStart = Date.now();
     await page.locator('.sidebar .chat-item', { hasText: 'Viewport Audit Chat' }).first().click();
-    const richCard = page.locator(`[data-rich-block-id="${richBlock1.id}"]`).first();
-    const richCard2 = page.locator(`[data-rich-block-id="${richBlock2.id}"]`).first();
-    const richCard3 = page.locator(`[data-rich-block-id="${richBlock3.id}"]`).first();
-    const richCard4 = page.locator(`[data-rich-block-id="${richBlock4.id}"]`).first();
+    const richBlocks = page.locator('[data-rich-inline="true"]');
+    const richCard = richBlocks.nth(0);
+    const richCard2 = richBlocks.nth(1);
+    const richCard3 = richBlocks.nth(2);
+    const richCard4 = richBlocks.nth(3);
     await richCard.waitFor({ state: 'visible', timeout: 15_000 });
     await richCard2.waitFor({ state: 'visible', timeout: 15_000 });
     await richCard3.waitFor({ state: 'visible', timeout: 15_000 });
@@ -572,7 +592,7 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
 
     // --- G06: Explicit side-effect action (save_to_artifact) MUST NOT be blocked ---
     const saveResponsePromise = page.waitForResponse(
-      (res) => res.url().includes(`/api/chats/${chatId}/rich-blocks/${richBlock1.id}/save-as-artifact`) && res.request().method() === 'POST',
+      (res) => res.url().includes(`/api/chats/${chatId}/artifacts`) && res.request().method() === 'POST',
       { timeout: 10_000 },
     );
     page.once('dialog', (d) => void d.accept());

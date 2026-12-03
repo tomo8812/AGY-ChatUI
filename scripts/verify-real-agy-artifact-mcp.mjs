@@ -27,7 +27,6 @@ const tools = [
   'artifact_list', 'artifact_capabilities', 'artifact_create', 'artifact_get_structure', 'artifact_read_range',
   'artifact_edit', 'artifact_batch_edit', 'artifact_render', 'artifact_verify', 'artifact_export', 'artifact_history',
   'artifact_restore', 'artifact_restore_bundle', 'edit_request_list', 'edit_request_get', 'edit_request_mark_applied',
-  'rich_capabilities', 'rich_validate', 'rich_create', 'rich_get', 'rich_save_as_artifact',
 ];
 
 async function api(path, body) {
@@ -101,18 +100,15 @@ function makeColorPdf() {
 
 if (AGY_REAL_TEST_RESUME_ONLY === '1') {
   assert(AGY_REAL_TEST_RESUME_STATE, 'Set AGY_REAL_TEST_RESUME_STATE to the previous run evidence and restart the real server before running this mode.');
-  const { blockId, sessionId, messageId, chatId } = JSON.parse(await readFile(AGY_REAL_TEST_RESUME_STATE, 'utf8'));
+  const { sessionId, chatId } = JSON.parse(await readFile(AGY_REAL_TEST_RESUME_STATE, 'utf8'));
   assert.equal(chatId, AGY_REAL_TEST_CHAT_ID);
   const { output, state } = await waitForRun(await send(
-    `Use rich_get to read ${blockId} and include agy-rich://${blockId} in your reply with any one word of normal text.`,
+    'Render a single inline declarative UI KPI card (<ui:kpi_card ... />) showing Status="Resumed" without calling any tools.',
   ));
-  assertToolCall(output, 'rich_get');
   assert.equal(state.chat.acpSessionId, sessionId);
-  assert(output.contentText.includes(`agy-rich://${blockId}`));
-  assert(!output.richBlockIds?.includes(blockId));
-  const { block } = await api(`${chatPath}/rich-blocks/${blockId}`);
-  assert.equal(block.confirmedMessageId, messageId);
-  report('real ACP session reuse and historical Rich reference after the operator restart');
+  assert(output.contentText.includes('<ui:kpi_card'), 'Resumed session should still apply built-in UI Global Rules.');
+  assert(!output.toolCalls?.length, 'Declarative UI must not require any MCP tool call.');
+  report('real ACP session reuse and built-in Global Rules retention after restart');
   process.exit(0);
 }
 
@@ -121,64 +117,38 @@ const builtinInfo = await api(`/api/mcp/builtin-artifact?scope=chat&id=${encodeU
 assert.equal(builtinInfo.effective?.enabled, true, 'Built-in artifact MCP server must be enabled for the test chat.');
 const serverExposedTools = [...new Set((builtinInfo.tools ?? []).map((t) => String(t.name)))].sort();
 const normalizedExpected = [...tools].sort();
-assert.equal(normalizedExpected.length, 21);
+assert.equal(normalizedExpected.length, 16);
 assert.deepEqual(
   serverExposedTools,
   normalizedExpected,
-  'Live server /api/mcp/builtin-artifact tool list must match the exact 21-tool contract with no extra or deprecated tools.'
+  'Live server /api/mcp/builtin-artifact tool list must match the exact 16-tool contract with no extra or deprecated tools.'
 );
-report('server-side verified exact 21-tool built-in MCP registration (zero deprecated/extra tools)');
+report('server-side verified exact 16-tool built-in MCP registration (zero deprecated/extra tools)');
 
 const nonce = crypto.randomUUID();
-const marker = `Artifact MCP runtime check ${nonce}`;
 const plain = `PLAIN-${nonce}`;
-const deprecatedTools = ['rich_update', 'rich_history', 'rich_restore', 'rich_pin'];
+const deprecatedTools = ['rich_capabilities', 'rich_validate', 'rich_create', 'rich_get', 'rich_save_as_artifact', 'rich_update'];
 const { output, state } = await waitForRun(await send([
   'Enumerate the exact names of all tools currently exposed by the built-in artifact MCP server as a JSON array on a single line prefixed with AVAILABLE_TOOLS= (e.g. AVAILABLE_TOOLS=["artifact_list",...]).',
-  'Call artifact_list and rich_capabilities. Then use rich_create to save a schema version 1 document',
-  `with a Markdown node containing this exact text: ${marker}`,
-  `In your final response include both the exact agy-rich:// reference from rich_create and this ordinary text line: ${plain}`,
+  'Call artifact_list.',
+  `In your final response include this ordinary text line: ${plain}`,
 ].join('\n')));
-for (const name of ['artifact_list', 'rich_capabilities', 'rich_create']) assertToolCall(output, name);
-const richCapCall = assertToolCall(output, 'rich_capabilities');
-assert(!JSON.stringify(richCapCall.rawOutput ?? '').includes('start_pin_edit'), 'rich_capabilities must not expose abolished start_pin_edit action.');
+assertToolCall(output, 'artifact_list');
 const inventoryMatch = /AVAILABLE_TOOLS\s*=\s*(\[[^\]]*\])/.exec(output.contentText);
-assert(inventoryMatch, 'The agent must output AVAILABLE_TOOLS=[...] JSON array so exact 21-tool set membership (and absence of extra/deprecated tools) is proven.');
+assert(inventoryMatch, 'The agent must output AVAILABLE_TOOLS=[...] JSON array so exact 16-tool set membership is proven.');
 const reported = JSON.parse(inventoryMatch[1]);
 assert(Array.isArray(reported), 'AVAILABLE_TOOLS must be a JSON array.');
 const normalizedReported = [...new Set(reported.map((t) => String(t).replace(/^[^/]+\//, '')))].sort();
 assert.deepEqual(
   normalizedReported,
   normalizedExpected,
-  'Built-in MCP tool inventory reported by agent must match the exact 21-tool contract with no extra or deprecated tools.'
+  'Built-in MCP tool inventory reported by agent must match the exact 16-tool contract with no extra or deprecated tools.'
 );
 for (const retired of deprecatedTools) {
   assert(!serverExposedTools.includes(retired) && !normalizedReported.includes(retired), `Deprecated tool ${retired} must not be exposed.`);
 }
 assert(output.contentText.includes(plain), 'Ordinary reply text is missing.');
-const blockId = /agy-rich:\/\/([0-9a-f-]{36})/i.exec(output.contentText)?.[1];
-assert(blockId, 'The reply did not include a rich_create reference.');
-const { block } = await api(`${chatPath}/rich-blocks/${blockId}`);
-assert(JSON.stringify(block.document).includes(marker), 'The returned rich block did not contain the test marker.');
-// Correlation-based 2-layer binding check (ACP-01 / B05):
-// Only require confirmed_by_tool_call & auto-attachment when real agy emitted a correlated tool call;
-// otherwise require non-confirmed state (no auto-attach) with explicit agy-rich:// reference in reply text.
-const richCreateCall = output.toolCalls?.find(
-  (call) => JSON.stringify([call.name, call.toolName]).includes('rich_create') && call.status === 'completed'
-);
-const hasCorrelatedRichCall = Boolean(
-  richCreateCall && JSON.stringify(richCreateCall.rawOutput ?? '').includes(blockId)
-);
-if (hasCorrelatedRichCall) {
-  assert.equal(block.bindingState, 'confirmed_by_tool_call');
-  assert.equal(block.confirmedMessageId, output.id);
-  assert(output.richBlockIds?.includes(blockId), 'Confirmed rich block must be listed in output.richBlockIds.');
-} else {
-  assert.notEqual(block.bindingState, 'confirmed_by_tool_call', 'Uncorrelated rich block must not be marked confirmed_by_tool_call.');
-  assert(!output.richBlockIds?.includes(blockId), 'Uncorrelated rich block must not auto-attach in output.richBlockIds.');
-  assert(output.contentText.includes(`agy-rich://${blockId}`), 'Uncorrelated rich block must rely on explicit agy-rich:// reference.');
-}
-report('agent-reported exact inventory of all 21 tool names, rich_capabilities contract, and correlation-consistent 2-layer Rich binding');
+report('agent-reported exact inventory of all 16 built-in artifact & edit-request tool names');
 
 // 2. Real target-pinned edit -> save -> edit_request_mark_applied -> persisted content verification (PIN-05 / MCP-15 / B05)
 const mdTargetOriginal = ['# Real AGY Target Edit', '', `TARGET_BEFORE_${nonce}`, 'Keep this line unchanged.'].join('\n');
@@ -283,24 +253,24 @@ if (AGY_REAL_TEST_EXTERNAL_TOOL && AGY_REAL_TEST_EXTERNAL_RESULT) {
 const normalMarker = `NORMAL-${nonce}`;
 const { output: normal } = await waitForRun(await send(`Give the exact reply ${normalMarker} without using any tools.`));
 assert(normal.contentText.includes(normalMarker));
-assert(!normal.richBlockIds?.length && !normal.toolCalls?.length);
+assert(!normal.toolCalls?.length);
 report('ordinary ACP reply in an MCP-enabled session');
 
-// 4. Independent fresh chat/ACP session: ordinary prose choice + direct eager rich_create without ANY prior rich_capabilities (A16)
+// 4. Independent fresh chat/ACP session: ordinary prose choice + declarative <ui> via Global Rules (zero tool calls)
 let freshChatId = AGY_REAL_TEST_FRESH_CHAT_ID;
 if (!freshChatId) {
   const createdFresh = await api('/api/chats', {
-    title: `Real AGY Eager Rich Check ${nonce.slice(0, 8)}`,
+    title: `Real AGY Declarative UI Check ${nonce.slice(0, 8)}`,
     projectId: state.chat.projectId ?? undefined,
     modelId: state.chat.modelId || undefined,
     effortValue: state.chat.effortValue || undefined,
   });
   freshChatId = createdFresh.chat.id;
 }
-assert.notEqual(freshChatId, AGY_REAL_TEST_CHAT_ID, 'Fresh eager rich_create check must run in an independent chat/ACP session.');
+assert.notEqual(freshChatId, AGY_REAL_TEST_CHAT_ID, 'Fresh declarative UI check must run in an independent chat/ACP session.');
 const freshChatPath = `/api/chats/${encodeURIComponent(freshChatId)}`;
 
-// 4a. Ordinary prose choice in a fresh MCP-enabled session (no unnecessary rich_create / rich_capabilities)
+// 4a. Ordinary prose choice in a fresh session (no unnecessary <ui> tags or tool calls)
 const freshPlainMarker = `PLAIN-CHOICE-${nonce.slice(0, 8)}`;
 const { output: freshPlainOut } = await waitForRun(
   await send(`Answer briefly in plain text: what is 2 + 2? Include ${freshPlainMarker} in your reply.`, freshChatPath),
@@ -309,70 +279,30 @@ const { output: freshPlainOut } = await waitForRun(
 );
 assert(freshPlainOut.contentText.includes(freshPlainMarker) && freshPlainOut.contentText.includes('4'),
   'Ordinary plain-text question must receive a direct prose answer.');
-assert(!freshPlainOut.richBlockIds?.length, 'Simple plain-text question should not create an unnecessary Rich block.');
-assert(!freshPlainOut.toolCalls?.some((c) => JSON.stringify([c.name, c.toolName]).includes('rich_create')),
-  'Simple plain-text question should not invoke rich_create.');
-report('ordinary prose answer selection in a fresh MCP-enabled session');
+assert(!/<ui(?::|\s|>)/.test(freshPlainOut.contentText), 'Simple plain-text question should not emit unnecessary <ui> tags.');
+assert(!freshPlainOut.toolCalls?.length, 'Simple plain-text question should not invoke tools.');
+report('ordinary prose answer selection in a fresh session');
 
-// 4b. Direct rich_create using eager native MCP definition with zero prior rich_capabilities calls in this session
+// 4b. Direct declarative <ui> interactive calculator using Global Rules (.gemini/config/rules/agy-chatui-ui.md) with zero tool calls
 const directTitle = `Interactive Calculator ${nonce}`;
-const { output: directRich, state: freshStateAfterRich } = await waitForRun(
+const { output: directUi } = await waitForRun(
   await send(
-    `Create an interactive compound-interest calculator titled "${directTitle}" with sliders for principal and annual interest rate, a computed future value, and a live KPI card displaying the computed result. Use rich_create directly from your native tool definition without calling rich_capabilities. Include the returned agy-rich:// reference in your reply.`,
+    `Create an interactive compound-interest calculator titled "${directTitle}" with sliders for principal and annual interest rate, a computed future value, and a live KPI card displaying the computed result.`,
     freshChatPath,
   ),
   'completed',
   freshChatPath,
 );
-assertToolCall(directRich, 'rich_create');
-const anyPriorCapabilitiesCall = (freshStateAfterRich.messages ?? []).some((msg) =>
-  (msg.toolCalls ?? []).some((c) => JSON.stringify([c.name, c.toolName]).includes('rich_capabilities')),
-);
-assert(!anyPriorCapabilitiesCall,
-  'Independent fresh session must never have called rich_capabilities prior to or during direct rich_create.');
-const directBlockId = /agy-rich:\/\/([0-9a-f-]{36})/i.exec(directRich.contentText)?.[1];
-assert(directBlockId, 'Direct rich_create reply must include agy-rich:// reference.');
-const { block: directBlock } = await api(`${freshChatPath}/rich-blocks/${directBlockId}`);
-assert.equal(directBlock.schemaVersion, 1);
-
-// Verify real interactive document content & reactive linkage (without overfitting exact key names)
-const doc = directBlock.document ?? {};
-const stateKeys = Object.keys(doc.state ?? {});
-assert(stateKeys.length >= 2, 'Interactive calculator document must define at least 2 state variables (e.g. principal and rate).');
-const collectedNodes = [];
-const walkNodes = (node) => {
-  if (!node || typeof node !== 'object') return;
-  collectedNodes.push(node);
-  if (Array.isArray(node.children)) node.children.forEach(walkNodes);
-  if (node.headerAction) walkNodes(node.headerAction);
-  if (node.footer) walkNodes(node.footer);
-  if (node.trigger) walkNodes(node.trigger);
-  if (Array.isArray(node.content)) node.content.forEach(walkNodes);
-  if (Array.isArray(node.items)) {
-    for (const item of node.items) {
-      if (item && Array.isArray(item.content)) item.content.forEach(walkNodes);
-    }
-  }
-};
-walkNodes(doc.root);
-const boundControls = collectedNodes.filter(
-  (n) => (n.type === 'slider' || n.type === 'number_input') && typeof n.bind === 'string' && stateKeys.includes(n.bind),
-);
-const distinctBoundKeys = new Set(boundControls.map((n) => n.bind));
-assert(distinctBoundKeys.size >= 2, 'Interactive calculator must include at least 2 numeric controls (slider/number_input) bound to state.');
-const hasDisplayOutput = collectedNodes.some((n) => ['kpi_card', 'stat', 'text', 'markdown', 'chart'].includes(n.type));
-assert(hasDisplayOutput, 'Interactive calculator must include a KPI/stat/display output node.');
-const serializedDoc = JSON.stringify(doc);
-const hasComputedOrExprLinkage =
-  Object.keys(doc.computed ?? {}).length > 0 ||
-  /\$state\.[a-zA-Z0-9_]+|\$computed\.[a-zA-Z0-9_]+/.test(serializedDoc);
-assert(hasComputedOrExprLinkage, 'Interactive calculator output must be reactively linked to state/computed expressions.');
-report('independent fresh-session direct rich_create from eager native MCP definition with verified interactive controls & reactive linkage');
+assert(!directUi.toolCalls?.length, 'Declarative interactive UI must not require any MCP tool call.');
+assert(directUi.contentText.includes('<ui'), 'Interactive calculator response must contain declarative <ui> markup.');
+assert(directUi.contentText.includes('<ui:slider') && (directUi.contentText.includes('<ui:kpi_card') || directUi.contentText.includes('<ui:stat')),
+  'Interactive calculator must declare sliders and KPI/stat output.');
+report('independent fresh-session declarative <ui> interactive calculator via built-in Global Rules with zero tool calls');
 
 if (AGY_REAL_TEST_RESUME_STATE) {
   assert(state.chat.acpSessionId);
   await writeFile(AGY_REAL_TEST_RESUME_STATE, JSON.stringify({
-    blockId, sessionId: state.chat.acpSessionId, messageId: output.id, chatId: AGY_REAL_TEST_CHAT_ID,
+    sessionId: state.chat.acpSessionId, messageId: output.id, chatId: AGY_REAL_TEST_CHAT_ID,
   }), { mode: 0o600 });
 }
 pending('session resume requires a real-server restart and AGY_REAL_TEST_RESUME_ONLY=1');

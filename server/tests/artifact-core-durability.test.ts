@@ -1546,37 +1546,11 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
     });
     expect(dupRes.status).toBe('needs_review');
 
-    // Rich blocks are not eligible for target-pinned edit requests (revised §5.1 / §6.1)
-    const richCreated = srv.ctx.richContentService.createBlock({
-      userId,
-      chatId,
-      document: {
-        schemaVersion: 1,
-        state: {
-          rows: [
-            { id: 'r1', name: 'First' },
-            { id: 'r2', name: 'Second' },
-          ],
-        },
-        root: {
-          id: 'root',
-          type: 'stack',
-          direction: 'col',
-          children: [
-            {
-              id: 'rep-row',
-              type: 'text',
-              repeat: { itemsExpr: '$state.rows', as: 'row', keyField: 'id' },
-              content: { expr: '$item.name' },
-            },
-          ],
-        },
-      },
-    });
+    // Rich blocks are not eligible for target-pinned edit requests
     const richPinRes = await alice.request('POST', `/api/chats/${chatId}/edit-requests`, {
       targetKind: 'rich_block',
-      richBlockId: richCreated.block.id,
-      selector: { kind: 'rich_block', baseRevision: 1, blockId: richCreated.block.id },
+      richBlockId: 'removed-rich-block',
+      selector: { kind: 'rich_block', baseRevision: 1, blockId: 'removed-rich-block' },
       instruction: 'Should be rejected',
     });
     expect(richPinRes.status).toBe(400);

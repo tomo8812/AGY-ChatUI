@@ -1,32 +1,23 @@
-import { z } from 'zod';
 import type { RichAction, RichNode } from '../../../shared/rich-schema.js';
 import { RICH_PERMITTED_FUNCTIONS } from './rich-expr-evaluator.js';
 import { SVG_ATTRS, SVG_TAGS } from './rich-svg-contract.js';
 import { RICH_LIMITS } from './rich-validator.js';
 
 /**
- * Single source of truth for the model-facing Rich UI MCP contract (`A16`, `MCP-17/18/19`).
+ * Single source of truth for the Interactive UI component & action contract
+ * (shared by built-in Global Rules `.gemini/config/rules/agy-chatui-ui.md`,
+ * declarative UI parser, and schema/validator conformance tests).
  *
- * All model-facing artifacts are derived from the shared schema/runtime definitions below:
- * - `RICH_DOCUMENT_ZOD_SCHEMA`: machine-readable `rich_create` inputSchema
- * - `RICH_CREATE_DESCRIPTION`: compact eager description generated from `RICH_NODE_SPECS`,
- *   `RICH_NESTED_TYPES`, `RICH_ACTION_SPECS`, `RICH_PERMITTED_FUNCTIONS`, and `RICH_LIMITS`
- * - `RICH_CAPABILITIES_CONTRACT`, `RICH_NODE_TYPES_BY_CATEGORY`, `RICH_STATE_ACTION_TYPES`,
- *   `RICH_SIDE_EFFECT_ACTION_TYPES`: returned by `RichContentService.getCapabilities()` (`rich_capabilities`)
- *
- * Kept static, deterministic, and compact so all 21 built-in MCP tools fit comfortably within
- * Antigravity's eager tool budget without evicting any tool or invalidating prompt/KV caches.
+ * All component signatures, enums, nested types, action specs, permitted functions,
+ * and limits are derived from `shared/rich-schema.ts`, `rich-expr-evaluator.ts`,
+ * `rich-svg-contract.ts`, and `rich-validator.ts`.
  */
 
 export const BUILTIN_MCP_INSTRUCTIONS = [
-  'Built-in workspace artifact, target-pinned editing, and interactive Rich UI tools.',
-  'Rich UI (rich_create): use when structured layout, charts, tables, diagrams, parameterized calculation, filtering, or interactive exploration genuinely improves comprehension or decisions; use ordinary prose/Markdown when sufficient. Match conversation language.',
-  'Design & quality: fit components to data (chart for trends/quantities, data_table for exact comparisons/records, node_edge_diagram/mermaid/svg_scene for flows/architecture, timeline/steps for sequences, stat/kpi_card/progress for metrics, media_asset for chat artifact evidence/inline_svg, editable_draft/code_block/diff_block/math_block). Avoid duplicating identical data; keep controls near driven outputs; maintain clear hierarchy, restrained emphasis, mobile-safe responsive layouts (no horizontal overflow), and theme-aware tones/colorTokens.',
-  'Honesty & embedding: preserve exact units, labels, provenance (sources), and uncertainty (missingReason/valueStatus); never fabricate data/sources. Combine rich blocks naturally with surrounding text using the exact referenceUrl ("agy-rich://<blockId>") returned by rich_create; never invent IDs or claim success if rich_create fails.',
+  'Built-in workspace artifact and target-pinned editing tools.',
+  'Use artifact_* tools to create, read, edit, export, and manage workspace/chat/project artifacts.',
+  'Use edit_request_* tools to inspect and resolve user-pinned target edit requests.',
 ].join('\n');
-
-export const RICH_VALIDATE_DESCRIPTION =
-  'Validate a RichDocumentV1 without saving (same schema/nodes/expressions/actions/limits as rich_create).';
 
 // ── 1. Canonical enum tuples (aligned 1:1 with shared/rich-schema.ts) ─────────
 
@@ -284,7 +275,7 @@ export const RICH_ACTION_SPECS = {
   submit_to_chat: { kind: 'sideEffect', fields: { textExpr: 'str(confirmed)', requireConfirm: 'bool?' } },
 } as const satisfies Record<RichAction['type'], RichActionSpec>;
 
-// ── 4. Derived node/action lists (shared with RichContentService.getCapabilities) ──
+// ── 4. Derived node/action lists (shared with Global Rules and tests) ─────────
 
 type RichNodeType = keyof typeof RICH_NODE_SPECS;
 type RichActionType = keyof typeof RICH_ACTION_SPECS;
@@ -355,40 +346,36 @@ export const RICH_CAPABILITIES_CONTRACT = {
   actionContracts: derivedActionContracts,
 } as const;
 
-// ── 6. Derived RICH_CREATE_DESCRIPTION (generated from SSOT + RICH_LIMITS) ────
+// ── 6. Derived compact contract formatters (SSOT for Global Rules) ───────────
 
-function formatPropsCompact(props: Readonly<Record<string, string>>): string {
+export function formatPropsCompact(props: Readonly<Record<string, string>>): string {
   return Object.entries(props)
     .map(([k, v]) => {
-      // Avoid repeating long enums already present in inputSchema
-      const compactVal =
-        k === 'chartType' ? 'chartTypeEnum'
-        : k === 'diagramLayout' ? 'diagramLayoutEnum'
-        : v
-          .replaceAll('RichTone', 'Tone')
-          .replaceAll('RichColorToken', 'Color')
-          .replaceAll('RichCellObject', 'Cell')
-          .replaceAll('RichListItem', 'ListItem')
-          .replaceAll('RichTableColumn', 'Col')
-          .replaceAll('RichSvgDef', 'SvgDef')
-          .replaceAll('RichSvgElement', 'SvgEl')
-          .replaceAll('DiagramVertex', 'Vertex')
-          .replaceAll('DiagramEdge', 'Edge')
-          .replaceAll('RichAxisXConfig', 'AxisX')
-          .replaceAll('RichAxisYConfig', 'AxisY')
-          .replaceAll('RichChartDatum', 'Datum')
-          .replaceAll('RichChartSeries', 'Series')
-          .replaceAll('RichReferenceLine', 'RefLine')
-          .replaceAll('RichOption', 'Opt')
-          .replaceAll('RichTabItem', 'Tab')
-          .replaceAll('RichLayoutProps', 'LayoutProps')
-          .replaceAll('RichRepeatSpec', 'RepeatSpec');
+      const compactVal = v
+        .replaceAll('RichTone', 'Tone')
+        .replaceAll('RichColorToken', 'Color')
+        .replaceAll('RichCellObject', 'Cell')
+        .replaceAll('RichListItem', 'ListItem')
+        .replaceAll('RichTableColumn', 'Col')
+        .replaceAll('RichSvgDef', 'SvgDef')
+        .replaceAll('RichSvgElement', 'SvgEl')
+        .replaceAll('DiagramVertex', 'Vertex')
+        .replaceAll('DiagramEdge', 'Edge')
+        .replaceAll('RichAxisXConfig', 'AxisX')
+        .replaceAll('RichAxisYConfig', 'AxisY')
+        .replaceAll('RichChartDatum', 'Datum')
+        .replaceAll('RichChartSeries', 'Series')
+        .replaceAll('RichReferenceLine', 'RefLine')
+        .replaceAll('RichOption', 'Opt')
+        .replaceAll('RichTabItem', 'Tab')
+        .replaceAll('RichLayoutProps', 'LayoutProps')
+        .replaceAll('RichRepeatSpec', 'RepeatSpec');
       return compactVal.endsWith('?') ? `${k}?:${compactVal.slice(0, -1)}` : `${k}:${compactVal}`;
     })
-    .join(',');
+    .join(', ');
 }
 
-function formatCategoryCompact(category: RichNodeCategory): string {
+export function formatCategoryCompact(category: RichNodeCategory): string {
   // Group identical-signature sibling node types (e.g. text|caption|note|quote|emphasis) compactly
   const grouped = new Map<string, string[]>();
   for (const type of RICH_NODE_TYPES_BY_CATEGORY[category]) {
@@ -397,36 +384,39 @@ function formatCategoryCompact(category: RichNodeCategory): string {
     if (list) list.push(type);
     else grouped.set(sig, [type]);
   }
-  return [...grouped.entries()].map(([sig, types]) => `${types.join('|')}(${sig})`).join('; ');
+  return [...grouped.entries()].map(([sig, types]) => `${types.join('|')}(${sig})`).join('\n- ');
 }
 
-function formatActionsCompact(kind: 'state' | 'sideEffect'): string {
+export function formatActionsCompact(kind: 'state' | 'sideEffect'): string {
   return (Object.entries(RICH_ACTION_SPECS) as Array<[RichActionType, RichActionSpec]>)
     .filter(([, spec]) => spec.kind === kind)
     .map(([type, spec]) => `${type}{${formatPropsCompact(spec.fields)}}`)
     .join('; ');
 }
 
-function formatLimitsFromRichLimits(): string {
+export function formatLimitsFromRichLimits(): string {
   const mb = (bytes: number) => `${Math.round(bytes / (1024 * 1024))}MB`;
   return [
     `json<=${mb(RICH_LIMITS.maxJsonBytes)}`,
     `state<=${mb(RICH_LIMITS.maxStateBytes)}`,
-    `static<=${RICH_LIMITS.maxStaticNodes}`,
-    `expanded<=${RICH_LIMITS.maxExpandedNodes}`,
+    `staticNodes<=${RICH_LIMITS.maxStaticNodes}`,
+    `expandedNodes<=${RICH_LIMITS.maxExpandedNodes}`,
     `depth<=${RICH_LIMITS.maxTreeDepth}`,
-    `repeat<=${RICH_LIMITS.maxRepeatNestingDepth}`,
-    `points<=${RICH_LIMITS.maxArrayPoints}`,
+    `repeatDepth<=${RICH_LIMITS.maxRepeatNestingDepth}`,
+    `arrayPoints<=${RICH_LIMITS.maxArrayPoints}`,
     `staticSvg<=${RICH_LIMITS.maxStaticSvgElements}`,
     `expandedSvg<=${RICH_LIMITS.maxExpandedSvgElements}`,
     `exprLen<=${RICH_LIMITS.maxExprLength}`,
-    `ast<=${RICH_LIMITS.maxAstSteps}`,
-  ].join(',');
+    `astSteps<=${RICH_LIMITS.maxAstSteps}`,
+  ].join(', ');
 }
 
-const COMPACT_TYPE_ALIASES: Readonly<Record<string, string>> = {
+export const COMPACT_TYPE_ALIASES: Readonly<Record<string, string>> = {
   RichTone: 'Tone',
   RichColorToken: 'Color',
+  RichSourceEntry: 'Source',
+  RichLayoutProps: 'LayoutProps',
+  RichRepeatSpec: 'RepeatSpec',
   RichCellObject: 'Cell',
   RichListItem: 'ListItem',
   RichTableColumn: 'Col',
@@ -443,105 +433,16 @@ const COMPACT_TYPE_ALIASES: Readonly<Record<string, string>> = {
   RichTabItem: 'Tab',
 };
 
-function buildRichCreateDescription(): string {
-  const typeLines = Object.entries(COMPACT_TYPE_ALIASES)
-    .map(([full, short]) => {
-      const def = RICH_NESTED_TYPES[full as keyof typeof RICH_NESTED_TYPES]
-        .replaceAll('RichTone', 'Tone')
-        .replaceAll('RichColorToken', 'Color')
-        .replaceAll('RichChartDatum', 'Datum')
-        .replaceAll('RichRepeatSpec', 'RepeatSpec')
-        .replaceAll('RichSvgElement', 'SvgEl');
-      return `${short}=${def}`;
-    })
-    .join('; ');
-
-  return [
-    'Create inline interactive Rich UI (RichDocumentV1)->{blockId,referenceUrl}. Embed exact referenceUrl.',
-    `DOC:see inputSchema (sources,state,computed,referencedArtifactIds,root with id,type,visibleWhen,repeat,layout,ariaLabel). RV<T>=${RICH_NESTED_TYPES.RichValue}.`,
-    `EXPR:$state.<k>,$computed.<k>,$item,$index,$theme,$<repeat.as>; ops ${RICH_CAPABILITIES_CONTRACT.expressionContract.operators.join(' ')}; plain obj/arr only; fns:${RICH_PERMITTED_FUNCTIONS.join(',')}. Control bind must exist in state.`,
-    `NODES:`,
-    `Layout:${formatCategoryCompact('layout')}.`,
-    `Display:${formatCategoryCompact('display')}.`,
-    `Diagram:${formatCategoryCompact('diagram')}.`,
-    `Chart:${formatCategoryCompact('chart')}.`,
-    `Control:${formatCategoryCompact('control')}.`,
-    `Media:${formatCategoryCompact('mediaDoc')}.`,
-    `TYPES:${typeLines}.`,
-    `ACTIONS:StateAct:${formatActionsCompact('state')}. SideEffect(button.onClick/form.onSubmit/editable_draft.saveAction only):${formatActionsCompact('sideEffect')}.`,
-    `LIMITS:${formatLimitsFromRichLimits()}.`,
-  ].join('\n');
+export function formatCompactNestedTypes(): string[] {
+  return Object.entries(COMPACT_TYPE_ALIASES).map(([full, short]) => {
+    const def = RICH_NESTED_TYPES[full as keyof typeof RICH_NESTED_TYPES]
+      .replaceAll('RichTone', 'Tone')
+      .replaceAll('RichColorToken', 'Color')
+      .replaceAll('RichChartDatum', 'Datum')
+      .replaceAll('RichRepeatSpec', 'RepeatSpec')
+      .replaceAll('RichSvgElement', 'SvgEl');
+    return `- \`${short}\` = \`${def}\``;
+  });
 }
 
-export const RICH_CREATE_DESCRIPTION = buildRichCreateDescription();
-
-// ── 7. Derived RICH_DOCUMENT_ZOD_SCHEMA (machine-readable, compact, non-narrowing) ──
-
-const richExprObjectSchema = z.object({ expr: z.string().min(1) });
-const richValueStringSchema = z.union([z.string(), richExprObjectSchema]);
-
-const richSourceEntrySchema = z
-  .object({
-    id: z.string().min(1),
-    name: z.string().min(1),
-    url: z.string().optional(),
-    fetchedAt: z.string().optional(),
-    asOf: z.string().optional(),
-    timezone: z.string().optional(),
-    unit: z.string().optional(),
-    currency: z.string().optional(),
-    period: z.string().optional(),
-    valueStatus: z.enum(RICH_ENUMS.valueStatus).optional(),
-    delayNotice: z.string().optional(),
-  })
-  .passthrough();
-
-const richRepeatSpecSchema = z
-  .object({
-    itemsExpr: z.string().min(1),
-    as: z.string().min(1),
-    keyField: z.string().optional(),
-  })
-  .passthrough();
-
-const richLayoutPropsSchema = z
-  .object({
-    span: z.union([z.number(), z.object({ pc: z.number().optional(), mobile: z.number().optional() }).passthrough()]).optional(),
-    align: z.enum(RICH_ENUMS.align).optional(),
-    justify: z.enum(RICH_ENUMS.justify).optional(),
-    gap: z.enum(RICH_ENUMS.spaceSize).optional(),
-    padding: z.enum(RICH_ENUMS.spaceSize).optional(),
-    minWidthPx: z.number().optional(),
-    maxWidthPx: z.number().optional(),
-    grow: z.number().optional(),
-    shrink: z.number().optional(),
-    wrap: z.boolean().optional(),
-    hideOn: z.enum(RICH_ENUMS.hideOn).optional(),
-  })
-  .passthrough();
-
-export const RICH_NODE_ZOD_SCHEMA = z
-  .object({
-    id: z.string().min(1),
-    type: z.enum(RICH_ALL_NODE_TYPES),
-    visibleWhen: z.string().optional(),
-    repeat: richRepeatSpecSchema.optional(),
-    layout: richLayoutPropsSchema.optional(),
-    ariaLabel: richValueStringSchema.optional(),
-    children: z.array(z.record(z.unknown())).optional(),
-    chartType: z.enum(RICH_ENUMS.chartType).optional(),
-    diagramLayout: z.enum(RICH_ENUMS.diagramLayout).optional(),
-  })
-  .passthrough();
-
-export const RICH_DOCUMENT_ZOD_SCHEMA = z
-  .object({
-    schemaVersion: z.literal(1),
-    title: richValueStringSchema.optional(),
-    sources: z.array(richSourceEntrySchema).optional(),
-    state: z.record(z.unknown()).optional(),
-    computed: z.record(z.string()).optional(),
-    referencedArtifactIds: z.array(z.string()).optional(),
-    root: RICH_NODE_ZOD_SCHEMA,
-  })
-  .passthrough();
+export { RICH_PERMITTED_FUNCTIONS };

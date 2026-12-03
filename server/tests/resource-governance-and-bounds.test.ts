@@ -26,7 +26,8 @@ import {
   readXlsxSheetTarget,
 } from '../src/artifacts/adapters/ooxml-target.js';
 import { computePdfRegionDigest, inspectPdfDocument } from '../src/artifacts/adapters/pdf-target.js';
-import { RichContentService } from '../src/rich/rich-content-service.js';
+import { parseDeclarativeUiBlock } from '../../shared/rich-declarative-parser.js';
+import { validateRichDocument } from '../src/rich/rich-validator.js';
 import { SyncHub } from '../src/sync/hub.js';
 import { RichStateStore } from '../../web/src/components/shared-ui/RichStateStore.js';
 import {
@@ -205,7 +206,6 @@ describe('Resource Governance, Minimum Deployment Condition, and Memory Bounds (
     const db = new AppDatabase(path.join(tmp, 'data', 'app.db'));
     const syncHub = new SyncHub(db);
     const artifactService = new ArtifactService(config, db, syncHub);
-    const richService = new RichContentService(config, db, syncHub, artifactService);
 
     const user = db.createUser({
       id: 'perf-u1',
@@ -240,20 +240,13 @@ describe('Resource Governance, Minimum Deployment Condition, and Memory Bounds (
     });
     expect(created.artifact.revision).toBe(1);
 
-    const rich = richService.createBlock({
-      userId: user.id,
-      chatId: chat.id,
-      title: 'Base Profile Summary',
-      document: {
-        schemaVersion: 1,
-        state: { factor: 2 },
-        computed: { doubled: '$state.factor * 10' },
-        root: { id: 'root-text', type: 'text', content: { expr: 'concat("Result: ", $computed.doubled)' } },
-      },
-      actorKind: 'ai',
-      actorId: 'mcp',
-    });
-    expect(rich.block.id).toBeTruthy();
+    const parsedUi = parseDeclarativeUiBlock(
+      '<ui title="Base Profile Summary" state={{ factor: 2 }} computed={{ doubled: "$state.factor * 10" }}><ui:text content={concat("Result: ", $computed.doubled)} /></ui>'
+    );
+    expect(parsedUi.ok).toBe(true);
+    if (parsedUi.ok) {
+      expect(validateRichDocument(parsedUi.document).valid).toBe(true);
+    }
 
     db.close();
   }, 30_000);
@@ -493,23 +486,9 @@ async function main() {
     if (resolveRes.status !== 200) throw new Error('Target resolve failed: ' + resolveRes.status);
     const resolution = resolveRes.data.resolution;
 
-    //    3c) Lightweight Rich UI creation + REST retrieval + computed document integrity
-    const richDoc = {
-      schemaVersion: 1,
-      title: 'Base ChatUI Rich Summary',
-      state: { n: 5 },
-      computed: { v: '$state.n * 10' },
-      root: { id: 'min-rich', type: 'text', content: { expr: 'concat("Val: ", $computed.v)' } },
-    };
-    const richCreate = await apiRequest(baseUrl, cookies, 'POST', '/api/chats/' + chatId + '/rich-blocks', {
-      title: 'Base ChatUI Rich Summary',
-      document: richDoc,
-    });
-    if (richCreate.status !== 201) throw new Error('Rich create failed: ' + richCreate.status);
-    const richGet = await apiRequest(baseUrl, cookies, 'GET', '/api/chats/' + chatId + '/rich-blocks/' + richCreate.data.block.id);
-    if (richGet.status !== 200 || richGet.data.block?.document?.computed?.v !== '$state.n * 10') {
-      throw new Error('Rich get content mismatch: ' + richGet.status);
-    }
+    //    3c) Declarative Interactive UI persists inside normal chat messages without dedicated /rich-blocks API
+    const rich404 = await apiRequest(baseUrl, cookies, 'GET', '/api/chats/' + chatId + '/rich-blocks');
+    if (rich404.status !== 404) throw new Error('Expected 404 for removed /rich-blocks route, got: ' + rich404.status);
 
     // 4) Saturate external worker weight budget (2/2):
     //    - Additional worker request MUST safely stop with 503 RESOURCE_BUSY (A01/B08)
@@ -562,8 +541,7 @@ async function main() {
       targetResolutionStatus: resolution?.status,
       targetResolvedStartLine: resolution?.resolvedRange?.startLine,
       targetResolvedSnippet: resolution?.resolvedSnippet,
-      richBlockId: richGet.data.block?.id,
-      richBlockTitle: richGet.data.block?.title,
+      richBlocksRouteRemoved: rich404.status === 404,
       usedWeightDuringChat,
       usedWeightAfterRelease,
       postReleaseRun,
@@ -637,8 +615,7 @@ main().catch((err) => {
       targetResolutionStatus: string;
       targetResolvedStartLine: number;
       targetResolvedSnippet: string;
-      richBlockId: string;
-      richBlockTitle: string;
+      richBlocksRouteRemoved: boolean;
       usedWeightDuringChat: number;
       usedWeightAfterRelease: number;
       postReleaseRun: string;
@@ -666,8 +643,7 @@ main().catch((err) => {
     expect(metrics.targetResolutionStatus).toBe('resolved');
     expect(metrics.targetResolvedStartLine).toBe(3);
     expect(metrics.targetResolvedSnippet).toBe('Updated under minimum deployment.');
-    expect(metrics.richBlockId).toBeTruthy();
-    expect(metrics.richBlockTitle).toBe('Base ChatUI Rich Summary');
+    expect(metrics.richBlocksRouteRemoved).toBe(true);
     expect(metrics.usedWeightDuringChat).toBeGreaterThanOrEqual(2);
     expect(metrics.usedWeightAfterRelease).toBe(0);
     expect(metrics.postReleaseRun).toBe('after-release-ok');
@@ -1455,7 +1431,7 @@ main().catch((err) => {
     // Verify lazy-loaded heavy chunks actually exist as separate split assets in web/dist/assets
     const allAssets = fs.readdirSync(assetsDir);
     expect(allAssets.some((f) => /ArtifactWorkspace/i.test(f) && f.endsWith('.js'))).toBe(true);
-    expect(allAssets.some((f) => /RichBlockCard/i.test(f) && f.endsWith('.js'))).toBe(true);
+    expect(allAssets.some((f) => /RichInlineBlock/i.test(f) && f.endsWith('.js'))).toBe(true);
     const entryRaw = fs.readFileSync(path.join(distDir, entryAsset!.replace(/^\//, '')));
     const entryGzipKb = Number((zlib.gzipSync(entryRaw).length / 1024).toFixed(2));
     console.info('[PERF-03-BUNDLE-METRICS]', JSON.stringify({

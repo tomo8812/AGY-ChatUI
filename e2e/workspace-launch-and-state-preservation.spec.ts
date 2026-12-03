@@ -170,32 +170,24 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
       actorKind: 'ai',
     });
 
-    // Seed rich blocks:
-    // 1. Confirmed block owned by msg1 (embedded twice in msg1, referenced in msg2 as past_reference)
-    // 2. Confirmed unembedded block owned by msg2 (auto-attached below msg2)
-    // 3. Unconfirmed tentative block (must NOT auto-attach below msg2)
-    // 4. Cross-chat block in otherChat (must be rejected in msg2)
-    const makeDoc = (title: string, text: string): RichDocumentV1 => ({
-      schemaVersion: 1,
-      title,
-      root: { type: 'text', id: 't1', content: text },
-    });
+    // Seed assistant messages with declarative interactive UI:
+    // 1. Inline declarative UI mixed with prose and workspace file link + fenced code example (must NOT execute)
+    // 2. Scoped interactive <ui> block + invalid/unsupported UI tag (localized fallback without breaking prose)
     const msg1Id = crypto.randomUUID();
     const msg2Id = crypto.randomUUID();
-    const { block: b1 } = server.ctx.richContentService.createBlock({
-      userId, chatId: chat.id, document: makeDoc('Q1 Summary', 'Revenue up 12%'), tentativeMessageId: null,
-    });
-    const { block: b2 } = server.ctx.richContentService.createBlock({
-      userId, chatId: chat.id, document: makeDoc('Auto Attached Card', 'Attached below answer'), tentativeMessageId: null,
-    });
-    const { block: bOther } = server.ctx.richContentService.createBlock({
-      userId, chatId: otherChat.id, document: makeDoc('Secret Other Chat', 'Cross-chat leak'), tentativeMessageId: null,
-    });
 
     const now = Date.now();
     server.ctx.db.createMessage({
       id: msg1Id, chatId: chat.id, userId, clientMessageId: null, role: 'assistant',
-      contentText: `First inline: [Q1](agy-rich://${b1.id}) and second chip: [Q1 again](agy-rich://${b1.id}). Link: [notes.md](notes.md)`,
+      contentText: [
+        'First inline:',
+        '<ui title="Q1 Summary"><ui:text>Revenue up 12%</ui:text></ui>',
+        'Code example must stay literal:',
+        '```html',
+        '<ui:kpi_card label="Do Not Execute" value="999" />',
+        '```',
+        'Link: [notes.md](notes.md)',
+      ].join('\n\n'),
       thoughtsText: '',
       toolCalls: [
         {
@@ -211,26 +203,18 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
       artifactIds: [imgArt.id, svgArt.id, htmlArt.id, diffArt.id, binArt.id, noteArt.id, longNoteArt.id, pdfArt.id, wavArt.id],
       status: 'completed', runId: null, errorMessage: null, createdAt: now, updatedAt: now,
     });
-    server.ctx.richContentService.confirmBlockBinding({
-      userId, chatId: chat.id, blockId: b1.id, messageId: msg1Id, runId: 'run1', toolCallId: 'tc1',
-    });
 
     server.ctx.db.createMessage({
       id: msg2Id, chatId: chat.id, userId, clientMessageId: null, role: 'assistant',
-      contentText: `Past ref: [Old Q1](agy-rich://${b1.id}). Cross-chat: [Forbidden](agy-rich://${bOther.id}).`,
+      contentText: [
+        'Second inline:',
+        '<ui:kpi_card label="Active Users" value="4,200" delta="+8%" deltaTone="positive" />',
+        'Invalid widget fallback:',
+        '<ui:nonexistent_widget foo="bar" />',
+      ].join('\n\n'),
       thoughtsText: '', toolCalls: [], attachments: [], artifactIds: [],
       status: 'completed', runId: null, errorMessage: null, createdAt: now + 10, updatedAt: now + 10,
     });
-    server.ctx.richContentService.confirmBlockBinding({
-      userId, chatId: chat.id, blockId: b2.id, messageId: msg2Id, runId: 'run2', toolCallId: 'tc2',
-    });
-    // B06: Create a genuine tentative_sole_turn block through the normal createBlock contract and verify its state
-    const { block: bTentative } = server.ctx.richContentService.createBlock({
-      userId, chatId: chat.id, document: makeDoc('Tentative Only', 'Must not auto-attach'), tentativeMessageId: msg2Id, runId: 'run-tentative',
-    });
-    expect(bTentative.bindingState).toBe('tentative_sole_turn');
-    expect(bTentative.tentativeMessageId).toBe(msg2Id);
-    expect(bTentative.confirmedMessageId).toBeNull();
 
     await page.setViewportSize({ width: 1280, height: 720 });
     await loginBrowser(page, server.baseUrl, 'pr3b_ui', 'password123');
@@ -238,13 +222,11 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     await page.locator('.sidebar .chat-item', { hasText: 'PR3B Verification' }).first().click();
     await page.locator('.md-body').first().waitFor({ state: 'visible' });
 
-    // --- Verify Rich UI Chat Integration (ACP-01, RICH-01, SEC-09) ---
-    await expect(page.locator(`[data-rich-block-id="${b1.id}"][data-rich-variant="inline"]`)).toBeVisible();
-    await expect(page.locator(`[data-rich-ref-chip="${b1.id}"]`)).toBeVisible();
-    await expect(page.locator(`[data-rich-block-id="${b1.id}"][data-rich-variant="past_reference"]`)).toBeVisible();
-    await expect(page.locator(`[data-rich-block-id="${b2.id}"]`)).toBeVisible();
-    await expect(page.locator(`[data-rich-block-id="${bTentative.id}"]`)).toHaveCount(0);
-    await expect(page.locator(`[data-rich-ref-rejected="${bOther.id}"]`)).toBeVisible();
+    // --- Verify Declarative Interactive UI Chat Integration ---
+    await expect(page.locator('[data-rich-inline="true"]', { hasText: 'Revenue up 12%' })).toBeVisible();
+    await expect(page.locator('[data-rich-inline="true"]', { hasText: '4,200' })).toBeVisible();
+    await expect(page.locator('[data-rich-fallback="parse"]')).toBeVisible();
+    await expect(page.locator('[data-rich-inline="true"]', { hasText: 'Do Not Execute' })).toHaveCount(0);
 
     // --- Launch Path #1: Chat artifact pill -> ArtifactWorkspace (Image, Diff, Binary) ---
     await page.locator('.artifact-pill', { hasText: 'chart.png' }).first().click();

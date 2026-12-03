@@ -323,13 +323,7 @@ describe('Workspace Format Integration, Target Selection, Project Working Copy, 
       },
     };
 
-    const { block } = ctx.richContentService.createBlock({
-      userId,
-      chatId,
-      document: doc,
-      bindingState: 'unattached',
-      tentativeMessageId: null,
-    });
+    const dummyBlockId = 'removed-rich-block-id';
 
     const payloads = [
       { kind: 'rich_block' as const },
@@ -341,14 +335,14 @@ describe('Workspace Format Integration, Target Selection, Project Working Copy, 
 
     for (const payload of payloads) {
       const inspected = await client.request(
-        'POST', `/api/chats/${chatId}/rich-blocks/${block.id}/inspect-target`, payload
+        'POST', `/api/chats/${chatId}/rich-blocks/${dummyBlockId}/inspect-target`, payload
       );
       expect(inspected.status).toBe(404);
 
       const created = await client.request('POST', `/api/chats/${chatId}/edit-requests`, {
         targetKind: 'rich_block',
-        richBlockId: block.id,
-        selector: { kind: payload.kind, baseRevision: 1, blockId: block.id },
+        richBlockId: dummyBlockId,
+        selector: { kind: payload.kind, baseRevision: 1, blockId: dummyBlockId },
         instruction: `Update ${payload.kind}`,
       });
       expect(created.status).toBe(400);
@@ -437,7 +431,7 @@ describe('Workspace Format Integration, Target Selection, Project Working Copy, 
       'web/src/components/ArtifactWorkspace/modules/MermaidModule.tsx',
       'web/src/components/ArtifactWorkspace/modules/MediaModule.tsx',
       'web/src/components/ArtifactWorkspace/modules/BinaryModule.tsx',
-      'web/src/components/shared-ui/RichBlockCard.tsx',
+      'web/src/components/shared-ui/RichInlineBlock.tsx',
     ];
     const forbiddenUserStrings = /\b(PR3A|PR3B|ARCH-\d+|PIN-\d+|RICH-\d+|UX-\d+|SEC-\d+|MCP-\d+|artifact_edit|rich_create|edit_request_get)\b/;
     for (const relPath of uiFiles) {

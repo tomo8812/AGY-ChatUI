@@ -114,6 +114,7 @@ const NON_ARTIFACT_INFRA_LEAVES = new Set([
   'server/src/sync/hub.ts',
   'server/src/skills/skill-service.ts',
   'server/src/skills/builtin-skills.ts',
+  'server/src/rich/builtin-ui-rules.ts',
   'server/src/mcp/mcp-service.ts',
   'server/src/acp/env-isolation.ts',
   'server/src/acp/profile-settings.ts',

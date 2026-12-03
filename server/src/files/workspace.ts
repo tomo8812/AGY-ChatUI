@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { PreviewKind } from '../types.js';
 import mime from 'mime-types';
+import { syncBuiltinUiRulesToProfile } from '../rich/builtin-ui-rules.js';
 
 export class PathContainmentError extends Error {
   public readonly statusCode = 403;
@@ -741,9 +742,10 @@ export function ensureUserDirs(baseRoots: {
   }
 
   // Isolate XDG/tmp subdirs inside profileDir
-  for (const sub of ['.config', '.local/share', '.local/state', '.cache', '.tmp', '.gemini', '.gemini/config/skills']) {
+  for (const sub of ['.config', '.local/share', '.local/state', '.cache', '.tmp', '.gemini', '.gemini/config/skills', '.gemini/config/rules']) {
     fs.mkdirSync(path.join(profileDir, sub), { recursive: true, mode: 0o700 });
   }
+  syncBuiltinUiRulesToProfile(profileDir);
 
   return { profileDir, userWorkspaceRoot, userProjectsRoot };
 }

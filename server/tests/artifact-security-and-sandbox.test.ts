@@ -37,7 +37,7 @@ async function setupUserAndChat(extraEnv: Record<string, string> = {}) {
 
 async function connectBuiltinMcp(srv: Awaited<ReturnType<typeof createTestServer>>, userId: string, chatId: string) {
   const binding = await srv.ctx.mcpService.bindBuiltinArtifactServer(
-    { userId, chatId, tentativeTurn: () => null },
+    { userId, chatId },
     [{ scopeKind: 'chat', scopeId: chatId }]
   );
   if (!binding) throw new Error('Failed to bind builtin artifact MCP server');
@@ -256,69 +256,38 @@ describe('Artifact dependencies, immutable serving, MCP validation, and source c
     expect(directBin.artifact.relPath).toBe('uploaded.bin');
   });
 
-  it('rich_save_as_artifact and REST API reject omitted content for non-convertible formats and preserve explicit content', async () => {
+  it('POST /api/chats/:chatId/artifacts with declaredFormat validates filename, extension, and required content for save_to_artifact', async () => {
     const { srv, client, userId, chatId } = await setupUserAndChat();
-    const mcp = await connectBuiltinMcp(srv, userId, chatId);
 
-    const doc: RichDocumentV1 = {
-      schemaVersion: 1,
-      title: 'Sales Report',
-      root: { id: 'root', type: 'text', content: 'Summary' },
-    };
-    const created = srv.ctx.richContentService.createBlock({
-      userId,
-      chatId,
-      document: doc,
-      actorKind: 'ai',
-    });
-
-    // Omitting content for csv/svg/txt/code must fail with CONTENT_REQUIRED (REST & MCP)
-    for (const fmt of ['csv', 'svg', 'txt', 'code'] as const) {
+    // Omitting content when declaredFormat is set must fail with CONTENT_REQUIRED
+    for (const fmt of ['csv', 'svg', 'txt', 'code', 'md', 'json'] as const) {
       const restFail = await client.request<{ error: string }>(
         'POST',
-        `/api/chats/${chatId}/rich-blocks/${created.block.id}/save-as-artifact`,
-        { filename: `out.${fmt}`, format: fmt }
+        `/api/chats/${chatId}/artifacts`,
+        { relPath: `out.${fmt === 'code' ? 'ts' : fmt}`, declaredFormat: fmt }
       );
       expect(restFail.status).toBe(400);
       expect(restFail.data.error).toBe('CONTENT_REQUIRED');
-
-      const mcpFail = await mcp.callTool({
-        name: 'rich_save_as_artifact',
-        arguments: { blockId: created.block.id, filename: `mcp.${fmt}`, format: fmt, idempotencyKey: `k-${fmt}` },
-      });
-      expect(mcpFail.isError).toBe(true);
-      expect(JSON.stringify(mcpFail.content)).toContain('CONTENT_REQUIRED');
     }
+
+    // Format/extension mismatch must fail with FORMAT_FILENAME_MISMATCH
+    const mismatch = await client.request<{ error: string }>(
+      'POST',
+      `/api/chats/${chatId}/artifacts`,
+      { relPath: 'out.txt', declaredFormat: 'csv', content: 'a,b\n1,2\n' }
+    );
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.data.error).toBe('FORMAT_FILENAME_MISMATCH');
 
     // Explicit content for csv succeeds and writes exact CSV
     const csvOk = await client.request<{ artifact: { id: string } }>(
       'POST',
-      `/api/chats/${chatId}/rich-blocks/${created.block.id}/save-as-artifact`,
-      { filename: 'result.csv', format: 'csv', content: 'name,value\nA,10\n' }
+      `/api/chats/${chatId}/artifacts`,
+      { relPath: 'result.csv', declaredFormat: 'csv', content: 'name,value\nA,10\n' }
     );
     expect(csvOk.status).toBe(201);
     const csvBlob = srv.ctx.artifactService.getRevisionContentBlob(userId, csvOk.data.artifact.id, 1);
     expect(fs.readFileSync(csvBlob.blobPath, 'utf8')).toBe('name,value\nA,10\n');
-
-    // Omitting content for json saves valid JSON
-    const jsonOk = await client.request<{ artifact: { id: string } }>(
-      'POST',
-      `/api/chats/${chatId}/rich-blocks/${created.block.id}/save-as-artifact`,
-      { filename: 'result.json', format: 'json' }
-    );
-    expect(jsonOk.status).toBe(201);
-    const jsonBlob = srv.ctx.artifactService.getRevisionContentBlob(userId, jsonOk.data.artifact.id, 1);
-    expect(JSON.parse(fs.readFileSync(jsonBlob.blobPath, 'utf8')).title).toBe('Sales Report');
-
-    // Omitting content for md saves Markdown
-    const mdOk = await client.request<{ artifact: { id: string } }>(
-      'POST',
-      `/api/chats/${chatId}/rich-blocks/${created.block.id}/save-as-artifact`,
-      { filename: 'result.md', format: 'md' }
-    );
-    expect(mdOk.status).toBe(201);
-    const mdBlob = srv.ctx.artifactService.getRevisionContentBlob(userId, mdOk.data.artifact.id, 1);
-    expect(fs.readFileSync(mdBlob.blobPath, 'utf8')).toContain('# Sales Report');
   });
 
   it('server dynamic validation accounts chart and node_edge_diagram SVG elements against shared 10,000 ceiling', () => {

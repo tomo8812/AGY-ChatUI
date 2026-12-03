@@ -97,39 +97,29 @@ describe('Artifact non-overwrite, Rich sync ordering, target re-resolution, HTML
     const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich Chat' });
     const chatId = chatRes.data.chat.id;
 
-    // Create two rich blocks via service
-    const doc1 = {
-      schemaVersion: 1 as const,
-      title: 'Block 1',
-      root: { id: 'r1', type: 'text' as const, content: 'First' },
-    };
-    const doc2 = {
-      schemaVersion: 1 as const,
-      title: 'Block 2',
-      root: { id: 'r2', type: 'text' as const, content: 'Second' },
-    };
-    const b1 = await srv.ctx.richContentService.createBlock({
-      userId, chatId, document: doc1, title: 'Block 1',
-    });
-    const b2 = await srv.ctx.richContentService.createBlock({
-      userId, chatId, document: doc2, title: 'Block 2',
+    // Declarative UI persists in normal assistant message content and is included in sync snapshot
+    const msg = srv.ctx.db.createMessage({
+      id: 'msg-ui-1',
+      chatId,
+      userId,
+      role: 'assistant',
+      contentText: 'Summary:\n\n<ui:kpi_card label="Block 1" value="First" />\n<ui:kpi_card label="Block 2" value="Second" />',
+      status: 'completed',
     });
 
-    // B02/B04: sync snapshot includes richBlocks ordered by createdSeq
-    const snapRes = await client.request<{ activeChatDetail: { richBlocks: Array<{ id: string; createdSeq: number }> } }>(
+    const snapRes = await client.request<{ activeChatDetail: { messages: Array<{ id: string; contentText: string }> } }>(
       'GET',
       `/api/sync/snapshot?chatId=${encodeURIComponent(chatId)}`
     );
     expect(snapRes.status).toBe(200);
-    const snapRich = snapRes.data.activeChatDetail.richBlocks;
-    expect(Array.isArray(snapRich)).toBe(true);
-    expect(snapRich.map((b) => b.id)).toEqual([b1.block.id, b2.block.id]);
+    const snapMsg = snapRes.data.activeChatDetail.messages.find((m) => m.id === msg.id);
+    expect(snapMsg?.contentText).toContain('<ui:kpi_card label="Block 1" value="First" />');
 
-    // B01: save-as-artifact honors explicit content, format, and filename
+    // save_to_artifact uses standard POST /api/chats/:chatId/artifacts with declaredFormat validation
     const saveRes = await client.request<{ artifact: { id: string; filename: string } }>(
       'POST',
-      `/api/chats/${chatId}/rich-blocks/${b1.block.id}/save-as-artifact`,
-      { filename: 'draft-export.md', format: 'md', content: '# Custom Draft Content\n' }
+      `/api/chats/${chatId}/artifacts`,
+      { relPath: 'draft-export.md', declaredFormat: 'md', content: '# Custom Draft Content\n' }
     );
     expect(saveRes.status).toBe(201);
     const savedArt = saveRes.data.artifact;

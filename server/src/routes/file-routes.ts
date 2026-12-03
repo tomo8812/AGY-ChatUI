@@ -5,8 +5,9 @@ import { isArtifactError } from '../artifacts/errors.js';
 import type { AdapterOperation, TargetSelector } from '../artifacts/types.js';
 import { computeStrongEtag, formatHttpDate, isFreshRequest } from '../files/http-cache.js';
 import { resolveArtifactFile, resolveAuthorizedChatFileReference } from '../files/link-resolver.js';
-import { listWorkspaceFiles, resolveContainedExistingPath } from '../files/workspace.js';
+import { listWorkspaceFiles, resolveContainedExistingPath, validateDeclaredFormatFilename } from '../files/workspace.js';
 import { HTML_SANDBOX_CSP, injectSandboxZoomBridge } from '../files/sandbox-bridge.js';
+import { validateSafeFilename } from '../rich/rich-validator.js';
 import type { ArtifactRecord } from '../types.js';
 import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
 
@@ -271,11 +272,31 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
         contentBase64: z.string().optional(),
         createParams: z.record(z.unknown()).optional(),
         mimeType: z.string().optional(),
+        declaredFormat: z.enum(['svg', 'md', 'txt', 'csv', 'json', 'code']).optional(),
         idempotencyKey: z.string().min(1).max(200).optional(),
         operationSummary: z.string().max(300).optional(),
       })
       .safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT' });
+
+    let resolvedMimeType = parsed.data.mimeType;
+    if (parsed.data.declaredFormat) {
+      if (!validateSafeFilename(parsed.data.relPath)) {
+        return reply.code(400).send({ error: 'INVALID_FILENAME', message: '保存ファイル名が不正です。' });
+      }
+      if (parsed.data.content === undefined && parsed.data.contentBase64 === undefined) {
+        return reply.code(400).send({ error: 'CONTENT_REQUIRED', message: '保存する内容を指定してください。' });
+      }
+      const formatCheck = validateDeclaredFormatFilename(parsed.data.declaredFormat, parsed.data.relPath);
+      if (!formatCheck.ok) {
+        return reply.code(400).send({
+          error: 'FORMAT_FILENAME_MISMATCH',
+          message: formatCheck.message,
+          details: { format: parsed.data.declaredFormat, filename: parsed.data.relPath },
+        });
+      }
+      resolvedMimeType = resolvedMimeType ?? formatCheck.mimeType;
+    }
 
     try {
       const contentBuf =
@@ -289,7 +310,7 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
         scopeKind: 'chat',
         chatId,
         relPath: parsed.data.relPath,
-        mimeType: parsed.data.mimeType,
+        mimeType: resolvedMimeType,
         content: contentBuf,
         createParams: parsed.data.createParams,
         actorKind: 'user',

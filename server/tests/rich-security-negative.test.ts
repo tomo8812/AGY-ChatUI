@@ -675,115 +675,53 @@ describe('Lightweight Rich UI Core Security & Negative Self-Tests (NEG-06..NEG-0
     const chat2 = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Chat 2' })).data.chat.id;
     const bobChat = (await bob.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Bob Chat' })).data.chat.id;
 
-    // Verify Pure-JS capabilities work in Base ChatUI without bwrap
-    const capRes = await alice.request<{ runtimeMode: string; requiresBwrap: boolean }>('GET', '/api/rich/capabilities');
-    expect(capRes.status).toBe(200);
-    expect(capRes.data.runtimeMode).toBe('pure_js');
-    expect(capRes.data.requiresBwrap).toBe(false);
+    // Abolished /api/rich/capabilities endpoint must return 404
+    const capRes = await alice.request('GET', '/api/rich/capabilities');
+    expect(capRes.status).toBe(404);
 
-    // Create assistant message in chat1 to test 2-layer binding invariant
-    const assistantMsg = srv.ctx.db.createMessage({
-      id: 'msg-assist-1',
-      chatId: chat1,
-      userId: aliceId,
-      role: 'assistant',
-      contentText: 'Answer',
-      status: 'streaming',
-    });
+    // Abolished /rich-blocks endpoints must return 404
+    expect((await alice.request('GET', `/api/chats/${chat1}/rich-blocks`)).status).toBe(404);
+    expect((await alice.request('POST', `/api/chats/${chat1}/rich-blocks`, { document: makeValidDoc() })).status).toBe(404);
 
-    // 1. Create block with tentativeMessageId -> MUST remain tentative_sole_turn, confirmedMessageId=null, NOT in message.richBlockIds!
-    const created = srv.ctx.richContentService.createBlock({
-      userId: aliceId,
-      chatId: chat1,
-      document: makeValidDoc(),
-      tentativeMessageId: assistantMsg.id,
-      actorKind: 'ai',
-    });
-    expect(created.block.bindingState).toBe('tentative_sole_turn');
-    expect(created.block.confirmedMessageId).toBeNull();
-    expect(created.block.tentativeMessageId).toBe(assistantMsg.id);
-    expect(created.referenceUrl).toBe(`agy-rich://${created.block.id}`);
-    expect(srv.ctx.db.getMessage(aliceId, assistantMsg.id)!.richBlockIds).toEqual([]);
-
-    // 2. Cross-chat and cross-user access to block MUST be rejected (NEG-09 / SEC-09)
-    const crossChat = await alice.request('GET', `/api/chats/${chat2}/rich-blocks/${created.block.id}`);
-    expect(crossChat.status).toBe(404);
-    const crossUser = await bob.request('GET', `/api/chats/${bobChat}/rich-blocks/${created.block.id}`);
-    expect(crossUser.status).toBe(404);
-    const ownChat = await alice.request<{ block: { id: string } }>('GET', `/api/chats/${chat1}/rich-blocks/${created.block.id}`);
-    expect(ownChat.status).toBe(200);
-    expect(ownChat.data.block.id).toBe(created.block.id);
-
-    // 3. Only explicit ACP tool_call_update confirmation promotes to confirmed_by_tool_call and updates messages.rich_block_ids_json
-    const confirmed = srv.ctx.richContentService.confirmBlockBinding({
-      userId: aliceId,
-      chatId: chat1,
-      blockId: created.block.id,
-      messageId: assistantMsg.id,
-      toolCallId: 'tc-rich-create-1',
-    });
-    expect(confirmed?.bindingState).toBe('confirmed_by_tool_call');
-    expect(confirmed?.confirmedMessageId).toBe(assistantMsg.id);
-    expect(srv.ctx.db.getMessage(aliceId, assistantMsg.id)!.richBlockIds).toEqual([created.block.id]);
-
-    // 4. Abolished PATCH update endpoint returns 404; explicit save-as-artifact through ArtifactService remains supported
-    const removedPatch = await alice.request('PATCH', `/api/chats/${chat1}/rich-blocks/${created.block.id}`, {
-      patchState: { rate: 8 },
-    });
-    expect(removedPatch.status).toBe(404);
-
+    // Explicit save_to_artifact through standard ArtifactService route remains supported & scoped
     const savedArt = await alice.request<{ artifact: { id: string; relPath: string; revision: number } }>(
       'POST',
-      `/api/chats/${chat1}/rich-blocks/${created.block.id}/save-as-artifact`,
-      { filename: 'simulation.json', format: 'json' }
+      `/api/chats/${chat1}/artifacts`,
+      { relPath: 'simulation.json', declaredFormat: 'json', content: JSON.stringify(makeValidDoc(), null, 2) }
     );
     expect(savedArt.status).toBe(201);
     expect(savedArt.data.artifact.relPath).toBe('simulation.json');
     expect(savedArt.data.artifact.revision).toBe(1);
+
+    // Cross-user access to saved artifact is rejected
+    const crossUserArt = await bob.request('GET', `/api/files/${savedArt.data.artifact.id}`);
+    expect(crossUserArt.status).toBe(404);
   }, 15_000);
 
-  it('PERF-05: persists rich answers without a dedicated per-user storage quota and cascades deletion with chat history', async () => {
+  it('PERF-05: declarative UI persists inside normal chat messages without dedicated tables and cascades deletion with chat history', async () => {
     const srv = await createTestServer({ sandboxMode: 'off' });
     cleanups.push(srv.cleanup);
 
     const { client: alice, userId: aliceId } = await registerAndSeedAgy(srv, 'rich_lifecycle_alice', 'lifecycle-code');
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich Lifecycle Chat' })).data.chat.id;
 
-    const makePaddedDoc = (tag: string) => ({
-      ...makeValidDoc(),
-      title: `Rich Answer ${tag}`,
-      root: {
-        id: 'root',
-        type: 'card' as const,
-        children: [
-          {
-            id: 't1',
-            type: 'text' as const,
-            content: `${tag}:${'A'.repeat(16_000)}`,
-          },
-        ],
-      },
-    });
-
-    // Multiple rich answers persist freely like normal chat answers without quota rejection or revision tables
-    const ids: string[] = [];
+    // Multiple declarative UI answers persist freely as ordinary assistant messages
     for (let i = 1; i <= 5; i++) {
-      const created = srv.ctx.richContentService.createBlock({
-        userId: aliceId,
+      srv.ctx.db.createMessage({
+        id: `msg-decl-${i}`,
         chatId,
-        document: makePaddedDoc(`a${i}`),
-        actorKind: 'ai',
+        userId: aliceId,
+        role: 'assistant',
+        contentText: `Answer ${i}\n\n<ui:kpi_card label="Metric ${i}" value="${i * 100}" />`,
+        status: 'completed',
       });
-      ids.push(created.block.id);
     }
-    expect(srv.ctx.richContentService.listBlocksForChat(aliceId, chatId)).toHaveLength(5);
+    expect(srv.ctx.db.listMessages(aliceId, chatId)).toHaveLength(5);
 
-    // Deleting the chat removes its rich blocks alongside normal chat messages
+    // Deleting the chat removes all messages (including declarative UI) via standard cascade
     const delRes = await alice.request('DELETE', `/api/chats/${chatId}`);
     expect(delRes.status).toBe(200);
-    for (const id of ids) {
-      expect(srv.ctx.richContentService.getBlock(aliceId, chatId, id)).toBeNull();
-    }
+    expect(srv.ctx.db.listMessages(aliceId, chatId)).toHaveLength(0);
   });
 });
 

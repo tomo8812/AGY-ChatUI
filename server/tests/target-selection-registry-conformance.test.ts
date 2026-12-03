@@ -83,9 +83,6 @@ describe('Target Selection Registry & Revised §5.2 / §4.2 Conformance', () => 
       }
     }
 
-    const richCaps = srv.ctx.richContentService.getCapabilities();
-    expect('targetSelectors' in richCaps).toBe(false);
-    expect(richCaps.sideEffectActions).not.toContain('start_pin_edit');
     expect(TARGET_SELECTOR_REGISTRY).toHaveLength(24);
   });
 

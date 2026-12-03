@@ -19,7 +19,7 @@ import { EditRequestService } from './edit-requests/edit-request-service.js';
 import { McpService } from './mcp/mcp-service.js';
 import { BuiltinArtifactMcpServer } from './mcp/builtin-artifact-mcp.js';
 import { PushNotificationService } from './notifications/web-push.js';
-import { RichContentService } from './rich/rich-content-service.js';
+import { syncBuiltinUiRulesToProfile } from './rich/builtin-ui-rules.js';
 import { registerAuthRoutes, requireAuth } from './routes/auth-routes.js';
 import { registerChatRoutes } from './routes/chat-routes.js';
 import { registerEditRequestRoutes } from './routes/edit-request-routes.js';
@@ -28,7 +28,6 @@ import { registerMcpRoutes } from './routes/mcp-routes.js';
 import { registerNotificationRoutes } from './routes/notification-routes.js';
 import { registerProjectRoutes } from './routes/project-routes.js';
 import { registerQuotaRoutes } from './routes/quota-routes.js';
-import { registerRichRoutes } from './routes/rich-routes.js';
 import { registerSkillRoutes } from './routes/skill-routes.js';
 import { SkillService } from './skills/skill-service.js';
 import { SyncHub } from './sync/hub.js';
@@ -41,7 +40,6 @@ export interface AppContext {
   db: AppDatabase;
   hub: SyncHub;
   artifactService: ArtifactService;
-  richContentService: RichContentService;
   editRequestService: EditRequestService;
   acp: AcpClientManager;
   agyAuth: AgyAuthManager;
@@ -76,13 +74,12 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   const hub = new SyncHub(db, buildId, buildInfo.version);
   const artifactService = new ArtifactService(config, db, hub);
   await artifactService.recoverOnStartup();
-  const richContentService = new RichContentService(config, db, hub, artifactService);
   const editRequestService = new EditRequestService(db, hub, artifactService);
 
   const pushService = new PushNotificationService(config, db, hub);
   const quotaService = new QuotaService(config, db, hub);
   const skillService = new SkillService(config, db, hub);
-  const builtinMcp = new BuiltinArtifactMcpServer(db, artifactService, editRequestService, richContentService);
+  const builtinMcp = new BuiltinArtifactMcpServer(db, artifactService, editRequestService);
   const mcpService = new McpService(config, db, hub, builtinMcp);
   const acp = new AcpClientManager(config, db, hub, artifactService, skillService, pushService, mcpService);
   const agyAuth = new AgyAuthManager(config, db, hub, acp);
@@ -101,6 +98,11 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
       mcpService.syncAllSharedMcpPermissionsToProfile(profileDir);
     } catch (err) {
       app.log.error({ err, profileDir }, 'Failed to initialize Antigravity profile settings');
+    }
+    try {
+      syncBuiltinUiRulesToProfile(profileDir);
+    } catch (err) {
+      app.log.error({ err, profileDir }, 'Failed to sync built-in UI rules to profile');
     }
     try {
       const migration = skillService.syncBuiltinSkillsToProfile(profileDir);
@@ -159,7 +161,6 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     hub,
     agyAuth,
     artifactService,
-    richContentService,
     editRequestService,
   };
 
@@ -167,7 +168,6 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   await registerProjectRoutes(app, { ...sharedRouteDeps, acp });
   await registerChatRoutes(app, { ...sharedRouteDeps, acp, scheduler, skillService });
   await registerFileRoutes(app, sharedRouteDeps);
-  await registerRichRoutes(app, { ...sharedRouteDeps, richContentService });
   await registerEditRequestRoutes(app, { ...sharedRouteDeps, editRequestService, scheduler });
   await registerQuotaRoutes(app, { ...sharedRouteDeps, quotaService });
   await registerNotificationRoutes(app, { ...sharedRouteDeps, pushService });
@@ -314,7 +314,6 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     db,
     hub,
     artifactService,
-    richContentService,
     editRequestService,
     acp,
     agyAuth,

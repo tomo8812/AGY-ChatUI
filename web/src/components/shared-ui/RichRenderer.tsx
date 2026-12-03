@@ -1,7 +1,7 @@
 import React, { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import DOMPurify from 'dompurify';
 import katex from 'katex';
-import type { RichBlockRecord, RichDocumentV1, RichNode, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
+import type { RichDocumentV1, RichNode, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
 import { countEmbeddedSvgElementsInMarkup } from '../../../../shared/rich-svg-accounting';
 import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
@@ -202,7 +202,6 @@ export interface RichRendererProps {
   chatId: string;
   artifacts?: readonly ArtifactRecord[];
   actions?: ArtifactHost;
-  uiStateSnapshot?: RichBlockRecord['uiStateSnapshot'];
 }
 const noArtifacts:readonly ArtifactRecord[]=[];
 const noActions:ArtifactHost={};
@@ -373,14 +372,13 @@ function RichTitle({value,store,accounting}:{value:RichDocumentV1['title'];store
   const cycle=accounting.beginScope('title',keys);
   return value?<div className="rich-document-title">{text(evaluate(value,store.context(),cycle))}</div>:null;
 }
-function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,actions=noActions,uiStateSnapshot}:RichRendererProps){
+function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,actions=noActions}:RichRendererProps){
   const theme=useTheme();
   const authorized=useMemo(()=>new Map(artifacts.filter(a=>a.userId===userId&&a.chatId===chatId).map(a=>[a.id,a])),[artifacts,userId,chatId]);
   // Revision changes to an authorized file must not reset unrelated local control state.
   const authKey=useMemo(()=>JSON.stringify([...authorized.keys()].sort()),[authorized]);
   const docKey=useMemo(()=>JSON.stringify(doc),[doc]);
-  const snapshotKey=useMemo(()=>JSON.stringify(uiStateSnapshot??null),[uiStateSnapshot]);
-  const store=useMemo(()=>new RichStateStore(JSON.parse(docKey) as RichDocumentV1,JSON.parse(authKey) as string[],theme,JSON.parse(snapshotKey)),[docKey,authKey,userId,chatId,snapshotKey]);
+  const store=useMemo(()=>new RichStateStore(JSON.parse(docKey) as RichDocumentV1,JSON.parse(authKey) as string[],theme),[docKey,authKey,userId,chatId]);
   const accounting=useMemo(()=>new BlockRenderAccounting(),[store]);
   useLayoutEffect(()=>store.subscribeBeforeNotify(changedKeys=>accounting.invalidateKeys(changedKeys)),[store,accounting]);
   const [error,setError]=useState<string|null>(null);

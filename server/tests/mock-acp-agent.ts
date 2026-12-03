@@ -527,19 +527,7 @@ function runAcpServer(): void {
         return { stopReason: 'cancelled' as const };
       }
 
-      if (promptText.includes('[MCP_RICH_FLUSH]') && state.pendingMcpReceipt) {
-        const receipt = state.pendingMcpReceipt;
-        state.pendingMcpReceipt = undefined;
-        await sendUpdate({
-          sessionId: state.id,
-          update: { sessionUpdate: 'tool_call_update', status: 'completed', ...receipt },
-        });
-        return { stopReason: 'end_turn' as const };
-      }
-
-      const richMode = /\[MCP_RICH_(CREATE|UNATTACHED|DEFER|CHILD|UNTRACKED|CANCEL_WAIT)\]/.exec(promptText)?.[1];
-      const richReference = /\[MCP_RICH_REFERENCE:([a-f0-9-]{36})\]/.exec(promptText)?.[1];
-      if (richMode || richReference) {
+      if (promptText.includes('[MCP_ARTIFACT_CREATE]')) {
         const servers = state.mcpServers as Array<{
           name?: string; url?: string; headers?: Array<{ name: string; value: string }>;
         }>;
@@ -551,57 +539,26 @@ function runAcpServer(): void {
         }));
         try {
           const { tools } = await mcp.listTools();
-          if (tools.length !== 21) throw new Error('The built-in server did not advertise 21 tools');
-          if (richReference) {
-            const result = await mcp.callTool({ name: 'rich_get', arguments: { blockId: richReference } });
-            const content = result.content as Array<{ text?: string }>;
-            const block = !result.isError && JSON.parse(content[0].text ?? '{}');
-            const text = block && block.id === richReference
-              ? `${state.restoreMethod ?? 'initial'}: agy-rich://${richReference}`
-              : 'Rich reference denied';
-            await sendUpdate({ sessionId: state.id, update: {
-              sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },
-            } });
-            return { stopReason: 'end_turn' as const };
-          }
+          if (tools.length !== 16) throw new Error(`Expected 16 built-in tools, got ${tools.length}`);
           const toolCallId = randomUUID();
-          const title = 'Create a rich document';
-          const name = 'mcp(agy_artifact/rich_create)';
-          const childId = richMode === 'CHILD' || richMode === 'UNTRACKED' ? `${state.id}-mcp-child` : null;
-          if (richMode === 'CHILD' && childId) {
-            await sendUpdate({
-              sessionId: state.id,
-              update: { sessionUpdate: 'subagent_update', sessionId: childId, title: 'MCP worker', state: { state: 'running' } },
-            });
-          }
-          if (richMode !== 'UNTRACKED') {
-            await sendUpdate({
-              sessionId: childId ?? state.id,
-              update: { sessionUpdate: 'tool_call', toolCallId, name, title, status: 'in_progress' },
-            });
-          }
-          const result = await mcp.callTool({ name: 'rich_create', arguments: {
-            document: { schemaVersion: 1, root: { type: 'markdown', id: 'sample', content: 'MCP fixture' } },
-          } });
+          const name = 'mcp(agy_artifact/artifact_create)';
+          await sendUpdate({
+            sessionId: state.id,
+            update: { sessionUpdate: 'tool_call', toolCallId, name, title: 'Create artifact', status: 'in_progress' },
+          });
+          const result = await mcp.callTool({
+            name: 'artifact_create',
+            arguments: {
+              relPath: 'mcp-fixture.md',
+              content: '# Created via Built-in MCP\n',
+              idempotencyKey: `mcp-fixture-${state.id}`,
+            },
+          });
           if (result.isError) throw new Error(JSON.stringify(result.content));
-          const receipt = { toolCallId, name, rawOutput: result };
-          if (richMode === 'DEFER') {
-            state.pendingMcpReceipt = receipt;
-          } else if (richMode === 'CANCEL_WAIT') {
-            for (let tick = 0; tick < 120 && !state.cancelled; tick++) await delay(40);
-            return { stopReason: state.cancelled ? 'cancelled' as const : 'end_turn' as const };
-          } else if (richMode !== 'UNATTACHED') {
-            await sendUpdate({
-              sessionId: childId ?? state.id,
-              update: { sessionUpdate: 'tool_call_update', status: 'completed', ...receipt },
-            });
-          }
-          if (richMode === 'CHILD' && childId) {
-            await sendUpdate({
-              sessionId: state.id,
-              update: { sessionUpdate: 'subagent_update', sessionId: childId, state: { state: 'idle' } },
-            });
-          }
+          await sendUpdate({
+            sessionId: state.id,
+            update: { sessionUpdate: 'tool_call_update', status: 'completed', toolCallId, name, rawOutput: result },
+          });
         } finally {
           await mcp.close();
         }

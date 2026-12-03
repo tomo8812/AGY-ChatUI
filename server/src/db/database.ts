@@ -4,12 +4,6 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { detectMimeAndPreviewKind } from '../files/workspace.js';
 import type {
-  RichBindingState,
-  RichBlockRecord,
-  RichDocumentV1,
-  RichStateValue,
-} from '../../../shared/rich-schema.js';
-import type {
   AgyAuthMethod,
   AgyAuthStatus,
   AgyProfile,
@@ -504,30 +498,6 @@ export class AppDatabase {
         updated_at INTEGER NOT NULL
       );
 
-      CREATE TABLE IF NOT EXISTS rich_blocks (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
-        confirmed_message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
-        tentative_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
-        run_id TEXT,
-        tool_call_id TEXT,
-        binding_state TEXT NOT NULL DEFAULT 'unattached',
-        created_seq INTEGER NOT NULL DEFAULT 0,
-        schema_version INTEGER NOT NULL DEFAULT 1,
-        title TEXT NOT NULL DEFAULT '',
-        document_json TEXT NOT NULL,
-        ui_state_snapshot_json TEXT,
-        referenced_artifact_ids_json TEXT NOT NULL DEFAULT '[]',
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        CHECK (
-          (binding_state = 'confirmed_by_tool_call' AND confirmed_message_id IS NOT NULL AND tool_call_id IS NOT NULL)
-          OR (binding_state != 'confirmed_by_tool_call' AND confirmed_message_id IS NULL)
-        )
-      );
-      CREATE INDEX IF NOT EXISTS idx_rich_blocks_chat_confirmed_msg ON rich_blocks(chat_id, confirmed_message_id, created_seq);
-
       CREATE TABLE IF NOT EXISTS quota_snapshots (
         user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         status TEXT NOT NULL,
@@ -685,12 +655,6 @@ export class AppDatabase {
         ALTER TABLE pending_elicitations_new RENAME TO pending_elicitations;
         PRAGMA foreign_keys = ON;
       `);
-    }
-
-    // Add messages.rich_block_ids_json if absent
-    const msgColsPost = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>;
-    if (!msgColsPost.some((col) => col.name === 'rich_block_ids_json')) {
-      this.db.exec("ALTER TABLE messages ADD COLUMN rich_block_ids_json TEXT NOT NULL DEFAULT '[]';");
     }
 
     // Migrate legacy artifacts table (which had chat_id NOT NULL and lacked scope_kind/lifecycle_state/revision)
@@ -1703,7 +1667,6 @@ export class AppDatabase {
 
   private mapMessage(r: Record<string, unknown>): MessageRecord {
     const rawSessionMessages = r.session_messages_json ? String(r.session_messages_json) : '[]';
-    const rawRichBlockIds = r.rich_block_ids_json ? String(r.rich_block_ids_json) : '[]';
     return {
       id: String(r.id),
       chatId: String(r.chat_id),
@@ -1717,23 +1680,12 @@ export class AppDatabase {
       sessionMessages: JSON.parse(rawSessionMessages) as SessionMessageItem[],
       attachments: JSON.parse(String(r.attachments_json)) as AttachmentRef[],
       artifactIds: JSON.parse(String(r.artifact_refs_json)) as string[],
-      richBlockIds: JSON.parse(rawRichBlockIds) as string[],
       status: r.status as MessageRecord['status'],
       runId: r.run_id ? String(r.run_id) : null,
       errorMessage: r.error_message ? String(r.error_message) : null,
       createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
     };
-  }
-
-  syncConfirmedRichBlocksForMessageInTx(userId: string, messageId: string, now: number): void {
-    const ids = this.db.prepare(`
-      SELECT id FROM rich_blocks
-      WHERE user_id = ? AND confirmed_message_id = ? AND binding_state = 'confirmed_by_tool_call'
-      ORDER BY created_seq
-    `).all(userId, messageId) as Array<{ id: string }>;
-    this.db.prepare('UPDATE messages SET rich_block_ids_json = ?, updated_at = ? WHERE id = ? AND user_id = ?')
-      .run(JSON.stringify(ids.map(({ id }) => id)), now, messageId, userId);
   }
 
   // ---- Runs & Permissions ----
@@ -2619,36 +2571,6 @@ export class AppDatabase {
   /**
    * Single read transaction returning consistent snapshotUserSeq and entity state for full WS resync.
    */
-  listRichBlocksForChat(userId: string, chatId: string): RichBlockRecord[] {
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM rich_blocks
-         WHERE user_id = ? AND chat_id = ?
-         ORDER BY created_seq ASC, created_at ASC, id ASC`
-      )
-      .all(userId, chatId) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      userId: String(r.user_id),
-      chatId: String(r.chat_id),
-      confirmedMessageId: r.confirmed_message_id ? String(r.confirmed_message_id) : null,
-      tentativeMessageId: r.tentative_message_id ? String(r.tentative_message_id) : null,
-      runId: r.run_id ? String(r.run_id) : null,
-      toolCallId: r.tool_call_id ? String(r.tool_call_id) : null,
-      bindingState: String(r.binding_state) as RichBindingState,
-      createdSeq: Number(r.created_seq),
-      schemaVersion: Number(r.schema_version),
-      title: String(r.title ?? ''),
-      document: JSON.parse(String(r.document_json)) as RichDocumentV1,
-      uiStateSnapshot: r.ui_state_snapshot_json
-        ? (JSON.parse(String(r.ui_state_snapshot_json)) as Record<string, RichStateValue>)
-        : null,
-      referencedArtifactIds: JSON.parse(String(r.referenced_artifact_ids_json ?? '[]')) as string[],
-      createdAt: Number(r.created_at),
-      updatedAt: Number(r.updated_at),
-    }));
-  }
-
   getSyncSnapshot(userId: string, activeChatId?: string) {
     this.db.exec('BEGIN;');
     try {
@@ -2679,7 +2601,6 @@ export class AppDatabase {
         chat: activeChat,
         messages: this.listMessages(userId, activeChat.id),
         artifacts: this.listArtifactsForChat(userId, activeChat.id),
-        richBlocks: this.listRichBlocksForChat(userId, activeChat.id),
         pendingPermissions: this.listPendingPermissionsForChat(userId, activeChat.id),
         pendingElicitations: this.listPendingElicitationsForChat(userId, activeChat.id),
         activeRun: activeRuns.get(activeChat.id) ?? null,

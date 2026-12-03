@@ -1,6 +1,6 @@
-# AGY ChatUI Artifact Platform・対象指定編集・軽量リッチ UI アーキテクチャ仕様書
+# AGY ChatUI Artifact Platform・対象指定編集・宣言型インタラクティブ UI アーキテクチャ仕様書
 
-本書は、`tomo8812/AGY-ChatUI` における統合 Artifact 管理・対象指定型 AI 編集依頼・軽量リッチ UI 基盤・内蔵 Artifact MCP サーバー（21 ツール）の最終アーキテクチャを定義する。
+本書は、`tomo8812/AGY-ChatUI` における統合 Artifact 管理・対象指定型 AI 編集依頼・宣言型インタラクティブ UI 基盤・内蔵 Artifact MCP サーバー（16 ツール）の最終アーキテクチャを定義する。
 
 ---
 
@@ -8,7 +8,7 @@
 
 AGY-ChatUI は **Antigravity（`agy acp`）本来の挙動を一切独自制御しない透過的 ChatUI** である。
 
-- **ネイティブ ACP の忠実な透過**: プロンプト注入、応答本文改変、独自タイマーによるターン制御・強制終了・推測昇格を行わない。
+- **ネイティブ ACP の忠実な透過**: プロンプト注入、応答本文改変、独自タイマーによるターン制御・強制終了・推測昇格を行わない。インタラクティブ UI の仕様提供は Antigravity ネイティブの Global Rules（`.gemini/config/rules/agy-chatui-ui.md`, `trigger: always_on`）に委任する。
 - **テレメトリ無効化の徹底**: ChatUI 管理の `agy acp` 起動時は常に `--disable-telemetry` を付与する（`server/src/acp/client-manager.ts`）。
 - **明確な責務境界**: ChatUI はマルチユーザー隔離、リソース上限付きキューイング（`ExecutionScheduler` / `ResourceGovernor`）、ユーザー設定済み権限応答、永続化・同期、UI 描画・トランスポートのみを担当する。
 
@@ -18,9 +18,10 @@ AGY-ChatUI は **Antigravity（`agy acp`）本来の挙動を一切独自制御�
 
 ```text
 Browser (React + Vite, React.lazy コード分割)
- ├─ ChatView / MarkdownContent ──▶ shared-ui (RichBlockCard, RichStateStore, RichRenderer,
- │                                            RichChartRenderer, NodeEdgeDiagram, SvgSceneRenderer,
- │                                            PdfCanvasCore, SourceEditor, PinModeToolbar, SpatialPinOverlay)
+ ├─ ChatView / MarkdownContent ──▶ shared/rich-declarative-parser.ts
+ │                                 └─ shared-ui (RichInlineBlock, RichStateStore, RichRenderer,
+ │                                               RichChartRenderer, NodeEdgeDiagram, SvgSceneRenderer,
+ │                                               PdfCanvasCore, SourceEditor, PinModeToolbar, SpatialPinOverlay)
  └─ ArtifactWorkspace (共通シェル: WorkspaceShell, UnifiedViewerZoomShell,
                        HistoryDrawer, EditRequestPanel, ConflictResolverDialog)
       └─ modules/registry.ts (唯一のコンポジションルート)
@@ -28,8 +29,9 @@ Browser (React + Vite, React.lazy コード分割)
                                  Markdown/Code Source, Diff, Mermaid, Media, Binary)
 
 Server (Node.js / Fastify + WebSocket SyncHub + SQLite WAL/FULL)
- ├─ REST Routes (file-routes, project-routes, rich-routes, edit-request-routes)
- ├─ BuiltinArtifactMcpServer (127.0.0.1 Streamable HTTP, Bearer + Origin 403, 21 tools)
+ ├─ Profile Init / Env Isolation ──▶ Builtin Global Rules (.gemini/config/rules/agy-chatui-ui.md, always_on)
+ ├─ REST Routes (file-routes, project-routes, edit-request-routes)
+ ├─ BuiltinArtifactMcpServer (127.0.0.1 Streamable HTTP, Bearer + Origin 403, 16 tools)
  │      ▼ すべての永続化・ファイル操作・同期イベントはゲートウェイへ一本化
  ├─ ArtifactService (唯一の Artifact 永続化・版管理・同期ゲートウェイ)
  │   ├─ FormatAdapterRegistry (14 形式アダプター、アダプター間相互依存 0)
@@ -42,8 +44,7 @@ Server (Node.js / Fastify + WebSocket SyncHub + SQLite WAL/FULL)
  │   └─ DocWorkerSandbox (bubblewrap `--unshare-net` + RLIMIT)
  │        ├─ server/scripts/artifact_doc_worker.py (OOXML/PDF/画像/メディア処理)
  │        └─ server/scripts/artifact_web_renderer.mjs (Artifact HTML/Mermaid 描画)
- ├─ EditRequestService (対象指定依頼管理・TargetSelector 登録表・再解決エンジン)
- └─ RichContentService (Pure-JS 検証・評価・保存・2 層 ACP ターン関連付け)
+ └─ EditRequestService (対象指定依頼管理・TargetSelector 登録表・再解決エンジン)
 ```
 
 ---
@@ -52,7 +53,7 @@ Server (Node.js / Fastify + WebSocket SyncHub + SQLite WAL/FULL)
 
 ### 3.1 単一データベース構成（`server/src/db/database.ts`）
 
-SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;` で動作し、独立した MCP 専用 DB は持たない。
+SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;` で動作し、独立した MCP 専用 DB やインタラクティブ UI 専用テーブルは持たない（UI 宣言は通常のチャット回答本文として `messages` テーブルに保存・復元される）。
 
 | テーブル群 | 主な役割 |
 | --- | --- |
@@ -62,7 +63,6 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 | `artifact_idempotency` | `idempotencyKey` の処理中/確定済みレスポンスと再返却時権限検証メタデータ |
 | `artifact_revision_deps`, `artifact_dep_propagation_queue`, `artifact_restore_batches`, `artifact_restore_batch_items` | 依存マニフェスト・永続伝播キュー・依存込みバッチ復元（`failed_partial` 時の未復元親伝播を含む） |
 | `ai_edit_requests` | ファイル対象指定型 AI 編集依頼（`target_kind = 'artifact'`、`selector_json`, `status`: `draft` / `sent` / `applied_unverified` / `resolved` / `needs_review` / `stale`） |
-| `rich_blocks` | 軽量リッチ UI ブロックの生成データ永続化（通常チャット履歴と同等の保持・削除、専用版管理・容量制限なし）と 2 層ターン関連付け（`run_id`, `tool_call_id`, `confirmed_message_id`, `binding_state`） |
 | `sync_events` | ユーザー単位単調連番 `user_seq` による Outbox / WebSocket 再同期イベントログ |
 
 ### 3.2 同一 FS ステージング・`T0`〜`T7` 永続化・復旧マトリクス
@@ -108,15 +108,15 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ---
 
-## 6. 軽量リッチ UI 基盤と 2 層 ACP ターン関連付け
+## 6. ネイティブ宣言型インタラクティブ UI 基盤
 
-- **通常のチャット回答としての扱い**: リッチ回答の生成データは通常のチャット履歴と同等に保存・保持・削除し、再表示時は生成データからブラウザで描画する。既存回答の書き換え・対象指定編集・専用の版管理/復元・ユーザー別専用保存容量上限は設けず、修正依頼は通常チャットで新規回答を生成する。
-- **宣言的スキーマと Pure-TS AST 評価 (`shared/rich-schema.ts`, `server/src/rich/rich-validator.ts`, `web/src/components/shared-ui/RichExprEvaluator.ts`)**: `eval` / `new Function` / 任意 `<script>` / 外部画像 URL 取得を軽量リッチ UI 経路で完全遮断する。
+- **内蔵 Global Rules によるモデル仕様提供 (`server/src/rich/builtin-ui-rules.ts`, `server/src/rich/rich-mcp-contract.ts`)**: `shared/rich-schema.ts`・`rich-mcp-contract.ts`・`rich-validator.ts` を単一情報源（SSOT）として `.gemini/config/rules/agy-chatui-ui.md`（YAML frontmatter `trigger: always_on`）を生成し、プロファイル初期化・起動時同期・隔離環境起動時にユーザープロファイルへ原子配置する（ユーザー自身の Rules には一切干渉しない）。プロンプト注入・ターン追加メッセージ・UI 生成専用 MCP ツールは使用せず、利用判断とコンテキスト管理を Antigravity に委任する。
+- **宣言構文・ストリーミング解析 (`shared/rich-declarative-parser.ts`, `web/src/components/MarkdownContent.tsx`, `web/src/components/shared-ui/RichInlineBlock.tsx`)**: 通常のアシスタント Markdown 回答内に `<ui:...>`（単独コンポーネント）および `<ui state={...} computed={...} sources={...}>...</ui>`（状態スコープ）を直接混在でき、ストリーミング中は成立した範囲から順次描画し、未完成の末尾タグのみ描画を保留する。コードフェンス・インラインコード・数式ブロック・ユーザー入力・ツールログ内のタグは UI として解釈しない。固定の外枠カードで囲まず文章と自然に混在させ、不正構文は該当箇所のみ局所フォールバックする。
+- **通常のチャット回答としての保存・復元**: UI 宣言は通常文章と同じ `messages` テーブルで保存・復元され、専用 DB テーブル・専用 REST API・`agy-rich://` 参照 URL を持たない。操作中の状態はブラウザ内（`RichStateStore`）で保持し、再表示時は宣言の初期状態から描画する。
+- **宣言的スキーマと Pure-TS AST 評価 (`shared/rich-schema.ts`, `server/src/rich/rich-validator.ts`, `web/src/components/shared-ui/RichExprEvaluator.ts`)**: 全 56 コンポーネント・9 アクションを維持し、`eval` / `new Function` / 任意 `<script>` / 外部画像 URL 取得を完全遮断する。
 - **静的＋動的上限と評価後検証**: 静的検証（JSON ≤ 4MB、静的ノード ≤ 2,000、ツリー深度 ≤ 32、`repeat` 入れ子深度 ≤ 5、配列点数 ≤ 50,000、静的 SVG 要素 ≤ 5,000、式長 ≤ 4,096 文字）および `computed` 循環参照検出（`400 RICH_COMPUTED_CYCLE`）に加え、展開後 10,000 ノード・10,000 SVG 要素・100,000 AST ステップ・2MB 状態の動的上限、および式評価後の SVG / URL / アクション引数検証（Post-Evaluation Validation）を強制する。
 - **クライアント完結状態管理 (`RichStateStore.ts`)**: 状態キー単位・プロジェクション単位購読により、スライダー・タブ・ソート・式再計算・テーマ切替時にサーバー通信・LLM 要求を 0 件に保つ。
-- **副作用アクション分離 (`RichActionRunner.ts`)**: `onChange`・選択・状態復元からの `RichSideEffectAction` 発火を遮断し、ユーザーの明示クリック/送信時のみ検証付きで実行する。
-- **2 層 ACP ターン関連付け**: `confirmed_by_tool_call`（`confirmed_message_id` 非 NULL）のみ回答直下へ自動添付し、`tentative_sole_turn` / `unattached` は推測昇格・自動添付しない。他ユーザー/他チャット `agy-rich://<blockId>` 参照はサーバー・クライアント双方で無条件拒否する。
-- **モデル向け常時スキーマ・利用指針提供 (`server/src/rich/rich-mcp-contract.ts`)**: 内蔵 MCP サーバーは MCP `instructions` と `rich_create`（`_meta['antigravity/alwaysLoad']: true`）の静的ツール定義に利用指針・ノード/式/アクション/上限の単一ソース契約を内蔵し、全 21 ツールの `tools/list` 総量を `agy acp` の Eager 予算内に収めることで、`rich_capabilities` の事前呼出なしに直接 `rich_create` を利用可能とする（`rich_capabilities` も同一契約ソースを共有）。
+- **副作用アクション分離 (`RichActionRunner.ts`)**: `onChange`・選択・状態復元からの `RichSideEffectAction` 発火を遮断し、ユーザーの明示クリック/送信時のみ検証付きで実行する。`save_to_artifact` は標準の `POST /api/chats/:chatId/artifacts`（`declaredFormat` 付きファイル名・形式・内容・認可検証）を利用する。
 
 ---
 
@@ -129,9 +129,9 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ---
 
-## 8. 内蔵 Artifact MCP サーバー（21 ツール）
+## 8. 内蔵 Artifact MCP サーバー（16 ツール）
 
-`server/src/mcp/builtin-artifact-mcp.ts` は `127.0.0.1` ループバック限定 Streamable HTTP で 21 ツール（`artifact_*` 13、`edit_request_*` 3、`rich_*` 5）を提供する。
+`server/src/mcp/builtin-artifact-mcp.ts` は `127.0.0.1` ループバック限定 Streamable HTTP で 16 ツール（`artifact_*` 13、`edit_request_*` 3）を提供する。
 
 - **認証・越境防御**: `Host` ヘッダー検証、セッション単位 Bearer トークン（即失効）、`Origin` ヘッダー無条件 `403` 拒否、入口および Stage T3 での 2 回ライブ DB 権限再検証を強制する。
 - **プロンプトインジェクション分離**: `edit_request_get` は `userInstruction` と `untrustedTargetContent`（および必要時の領域 PNG `image`）を厳密分離して返却する。

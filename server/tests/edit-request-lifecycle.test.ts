@@ -131,7 +131,7 @@ it('validates source pins through REST, rolls back reorder and state events, and
   });
   await expect(ctx.editRequestService.getForAgent(userId, chatId, first.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   expect((await submit()).status).toBe(200);
-  const binding = await ctx.mcpService.bindBuiltinArtifactServer({ userId, chatId, tentativeTurn: () => null }, []);
+  const binding = await ctx.mcpService.bindBuiltinArtifactServer({ userId, chatId }, []);
   const { url, headers } = binding!.server;
   const mcp = new Client({ name: 'pin-contract-test', version: '1' });
   await mcp.connect(new StreamableHTTPClientTransport(new URL(url), {
@@ -272,21 +272,11 @@ it('uses Base ChatUI media duration and verifies the exact time range against so
 it('validates persisted rich state and rejects abolished rich_block edit requests', async () => {
   const srv = await createTestServer();
   cleanups.push(srv.cleanup);
-  const { ctx } = srv;
-  const { client, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+  const { client } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
   const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich targets' })).data.chat.id;
-  const rows = [{ name: 'first', value: 'same' }, { name: 'second', value: 'same' }];
-  const document = { schemaVersion: 1, state: { items: rows }, root: {
-    id: 'table', type: 'data_table', columns: [{ key: 'value', label: 'Value' }],
-    rows: { expr: '$theme == "dark" ? $state.items : []' },
-  } };
-  const { block } = ctx.richContentService.createBlock({ userId, chatId, document });
-  const statePath = `/api/chats/${chatId}/rich-blocks/${block.id}/ui-state`;
-  expect((await client.request('PUT', statePath, { uiState: { undeclared: true } })).status).toBe(400);
-  expect((await client.request('PUT', statePath, { uiState: { items: [...rows].reverse() }, theme: 'dark' })).status).toBe(200);
   expect((await client.request('POST', `/api/chats/${chatId}/edit-requests`, {
-    targetKind: 'rich_block', richBlockId: block.id, instruction: 'Update first row',
-    selector: { kind: 'rich_table_cell', baseRevision: 1, blockId: block.id, tableNodeId: 'table',
+    targetKind: 'rich_block', richBlockId: 'nonexistent-block', instruction: 'Update first row',
+    selector: { kind: 'rich_table_cell', baseRevision: 1, blockId: 'nonexistent-block', tableNodeId: 'table',
       row: 0, col: 'value', expectedCellHash: hash('same') },
   })).status).toBe(400);
 });
@@ -339,7 +329,7 @@ it('returns a verified PPTX point crop as an MCP image and retains the target in
   expect(base.regionImagePngBase64).toBeUndefined();
   expect(worker).not.toHaveBeenCalled();
   vi.spyOn(DocumentWorker.prototype, 'available', 'get').mockReturnValue(true);
-  const binding = await ctx.mcpService.bindBuiltinArtifactServer({ userId, chatId, tentativeTurn: () => null }, []);
+  const binding = await ctx.mcpService.bindBuiltinArtifactServer({ userId, chatId }, []);
   const { url, headers } = binding!.server;
   const mcp = new Client({ name: 'pptx-point-test', version: '1' });
   await mcp.connect(new StreamableHTTPClientTransport(new URL(url), {

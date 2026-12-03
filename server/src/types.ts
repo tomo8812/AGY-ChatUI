@@ -177,7 +177,6 @@ export interface MessageRecord {
   sessionMessages?: SessionMessageItem[];
   attachments: AttachmentRef[];
   artifactIds: string[];
-  richBlockIds?: string[];
   status: 'queued' | 'streaming' | 'completed' | 'cancelled' | 'error';
   runId: string | null;
   errorMessage: string | null;

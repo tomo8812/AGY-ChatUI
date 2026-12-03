@@ -248,14 +248,14 @@ describe('Artifact Platform Final Review Regressions (A02, A03, A04, A08, A15, A
     ).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSE_MISMATCH', statusCode: 409 });
   });
 
-  it('A16: built-in MCP exposes all 21 tools within eager budget, marks rich_create alwaysLoad with complete schema/guidance, and shares contract with rich_capabilities', async () => {
+  it('A16: built-in MCP exposes exactly 16 artifact & edit-request tools within compact budget and no deprecated rich_* tools', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
     const { client, userId } = await registerAndSeedAgy(srv, 'mcp_contract_user', 'mcp-code');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'MCP Contract Chat' })).data.chat.id;
 
     const bound = await srv.ctx.mcpService.bindBuiltinArtifactServer(
-      { userId, chatId, tentativeTurn: () => null },
+      { userId, chatId },
       []
     );
     expect(bound).toBeTruthy();
@@ -272,114 +272,23 @@ describe('Artifact Platform Final Review Regressions (A02, A03, A04, A08, A15, A
       await mcpClient.close();
     });
 
-    // Server instructions present for native MCP initialization
+    // Server instructions focus solely on artifacts & target-pinned editing
     const instructions = mcpClient.getInstructions() ?? '';
-    expect(instructions).toContain('rich_create');
-    expect(instructions).toContain('Design & quality');
-    expect(instructions).toContain('Honesty & embedding');
+    expect(instructions).toContain('artifact_');
+    expect(instructions).toContain('edit_request_');
+    expect(instructions).not.toContain('rich_create');
 
     const listed = await mcpClient.listTools();
     const names = listed.tools.map((t) => t.name).sort();
     expect(names).toEqual(Object.keys(BUILTIN_ARTIFACT_TOOLS).sort());
-    expect(names.length).toBe(21);
+    expect(names.length).toBe(16);
+    for (const removed of ['rich_capabilities', 'rich_validate', 'rich_create', 'rich_get', 'rich_save_as_artifact']) {
+      expect(names).not.toContain(removed);
+    }
 
-    // Total tools/list payload stays compact (no giant recursive JSON Schema explosion)
+    // Total tools/list payload stays compact
     const totalToolJsonBytes = Buffer.byteLength(JSON.stringify(listed.tools), 'utf8');
-    expect(totalToolJsonBytes).toBeLessThan(24_000);
-
-    const richCreate = listed.tools.find((t) => t.name === 'rich_create')!;
-    const richValidate = listed.tools.find((t) => t.name === 'rich_validate')!;
-    expect(richCreate._meta?.['antigravity/alwaysLoad']).toBe(true);
-    expect(richValidate._meta?.['antigravity/alwaysLoad']).toBeUndefined();
-    expect(richCreate.description).toContain('DOC:');
-    expect(richCreate.description).toContain('NODES:');
-    expect(richCreate.description).toContain('TYPES:');
-    expect(richCreate.description).toContain('ACTIONS:');
-    expect(richCreate.description).toContain('LIMITS:');
-    expect(richCreate.description).toContain('responsive_box');
-    expect(richCreate.description).toContain('save_to_artifact');
-    expect(richCreate.description).toContain('onChange?:StateAct[]');
-    expect(richCreate.description).toContain('AxisX=');
-    expect(richCreate.description).toContain('AxisY=');
-    expect(richCreate.description).toContain('Datum=');
-    expect(richCreate.description).toContain('RefLine=');
-    expect(richCreate.description).toContain('Tone=');
-    expect(richCreate.description).toContain('Color=');
-    expect(richCreate.description).toContain('static<=2000');
-    expect(richCreate.description).toContain('expanded<=10000');
-    expect(richCreate.description).toContain('ast<=100000');
-    expect(richValidate.description!.length).toBeLessThan(300);
-
-    // Schema exposes machine-readable RichDocumentV1 & root node contract (all 53 node types, layout, repeat, chartType, sources)
-    const docSchema = (richCreate.inputSchema as { properties?: Record<string, Record<string, unknown>> }).properties?.document;
-    expect(docSchema?.type).toBe('object');
-    const docProps = docSchema?.properties as Record<string, Record<string, unknown>>;
-    expect(docProps?.schemaVersion).toBeTruthy();
-    expect(docProps?.sources?.type).toBe('array');
-    expect(docProps?.state).toBeTruthy();
-    expect(docProps?.computed).toBeTruthy();
-    const rootProps = (docProps?.root?.properties ?? {}) as Record<string, Record<string, unknown>>;
-    expect(Array.isArray(rootProps.type?.enum)).toBe(true);
-    expect(rootProps.layout?.type).toBe('object');
-    expect(rootProps.repeat?.type).toBe('object');
-    expect(Array.isArray(rootProps.chartType?.enum)).toBe(true);
-    expect(Array.isArray(rootProps.diagramLayout?.enum)).toBe(true);
-
-    // rich_capabilities shares exact SSOT contract with rich_create and shared/rich-schema.ts
-    const capsRes = await mcpClient.callTool({ name: 'rich_capabilities', arguments: {} });
-    const capsJson = JSON.parse((capsRes.content as Array<{ text: string }>)[0].text);
-    const allCapNodeTypes = (Object.values(capsJson.nodeTypes) as string[][]).flat().sort();
-    expect([...(rootProps.type?.enum as string[])].sort()).toEqual(allCapNodeTypes);
-    expect(capsJson.documentContract.nodeContracts.responsive_box).toBeTruthy();
-    expect(capsJson.documentContract.nodeContracts.node_edge_diagram.diagramLayout).toContain('manual');
-    expect(capsJson.documentContract.nodeContracts.slider.onChange).toContain('StateAct');
-    expect(capsJson.documentContract.nestedTypes.RichAxisXConfig).toContain('category');
-    expect(capsJson.documentContract.nestedTypes.RichReferenceLine).toContain('axis');
-    expect(capsJson.documentContract.nestedTypes.RichChartDatum).toContain('missingReason');
-    expect(capsJson.documentContract.expressionContract.contextVariables).toContain('$state');
-
-    // Non-narrowing check: rich_create accepts chart with axes/referenceLines/datum + slider with onChange + computed
-    const createRes = await mcpClient.callTool({
-      name: 'rich_create',
-      arguments: {
-        document: {
-          schemaVersion: 1,
-          title: 'SSOT Contract Check',
-          state: { rate: 5, selected: null },
-          computed: { projected: 'round(100 * (1 + $state.rate / 100), 2)' },
-          root: {
-            id: 'root-stack',
-            type: 'stack',
-            direction: 'col',
-            children: [
-              {
-                id: 'rate-slider',
-                type: 'slider',
-                bind: 'rate',
-                label: 'Rate',
-                min: 1,
-                max: 20,
-                step: 1,
-                onChange: [{ type: 'set_state', key: 'selected', valueExpr: '$state.rate' }],
-              },
-              {
-                id: 'trend-chart',
-                type: 'chart',
-                chartType: 'line',
-                xAxis: { label: 'Year', type: 'category' },
-                yAxis: { label: 'Value', min: 0 },
-                categories: ['Y1', 'Y2'],
-                series: [{ key: 's1', label: 'Projected', colorToken: 'series1', data: [{ x: 'Y1', y: 100 }, { x: 'Y2', y: 105 }] }],
-                referenceLines: [{ axis: 'y', value: { expr: '$computed.projected' }, label: 'Target', tone: 'info' }],
-              },
-            ],
-          },
-        },
-      },
-    });
-    expect(createRes.isError).not.toBe(true);
-    const createdJson = JSON.parse((createRes.content as Array<{ text: string }>)[0].text);
-    expect(createdJson.referenceUrl).toMatch(/^agy-rich:\/\//);
+    expect(totalToolJsonBytes).toBeLessThan(20_000);
   });
 
   it('A18: returns 503 SANDBOX_REQUIRED (not 422 UNSUPPORTED_OPERATION) when external runtime is installed but bwrap is unavailable without explicit unsandboxed allowance', async () => {

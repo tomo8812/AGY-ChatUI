@@ -631,7 +631,7 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}): 
         tools: [
           { name: 'artifact_list', label: '成果物の一覧' },
           { name: 'artifact_restore_bundle', label: '関連ファイルを含む一括復元' },
-          { name: 'rich_save_as_artifact', label: 'リッチ回答を成果物として保存' },
+          { name: 'edit_request_list', label: '編集依頼の一覧' },
         ],
       });
     }
@@ -806,10 +806,6 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}): 
         targetPinSupported: fmt !== 'binary',
         operations: [],
       });
-    }
-
-    if (pathname.endsWith('/rich-blocks') && pathname.startsWith('/api/chats/')) {
-      return json({ blocks: [] });
     }
 
     if (pathname === '/api/health') {

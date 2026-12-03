@@ -9,13 +9,7 @@ import type { ArtifactService } from '../artifacts/artifact-service.js';
 import { ArtifactError } from '../artifacts/errors.js';
 import type { AppDatabase } from '../db/database.js';
 import type { EditRequestService } from '../edit-requests/edit-request-service.js';
-import type { RichContentService } from '../rich/rich-content-service.js';
-import {
-  BUILTIN_MCP_INSTRUCTIONS,
-  RICH_CREATE_DESCRIPTION,
-  RICH_DOCUMENT_ZOD_SCHEMA,
-  RICH_VALIDATE_DESCRIPTION,
-} from '../rich/rich-mcp-contract.js';
+import { BUILTIN_MCP_INSTRUCTIONS } from '../rich/rich-mcp-contract.js';
 
 export const BUILTIN_ARTIFACT_MCP_NAME = 'agy_artifact';
 
@@ -44,11 +38,6 @@ export const BUILTIN_ARTIFACT_TOOLS = {
   edit_request_list: '編集依頼の一覧',
   edit_request_get: '編集依頼の詳細',
   edit_request_mark_applied: '編集依頼への対応を記録',
-  rich_capabilities: 'リッチ回答の対応機能の確認',
-  rich_validate: 'リッチ回答の検証',
-  rich_create: 'リッチ回答の作成',
-  rich_get: 'リッチ回答の取得',
-  rich_save_as_artifact: 'リッチ回答を成果物として保存',
 } as const;
 
 export function effectiveBuiltinMcpPolicy(db: AppDatabase, userId: string, projectId?: string | null, chatId?: string | null) {
@@ -68,7 +57,6 @@ export function effectiveBuiltinMcpPolicy(db: AppDatabase, userId: string, proje
 export type BuiltinMcpBinding = {
   userId: string;
   chatId: string;
-  tentativeTurn: () => { messageId: string; runId: string } | null;
 };
 
 const identifier = z.string().min(1).max(256);
@@ -76,43 +64,22 @@ const revision = z.number().int().positive();
 const object = z.record(z.unknown());
 const operation = z.object({ op: identifier }).passthrough();
 const artifactId = { artifactId: identifier };
-const blockId = { blockId: identifier };
 const requestId = { requestId: identifier };
 const idempotencyKey = { idempotencyKey: identifier };
-
-function readCreatedBlockId(output: unknown, depth = 0): string | null {
-  if (depth > 3) return null;
-  if (typeof output === 'string' && output.length <= 16_384) {
-    try { return readCreatedBlockId(JSON.parse(output), depth + 1); }
-    catch { return null; }
-  }
-  if (!output || typeof output !== 'object') return null;
-  if (Array.isArray(output)) return output.length === 1 ? readCreatedBlockId(output[0], depth + 1) : null;
-  const record = output as Record<string, unknown>;
-  if (typeof record.blockId === 'string' && record.referenceUrl === `agy-rich://${record.blockId}`) {
-    return record.blockId;
-  }
-  if (record.type === 'text') return readCreatedBlockId(record.text, depth + 1);
-  if (Array.isArray(record.content) && record.content.length === 1) {
-    return readCreatedBlockId(record.content[0], depth + 1);
-  }
-  return null;
-}
 
 class ToolOutput {
   constructor(readonly content: CallToolResult['content']) {}
 }
 
 export class BuiltinArtifactMcpServer {
-  private readonly tokens = new Map<string, BuiltinMcpBinding & { createdBlocks: Set<string> }>();
+  private readonly tokens = new Map<string, BuiltinMcpBinding>();
   private listener?: http.Server;
   private listening?: Promise<number>;
 
   constructor(
     private readonly db: AppDatabase,
     private readonly artifacts: ArtifactService,
-    private readonly editRequests: EditRequestService,
-    private readonly rich: RichContentService
+    private readonly editRequests: EditRequestService
   ) {}
 
   async bind(binding: BuiltinMcpBinding, usedNames: ReadonlySet<string>) {
@@ -120,8 +87,7 @@ export class BuiltinArtifactMcpServer {
     if (!chat || !effectiveBuiltinMcpPolicy(this.db, binding.userId, chat.projectId, chat.id).enabled) return undefined;
     const port = await (this.listening ??= this.listen());
     const token = crypto.randomBytes(32).toString('base64url');
-    const createdBlocks = new Set<string>();
-    this.tokens.set(token, { ...binding, createdBlocks });
+    this.tokens.set(token, { ...binding });
     const name = resolveBuiltinArtifactMcpName(usedNames);
     return {
       server: {
@@ -142,18 +108,6 @@ export class BuiltinArtifactMcpServer {
         };
       },
       revoke: () => this.tokens.delete(token),
-      confirm: (toolName: string, output: unknown, messageId: string, runId: string, toolCallId: string) => {
-        if (!this.tokens.has(token) || ![
-          `${name}/rich_create`, `mcp(${name}/rich_create)`, `mcp__${name}__rich_create`,
-        ].includes(toolName)) return;
-        const blockId = readCreatedBlockId(output);
-        if (blockId && createdBlocks.has(blockId)) {
-          this.rich.confirmBlockBinding({
-            userId: binding.userId, chatId: binding.chatId, blockId, messageId, runId, toolCallId,
-          });
-          createdBlocks.delete(blockId);
-        }
-      },
     };
   }
 
@@ -221,7 +175,7 @@ export class BuiltinArtifactMcpServer {
     await transport.handleRequest(req, res);
   }
 
-  private makeServer(token: string, binding: BuiltinMcpBinding & { createdBlocks: Set<string> }): McpServer {
+  private makeServer(token: string, binding: BuiltinMcpBinding): McpServer {
     const { userId, chatId } = binding;
     const context = { userId, chatId };
     const actor = { actorKind: 'ai' as const, actorId: userId };
@@ -408,32 +362,6 @@ export class BuiltinArtifactMcpServer {
     tool('edit_request_mark_applied', 'Mark the saved revision of a linked edit applied, pending user verification. Use the current target revision.', {
       ...requestId, appliedRevision: revision,
     }, input => this.editRequests.markAppliedByAgent({ ...context, ...input }));
-
-    tool('rich_capabilities', 'Get the machine-readable Rich UI schema contract and limits.', {}, () => this.rich.getCapabilities());
-    tool('rich_validate', RICH_VALIDATE_DESCRIPTION, {
-      document: z.record(z.unknown()),
-    }, ({ document }) => this.rich.validateDocument(userId, chatId, document));
-    tool('rich_create', RICH_CREATE_DESCRIPTION, {
-      document: RICH_DOCUMENT_ZOD_SCHEMA, title: z.string().max(256).optional(),
-    }, ({ document, title }) => {
-      const turn = binding.tentativeTurn();
-      const created = this.rich.createBlock({
-        ...context, ...actor, document, title,
-        tentativeMessageId: turn?.messageId,
-        runId: turn?.runId,
-      });
-      binding.createdBlocks.add(created.block.id);
-      return { blockId: created.block.id, referenceUrl: created.referenceUrl };
-    }, { 'antigravity/alwaysLoad': true });
-    tool('rich_get', 'Get a rich block in this chat.', blockId, ({ blockId }) => {
-      const block = this.rich.getBlock(userId, chatId, blockId);
-      if (!block) throw new ArtifactError('NOT_FOUND', 'Rich block was not found in this chat.', 404);
-      return block;
-    });
-    tool('rich_save_as_artifact', 'Save a rich block as an artifact in this chat.', {
-      ...blockId, ...idempotencyKey, filename: z.string().min(1).max(255),
-      format: z.enum(['svg', 'md', 'txt', 'csv', 'json', 'code']), content: z.string().optional(),
-    }, (input, authorize) => this.rich.saveBlockAsArtifact({ ...context, ...actor, ...input, assertAuthorized: authorize }));
     return server;
   }
 }

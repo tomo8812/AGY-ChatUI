@@ -1,7 +1,6 @@
 import { copyTextToClipboard } from '../utils/clipboard';
 import React, { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { RichBlockRecord } from '../../../shared/rich-schema';
 import { ApiError, api } from '../api/client';
 import type {
   ArtifactRecord,
@@ -43,13 +42,12 @@ import {
 import {
   FileReferenceLink,
   MarkdownContent,
-  extractAgyRichBlockIds,
   type FileLinkProps,
-  type RichMarkdownContext,
+  type InteractiveUiContext,
 } from './MarkdownContent';
 
-const LazyRichBlockCard = lazy(() =>
-  import('./shared-ui/RichBlockCard').then((m) => ({ default: m.RichBlockCard }))
+const LazyRichInlineBlock = lazy(() =>
+  import('./shared-ui/RichInlineBlock').then((m) => ({ default: m.RichInlineBlock }))
 );
 
 type ChatViewMessage = MessageRecord & { optimisticPop?: true };
@@ -92,12 +90,10 @@ interface ChatViewProps {
   onOpenSkills?: () => void;
   externalDraftCommand?: { slug: string; token: number } | null;
   userId?: string;
-  richBlocks?: readonly RichBlockRecord[];
-  onSaveRichAsArtifact?: (args: {
-    blockId: string;
+  onSaveUiAsArtifact?: (args: {
     format: string;
-    filename?: string;
-    content?: string;
+    filename: string;
+    content: string;
   }) => Promise<void> | void;
 }
 
@@ -1177,7 +1173,7 @@ const MessageRow: React.FC<{
   onElicitationUpdated: (elicit: PendingElicitationRecord) => void;
   onResolveError: (msg: string) => void;
   onOpenLongPressMenu: (menu: LongPressMenuState) => void;
-  richContext?: RichMarkdownContext;
+  interactiveUi?: InteractiveUiContext;
 }> = React.memo(
   ({
     msg,
@@ -1195,7 +1191,7 @@ const MessageRow: React.FC<{
     onElicitationUpdated,
     onResolveError,
     onOpenLongPressMenu,
-    richContext,
+    interactiveUi,
   }) => {
     const [copied, setCopied] = useState(false);
     const [isTouchPress, setIsTouchPress] = useState(false);
@@ -1421,7 +1417,7 @@ const MessageRow: React.FC<{
                 content={answer}
                 chatId={chatId}
                 messageStatus={msg.status}
-                richContext={richContext}
+                interactiveUi={interactiveUi}
                 onOpenArtifact={onOpenArtifact}
                 onResolveError={onResolveError}
               />
@@ -1434,32 +1430,6 @@ const MessageRow: React.FC<{
           ) : msg.status === 'cancelled' ? (
             <div className="muted-sm">（生成がキャンセルされました）</div>
           ) : null}
-
-          {richContext && (msg.richBlockIds?.length ?? 0) > 0 && (() => {
-            const embedded = new Set(extractAgyRichBlockIds(msg.contentText));
-            const unembedded = (msg.richBlockIds ?? [])
-              .filter((id) => !embedded.has(id))
-              .map((id) => richContext.richBlocks.get(id))
-              .filter(
-                (block): block is RichBlockRecord =>
-                  Boolean(
-                    block &&
-                      block.bindingState === 'confirmed_by_tool_call' &&
-                      block.confirmedMessageId === msg.id &&
-                      block.userId === richContext.userId &&
-                      block.chatId === richContext.chatId
-                  )
-              )
-              .sort((a, b) => (a.createdSeq - b.createdSeq) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id));
-            if (unembedded.length === 0) return null;
-            return (
-              <div className="assistant-rich-blocks">
-                {unembedded.map((block) => (
-                  <React.Fragment key={block.id}>{richContext.renderRichBlock(block, 'inline')}</React.Fragment>
-                ))}
-              </div>
-            );
-          })()}
 
           {msg.errorMessage && <div className="error-box">{msg.errorMessage}</div>}
 
@@ -2211,14 +2181,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   onOpenSkills,
   externalDraftCommand,
   userId,
-  richBlocks,
-  onSaveRichAsArtifact,
+  onSaveUiAsArtifact,
 }) => {
-  const richBlocksMap = useMemo(() => {
-    const map = new Map<string, RichBlockRecord>();
-    for (const block of richBlocks ?? []) map.set(block.id, block);
-    return map;
-  }, [richBlocks]);
   const openArtifactById = useCallback(
     (artifactId: string) => {
       const hit = artifacts.find((a) => a.id === artifactId);
@@ -2238,6 +2202,33 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       await onSendPrompt(text, []);
     },
     [onSendPrompt]
+  );
+  const interactiveUiContext = useMemo<InteractiveUiContext | undefined>(
+    () =>
+      chat?.id && userId
+        ? {
+            renderDocument: (document) => (
+              <Suspense
+                fallback={
+                  <div className="rich-inline-pending" role="status">
+                    UIを読み込み中...
+                  </div>
+                }
+              >
+                <LazyRichInlineBlock
+                  document={document}
+                  userId={userId}
+                  chatId={chat.id}
+                  artifacts={artifacts}
+                  onOpenArtifact={openArtifactById}
+                  onSaveAsArtifact={onSaveUiAsArtifact}
+                  onSendChatMessage={sendRichChatMessage}
+                />
+              </Suspense>
+            ),
+          }
+        : undefined,
+    [chat?.id, userId, artifacts, openArtifactById, onSaveUiAsArtifact, sendRichChatMessage]
   );
   const [syncingProj, setSyncingProj] = useState(false);
   const [longPressMenu, setLongPressMenu] = useState<LongPressMenuState | null>(null);
@@ -2707,30 +2698,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 onElicitationUpdated={onElicitationUpdated}
                 onResolveError={handleResolveError}
                 onOpenLongPressMenu={handleOpenLongPressMenu}
-                richContext={
-                  chat?.id && userId
-                    ? {
-                        userId,
-                        chatId: chat.id,
-                        messageId: msg.id,
-                        richBlocks: richBlocksMap,
-                        renderRichBlock: (block, variant) => (
-                          <Suspense fallback={<span className="muted-xs">読み込み中…</span>}>
-                            <LazyRichBlockCard
-                              block={block}
-                              userId={userId}
-                              chatId={chat.id}
-                              artifacts={artifacts}
-                              variant={variant}
-                              onOpenArtifact={openArtifactById}
-                              onSaveAsArtifact={onSaveRichAsArtifact}
-                              onSendChatMessage={sendRichChatMessage}
-                            />
-                          </Suspense>
-                        ),
-                      }
-                    : undefined
-                }
+                interactiveUi={interactiveUiContext}
               />
             ))
           )}

@@ -41,39 +41,17 @@ async function createStrictRuntimeChat(srv: Awaited<ReturnType<typeof createTest
   return { userId, chat };
 }
 
-it('uses the native ACP HTTP transport and attaches only a completed rich_create receipt', async () => {
+it('uses the native ACP HTTP transport with 16 built-in artifact & edit-request tools', async () => {
   const srv = await createTestServer({ installDocRuntime: '0' });
   try {
-    const { client, userId } = await registerAndSeedAgy(srv, 'richmcp', 'user:richmcp');
-    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Rich MCP' });
-    await client.connectWs({ clientId: 'rich-mcp-test' });
-    const response = await client.request('POST', `/api/chats/${chat.id}/messages`, { text: '[MCP_RICH_CREATE]' });
+    const { client, userId } = await registerAndSeedAgy(srv, 'artmcp', 'user:artmcp');
+    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Artifact MCP' });
+    await client.connectWs({ clientId: 'artifact-mcp-test' });
+    const response = await client.request('POST', `/api/chats/${chat.id}/messages`, { text: '[MCP_ARTIFACT_CREATE]' });
     expect(response.status).toBe(202);
     await client.waitForFrame((frame) => frame.kind === 'event' && frame.event?.type === 'run.finished', 8000, false);
-    const blocks = srv.ctx.richContentService.listBlocksForChat(userId, chat.id);
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0].bindingState).toBe('confirmed_by_tool_call');
-    expect(srv.ctx.db.getMessage(userId, blocks[0].confirmedMessageId!)?.richBlockIds).toEqual([blocks[0].id]);
-  } finally {
-    await srv.cleanup();
-  }
-});
-
-it('does not promote a provisional binding when the turn finishes without a tool receipt', async () => {
-  const srv = await createTestServer({ installDocRuntime: '0' });
-  try {
-    const { client, userId } = await registerAndSeedAgy(srv, 'unattached', 'user:unattached');
-    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Provisional block' });
-    await client.connectWs({ clientId: 'unattached-mcp-test' });
-    const response = await client.request('POST', `/api/chats/${chat.id}/messages`, { text: '[MCP_RICH_UNATTACHED]' });
-    expect(response.status).toBe(202);
-    await client.waitForFrame((frame) => frame.kind === 'event' && frame.event?.type === 'run.finished', 8000, false);
-    const blocks = srv.ctx.richContentService.listBlocksForChat(userId, chat.id);
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0].bindingState).toBe('tentative_sole_turn');
-    expect(blocks[0].confirmedMessageId).toBeNull();
-    const messages = srv.ctx.db.listMessages(userId, chat.id);
-    expect(messages.find((message) => message.role === 'assistant')?.richBlockIds).toEqual([]);
+    const artifacts = srv.ctx.db.listArtifactsForChat(userId, chat.id);
+    expect(artifacts.some((a) => a.relPath === 'mcp-fixture.md')).toBe(true);
   } finally {
     await srv.cleanup();
   }
@@ -102,7 +80,7 @@ it('enforces loopback headers, token revocation and boundaries over HTTP', async
       userId: privateUser.id, scopeKind: 'chat', chatId: privateChat.id, relPath: 'private.md', content: Buffer.from('private'), actorKind: 'user',
     });
     const binding = await srv.ctx.mcpService.bindBuiltinArtifactServer({
-      userId, chatId: chat.id, tentativeTurn: () => null,
+      userId, chatId: chat.id,
     }, [
       { type: 'http', name: 'agy_artifact', url: 'https://example.com/mcp', headers: [] },
       { type: 'http', name: 'agy_artifact_builtin', url: 'https://example.com/mcp', headers: [] },
@@ -126,8 +104,8 @@ it('enforces loopback headers, token revocation and boundaries over HTTP', async
     const mcp = new Client({ name: 'test', version: '1.0.0' });
     await mcp.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: auth } }));
     try {
-      expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(21);
-      expect('rich_update' in BUILTIN_ARTIFACT_TOOLS).toBe(false);
+      expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(16);
+      expect('rich_create' in BUILTIN_ARTIFACT_TOOLS).toBe(false);
       expect((await mcp.listTools()).tools.map(({ name }) => name).sort()).toEqual(Object.keys(BUILTIN_ARTIFACT_TOOLS).sort());
       const errors = [];
       for (const id of [artifact.id, projectFile.artifact.id, privateFile.artifact.id, randomUUID()]) {
@@ -169,129 +147,6 @@ it('enforces loopback headers, token revocation and boundaries over HTTP', async
     await srv.cleanup();
   }
 });
-
-it.each([
-  ['CHILD', 'confirmed_by_tool_call'],
-  ['UNTRACKED', 'tentative_sole_turn'],
-] as const)('uses ACP child-session provenance for %s notifications', async (mode, bindingState) => {
-  const srv = await createTestServer({ installDocRuntime: '0' });
-  try {
-    const { client, userId } = await registerAndSeedAgy(srv, 'richchild', 'user:richchild');
-    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Child session' });
-    await client.connectWs({ clientId: 'child-mcp-test' });
-    const { data: { run } } = await client.request<{ run: { id: string } }>(
-      'POST', `/api/chats/${chat.id}/messages`, { text: `[MCP_RICH_${mode}]` }
-    );
-    await client.waitForFrame((frame) => frame.kind === 'event' &&
-      frame.event?.type === 'run.finished' && frame.event.runId === run.id, 8000, false);
-    const blocks = srv.ctx.richContentService.listBlocksForChat(userId, chat.id);
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0].bindingState).toBe(bindingState);
-  } finally {
-    await srv.cleanup();
-  }
-});
-
-it('binds a delayed completion to the turn that owns its tool call during a subsequent turn', async () => {
-  const srv = await createTestServer({ installDocRuntime: '0' });
-  try {
-    const { client, userId } = await registerAndSeedAgy(srv, 'richdelay', 'user:richdelay');
-    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Delayed receipt' });
-    await client.connectWs({ clientId: 'delayed-mcp-test' });
-    const send = async (text: string) => {
-      const { data: { run } } = await client.request<{ run: { id: string } }>(
-        'POST', `/api/chats/${chat.id}/messages`, { text }
-      );
-      await client.waitForFrame((frame) => frame.kind === 'event' && frame.event?.type === 'run.finished' &&
-        frame.event.runId === run.id, 8000, false);
-      return run.id;
-    };
-    const firstRun = await send('[MCP_RICH_DEFER]');
-    expect(srv.ctx.richContentService.listBlocksForChat(userId, chat.id)[0]?.confirmedMessageId).toBeNull();
-    const secondRun = await send('[MCP_RICH_FLUSH]');
-    const assistantMessages = srv.ctx.db.listMessages(userId, chat.id).filter(({ role }) => role === 'assistant');
-    const block = srv.ctx.richContentService.listBlocksForChat(userId, chat.id)[0];
-    expect(block.confirmedMessageId).toBe(assistantMessages.find(({ runId }) => runId === firstRun)?.id);
-    expect(block.runId).toBe(firstRun);
-    expect(assistantMessages.find(({ runId }) => runId === secondRun)?.richBlockIds).toEqual([]);
-  } finally {
-    await srv.cleanup();
-  }
-});
-
-it('keeps a created block provisional when the turn is cancelled before the ACP completion', async () => {
-  const srv = await createTestServer({ installDocRuntime: '0' });
-  try {
-    const { client, userId } = await registerAndSeedAgy(srv, 'richcancel', 'user:richcancel');
-    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Cancelled receipt' });
-    await client.connectWs({ clientId: 'cancelled-mcp-test' });
-    const { data: { run } } = await client.request<{ run: { id: string } }>(
-      'POST', `/api/chats/${chat.id}/messages`, { text: '[MCP_RICH_CANCEL_WAIT]' }
-    );
-    await client.waitForFrame((frame) => frame.kind === 'event' && frame.event?.type === 'rich_block.created', 8000, false);
-    const cancelled = await client.request('POST', `/api/chats/${chat.id}/runs/${run.id}/cancel`);
-    expect(cancelled.status).toBe(200);
-    const block = srv.ctx.richContentService.listBlocksForChat(userId, chat.id)[0];
-    expect(block.confirmedMessageId).toBeNull();
-    expect(srv.ctx.db.listMessages(userId, chat.id).find(({ role }) => role === 'assistant')?.richBlockIds).toEqual([]);
-  } finally {
-    await srv.cleanup();
-  }
-});
-
-it.each(['load', 'resume'] as const)('restores the MCP connection via session/%s and reads a past block without rebinding it', async (method) => {
-  vi.stubEnv('MOCK_ACP_RESTORE_METHOD', method);
-  const srv = await createTestServer({ installDocRuntime: '0' });
-  try {
-    const { client, userId } = await registerAndSeedAgy(srv, 'restoretest', 'user:restoretest');
-    const newChat = async (title: string) => (
-      await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title })
-    ).data.chat.id;
-    const first = await newChat('First');
-    const second = await newChat('Second');
-    await client.connectWs({ clientId: 'before-reconnect' });
-    const start = async (chatId: string, text: string) => {
-      const response = await client.request<{ run: { id: string } }>('POST', `/api/chats/${chatId}/messages`, { text });
-      expect(response.status).toBe(202);
-      return response.data.run.id;
-    };
-    const finished = (runId: string) => client.waitForFrame(
-      (frame) => frame.kind === 'event' && frame.event?.type === 'run.finished' && frame.event.runId === runId,
-      12_000, false
-    );
-    const runs = await Promise.all([
-      start(first, '[MCP_RICH_CREATE]'),
-      start(second, '[MCP_RICH_CREATE]'),
-    ]);
-    await Promise.all(runs.map(finished));
-    const [firstBlock] = srv.ctx.richContentService.listBlocksForChat(userId, first);
-    const [secondBlock] = srv.ctx.richContentService.listBlocksForChat(userId, second);
-    expect(firstBlock.runId).toBe(runs[0]);
-    expect(secondBlock.runId).toBe(runs[1]);
-    expect(firstBlock.id).not.toBe(secondBlock.id);
-    const previousSession = srv.ctx.db.getChat(userId, first)?.acpSessionId;
-    client.closeWs();
-    await srv.ctx.acp.stopIdleWorkersForChats(userId, [first]);
-    await client.connectWs({ clientId: 'after-reconnect' });
-
-    const reference = `[MCP_RICH_REFERENCE:${firstBlock.id}]`;
-    const reopened = await start(first, reference);
-    await finished(reopened);
-    expect(srv.ctx.db.getChat(userId, first)?.acpSessionId).toBe(previousSession);
-    const reply = srv.ctx.db.listMessages(userId, first).find(({ role, runId }) => role === 'assistant' && runId === reopened);
-    expect(reply?.contentText).toContain(`${method}: agy-rich://${firstBlock.id}`);
-    expect(reply?.richBlockIds).toEqual([]);
-    expect(srv.ctx.richContentService.getBlock(userId, first, firstBlock.id)?.confirmedMessageId).toBe(firstBlock.confirmedMessageId);
-
-    const denied = await start(second, reference);
-    await finished(denied);
-    expect(srv.ctx.db.listMessages(userId, second).find(({ role, runId }) => role === 'assistant' && runId === denied)?.contentText)
-      .toContain('Rich reference denied');
-  } finally {
-    await srv.cleanup();
-    vi.unstubAllEnvs();
-  }
-}, 35_000);
 
 it('exports CSV to valid OOXML XLSX and renders real Markdown HTML in Base ChatUI without external workers', async () => {
   const srv = await createTestServer({ installDocRuntime: '0' });
@@ -484,7 +339,7 @@ it.skipIf(!canRunRealBwrap)('supports Full Runtime Mermaid SVG export, parser sy
   });
   try {
     const { userId, chat } = await createStrictRuntimeChat(srv);
-    const binding = await srv.ctx.mcpService.bindBuiltinArtifactServer({ userId, chatId: chat.id, tentativeTurn: () => null }, []);
+    const binding = await srv.ctx.mcpService.bindBuiltinArtifactServer({ userId, chatId: chat.id }, []);
     const auth = Object.fromEntries(binding!.server.headers.map(({ name, value }) => [name, value]));
     const mcp = new Client({ name: 'full-rt-test', version: '1.0.0' });
     await mcp.connect(new StreamableHTTPClientTransport(new URL(binding!.server.url), { requestInit: { headers: auth } }));
@@ -756,7 +611,7 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     const allBuiltinTools = Object.keys(BUILTIN_ARTIFACT_TOOLS);
     const expectedDefaultRules = allBuiltinTools.map((tool) => `mcp(${BUILTIN_ARTIFACT_MCP_NAME}/${tool})`);
 
-    // 1) New installation + first user registration: all 21 built-in tools are seeded as always-allow
+    // 1) New installation + first user registration: all 16 built-in tools are seeded as always-allow
     const { userId: adminId } = await registerAndSeedAgy(srv, 'builtin_perm_admin', 'code-1');
     const adminProfile = srv.ctx.db.getAgyProfile(adminId)!;
     const adminAllow = getAgyPermissionRules(adminProfile.profileDir).allow;
@@ -791,7 +646,7 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
       role: 'user',
       profileDir: legacyProfileDir,
     });
-    const deniedRule = `mcp(${BUILTIN_ARTIFACT_MCP_NAME}/rich_save_as_artifact)`;
+    const deniedRule = `mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_verify)`;
     const existingAskRule = `mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_export)`;
     updateAgyPermissionRules(legacyProfileDir, () => ({
       allow: ['mcp(external_other/read_only)'],
@@ -806,7 +661,7 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     const legacyRules = getAgyPermissionRules(legacyProfileDir);
     expect(legacyRules.allow).toContain('mcp(external_other/read_only)');
     expect(legacyRules.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`);
-    expect(legacyRules.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/rich_create)`);
+    expect(legacyRules.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/edit_request_list)`);
     expect(legacyRules.allow).not.toContain(deniedRule);
     expect(legacyRules.allow).not.toContain(existingAskRule);
     expect(legacyRules.allow).not.toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_restore_bundle)`);
@@ -858,7 +713,7 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     const collisionAllow = getAgyPermissionRules(collisionProfileDir).allow;
     expect(collisionAllow.some((r) => r.startsWith(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/`))).toBe(false);
     expect(collisionAllow).toContain('mcp(agy_artifact_builtin/artifact_list)');
-    expect(collisionAllow).toContain('mcp(agy_artifact_builtin/rich_create)');
+    expect(collisionAllow).toContain('mcp(agy_artifact_builtin/edit_request_list)');
 
     // 5) Disabled -> later enabled: seed key is NOT burned while disabled, and enabling via updateBuiltinSettings seeds defaults
     const disabledFirstId = randomUUID();
@@ -884,7 +739,7 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     srv.ctx.mcpService.updateBuiltinSettings(disabledFirstId, 'profile', undefined, { enabled: true, disabledTools: null });
     const afterEnable = getAgyPermissionRules(disabledFirstDir);
     expect(afterEnable.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`);
-    expect(afterEnable.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/rich_create)`);
+    expect(afterEnable.allow).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/edit_request_list)`);
     expect(afterEnable.allow).not.toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_edit)`);
     expect(afterEnable.ask).toContain(`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_edit)`);
 
@@ -938,7 +793,7 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     // Bind in activeChat (where the disabled otherChat external MCP is NOT in servers[]):
     // built-in MCP MUST still bind as agy_artifact_builtin to match settings.json!
     const boundDuringCollision = await srv.ctx.mcpService.bindBuiltinArtifactServer(
-      { userId: adminId, chatId: activeChat.id, tentativeTurn: () => null },
+      { userId: adminId, chatId: activeChat.id },
       [],
     );
     expect(boundDuringCollision?.server.name).toBe('agy_artifact_builtin');
@@ -954,7 +809,7 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
     expect(restoredRules.ask).toContain(askedRule);
 
     const boundAfterDelete = await srv.ctx.mcpService.bindBuiltinArtifactServer(
-      { userId: adminId, chatId: activeChat.id, tentativeTurn: () => null },
+      { userId: adminId, chatId: activeChat.id },
       [],
     );
     expect(boundAfterDelete?.server.name).toBe(BUILTIN_ARTIFACT_MCP_NAME);

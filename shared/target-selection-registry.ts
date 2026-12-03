@@ -4,7 +4,7 @@
  * Single source of truth consumed by:
  * - Frontend UI (`web/src/components/shared-ui/pin/`, `ArtifactWorkspace`)
  * - REST API & `EditRequestService`
- * - Builtin MCP (`artifact_capabilities`, `rich_capabilities`, `edit_request_*`)
+ * - Builtin MCP (`artifact_capabilities`, `edit_request_*`)
  * - Format adapters & `target-selector-schema.ts`
  *
  * Any selector kind outside `TARGET_SELECTOR_REGISTRY` is rejected and

@@ -545,38 +545,6 @@ export class AcpClientManager {
     this.cleanupTimer.unref();
   }
 
-  /**
-   * Read-only query for 2-layer rich block binding (`ACP-01`).
-   * Returns active turn hints ONLY when a single unambiguous parent turn is running with zero
-   * concurrent background bridges or running subagents. Never alters ACP execution.
-   */
-  resolveUnambiguousTurnForMcp(workerKey: string): { assistantMessageId: string; runId: string } | null {
-    const worker = this.workers.get(workerKey);
-    const activeTurn = worker?.activeTurn;
-    if (!worker || !activeTurn || !activeTurn.assistantMessageId || activeTurn.initialPromptDone) {
-      return null;
-    }
-    if (this.db.getRun(worker.userId, activeTurn.runId)?.status === 'cancelled') {
-      return null;
-    }
-    if (activeTurn.backgroundWorkCount > 0) return null;
-    for (const sub of activeTurn.subagents.values()) {
-      if (sub.state === 'running' || sub.state === 'requires_action' || sub.state === 'unknown') {
-        return null;
-      }
-    }
-    // Reject if any other bridge (including a cancelled turn with residual in-flight work or a background bridge) is still busy.
-    // Settled historical bridges (even if cancelled in the past) do not create ambiguity for a new sole turn.
-    for (const bridge of this.getBridgesNewestFirst(worker)) {
-      if (bridge === activeTurn) continue;
-      if (this.isBridgeBusy(bridge)) return null;
-    }
-    return {
-      assistantMessageId: activeTurn.assistantMessageId,
-      runId: activeTurn.runId,
-    };
-  }
-
   private getExpectedMcpConfigEpoch(userId: string, chatId: string): number {
     return (
       this.globalMcpConfigEpoch +
@@ -2123,11 +2091,6 @@ export class AcpClientManager {
       : await this.mcpService?.bindBuiltinArtifactServer({
           userId,
           chatId,
-          tentativeTurn: () => {
-            if (!workerRef) return null;
-            const resolved = this.resolveUnambiguousTurnForMcp(`${userId}:${chatId}`);
-            return resolved ? { messageId: resolved.assistantMessageId, runId: resolved.runId } : null;
-          },
         }, mcpServers).catch((error) => {
           console.warn('[acp] Built-in MCP listener could not start:', error);
           return undefined;
@@ -2775,21 +2738,6 @@ export class AcpClientManager {
     this.publishToolActivity(worker, turn, targetToolCallId);
   }
 
-  private confirmRichToolReceipt(
-    worker: WorkerInstance,
-    turn: ActiveTurnBridge,
-    name: string | undefined,
-    update: SessionUpdate
-  ): void {
-    if (update.sessionUpdate !== 'tool_call_update' || update.status !== 'completed' ||
-        update.rawOutput === undefined || !name || !turn.assistantMessageId) return;
-    try {
-      worker.builtinMcp?.confirm(name, update.rawOutput, turn.assistantMessageId, turn.runId, update.toolCallId);
-    } catch (error) {
-      console.warn('[acp] Rich block binding failed:', error);
-    }
-  }
-
   private handleChildSessionNotification(
     worker: WorkerInstance,
     turn: ActiveTurnBridge,
@@ -2826,7 +2774,6 @@ export class AcpClientManager {
         (c) => c.toolCallId === update.toolCallId
       );
       const rawName = (update as { name?: string }).name ?? prevChildTool?.name;
-      if (prevChildTool) this.confirmRichToolReceipt(worker, turn, rawName, update);
       const childTool: SubagentActivityItem = {
         toolCallId: update.toolCallId,
         title:
@@ -3534,9 +3481,6 @@ export class AcpClientManager {
         ...(contentText ? { contentText } : {}),
         ...(diffStats ? { diffStats } : {}),
       };
-      if (this.resolveBridgeForElicitation(worker, update.toolCallId, params.sessionId) === turn) {
-        this.confirmRichToolReceipt(worker, turn, rawName, update);
-      }
       const merged = mergedRaw;
       const nextIdx = turn.toolCalls.findIndex((t) => t.toolCallId === update.toolCallId);
       if (nextIdx >= 0) turn.toolCalls[nextIdx] = merged;

@@ -1,7 +1,7 @@
 /**
  * Shared strict-mode validation for Rich UI Markdown and Mermaid nodes (`SEC-07`, `MCP-18`).
  * Used identically by server (`rich-validator.ts`) and browser (`RichRenderer.tsx`, `MarkdownContent.tsx`)
- * so `rich_validate`, `rich_create`, post-eval validation, and browser rendering never diverge.
+ * so declarative UI validation, post-eval validation, and browser rendering never diverge.
  */
 
 const NAMED_HTML_ENTITIES: Record<string, string> = {

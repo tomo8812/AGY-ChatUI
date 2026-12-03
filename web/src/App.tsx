@@ -5,7 +5,6 @@ import { SyncSocketClient, type WsConnectionStatus } from './api/ws';
 import { AgyOnboarding } from './components/AgyOnboarding';
 import { AuthScreen } from './components/AuthScreen';
 
-import type { RichBlockRecord } from '../../shared/rich-schema';
 import type { WorkspaceMode } from './components/ArtifactWorkspace/types';
 
 const ArtifactWorkspace = React.lazy(() =>
@@ -184,8 +183,6 @@ export const App: React.FC = () => {
   );
   const [viewerArtifact, setViewerArtifact] = useState<ArtifactRecord | null>(null);
   const [viewerInitialMode, setViewerInitialMode] = useState<WorkspaceMode>('view');
-  const [richBlocks, setRichBlocks] = useState<RichBlockRecord[]>([]);
-  const richBlockEventSeqRef = useRef<Map<string, number>>(new Map());
 
   const activeChatIdRef = useRef<string | null>(null);
   activeChatIdRef.current = activeChatId;
@@ -1450,39 +1447,6 @@ export const App: React.FC = () => {
         }
         break;
       }
-      case 'rich_block.created':
-      case 'rich_block.updated': {
-        const block = p.block as RichBlockRecord | undefined;
-        if (block && evt.chatId === curChatId) {
-          const lastSeq = richBlockEventSeqRef.current.get(block.id);
-          if (lastSeq !== undefined && evt.seq <= lastSeq) break;
-          richBlockEventSeqRef.current.set(block.id, evt.seq);
-          const sortRichBlocks = (list: RichBlockRecord[]) =>
-            [...list].sort((a, b) => (a.createdSeq - b.createdSeq) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id));
-          setRichBlocks((prev) => {
-            const idx = prev.findIndex((b) => b.id === block.id);
-            if (idx >= 0) {
-              if (prev[idx].bindingState === 'confirmed_by_tool_call' && block.bindingState !== 'confirmed_by_tool_call') return prev;
-              const copy = [...prev];
-              copy[idx] = block;
-              return sortRichBlocks(copy);
-            }
-            return sortRichBlocks([...prev, block]);
-          });
-          if (block.bindingState === 'confirmed_by_tool_call' && block.confirmedMessageId) {
-            const targetMsgId = block.confirmedMessageId;
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id !== targetMsgId) return m;
-                const existing = m.richBlockIds ?? [];
-                if (existing.includes(block.id)) return m;
-                return { ...m, richBlockIds: [...existing, block.id] };
-              })
-            );
-          }
-        }
-        break;
-      }
     }
   }, [triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback]);
 
@@ -1596,11 +1560,9 @@ export const App: React.FC = () => {
         }
         const detail = snapshot.activeChatDetail;
         if (detail && chatId === detail.chat.id) {
-          richBlockEventSeqRef.current.clear();
           setChatLoadError(null);
           setMessages(detail.messages);
           setArtifacts(detail.artifacts);
-          setRichBlocks(detail.richBlocks ?? []);
           setPendingPermissions(detail.pendingPermissions);
           setPendingElicitations(detail.pendingElicitations);
           setActiveRun(detail.activeRun);
@@ -1609,11 +1571,9 @@ export const App: React.FC = () => {
           setContextUsage(contextUsed != null && contextSize != null && contextSize > 0
             ? { used: contextUsed, size: contextSize } : null);
         } else if (chatId) {
-          richBlockEventSeqRef.current.clear();
           setActiveChatId(null);
           setMessages([]);
           setArtifacts([]);
-          setRichBlocks([]);
           setPendingPermissions([]);
           setPendingElicitations([]);
           setActiveRun(null);
@@ -1714,47 +1674,6 @@ export const App: React.FC = () => {
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [effectiveSessionOptions?.availableCommands, skillsState]);
 
-  useEffect(() => {
-    richBlockEventSeqRef.current.clear();
-    if (!activeChatId) {
-      setRichBlocks([]);
-      return;
-    }
-    let cancelled = false;
-    void api
-      .listRichBlocks(activeChatId)
-      .then((res) => {
-        if (!cancelled && activeChatIdRef.current === activeChatId) {
-          setRichBlocks((prev) => {
-            const merged = new Map<string, RichBlockRecord>();
-            for (const b of res.blocks) {
-              merged.set(b.id, b);
-            }
-            for (const b of prev) {
-              if (b.chatId !== activeChatId) continue;
-              const fetched = merged.get(b.id);
-              if (
-                !fetched ||
-                b.updatedAt > fetched.updatedAt ||
-                (b.bindingState === 'confirmed_by_tool_call' && fetched.bindingState !== 'confirmed_by_tool_call')
-              ) {
-                merged.set(b.id, b);
-              }
-            }
-            return [...merged.values()].sort(
-              (a, b) => (a.createdSeq - b.createdSeq) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id)
-            );
-          });
-        }
-      })
-      .catch(() => {
-        // Preserve any rich blocks already populated from snapshot or live events
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeChatId]);
-
   const openAndTrackArtifact = useCallback((art: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => {
     notifyArtifactUpdated(art);
     setViewerInitialMode(options?.initialMode ?? 'view');
@@ -1776,14 +1695,15 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  const handleSaveRichAsArtifact = useCallback(
-    async ({ blockId, format, filename, content }: { blockId: string; format: string; filename?: string; content?: string }) => {
+  const handleSaveUiAsArtifact = useCallback(
+    async ({ format, filename, content }: { format: string; filename: string; content: string }) => {
       const chatId = activeChatIdRef.current;
       if (!chatId) return;
-      const res = await api.saveRichBlockAsArtifact(chatId, blockId, {
-        format,
-        filename,
-        ...(content !== undefined ? { content } : {}),
+      const res = await api.createChatArtifact(chatId, {
+        relPath: filename,
+        content,
+        declaredFormat: format as 'svg' | 'md' | 'txt' | 'csv' | 'json' | 'code',
+        operationSummary: `Save interactive UI output as ${filename}`,
       });
       openAndTrackArtifact(res.artifact);
     },
@@ -2446,8 +2366,7 @@ export const App: React.FC = () => {
             onOpenSkills={handleOpenSkills}
             externalDraftCommand={externalDraftCommand}
             userId={user.id}
-            richBlocks={richBlocks}
-            onSaveRichAsArtifact={handleSaveRichAsArtifact}
+            onSaveUiAsArtifact={handleSaveUiAsArtifact}
           />
 
         </div>

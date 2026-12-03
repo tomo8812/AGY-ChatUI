@@ -13,7 +13,6 @@ import { DOCUMENT_WORKER_MAX_INPUT_BYTES } from '../src/artifacts/document-worke
 import { WORKER_DEFAULT_RLIMITS, WORKER_MAX_OUTPUT_BYTES } from '../src/artifacts/sandbox-worker.js';
 import { EditRequestService } from '../src/edit-requests/edit-request-service.js';
 import { BUILTIN_ARTIFACT_TOOLS } from '../src/mcp/builtin-artifact-mcp.js';
-import { RichContentService } from '../src/rich/rich-content-service.js';
 import { RICH_MAX_AST_STEPS, RICH_MAX_EXPR_LENGTH } from '../src/rich/rich-expr-evaluator.js';
 import { RICH_LIMITS, validateRichDocument } from '../src/rich/rich-validator.js';
 import { SyncHub } from '../src/sync/hub.js';
@@ -56,8 +55,8 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
       maxStateBytes: 2 * 1024 * 1024,
     });
 
-    expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(21);
-    expect('rich_update' in BUILTIN_ARTIFACT_TOOLS).toBe(false);
+    expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(16);
+    expect('rich_create' in BUILTIN_ARTIFACT_TOOLS).toBe(false);
     expect(TARGET_SELECTOR_REGISTRY).toHaveLength(24);
   });
 
@@ -200,7 +199,7 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
     expect(pinActionRes.valid).toBe(false);
   });
 
-  it('persists confirmed rich blocks and UI state across DB reopen/restart without data loss', async () => {
+  it('persists declarative UI inside chat messages across DB reopen/restart without dedicated rich_blocks table', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rich-restart-'));
     cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
     const dbPath = path.join(tmpDir, 'current.db');
@@ -212,9 +211,6 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
       installDocRuntime: 'off',
     });
     const initialDb = new AppDatabase(dbPath);
-    const initialHub = new SyncHub(initialDb);
-    const initialArtifactService = new ArtifactService(config, initialDb, initialHub);
-    const initialRichService = new RichContentService(config, initialDb, initialHub, initialArtifactService);
     const user = initialDb.createUser({
       id: 'u-restart',
       username: 'restart_user',
@@ -233,34 +229,15 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
       effortValue: '',
       projectContextVersion: 0,
     });
-    const created = initialRichService.createBlock({
-      userId: user.id,
-      chatId: chat.id,
-      title: 'Saved Rich Answer',
-      document: {
-        schemaVersion: 1,
-        title: 'Saved Rich Answer',
-        state: { step: 1 },
-        root: { id: 'r', type: 'text', content: 'Preserved content' },
-      },
-    });
+    const uiMarkdown = 'Summary:\n\n<ui state={{ step: 1 }} title="Saved Rich Answer"><ui:text>Preserved content</ui:text></ui>';
     const msg = initialDb.createMessage({
       id: 'm-restart',
       chatId: chat.id,
       userId: user.id,
       role: 'assistant',
-      contentText: `Existing rich answer agy-rich://${created.block.id}`,
-      status: 'complete',
+      contentText: uiMarkdown,
+      status: 'completed',
     });
-    initialRichService.confirmBlockBinding({
-      userId: user.id,
-      chatId: chat.id,
-      blockId: created.block.id,
-      messageId: msg.id,
-      runId: 'run-1',
-      toolCallId: 'tc-1',
-    });
-    initialRichService.updateUiStateSnapshot(user.id, chat.id, created.block.id, { step: 3 });
     initialDb.close();
 
     // Reopen fresh instances against the same SQLite DB to simulate server restart
@@ -268,56 +245,24 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
     cleanups.push(() => reopenedDb.close());
     const hub = new SyncHub(reopenedDb);
     const artifactService = new ArtifactService(config, reopenedDb, hub);
-    const richService = new RichContentService(config, reopenedDb, hub, artifactService);
     const editRequestService = new EditRequestService(reopenedDb, hub, artifactService);
 
-    // 1. Existing chat message, confirmed rich block, and UI state remain readable after restart
-    expect(reopenedDb.getMessage(user.id, msg.id)?.contentText).toContain(`agy-rich://${created.block.id}`);
-    const existingBlock = richService.getBlock(user.id, chat.id, created.block.id);
-    expect(existingBlock).not.toBeNull();
-    expect(existingBlock?.title).toBe('Saved Rich Answer');
-    expect(existingBlock?.bindingState).toBe('confirmed_by_tool_call');
-    expect(existingBlock?.uiStateSnapshot).toEqual({ step: 3 });
-
-    // 2. Creating a new rich block after restart succeeds cleanly
-    const newBlock = richService.createBlock({
-      userId: user.id,
-      chatId: chat.id,
-      document: { schemaVersion: 1, root: { id: 'r2', type: 'text', content: 'New answer after restart' } },
-    });
-    expect(newBlock.block.id).toBeTruthy();
+    expect(reopenedDb.getMessage(user.id, msg.id)?.contentText).toBe(uiMarkdown);
     expect(editRequestService.listRequests(user.id, chat.id)).toEqual([]);
   });
 
-  it('rejects abolished REST routes while preserving rich create, get, ui-state, and save-as-artifact', async () => {
+  it('returns 404 for removed /rich-blocks REST routes while preserving standard /artifacts creation', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: 'off' });
     cleanups.push(srv.cleanup);
     const { client } = await registerAndSeedAgy(srv, 'revised-rest', 'user:revised-rest@gmail.com');
     const chatId = (await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Revised REST' })).data.chat.id;
 
-    // Create a practical >512KB rich block through REST
-    const created = await client.request<{ block: { id: string } }>('POST', `/api/chats/${chatId}/rich-blocks`, {
-      document: {
-        schemaVersion: 1,
-        state: { note: 'hello' },
-        root: { id: 'r', type: 'text', content: 'B'.repeat(600 * 1024) },
-      },
-      title: 'Large Rich Answer',
-    });
-    expect(created.status).toBe(201);
-    const blockId = created.data.block.id;
-
-    // GET succeeds
-    expect((await client.request('GET', `/api/chats/${chatId}/rich-blocks/${blockId}`)).status).toBe(200);
-    // PUT ui-state succeeds without expectedRevision
-    expect((await client.request('PUT', `/api/chats/${chatId}/rich-blocks/${blockId}/ui-state`, { uiState: { note: 'updated' } })).status).toBe(200);
-    // Abolished PATCH and inspect-target return 404
-    expect((await client.request('PATCH', `/api/chats/${chatId}/rich-blocks/${blockId}`, { title: 'No' })).status).toBe(404);
-    expect((await client.request('POST', `/api/chats/${chatId}/rich-blocks/${blockId}/inspect-target`, { kind: 'rich_block' })).status).toBe(404);
-    // save-as-artifact still works
-    expect((await client.request('POST', `/api/chats/${chatId}/rich-blocks/${blockId}/save-as-artifact`, {
-      filename: 'export.json',
-      format: 'json',
+    expect((await client.request('GET', `/api/chats/${chatId}/rich-blocks`)).status).toBe(404);
+    expect((await client.request('POST', `/api/chats/${chatId}/rich-blocks`, { document: {} })).status).toBe(404);
+    expect((await client.request('POST', `/api/chats/${chatId}/artifacts`, {
+      relPath: 'export.json',
+      declaredFormat: 'json',
+      content: '{"ok":true}',
     })).status).toBe(201);
   });
 

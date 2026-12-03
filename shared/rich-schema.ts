@@ -567,25 +567,4 @@ export type RichSideEffectAction =
 
 export type RichAction = RichStateAction | RichSideEffectAction;
 
-export type RichBindingState = 'unattached' | 'tentative_sole_turn' | 'confirmed_by_tool_call';
-
-export interface RichBlockRecord {
-  id: string;
-  userId: string;
-  chatId: string;
-  confirmedMessageId: string | null;
-  tentativeMessageId: string | null;
-  runId: string | null;
-  toolCallId: string | null;
-  bindingState: RichBindingState;
-  createdSeq: number;
-  schemaVersion: number;
-  title: string;
-  document: RichDocumentV1;
-  uiStateSnapshot: Record<string, RichStateValue> | null;
-  referencedArtifactIds: string[];
-  createdAt: number;
-  updatedAt: number;
-}
-
 
