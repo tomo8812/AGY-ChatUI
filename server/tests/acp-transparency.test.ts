@@ -48,7 +48,20 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
 
     expect(await srv.ctx.acp.stopChatWorkerIfIdle(userId, planChat.data.chat.id)).toBe(true);
     srv.ctx.db.updateChat(userId, planChat.data.chat.id, { acpSessionId: 'missing-session' });
-    expect(getMode((await client.request<ChatResponse>('GET', chatUrl)).data)).toBe('auto');
+    const failedRestoreRes = await client.request<
+      ChatResponse & {
+        chat: { id: string; acpSessionId: string | null };
+        sessionRestoreError?: { sessionId: string; message: string };
+      }
+    >('GET', chatUrl);
+    expect(failedRestoreRes.data.sessionOptions).toBeNull();
+    expect(failedRestoreRes.data.sessionRestoreError?.sessionId).toBe('missing-session');
+    expect(failedRestoreRes.data.chat.acpSessionId).toBe('missing-session');
+
+    // Explicit user reset switches to a new session and applies the saved agent mode ('auto')
+    const resetRes = await client.request<ChatResponse>('POST', `${chatUrl}/session/reset`, {});
+    expect(resetRes.status).toBe(200);
+    expect(getMode(resetRes.data)).toBe('auto');
 
     const profile = srv.ctx.db.getAgyProfile(userId)!;
     const settingsFile = path.join(profile.profileDir, '.gemini', 'antigravity-cli', 'settings.json');

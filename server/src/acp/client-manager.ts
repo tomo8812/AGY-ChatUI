@@ -76,7 +76,7 @@ import type {
   ToolCallItem,
 } from '../types.js';
 import type { SkillService } from '../skills/skill-service.js';
-import { BUILTIN_ARTIFACT_TOOLS } from '../mcp/builtin-artifact-mcp.js';
+import { BUILTIN_ARTIFACT_MCP_NAME, BUILTIN_ARTIFACT_TOOLS } from '../mcp/builtin-artifact-mcp.js';
 import type { McpService } from '../mcp/mcp-service.js';
 import {
   buildAgyCommandSpec,
@@ -91,6 +91,50 @@ import {
   getAgyAgentMode,
   isValidAgyPermissionRule,
 } from './profile-settings.js';
+
+export class SessionRestoreError extends Error {
+  public readonly code = 'SESSION_RESTORE_FAILED' as const;
+  public readonly sessionId: string;
+  public readonly detail: string;
+
+  constructor(sessionId: string, detail: string) {
+    super(`既存セッション (${sessionId}) の復元に失敗しました: ${detail}`);
+    this.name = 'SessionRestoreError';
+    this.sessionId = sessionId;
+    this.detail = detail;
+  }
+}
+
+export interface FailedAttachmentDetail {
+  artifactId: string;
+  filename: string | null;
+  reason: string;
+}
+
+export class AttachmentPrepareError extends Error {
+  public readonly code = 'ATTACHMENT_PREPARE_FAILED' as const;
+  public readonly failedAttachments: FailedAttachmentDetail[];
+
+  constructor(failedAttachments: FailedAttachmentDetail[]) {
+    const summary = failedAttachments
+      .map((item) => `「${item.filename ?? item.artifactId}」（${item.reason}）`)
+      .join('、');
+    super(`添付ファイルを準備できなかったため送信を中止しました: ${summary}`);
+    this.name = 'AttachmentPrepareError';
+    this.failedAttachments = failedAttachments;
+  }
+}
+
+export class BuiltinMcpStartupError extends Error {
+  public readonly code = 'BUILTIN_MCP_STARTUP_FAILED' as const;
+  public readonly detail: string;
+
+  constructor(detail: string) {
+    super(`内蔵MCPサーバー (${BUILTIN_ARTIFACT_MCP_NAME}) の起動に失敗しました: ${detail}`);
+    this.name = 'BuiltinMcpStartupError';
+    this.detail = detail;
+  }
+}
 
 export interface KnownMcpServerPermissionTarget {
   name: string;
@@ -694,10 +738,16 @@ export class AcpClientManager {
     const byName = new Map<string, AvailableCommandItem>();
 
     for (const cmd of acpCommands ?? []) {
-      byName.set(cmd.name.toLowerCase(), cmd);
+      const key = cmd.name.toLowerCase();
+      if (!byName.has(key)) {
+        byName.set(key, cmd);
+      }
     }
     for (const sk of skillCommands) {
-      byName.set(sk.name.toLowerCase(), sk);
+      const key = sk.name.toLowerCase();
+      if (!byName.has(key)) {
+        byName.set(key, sk);
+      }
     }
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -970,6 +1020,19 @@ export class AcpClientManager {
   peekSessionOptions(userId: string, chatId: string): ParsedSessionOptions | null {
     if (!this.db.getChat(userId, chatId)) return null;
     return this.workers.get(`${userId}:${chatId}`)?.parsedOptions ?? null;
+  }
+
+  hasLiveWorker(userId: string, chatId: string): boolean {
+    const worker = this.workers.get(`${userId}:${chatId}`);
+    return Boolean(worker && worker.process.exitCode === null && worker.process.signalCode === null);
+  }
+
+  /** Explicitly clears a chat's stored ACP session ID and stops its worker so the next turn starts a new session. */
+  async resetChatSession(userId: string, chatId: string): Promise<ChatRecord | null> {
+    const chat = this.db.getChat(userId, chatId);
+    if (!chat) return null;
+    await this.stopWorkerByKey(`${userId}:${chatId}`);
+    return this.db.updateChat(userId, chatId, { acpSessionId: null });
   }
 
   async ensureSessionOptions(userId: string, chatId: string): Promise<ParsedSessionOptions> {
@@ -1404,11 +1467,20 @@ export class AcpClientManager {
         promptBlocks.push({ type: 'text', text: params.userText });
       }
 
+      const failedAttachments: FailedAttachmentDetail[] = [];
       for (const att of params.attachments) {
         try {
-          const file = resolveArtifactFile(this.db, chat, att);
-          if (!file) continue;
+          const file = resolveArtifactFile(this.db, chat, att, this.config.builtinSkillsDir);
+          if (!file) {
+            failedAttachments.push({
+              artifactId: att.artifactId,
+              filename: att.filename,
+              reason: 'ファイルが見つからないか、ワークスペース外のため参照できません。',
+            });
+            continue;
+          }
           const { absPath, relPath } = file;
+          fs.accessSync(absPath, fs.constants.R_OK);
           const acpFilePath = worker.sandboxed
             ? path.posix.resolve(worker.sandboxWorkspaceRoot, relPath)
             : absPath;
@@ -1429,9 +1501,17 @@ export class AcpClientManager {
               uri: `file://${acpFilePath}`,
             });
           }
-        } catch {
-          // ignore inaccessible attachment
+        } catch (err) {
+          failedAttachments.push({
+            artifactId: att.artifactId,
+            filename: att.filename,
+            reason: err instanceof Error ? err.message : 'ファイルを読み取れませんでした。',
+          });
         }
+      }
+
+      if (failedAttachments.length > 0) {
+        throw new AttachmentPrepareError(failedAttachments);
       }
 
       if (promptBlocks.length === 0) {
@@ -1671,12 +1751,18 @@ export class AcpClientManager {
       );
     }
 
+    const projectForSkills = chat.projectId ? this.db.getProject(userId, chat.projectId) : null;
+    const projectSkillsDir = projectForSkills
+      ? path.join(path.dirname(projectForSkills.storageDir), 'skills')
+      : null;
+
     const apiKey = this.loadApiKeyForUser(userId);
     const spec = buildAgyCommandSpec({
       config: this.config,
       subcommandArgs: ['acp'],
       profileDir: profile.profileDir,
       workspaceDir: chat.workspaceDir,
+      projectSkillsDir,
       geminiApiKey: apiKey,
       enableSandboxBwrap: sandboxStatus.active,
     });
@@ -2104,22 +2190,30 @@ export class AcpClientManager {
       : [];
 
     const externalMcpNames = new Set(externalMcpServers.map(({ name }) => name));
-    const builtinMcp = init.agentCapabilities?.mcpCapabilities?.http === false
-      ? undefined
-      : await this.mcpService?.bindBuiltinArtifactServer({
+    let builtinMcp: Awaited<ReturnType<McpService['bindBuiltinArtifactServer']>>;
+    if (init.agentCapabilities?.mcpCapabilities?.http !== false && this.mcpService) {
+      try {
+        builtinMcp = await this.mcpService.bindBuiltinArtifactServer({
           userId,
           chatId,
-        }).catch((error) => {
-          console.warn('[acp] Built-in MCP listener could not start:', error);
-          return undefined;
         });
+      } catch (error) {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new BuiltinMcpStartupError(detail);
+      }
+    }
     if (builtinMcp) {
       if (child.exitCode !== null || child.signalCode !== null) builtinMcp.revoke();
       else child.once('exit', builtinMcp.revoke);
     }
     const mcpServers = builtinMcp ? [builtinMcp.server, ...externalMcpServers] : externalMcpServers;
 
-    // Try load / resume existing ACP session seamlessly
+    // Restore existing ACP session faithfully; never silently replace restore failure with session/new.
     if (chat.acpSessionId) {
       isRestoringSession = true;
       try {
@@ -2149,9 +2243,24 @@ export class AcpClientManager {
             resumeRes?.configOptions ?? earlyConfigOptions,
             earlyAvailableCommands
           );
+        } else {
+          throw new SessionRestoreError(
+            chat.acpSessionId,
+            'エージェントが既存セッションの復元 (load/resume) をサポートしていません。'
+          );
         }
-      } catch {
-        acpSessionId = null;
+      } catch (err) {
+        builtinMcp?.revoke();
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+        if (err instanceof SessionRestoreError) {
+          throw err;
+        }
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new SessionRestoreError(chat.acpSessionId, detail);
       } finally {
         isRestoringSession = false;
       }
@@ -2170,6 +2279,7 @@ export class AcpClientManager {
           earlyAvailableCommands
         );
       } catch (err) {
+        builtinMcp?.revoke();
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes('-32000') || /authentication required/i.test(msg)) {
           this.db.updateAgyProfile(userId, { authStatus: 'unauthenticated', lastError: msg });

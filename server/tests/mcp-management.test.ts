@@ -230,11 +230,13 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(adminChat.status).toBe(201);
     const adminMcp = await runInspectPrompt(admin, adminChat.data.chat.id);
     const adminNames = adminMcp.map((m) => m.name).sort();
-    expect(adminNames).toEqual(['admin-private', 'shared-api', 'shared-local', 'shared-sse']);
+    expect(adminNames).toEqual(['admin-private', 'shared-api', 'shared-api', 'shared-local', 'shared-sse']);
 
-    // Profile-scoped override wins for admin
-    const adminSharedApi = adminMcp.find((m) => m.name === 'shared-api') as { url: string };
-    expect(adminSharedApi.url).toBe('https://93.184.216.36/mcp');
+    // Both shared and profile-scoped `shared-api` are passed through to ACP without dropping or renaming
+    const adminSharedApiUrls = adminMcp
+      .filter((m) => m.name === 'shared-api')
+      .map((m) => (m as { url: string }).url);
+    expect(adminSharedApiUrls).toEqual(['https://93.184.216.34/mcp', 'https://93.184.216.36/mcp']);
 
     // SSRF protection: reject loopback, private, and link-local/metadata URLs by default
     for (const blockedUrl of [
@@ -2174,14 +2176,17 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     );
     expect(chatList.data.servers.map((s) => s.name).sort()).toEqual(['chat-only-mcp', 'shared-mcp']);
 
-    // Effective resolution for target chat includes shared (overridden), project, and chat
+    // Effective resolution for target chat passes all enabled scoped MCP servers (shared, project, and chat) without dropping same-name entries
     const effectiveTarget = await srv.ctx.mcpService.resolveAcpMcpServersForUser(userId, null, {
       projectId,
       chatId,
     });
-    expect(effectiveTarget.map((s) => s.name).sort()).toEqual(['chat-only-mcp', 'proj-only-mcp', 'shared-mcp']);
-    const overridden = effectiveTarget.find((s) => s.name === 'shared-mcp') as { args?: string[] } | undefined;
-    expect(overridden?.args).toEqual(['-e', 'console.log("chat-override")']);
+    expect(effectiveTarget.map((s) => s.name).sort()).toEqual(['chat-only-mcp', 'proj-only-mcp', 'shared-mcp', 'shared-mcp']);
+    const sharedNamedArgs = effectiveTarget
+      .filter((s) => s.name === 'shared-mcp')
+      .map((s) => (s as { args?: string[] }).args);
+    expect(sharedNamedArgs).toContainEqual(['-e', 'process.exit(0)']);
+    expect(sharedNamedArgs).toContainEqual(['-e', 'console.log("chat-override")']);
 
     // Effective resolution for unrelated chat only includes shared
     const effectiveOther = await srv.ctx.mcpService.resolveAcpMcpServersForUser(userId, null, {

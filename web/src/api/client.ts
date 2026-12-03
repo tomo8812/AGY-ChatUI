@@ -258,6 +258,18 @@ export const api = {
       method: 'POST',
     }),
 
+  retryChatSession: (chatId: string) =>
+    apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>(
+      `/api/chats/${chatId}/session/retry`,
+      { method: 'POST' }
+    ),
+
+  resetChatSession: (chatId: string) =>
+    apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>(
+      `/api/chats/${chatId}/session/reset`,
+      { method: 'POST' }
+    ),
+
   uploadChatAttachments: (chatId: string, files: File[]) => {
     const fd = new FormData();
     for (const f of files) fd.append('files', f, f.name);

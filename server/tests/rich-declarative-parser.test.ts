@@ -173,5 +173,84 @@ graph LR
       const validation = validateRichDocument(htmlInMd.document);
       expect(validation.valid).toBe(false);
     }
+
+    // Slash-separated raw HTML tag attributes (PR Lens finding) must be rejected while safe autolinks remain allowed
+    for (const payload of [
+      '<svg/onload=alert(1)>',
+      '<img/src=x/onerror=alert(1)>',
+      '<a/href="javascript:alert(1)">click</a>',
+    ]) {
+      const parsed = parseDeclarativeUiBlock(`<ui:markdown>${payload}</ui:markdown>`);
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(validateRichDocument(parsed.document).valid).toBe(false);
+      }
+    }
+
+    const safeAutolink = parseDeclarativeUiBlock('<ui:markdown>See <https://example.com> for details.</ui:markdown>');
+    expect(safeAutolink.ok).toBe(true);
+    if (safeAutolink.ok) {
+      expect(validateRichDocument(safeAutolink.document).valid).toBe(true);
+    }
+  });
+
+  it('does not execute UI tags inside indented code blocks, quoted fences, list fences, or multi-backtick inline code', () => {
+    const md = [
+      'Real UI before:',
+      '<ui:badge label="RealFirst" tone="success" />',
+      '',
+      '    <ui:badge label="IndentedSpaces" />',
+      '',
+      '\t<ui:badge label="IndentedTab" />',
+      '',
+      '> Quoted fence example:',
+      '> ```html',
+      '> <ui:badge label="QuotedFence" />',
+      '> ```',
+      '',
+      '- List item with fence:',
+      '  ```xml',
+      '  <ui:badge label="ListFence" />',
+      '  ```',
+      '',
+      'Multi-backtick inline code: `` `<ui:badge label="InlineDouble" />` ``.',
+      '',
+      '<ui:badge label="RealLast" tone="info" />',
+    ].join('\n');
+
+    const segs = splitMarkdownWithDeclarativeUi(md);
+    const uiSegs = segs.filter((s) => s.kind === 'ui');
+    expect(uiSegs).toHaveLength(2);
+    expect((uiSegs[0].document.root as { label?: string }).label).toBe('RealFirst');
+    expect((uiSegs[1].document.root as { label?: string }).label).toBe('RealLast');
+
+    const mdText = segs.filter((s) => s.kind === 'markdown').map((s) => s.text).join('\n');
+    expect(mdText).toContain('IndentedSpaces');
+    expect(mdText).toContain('IndentedTab');
+    expect(mdText).toContain('QuotedFence');
+    expect(mdText).toContain('ListFence');
+    expect(mdText).toContain('InlineDouble');
+  });
+
+  it('does not let an unclosed or malformed UI declaration hide subsequent valid prose and UI (streaming and EOF)', () => {
+    const md = [
+      'Intro.',
+      '<ui state={{ x: 1 }}>',
+      'Subsequent normal paragraph.',
+      '<ui:badge label="Recovered" tone="success" />',
+      'Outro.',
+    ].join('\n');
+
+    for (const isStreaming of [true, false]) {
+      const segs = splitMarkdownWithDeclarativeUi(md, { isStreaming });
+      expect(segs.filter((s) => s.kind === 'ui_invalid')).toHaveLength(1);
+      const uiSegs = segs.filter((s) => s.kind === 'ui');
+      expect(uiSegs).toHaveLength(1);
+      expect((uiSegs[0].document.root as { label?: string }).label).toBe('Recovered');
+      const mdText = segs.filter((s) => s.kind === 'markdown').map((s) => s.text).join('');
+      expect(mdText).toContain('Intro.');
+      expect(mdText).toContain('Subsequent normal paragraph.');
+      expect(mdText).toContain('Outro.');
+    }
   });
 });

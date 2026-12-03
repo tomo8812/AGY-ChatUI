@@ -3,10 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { AcpClientManager } from '../acp/client-manager.js';
+import {
+  AttachmentPrepareError,
+  BuiltinMcpStartupError,
+  SessionRestoreError,
+  type AcpClientManager,
+  type FailedAttachmentDetail,
+} from '../acp/client-manager.js';
 import type { ExecutionScheduler } from '../acp/scheduler.js';
 import type { SkillService } from '../skills/skill-service.js';
 import { isArtifactError } from '../artifacts/errors.js';
+import { resolveArtifactFile } from '../files/link-resolver.js';
 import { sanitizeFileName } from '../files/workspace.js';
 import type { AttachmentRef } from '../types.js';
 import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
@@ -184,11 +191,15 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const project = chat.projectId ? db.getProject(session.user.id, chat.projectId) : null;
 
     let sessionOptions = null;
+    let sessionRestoreError: { sessionId: string; message: string } | null = null;
     if (ensureAgyAuthenticated(session.user.id)) {
       try {
         sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
-      } catch {
+      } catch (err) {
         sessionOptions = null;
+        if (err instanceof SessionRestoreError) {
+          sessionRestoreError = { sessionId: err.sessionId, message: err.message };
+        }
       }
     }
 
@@ -200,6 +211,66 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       pendingElicitations,
       activeRun,
       project,
+      sessionOptions,
+      ...(sessionRestoreError ? { sessionRestoreError } : {}),
+    };
+  });
+
+  app.post('/api/chats/:chatId/session/retry', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    if (!ensureAgyAuthenticated(session.user.id)) {
+      return reply.code(403).send({
+        error: 'AGY_AUTH_REQUIRED',
+        message: 'Antigravity公式認証を完了してください。',
+      });
+    }
+    const { chatId } = req.params as { chatId: string };
+    const chat = db.getChat(session.user.id, chatId);
+    if (!chat) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
+    try {
+      const sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
+      return {
+        chat: db.getChat(session.user.id, chatId),
+        sessionOptions,
+      };
+    } catch (err) {
+      if (err instanceof SessionRestoreError) {
+        return reply.code(502).send({
+          error: err.code,
+          sessionId: err.sessionId,
+          message: err.message,
+        });
+      }
+      if (err instanceof BuiltinMcpStartupError) {
+        return reply.code(503).send({
+          error: err.code,
+          message: err.message,
+        });
+      }
+      return reply.code(500).send({
+        error: 'SESSION_ERROR',
+        message: err instanceof Error ? err.message : 'セッションの復元に失敗しました。',
+      });
+    }
+  });
+
+  app.post('/api/chats/:chatId/session/reset', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { chatId } = req.params as { chatId: string };
+    const updated = await acp.resetChatSession(session.user.id, chatId);
+    if (!updated) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
+    let sessionOptions = null;
+    if (ensureAgyAuthenticated(session.user.id)) {
+      try {
+        sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
+      } catch {
+        sessionOptions = null;
+      }
+    }
+    return {
+      chat: db.getChat(session.user.id, chatId) ?? updated,
       sessionOptions,
     };
   });
@@ -383,22 +454,88 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     }
 
     const attachmentRefs: AttachmentRef[] = [];
+    const failedAttachments: FailedAttachmentDetail[] = [];
     for (const artId of parsed.data.attachmentIds ?? []) {
       const art = db.getArtifact(session.user.id, artId);
-      if (art && art.chatId === chatId) {
-        attachmentRefs.push({
+      if (!art || art.chatId !== chatId) {
+        failedAttachments.push({
+          artifactId: artId,
+          filename: art?.filename ?? null,
+          reason: '添付ファイルが見つからないか、このチャットに属していません。',
+        });
+        continue;
+      }
+      const ref: AttachmentRef = {
+        artifactId: art.id,
+        filename: art.filename,
+        mimeType: art.mimeType,
+        sizeBytes: art.sizeBytes,
+        relPath: art.relPath,
+        previewKind: art.previewKind,
+      };
+      const resolvedFile = resolveArtifactFile(db, chat, ref, config.builtinSkillsDir);
+      if (!resolvedFile) {
+        failedAttachments.push({
           artifactId: art.id,
           filename: art.filename,
-          mimeType: art.mimeType,
-          sizeBytes: art.sizeBytes,
-          relPath: art.relPath,
-          previewKind: art.previewKind,
+          reason: '添付ファイルの実体が見つからないか、参照できません。',
         });
+        continue;
       }
+      try {
+        fs.accessSync(resolvedFile.absPath, fs.constants.R_OK);
+        if (!fs.statSync(resolvedFile.absPath).isFile()) {
+          throw new Error('通常のファイルではありません。');
+        }
+      } catch (err) {
+        failedAttachments.push({
+          artifactId: art.id,
+          filename: art.filename,
+          reason: err instanceof Error ? err.message : 'ファイルを読み取れませんでした。',
+        });
+        continue;
+      }
+      attachmentRefs.push(ref);
+    }
+
+    if (failedAttachments.length > 0) {
+      const prepErr = new AttachmentPrepareError(failedAttachments);
+      return reply.code(422).send({
+        error: prepErr.code,
+        message: prepErr.message,
+        failedAttachments: prepErr.failedAttachments,
+      });
     }
 
     if (!parsed.data.text.trim() && attachmentRefs.length === 0) {
       return reply.code(400).send({ error: 'EMPTY_MESSAGE', message: 'メッセージまたはファイルを指定してください。' });
+    }
+
+    // If this chat already has a stored ACP session ID and no live worker is attached yet,
+    // verify restoration before enqueueing so restore failure never creates messages or clears user drafts.
+    if (
+      chat.acpSessionId &&
+      !acp.hasLiveWorker(session.user.id, chatId) &&
+      !db.getActiveRunForChat(session.user.id, chatId)
+    ) {
+      try {
+        await acp.ensureSessionOptions(session.user.id, chatId);
+      } catch (err) {
+        if (err instanceof SessionRestoreError) {
+          return reply.code(502).send({
+            error: err.code,
+            sessionId: err.sessionId,
+            message: err.message,
+          });
+        }
+        if (err instanceof BuiltinMcpStartupError) {
+          return reply.code(503).send({
+            error: err.code,
+            message: err.message,
+          });
+        }
+        throw err;
+      }
     }
 
     const result = scheduler.enqueueTurn({

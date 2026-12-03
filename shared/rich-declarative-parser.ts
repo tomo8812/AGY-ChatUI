@@ -876,6 +876,152 @@ function hashSegmentKey(index: number, raw: string): string {
  *   so completed preceding Markdown and UI blocks render immediately.
  * - Never throws; malformed blocks emit `ui_invalid` scoped to that block only.
  */
+interface LineContainerInfo {
+  quoteDepth: number;
+  hasListMarker: boolean;
+  isBlank: boolean;
+  /** Number of leading columns (spaces/tabs) after blockquote prefix before content (for indented code). */
+  indentAfterQuote: number;
+  /** Remainder after stripping blockquote prefixes, optional list marker, and leading whitespace. */
+  trimmedAfterContainers: string;
+  /** Leading spaces directly before trimmedAfterContainers when not inside a list/quote. */
+  topLevelLeadingSpaces: number;
+}
+
+function analyzeLineContainers(rawLine: string): LineContainerInfo {
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  let pos = 0;
+  let quoteDepth = 0;
+
+  // Strip optional blockquote prefixes (`^[ ]{0,3}>[ ]?`)
+  while (pos < line.length) {
+    let sp = 0;
+    while (pos + sp < line.length && sp < 3 && line[pos + sp] === ' ') sp++;
+    if (line[pos + sp] === '>') {
+      quoteDepth++;
+      pos += sp + 1;
+      if (line[pos] === ' ') pos++;
+    } else {
+      break;
+    }
+  }
+
+  const afterQuote = line.slice(pos);
+  if (/^[ \t]*$/.test(afterQuote)) {
+    return {
+      quoteDepth,
+      hasListMarker: false,
+      isBlank: true,
+      indentAfterQuote: 0,
+      trimmedAfterContainers: '',
+      topLevelLeadingSpaces: 0,
+    };
+  }
+
+  // Compute column indentation after blockquote prefix (tab = 4 cols)
+  let indentAfterQuote = 0;
+  let wsEnd = 0;
+  while (wsEnd < afterQuote.length && (afterQuote[wsEnd] === ' ' || afterQuote[wsEnd] === '\t')) {
+    indentAfterQuote += afterQuote[wsEnd] === '\t' ? 4 - (indentAfterQuote % 4) : 1;
+    wsEnd++;
+  }
+
+  const topLevelLeadingSpaces = quoteDepth === 0 ? indentAfterQuote : 0;
+
+  // Check optional list item marker (`- `, `* `, `+ `, `1. `, `1) `)
+  let rest = afterQuote;
+  let hasListMarker = false;
+  const listMatch = /^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.exec(rest);
+  if (listMatch) {
+    hasListMarker = true;
+    rest = rest.slice(listMatch[0].length);
+  }
+
+  return {
+    quoteDepth,
+    hasListMarker,
+    isBlank: false,
+    indentAfterQuote,
+    trimmedAfterContainers: rest.trimStart(),
+    topLevelLeadingSpaces,
+  };
+}
+
+function matchFenceOpen(trimmed: string): { char: '`' | '~'; len: number } | null {
+  const ch = trimmed[0];
+  if (ch !== '`' && ch !== '~') return null;
+  let len = 0;
+  while (trimmed[len] === ch) len++;
+  if (len < 3) return null;
+  // CommonMark §4.5: backtick fence info string cannot contain backticks
+  if (ch === '`' && trimmed.slice(len).includes('`')) return null;
+  return { char: ch, len };
+}
+
+function matchFenceClose(trimmed: string, fenceChar: '`' | '~', fenceLen: number): boolean {
+  if (trimmed[0] !== fenceChar) return false;
+  let len = 0;
+  while (trimmed[len] === fenceChar) len++;
+  if (len < fenceLen) return false;
+  return /^[ \t]*$/.test(trimmed.slice(len));
+}
+
+function findInlineCodeClose(src: string, start: number, ticks: number): number {
+  let pos = start + ticks;
+  while (pos < src.length) {
+    if (src[pos] === '`') {
+      let run = 0;
+      while (src[pos + run] === '`') run++;
+      if (run === ticks) {
+        return pos;
+      }
+      pos += run;
+    } else {
+      pos++;
+    }
+  }
+  return -1;
+}
+
+function hasSubsequentCompleteUiBlock(src: string, fromIdx: number): boolean {
+  let pos = fromIdx;
+  while (pos < src.length) {
+    const nextLt = src.indexOf('<ui', pos);
+    if (nextLt < 0) return false;
+    const tag = matchUiTagStart(src, nextLt);
+    if (tag) {
+      const scanned = scanDeclarativeUiBlock(src, nextLt);
+      if (scanned) return true;
+    }
+    pos = nextLt + 3;
+  }
+  return false;
+}
+
+function computeBoundedInvalidEnd(src: string, start: number): number {
+  const openTag = scanOpeningTagEnd(src, start);
+  if (openTag) {
+    // If an immediate child/adjacent `<ui...` on the same line is also unclosed,
+    // coalesce them into one bounded `ui_invalid` segment without swallowing valid UI or prose.
+    let nextPos = openTag.end;
+    while (nextPos < src.length && (src[nextPos] === ' ' || src[nextPos] === '\t')) nextPos++;
+    if (src[nextPos] === '<' && matchUiTagStart(src, nextPos) && !scanDeclarativeUiBlock(src, nextPos)) {
+      return computeBoundedInvalidEnd(src, nextPos);
+    }
+    // Opening tag closed with `>`, so only the unclosed opening tag itself is invalid;
+    // subsequent prose and valid UI blocks remain visible.
+    return openTag.end;
+  }
+  // Opening tag itself was not closed with `>`; bound to end of line or next `<ui` on same line.
+  const nl = src.indexOf('\n', start);
+  const lineEnd = nl >= 0 ? nl : src.length;
+  const nextUi = src.indexOf('<ui', start + 3);
+  if (nextUi >= 0 && nextUi < lineEnd) {
+    return nextUi;
+  }
+  return lineEnd;
+}
+
 export function splitMarkdownWithDeclarativeUi(
   markdown: string,
   options: SplitDeclarativeUiOptions = {}
@@ -892,6 +1038,9 @@ export function splitMarkdownWithDeclarativeUi(
 
   let activeFenceChar: '`' | '~' | null = null;
   let activeFenceLen = 0;
+  let activeFenceQuoteDepth = 0;
+  let inParagraph = false;
+  let inListContext = false;
   let atLineStart = true;
 
   const flushMarkdown = (endIdx: number) => {
@@ -909,38 +1058,83 @@ export function splitMarkdownWithDeclarativeUi(
   };
 
   while (i < markdown.length) {
-    // 1. Line-start fenced code block detection
+    // 1. Line-start Markdown block detection (fences in top-level/quote/list + indented code blocks)
     if (atLineStart) {
-      let lead = i;
-      while (lead < markdown.length && lead - i < 3 && markdown[lead] === ' ') lead++;
-      const ch = markdown[lead];
-      if (ch === '`' || ch === '~') {
-        let count = 0;
-        while (markdown[lead + count] === ch) count++;
-        if (count >= 3) {
-          if (activeFenceChar === null) {
-            activeFenceChar = ch;
-            activeFenceLen = count;
-          } else if (activeFenceChar === ch && count >= activeFenceLen) {
-            // Closing fence must have only optional spaces until EOL
-            let after = lead + count;
-            while (after < markdown.length && (markdown[after] === ' ' || markdown[after] === '\t')) after++;
-            if (after >= markdown.length || markdown[after] === '\n' || markdown[after] === '\r') {
-              activeFenceChar = null;
-              activeFenceLen = 0;
-            }
+      const nl = markdown.indexOf('\n', i);
+      const lineEnd = nl >= 0 ? nl : markdown.length;
+      const nextLineStart = nl >= 0 ? nl + 1 : markdown.length;
+      const rawLine = markdown.slice(i, lineEnd);
+      const info = analyzeLineContainers(rawLine);
+
+      // Handle active fenced code block (including inside blockquotes and lists)
+      if (activeFenceChar !== null) {
+        if (activeFenceQuoteDepth > 0 && info.quoteDepth < activeFenceQuoteDepth) {
+          // Blockquote terminated, which closes the fence in CommonMark
+          activeFenceChar = null;
+          activeFenceLen = 0;
+          activeFenceQuoteDepth = 0;
+          // Fall through to process this line normally
+        } else {
+          if (!info.isBlank && matchFenceClose(info.trimmedAfterContainers, activeFenceChar, activeFenceLen)) {
+            activeFenceChar = null;
+            activeFenceLen = 0;
+            activeFenceQuoteDepth = 0;
+            inParagraph = false;
           }
-          // Skip to end of fence line
-          const nl = markdown.indexOf('\n', lead + count);
-          if (nl < 0) {
-            i = markdown.length;
-            break;
-          }
-          i = nl + 1;
+          i = nextLineStart;
           atLineStart = true;
           continue;
         }
       }
+
+      if (info.isBlank) {
+        inParagraph = false;
+        inListContext = false;
+        i = nextLineStart;
+        atLineStart = true;
+        continue;
+      }
+
+      if (info.hasListMarker) {
+        inListContext = true;
+        inParagraph = false;
+      }
+
+      // Check fenced code block opening (top-level, inside blockquote, or inside list item)
+      const canOpenFence =
+        info.quoteDepth > 0 ||
+        info.hasListMarker ||
+        inListContext ||
+        info.topLevelLeadingSpaces <= 3;
+
+      if (canOpenFence) {
+        const fence = matchFenceOpen(info.trimmedAfterContainers);
+        if (fence) {
+          activeFenceChar = fence.char;
+          activeFenceLen = fence.len;
+          activeFenceQuoteDepth = info.quoteDepth;
+          inParagraph = false;
+          i = nextLineStart;
+          atLineStart = true;
+          continue;
+        }
+      }
+
+      // Check CommonMark indented code block (4+ columns or tab when not continuing a paragraph or list item)
+      if (!inParagraph && !info.hasListMarker && !inListContext && info.indentAfterQuote >= 4) {
+        i = nextLineStart;
+        atLineStart = true;
+        continue;
+      }
+
+      // Track paragraph state for indented-code detection on the next line
+      const trimmed = info.trimmedAfterContainers;
+      if (/^#{1,6}(?:\s|$)/.test(trimmed) || /^(?:[-*_][ \t]*){3,}$/.test(trimmed)) {
+        inParagraph = false;
+      } else if (!trimmed.startsWith('<ui')) {
+        inParagraph = true;
+      }
+
       atLineStart = false;
     }
 
@@ -952,18 +1146,11 @@ export function splitMarkdownWithDeclarativeUi(
       continue;
     }
 
-    // Inside fenced code block: ignore everything until closing fence
-    if (activeFenceChar !== null) {
-      i++;
-      continue;
-    }
-
-    // 2. Inline code span (`...`)
+    // 2. Inline code span (`...`) respecting exact CommonMark §6.1 backtick run length
     if (ch === '`') {
       let ticks = 0;
       while (markdown[i + ticks] === '`') ticks++;
-      const closeDelim = '`'.repeat(ticks);
-      const closeIdx = markdown.indexOf(closeDelim, i + ticks);
+      const closeIdx = findInlineCodeClose(markdown, i, ticks);
       if (closeIdx >= 0) {
         i = closeIdx + ticks;
         continue;
@@ -1005,20 +1192,35 @@ export function splitMarkdownWithDeclarativeUi(
         const scanned = scanDeclarativeUiBlock(markdown, i);
         if (!scanned) {
           flushMarkdown(i);
-          const raw = markdown.slice(i);
-          if (isStreaming) {
+          const openTag = scanOpeningTagEnd(markdown, i);
+          const brokenBeforeBlankLine = !openTag && markdown.indexOf('\n\n', i) >= 0;
+          const hasLaterCompleteUi = hasSubsequentCompleteUiBlock(
+            markdown,
+            openTag ? openTag.end : i + tagStart.length + 1
+          );
+
+          if (isStreaming && !brokenBeforeBlankLine && !hasLaterCompleteUi) {
+            const raw = markdown.slice(i);
             segments.push({ kind: 'ui_pending', raw, key: `ui_pending_${uiIndex++}` });
-          } else {
-            segments.push({
-              kind: 'ui_invalid',
-              raw,
-              error: `Unclosed <${tagStart}> block`,
-              key: hashSegmentKey(uiIndex++, raw),
-            });
+            mdStart = markdown.length;
+            i = markdown.length;
+            break;
           }
-          mdStart = markdown.length;
-          i = markdown.length;
-          break;
+
+          // Bounded recovery: isolate only the malformed/unclosed declaration so subsequent prose and UI stay visible.
+          const invalidEnd = computeBoundedInvalidEnd(markdown, i);
+          const raw = markdown.slice(i, invalidEnd);
+          segments.push({
+            kind: 'ui_invalid',
+            raw,
+            error: `Unclosed <${tagStart}> block`,
+            key: hashSegmentKey(uiIndex++, raw),
+          });
+          mdStart = invalidEnd;
+          i = invalidEnd;
+          atLineStart = i > 0 && markdown[i - 1] === '\n';
+          inParagraph = false;
+          continue;
         }
 
         flushMarkdown(i);
@@ -1042,6 +1244,7 @@ export function splitMarkdownWithDeclarativeUi(
         mdStart = scanned.end;
         i = scanned.end;
         atLineStart = i > 0 && markdown[i - 1] === '\n';
+        inParagraph = false;
         continue;
       }
     }

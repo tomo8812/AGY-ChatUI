@@ -16,6 +16,7 @@ import type {
   PendingPermissionRecord,
   ProjectRecord,
   RunRecord,
+  SessionRestoreErrorInfo,
   ToolCallItem,
 } from '../types';
 import { getMessageActivity } from '../utils/messageActivity';
@@ -72,6 +73,14 @@ interface ChatViewProps {
   draftResetToken?: number;
   isDraftChat?: boolean;
   chatLoadError?: string | null;
+  sessionRestoreError?: SessionRestoreErrorInfo | null;
+  sessionRecoveryBusy?: boolean;
+  recoveredDraft?: {
+    chatId: string;
+    token: number;
+    text: string;
+    attachments: AttachmentRef[];
+  } | null;
   actionError?: string | null;
   clientId: string;
   hapticEnabled?: boolean;
@@ -79,6 +88,8 @@ interface ChatViewProps {
   onChangeEffort: (effortValue: string) => void;
   onDraftChange?: (hasDraft: boolean) => void;
   onRetryLoadChat?: () => void;
+  onRetrySessionRestore?: () => Promise<void> | void;
+  onResetChatSession?: () => Promise<void> | void;
   onDismissActionError?: () => void;
   onSendPrompt: (text: string, files: AttachmentRef[]) => Promise<void>;
   onUploadFiles: (files: File[]) => Promise<AttachmentRef[]>;
@@ -1479,6 +1490,14 @@ interface ChatComposerProps {
   chatId?: string;
   isDraftChat?: boolean;
   actionError?: string | null;
+  sessionRestoreError?: SessionRestoreErrorInfo | null;
+  sessionRecoveryBusy?: boolean;
+  recoveredDraft?: {
+    chatId: string;
+    token: number;
+    text: string;
+    attachments: AttachmentRef[];
+  } | null;
   availableCommands: AvailableCommandItem[];
   modelOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
   currentModelValue: string;
@@ -1493,6 +1512,8 @@ interface ChatComposerProps {
   onChangeModel: (modelId: string) => void;
   onChangeEffort: (effortValue: string) => void;
   onDraftChange?: (hasDraft: boolean) => void;
+  onRetrySessionRestore?: () => Promise<void> | void;
+  onResetChatSession?: () => Promise<void> | void;
   onDismissActionError?: () => void;
   onSendPrompt: (text: string, files: AttachmentRef[]) => Promise<void>;
   onUploadFiles: (files: File[]) => Promise<AttachmentRef[]>;
@@ -1508,6 +1529,9 @@ const ChatComposer = React.memo(
         chatId,
         isDraftChat = false,
         actionError,
+        sessionRestoreError,
+        sessionRecoveryBusy = false,
+        recoveredDraft,
         availableCommands,
         modelOptions,
         currentModelValue,
@@ -1522,6 +1546,8 @@ const ChatComposer = React.memo(
         onChangeModel,
         onChangeEffort,
         onDraftChange,
+        onRetrySessionRestore,
+        onResetChatSession,
         onDismissActionError,
         onSendPrompt,
         onUploadFiles,
@@ -1847,11 +1873,68 @@ const ChatComposer = React.memo(
         }
       };
 
+      const lastRecoveredTokenRef = useRef<number>(0);
+      useEffect(() => {
+        if (!recoveredDraft || recoveredDraft.token === lastRecoveredTokenRef.current) return;
+        lastRecoveredTokenRef.current = recoveredDraft.token;
+        const targetKey = recoveredDraft.chatId || '__draft__';
+        if (currentDraftKeyRef.current === targetKey) {
+          if (recoveredDraft.text && !inputTextRef.current.trim()) {
+            setInputText(recoveredDraft.text);
+          }
+          if (recoveredDraft.attachments.length > 0 && stagedAttachmentsRef.current.length === 0) {
+            setStagedAttachments(recoveredDraft.attachments);
+          }
+        } else {
+          draftsByChatRef.current.set(targetKey, {
+            text: recoveredDraft.text,
+            attachments: recoveredDraft.attachments,
+          });
+        }
+      }, [recoveredDraft]);
+
       const activeNotice = uiNotice || actionError;
 
       return (
         <div className="composer-dock">
           <div className="composer-inner" ref={composerInnerRef}>
+            {sessionRestoreError && (
+              <div
+                className="composer-notice is-error"
+                role="alert"
+                data-session-restore-error="true"
+                style={{ flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}
+              >
+                <span style={{ flex: '1 1 220px', minWidth: 0 }}>
+                  {sessionRestoreError.message}
+                  {sessionRestoreError.sessionId ? `（セッションID: ${sessionRestoreError.sessionId}）` : ''}
+                </span>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', flexShrink: 0 }}>
+                  {onRetrySessionRestore && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ whiteSpace: 'nowrap' }}
+                      disabled={sessionRecoveryBusy}
+                      onClick={() => void onRetrySessionRestore()}
+                    >
+                      復元を再試行
+                    </button>
+                  )}
+                  {onResetChatSession && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ whiteSpace: 'nowrap' }}
+                      disabled={sessionRecoveryBusy}
+                      onClick={() => void onResetChatSession()}
+                    >
+                      新しい会話に切り替え
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             <div role={actionError ? 'alert' : 'status'}>
               {activeNotice && (
                 <div className={`composer-notice ${actionError && !uiNotice ? 'is-error' : ''}`}>
@@ -2163,6 +2246,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   draftResetToken = 0,
   isDraftChat = false,
   chatLoadError,
+  sessionRestoreError,
+  sessionRecoveryBusy = false,
+  recoveredDraft,
   actionError,
   clientId,
   hapticEnabled = true,
@@ -2170,6 +2256,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   onChangeEffort,
   onDraftChange,
   onRetryLoadChat,
+  onRetrySessionRestore,
+  onResetChatSession,
   onDismissActionError,
   onSendPrompt,
   onUploadFiles,
@@ -2724,6 +2812,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         chatId={chat?.id}
         isDraftChat={isDraftChat}
         actionError={actionError}
+        sessionRestoreError={sessionRestoreError}
+        sessionRecoveryBusy={sessionRecoveryBusy}
+        recoveredDraft={recoveredDraft}
         availableCommands={availableCommands}
         modelOptions={modelOptions}
         currentModelValue={currentModelValue}
@@ -2738,6 +2829,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onChangeModel={onChangeModel}
         onChangeEffort={onChangeEffort}
         onDraftChange={onDraftChange}
+        onRetrySessionRestore={onRetrySessionRestore}
+        onResetChatSession={onResetChatSession}
         onDismissActionError={onDismissActionError}
         onSendPrompt={onSendPrompt}
         onUploadFiles={onUploadFiles}

@@ -452,6 +452,11 @@ export interface BootstrapResponse {
   sandbox?: SandboxStatus | null;
 }
 
+export interface SessionRestoreErrorInfo {
+  sessionId: string;
+  message: string;
+}
+
 export interface ChatDetailResponse {
   chat: ChatRecord;
   messages: MessageRecord[];
@@ -461,6 +466,7 @@ export interface ChatDetailResponse {
   activeRun: RunRecord | null;
   project: ProjectRecord | null;
   sessionOptions: ParsedSessionOptions | null;
+  sessionRestoreError?: SessionRestoreErrorInfo | null;
 }
 
 export interface SyncSnapshotResponse {

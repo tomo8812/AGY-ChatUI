@@ -55,6 +55,7 @@ import type {
   QuotaSnapshotRecord,
   RunRecord,
   SandboxStatus,
+  SessionRestoreErrorInfo,
   SkillsListResponse,
   SyncEventEnvelope,
   ToolCallItem,
@@ -150,6 +151,14 @@ export const App: React.FC = () => {
   const [quotaRefreshing, setQuotaRefreshing] = useState(false);
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [chatLoadError, setChatLoadError] = useState<string | null>(null);
+  const [sessionRestoreError, setSessionRestoreError] = useState<SessionRestoreErrorInfo | null>(null);
+  const [sessionRecoveryBusy, setSessionRecoveryBusy] = useState(false);
+  const [recoveredDraft, setRecoveredDraft] = useState<{
+    chatId: string;
+    token: number;
+    text: string;
+    attachments: AttachmentRef[];
+  } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [pendingUpdateBuild, setPendingUpdateBuild] = useState<string | null>(null);
@@ -419,6 +428,7 @@ export const App: React.FC = () => {
     const requestedAt = Date.now();
     if (activeChatIdRef.current === chatId) {
       setChatLoadError(null);
+      setSessionRestoreError(null);
     }
     let detail: Awaited<ReturnType<typeof api.getChat>>;
     try {
@@ -435,6 +445,7 @@ export const App: React.FC = () => {
     }
     if (activeChatIdRef.current !== chatId) return;
     setChatLoadError(null);
+    setSessionRestoreError(detail.sessionRestoreError ?? null);
     seedChatArtifacts(chatId, detail.artifacts);
     setMessages((prev) => {
       if (prev.length === 0) return detail.messages;
@@ -1176,6 +1187,28 @@ export const App: React.FC = () => {
           }
           if (msg) {
             setMessages((prev) => upsertMessage(prev, msg));
+          }
+          const errorCode = typeof p.errorCode === 'string' ? p.errorCode : null;
+          if (errorCode === 'SESSION_RESTORE_FAILED') {
+            setSessionRestoreError({
+              sessionId: typeof p.failedSessionId === 'string' ? p.failedSessionId : '',
+              message: run?.errorMessage || msg?.errorMessage || '既存セッションの復元に失敗しました。',
+            });
+          }
+          const unsentInput = p.unsentInput as
+            | { text?: string; attachments?: AttachmentRef[] }
+            | undefined;
+          if (
+            unsentInput &&
+            evt.chatId &&
+            (errorCode === 'SESSION_RESTORE_FAILED' || errorCode === 'ATTACHMENT_PREPARE_FAILED')
+          ) {
+            setRecoveredDraft({
+              chatId: evt.chatId,
+              token: Date.now(),
+              text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
+              attachments: Array.isArray(unsentInput.attachments) ? unsentInput.attachments : [],
+            });
           }
         }
 
@@ -2055,8 +2088,18 @@ export const App: React.FC = () => {
           attachmentIds: files.map((f) => f.artifactId),
           clientMessageId,
         });
+        if (activeChatIdRef.current === chatId) {
+          setSessionRestoreError(null);
+        }
       } catch (err) {
         setMessages((prev) => prev.filter((m) => m.clientMessageId !== clientMessageId));
+        if (err instanceof ApiError && err.code === 'SESSION_RESTORE_FAILED') {
+          const data = err.data as { sessionId?: string } | undefined;
+          setSessionRestoreError({
+            sessionId: data?.sessionId ?? activeChat?.acpSessionId ?? '',
+            message: err.message,
+          });
+        }
         throw err;
       }
 
@@ -2112,6 +2155,50 @@ export const App: React.FC = () => {
     await api.cancelRun(chatId, runId);
   }, []);
 
+  const handleRetrySessionRestore = useCallback(async () => {
+    const chatId = activeChatIdRef.current;
+    if (!chatId) return;
+    setSessionRecoveryBusy(true);
+    try {
+      const res = await api.retryChatSession(chatId);
+      if (activeChatIdRef.current === chatId) {
+        setSessionRestoreError(null);
+        setSessionOptions(res.sessionOptions);
+        setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.chat } : c)));
+      }
+    } catch (err) {
+      if (activeChatIdRef.current === chatId) {
+        const data = err instanceof ApiError ? (err.data as { sessionId?: string } | undefined) : undefined;
+        setSessionRestoreError({
+          sessionId: data?.sessionId ?? activeChat?.acpSessionId ?? '',
+          message: err instanceof ApiError ? err.message : 'セッションの復元に失敗しました。',
+        });
+      }
+    } finally {
+      setSessionRecoveryBusy(false);
+    }
+  }, [activeChat?.acpSessionId]);
+
+  const handleResetChatSession = useCallback(async () => {
+    const chatId = activeChatIdRef.current;
+    if (!chatId) return;
+    setSessionRecoveryBusy(true);
+    try {
+      const res = await api.resetChatSession(chatId);
+      if (activeChatIdRef.current === chatId) {
+        setSessionRestoreError(null);
+        setSessionOptions(res.sessionOptions);
+        setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.chat } : c)));
+      }
+    } catch (err) {
+      if (activeChatIdRef.current === chatId) {
+        setActionError(err instanceof ApiError ? err.message : '新しい会話への切り替えに失敗しました。');
+      }
+    } finally {
+      setSessionRecoveryBusy(false);
+    }
+  }, []);
+
   const handleSelectChat = useCallback(
     (id: string) => {
       chatSwitchSeqRef.current += 1;
@@ -2120,6 +2207,7 @@ export const App: React.FC = () => {
       }
       setActionError(null);
       setChatLoadError(null);
+      setSessionRestoreError(null);
       setDraftProjectId(null);
       setActiveChatId(id);
     },
@@ -2348,6 +2436,9 @@ export const App: React.FC = () => {
             draftResetToken={draftResetToken}
             isDraftChat={Boolean(draftCreatedChat && activeChat?.id === draftCreatedChat.id)}
             chatLoadError={chatLoadError}
+            sessionRestoreError={sessionRestoreError}
+            sessionRecoveryBusy={sessionRecoveryBusy}
+            recoveredDraft={recoveredDraft}
             actionError={actionError}
             clientId={wsClientId}
             hapticEnabled={preferences?.hapticFeedback ?? true}
@@ -2355,6 +2446,8 @@ export const App: React.FC = () => {
             onChangeEffort={handleChangeEffortCb}
             onDraftChange={setHasComposerDraft}
             onRetryLoadChat={activeChatId ? () => void loadChatDetail(activeChatId) : undefined}
+            onRetrySessionRestore={activeChatId ? handleRetrySessionRestore : undefined}
+            onResetChatSession={activeChatId ? handleResetChatSession : undefined}
             onDismissActionError={() => setActionError(null)}
             onSendPrompt={handleSendPrompt}
             onUploadFiles={handleUploadFiles}

@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { ensurePerChatHomeDir } from '../acp/env-isolation.js';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
 import {
-  copyFileWithCowFallback,
   PathContainmentError,
   resolveContainedExistingPath,
   resolveContainedWriteTarget,
@@ -289,44 +289,6 @@ function listSkillResourceFiles(skillDir: string): SkillResourceFile[] {
   return out;
 }
 
-function copyDirectoryRecursive(srcDir: string, dstDir: string): void {
-  fs.mkdirSync(dstDir, { recursive: true, mode: 0o700 });
-  const rootReal = fs.realpathSync(srcDir);
-  const walk = (dir: string, relBase = '') => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (
-        entry.name === PROJECT_SYNC_MARKER ||
-        entry.name === BUILTIN_SYNC_MARKER ||
-        entry.name === '.git' ||
-        entry.name === '__pycache__' ||
-        entry.name === 'node_modules'
-      ) {
-        continue;
-      }
-      if (entry.isSymbolicLink()) continue;
-      const full = path.join(dir, entry.name);
-      const real = fs.realpathSync(full);
-      if (!real.startsWith(rootReal + path.sep)) continue;
-      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
-      const target = path.join(dstDir, rel);
-      if (entry.isDirectory()) {
-        fs.mkdirSync(target, { recursive: true, mode: 0o700 });
-        walk(real, rel);
-      } else if (entry.isFile()) {
-        copyFileWithCowFallback(real, target);
-        try {
-          const st = fs.statSync(real);
-          if ((st.mode & 0o111) !== 0 || rel.startsWith('scripts/')) {
-            fs.chmodSync(target, 0o700);
-          }
-        } catch {
-          // ignore chmod errors
-        }
-      }
-    }
-  };
-  walk(rootReal);
-}
 
 interface ResolvedScopeRoots {
   enabledDir: string;
@@ -770,37 +732,14 @@ export class SkillService {
     const roots = this.resolveScopeRoots(userId, 'project', projectId);
     const enabledSkills = this.readSkillsFromRoots('project', roots).filter((s) => s.summary.enabled);
 
-    const targetBase = path.join(workspaceDir, '.agents', 'skills');
-    const enabledSlugs = new Set(enabledSkills.map((s) => s.summary.slug));
-
-    // Remove previously synced project skills that were disabled/deleted without deleting unrelated workspace skills
-    if (fs.existsSync(targetBase)) {
-      for (const entry of fs.readdirSync(targetBase, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        const dirPath = path.join(targetBase, entry.name);
-        if (fs.existsSync(path.join(dirPath, PROJECT_SYNC_MARKER)) && !enabledSlugs.has(entry.name)) {
-          fs.rmSync(dirPath, { recursive: true, force: true });
-        }
-      }
+    // Expose original project skills directory via per-chat HOME (.gemini/skills/<slug>)
+    // without copying into or deleting/overwriting anything in the user's workspace (.agents/skills).
+    const profile = this.db.getAgyProfile(userId);
+    if (profile && fs.existsSync(workspaceDir)) {
+      ensurePerChatHomeDir(profile.profileDir, workspaceDir, this.config.builtinSkillsDir, roots.enabledDir);
     }
 
-    if (enabledSkills.length === 0) {
-      return [];
-    }
-
-    fs.mkdirSync(targetBase, { recursive: true, mode: 0o700 });
-    const syncedPaths: string[] = [];
-    for (const item of enabledSkills) {
-      const dstSkillDir = path.join(targetBase, item.summary.slug);
-      // Clean existing files inside synced folder so deleted resource files don't linger
-      if (fs.existsSync(dstSkillDir)) {
-        fs.rmSync(dstSkillDir, { recursive: true, force: true });
-      }
-      copyDirectoryRecursive(item.dir, dstSkillDir);
-      fs.writeFileSync(path.join(dstSkillDir, PROJECT_SYNC_MARKER), `${projectId}\n`, 'utf8');
-      syncedPaths.push(`.agents/skills/${item.summary.slug}/SKILL.md`);
-    }
-    return syncedPaths;
+    return enabledSkills.map((item) => `.gemini/skills/${item.summary.slug}/SKILL.md`);
   }
 
   syncProjectSkillsToAllProjectChats(userId: string, projectId: string): string[] {

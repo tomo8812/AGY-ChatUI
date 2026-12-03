@@ -542,10 +542,62 @@ function resolveBindableHostPath(candidate: string): { resolved: string; isDir: 
   return null;
 }
 
+function collectValidSkillDirs(sourceDirs: string[]): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const srcDir of sourceDirs) {
+    if (!fs.existsSync(srcDir)) continue;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(srcDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (!isValidSkillSlug(entry.name)) continue;
+      if (result.has(entry.name)) continue;
+      const candidate = path.join(srcDir, entry.name);
+      if (fs.existsSync(path.join(candidate, LEGACY_BUILTIN_SYNC_MARKER))) continue;
+      if (!fs.existsSync(path.join(candidate, 'SKILL.md'))) continue;
+      try {
+        const resolved = fs.realpathSync(candidate);
+        if (fs.statSync(resolved).isDirectory()) {
+          result.set(entry.name, resolved);
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+  return result;
+}
+
+function syncSymlinkSkillsDir(targetSkillsDir: string, desiredSkills: ReadonlyMap<string, string>): void {
+  ensurePrivateDir(targetSkillsDir);
+  for (const existing of fs.readdirSync(targetSkillsDir, { withFileTypes: true })) {
+    if (!desiredSkills.has(existing.name)) {
+      fs.rmSync(path.join(targetSkillsDir, existing.name), { recursive: true, force: true });
+    }
+  }
+  for (const [slug, targetDir] of desiredSkills.entries()) {
+    const linkPath = path.join(targetSkillsDir, slug);
+    try {
+      const st = fs.lstatSync(linkPath);
+      if (st.isSymbolicLink() && fs.readlinkSync(linkPath) === targetDir) continue;
+      fs.rmSync(linkPath, { recursive: true, force: true });
+    } catch {
+      // missing
+    }
+    symlinkIfMissing(targetDir, linkPath);
+  }
+}
+
 export function ensurePerChatHomeDir(
   profileDir: string,
   workspaceDir: string,
-  builtinSkillsDir?: string | null
+  builtinSkillsDir?: string | null,
+  projectSkillsDir?: string | null
 ): string {
   const profileAbs = path.resolve(profileDir);
   const workspaceAbs = path.resolve(workspaceDir);
@@ -569,7 +621,7 @@ export function ensurePerChatHomeDir(
     path.join(chatHomeDir, '.mock-agy-auth.json')
   );
 
-  // Isolate .gemini per chat while sharing auth/config/skills
+  // Isolate .gemini per chat while sharing auth/config/skills in separate native discovery roots
   const profileGemini = path.join(profileAbs, '.gemini');
   const chatGemini = path.join(chatHomeDir, '.gemini');
   ensurePrivateDir(chatGemini);
@@ -577,7 +629,7 @@ export function ensurePerChatHomeDir(
   syncBuiltinUiRulesToProfile(profileAbs);
   const { active: activeBuiltins } = resolveActiveBuiltinSkillsForProfile(profileAbs, builtinSkillsDir);
   const isolatedVendorDirs = new Set(['antigravity', 'antigravity-cli', 'jetski']);
-  const isolatedLeafDirs = new Set(['brain', 'scratch', 'playground', 'tmp', 'logs']);
+  const isolatedLeafDirs = new Set(['brain', 'scratch', 'playground', 'tmp', 'logs', 'skills']);
   const internalConfigEntries = new Set([
     'skills',
     '.builtin-skills-state.json',
@@ -586,85 +638,58 @@ export function ensurePerChatHomeDir(
 
   if (fs.existsSync(profileGemini)) {
     for (const entry of fs.readdirSync(profileGemini, { withFileTypes: true })) {
-      if (isolatedVendorDirs.has(entry.name) || isolatedLeafDirs.has(entry.name)) continue;
-      if (entry.name === 'config' && activeBuiltins.length > 0) continue;
+      if (isolatedVendorDirs.has(entry.name) || isolatedLeafDirs.has(entry.name) || entry.name === 'config') {
+        continue;
+      }
       symlinkIfMissing(path.join(profileGemini, entry.name), path.join(chatGemini, entry.name));
     }
   }
 
+  // 1. .gemini/config -> shared config (rules, etc.) + Built-in skills only (fixed slug, prepared first)
   const chatConfigDir = path.join(chatGemini, 'config');
   const profileConfigDir = path.join(profileGemini, 'config');
-  if (activeBuiltins.length > 0) {
-    ensurePrivateDir(chatConfigDir);
-    if (fs.existsSync(profileConfigDir)) {
-      for (const entry of fs.readdirSync(profileConfigDir, { withFileTypes: true })) {
-        if (internalConfigEntries.has(entry.name)) continue;
-        symlinkIfMissing(path.join(profileConfigDir, entry.name), path.join(chatConfigDir, entry.name));
-      }
-    }
-
-    const chatSkillsDir = path.join(chatConfigDir, 'skills');
-    fs.mkdirSync(chatSkillsDir, { recursive: true, mode: 0o700 });
-    const desiredSkills = new Map<string, string>();
-    for (const builtin of activeBuiltins) {
-      desiredSkills.set(builtin.slug, builtin.dir);
-    }
-    const profileSkillsDir = path.join(profileConfigDir, 'skills');
-    if (fs.existsSync(profileSkillsDir)) {
-      for (const entry of fs.readdirSync(profileSkillsDir, { withFileTypes: true })) {
-        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-        if (!isValidSkillSlug(entry.name)) continue;
-        if (desiredSkills.has(entry.name)) continue;
-        const candidate = path.join(profileSkillsDir, entry.name);
-        if (fs.existsSync(path.join(candidate, LEGACY_BUILTIN_SYNC_MARKER))) continue;
-        if (fs.existsSync(path.join(candidate, 'SKILL.md'))) {
-          desiredSkills.set(entry.name, candidate);
-        }
-      }
-    }
-    for (const existing of fs.readdirSync(chatSkillsDir, { withFileTypes: true })) {
-      if (!desiredSkills.has(existing.name)) {
-        fs.rmSync(path.join(chatSkillsDir, existing.name), { recursive: true, force: true });
-      }
-    }
-    for (const [slug, targetDir] of desiredSkills.entries()) {
-      const linkPath = path.join(chatSkillsDir, slug);
-      try {
-        const st = fs.lstatSync(linkPath);
-        if (st.isSymbolicLink() && fs.readlinkSync(linkPath) === targetDir) continue;
-        fs.rmSync(linkPath, { recursive: true, force: true });
-      } catch {
-        // missing
-      }
-      symlinkIfMissing(targetDir, linkPath);
-    }
-  } else {
-    try {
-      const st = fs.lstatSync(chatConfigDir);
-      if (!st.isSymbolicLink() && st.isDirectory()) {
-        fs.rmSync(chatConfigDir, { recursive: true, force: true });
-      }
-    } catch {
-      // missing
-    }
-    if (fs.existsSync(profileConfigDir)) {
-      symlinkIfMissing(profileConfigDir, chatConfigDir);
+  ensurePrivateDir(chatConfigDir);
+  if (fs.existsSync(profileConfigDir)) {
+    for (const entry of fs.readdirSync(profileConfigDir, { withFileTypes: true })) {
+      if (internalConfigEntries.has(entry.name)) continue;
+      symlinkIfMissing(path.join(profileConfigDir, entry.name), path.join(chatConfigDir, entry.name));
     }
   }
+  const desiredBuiltins = new Map<string, string>();
+  for (const builtin of activeBuiltins) {
+    desiredBuiltins.set(builtin.slug, builtin.dir);
+  }
+  syncSymlinkSkillsDir(path.join(chatConfigDir, 'skills'), desiredBuiltins);
+
+  // 2. .gemini/skills -> Project skills (original folder, scoped to project chats only)
+  const desiredProjectSkills = projectSkillsDir
+    ? collectValidSkillDirs([path.resolve(projectSkillsDir)])
+    : new Map<string, string>();
+  syncSymlinkSkillsDir(path.join(chatGemini, 'skills'), desiredProjectSkills);
 
   symlinkIfMissing(chatBrainHostDir, path.join(chatGemini, 'brain'));
   symlinkIfMissing(chatScratchHostDir, path.join(chatGemini, 'scratch'));
   symlinkIfMissing(chatPlaygroundHostDir, path.join(chatGemini, 'playground'));
 
+  // 3. .gemini/antigravity/skills -> Custom global skills (original folders, never skipped on Built-in name match)
+  const desiredCustomGlobalSkills = collectValidSkillDirs([
+    path.join(profileConfigDir, 'skills'),
+    path.join(profileGemini, 'antigravity', 'skills'),
+    path.join(profileGemini, 'skills'),
+  ]);
+
   for (const vendor of isolatedVendorDirs) {
     const chatVendorDir = path.join(chatGemini, vendor);
     const profileVendorDir = path.join(profileGemini, vendor);
-    fs.mkdirSync(chatVendorDir, { recursive: true, mode: 0o700 });
+    ensurePrivateDir(chatVendorDir);
     if (fs.existsSync(profileVendorDir)) {
       for (const entry of fs.readdirSync(profileVendorDir, { withFileTypes: true })) {
         if (isolatedLeafDirs.has(entry.name)) continue;
         symlinkIfMissing(path.join(profileVendorDir, entry.name), path.join(chatVendorDir, entry.name));
       }
+    }
+    if (vendor === 'antigravity') {
+      syncSymlinkSkillsDir(path.join(chatVendorDir, 'skills'), desiredCustomGlobalSkills);
     }
     symlinkIfMissing(chatBrainHostDir, path.join(chatVendorDir, 'brain'));
     symlinkIfMissing(chatScratchHostDir, path.join(chatVendorDir, 'scratch'));
@@ -679,6 +704,7 @@ export function buildAgyCommandSpec(params: {
   subcommandArgs: string[];
   profileDir: string;
   workspaceDir?: string;
+  projectSkillsDir?: string | null;
   geminiApiKey?: string | null;
   enableSandboxBwrap?: boolean;
 }): SpawnCommandSpec {
@@ -689,7 +715,12 @@ export function buildAgyCommandSpec(params: {
 
   if (params.config.agyMode === 'mock') {
     const effectiveHome = !isProbeWorkspace
-      ? ensurePerChatHomeDir(params.profileDir, params.workspaceDir!, params.config.builtinSkillsDir)
+      ? ensurePerChatHomeDir(
+          params.profileDir,
+          params.workspaceDir!,
+          params.config.builtinSkillsDir,
+          params.projectSkillsDir
+        )
       : params.profileDir;
     const env = buildIsolatedAgyEnv({
       profileDir: params.profileDir,
@@ -941,6 +972,7 @@ export function buildAgyCommandSpec(params: {
       'antigravity-cli',
       'jetski',
       'config',
+      'skills',
       'brain',
       'scratch',
       'playground',
@@ -954,7 +986,7 @@ export function buildAgyCommandSpec(params: {
       }
     }
 
-    const excludedVendorEntries = new Set(['brain', 'scratch', 'playground', 'tmp', 'logs']);
+    const excludedVendorEntries = new Set(['brain', 'scratch', 'playground', 'tmp', 'logs', 'skills']);
     for (const vendor of ['antigravity', 'antigravity-cli', 'jetski'] as const) {
       const profileVendorDir = path.join(profileGemini, vendor);
       if (!fs.existsSync(profileVendorDir)) continue;
@@ -1019,49 +1051,59 @@ export function buildAgyCommandSpec(params: {
       chatPlaygroundHostDir,
       `${SANDBOX_HOME_MOUNT}/.gemini/playground`,
       ...(() => {
+        const skillMounts: string[] = [];
+
+        // 1. Built-in skills -> .gemini/config/skills/<slug> (read-only, fixed slug, prepared first)
         const { active: activeBuiltins } = resolveActiveBuiltinSkillsForProfile(
           profileAbs,
           params.config.builtinSkillsDir
         );
-        const customSkillsDir = path.join(profileAbs, '.gemini', 'config', 'skills');
-        const hasCustomSkillsDir = fs.existsSync(customSkillsDir);
-        if (activeBuiltins.length === 0 && !hasCustomSkillsDir) return [];
-        ensurePrivateDir(path.join(chatHomeHostDir, '.gemini', 'config', 'skills'));
-        const skillMounts: string[] = [
-          '--tmpfs',
-          `${SANDBOX_HOME_MOUNT}/.gemini/config/skills`,
-        ];
-        const mountedSlugs = new Set<string>();
-        for (const builtin of activeBuiltins) {
-          mountedSlugs.add(builtin.slug);
-          skillMounts.push(
-            '--ro-bind',
-            builtin.dir,
-            `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/${builtin.slug}`
-          );
-        }
-        if (hasCustomSkillsDir) {
-          const customEntries = fs.readdirSync(customSkillsDir, { withFileTypes: true });
-          for (const entry of customEntries) {
-            if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-            if (!isValidSkillSlug(entry.name)) continue;
-            if (mountedSlugs.has(entry.name)) continue;
-            const candidate = path.join(customSkillsDir, entry.name);
-            if (fs.existsSync(path.join(candidate, LEGACY_BUILTIN_SYNC_MARKER))) continue;
-            if (!fs.existsSync(path.join(candidate, 'SKILL.md'))) continue;
-            let resolvedHostDir: string;
-            try {
-              resolvedHostDir = fs.realpathSync(candidate);
-            } catch {
-              continue;
-            }
+        if (activeBuiltins.length > 0) {
+          ensurePrivateDir(path.join(chatHomeHostDir, '.gemini', 'config', 'skills'));
+          skillMounts.push('--tmpfs', `${SANDBOX_HOME_MOUNT}/.gemini/config/skills`);
+          for (const builtin of activeBuiltins) {
             skillMounts.push(
-              '--bind',
-              resolvedHostDir,
-              `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/${entry.name}`
+              '--ro-bind',
+              builtin.dir,
+              `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/${builtin.slug}`
             );
           }
         }
+
+        // 2. Custom global skills -> .gemini/antigravity/skills/<slug> (original folders, never skipped on Built-in name match)
+        const customGlobalSkills = collectValidSkillDirs([
+          path.join(profileAbs, '.gemini', 'config', 'skills'),
+          path.join(profileAbs, '.gemini', 'antigravity', 'skills'),
+          path.join(profileAbs, '.gemini', 'skills'),
+        ]);
+        if (customGlobalSkills.size > 0) {
+          ensurePrivateDir(path.join(chatHomeHostDir, '.gemini', 'antigravity', 'skills'));
+          skillMounts.push('--tmpfs', `${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills`);
+          for (const [slug, resolvedHostDir] of customGlobalSkills.entries()) {
+            skillMounts.push(
+              '--bind',
+              resolvedHostDir,
+              `${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/${slug}`
+            );
+          }
+        }
+
+        // 3. Project skills -> .gemini/skills/<slug> (original folders, scoped to project chats only)
+        const projectSkills = params.projectSkillsDir
+          ? collectValidSkillDirs([path.resolve(params.projectSkillsDir)])
+          : new Map<string, string>();
+        if (projectSkills.size > 0) {
+          ensurePrivateDir(path.join(chatHomeHostDir, '.gemini', 'skills'));
+          skillMounts.push('--tmpfs', `${SANDBOX_HOME_MOUNT}/.gemini/skills`);
+          for (const [slug, resolvedHostDir] of projectSkills.entries()) {
+            skillMounts.push(
+              '--bind',
+              resolvedHostDir,
+              `${SANDBOX_HOME_MOUNT}/.gemini/skills/${slug}`
+            );
+          }
+        }
+
         return skillMounts;
       })(),
       '--bind',
@@ -1085,7 +1127,12 @@ export function buildAgyCommandSpec(params: {
   }
 
   const effectiveHome = params.workspaceDir
-    ? ensurePerChatHomeDir(params.profileDir, params.workspaceDir, params.config.builtinSkillsDir)
+    ? ensurePerChatHomeDir(
+        params.profileDir,
+        params.workspaceDir,
+        params.config.builtinSkillsDir,
+        params.projectSkillsDir
+      )
     : params.profileDir;
   const env = buildIsolatedAgyEnv({
     profileDir: params.profileDir,

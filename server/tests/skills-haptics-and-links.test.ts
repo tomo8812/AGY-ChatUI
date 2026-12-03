@@ -510,9 +510,13 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const chatId = chatRes.data.chat.id;
     const workspaceDir = chatRes.data.chat.workspaceDir;
 
-    // Project skill must be synced to chat workspace .agents/skills/proj-deploy with marker
-    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'proj-deploy', 'SKILL.md'))).toBe(true);
-    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'proj-deploy', '.agy-project-skill'))).toBe(true);
+    // Project skill must be exposed from its original folder via per-chat HOME .gemini/skills/proj-deploy
+    // without copying into or mutating the chat workspace .agents/skills directory
+    const chatHomeDir = path.join(aliceProfile.profileDir, '.chat-homes', path.basename(workspaceDir));
+    const exposedProjSkill = path.join(chatHomeDir, '.gemini', 'skills', 'proj-deploy');
+    expect(fs.existsSync(path.join(exposedProjSkill, 'SKILL.md'))).toBe(true);
+    expect(fs.lstatSync(exposedProjSkill).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'proj-deploy'))).toBe(false);
 
     // Add a workspace-only skill after chat creation
     const wsSkill = await alice.request('POST', '/api/skills', {

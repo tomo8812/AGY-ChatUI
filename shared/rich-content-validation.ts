@@ -206,10 +206,10 @@ export function validateRichMarkdownContent(content: string): string | null {
   }
 
   // Rich UI strict markdown mode: forbid raw HTML tags/comments (autolinks like <https://...> are allowed if scheme is safe)
-  if (/<(?:\/[a-zA-Z][a-zA-Z0-9-]*\s*>|[a-zA-Z][a-zA-Z0-9-]*(?:\s[^>]*|\/?)>|!--|!\[CDATA\[|\?)/i.test(withoutCode)) {
+  if (/<(?:\/[a-zA-Z][a-zA-Z0-9-]*\s*>|[a-zA-Z][a-zA-Z0-9-]*(?:[\s/][^>]*)?>|!--|!\[CDATA\[|\?)/i.test(withoutCode)) {
     return 'Raw HTML elements are forbidden inside rich UI markdown nodes.';
   }
-  if (/\son[a-z]+\s*=/i.test(withoutCode)) {
+  if (/[\s/]on[a-z]+\s*=/i.test(withoutCode)) {
     return 'Inline event handlers are forbidden inside rich UI markdown nodes.';
   }
 

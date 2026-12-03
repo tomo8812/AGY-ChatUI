@@ -618,19 +618,25 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'docx'))).toBe(
         path.join(builtinSkillsDir, 'docx'),
       );
-      // Same-name custom `xlsx` does NOT exclude built-in `xlsx`: built-in is provided first at fixed name `xlsx`,
-      // while the custom `xlsx` on disk in profileDir remains untouched
+      // Same-name custom `xlsx` and built-in `xlsx` are BOTH exposed in separate native discovery roots:
+      // built-in at `.gemini/config/skills/xlsx` and custom original at `.gemini/antigravity/skills/xlsx`
       expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'xlsx'))).toBe(
         path.join(builtinSkillsDir, 'xlsx'),
       );
       expect(fs.readFileSync(path.join(chatHome, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
         'v1',
       );
+      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'xlsx'))).toBe(
+        fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx')),
+      );
+      expect(fs.readFileSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
+        'User Custom XLSX',
+      );
       expect(fs.readFileSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
         'User Custom XLSX',
       );
-      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'my-custom'))).toBe(
-        path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom'),
+      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'my-custom'))).toBe(
+        fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom')),
       );
       expect(fs.existsSync(path.join(chatHome, '.gemini', 'config', 'skills', 'pdf'))).toBe(false);
 
@@ -671,6 +677,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(argsStr).toContain(`--bind\n${chatHomeA}\n${SANDBOX_HOME_MOUNT}`);
       expect(argsStr).not.toContain(`--bind\n${profileDir}\n${SANDBOX_HOME_MOUNT}`);
       expect(argsStr).toContain(`--tmpfs\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills`);
+      expect(argsStr).toContain(`--tmpfs\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills`);
       expect(argsStr).not.toContain(`.chat-runtime\n${SANDBOX_HOME_MOUNT}`);
       expect(argsStr).toContain('--tmpfs\n/usr/local');
       expect(argsStr).toContain(`--ro-bind\n${fs.realpathSync(docRuntimeDir)}\n${SANDBOX_DOC_RUNTIME_MOUNT}`);
@@ -689,16 +696,16 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(argsStr).not.toContain('profile-only-xdg.txt');
       const roBindDocx = `--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'docx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/docx`;
       const roBindXlsx = `--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'xlsx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/xlsx`;
-      const bindMyCustom = `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/my-custom`;
+      const bindCustomXlsx = `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/xlsx`;
+      const bindMyCustom = `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom'))}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/my-custom`;
       expect(argsStr).toContain(roBindDocx);
       expect(argsStr).toContain(roBindXlsx);
+      expect(argsStr).toContain(bindCustomXlsx);
       expect(argsStr).toContain(bindMyCustom);
       // Built-in skills are mounted BEFORE custom skills in strict bwrap
+      expect(argsStr.indexOf(roBindXlsx)).toBeLessThan(argsStr.indexOf(bindCustomXlsx));
       expect(argsStr.indexOf(roBindXlsx)).toBeLessThan(argsStr.indexOf(bindMyCustom));
       expect(argsStr).not.toContain(`${SANDBOX_HOME_MOUNT}/.gemini/config/skills/pdf`);
-      expect(argsStr).not.toContain(
-        `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx'))}`,
-      );
 
       // Existing profile/chat update (v1 -> v2): updated built-in content is reflected under fixed name `xlsx`
       // in both per-chat HOME and strict bwrap without touching the same-name custom `xlsx` on disk
@@ -706,6 +713,9 @@ describe('Anthropic doc skills and runtime isolation', () => {
       const chatHomeV2 = ensurePerChatHomeDir(profileDir, workspaceA, builtinSkillsDir);
       expect(fs.readFileSync(path.join(chatHomeV2, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
         'v2',
+      );
+      expect(fs.readFileSync(path.join(chatHomeV2, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
+        'User Custom XLSX',
       );
       expect(fs.readFileSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
         'User Custom XLSX',

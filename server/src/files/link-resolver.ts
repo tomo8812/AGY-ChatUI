@@ -272,12 +272,74 @@ function resolveChatFile(
     }
   };
 
+  const resolveFromCustomSkills = (): ResolvedChatFile | null => {
+    const match = /^\.gemini\/antigravity\/skills\/([^/]+)\/(.+)$/.exec(relative);
+    if (!match) return null;
+    const [, skillSlug, subPath] = match;
+    const candidateRoots = [
+      path.join(home, '.gemini', 'config', 'skills', skillSlug),
+      path.join(home, '.gemini', 'antigravity', 'skills', skillSlug),
+      path.join(home, '.gemini', 'skills', skillSlug),
+    ];
+    for (const skillDir of candidateRoots) {
+      if (!fs.existsSync(skillDir)) continue;
+      try {
+        const resolved = resolveContainedExistingPath(skillDir, subPath);
+        const canonicalRel = `.gemini/antigravity/skills/${skillSlug}/${resolved.relPath}`;
+        if (!isAllowedProfileRelPath(canonicalRel)) return null;
+        if (!fs.statSync(resolved.absPath).isFile()) return null;
+        return {
+          absPath: resolved.absPath,
+          relPath: `${SANDBOX_HOME_MOUNT}/${canonicalRel}`,
+        };
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  };
+
+  const resolveFromProjectSkills = (): ResolvedChatFile | null => {
+    if (!chat.projectId) return null;
+    const match = /^\.gemini\/skills\/([^/]+)\/(.+)$/.exec(relative);
+    if (!match) return null;
+    const [, skillSlug, subPath] = match;
+    const project = db.getProject(chat.userId, chat.projectId);
+    if (!project) return null;
+    const projectSkillDir = path.join(path.dirname(project.storageDir), 'skills', skillSlug);
+    if (!fs.existsSync(projectSkillDir)) return null;
+    try {
+      const resolved = resolveContainedExistingPath(projectSkillDir, subPath);
+      const canonicalRel = `.gemini/skills/${skillSlug}/${resolved.relPath}`;
+      if (!isAllowedProfileRelPath(canonicalRel)) return null;
+      if (!fs.statSync(resolved.absPath).isFile()) return null;
+      return {
+        absPath: resolved.absPath,
+        relPath: `${SANDBOX_HOME_MOUNT}/${canonicalRel}`,
+      };
+    } catch {
+      return null;
+    }
+  };
+
   if (candidate.startsWith('~/')) {
-    return resolveFromBuiltinSkills() ?? resolveFromChatHome() ?? resolveFromHome();
+    return (
+      resolveFromBuiltinSkills() ??
+      resolveFromProjectSkills() ??
+      resolveFromCustomSkills() ??
+      resolveFromChatHome() ??
+      resolveFromHome()
+    );
   }
 
   if (homePrefix === SANDBOX_HOME_MOUNT) {
-    return resolveFromBuiltinSkills() ?? resolveFromHome() ?? resolveFromChatHome();
+    return (
+      resolveFromBuiltinSkills() ??
+      resolveFromProjectSkills() ??
+      resolveFromCustomSkills() ??
+      resolveFromHome() ??
+      resolveFromChatHome()
+    );
   }
 
   return resolveFromHome();

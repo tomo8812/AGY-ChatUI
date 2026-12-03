@@ -3762,7 +3762,7 @@ export class McpService {
 
   /**
    * Resolves all enabled MCP servers applicable to `userId` into native ACP `McpServer[]`
-   * entries. Profile-scoped servers override shared servers with the same name.
+   * entries without dropping or renaming servers that share a name.
    * Respects `agentCapabilities.mcpCapabilities` so unsupported remote transports are not sent.
    */
   async resolveAcpMcpServersForUser(
@@ -3773,12 +3773,6 @@ export class McpService {
     const rows = this.db.listEffectiveMcpServersForUser(userId, context);
     if (rows.length === 0) return [];
 
-    // Deduplicate by name: rows are ordered shared-first, profile-second, so profile overrides shared.
-    const byName = new Map<string, StoredMcpServerRow>();
-    for (const row of rows) {
-      byName.set(row.name, row);
-    }
-
     // Antigravity CLI (`agy acp` 1.5.x+) supports HTTP/SSE MCP servers in `session/new`, `session/load`,
     // and `session/resume`, but omits `mcpCapabilities` from its `initialize` response.
     // Only skip a remote transport when the agent explicitly advertises `false`.
@@ -3786,7 +3780,7 @@ export class McpService {
     const supportsSse = capabilities?.sse !== false;
     const out: McpServer[] = [];
 
-    for (const row of byName.values()) {
+    for (const row of rows) {
       const toolPolicy = this.resolveEffectiveToolPolicy(row);
 
       if (row.transport === 'stdio') {

@@ -4,7 +4,12 @@ import type { AppDatabase } from '../db/database.js';
 import type { PushNotificationService } from '../notifications/web-push.js';
 import type { SyncHub } from '../sync/hub.js';
 import type { AttachmentRef, ChatRecord, MessageRecord, RunRecord, SyncEventEnvelope } from '../types.js';
-import type { AcpClientManager } from './client-manager.js';
+import {
+  AttachmentPrepareError,
+  BuiltinMcpStartupError,
+  SessionRestoreError,
+  type AcpClientManager,
+} from './client-manager.js';
 import type { QuotaService } from './quota-service.js';
 
 interface QueuedTurnJob {
@@ -356,12 +361,34 @@ export class ExecutionScheduler {
       })!;
       const nextActiveRun = this.db.getActiveRunForChat(job.userId, job.chatId);
 
+      const errorCode =
+        err instanceof SessionRestoreError
+          ? err.code
+          : err instanceof AttachmentPrepareError
+            ? err.code
+            : err instanceof BuiltinMcpStartupError
+              ? err.code
+              : undefined;
+      const preserveUnsent =
+        !isCancelled &&
+        (err instanceof SessionRestoreError || err instanceof AttachmentPrepareError);
+
       this.hub.emitDurable({
         userId: job.userId,
         type: 'run.finished',
         chatId: job.chatId,
         runId: job.runId,
-        payload: { run: finalRun, message: finalMsg, nextActiveRun },
+        payload: {
+          run: finalRun,
+          message: finalMsg,
+          nextActiveRun,
+          ...(errorCode ? { errorCode } : {}),
+          ...(err instanceof SessionRestoreError ? { failedSessionId: err.sessionId } : {}),
+          ...(err instanceof AttachmentPrepareError ? { failedAttachments: err.failedAttachments } : {}),
+          ...(preserveUnsent
+            ? { unsentInput: { text: job.userText, attachments: job.attachments } }
+            : {}),
+        },
       });
 
       if (!isCancelled) {
