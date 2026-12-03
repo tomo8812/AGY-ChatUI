@@ -136,6 +136,23 @@ export class BuiltinMcpStartupError extends Error {
   }
 }
 
+export class SessionResetConflictError extends Error {
+  public readonly code = 'SESSION_RESET_CONFLICT' as const;
+  public readonly reason: 'active_run' | 'session_changed' | 'session_restored';
+  public readonly currentSessionId: string | null;
+
+  constructor(
+    reason: 'active_run' | 'session_changed' | 'session_restored',
+    currentSessionId: string | null,
+    message: string
+  ) {
+    super(message);
+    this.name = 'SessionResetConflictError';
+    this.reason = reason;
+    this.currentSessionId = currentSessionId;
+  }
+}
+
 export interface KnownMcpServerPermissionTarget {
   name: string;
   discoveredTools?: string[];
@@ -1028,10 +1045,51 @@ export class AcpClientManager {
   }
 
   /** Explicitly clears a chat's stored ACP session ID and stops its worker so the next turn starts a new session. */
-  async resetChatSession(userId: string, chatId: string): Promise<ChatRecord | null> {
+  async resetChatSession(
+    userId: string,
+    chatId: string,
+    options?: { expectedSessionId?: string | null }
+  ): Promise<ChatRecord | null> {
+    const key = `${userId}:${chatId}`;
     const chat = this.db.getChat(userId, chatId);
     if (!chat) return null;
-    await this.stopWorkerByKey(`${userId}:${chatId}`);
+
+    const expectedSessionId = options?.expectedSessionId?.trim() || null;
+    if (expectedSessionId && chat.acpSessionId !== expectedSessionId) {
+      throw new SessionResetConflictError(
+        'session_changed',
+        chat.acpSessionId,
+        'セッション状態が既に更新されています。最新の状態を確認してください。'
+      );
+    }
+
+    if (this.db.getActiveRunForChat(userId, chatId) || this.connecting.has(key)) {
+      throw new SessionResetConflictError(
+        'active_run',
+        chat.acpSessionId,
+        'このチャットは現在実行中のため、セッションをリセットできません。'
+      );
+    }
+
+    const existing = this.workers.get(key);
+    if (existing && !existing.process.killed && existing.process.exitCode === null) {
+      if (this.isWorkerBusy(existing)) {
+        throw new SessionResetConflictError(
+          'active_run',
+          chat.acpSessionId,
+          'このチャットは現在実行中のため、セッションをリセットできません。'
+        );
+      }
+      if (expectedSessionId && existing.acpSessionId === expectedSessionId) {
+        throw new SessionResetConflictError(
+          'session_restored',
+          chat.acpSessionId,
+          'このセッションは既に別の画面で復元済みです。'
+        );
+      }
+    }
+
+    await this.stopWorkerByKey(key);
     return this.db.updateChat(userId, chatId, { acpSessionId: null });
   }
 
@@ -2189,20 +2247,36 @@ export class AcpClientManager {
 
     const externalMcpNames = new Set(externalMcpServers.map(({ name }) => name));
     let builtinMcp: Awaited<ReturnType<McpService['bindBuiltinArtifactServer']>>;
-    if (init.agentCapabilities?.mcpCapabilities?.http !== false && this.mcpService) {
-      try {
-        builtinMcp = await this.mcpService.bindBuiltinArtifactServer({
-          userId,
-          chatId,
-        });
-      } catch (error) {
+    if (this.mcpService) {
+      const builtinEnabled = this.mcpService.isBuiltinArtifactServerEnabled({
+        userId,
+        chatId,
+      });
+      if (builtinEnabled && init.agentCapabilities?.mcpCapabilities?.http === false) {
         try {
           child.kill('SIGTERM');
         } catch {
           // ignore
         }
-        const detail = error instanceof Error ? error.message : String(error);
-        throw new BuiltinMcpStartupError(detail);
+        throw new BuiltinMcpStartupError(
+          'エージェントが HTTP MCP (mcpCapabilities.http) をサポートしていないため、内蔵 Artifact MCP サーバーを提供できません。'
+        );
+      }
+      if (builtinEnabled) {
+        try {
+          builtinMcp = await this.mcpService.bindBuiltinArtifactServer({
+            userId,
+            chatId,
+          });
+        } catch (error) {
+          try {
+            child.kill('SIGTERM');
+          } catch {
+            // ignore
+          }
+          const detail = error instanceof Error ? error.message : String(error);
+          throw new BuiltinMcpStartupError(detail);
+        }
       }
     }
     if (builtinMcp) {

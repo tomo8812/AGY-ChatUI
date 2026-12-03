@@ -81,6 +81,7 @@ interface ChatViewProps {
     text: string;
     attachments: AttachmentRef[];
   } | null;
+  onConsumeRecoveredDraft?: (chatId: string, token: number) => void;
   actionError?: string | null;
   clientId: string;
   hapticEnabled?: boolean;
@@ -1498,6 +1499,7 @@ interface ChatComposerProps {
     text: string;
     attachments: AttachmentRef[];
   } | null;
+  onConsumeRecoveredDraft?: (chatId: string, token: number) => void;
   availableCommands: AvailableCommandItem[];
   modelOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
   currentModelValue: string;
@@ -1532,6 +1534,7 @@ const ChatComposer = React.memo(
         sessionRestoreError,
         sessionRecoveryBusy = false,
         recoveredDraft,
+        onConsumeRecoveredDraft,
         availableCommands,
         modelOptions,
         currentModelValue,
@@ -1613,6 +1616,8 @@ const ChatComposer = React.memo(
         }
 
         const restored = draftsByChatRef.current.get(draftKey) ?? { text: '', attachments: [] };
+        inputTextRef.current = restored.text;
+        stagedAttachmentsRef.current = restored.attachments;
         setInputText(restored.text);
         setStagedAttachments(restored.attachments);
         setUiNotice(null);
@@ -1873,31 +1878,85 @@ const ChatComposer = React.memo(
         }
       };
 
-      const lastRecoveredTokenRef = useRef<number>(0);
+      const lastAutoRecoveredTokenRef = useRef<number>(0);
       useEffect(() => {
-        if (!recoveredDraft || recoveredDraft.token === lastRecoveredTokenRef.current) return;
-        lastRecoveredTokenRef.current = recoveredDraft.token;
+        if (!recoveredDraft) return;
         const targetKey = recoveredDraft.chatId || '__draft__';
-        if (currentDraftKeyRef.current === targetKey) {
-          if (recoveredDraft.text && !inputTextRef.current.trim()) {
-            setInputText(recoveredDraft.text);
-          }
-          if (recoveredDraft.attachments.length > 0 && stagedAttachmentsRef.current.length === 0) {
-            setStagedAttachments(recoveredDraft.attachments);
-          }
-        } else {
-          draftsByChatRef.current.set(targetKey, {
-            text: recoveredDraft.text,
-            attachments: recoveredDraft.attachments,
-          });
+        if (currentDraftKeyRef.current !== targetKey) return;
+        if (recoveredDraft.token === lastAutoRecoveredTokenRef.current) return;
+        const hasExistingDraft =
+          inputTextRef.current.trim().length > 0 || stagedAttachmentsRef.current.length > 0;
+        if (hasExistingDraft) {
+          // Do not auto-merge failed request into an in-progress draft; keep it intact as one unit.
+          return;
         }
-      }, [recoveredDraft]);
+        lastAutoRecoveredTokenRef.current = recoveredDraft.token;
+        inputTextRef.current = recoveredDraft.text;
+        stagedAttachmentsRef.current = recoveredDraft.attachments;
+        setInputText(recoveredDraft.text);
+        setStagedAttachments(recoveredDraft.attachments);
+        onConsumeRecoveredDraft?.(recoveredDraft.chatId, recoveredDraft.token);
+      }, [recoveredDraft, draftKey, onConsumeRecoveredDraft]);
+
+      const heldRecoveredDraft =
+        recoveredDraft &&
+        (recoveredDraft.chatId || '__draft__') === draftKey &&
+        recoveredDraft.token !== lastAutoRecoveredTokenRef.current &&
+        (inputText.trim().length > 0 || stagedAttachments.length > 0)
+          ? recoveredDraft
+          : null;
+
+      const handleRestoreHeldRecoveredDraft = () => {
+        if (!heldRecoveredDraft) return;
+        lastAutoRecoveredTokenRef.current = heldRecoveredDraft.token;
+        inputTextRef.current = heldRecoveredDraft.text;
+        stagedAttachmentsRef.current = heldRecoveredDraft.attachments;
+        setInputText(heldRecoveredDraft.text);
+        setStagedAttachments(heldRecoveredDraft.attachments);
+        onConsumeRecoveredDraft?.(heldRecoveredDraft.chatId, heldRecoveredDraft.token);
+      };
+
+      const handleDiscardHeldRecoveredDraft = () => {
+        if (!heldRecoveredDraft) return;
+        lastAutoRecoveredTokenRef.current = heldRecoveredDraft.token;
+        onConsumeRecoveredDraft?.(heldRecoveredDraft.chatId, heldRecoveredDraft.token);
+      };
 
       const activeNotice = uiNotice || actionError;
 
       return (
         <div className="composer-dock">
           <div className="composer-inner" ref={composerInnerRef}>
+            {heldRecoveredDraft && (
+              <div
+                className="composer-notice"
+                role="status"
+                data-held-recovered-draft="true"
+                style={{ flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}
+              >
+                <span style={{ flex: '1 1 220px', minWidth: 0 }}>
+                  送信できなかった前回の依頼（本文・添付ファイル）を別途保持しています。編集中の下書きとは自動合成していません。
+                </span>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={handleRestoreHeldRecoveredDraft}
+                  >
+                    前回の依頼を復元
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={handleDiscardHeldRecoveredDraft}
+                  >
+                    破棄
+                  </button>
+                </div>
+              </div>
+            )}
             {sessionRestoreError && (
               <div
                 className="composer-notice is-error"
@@ -2249,6 +2308,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   sessionRestoreError,
   sessionRecoveryBusy = false,
   recoveredDraft,
+  onConsumeRecoveredDraft,
   actionError,
   clientId,
   hapticEnabled = true,
@@ -2815,6 +2875,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         sessionRestoreError={sessionRestoreError}
         sessionRecoveryBusy={sessionRecoveryBusy}
         recoveredDraft={recoveredDraft}
+        onConsumeRecoveredDraft={onConsumeRecoveredDraft}
         availableCommands={availableCommands}
         modelOptions={modelOptions}
         currentModelValue={currentModelValue}

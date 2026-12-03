@@ -106,6 +106,9 @@ export function buildIsolatedAgyEnv(opts: IsolatedEnvOptions): NodeJS.ProcessEnv
   if (opts.includeMockVars && process.env.MOCK_ACP_RESTORE_METHOD === 'resume') {
     env.MOCK_ACP_RESTORE_METHOD = 'resume';
   }
+  if (opts.includeMockVars && process.env.MOCK_ACP_DISABLE_HTTP_MCP === '1') {
+    env.MOCK_ACP_DISABLE_HTTP_MCP = '1';
+  }
   if (opts.includeMockVars && process.env.MOCK_CLIENT_INFO_PATH !== undefined) {
     env.MOCK_CLIENT_INFO_PATH = process.env.MOCK_CLIENT_INFO_PATH;
   }
@@ -542,6 +545,9 @@ function resolveBindableHostPath(candidate: string): { resolved: string; isDir: 
   return null;
 }
 
+export const CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS = ['antigravity', 'antigravity-cli', 'jetski'] as const;
+export type CustomGlobalSkillVendorRoot = (typeof CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS)[number];
+
 function collectValidSkillDirs(sourceDirs: string[]): Map<string, string> {
   const result = new Map<string, string>();
   for (const srcDir of sourceDirs) {
@@ -571,6 +577,60 @@ function collectValidSkillDirs(sourceDirs: string[]): Map<string, string> {
     }
   }
   return result;
+}
+
+/**
+ * Collects all distinct custom global skill originals from the 3 profile source directories
+ * without dropping distinct originals that share the same slug. Each distinct realpath is placed
+ * in the first available native vendor discovery root so AGY performs native name resolution.
+ */
+export function collectCustomGlobalSkillsByVendor(
+  profileGeminiDir: string
+): Map<CustomGlobalSkillVendorRoot, Map<string, string>> {
+  const byVendor = new Map<CustomGlobalSkillVendorRoot, Map<string, string>>();
+  for (const vendor of CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS) {
+    byVendor.set(vendor, new Map<string, string>());
+  }
+  const sourceDirs = [
+    path.join(profileGeminiDir, 'config', 'skills'),
+    path.join(profileGeminiDir, 'antigravity', 'skills'),
+    path.join(profileGeminiDir, 'skills'),
+  ];
+  const seenRealPaths = new Set<string>();
+  for (const srcDir of sourceDirs) {
+    if (!fs.existsSync(srcDir)) continue;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(srcDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (!isValidSkillSlug(entry.name)) continue;
+      const candidate = path.join(srcDir, entry.name);
+      if (fs.existsSync(path.join(candidate, LEGACY_BUILTIN_SYNC_MARKER))) continue;
+      if (!fs.existsSync(path.join(candidate, 'SKILL.md'))) continue;
+      let resolved: string;
+      try {
+        resolved = fs.realpathSync(candidate);
+        if (!fs.statSync(resolved).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      if (seenRealPaths.has(resolved)) continue;
+      seenRealPaths.add(resolved);
+      for (const vendor of CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS) {
+        const vendorMap = byVendor.get(vendor)!;
+        if (!vendorMap.has(entry.name)) {
+          vendorMap.set(entry.name, resolved);
+          break;
+        }
+      }
+    }
+  }
+  return byVendor;
 }
 
 function syncSymlinkSkillsDir(targetSkillsDir: string, desiredSkills: ReadonlyMap<string, string>): void {
@@ -671,14 +731,10 @@ export function ensurePerChatHomeDir(
   symlinkIfMissing(chatScratchHostDir, path.join(chatGemini, 'scratch'));
   symlinkIfMissing(chatPlaygroundHostDir, path.join(chatGemini, 'playground'));
 
-  // 3. .gemini/antigravity/skills -> Custom global skills (original folders, never skipped on Built-in name match)
-  const desiredCustomGlobalSkills = collectValidSkillDirs([
-    path.join(profileConfigDir, 'skills'),
-    path.join(profileGemini, 'antigravity', 'skills'),
-    path.join(profileGemini, 'skills'),
-  ]);
+  // 3. .gemini/{antigravity,antigravity-cli,jetski}/skills -> Custom global skills (all distinct originals preserved)
+  const desiredCustomGlobalSkillsByVendor = collectCustomGlobalSkillsByVendor(profileGemini);
 
-  for (const vendor of isolatedVendorDirs) {
+  for (const vendor of CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS) {
     const chatVendorDir = path.join(chatGemini, vendor);
     const profileVendorDir = path.join(profileGemini, vendor);
     ensurePrivateDir(chatVendorDir);
@@ -688,8 +744,9 @@ export function ensurePerChatHomeDir(
         symlinkIfMissing(path.join(profileVendorDir, entry.name), path.join(chatVendorDir, entry.name));
       }
     }
-    if (vendor === 'antigravity') {
-      syncSymlinkSkillsDir(path.join(chatVendorDir, 'skills'), desiredCustomGlobalSkills);
+    const vendorSkills = desiredCustomGlobalSkillsByVendor.get(vendor) ?? new Map<string, string>();
+    if (vendor === 'antigravity' || vendorSkills.size > 0 || fs.existsSync(path.join(chatVendorDir, 'skills'))) {
+      syncSymlinkSkillsDir(path.join(chatVendorDir, 'skills'), vendorSkills);
     }
     symlinkIfMissing(chatBrainHostDir, path.join(chatVendorDir, 'brain'));
     symlinkIfMissing(chatScratchHostDir, path.join(chatVendorDir, 'scratch'));
@@ -1070,20 +1127,19 @@ export function buildAgyCommandSpec(params: {
           }
         }
 
-        // 2. Custom global skills -> .gemini/antigravity/skills/<slug> (original folders, never skipped on Built-in name match)
-        const customGlobalSkills = collectValidSkillDirs([
-          path.join(profileAbs, '.gemini', 'config', 'skills'),
-          path.join(profileAbs, '.gemini', 'antigravity', 'skills'),
-          path.join(profileAbs, '.gemini', 'skills'),
-        ]);
-        if (customGlobalSkills.size > 0) {
-          ensurePrivateDir(path.join(chatHomeHostDir, '.gemini', 'antigravity', 'skills'));
-          skillMounts.push('--tmpfs', `${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills`);
-          for (const [slug, resolvedHostDir] of customGlobalSkills.entries()) {
+        // 2. Custom global skills -> .gemini/{antigravity,antigravity-cli,jetski}/skills/<slug>
+        // (all distinct originals preserved; never skipped on Built-in or same-slug match)
+        const customGlobalSkillsByVendor = collectCustomGlobalSkillsByVendor(profileGemini);
+        for (const vendor of CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS) {
+          const vendorSkills = customGlobalSkillsByVendor.get(vendor);
+          if (!vendorSkills || vendorSkills.size === 0) continue;
+          ensurePrivateDir(path.join(chatHomeHostDir, '.gemini', vendor, 'skills'));
+          skillMounts.push('--tmpfs', `${SANDBOX_HOME_MOUNT}/.gemini/${vendor}/skills`);
+          for (const [slug, resolvedHostDir] of vendorSkills.entries()) {
             skillMounts.push(
               '--bind',
               resolvedHostDir,
-              `${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/${slug}`
+              `${SANDBOX_HOME_MOUNT}/.gemini/${vendor}/skills/${slug}`
             );
           }
         }

@@ -339,12 +339,364 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(srv.ctx.db.getChat(userId, chatId)?.acpSessionId).toBe('missing-session');
 
     // Explicit reset switches to a new session
-    const resetRes = await alice.request<{ chat: { acpSessionId: string | null } }>(
+    const resetRes = await alice.request<{ sessionReset: boolean; chat: { acpSessionId: string | null } }>(
       'POST',
       `/api/chats/${chatId}/session/reset`,
       {},
     );
     expect(resetRes.status).toBe(200);
+    expect(resetRes.data.sessionReset).toBe(true);
     expect(resetRes.data.chat.acpSessionId).not.toBe('missing-session');
+  });
+
+  it('exposes distinct same-slug custom global skill originals from multiple profile source dirs in both per-chat HOME and strict bwrap', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-same-slug-custom-'));
+    cleanups.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+
+    const profileDir = path.join(tmpRoot, 'profile');
+    const workspaceDir = path.join(tmpRoot, 'workspace');
+    const builtinSkillsDir = path.join(tmpRoot, 'builtins');
+    fs.mkdirSync(workspaceDir, { recursive: true });
+    fs.mkdirSync(builtinSkillsDir, { recursive: true });
+
+    // Place two distinct originals with the SAME slug `dual-skill` in two different global source dirs
+    const srcConfig = path.join(profileDir, '.gemini', 'config', 'skills', 'dual-skill');
+    const srcAntigravity = path.join(profileDir, '.gemini', 'antigravity', 'skills', 'dual-skill');
+    fs.mkdirSync(srcConfig, { recursive: true });
+    fs.mkdirSync(srcAntigravity, { recursive: true });
+    fs.writeFileSync(path.join(srcConfig, 'SKILL.md'), '---\nname: "Dual A"\n---\nORIGINAL_FROM_CONFIG\n', 'utf8');
+    fs.writeFileSync(
+      path.join(srcAntigravity, 'SKILL.md'),
+      '---\nname: "Dual B"\n---\nORIGINAL_FROM_ANTIGRAVITY\n',
+      'utf8',
+    );
+
+    const chatHome = ensurePerChatHomeDir(profileDir, workspaceDir, builtinSkillsDir);
+    const seenInChatHome = [
+      path.join(chatHome, '.gemini', 'antigravity', 'skills', 'dual-skill', 'SKILL.md'),
+      path.join(chatHome, '.gemini', 'antigravity-cli', 'skills', 'dual-skill', 'SKILL.md'),
+    ].map((p) => fs.readFileSync(p, 'utf8'));
+    expect(seenInChatHome.some((s) => s.includes('ORIGINAL_FROM_CONFIG'))).toBe(true);
+    expect(seenInChatHome.some((s) => s.includes('ORIGINAL_FROM_ANTIGRAVITY'))).toBe(true);
+
+    // Strict bwrap mounts BOTH distinct originals across separate native vendor roots
+    const fakeBwrap = path.join(tmpRoot, 'fake-bwrap');
+    const fakeAgy = path.join(tmpRoot, 'fake-agy');
+    fs.writeFileSync(fakeBwrap, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(fakeAgy, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const cfg: AppConfig = {
+      nodeEnv: 'test',
+      host: '127.0.0.1',
+      port: 0,
+      dataRoot: tmpRoot,
+      sessionSecret: 'test-secret',
+      agyMode: 'cli',
+      agyBin: fakeAgy,
+      mockAgentPath: '',
+      builtinSkillsDir,
+      docRuntimeDir: null,
+      maxConcurrentAcp: 2,
+      maxAcpPerUser: 1,
+      idleWorkerMs: 60_000,
+      allowPublicSignup: true,
+      secureCookies: 'never',
+      sandboxMode: 'bwrap',
+      bwrapBin: fakeBwrap,
+      libreOfficeBin: null,
+      artifactsCacheRoot: path.join(tmpRoot, 'cache'),
+    };
+    const spec = buildAgyCommandSpec({
+      config: cfg,
+      subcommandArgs: ['acp'],
+      profileDir,
+      workspaceDir,
+      enableSandboxBwrap: true,
+    });
+    const argsStr = spec.args.join('\n');
+    expect(argsStr).toContain(
+      `--bind\n${fs.realpathSync(srcConfig)}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/dual-skill`,
+    );
+    expect(argsStr).toContain(
+      `--bind\n${fs.realpathSync(srcAntigravity)}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity-cli/skills/dual-skill`,
+    );
+  });
+
+  it('fails loudly when built-in MCP is enabled but ACP reports mcpCapabilities.http === false, and succeeds when user disables built-in MCP', async () => {
+    const prevEnv = process.env.MOCK_ACP_DISABLE_HTTP_MCP;
+    process.env.MOCK_ACP_DISABLE_HTTP_MCP = '1';
+    cleanups.push(() => {
+      if (prevEnv === undefined) delete process.env.MOCK_ACP_DISABLE_HTTP_MCP;
+      else process.env.MOCK_ACP_DISABLE_HTTP_MCP = prevEnv;
+    });
+
+    const srv = await createTestServer({ allowPrivateMcpUrls: true });
+    cleanups.push(() => srv.cleanup());
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'no_http_mcp', 'user:no-http@gmail.com');
+
+    const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'No HTTP MCP' });
+    const chatId = chatRes.data.chat.id;
+
+    // Built-in MCP is enabled by default -> must fail explicitly with BUILTIN_MCP_STARTUP_FAILED (503)
+    const retryEnabled = await alice.request<{ error: string; message: string }>(
+      'POST',
+      `/api/chats/${chatId}/session/retry`,
+      {},
+    );
+    expect(retryEnabled.status).toBe(503);
+    expect(retryEnabled.data.error).toBe('BUILTIN_MCP_STARTUP_FAILED');
+
+    // Once user disables built-in MCP, session starts cleanly without sending unsupported HTTP MCP registration
+    srv.ctx.db.setBuiltinMcpSettings(`profile:${userId}`, { enabled: false, disabledTools: null });
+    const retryDisabled = await alice.request<{ chat: { acpSessionId: string | null } }>(
+      'POST',
+      `/api/chats/${chatId}/session/retry`,
+      {},
+    );
+    expect(retryDisabled.status).toBe(200);
+    expect(retryDisabled.data.chat.acpSessionId).toBeTruthy();
+  });
+
+  it('does not evict valid HTML draft preview tokens on GET when preview cache is at exact capacity (64)', async () => {
+    const srv = await createTestServer();
+    cleanups.push(() => srv.cleanup());
+
+    // Create 8 users x 8 HTML artifacts = 64 valid draft preview entries (exact global cap)
+    const tokens: Array<{ client: Awaited<ReturnType<typeof registerAndSeedAgy>>['client']; artifactId: string; token: string }> = [];
+    for (let u = 0; u < 8; u++) {
+      const { client, userId } = await registerAndSeedAgy(srv, `prev_u${u}`, `user:prev${u}@gmail.com`);
+      const chatRes = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: `Prev ${u}` });
+      const chatId = chatRes.data.chat.id;
+      const chat = srv.ctx.db.getChat(userId, chatId)!;
+      for (let i = 0; i < 8; i++) {
+        const rel = `page-${i}.html`;
+        const html = `<html><body>u${u}-i${i}</body></html>`;
+        fs.writeFileSync(path.join(chat.workspaceDir, rel), html, 'utf8');
+        const art = srv.ctx.db.upsertArtifact({
+          id: `art-prev-${u}-${i}`,
+          chatId,
+          userId,
+          messageId: null,
+          runId: null,
+          relPath: rel,
+          filename: rel,
+          mimeType: 'text/html',
+          sizeBytes: Buffer.byteLength(html),
+          previewKind: 'html',
+          source: 'generated',
+          sha256: `sha-${u}-${i}`,
+          diffPatch: null,
+        });
+        const postRes = await client.request<{ previewToken: string }>(
+          'POST',
+          `/api/files/${art.id}/sandbox-preview`,
+          { html },
+        );
+        expect(postRes.status).toBe(200);
+        tokens.push({ client, artifactId: art.id, token: postRes.data.previewToken });
+      }
+    }
+    expect(tokens).toHaveLength(64);
+
+    // GET on the oldest token (index 0) and newest token (index 63) must both succeed without evicting anything
+    const oldest = tokens[0];
+    const newest = tokens[63];
+    const getOldest = await oldest.client.request<string>(
+      'GET',
+      `/api/files/${oldest.artifactId}/sandbox?draftToken=${encodeURIComponent(oldest.token)}`,
+    );
+    expect(getOldest.status).toBe(200);
+    expect(String(getOldest.data)).toContain('u0-i0');
+
+    const getSecond = await tokens[1].client.request<string>(
+      'GET',
+      `/api/files/${tokens[1].artifactId}/sandbox?draftToken=${encodeURIComponent(tokens[1].token)}`,
+    );
+    expect(getSecond.status).toBe(200);
+
+    const getNewest = await newest.client.request<string>(
+      'GET',
+      `/api/files/${newest.artifactId}/sandbox?draftToken=${encodeURIComponent(newest.token)}`,
+    );
+    expect(getNewest.status).toBe(200);
+    expect(String(getNewest.data)).toContain('u7-i7');
+  });
+
+  it('guards session reset against stale sessionId / active runs and reports new-session startup failures explicitly', async () => {
+    const srv = await createTestServer({ allowPrivateMcpUrls: true });
+    cleanups.push(() => srv.cleanup());
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'reset_guard', 'user:reset-guard@gmail.com');
+
+    const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Reset Guard' });
+    const chatId = chatRes.data.chat.id;
+
+    // Start a live session
+    const initRes = await alice.request<{ chat: { acpSessionId: string | null } }>(
+      'POST',
+      `/api/chats/${chatId}/session/retry`,
+      {},
+    );
+    expect(initRes.status).toBe(200);
+    const liveSessionId = initRes.data.chat.acpSessionId!;
+    expect(liveSessionId).toBeTruthy();
+
+    // 1. Stale expectedSessionId (different from current) -> 409 conflict, live session untouched
+    const staleIdRes = await alice.request<{ error: string; reason: string; sessionReset: boolean }>(
+      'POST',
+      `/api/chats/${chatId}/session/reset`,
+      { expectedSessionId: 'stale-old-session-id' },
+    );
+    expect(staleIdRes.status).toBe(409);
+    expect(staleIdRes.data.error).toBe('SESSION_RESET_CONFLICT');
+    expect(staleIdRes.data.reason).toBe('session_changed');
+    expect(staleIdRes.data.sessionReset).toBe(false);
+    expect(srv.ctx.db.getChat(userId, chatId)?.acpSessionId).toBe(liveSessionId);
+    expect(srv.ctx.acp.hasLiveWorker(userId, chatId)).toBe(true);
+
+    // 2. Same expectedSessionId while another tab already restored a live worker -> 409 session_restored
+    const alreadyRestoredRes = await alice.request<{ error: string; reason: string; sessionReset: boolean }>(
+      'POST',
+      `/api/chats/${chatId}/session/reset`,
+      { expectedSessionId: liveSessionId },
+    );
+    expect(alreadyRestoredRes.status).toBe(409);
+    expect(alreadyRestoredRes.data.error).toBe('SESSION_RESET_CONFLICT');
+    expect(alreadyRestoredRes.data.reason).toBe('session_restored');
+    expect(srv.ctx.acp.hasLiveWorker(userId, chatId)).toBe(true);
+
+    // 3. When idle worker is stopped and new-session startup fails after reset, return non-2xx with sessionReset: true
+    await srv.ctx.acp.stopChatWorkerIfIdle(userId, chatId);
+    vi.spyOn(srv.ctx.mcpService, 'bindBuiltinArtifactServer').mockRejectedValueOnce(new Error('EADDRINUSE'));
+    const failStartupRes = await alice.request<{
+      error: string;
+      sessionReset: boolean;
+      chat: { acpSessionId: string | null };
+    }>('POST', `/api/chats/${chatId}/session/reset`, { expectedSessionId: liveSessionId });
+    expect(failStartupRes.status).toBe(503);
+    expect(failStartupRes.data.error).toBe('BUILTIN_MCP_STARTUP_FAILED');
+    expect(failStartupRes.data.sessionReset).toBe(true);
+    expect(failStartupRes.data.chat.acpSessionId).toBeNull();
+  });
+
+  it('returns deduplicated 200 for resent clientMessageId even after the original attachment is deleted', async () => {
+    const srv = await createTestServer();
+    cleanups.push(() => srv.cleanup());
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'dedup_att', 'user:dedup-att@gmail.com');
+
+    const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Dedup Attachment' });
+    const chatId = chatRes.data.chat.id;
+    const chat = srv.ctx.db.getChat(userId, chatId)!;
+
+    const rel = 'uploads/note.txt';
+    fs.mkdirSync(path.join(chat.workspaceDir, 'uploads'), { recursive: true });
+    fs.writeFileSync(path.join(chat.workspaceDir, rel), 'hello attachment', 'utf8');
+    const art = srv.ctx.db.upsertArtifact({
+      id: 'art-dedup-note-1',
+      chatId,
+      userId,
+      messageId: null,
+      runId: null,
+      relPath: rel,
+      filename: 'note.txt',
+      mimeType: 'text/plain',
+      sizeBytes: 16,
+      previewKind: 'text',
+      source: 'upload',
+      sha256: 'sha-dedup-note',
+      diffPatch: null,
+    });
+
+    const clientMessageId = 'dedup-msg-with-deleted-attachment';
+    const firstSend = await alice.request<{ deduplicated: boolean; userMessage: { id: string } }>(
+      'POST',
+      `/api/chats/${chatId}/messages`,
+      { text: 'Check this file', attachmentIds: [art.id], clientMessageId },
+    );
+    expect(firstSend.status).toBe(202);
+    expect(firstSend.data.deduplicated).toBe(false);
+
+    // Delete the attachment from disk after the message was already accepted
+    fs.rmSync(path.join(chat.workspaceDir, rel), { force: true });
+
+    // Re-sending the exact same clientMessageId must return 200 deduplicated (NOT 422)
+    const resend = await alice.request<{ deduplicated: boolean; userMessage: { id: string } }>(
+      'POST',
+      `/api/chats/${chatId}/messages`,
+      { text: 'Check this file', attachmentIds: [art.id], clientMessageId },
+    );
+    expect(resend.status).toBe(200);
+    expect(resend.data.deduplicated).toBe(true);
+    expect(resend.data.userMessage.id).toBe(firstSend.data.userMessage.id);
+  });
+
+  it('reads data.error in workspaceApi.render so SANDBOX_REQUIRED/UNSUPPORTED_CROSS_FS_STORAGE fail on 1st attempt while transient 503 retries', async () => {
+    const { workspaceApi } = await import('../../web/src/api/workspace.js');
+    const artifact = {
+      id: 'art-render-1',
+      chatId: 'chat-1',
+      userId: 'user-1',
+      relPath: 'doc.pdf',
+      filename: 'doc.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 100,
+      previewKind: 'pdf' as const,
+      source: 'generated' as const,
+      revision: 1,
+      sha256: 'abc',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    // 1. SANDBOX_REQUIRED -> 1 fetch call, preserves original error code
+    const sandboxFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: 'SANDBOX_REQUIRED', message: 'Sandbox required' }), {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', sandboxFetch);
+    await expect(workspaceApi.render(artifact, { page: 1 })).rejects.toMatchObject({
+      status: 503,
+      code: 'SANDBOX_REQUIRED',
+    });
+    expect(sandboxFetch).toHaveBeenCalledTimes(1);
+
+    // 2. UNSUPPORTED_CROSS_FS_STORAGE -> 1 fetch call, preserves original error code
+    const crossFsFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: 'UNSUPPORTED_CROSS_FS_STORAGE', message: 'Cross FS' }), {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', crossFsFetch);
+    await expect(workspaceApi.render(artifact, { page: 1 })).rejects.toMatchObject({
+      status: 503,
+      code: 'UNSUPPORTED_CROSS_FS_STORAGE',
+    });
+    expect(crossFsFetch).toHaveBeenCalledTimes(1);
+
+    // 3. Transient 503 (PREVIEW_BUSY) -> retries and succeeds on 2nd attempt
+    const retryFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'PREVIEW_BUSY' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([137, 80, 78, 71]), {
+          status: 200,
+          headers: {
+            'content-type': 'image/png',
+            'X-Artifact-Revision': '1',
+            'X-Artifact-Sha256': 'abc',
+          },
+        }),
+      );
+    vi.stubGlobal('fetch', retryFetch);
+    const blob = await workspaceApi.render(artifact, { page: 1 });
+    expect(blob.size).toBe(4);
+    expect(retryFetch).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
   });
 });

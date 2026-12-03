@@ -110,6 +110,16 @@ export class RichStateStore {
     return () => { this.listeners.delete(listener); };
   };
 
+  setAuthorizedArtifactIds(authorizedArtifactIds: Iterable<string>): void {
+    const next = new Set(authorizedArtifactIds);
+    if (next.size === this.authorized.size && [...next].every((id) => this.authorized.has(id))) {
+      return;
+    }
+    this.authorized.clear();
+    for (const id of next) this.authorized.add(id);
+    this.subtreeCache = undefined;
+  }
+
   /** Subscribe to changed projection keys synchronously before React listeners trigger re-renders. */
   subscribeBeforeNotify(listener: (changedKeys: ReadonlySet<string>) => void): () => void {
     this.beforeNotifyListeners.add(listener);

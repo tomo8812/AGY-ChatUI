@@ -882,10 +882,34 @@ interface LineContainerInfo {
   isBlank: boolean;
   /** Number of leading columns (spaces/tabs) after blockquote prefix before content (for indented code). */
   indentAfterQuote: number;
+  /** Column indentation of list item content when hasListMarker is true (after blockquote prefix). */
+  listContentIndent: number;
+  /** Extra columns beyond list content indent on a list marker line (>= 4 means indented code). */
+  indentAfterListMarker: number;
+  /** Remainder after stripping blockquote prefixes and leading whitespace (without stripping list markers). */
+  trimmedAfterQuote: string;
   /** Remainder after stripping blockquote prefixes, optional list marker, and leading whitespace. */
   trimmedAfterContainers: string;
   /** Leading spaces directly before trimmedAfterContainers when not inside a list/quote. */
   topLevelLeadingSpaces: number;
+}
+
+const ASCII_PUNCTUATION_RE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
+
+function isBackslashEscaped(src: string, idx: number): boolean {
+  let backslashes = 0;
+  for (let p = idx - 1; p >= 0 && src[p] === '\\'; p--) {
+    backslashes++;
+  }
+  return backslashes % 2 === 1;
+}
+
+function advanceColumns(str: string, startCol = 0): number {
+  let col = startCol;
+  for (let idx = 0; idx < str.length; idx++) {
+    col += str[idx] === '\t' ? 4 - (col % 4) : 1;
+  }
+  return col;
 }
 
 function analyzeLineContainers(rawLine: string): LineContainerInfo {
@@ -913,6 +937,9 @@ function analyzeLineContainers(rawLine: string): LineContainerInfo {
       hasListMarker: false,
       isBlank: true,
       indentAfterQuote: 0,
+      listContentIndent: 0,
+      indentAfterListMarker: 0,
+      trimmedAfterQuote: '',
       trimmedAfterContainers: '',
       topLevelLeadingSpaces: 0,
     };
@@ -927,13 +954,26 @@ function analyzeLineContainers(rawLine: string): LineContainerInfo {
   }
 
   const topLevelLeadingSpaces = quoteDepth === 0 ? indentAfterQuote : 0;
+  const trimmedAfterQuote = afterQuote.slice(wsEnd);
 
   // Check optional list item marker (`- `, `* `, `+ `, `1. `, `1) `)
   let rest = afterQuote;
   let hasListMarker = false;
-  const listMatch = /^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.exec(rest);
-  if (listMatch) {
+  let listContentIndent = 0;
+  let indentAfterListMarker = 0;
+  const listMatch = /^([ \t]*)([-+*]|\d{1,9}[.)])([ \t]+|$)/.exec(rest);
+  if (listMatch && indentAfterQuote <= 3) {
     hasListMarker = true;
+    const afterMarkerCol = advanceColumns(listMatch[2], indentAfterQuote);
+    const totalAfterSpacesCol = advanceColumns(listMatch[3], afterMarkerCol);
+    const spacesAfterMarker = totalAfterSpacesCol - afterMarkerCol;
+    if (spacesAfterMarker >= 5) {
+      listContentIndent = afterMarkerCol + 1;
+      indentAfterListMarker = spacesAfterMarker - 1;
+    } else {
+      listContentIndent = afterMarkerCol + Math.max(1, spacesAfterMarker);
+      indentAfterListMarker = 0;
+    }
     rest = rest.slice(listMatch[0].length);
   }
 
@@ -942,6 +982,9 @@ function analyzeLineContainers(rawLine: string): LineContainerInfo {
     hasListMarker,
     isBlank: false,
     indentAfterQuote,
+    listContentIndent,
+    indentAfterListMarker,
+    trimmedAfterQuote,
     trimmedAfterContainers: rest.trimStart(),
     topLevelLeadingSpaces,
   };
@@ -988,10 +1031,12 @@ function hasSubsequentCompleteUiBlock(src: string, fromIdx: number): boolean {
   while (pos < src.length) {
     const nextLt = src.indexOf('<ui', pos);
     if (nextLt < 0) return false;
-    const tag = matchUiTagStart(src, nextLt);
-    if (tag) {
-      const scanned = scanDeclarativeUiBlock(src, nextLt);
-      if (scanned) return true;
+    if (!isBackslashEscaped(src, nextLt)) {
+      const tag = matchUiTagStart(src, nextLt);
+      if (tag) {
+        const scanned = scanDeclarativeUiBlock(src, nextLt);
+        if (scanned) return true;
+      }
     }
     pos = nextLt + 3;
   }
@@ -1039,8 +1084,10 @@ export function splitMarkdownWithDeclarativeUi(
   let activeFenceChar: '`' | '~' | null = null;
   let activeFenceLen = 0;
   let activeFenceQuoteDepth = 0;
+  let activeFenceBaseIndent = 0;
   let inParagraph = false;
   let inListContext = false;
+  let listContentIndent = 0;
   let atLineStart = true;
 
   const flushMarkdown = (endIdx: number) => {
@@ -1073,12 +1120,20 @@ export function splitMarkdownWithDeclarativeUi(
           activeFenceChar = null;
           activeFenceLen = 0;
           activeFenceQuoteDepth = 0;
+          activeFenceBaseIndent = 0;
           // Fall through to process this line normally
         } else {
-          if (!info.isBlank && matchFenceClose(info.trimmedAfterContainers, activeFenceChar, activeFenceLen)) {
+          // CommonMark §4.5: closing code fence may be indented at most 3 spaces relative to its containing block.
+          const relativeCloseIndent = info.indentAfterQuote - activeFenceBaseIndent;
+          if (
+            !info.isBlank &&
+            relativeCloseIndent <= 3 &&
+            matchFenceClose(info.trimmedAfterQuote, activeFenceChar, activeFenceLen)
+          ) {
             activeFenceChar = null;
             activeFenceLen = 0;
             activeFenceQuoteDepth = 0;
+            activeFenceBaseIndent = 0;
             inParagraph = false;
           }
           i = nextLineStart;
@@ -1090,6 +1145,7 @@ export function splitMarkdownWithDeclarativeUi(
       if (info.isBlank) {
         inParagraph = false;
         inListContext = false;
+        listContentIndent = 0;
         i = nextLineStart;
         atLineStart = true;
         continue;
@@ -1097,15 +1153,23 @@ export function splitMarkdownWithDeclarativeUi(
 
       if (info.hasListMarker) {
         inListContext = true;
+        listContentIndent = info.listContentIndent;
         inParagraph = false;
+      } else if (inListContext && info.indentAfterQuote < listContentIndent) {
+        inListContext = false;
+        listContentIndent = 0;
       }
 
       // Check fenced code block opening (top-level, inside blockquote, or inside list item)
-      const canOpenFence =
-        info.quoteDepth > 0 ||
-        info.hasListMarker ||
-        inListContext ||
-        info.topLevelLeadingSpaces <= 3;
+      const fenceContainerBaseIndent = info.hasListMarker
+        ? info.listContentIndent
+        : inListContext
+          ? listContentIndent
+          : 0;
+      const fenceRelativeIndent = info.hasListMarker
+        ? info.indentAfterListMarker
+        : info.indentAfterQuote - fenceContainerBaseIndent;
+      const canOpenFence = fenceRelativeIndent <= 3;
 
       if (canOpenFence) {
         const fence = matchFenceOpen(info.trimmedAfterContainers);
@@ -1113,6 +1177,7 @@ export function splitMarkdownWithDeclarativeUi(
           activeFenceChar = fence.char;
           activeFenceLen = fence.len;
           activeFenceQuoteDepth = info.quoteDepth;
+          activeFenceBaseIndent = fenceContainerBaseIndent;
           inParagraph = false;
           i = nextLineStart;
           atLineStart = true;
@@ -1146,7 +1211,13 @@ export function splitMarkdownWithDeclarativeUi(
       continue;
     }
 
-    // 2. Inline code span (`...`) respecting exact CommonMark §6.1 backtick run length
+    // 2. CommonMark §2.4 backslash escape (e.g. `\<ui:kpi_card ... />`, `\``, `\$`)
+    if (ch === '\\' && i + 1 < markdown.length && ASCII_PUNCTUATION_RE.test(markdown[i + 1])) {
+      i += 2;
+      continue;
+    }
+
+    // 3. Inline code span (`...`) respecting exact CommonMark §6.1 backtick run length
     if (ch === '`') {
       let ticks = 0;
       while (markdown[i + ticks] === '`') ticks++;
@@ -1159,7 +1230,7 @@ export function splitMarkdownWithDeclarativeUi(
       continue;
     }
 
-    // 3. Display math (`$$...$$`)
+    // 4. Display math (`$$...$$`)
     if (ch === '$' && markdown[i + 1] === '$') {
       const closeIdx = markdown.indexOf('$$', i + 2);
       if (closeIdx >= 0) {
@@ -1170,7 +1241,7 @@ export function splitMarkdownWithDeclarativeUi(
       continue;
     }
 
-    // 4. Declarative UI block start (`<ui` or `<ui:<name>`)
+    // 5. Declarative UI block start (`<ui` or `<ui:<name>`)
     if (ch === '<') {
       const tagStart = matchUiTagStart(markdown, i);
       // During streaming, also catch a partial `<ui` or `<ui:foo` right at the tail

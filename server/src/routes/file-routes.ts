@@ -477,11 +477,15 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     htmlDraftPreviewTotalBytes = Math.max(0, htmlDraftPreviewTotalBytes - existing.bytes);
   };
 
-  const pruneHtmlDraftPreviews = (incomingBytes = 0, userId?: string) => {
+  const pruneExpiredHtmlDraftPreviews = () => {
     const now = Date.now();
     for (const [k, v] of htmlDraftPreviews) {
       if (v.expiresAt <= now) deleteHtmlDraftPreview(k);
     }
+  };
+
+  const pruneHtmlDraftPreviewsForInsert = (incomingBytes = 0, userId?: string) => {
+    pruneExpiredHtmlDraftPreviews();
     if (userId) {
       const userTokens: string[] = [];
       for (const [k, v] of htmlDraftPreviews) {
@@ -524,7 +528,7 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
         deleteHtmlDraftPreview(k);
       }
     }
-    pruneHtmlDraftPreviews(bytes, session.user.id);
+    pruneHtmlDraftPreviewsForInsert(bytes, session.user.id);
     const previewToken = crypto.randomUUID();
     htmlDraftPreviews.set(previewToken, {
       userId: session.user.id,
@@ -549,7 +553,7 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
     }
 
     if (query.draftToken) {
-      pruneHtmlDraftPreviews();
+      pruneExpiredHtmlDraftPreviews();
       const draftEntry = htmlDraftPreviews.get(query.draftToken);
       if (!draftEntry || draftEntry.userId !== session.user.id || draftEntry.artifactId !== artifactId) {
         return reply.code(404).send({ error: 'PREVIEW_EXPIRED' });

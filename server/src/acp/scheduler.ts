@@ -40,6 +40,33 @@ export class ExecutionScheduler {
     private readonly quotaService?: QuotaService
   ) {}
 
+  findDeduplicatedTurn(
+    userId: string,
+    chatId: string,
+    clientMessageId: string
+  ): {
+    userMessage: MessageRecord;
+    assistantMessage: MessageRecord;
+    run: RunRecord;
+    chat: ChatRecord;
+    deduplicated: true;
+  } | null {
+    const existingUserMsg = this.db.findMessageByClientId(userId, chatId, clientMessageId);
+    if (!existingUserMsg || !existingUserMsg.runId) return null;
+    const existingRun = this.db.getRun(userId, existingUserMsg.runId);
+    if (!existingRun) return null;
+    const existingAssistant = this.db.getMessage(userId, existingRun.assistantMessageId);
+    const existingChat = this.db.getChat(userId, chatId);
+    if (!existingAssistant || !existingChat) return null;
+    return {
+      userMessage: existingUserMsg,
+      assistantMessage: existingAssistant,
+      run: existingRun,
+      chat: existingChat,
+      deduplicated: true,
+    };
+  }
+
   enqueueTurn(params: {
     userId: string;
     chatId: string;
@@ -56,23 +83,8 @@ export class ExecutionScheduler {
   } {
     // Idempotency across reconnects / dual device taps
     if (params.clientMessageId) {
-      const existingUserMsg = this.db.findMessageByClientId(params.userId, params.chatId, params.clientMessageId);
-      if (existingUserMsg && existingUserMsg.runId) {
-        const existingRun = this.db.getRun(params.userId, existingUserMsg.runId);
-        if (existingRun) {
-          const existingAssistant = this.db.getMessage(params.userId, existingRun.assistantMessageId);
-          const existingChat = this.db.getChat(params.userId, params.chatId);
-          if (existingAssistant && existingChat) {
-            return {
-              userMessage: existingUserMsg,
-              assistantMessage: existingAssistant,
-              run: existingRun,
-              chat: existingChat,
-              deduplicated: true,
-            };
-          }
-        }
-      }
+      const existing = this.findDeduplicatedTurn(params.userId, params.chatId, params.clientMessageId);
+      if (existing) return existing;
     }
 
     const chat = this.db.getChat(params.userId, params.chatId);

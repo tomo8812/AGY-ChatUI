@@ -1062,6 +1062,10 @@ export class McpService {
     await this.builtin?.shutdown();
   }
 
+  isBuiltinArtifactServerEnabled(binding: BuiltinMcpBinding): boolean {
+    return this.builtin?.isEnabledForChat(binding) ?? false;
+  }
+
   async bindBuiltinArtifactServer(binding: BuiltinMcpBinding) {
     return this.builtin?.bind(binding);
   }
@@ -1205,11 +1209,12 @@ export class McpService {
     return Object.keys(out).length > 0 ? out : null;
   }
 
-  private getEffectiveMcpServerByNameForUser(userId: string): Map<string, StoredMcpServerRow> {
-    const byName = new Map<string, StoredMcpServerRow>();
-    // listEffectiveMcpServersForUser orders shared first, profile second, so profile overrides shared.
+  private getEnabledMcpServersByNameForUser(userId: string): Map<string, StoredMcpServerRow[]> {
+    const byName = new Map<string, StoredMcpServerRow[]>();
     for (const row of this.db.listEffectiveMcpServersForUser(userId)) {
-      byName.set(row.name, row);
+      const list = byName.get(row.name);
+      if (list) list.push(row);
+      else byName.set(row.name, [row]);
     }
     return byName;
   }
@@ -1234,7 +1239,6 @@ export class McpService {
     options?: {
       previousRow?: StoredMcpServerRow | null;
       sourceRow?: StoredMcpServerRow | null;
-      clearNonMatchingEntityRules?: boolean;
     }
   ): void {
     const uniqueNames = Array.from(new Set(serverNames.map((n) => n.trim()).filter((n) => n.length > 0)));
@@ -1246,16 +1250,16 @@ export class McpService {
     this.db.withAgyProfileSettingsWrite(() => {
       for (const profile of profiles) {
         if (!profile.profileDir) continue;
-        const effectiveByName = this.getEffectiveMcpServerByNameForUser(profile.userId);
+        const enabledByName = this.getEnabledMcpServersByNameForUser(profile.userId);
         for (const name of uniqueNames) {
-          const effective = effectiveByName.get(name);
+          const rows = enabledByName.get(name) ?? [];
           const preserveBuiltinRules =
             this.builtin && name === BUILTIN_ARTIFACT_MCP_NAME
               ? Object.keys(BUILTIN_ARTIFACT_TOOLS).map((tool) =>
                   formatMcpPermissionRule(BUILTIN_ARTIFACT_MCP_NAME, tool)
                 )
               : undefined;
-          if (!effective) {
+          if (rows.length === 0) {
             syncMcpServerAlwaysAllowRules({
               profileDirs: [profile.profileDir],
               serverName: name,
@@ -1265,49 +1269,43 @@ export class McpService {
             });
             continue;
           }
-          // Skip profiles with their own override ONLY when syncing an edit on a `shared` row
-          // (where the shared row isn't the profile owner's effective server).
-          // When a `profile` row is disabled/renamed/changed in scope, we MUST resync the owner's
-          // profile so the newly effective shared server (or removal) clears the old profile rules.
-          if (
-            options?.sourceRow?.scope === 'shared' &&
-            options.sourceRow.name === name &&
-            effective.id !== options.sourceRow.id
-          ) {
-            continue;
-          }
 
-          const effectiveAlwaysAllow = this.computeEffectiveAlwaysAllowTools(effective);
-          const effectiveSet = new Set(effectiveAlwaysAllow);
-          const entitySwitched = prevRow !== null && prevRow.id !== effective.id;
-          const revokeTools = [
-            ...(prevRow && prevRow.id === effective.id
-              ? prevEffectiveTools.filter((tool) => !effectiveSet.has(tool))
-              : []),
-            ...parseArgsJson(effective.disabledToolsJson),
-          ];
-          const previousServerName =
-            prevRow && prevRow.id === effective.id && prevRow.name !== name ? prevRow.name : null;
-          const preserveRules =
-            this.builtin &&
-            (name === BUILTIN_ARTIFACT_MCP_NAME || previousServerName === BUILTIN_ARTIFACT_MCP_NAME)
-              ? Object.keys(BUILTIN_ARTIFACT_TOOLS).map((tool) =>
-                  formatMcpPermissionRule(BUILTIN_ARTIFACT_MCP_NAME, tool)
-                )
-              : undefined;
+          // Never pick a winner by name when multiple same-name servers (e.g. shared + profile) are enabled:
+          // only tools agreed upon by ALL enabled same-name servers are synced as always-allow so ChatUI never
+          // implicitly broadens permissions across colliding registrations, and user-authored native rules are preserved.
+          const perRowAlwaysAllow = rows.map((row) => this.computeEffectiveAlwaysAllowTools(row));
+          const perRowSets = perRowAlwaysAllow.map((list) => new Set(list));
+          const desiredAlwaysAllow =
+            rows.length === 1
+              ? perRowAlwaysAllow[0]
+              : perRowAlwaysAllow[0].filter((tool) => perRowSets.every((set) => set.has(tool)));
+          const desiredSet = new Set(desiredAlwaysAllow);
+
+          const revokeSet = new Set<string>();
+          if (prevRow && prevRow.name === name) {
+            for (const tool of prevEffectiveTools) {
+              if (!desiredSet.has(tool)) revokeSet.add(tool);
+            }
+          }
+          for (const list of perRowAlwaysAllow) {
+            for (const tool of list) {
+              if (!desiredSet.has(tool)) revokeSet.add(tool);
+            }
+          }
+          for (const row of rows) {
+            for (const tool of parseArgsJson(row.disabledToolsJson)) {
+              revokeSet.add(tool);
+            }
+          }
 
           syncMcpServerAlwaysAllowRules({
             profileDirs: [profile.profileDir],
             serverName: name,
-            previousServerName,
-            alwaysAllowTools: effectiveAlwaysAllow,
-            revokeTools,
-            preserveRules,
-            clearExistingForServer:
-              Boolean(options?.clearNonMatchingEntityRules) ||
-              effective.scope === 'profile' ||
-              entitySwitched,
-            removeAllForServer: !effective.enabled,
+            alwaysAllowTools: desiredAlwaysAllow,
+            revokeTools: Array.from(revokeSet),
+            preserveRules: preserveBuiltinRules,
+            clearExistingForServer: false,
+            removeAllForServer: false,
           });
         }
       }
@@ -1334,16 +1332,9 @@ export class McpService {
       targetProfiles = allProfiles.filter((p) => ownerIds.has(p.userId));
     }
 
-    const entityBoundaryChanged =
-      !previousRow ||
-      previousRow.scope !== row.scope ||
-      previousRow.ownerUserId !== row.ownerUserId;
-
     this.syncEffectiveServerNamesForProfiles(serverNames, targetProfiles, {
       previousRow: previousRow ?? null,
       sourceRow: row,
-      clearNonMatchingEntityRules:
-        entityBoundaryChanged || row.scope === 'profile',
     });
   }
 
@@ -1975,7 +1966,6 @@ export class McpService {
           : this.db.listAgyProfiles().filter((p) => p.userId === existing.ownerUserId);
       this.syncEffectiveServerNamesForProfiles([existing.name], targetProfiles, {
         previousRow: existing,
-        clearNonMatchingEntityRules: existing.scope === 'profile',
       });
       this.emitUpdated(existing.scope, existing.ownerUserId, existing.id);
     }

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   AttachmentPrepareError,
   BuiltinMcpStartupError,
+  SessionResetConflictError,
   SessionRestoreError,
   type AcpClientManager,
   type FailedAttachmentDetail,
@@ -255,21 +256,72 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     }
   });
 
+  const resetSessionSchema = z
+    .object({
+      expectedSessionId: z.string().max(256).optional().nullable(),
+    })
+    .optional();
+
   app.post('/api/chats/:chatId/session/reset', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;
     const { chatId } = req.params as { chatId: string };
-    const updated = await acp.resetChatSession(session.user.id, chatId);
+    const parsedBody = resetSessionSchema.safeParse(req.body ?? undefined);
+    if (!parsedBody.success) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', message: '入力値が不正です。' });
+    }
+    let updated;
+    try {
+      updated = await acp.resetChatSession(session.user.id, chatId, {
+        expectedSessionId: parsedBody.data?.expectedSessionId ?? null,
+      });
+    } catch (err) {
+      if (err instanceof SessionResetConflictError) {
+        return reply.code(409).send({
+          error: err.code,
+          reason: err.reason,
+          currentSessionId: err.currentSessionId,
+          message: err.message,
+          sessionReset: false,
+          chat: db.getChat(session.user.id, chatId),
+        });
+      }
+      throw err;
+    }
     if (!updated) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
     let sessionOptions = null;
     if (ensureAgyAuthenticated(session.user.id)) {
       try {
         sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
-      } catch {
-        sessionOptions = null;
+      } catch (err) {
+        const latestChat = db.getChat(session.user.id, chatId) ?? updated;
+        if (err instanceof BuiltinMcpStartupError) {
+          return reply.code(503).send({
+            error: err.code,
+            message: err.message,
+            sessionReset: true,
+            chat: latestChat,
+          });
+        }
+        if (err instanceof SessionRestoreError) {
+          return reply.code(502).send({
+            error: err.code,
+            sessionId: err.sessionId,
+            message: err.message,
+            sessionReset: true,
+            chat: latestChat,
+          });
+        }
+        return reply.code(500).send({
+          error: 'SESSION_ERROR',
+          message: err instanceof Error ? err.message : '新しいセッションの起動に失敗しました。',
+          sessionReset: true,
+          chat: latestChat,
+        });
       }
     }
     return {
+      sessionReset: true,
       chat: db.getChat(session.user.id, chatId) ?? updated,
       sessionOptions,
     };
@@ -451,6 +503,13 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const parsed = sendMessageSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: 'メッセージ内容を確認してください。' });
+    }
+
+    if (parsed.data.clientMessageId) {
+      const existing = scheduler.findDeduplicatedTurn(session.user.id, chatId, parsed.data.clientMessageId);
+      if (existing) {
+        return reply.code(200).send(existing);
+      }
     }
 
     const attachmentRefs: AttachmentRef[] = [];

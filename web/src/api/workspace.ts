@@ -87,8 +87,9 @@ async function readErrorCode(res: Response): Promise<string | null> {
   try {
     const ct = res.headers.get('content-type') ?? '';
     if (!ct.includes('application/json')) return null;
-    const data = (await res.json()) as { code?: unknown };
-    return typeof data?.code === 'string' ? data.code : null;
+    const data = (await res.json()) as { error?: unknown; code?: unknown };
+    if (typeof data?.error === 'string' && data.error.trim().length > 0) return data.error;
+    return typeof data?.code === 'string' && data.code.trim().length > 0 ? data.code : null;
   } catch {
     return null;
   }

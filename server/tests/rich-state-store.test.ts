@@ -103,4 +103,36 @@ describe('RichStateStore', () => {
     expect(() => store.set('rows', Array(10_001).fill('x'))).toThrow();
     expect(store.getStateValue('rows')).toEqual([]);
   });
+
+  it('updates authorized artifact IDs in-place without losing user form state', () => {
+    const store = new RichStateStore(
+      {
+        schemaVersion: 1,
+        state: { note: '', targetId: 'art-1' },
+        root: {
+          id: 'root',
+          type: 'stack',
+          direction: 'col',
+          children: [
+            { id: 'input', type: 'text_input', label: 'Note', bind: 'note' },
+            { id: 'media', type: 'media_asset', sourceKind: 'artifact', mediaKind: 'image', alt: 'Preview', artifactId: { expr: '$state.targetId' } },
+          ],
+        },
+      },
+      ['art-1'],
+    );
+    store.set('note', 'User typed draft');
+    // Unrelated artifact added -> authorization updates immediately, user input state is preserved
+    store.setAuthorizedArtifactIds(['art-1', 'art-unrelated']);
+    expect(store.getStateValue('note')).toBe('User typed draft');
+    // Authorizing a new artifact allows referencing it immediately
+    store.setAuthorizedArtifactIds(['art-1', 'art-2']);
+    store.set('targetId', 'art-2');
+    expect(store.getStateValue('note')).toBe('User typed draft');
+    expect(store.getStateValue('targetId')).toBe('art-2');
+    // Revoking art-2 rejects subsequent updates referencing art-2 immediately
+    store.setAuthorizedArtifactIds(['art-1']);
+    expect(() => store.set('note', 'Updated after revoke')).toThrow();
+    expect(store.getStateValue('note')).toBe('User typed draft');
+  });
 });

@@ -264,10 +264,13 @@ export const api = {
       { method: 'POST' }
     ),
 
-  resetChatSession: (chatId: string) =>
-    apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>(
+  resetChatSession: (chatId: string, expectedSessionId?: string | null) =>
+    apiFetch<{ sessionReset: boolean; chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>(
       `/api/chats/${chatId}/session/reset`,
-      { method: 'POST' }
+      {
+        method: 'POST',
+        ...(expectedSessionId ? { body: { expectedSessionId } } : {}),
+      }
     ),
 
   uploadChatAttachments: (chatId: string, files: File[]) => {

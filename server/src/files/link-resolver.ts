@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import mime from 'mime-types';
-import { getChatBrainHostDir, SANDBOX_HOME_MOUNT, SANDBOX_WORKSPACE_MOUNT } from '../acp/env-isolation.js';
+import {
+  collectCustomGlobalSkillsByVendor,
+  type CustomGlobalSkillVendorRoot,
+  getChatBrainHostDir,
+  SANDBOX_HOME_MOUNT,
+  SANDBOX_WORKSPACE_MOUNT,
+} from '../acp/env-isolation.js';
 import type { ArtifactService } from '../artifacts/artifact-service.js';
 import { ArtifactError } from '../artifacts/errors.js';
 import type { AppDatabase } from '../db/database.js';
@@ -90,7 +96,7 @@ const BLOCKED_PRIVATE_KEY_FILENAMES = new Set([
 ]);
 
 const ALLOWED_GEMINI_USER_CONTENT_RE =
-  /^\.gemini\/(?:(?:config|antigravity|antigravity-cli)\/)?(?:(?:skills|skills-disabled|workflows|global_workflows|rules|agents|prompts)\/.+|GEMINI\.md)$/i;
+  /^\.gemini\/(?:(?:config|antigravity|antigravity-cli|jetski)\/)?(?:(?:skills|skills-disabled|workflows|global_workflows|rules|agents|prompts)\/.+|GEMINI\.md)$/i;
 
 /**
  * Structural profile-file boundary (no fragile filename-keyword blocklists):
@@ -273,30 +279,25 @@ function resolveChatFile(
   };
 
   const resolveFromCustomSkills = (): ResolvedChatFile | null => {
-    const match = /^\.gemini\/antigravity\/skills\/([^/]+)\/(.+)$/.exec(relative);
+    const match = /^\.gemini\/(antigravity|antigravity-cli|jetski)\/skills\/([^/]+)\/(.+)$/.exec(relative);
     if (!match) return null;
-    const [, skillSlug, subPath] = match;
-    const candidateRoots = [
-      path.join(home, '.gemini', 'config', 'skills', skillSlug),
-      path.join(home, '.gemini', 'antigravity', 'skills', skillSlug),
-      path.join(home, '.gemini', 'skills', skillSlug),
-    ];
-    for (const skillDir of candidateRoots) {
-      if (!fs.existsSync(skillDir)) continue;
-      try {
-        const resolved = resolveContainedExistingPath(skillDir, subPath);
-        const canonicalRel = `.gemini/antigravity/skills/${skillSlug}/${resolved.relPath}`;
-        if (!isAllowedProfileRelPath(canonicalRel)) return null;
-        if (!fs.statSync(resolved.absPath).isFile()) return null;
-        return {
-          absPath: resolved.absPath,
-          relPath: `${SANDBOX_HOME_MOUNT}/${canonicalRel}`,
-        };
-      } catch {
-        continue;
-      }
+    const [, vendor, skillSlug, subPath] = match;
+    const mapped = collectCustomGlobalSkillsByVendor(path.join(home, '.gemini'))
+      .get(vendor as CustomGlobalSkillVendorRoot)
+      ?.get(skillSlug);
+    if (!mapped || !fs.existsSync(mapped)) return null;
+    try {
+      const resolved = resolveContainedExistingPath(mapped, subPath);
+      const canonicalRel = `.gemini/${vendor}/skills/${skillSlug}/${resolved.relPath}`;
+      if (!isAllowedProfileRelPath(canonicalRel)) return null;
+      if (!fs.statSync(resolved.absPath).isFile()) return null;
+      return {
+        absPath: resolved.absPath,
+        relPath: `${SANDBOX_HOME_MOUNT}/${canonicalRel}`,
+      };
+    } catch {
+      return null;
     }
-    return null;
   };
 
   const resolveFromProjectSkills = (): ResolvedChatFile | null => {

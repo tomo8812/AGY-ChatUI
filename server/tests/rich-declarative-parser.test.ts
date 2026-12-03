@@ -253,4 +253,53 @@ graph LR
       expect(mdText).toContain('Outro.');
     }
   });
+
+  it('does not close a fenced code block on fence markers indented 4+ columns relative to its container', () => {
+    const md = [
+      '```markdown',
+      'Example:',
+      '    ```',
+      '<ui:kpi_card label="InsideTopFence" value="1" />',
+      '```',
+      '',
+      '> ```',
+      '>     ```',
+      '> <ui:kpi_card label="InsideQuoteFence" value="2" />',
+      '> ```',
+      '',
+      '- ```',
+      '      ```',
+      '  <ui:kpi_card label="InsideListFence" value="3" />',
+      '  ```',
+      '',
+      '<ui:kpi_card label="OutsideReal" value="4" />',
+    ].join('\n');
+
+    const segs = splitMarkdownWithDeclarativeUi(md);
+    const uiSegs = segs.filter((s) => s.kind === 'ui');
+    expect(uiSegs).toHaveLength(1);
+    expect((uiSegs[0].document.root as { label?: string }).label).toBe('OutsideReal');
+
+    const mdText = segs.filter((s) => s.kind === 'markdown').map((s) => s.text).join('');
+    expect(mdText).toContain('InsideTopFence');
+    expect(mdText).toContain('InsideQuoteFence');
+    expect(mdText).toContain('InsideListFence');
+  });
+
+  it('keeps Markdown backslash-escaped UI tags as literal text while parsing unescaped double-backslash tags', () => {
+    const md = [
+      'Literal escaped: \\<ui:kpi_card label="Escaped" value="1" />',
+      'Triple backslash escaped: \\\\\\<ui:kpi_card label="TripleEscaped" value="2" />',
+      'Double backslash unescaped: \\\\<ui:kpi_card label="Unescaped" value="3" />',
+    ].join('\n\n');
+
+    const segs = splitMarkdownWithDeclarativeUi(md);
+    const uiSegs = segs.filter((s) => s.kind === 'ui');
+    expect(uiSegs).toHaveLength(1);
+    expect((uiSegs[0].document.root as { label?: string }).label).toBe('Unescaped');
+
+    const mdText = segs.filter((s) => s.kind === 'markdown').map((s) => s.text).join('');
+    expect(mdText).toContain('\\<ui:kpi_card label="Escaped" value="1" />');
+    expect(mdText).toContain('\\\\\\<ui:kpi_card label="TripleEscaped" value="2" />');
+  });
 });

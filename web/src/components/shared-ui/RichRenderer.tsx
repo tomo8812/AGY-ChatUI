@@ -375,10 +375,9 @@ function RichTitle({value,store,accounting}:{value:RichDocumentV1['title'];store
 function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,actions=noActions}:RichRendererProps){
   const theme=useTheme();
   const authorized=useMemo(()=>new Map(artifacts.filter(a=>a.userId===userId&&a.chatId===chatId).map(a=>[a.id,a])),[artifacts,userId,chatId]);
-  // Revision changes to an authorized file must not reset unrelated local control state.
-  const authKey=useMemo(()=>JSON.stringify([...authorized.keys()].sort()),[authorized]);
   const docKey=useMemo(()=>JSON.stringify(doc),[doc]);
-  const store=useMemo(()=>new RichStateStore(JSON.parse(docKey) as RichDocumentV1,JSON.parse(authKey) as string[],theme),[docKey,authKey,userId,chatId]);
+  const store=useMemo(()=>new RichStateStore(JSON.parse(docKey) as RichDocumentV1,[...authorized.keys()],theme),[docKey,userId,chatId]);
+  store.setAuthorizedArtifactIds(authorized.keys());
   const accounting=useMemo(()=>new BlockRenderAccounting(),[store]);
   useLayoutEffect(()=>store.subscribeBeforeNotify(changedKeys=>accounting.invalidateKeys(changedKeys)),[store,accounting]);
   const [error,setError]=useState<string|null>(null);

@@ -74,9 +74,14 @@ export class BuiltinArtifactMcpServer {
     private readonly editRequests: EditRequestService
   ) {}
 
-  async bind(binding: BuiltinMcpBinding) {
+  isEnabledForChat(binding: BuiltinMcpBinding): boolean {
     const chat = this.db.getChat(binding.userId, binding.chatId);
-    if (!chat || !effectiveBuiltinMcpPolicy(this.db, binding.userId, chat.projectId, chat.id).enabled) return undefined;
+    if (!chat) return false;
+    return effectiveBuiltinMcpPolicy(this.db, binding.userId, chat.projectId, chat.id).enabled;
+  }
+
+  async bind(binding: BuiltinMcpBinding) {
+    if (!this.isEnabledForChat(binding)) return undefined;
     const port = await (this.listening ??= this.listen());
     const token = crypto.randomBytes(32).toString('base64url');
     this.tokens.set(token, { ...binding });

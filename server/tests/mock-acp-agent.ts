@@ -302,7 +302,7 @@ function runAcpServer(): void {
         agentCapabilities: {
           loadSession: process.env.MOCK_ACP_RESTORE_METHOD !== 'resume',
           mcpCapabilities: {
-            http: true,
+            http: process.env.MOCK_ACP_DISABLE_HTTP_MCP !== '1',
             sse: true,
           },
           promptCapabilities: {
