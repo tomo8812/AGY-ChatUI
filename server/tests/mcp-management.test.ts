@@ -1925,6 +1925,29 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(adminAllowAfterStartupSync).toContain('mcp(shared-or-profile/user_native_rule)');
     expect(adminAllowAfterStartupSync).not.toContain('mcp(shared-or-profile/shared_tool_2)');
 
+    // 3b) If user manually moves `mcp(shared-or-profile/profile_tool)` from native `allow` to `ask`,
+    // an unrelated edit (e.g. URL change) or startup resync must NOT overwrite `ask` back to `allow`.
+    const { updateAgyPermissionRules } = await import('../src/acp/profile-settings.js');
+    updateAgyPermissionRules(adminProfile.profileDir, (current) => ({
+      allow: current.allow.filter((r) => r !== 'mcp(shared-or-profile/profile_tool)'),
+      ask: [...current.ask, 'mcp(shared-or-profile/profile_tool)'],
+      deny: current.deny,
+    }));
+    const unrelatedPatch = await admin.request('PATCH', `/api/mcp/servers/${sharedId}`, {
+      url: 'http://127.0.0.1:4101/mcp',
+    });
+    expect(unrelatedPatch.status).toBe(200);
+    srv.ctx.mcpService.syncAllSharedMcpPermissionsToProfile(adminProfile.profileDir);
+    const adminRulesAfterUnrelated = getAgyPermissionRules(adminProfile.profileDir);
+    expect(adminRulesAfterUnrelated.ask).toContain('mcp(shared-or-profile/profile_tool)');
+    expect(adminRulesAfterUnrelated.allow).not.toContain('mcp(shared-or-profile/profile_tool)');
+    // Restore allow for subsequent disable/delete assertions
+    updateAgyPermissionRules(adminProfile.profileDir, (current) => ({
+      allow: [...current.allow, 'mcp(shared-or-profile/profile_tool)'],
+      ask: current.ask.filter((r) => r !== 'mcp(shared-or-profile/profile_tool)'),
+      deny: current.deny,
+    }));
+
     // 4) Disabling admin's profile server leaves only shared enabled -> syncs shared rules & keeps native rule
     const disableProfile = await admin.request('PATCH', `/api/mcp/servers/${profileId}`, {
       enabled: false,

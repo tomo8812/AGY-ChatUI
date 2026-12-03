@@ -75,12 +75,12 @@ interface ChatViewProps {
   chatLoadError?: string | null;
   sessionRestoreError?: SessionRestoreErrorInfo | null;
   sessionRecoveryBusy?: boolean;
-  recoveredDraft?: {
+  recoveredDrafts?: Array<{
     chatId: string;
     token: number;
     text: string;
     attachments: AttachmentRef[];
-  } | null;
+  }>;
   onConsumeRecoveredDraft?: (chatId: string, token: number) => void;
   actionError?: string | null;
   clientId: string;
@@ -1493,12 +1493,12 @@ interface ChatComposerProps {
   actionError?: string | null;
   sessionRestoreError?: SessionRestoreErrorInfo | null;
   sessionRecoveryBusy?: boolean;
-  recoveredDraft?: {
+  recoveredDrafts?: Array<{
     chatId: string;
     token: number;
     text: string;
     attachments: AttachmentRef[];
-  } | null;
+  }>;
   onConsumeRecoveredDraft?: (chatId: string, token: number) => void;
   availableCommands: AvailableCommandItem[];
   modelOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
@@ -1533,7 +1533,7 @@ const ChatComposer = React.memo(
         actionError,
         sessionRestoreError,
         sessionRecoveryBusy = false,
-        recoveredDraft,
+        recoveredDrafts = [],
         onConsumeRecoveredDraft,
         availableCommands,
         modelOptions,
@@ -1878,33 +1878,36 @@ const ChatComposer = React.memo(
         }
       };
 
+      const matchingRecoveredDrafts = recoveredDrafts.filter(
+        (item) => (item.chatId || '__draft__') === draftKey
+      );
+      const nextRecoveredDraft = matchingRecoveredDrafts[0] ?? null;
+
       const lastAutoRecoveredTokenRef = useRef<number>(0);
       useEffect(() => {
-        if (!recoveredDraft) return;
-        const targetKey = recoveredDraft.chatId || '__draft__';
-        if (currentDraftKeyRef.current !== targetKey) return;
-        if (recoveredDraft.token === lastAutoRecoveredTokenRef.current) return;
+        if (!nextRecoveredDraft) return;
+        if (nextRecoveredDraft.token === lastAutoRecoveredTokenRef.current) return;
         const hasExistingDraft =
           inputTextRef.current.trim().length > 0 || stagedAttachmentsRef.current.length > 0;
         if (hasExistingDraft) {
           // Do not auto-merge failed request into an in-progress draft; keep it intact as one unit.
           return;
         }
-        lastAutoRecoveredTokenRef.current = recoveredDraft.token;
-        inputTextRef.current = recoveredDraft.text;
-        stagedAttachmentsRef.current = recoveredDraft.attachments;
-        setInputText(recoveredDraft.text);
-        setStagedAttachments(recoveredDraft.attachments);
-        onConsumeRecoveredDraft?.(recoveredDraft.chatId, recoveredDraft.token);
-      }, [recoveredDraft, draftKey, onConsumeRecoveredDraft]);
+        lastAutoRecoveredTokenRef.current = nextRecoveredDraft.token;
+        inputTextRef.current = nextRecoveredDraft.text;
+        stagedAttachmentsRef.current = nextRecoveredDraft.attachments;
+        setInputText(nextRecoveredDraft.text);
+        setStagedAttachments(nextRecoveredDraft.attachments);
+        onConsumeRecoveredDraft?.(nextRecoveredDraft.chatId, nextRecoveredDraft.token);
+      }, [nextRecoveredDraft, draftKey, onConsumeRecoveredDraft]);
 
       const heldRecoveredDraft =
-        recoveredDraft &&
-        (recoveredDraft.chatId || '__draft__') === draftKey &&
-        recoveredDraft.token !== lastAutoRecoveredTokenRef.current &&
+        nextRecoveredDraft &&
+        nextRecoveredDraft.token !== lastAutoRecoveredTokenRef.current &&
         (inputText.trim().length > 0 || stagedAttachments.length > 0)
-          ? recoveredDraft
+          ? nextRecoveredDraft
           : null;
+      const heldRecoveredCount = heldRecoveredDraft ? matchingRecoveredDrafts.length : 0;
 
       const handleRestoreHeldRecoveredDraft = () => {
         if (!heldRecoveredDraft) return;
@@ -1935,7 +1938,9 @@ const ChatComposer = React.memo(
                 style={{ flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}
               >
                 <span style={{ flex: '1 1 220px', minWidth: 0 }}>
-                  送信できなかった前回の依頼（本文・添付ファイル）を別途保持しています。編集中の下書きとは自動合成していません。
+                  送信できなかった前回の依頼（本文・添付ファイル）を別途保持しています
+                  {heldRecoveredCount > 1 ? `（全 ${heldRecoveredCount} 件）` : ''}
+                  。編集中の下書きとは自動合成していません。
                 </span>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', flexShrink: 0 }}>
                   <button
@@ -2307,7 +2312,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   chatLoadError,
   sessionRestoreError,
   sessionRecoveryBusy = false,
-  recoveredDraft,
+  recoveredDrafts,
   onConsumeRecoveredDraft,
   actionError,
   clientId,
@@ -2874,7 +2879,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         actionError={actionError}
         sessionRestoreError={sessionRestoreError}
         sessionRecoveryBusy={sessionRecoveryBusy}
-        recoveredDraft={recoveredDraft}
+        recoveredDrafts={recoveredDrafts}
         onConsumeRecoveredDraft={onConsumeRecoveredDraft}
         availableCommands={availableCommands}
         modelOptions={modelOptions}

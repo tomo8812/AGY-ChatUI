@@ -752,21 +752,27 @@ export class AcpClientManager {
     const skillCommands = this.skillService
       ? this.skillService.listAvailableSkillCommands(userId, ctx)
       : [];
-    const byName = new Map<string, AvailableCommandItem>();
+    const acpByExactName = new Map<string, AvailableCommandItem>();
+    const acpLowerNames = new Set<string>();
 
+    // Preserve ACP-provided commands by their exact original name so distinct-case commands (e.g. `Foo` vs `foo`) are never collapsed.
     for (const cmd of acpCommands ?? []) {
-      const key = cmd.name.toLowerCase();
-      if (!byName.has(key)) {
-        byName.set(key, cmd);
+      if (!acpByExactName.has(cmd.name)) {
+        acpByExactName.set(cmd.name, cmd);
       }
+      acpLowerNames.add(cmd.name.toLowerCase());
     }
+
+    const result: AvailableCommandItem[] = [...acpByExactName.values()];
+    const addedSkillLowerNames = new Set<string>();
     for (const sk of skillCommands) {
       const key = sk.name.toLowerCase();
-      if (!byName.has(key)) {
-        byName.set(key, sk);
+      if (!acpLowerNames.has(key) && !addedSkillLowerNames.has(key)) {
+        addedSkillLowerNames.add(key);
+        result.push(sk);
       }
     }
-    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return result.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   private enrichParsedOptions(
@@ -1048,14 +1054,21 @@ export class AcpClientManager {
   async resetChatSession(
     userId: string,
     chatId: string,
-    options?: { expectedSessionId?: string | null }
+    options: { expectedSessionId: string }
   ): Promise<ChatRecord | null> {
     const key = `${userId}:${chatId}`;
     const chat = this.db.getChat(userId, chatId);
     if (!chat) return null;
 
-    const expectedSessionId = options?.expectedSessionId?.trim() || null;
-    if (expectedSessionId && chat.acpSessionId !== expectedSessionId) {
+    const expectedSessionId = options.expectedSessionId.trim();
+    if (!expectedSessionId) {
+      throw new SessionResetConflictError(
+        'session_changed',
+        chat.acpSessionId,
+        'リセット対象のセッションIDが指定されていません。'
+      );
+    }
+    if (chat.acpSessionId !== expectedSessionId) {
       throw new SessionResetConflictError(
         'session_changed',
         chat.acpSessionId,
@@ -1080,7 +1093,7 @@ export class AcpClientManager {
           'このチャットは現在実行中のため、セッションをリセットできません。'
         );
       }
-      if (expectedSessionId && existing.acpSessionId === expectedSessionId) {
+      if (existing.acpSessionId === expectedSessionId) {
         throw new SessionResetConflictError(
           'session_restored',
           chat.acpSessionId,

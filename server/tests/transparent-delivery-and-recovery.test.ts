@@ -342,7 +342,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     const resetRes = await alice.request<{ sessionReset: boolean; chat: { acpSessionId: string | null } }>(
       'POST',
       `/api/chats/${chatId}/session/reset`,
-      {},
+      { expectedSessionId: 'missing-session' },
     );
     expect(resetRes.status).toBe(200);
     expect(resetRes.data.sessionReset).toBe(true);
@@ -539,6 +539,19 @@ describe('Transparent Delivery & User Request Preservation', () => {
     const liveSessionId = initRes.data.chat.acpSessionId!;
     expect(liveSessionId).toBeTruthy();
 
+    // 0. Missing / null / empty expectedSessionId -> 400 INVALID_INPUT without touching live session
+    for (const badBody of [{}, { expectedSessionId: null }, { expectedSessionId: '   ' }]) {
+      const badRes = await alice.request<{ error: string }>(
+        'POST',
+        `/api/chats/${chatId}/session/reset`,
+        badBody,
+      );
+      expect(badRes.status).toBe(400);
+      expect(badRes.data.error).toBe('INVALID_INPUT');
+      expect(srv.ctx.db.getChat(userId, chatId)?.acpSessionId).toBe(liveSessionId);
+      expect(srv.ctx.acp.hasLiveWorker(userId, chatId)).toBe(true);
+    }
+
     // 1. Stale expectedSessionId (different from current) -> 409 conflict, live session untouched
     const staleIdRes = await alice.request<{ error: string; reason: string; sessionReset: boolean }>(
       'POST',
@@ -563,8 +576,20 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(alreadyRestoredRes.data.reason).toBe('session_restored');
     expect(srv.ctx.acp.hasLiveWorker(userId, chatId)).toBe(true);
 
-    // 3. When idle worker is stopped and new-session startup fails after reset, return non-2xx with sessionReset: true
+    // 2b. Expired/missing AGY auth -> 403 AGY_AUTH_REQUIRED BEFORE mutating acpSessionId
     await srv.ctx.acp.stopChatWorkerIfIdle(userId, chatId);
+    srv.ctx.db.updateAgyProfile(userId, { authStatus: 'unauthenticated' });
+    const unauthReset = await alice.request<{ error: string }>(
+      'POST',
+      `/api/chats/${chatId}/session/reset`,
+      { expectedSessionId: liveSessionId },
+    );
+    expect(unauthReset.status).toBe(403);
+    expect(unauthReset.data.error).toBe('AGY_AUTH_REQUIRED');
+    expect(srv.ctx.db.getChat(userId, chatId)?.acpSessionId).toBe(liveSessionId);
+    srv.ctx.db.updateAgyProfile(userId, { authStatus: 'authenticated' });
+
+    // 3. When idle worker is stopped and new-session startup fails after reset, return non-2xx with sessionReset: true
     vi.spyOn(srv.ctx.mcpService, 'bindBuiltinArtifactServer').mockRejectedValueOnce(new Error('EADDRINUSE'));
     const failStartupRes = await alice.request<{
       error: string;
@@ -575,6 +600,32 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(failStartupRes.data.error).toBe('BUILTIN_MCP_STARTUP_FAILED');
     expect(failStartupRes.data.sessionReset).toBe(true);
     expect(failStartupRes.data.chat.acpSessionId).toBeNull();
+  });
+
+  it('preserves distinct-case ACP commands (e.g. Foo vs foo) by exact name without collapsing them', async () => {
+    const srv = await createTestServer();
+    cleanups.push(() => srv.cleanup());
+    const { userId } = await registerAndSeedAgy(srv, 'case_cmds', 'user:case-cmds@gmail.com');
+
+    const acpAny = srv.ctx.acp as unknown as {
+      mergeAvailableCommands: (
+        u: string,
+        cmds: Array<{ name: string; description: string; inputHint: string | null; source?: 'acp' | 'skill' }>,
+        ctx: { projectId?: string | null; chatId?: string | null }
+      ) => Array<{ name: string; description: string; inputHint: string | null; source?: 'acp' | 'skill' }>;
+    };
+    const merged = acpAny.mergeAvailableCommands(
+      userId,
+      [
+        { name: 'Foo', description: 'Upper Foo command', inputHint: 'upper-arg', source: 'acp' },
+        { name: 'foo', description: 'Lower foo command', inputHint: 'lower-arg', source: 'acp' },
+      ],
+      {},
+    );
+    expect(merged.map((c) => c.name)).toContain('Foo');
+    expect(merged.map((c) => c.name)).toContain('foo');
+    expect(merged.find((c) => c.name === 'Foo')?.description).toBe('Upper Foo command');
+    expect(merged.find((c) => c.name === 'foo')?.description).toBe('Lower foo command');
   });
 
   it('returns deduplicated 200 for resent clientMessageId even after the original attachment is deleted', async () => {

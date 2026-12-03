@@ -176,20 +176,25 @@ export const App: React.FC = () => {
   const [recoveredDraftsByChat, setRecoveredDraftsByChat] = useState<
     Record<
       string,
-      {
+      Array<{
         chatId: string;
         token: number;
         text: string;
         attachments: AttachmentRef[];
-      }
+      }>
     >
   >({});
   const consumeRecoveredDraft = useCallback((targetChatId: string, token: number) => {
     setRecoveredDraftsByChat((prev) => {
       const existing = prev[targetChatId];
-      if (!existing || existing.token !== token) return prev;
+      if (!existing || !existing.some((item) => item.token === token)) return prev;
+      const remaining = existing.filter((item) => item.token !== token);
       const next = { ...prev };
-      delete next[targetChatId];
+      if (remaining.length === 0) {
+        delete next[targetChatId];
+      } else {
+        next[targetChatId] = remaining;
+      }
       return next;
     });
   }, []);
@@ -1241,12 +1246,15 @@ export const App: React.FC = () => {
           const nextToken = ++recoveredDraftSeqRef.current;
           setRecoveredDraftsByChat((prev) => ({
             ...prev,
-            [targetChatId]: {
-              chatId: targetChatId,
-              token: nextToken,
-              text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
-              attachments: Array.isArray(unsentInput.attachments) ? unsentInput.attachments : [],
-            },
+            [targetChatId]: [
+              ...(prev[targetChatId] ?? []),
+              {
+                chatId: targetChatId,
+                token: nextToken,
+                text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
+                attachments: Array.isArray(unsentInput.attachments) ? unsentInput.attachments : [],
+              },
+            ],
           }));
         }
 
@@ -1732,17 +1740,24 @@ export const App: React.FC = () => {
       ? skillsState.commands
       : rawSessionCmds.filter((c) => c.source === 'skill');
 
-    const byName = new Map<string, AvailableCommandItem>();
+    const acpByExactName = new Map<string, AvailableCommandItem>();
+    const acpLowerNames = new Set<string>();
     for (const cmd of acpCmds) {
-      byName.set(cmd.name.toLowerCase(), cmd);
+      if (!acpByExactName.has(cmd.name)) {
+        acpByExactName.set(cmd.name, cmd);
+      }
+      acpLowerNames.add(cmd.name.toLowerCase());
     }
+    const result: AvailableCommandItem[] = [...acpByExactName.values()];
+    const addedSkillLowerNames = new Set<string>();
     for (const cmd of liveSkillCmds) {
       const key = cmd.name.toLowerCase();
-      if (!byName.has(key)) {
-        byName.set(key, cmd);
+      if (!acpLowerNames.has(key) && !addedSkillLowerNames.has(key)) {
+        addedSkillLowerNames.add(key);
+        result.push(cmd);
       }
     }
-    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return result.sort((a, b) => a.name.localeCompare(b.name));
   }, [effectiveSessionOptions?.availableCommands, skillsState]);
 
   const openAndTrackArtifact = useCallback((art: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => {
@@ -2201,15 +2216,29 @@ export const App: React.FC = () => {
       setSessionRestoreErrorForChat(chatId, null);
       setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.chat } : c)));
       if (activeChatIdRef.current === chatId) {
+        setActionError(null);
         setSessionOptions(res.sessionOptions);
       }
     } catch (err) {
-      const data = err instanceof ApiError ? (err.data as { sessionId?: string } | undefined) : undefined;
-      const targetChat = chatsRef.current.find((c) => c.id === chatId);
-      setSessionRestoreErrorForChat(chatId, {
-        sessionId: data?.sessionId ?? targetChat?.acpSessionId ?? '',
-        message: err instanceof ApiError ? err.message : 'セッションの復元に失敗しました。',
-      });
+      if (err instanceof ApiError && err.code === 'SESSION_RESTORE_FAILED') {
+        const data = err.data as { sessionId?: string } | undefined;
+        const targetChat = chatsRef.current.find((c) => c.id === chatId);
+        setSessionRestoreErrorForChat(chatId, {
+          sessionId: data?.sessionId ?? targetChat?.acpSessionId ?? '',
+          message: err.message,
+        });
+      } else {
+        // Auth expiry, built-in MCP failure, or network errors are NOT evidence of session loss;
+        // do not offer history reset for them.
+        setSessionRestoreErrorForChat(chatId, null);
+        if (activeChatIdRef.current === chatId) {
+          setActionError(
+            err instanceof ApiError
+              ? err.message
+              : 'セッションの復元に失敗しました。通信状態を確認して再試行してください。'
+          );
+        }
+      }
     } finally {
       setSessionRecoveryBusy(false);
     }
@@ -2218,16 +2247,22 @@ export const App: React.FC = () => {
   const handleResetChatSession = useCallback(async () => {
     const chatId = activeChatIdRef.current;
     if (!chatId) return;
-    const expectedSessionId =
+    const expectedSessionId = (
       sessionRestoreErrorsByChatRef.current[chatId]?.sessionId ||
       chatsRef.current.find((c) => c.id === chatId)?.acpSessionId ||
-      null;
+      ''
+    ).trim();
+    if (!expectedSessionId) {
+      setActionError('リセット対象のセッションIDが特定できません。画面を更新して最新の状態を確認してください。');
+      return;
+    }
     setSessionRecoveryBusy(true);
     try {
       const res = await api.resetChatSession(chatId, expectedSessionId);
       setSessionRestoreErrorForChat(chatId, null);
       setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.chat } : c)));
       if (activeChatIdRef.current === chatId) {
+        setActionError(null);
         setSessionOptions(res.sessionOptions);
       }
     } catch (err) {
@@ -2487,7 +2522,7 @@ export const App: React.FC = () => {
             chatLoadError={chatLoadError}
             sessionRestoreError={activeChatId ? (sessionRestoreErrorsByChat[activeChatId] ?? null) : null}
             sessionRecoveryBusy={sessionRecoveryBusy}
-            recoveredDraft={activeChatId ? (recoveredDraftsByChat[activeChatId] ?? null) : null}
+            recoveredDrafts={activeChatId ? (recoveredDraftsByChat[activeChatId] ?? []) : []}
             onConsumeRecoveredDraft={consumeRecoveredDraft}
             actionError={actionError}
             clientId={wsClientId}

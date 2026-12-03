@@ -59,7 +59,9 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     expect(failedRestoreRes.data.chat.acpSessionId).toBe('missing-session');
 
     // Explicit user reset switches to a new session and applies the saved agent mode ('auto')
-    const resetRes = await client.request<ChatResponse>('POST', `${chatUrl}/session/reset`, {});
+    const resetRes = await client.request<ChatResponse>('POST', `${chatUrl}/session/reset`, {
+      expectedSessionId: 'missing-session',
+    });
     expect(resetRes.status).toBe(200);
     expect(getMode(resetRes.data)).toBe('auto');
 

@@ -256,24 +256,31 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     }
   });
 
-  const resetSessionSchema = z
-    .object({
-      expectedSessionId: z.string().max(256).optional().nullable(),
-    })
-    .optional();
+  const resetSessionSchema = z.object({
+    expectedSessionId: z.string().trim().min(1).max(256),
+  });
 
   app.post('/api/chats/:chatId/session/reset', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;
+    if (!ensureAgyAuthenticated(session.user.id)) {
+      return reply.code(403).send({
+        error: 'AGY_AUTH_REQUIRED',
+        message: 'Antigravity公式認証を完了してください。',
+      });
+    }
     const { chatId } = req.params as { chatId: string };
-    const parsedBody = resetSessionSchema.safeParse(req.body ?? undefined);
+    const parsedBody = resetSessionSchema.safeParse(req.body);
     if (!parsedBody.success) {
-      return reply.code(400).send({ error: 'INVALID_INPUT', message: '入力値が不正です。' });
+      return reply.code(400).send({
+        error: 'INVALID_INPUT',
+        message: 'リセット対象のセッションIDを指定してください。',
+      });
     }
     let updated;
     try {
       updated = await acp.resetChatSession(session.user.id, chatId, {
-        expectedSessionId: parsedBody.data?.expectedSessionId ?? null,
+        expectedSessionId: parsedBody.data.expectedSessionId,
       });
     } catch (err) {
       if (err instanceof SessionResetConflictError) {
@@ -290,35 +297,33 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     }
     if (!updated) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
     let sessionOptions = null;
-    if (ensureAgyAuthenticated(session.user.id)) {
-      try {
-        sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
-      } catch (err) {
-        const latestChat = db.getChat(session.user.id, chatId) ?? updated;
-        if (err instanceof BuiltinMcpStartupError) {
-          return reply.code(503).send({
-            error: err.code,
-            message: err.message,
-            sessionReset: true,
-            chat: latestChat,
-          });
-        }
-        if (err instanceof SessionRestoreError) {
-          return reply.code(502).send({
-            error: err.code,
-            sessionId: err.sessionId,
-            message: err.message,
-            sessionReset: true,
-            chat: latestChat,
-          });
-        }
-        return reply.code(500).send({
-          error: 'SESSION_ERROR',
-          message: err instanceof Error ? err.message : '新しいセッションの起動に失敗しました。',
+    try {
+      sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
+    } catch (err) {
+      const latestChat = db.getChat(session.user.id, chatId) ?? updated;
+      if (err instanceof BuiltinMcpStartupError) {
+        return reply.code(503).send({
+          error: err.code,
+          message: err.message,
           sessionReset: true,
           chat: latestChat,
         });
       }
+      if (err instanceof SessionRestoreError) {
+        return reply.code(502).send({
+          error: err.code,
+          sessionId: err.sessionId,
+          message: err.message,
+          sessionReset: true,
+          chat: latestChat,
+        });
+      }
+      return reply.code(500).send({
+        error: 'SESSION_ERROR',
+        message: err instanceof Error ? err.message : '新しいセッションの起動に失敗しました。',
+        sessionReset: true,
+        chat: latestChat,
+      });
     }
     return {
       sessionReset: true,

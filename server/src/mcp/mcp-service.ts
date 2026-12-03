@@ -1298,10 +1298,21 @@ export class McpService {
             }
           }
 
+          const prevRawAlwaysAllowSet = new Set(
+            prevRow && options?.sourceRow && prevRow.id === options.sourceRow.id
+              ? parseArgsJson(prevRow.alwaysAllowToolsJson)
+              : []
+          );
+          const explicitlyGrantedTools =
+            prevRow && options?.sourceRow && prevRow.id === options.sourceRow.id && options.sourceRow.name === name
+              ? desiredAlwaysAllow.filter((tool) => !prevRawAlwaysAllowSet.has(tool))
+              : [];
+
           syncMcpServerAlwaysAllowRules({
             profileDirs: [profile.profileDir],
             serverName: name,
             alwaysAllowTools: desiredAlwaysAllow,
+            explicitlyGrantedTools,
             revokeTools: Array.from(revokeSet),
             preserveRules: preserveBuiltinRules,
             clearExistingForServer: false,

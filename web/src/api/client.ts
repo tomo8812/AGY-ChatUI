@@ -264,12 +264,12 @@ export const api = {
       { method: 'POST' }
     ),
 
-  resetChatSession: (chatId: string, expectedSessionId?: string | null) =>
+  resetChatSession: (chatId: string, expectedSessionId: string) =>
     apiFetch<{ sessionReset: boolean; chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>(
       `/api/chats/${chatId}/session/reset`,
       {
         method: 'POST',
-        ...(expectedSessionId ? { body: { expectedSessionId } } : {}),
+        body: { expectedSessionId },
       }
     ),
 
