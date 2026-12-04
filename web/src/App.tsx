@@ -705,6 +705,10 @@ export const App: React.FC = () => {
       const heightDrop = Math.max(window.innerHeight - effectiveVh, baseHeight - effectiveVh);
       const isMobileLayout = document.documentElement.dataset.layoutMode === 'mobile';
       const keyboardOpen = isMobileLayout && isTextFocused && heightDrop > 120;
+      // Only the fixed chat shell owns its viewport and should suppress document
+      // scrolling. Auth is a normal scrolling page: resetting its scroll while a
+      // text input blurs can move the submit button between pointer down and up.
+      const hasFixedChatShell = document.querySelector('#root > .app-shell') !== null;
       const keyboardStateChanged = lastAppliedKeyboardOpen !== keyboardOpen;
       if (keyboardStateChanged) {
         lastAppliedKeyboardOpen = keyboardOpen;
@@ -714,10 +718,10 @@ export const App: React.FC = () => {
           delete document.documentElement.dataset.keyboardOpen;
         }
       }
-      if (
+      if (hasFixedChatShell && (
         (keyboardOpen && vv && vv.offsetTop > 0) ||
         (!isTextFocused && !isPinchZoomed && (window.scrollY > 0 || (vv && vv.offsetTop > 0)))
-      ) {
+      )) {
         window.scrollTo(0, 0);
       }
       if (

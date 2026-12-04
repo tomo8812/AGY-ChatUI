@@ -30,7 +30,7 @@ evidence for the checks below, not for real agy, real iPhone, or minimum RAM.
 | W03 | Save, undo/redo, compare revisions, cancel and confirm restore, then reopen and verify bytes | Chromium and WebKit |
 | W04 | Update project context from a second tab while the first awaits native approval; also cover queued work and a detached native child before refreshing | Chromium, WebKit, HTTP and deterministic ACP |
 | S01 | Register, retry rejected native login, use product login, and revoke one or all sessions | Chromium and WebKit |
-| S02 | Set appearance and representative preferences, reload, and verify a second account is unaffected | Chromium and WebKit |
+| S02 | Persist appearance and preferences, then complete authentication for a second account on a scrolled form without inheriting the first account's settings | Chromium and WebKit |
 | S03 | Create an account as administrator while signup is closed; reject duplicate identity and verify member UI | Chromium and WebKit |
 | S04 | Bootstrap a single admin, then enforce signup policy and active admin authorization without changing the bootstrapped owner | HTTP, SQLite |
 | K01 | Create a workspace skill, edit it, run the native slash command, and check scope and deletion | Chromium and WebKit |

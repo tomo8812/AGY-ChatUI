@@ -297,7 +297,8 @@ async function disconnectProductSocket(page: Page) {
 async function dropTwoAcceptedResponses(
   page: Page,
   chat: ChatFixture,
-  beforeFirstDelivery?: Promise<void>
+  beforeFirstDelivery?: Promise<void>,
+  holdExplicitRetry?: { accepted: () => void; release: Promise<void> },
 ) {
   const posts: Array<{ clientMessageId: string; text: string; attachmentIds: string[] }> = [];
   const receiptId = deferred();
@@ -314,6 +315,16 @@ async function dropTwoAcceptedResponses(
       const response = await route.fetch();
       expect(response.status()).toBe(i === 1 ? 202 : 200);
       await route.abort('failed');
+    } else if (holdExplicitRetry && i === 3) {
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      expect(await response.json()).toMatchObject({
+        deduplicated: true,
+        userMessage: { clientMessageId: posts[0].clientMessageId },
+      });
+      holdExplicitRetry.accepted();
+      await holdExplicitRetry.release;
+      await route.fulfill({ response });
     } else {
       await route.continue();
     }
@@ -347,7 +358,12 @@ scenario('[C13] two lost accepted responses reconcile through the authoritative 
 scenario('[C13] unavailable receipt keeps same id, original attachment, and new draft across chat switches', async ({ page, chat }) => {
   await disconnectProductSocket(page);
   const release = deferred();
-  const { posts, firstStarted } = await dropTwoAcceptedResponses(page, chat, release.promise);
+  const retryAccepted = deferred();
+  const releaseRetry = deferred();
+  const { posts, firstStarted } = await dropTwoAcceptedResponses(page, chat, release.promise, {
+    accepted: retryAccepted.resolve,
+    release: releaseRetry.promise,
+  });
   await page.route(`**/api/chats/${chat.chatId}/messages/*/receipt`, (route) => route.abort('failed'));
 
   const original = 'C13 switch original';
@@ -378,13 +394,27 @@ scenario('[C13] unavailable receipt keeps same id, original attachment, and new 
   await page.getByRole('button', { name: '送信結果を確認できないチャットを開く', exact: true }).click();
   await expect(composer(page)).toHaveValue(newDraft);
   await expect(attachment(page, 'switch-unrelated.txt')).toBeVisible();
-  await retrySamePrompt(page).click();
-  await expect(retrySamePrompt(page)).toHaveCount(0);
-  expect(posts).toHaveLength(3);
-  expect(posts[1]).toEqual(posts[0]);
-  expect(posts[2]).toEqual(posts[0]);
+  try {
+    await retrySamePrompt(page).click();
+    await retryAccepted.promise;
+    // The retry button changes label before the HTTP result reaches the
+    // browser. That is not proof the original intent has been confirmed.
+    await expect(unconfirmedPrompt(page).getByRole('button', { name: '送信結果を確認中…', exact: true }))
+      .toBeDisabled();
+    expect(posts).toEqual([posts[0], posts[0], posts[0]]);
+    await expect(composer(page)).toHaveValue(newDraft);
+    await expect(attachment(page, 'switch-unrelated.txt')).toBeVisible();
+  } finally {
+    releaseRetry.resolve();
+  }
+  await expect(unconfirmedPrompt(page)).toHaveCount(0);
+  await expect(page.locator('.msg-row.user').filter({ hasText: original })).toHaveCount(1);
   expect(chat.ctx.db.listMessages(chat.userId, chat.chatId)
-    .filter((message) => message.role === 'user').map((message) => message.contentText)).toEqual([original]);
+    .filter((message) => message.role === 'user')).toMatchObject([{
+    clientMessageId: posts[0].clientMessageId,
+    contentText: original,
+    attachments: [{ artifactId: posts[0].attachmentIds[0], filename: 'switch-original.txt' }],
+  }]);
   await expect(composer(page)).toHaveValue(newDraft);
   await expect(attachment(page, 'switch-unrelated.txt')).toBeVisible();
 });

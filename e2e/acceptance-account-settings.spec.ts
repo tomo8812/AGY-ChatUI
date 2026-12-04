@@ -37,7 +37,7 @@ async function logout(page: Page, allDevices: boolean) {
   await expect(accountForm(page)).toBeVisible();
 }
 
-async function mockAgyConnect(page: Page, label: string, rejectFirst = false) {
+async function mockAgyConnect(page: Page, label: string, options: { rejectFirst?: boolean; scrolled?: boolean } = {}) {
   await expect(page.getByRole('heading', { name: 'Antigravity に接続', exact: true })).toBeVisible();
   const start = page.getByRole('button', { name: 'Google 認証リンクを発行', exact: true });
   const code = page.getByRole('textbox', { name: '認証コード', exact: true });
@@ -46,7 +46,7 @@ async function mockAgyConnect(page: Page, label: string, rejectFirst = false) {
   await expect(code).toBeVisible();
   // The PTY and CLI handshake are real; provider identity is provided by the in-repo mock CLI.
   // Never navigate to the external Google link.
-  if (rejectFirst) {
+  if (options.rejectFirst) {
     await code.fill('invalid');
     await finish.click();
     await expect(page.getByRole('alert')).toBeVisible();
@@ -55,7 +55,26 @@ async function mockAgyConnect(page: Page, label: string, rejectFirst = false) {
     await expect(code).toBeVisible();
   }
   await code.fill('user:' + label);
+  if (options.scrolled) {
+    await finish.scrollIntoViewIfNeeded();
+    const scrolled = await page.evaluate(() => window.scrollY);
+    expect(scrolled).toBeGreaterThan(0);
+    // WebKit blurs the code field while focus moves to the button. Run the
+    // viewport update before the click completes, like a keyboard transition.
+    await finish.focus();
+    const afterFocus = await page.evaluate(async () => {
+      window.dispatchEvent(new Event('resize'));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      return window.scrollY;
+    });
+    expect(afterFocus).toBeGreaterThan(0);
+  }
+  const codeResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/agy/login/code' && response.request().method() === 'POST');
   await finish.click();
+  const submitted = await codeResponse;
+  expect(submitted.status()).toBe(200);
+  expect(await submitted.json()).toMatchObject({ profile: { authStatus: 'authenticated' } });
   await expect(page.locator('.header-bar')).toBeVisible({ timeout: 15_000 });
 }
 
@@ -80,7 +99,7 @@ test('[S01] bootstrap signup, mock agy failure/retry, credential retry, and curr
     expect(registered.status()).toBe(200);
     expect(await registered.json()).toMatchObject({ user: { username, role: 'admin' } });
 
-    await mockAgyConnect(page, 'bootstrap@example.test', true);
+    await mockAgyConnect(page, 'bootstrap@example.test', { rejectFirst: true });
     await page.reload();
     await expect(page.locator('.header-bar')).toBeVisible();
     const second = await otherDevice.newPage();
@@ -148,7 +167,11 @@ test('[S02] owner settings survive reload and account switches without changing 
     await page.getByRole('tab', { name: '新規アカウント登録', exact: true }).click();
     await enterCredentials(page, 'actor_second');
     await page.getByRole('button', { name: 'アカウントを作成して次へ', exact: true }).click();
-    await mockAgyConnect(page, 'prefs-second@example.test');
+    const viewport = page.viewportSize();
+    if (!viewport) throw new Error('An explicit viewport is required for the scrolled authorization journey.');
+    await page.setViewportSize({ width: viewport.width, height: 480 });
+    await mockAgyConnect(page, 'prefs-second@example.test', { scrolled: true });
+    await page.setViewportSize(viewport);
     settings = await openSettings(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await expect(settings.getByRole('button', { name: 'システム', exact: true })).toHaveAttribute('aria-pressed', 'true');
