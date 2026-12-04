@@ -98,6 +98,7 @@ export const requiredSubcases = {
         `project refresh retains the old session and history after ${cause}`),
       'a failed first project snapshot cannot become ready without completing the project refresh',
       'a partially copied project mirror cannot reach the old native session before explicit refresh recovery',
+      'a current-project duplicate acknowledges only a ready live session without disturbing approval',
     ],
     S04: [
       'two registration connections use the committed bootstrap state and only one account is the initial admin',

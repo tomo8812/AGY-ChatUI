@@ -380,3 +380,69 @@ it('[W04] a partially copied project mirror cannot reach the old native session 
     else await rm(app.dataRoot, { recursive: true, force: true });
   }
 });
+
+it('[W04] a current-project duplicate acknowledges only a ready live session without disturbing approval', async () => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  const { client, userId } = await registerAndSeedAgy(app, 'project_duplicate_refresh');
+  const second = new TestApiClient(app.baseUrl);
+  const ensure = vi.spyOn(app.ctx.acp, 'ensureSessionOptions');
+  const prepare = vi.spyOn(app.ctx.artifactService, 'syncProjectFilesToChat');
+  try {
+    await client.connectWs();
+    expect((await second.request('POST', '/api/auth/login', {
+      username: 'project_duplicate_refresh', password: 'password123',
+    })).status).toBe(200);
+    const { data: { project } } = await client.request<{ project: { id: string } }>(
+      'POST', '/api/projects', { name: 'Duplicate refresh', instructions: 'Original instructions' },
+    );
+    const { data: { chat } } = await client.request<{ chat: Chat }>('POST', '/api/chats', { projectId: project.id });
+    const chatUrl = '/api/chats/' + chat.id;
+    expect((await client.request('PATCH', '/api/projects/' + project.id, { instructions: 'New instructions' })).status).toBe(200);
+    const first = await client.request<{ chat: Chat }>('POST', chatUrl + '/sync-project', {});
+    expect(first.status).toBe(200);
+    const current = first.data.chat;
+    expect(current.acpSessionId).toBeTruthy();
+    expect(current.acpSessionId).not.toBe(chat.acpSessionId);
+
+    const run = await client.request<{ run: Run }>('POST', chatUrl + '/messages', {
+      text: 'Do not interrupt this native approval [PERMISSION]',
+    });
+    expect(run.status).toBe(202);
+    await client.waitForFrame(frame => frame.event?.type === 'permission.requested' && frame.event.runId === run.data.run.id);
+    const [approval] = app.ctx.db.listPendingPermissionsForChat(userId, chat.id);
+    expect(approval).toBeTruthy();
+    ensure.mockClear();
+    prepare.mockClear();
+    const decision = () => second.request<{ chat: Chat; syncedPaths: string[] }>('POST', chatUrl + '/sync-project', {});
+    const duplicate = await decision();
+    expect(duplicate.status).toBe(200);
+    expect(duplicate.data).toMatchObject({ chat: { acpSessionId: current.acpSessionId, projectContextVersion: current.projectContextVersion }, syncedPaths: [] });
+    expect(ensure).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+
+    const skills = app.ctx.config.builtinSkillsDir;
+    await mkdir(skills, { recursive: true });
+    const invalid = path.join(skills, '.builtin-skills-manifest.json');
+    await writeFile(invalid, '{invalid manifest');
+    const missingBuiltins = await decision();
+    await rm(invalid);
+    expect(missingBuiltins).toMatchObject({ status: 503, data: { error: 'BUILTIN_SKILLS_UNAVAILABLE' } });
+
+    await app.ctx.acp.stopIdleWorkersForChats(userId, [chat.id]);
+    expect(await decision()).toMatchObject({ status: 409, data: { error: 'PROJECT_CONTEXT_REFRESH_BUSY' } });
+    expect(app.ctx.db.getChat(userId, chat.id)?.acpSessionId).toBe(current.acpSessionId);
+    expect(app.ctx.db.listPendingPermissionsForChat(userId, chat.id).map(p => p.id)).toEqual([approval.id]);
+    expect((await client.request('POST', chatUrl + '/permissions/' + approval.id, { optionId: 'allow_once' })).status).toBe(200);
+    await client.waitForFrame(frame => frame.event?.type === 'run.finished' && frame.event.runId === run.data.run.id);
+    await vi.waitFor(() => expect(app.ctx.acp.hasChatWorkerActivity(userId, chat.id)).toBe(false));
+    const idleDuplicate = await decision();
+    expect(idleDuplicate.status).toBe(200);
+    expect(idleDuplicate.data).toMatchObject({ chat: { acpSessionId: current.acpSessionId }, syncedPaths: [] });
+    expect(prepare).not.toHaveBeenCalled();
+  } finally {
+    ensure.mockRestore();
+    prepare.mockRestore();
+    client.closeWs();
+    await app.cleanup();
+  }
+});

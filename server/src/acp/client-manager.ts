@@ -1044,6 +1044,23 @@ export class AcpClientManager {
     return Boolean(worker && worker.process.exitCode === null && worker.process.signalCode === null);
   }
 
+  /** Check a read-only idempotent acknowledgement without queuing or interrupting ACP. */
+  hasReadyLiveSession(userId: string, chatId: string): boolean {
+    this.assertProjectMirrorReady(userId, chatId);
+    if (this.isWorkspaceRecoveryBlocked(userId, chatId)) throw workspaceRecoveryError();
+    if (this.db.getAgyProfile(userId)?.authStatus !== 'authenticated') throw this.workerAuthenticationRequired();
+    const worker = this.workers.get(`${userId}:${chatId}`);
+    const chat = this.db.getChat(userId, chatId);
+    if (!chat || !worker || worker.process.killed || worker.process.exitCode !== null ||
+        worker.process.signalCode !== null || worker.acpSessionId !== chat.acpSessionId ||
+        worker.needsConfigReload ||
+        worker.mcpConfigEpoch !== this.getExpectedMcpConfigEpoch(userId, chatId)) {
+      return false;
+    }
+    this.assertWorkerBuiltins(worker);
+    return true;
+  }
+
   /** Prepare an explicit replacement without clearing the previous native session on failure. */
   async resetChatSession(
     userId: string,

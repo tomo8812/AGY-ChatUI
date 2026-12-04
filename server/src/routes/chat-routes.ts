@@ -465,6 +465,16 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     }
 
     try {
+      // A second tab may send this after the new session has already started
+      // another turn. A proven ready, current session needs no exclusive fence.
+      if (
+        chat.projectContextVersion === project.contextVersion &&
+        !scheduler.isChatDeleting(chatId) &&
+        !scheduler.isRefreshingProjectContext(chatId) &&
+        acp.hasReadyLiveSession(session.user.id, chatId)
+      ) {
+        return { chat, syncedPaths: [] };
+      }
       const result = await scheduler.withIdleProjectContext(session.user.id, chatId, async () => {
         const assertAuthorized = buildLiveSessionAuthVerifier(req, db, session.user.id);
         assertAuthorized();

@@ -125,10 +125,39 @@ scenario('[W01] create and rename a project; cancel edits and deletion; confirme
   await hideSidebar(page);
   const refreshChat = page.getByRole('button', { name: 'このチャットを最新化', exact: true });
   await expect(refreshChat).toBeVisible();
-  expect(app.ctx.db.getChat(app.userId, chat.id)?.projectContextVersion).toBe(originalContext);
-  await refreshChat.click();
-  await expect(refreshChat).toHaveCount(0);
-  expect(app.ctx.db.getChat(app.userId, chat.id)?.projectContextVersion).toBeGreaterThan(originalContext);
+  const currentContext = () => app.ctx.db.getChat(app.userId, chat.id)?.projectContextVersion;
+  const targetContext = app.ctx.db.getProject(app.userId, id)!.contextVersion;
+  expect(currentContext()).toBe(originalContext);
+  expect(targetContext).toBeGreaterThan(originalContext);
+
+  const syncEndpoint = `/api/chats/${chat.id}/sync-project`;
+  const intercepted = Promise.withResolvers<void>();
+  const releaseRefresh = Promise.withResolvers<void>();
+  // Hold the browser's request before transport: the old button label disappears
+  // during the loading state, long before the server has committed anything.
+  await page.route((url) => url.pathname === syncEndpoint, async (route) => {
+    intercepted.resolve();
+    await releaseRefresh.promise;
+    await route.continue();
+  }, { times: 1 });
+  const refreshResponse = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === syncEndpoint);
+  const staleBanner = page.locator('.stale-banner');
+  try {
+    await refreshChat.click();
+    await intercepted.promise;
+    await expect(staleBanner.getByRole('button', { name: '更新中...', exact: true })).toBeDisabled();
+    await expect(refreshChat).toHaveCount(0);
+    expect(currentContext()).toBe(originalContext);
+  } finally {
+    releaseRefresh.resolve();
+  }
+
+  const refreshed = await refreshResponse;
+  expect(refreshed.status()).toBe(200);
+  expect(await refreshed.json()).toMatchObject({ chat: { id: chat.id, projectContextVersion: targetContext } });
+  expect(currentContext()).toBe(targetContext);
+  await expect(staleBanner).toHaveCount(0);
   await expect(page.locator('.messages-rail').getByText(prompt, { exact: true })).toBeVisible();
 
   dialog = await openProject(page, newName);
