@@ -3,11 +3,13 @@ import { RenderBoundary } from './RenderBoundary';
 import React, { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api } from '../api/client';
+import { isBuiltinReadinessCode } from '../utils/builtinReadiness';
 import { SendOutcomeUnknownError, type PendingPrompt } from '../utils/pendingPromptReceipt';
 import type {
   ArtifactRecord,
   AttachmentRef,
   AvailableCommandItem,
+  BuiltinReadinessErrorInfo,
   ChatRecord,
   ElicitationContentValue,
   ElicitationEnumOption,
@@ -79,6 +81,8 @@ interface ChatViewProps {
   isDraftChat?: boolean;
   chatLoadError?: string | null;
   sessionRestoreError?: SessionRestoreErrorInfo | null;
+  builtinReadinessError?: BuiltinReadinessErrorInfo | null;
+  onRetryBuiltinReadiness?: () => Promise<void> | void;
   sessionRecoveryBusy?: boolean;
   recoveredDrafts?: Array<{
     chatId: string;
@@ -1333,6 +1337,12 @@ const MessageRow: React.FC<{
             )}
 
             {msg.contentText && <div className="user-text">{msg.contentText}</div>}
+            {msg.status === 'error' && (
+              <div className="error-box" data-undelivered-message="true">
+                <strong>未送信</strong>
+                {msg.errorMessage && <div>{msg.errorMessage}</div>}
+              </div>
+            )}
           </div>
         </div>
       );
@@ -1514,6 +1524,8 @@ interface ChatComposerProps {
   isDraftChat?: boolean;
   actionError?: string | null;
   sessionRestoreError?: SessionRestoreErrorInfo | null;
+  builtinReadinessError?: BuiltinReadinessErrorInfo | null;
+  onRetryBuiltinReadiness?: () => Promise<void> | void;
   sessionRecoveryBusy?: boolean;
   recoveredDrafts?: Array<{
     chatId: string;
@@ -1559,6 +1571,8 @@ const ChatComposer = React.memo(
         isDraftChat = false,
         actionError,
         sessionRestoreError,
+        builtinReadinessError,
+        onRetryBuiltinReadiness,
         sessionRecoveryBusy = false,
         recoveredDrafts = [],
         onConsumeRecoveredDraft,
@@ -1861,7 +1875,10 @@ const ChatComposer = React.memo(
               setInputText(recovered.text);
               setStagedAttachments(recovered.attachments);
             }
-            setUiNotice(err instanceof ApiError ? err.message : 'メッセージ送信に失敗しました。');
+            // Readiness has its own chat-scoped banner and retry action.
+            if (!(err instanceof ApiError && isBuiltinReadinessCode(err.code))) {
+              setUiNotice(err instanceof ApiError ? err.message : 'メッセージ送信に失敗しました。');
+            }
           } else if (draftsByChatRef.current.has(failedKey)) {
             onQueueRecoveredDraft?.(failedKey, recovered);
           } else {
@@ -2071,7 +2088,23 @@ const ChatComposer = React.memo(
                 </div>
               </div>
             )}
-            {sessionRestoreError && (
+            {builtinReadinessError && (
+              <div className="composer-notice is-error" role="alert"
+                data-builtin-readiness-error={builtinReadinessError.code}
+                style={{ flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                <span style={{ flex: '1 1 220px', minWidth: 0 }}>
+                  {builtinReadinessError.message}
+                </span>
+                {onRetryBuiltinReadiness && (
+                  <button type="button" className="btn btn-secondary btn-sm"
+                    disabled={sessionRecoveryBusy || sending || uploading}
+                    onClick={() => void onRetryBuiltinReadiness()}>
+                    準備を再試行
+                  </button>
+                )}
+              </div>
+            )}
+            {!builtinReadinessError && sessionRestoreError && (
               <div
                 className="composer-notice is-error"
                 role="alert"
@@ -2109,7 +2142,7 @@ const ChatComposer = React.memo(
               </div>
             )}
             <div role={actionError ? 'alert' : 'status'}>
-              {activeNotice && (
+              {activeNotice && activeNotice !== builtinReadinessError?.message && (
                 <div className={`composer-notice ${actionError && !uiNotice ? 'is-error' : ''}`}>
                   <span>{activeNotice}</span>
                   <button
@@ -2422,6 +2455,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   isDraftChat = false,
   chatLoadError,
   sessionRestoreError,
+  builtinReadinessError,
+  onRetryBuiltinReadiness,
   sessionRecoveryBusy = false,
   recoveredDrafts,
   onConsumeRecoveredDraft,
@@ -3006,6 +3041,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         isDraftChat={isDraftChat}
         actionError={actionError}
         sessionRestoreError={sessionRestoreError}
+        builtinReadinessError={builtinReadinessError}
+        onRetryBuiltinReadiness={onRetryBuiltinReadiness}
         sessionRecoveryBusy={sessionRecoveryBusy}
         recoveredDrafts={recoveredDrafts}
         onConsumeRecoveredDraft={onConsumeRecoveredDraft}

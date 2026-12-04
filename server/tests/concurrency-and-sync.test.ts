@@ -44,20 +44,31 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     const chatA = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {})).data.chat.id;
     const chatB = (await bob.request<{ chat: { id: string } }>('POST', '/api/chats', {})).data.chat.id;
 
-    const t0 = Date.now();
-    await Promise.all([
-      alice.request('POST', `/api/chats/${chatA}/messages`, { text: '[SLEEP_MS:650] From Alice' }),
-      bob.request('POST', `/api/chats/${chatB}/messages`, { text: '[SLEEP_MS:650] From Bob' }),
+    const [runA, runB] = await Promise.all([
+      alice.request<{ run: { id: string } }>('POST', `/api/chats/${chatA}/messages`, { text: '[PERMISSION] From Alice' }),
+      bob.request<{ run: { id: string } }>('POST', `/api/chats/${chatB}/messages`, { text: '[PERMISSION] From Bob' }),
     ]);
-
+    expect([runA.status, runB.status]).toEqual([202, 202]);
+    const waitFor = (client: TestApiClient, type: string, runId: string) => client.waitForFrame(
+      (f) => f.kind === 'event' && f.event?.type === type && f.event?.runId === runId,
+    );
+    // Each native worker must reach its own approval before either is released.
+    // A serialized scheduler cannot get both approvals; CPU speed is irrelevant.
+    const [approvalA, approvalB] = await Promise.all([
+      waitFor(alice, 'permission.requested', runA.data.run.id),
+      waitFor(bob, 'permission.requested', runB.data.run.id),
+    ]);
+    const idOf = (frame: typeof approvalA) => (frame.event?.payload as { permission: { id: string } }).permission.id;
+    expect(idOf(approvalA)).not.toBe(idOf(approvalB));
+    const decisions = await Promise.all([
+      alice.request('POST', `/api/chats/${chatA}/permissions/${idOf(approvalA)}`, { optionId: 'allow_once' }),
+      bob.request('POST', `/api/chats/${chatB}/permissions/${idOf(approvalB)}`, { optionId: 'allow_once' }),
+    ]);
+    expect(decisions.map(({ status }) => status)).toEqual([200, 200]);
     const [doneA, doneB] = await Promise.all([
-      alice.waitForFrame((f) => f.kind === 'event' && (f.event as { type: string }).type === 'run.finished'),
-      bob.waitForFrame((f) => f.kind === 'event' && (f.event as { type: string }).type === 'run.finished'),
+      waitFor(alice, 'run.finished', runA.data.run.id),
+      waitFor(bob, 'run.finished', runB.data.run.id),
     ]);
-    const elapsed = Date.now() - t0;
-
-    // Parallel execution finishes far under serialized time (650ms * 2 = 1300ms + startup)
-    expect(elapsed).toBeLessThan(1250);
 
     const textA = ((doneA.event as { payload: { message: { contentText: string } } }).payload.message).contentText;
     const textB = ((doneB.event as { payload: { message: { contentText: string } } }).payload.message).contentText;

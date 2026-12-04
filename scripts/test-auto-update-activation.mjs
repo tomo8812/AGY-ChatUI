@@ -173,6 +173,14 @@ if (url.startsWith('https://api.github.com/repos/fixture/release/')) {
       (mode === 'bundle-download-fail' && file.endsWith('.tar.gz'))) process.exit(22);
   if (mode === 'invalid-metadata' && file === 'BUILD_INFO.json') fs.writeFileSync(dest, '{}');
   else if (mode === 'checksum-mismatch' && file.endsWith('.sha256')) fs.writeFileSync(dest, 'bad-checksum\\n');
+  else if (['metadata-mismatch', 'metadata-commit-mismatch'].includes(mode) && file === 'BUILD_INFO.json') {
+    const external = JSON.parse(fs.readFileSync(process.env.RELEASE_ASSETS + '/' + file, 'utf8'));
+    const differentCommit = '0'.repeat(40);
+    const mismatch = mode === 'metadata-mismatch'
+      ? {buildId: 'different-valid-build'}
+      : {commitSha: differentCommit, shortSha: differentCommit.slice(0, 8)};
+    fs.writeFileSync(dest, JSON.stringify({ ...external, ...mismatch }));
+  }
   else fs.copyFileSync(process.env.RELEASE_ASSETS + '/' + file, dest);
 } else {
   process.exit(93);
@@ -440,3 +448,16 @@ test('Git mode no-op checks the service and repairs a stale same-commit process 
   assert.match(missing.stderr, /Required service fixture.service is unavailable/);
   assert.equal(f.trace(), '');
 });
+
+for (const mode of ['metadata-mismatch', 'metadata-commit-mismatch']) {
+  test(`valid archive + checksum with ${mode} cannot reach activation`, (t) => {
+    const f = fixture(t);
+    const failed = f.update(mode);
+    assert.notEqual(failed.status, 0, failed.stdout + failed.stderr);
+    assert.match(failed.stderr, /Downloaded and embedded bundle metadata do not match/);
+    assert.match(failed.stderr, /not falling back to a Git build/);
+    assert.match(f.trace(), /download .*\.tar\.gz$/m);
+    assert.doesNotMatch(f.trace(), /^apply |^restart |^git-build$/m);
+    f.verifyPrevious();
+  });
+}

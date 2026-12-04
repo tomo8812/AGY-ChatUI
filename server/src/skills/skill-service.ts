@@ -23,6 +23,7 @@ import {
   migrateLegacySyncedBuiltins,
   readBuiltinSkillsCatalog,
   readProfileDisabledBuiltins,
+  skillsUnavailable,
   writeProfileDisabledBuiltins,
 } from './builtin-skills.js';
 
@@ -755,7 +756,11 @@ export class SkillService {
   }
 
   syncBuiltinSkillsToProfile(profileDir: string): import('./builtin-skills.js').LegacyMigrationResult {
-    return migrateLegacySyncedBuiltins(profileDir);
+    try {
+      return migrateLegacySyncedBuiltins(profileDir);
+    } catch (cause) {
+      throw skillsUnavailable('以前の構成から内蔵スキルを移行できません。', cause);
+    }
   }
 
   saveSkill(

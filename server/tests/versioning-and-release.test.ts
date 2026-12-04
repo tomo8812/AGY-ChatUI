@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -379,8 +380,7 @@ describe('Automatic SemVer Versioning, Build Stamping, and Runtime Version Expos
     const mockSystemctlPath = path.join(tmpRoot, 'mock-systemctl');
     fs.writeFileSync(mockSystemctlPath, '#!/bin/sh\ntest "$1" = cat && test "$2" = fixture-versioning.service\n', { mode: 0o755 });
     const mockCurlPath = path.join(tmpRoot, 'mock-curl.sh');
-    const fakeBundlePath = path.join(tmpRoot, 'bundle.tar.gz');
-    const fakeShaPath = path.join(tmpRoot, 'bundle.tar.gz.sha256');
+    const releaseFixtures = path.join(tmpRoot, 'versioned-fixtures');
     const releasesJsonPath = path.join(tmpRoot, 'releases.json');
 
     execFileSync('git', ['init', '--bare', bareRepo], { stdio: 'ignore' });
@@ -416,8 +416,16 @@ echo "$*" >> "${applyLogPath}"
 
     execFileSync('git', ['clone', '--branch', 'main', bareRepo, appDir], { stdio: 'ignore' });
     execFileSync('git', ['-C', appDir, 'reset', '--hard', sha110], { stdio: 'ignore' });
-    fs.writeFileSync(fakeBundlePath, 'fake-tarball');
-    fs.writeFileSync(fakeShaPath, '0000  antigravity-chat-bundle.tar.gz\n');
+    for (const [tag, sha] of [['v1.2.0', sha120], ['v1.10.0', sha1100]] as const) {
+      const dir = path.join(releaseFixtures, tag);
+      fs.mkdirSync(dir, { recursive: true });
+      const manifest = { version: tag.slice(1), tag, commitSha: sha };
+      fs.writeFileSync(path.join(dir, 'BUILD_INFO.json'), JSON.stringify(manifest));
+      const archive = path.join(dir, 'bundle.tar.gz');
+      execFileSync('tar', ['-czf', archive, '-C', dir, 'BUILD_INFO.json']);
+      const checksum = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+      fs.writeFileSync(path.join(dir, 'bundle.sha256'), `${checksum}  antigravity-chat-bundle.tar.gz\n`);
+    }
     fs.writeFileSync(
       path.join(appDir, 'BUILD_INFO.json'),
       JSON.stringify({ version: '1.1.0', tag: 'v1.1.0', commitSha: sha110 })
@@ -477,19 +485,25 @@ case "$url" in
     cp "${releasesJsonPath}" "$out"
     ;;
   *"/v1.10.0/BUILD_INFO.json")
-    printf '{"version":"1.10.0","tag":"v1.10.0","commitSha":"${sha1100}"}\n' > "$out"
+    cp "${releaseFixtures}/v1.10.0/BUILD_INFO.json" "$out"
     ;;
   *"/v1.2.0/BUILD_INFO.json")
-    printf '{"version":"1.2.0","tag":"v1.2.0","commitSha":"${sha120}"}\n' > "$out"
+    cp "${releaseFixtures}/v1.2.0/BUILD_INFO.json" "$out"
     ;;
   *"/releases/tags/v1.2.0")
     printf '{"tag_name":"v1.2.0","assets":[{"name":"BUILD_INFO.json","url":"https://api.mock/v1.2.0/BUILD_INFO.json"},{"name":"antigravity-chat-bundle.tar.gz","url":"https://api.mock/v1.2.0/bundle.tar.gz"},{"name":"antigravity-chat-bundle.tar.gz.sha256","url":"https://api.mock/v1.2.0/bundle.sha256"}]}\n' > "$out"
     ;;
-  *".sha256"|*".sha256"*)
-    cp "${fakeShaPath}" "$out"
+  *"/v1.10.0/"*".sha256")
+    cp "${releaseFixtures}/v1.10.0/bundle.sha256" "$out"
     ;;
-  *".tar.gz"|*"bundle.tar.gz"*)
-    cp "${fakeBundlePath}" "$out"
+  *"/v1.2.0/"*".sha256")
+    cp "${releaseFixtures}/v1.2.0/bundle.sha256" "$out"
+    ;;
+  *"/v1.10.0/"*".tar.gz")
+    cp "${releaseFixtures}/v1.10.0/bundle.tar.gz" "$out"
+    ;;
+  *"/v1.2.0/"*".tar.gz")
+    cp "${releaseFixtures}/v1.2.0/bundle.tar.gz" "$out"
     ;;
   *)
     printf '404'

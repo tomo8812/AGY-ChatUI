@@ -7,11 +7,11 @@ import type { SyncHub } from '../sync/hub.js';
 import type { AttachmentRef, ChatRecord, MessageRecord, RunRecord, SyncEventEnvelope } from '../types.js';
 import {
   AttachmentPrepareError,
-  BuiltinMcpStartupError,
   SessionRestoreError,
   workspaceRecoveryError,
   type AcpClientManager,
 } from './client-manager.js';
+import { BuiltinReadinessError } from './builtin-readiness.js';
 import type { QuotaService } from './quota-service.js';
 
 interface QueuedTurnJob {
@@ -450,13 +450,26 @@ export class ExecutionScheduler {
           ? err.code
           : err instanceof AttachmentPrepareError
             ? err.code
-            : err instanceof BuiltinMcpStartupError
+            : err instanceof BuiltinReadinessError
               ? err.code
               : undefined;
       const preserveUnsent =
         !isCancelled &&
-        (err instanceof SessionRestoreError || err instanceof AttachmentPrepareError);
+        (err instanceof SessionRestoreError || err instanceof AttachmentPrepareError || err instanceof BuiltinReadinessError);
 
+      if (!isCancelled && err instanceof BuiltinReadinessError) {
+        // The local queue receipt remains idempotent, but this is not a native
+        // user turn. Keep it visibly failed rather than a completed duplicate.
+        const unsentMessage = this.db.updateMessage(job.userId, job.userMessageId, {
+          status: 'error', errorMessage: errorMsg,
+        });
+        if (unsentMessage) {
+          this.hub.emitDurable({
+            userId: job.userId, type: 'message.updated', chatId: job.chatId, runId: job.runId,
+            payload: { message: unsentMessage },
+          });
+        }
+      }
       this.hub.emitDurable({
         userId: job.userId,
         type: 'run.finished',

@@ -5,13 +5,13 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
   AttachmentPrepareError,
-  BuiltinMcpStartupError,
   SessionResetConflictError,
   SessionRestoreError,
   workspaceRecoveryError,
   type AcpClientManager,
   type FailedAttachmentDetail,
 } from '../acp/client-manager.js';
+import { builtinReadinessPayload } from '../acp/builtin-readiness.js';
 import { projectContextRefreshError, type ExecutionScheduler } from '../acp/scheduler.js';
 import type { SkillService } from '../skills/skill-service.js';
 import { isArtifactError } from '../artifacts/errors.js';
@@ -85,7 +85,9 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     try {
       const sessionOptions = await acp.getOrProbeUserOptions(session.user.id, desiredModel);
       return { sessionOptions };
-    } catch {
+    } catch (err) {
+      const readiness = builtinReadinessPayload(err);
+      if (readiness) return reply.code(503).send({ error: readiness.code, message: readiness.message });
       return { sessionOptions: null };
     }
   });
@@ -154,14 +156,14 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
         chatId: chat.id,
         assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
       });
-      skillService?.syncProjectSkillsToChat(session.user.id, project.id, workspaceDir);
     }
 
     let sessionOptions = null;
+    let builtinReadinessError: ReturnType<typeof builtinReadinessPayload> = null;
     try {
       sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
-    } catch {
-      // Allow chat creation to return cleanly; errors will surface visibly on prompt if ACP init fails
+    } catch (err) {
+      builtinReadinessError = builtinReadinessPayload(err);
     }
 
     const refreshedChat = db.getChat(session.user.id, chatId)!;
@@ -169,12 +171,13 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       userId: session.user.id,
       type: 'chat.created',
       chatId,
-      payload: { chat: refreshedChat },
+      payload: { chat: refreshedChat, ...(builtinReadinessError ? { builtinReadinessError } : {}) },
     });
 
     return reply.code(201).send({
       chat: refreshedChat,
       sessionOptions,
+      ...(builtinReadinessError ? { builtinReadinessError } : {}),
     });
   });
 
@@ -192,13 +195,21 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const activeRun = db.getActiveRunForChat(session.user.id, chatId);
     const project = chat.projectId ? db.getProject(session.user.id, chat.projectId) : null;
 
-    let sessionOptions = null;
+    // A busy old worker may be waiting on approval while its settings need a
+    // refresh. Read history and approval controls without waiting for native idle.
+    const workerBusy = Boolean(activeRun) || acp.hasChatWorkerActivity(session.user.id, chatId);
+    let sessionOptions = workerBusy ? acp.peekSessionOptions(session.user.id, chatId) : null;
+    let builtinReadinessUserSeq: number | undefined;
+    let builtinReadinessError: ReturnType<typeof builtinReadinessPayload> = null;
     let sessionRestoreError: { sessionId: string; message: string } | null = null;
-    if (ensureAgyAuthenticated(session.user.id) && !scheduler.isChatDeleting(chatId) && !scheduler.isRefreshingProjectContext(chatId)) {
+    if (!workerBusy && ensureAgyAuthenticated(session.user.id) && !scheduler.isChatDeleting(chatId) && !scheduler.isRefreshingProjectContext(chatId)) {
+      const observedSeq = db.getLatestUserSyncSeq(session.user.id);
       try {
         sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
+        builtinReadinessUserSeq = observedSeq;
       } catch (err) {
-        sessionOptions = null;
+        builtinReadinessError = builtinReadinessPayload(err);
+        if (builtinReadinessError || err instanceof SessionRestoreError) builtinReadinessUserSeq = observedSeq;
         if (err instanceof SessionRestoreError) {
           sessionRestoreError = { sessionId: err.sessionId, message: err.message };
         }
@@ -215,6 +226,8 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       project,
       sessionOptions,
       ...(sessionRestoreError ? { sessionRestoreError } : {}),
+      ...(builtinReadinessError ? { builtinReadinessError } : {}),
+      ...(builtinReadinessUserSeq !== undefined ? { builtinReadinessUserSeq } : {}),
     };
   });
 
@@ -238,10 +251,14 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     }
     try {
       const sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
-      return {
-        chat: db.getChat(session.user.id, chatId),
-        sessionOptions,
-      };
+      const updated = db.getChat(session.user.id, chatId);
+      if (updated && sessionOptions) {
+        hub.emitDurable({
+          userId: session.user.id, chatId, type: 'chat.config_updated',
+          payload: { sessionOptions, builtinReady: true },
+        });
+      }
+      return { chat: updated, sessionOptions };
     } catch (err) {
       if (isArtifactError(err)) return reply.code(err.statusCode).send({ error: err.code, message: err.message });
       if (err instanceof SessionRestoreError) {
@@ -251,12 +268,8 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
           message: err.message,
         });
       }
-      if (err instanceof BuiltinMcpStartupError) {
-        return reply.code(503).send({
-          error: err.code,
-          message: err.message,
-        });
-      }
+      const readiness = builtinReadinessPayload(err);
+      if (readiness) return reply.code(503).send({ error: readiness.code, message: readiness.message });
       return reply.code(500).send({
         error: 'SESSION_ERROR',
         message: err instanceof Error ? err.message : 'セッションの復元に失敗しました。',
@@ -308,45 +321,25 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
           chat: db.getChat(session.user.id, chatId),
         });
       }
-      throw err;
-    }
-    if (!updated) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
-    let sessionOptions = null;
-    try {
-      if (!scheduler.isRefreshingProjectContext(chatId) && !scheduler.isChatDeleting(chatId)) {
-        sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
-      }
-    } catch (err) {
-      const latestChat = db.getChat(session.user.id, chatId) ?? updated;
-      if (err instanceof BuiltinMcpStartupError) {
+      const readiness = builtinReadinessPayload(err);
+      if (readiness) {
         return reply.code(503).send({
-          error: err.code,
-          message: err.message,
-          sessionReset: true,
-          chat: latestChat,
+          error: readiness.code,
+          message: readiness.message,
+          sessionReset: false,
+          chat: db.getChat(session.user.id, chatId),
         });
       }
-      if (err instanceof SessionRestoreError) {
-        return reply.code(502).send({
-          error: err.code,
-          sessionId: err.sessionId,
-          message: err.message,
-          sessionReset: true,
-          chat: latestChat,
-        });
-      }
-      return reply.code(500).send({
+      req.log.warn({ err, chatId }, 'Replacement ACP session did not start');
+      return reply.code(502).send({
         error: 'SESSION_ERROR',
-        message: err instanceof Error ? err.message : '新しいセッションの起動に失敗しました。',
-        sessionReset: true,
-        chat: latestChat,
+        message: '新しいセッションを準備できませんでした。元のセッションを保持しています。同じチャットで再試行してください。',
+        sessionReset: false,
+        chat: db.getChat(session.user.id, chatId),
       });
     }
-    return {
-      sessionReset: true,
-      chat: db.getChat(session.user.id, chatId) ?? updated,
-      sessionOptions,
-    };
+    if (!updated) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
+    return { chat: updated, sessionOptions: acp.peekSessionOptions(session.user.id, chatId), sessionReset: true };
   });
 
   app.patch('/api/chats/:chatId', async (req, reply) => {
@@ -377,12 +370,18 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       if (!ensureAgyAuthenticated(session.user.id)) {
         return reply.code(403).send({ error: 'AGY_AUTH_REQUIRED', message: 'Antigravity認証が必要です。' });
       }
-      const res = await acp.setChatConfig(session.user.id, chatId, {
-        modelId: parsed.data.modelId,
-        effortValue: parsed.data.effortValue,
-      });
-      updated = res.chat;
-      sessionOptions = res.configOptions;
+      try {
+        const res = await acp.setChatConfig(session.user.id, chatId, {
+          modelId: parsed.data.modelId,
+          effortValue: parsed.data.effortValue,
+        });
+        updated = res.chat;
+        sessionOptions = res.configOptions;
+      } catch (err) {
+        const readiness = builtinReadinessPayload(err);
+        if (readiness) return reply.code(503).send({ error: readiness.code, message: readiness.message });
+        throw err;
+      }
     } else {
       hub.emitDurable({
         userId: session.user.id,
@@ -478,6 +477,8 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       }
       return result;
     } catch (err) {
+      const readiness = builtinReadinessPayload(err);
+      if (readiness) return reply.code(503).send({ error: readiness.code, message: readiness.message });
       if (isArtifactError(err)) {
         return reply.code(err.statusCode).send({ error: err.code, message: err.message, details: err.details });
       }
@@ -659,12 +660,8 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
             message: err.message,
           });
         }
-        if (err instanceof BuiltinMcpStartupError) {
-          return reply.code(503).send({
-            error: err.code,
-            message: err.message,
-          });
-        }
+        const readiness = builtinReadinessPayload(err);
+        if (readiness) return reply.code(503).send({ error: readiness.code, message: readiness.message });
         throw err;
       }
     }

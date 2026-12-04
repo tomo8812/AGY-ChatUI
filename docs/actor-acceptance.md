@@ -42,6 +42,7 @@ evidence for the checks below, not for real agy, real iPhone, or minimum RAM.
 | P01 | Reach a document budget limit while normal chat/viewing continue; retry after release | Chromium, WebKit, HTTP and deterministic worker |
 | U01 | Upgrade a released database, reopen its data and edit it without changing its IDs | HTTP, database and filesystem |
 | U02 | Detect an update with unsaved chat, project, Workspace or pin work; survive a missing chunk, and release only drafts for an explicitly deleted chat | Chromium and WebKit |
+| B01 | Open a chat when an enabled built-in cannot be prepared, read remediation, retain unsent input and native session identity, repair the cause, and retry the same chat | Chromium, WebKit, HTTP/WS, actual installed files and deterministic ACP |
 
 Begin each test title with `[ID] `; for multi-case IDs, keep the exact subcase titles in the matching layer of `requiredSubcases` in `scripts/check-acceptance-report.mjs`. Every tagged result in a required layer must pass
 on the first attempt; a missing ID, skipped case, expected failure, or flaky

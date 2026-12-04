@@ -1,3 +1,4 @@
+import { BuiltinReadinessError } from '../acp/builtin-readiness.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -131,6 +132,22 @@ export function buildBuiltinUiRulesMarkdown(): string {
  * - Never overwrites, deletes, merges, or modifies any user-authored rule files.
  */
 export function syncBuiltinUiRulesToProfile(profileDir: string): { updated: boolean; filePath: string } {
+  try {
+    return writeBuiltinUiRules(profileDir);
+  } catch (cause) {
+    throw builtinRulesUnavailable(cause);
+  }
+}
+
+export function builtinRulesUnavailable(cause?: unknown): BuiltinReadinessError {
+  return new BuiltinReadinessError(
+    'BUILTIN_RULES_UNAVAILABLE',
+    '内蔵ルールを準備できません。管理者にチャット環境のルール配置・アクセス権を確認してもらい、同じチャットで再試行してください。',
+    { cause },
+  );
+}
+
+function writeBuiltinUiRules(profileDir: string): { updated: boolean; filePath: string } {
   const rulesDir = path.join(profileDir, '.gemini', 'config', 'rules');
   fs.mkdirSync(rulesDir, { recursive: true, mode: 0o700 });
 

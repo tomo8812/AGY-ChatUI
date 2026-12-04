@@ -4,6 +4,7 @@ import type {
   ArtifactRecord,
   AttachmentRef,
   BootstrapResponse,
+  BuiltinReadinessErrorInfo,
   ChatDetailResponse,
   ChatRecord,
   McpAuthType,
@@ -237,7 +238,7 @@ export const api = {
   },
 
   createChat: (payload: { title?: string; projectId?: string | null; modelId?: string | null; effortValue?: string | null }) =>
-    apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>('/api/chats', {
+    apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null; builtinReadinessError?: BuiltinReadinessErrorInfo | null }>('/api/chats', {
       method: 'POST',
       body: payload,
     }),
@@ -540,7 +541,7 @@ export const api = {
   // Pre-chat model & effort options
   getAgyOptions: (modelId?: string | null) => {
     const qs = modelId ? `?modelId=${encodeURIComponent(modelId)}` : '';
-    return apiFetch<{ sessionOptions: ParsedSessionOptions | null }>(`/api/agy/options${qs}`);
+    return apiFetch<{ sessionOptions: ParsedSessionOptions | null; builtinReadinessError?: BuiltinReadinessErrorInfo | null }>(`/api/agy/options${qs}`);
   },
 
   // Quota

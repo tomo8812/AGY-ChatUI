@@ -7,15 +7,20 @@ export const required = {
   browser: [
     'C01', 'C02', 'C03', 'C04', 'C05', 'C08', 'C09', 'C10', 'C11', 'C13',
     'A01', 'A02', 'A03', 'A04', 'A06', 'W01', 'W02', 'W03', 'W04',
-    'S01', 'S02', 'S03', 'K01', 'K02', 'M02', 'M03', 'R01', 'P01', 'U02',
+    'S01', 'S02', 'S03', 'K01', 'K02', 'M02', 'M03', 'R01', 'P01', 'U02', 'B01',
   ],
-  server: ['C06', 'C07', 'C12', 'A04', 'A05', 'W04', 'S04', 'M01', 'P01', 'U01'],
+  server: ['C06', 'C07', 'C12', 'A04', 'A05', 'W04', 'S04', 'M01', 'P01', 'U01', 'B01'],
 };
 
 // Layer-specific expectations: each distinct branch must be present in the
 // report, not merely one passing test bearing the same scenario ID.
 export const requiredSubcases = {
   browser: {
+    B01: [
+      'failed built-in startup preserves draft through real-time recovery and retries the same chat',
+      ...['BUILTIN_RULES_UNAVAILABLE', 'BUILTIN_SKILLS_UNAVAILABLE'].map((code) =>
+        `${code} keeps an existing chat draft and retries without reset`),
+    ],
     C02: ['send', 'clear', 'reject'].map((outcome) =>
       `recovery queue keeps two text+attachment groups distinct after ${outcome}`),
     C03: [
@@ -45,6 +50,15 @@ export const requiredSubcases = {
     ],
   },
   server: {
+    B01: [
+      'reports missing packaged skills at creation and reload, and admits the same chat after repair',
+      'does not launch with an invisible rule or overwrite neighboring rules; retry restores the same native session',
+      'returns unsent input when the queued first turn cannot assemble the built-in MCP',
+      'guards session reset against stale session IDs and retains the old ID on failed replacement',
+      'a second tab can read native approval while changed built-in settings wait for idle',
+      ...['initialize', 'session/new', 'session/load', 'session/resume', 'session/set_config_option'].map((phase) =>
+        `bounds a stalled ${phase}, releases the child, and allows retry without discarding the saved session`),
+    ],
     C07: [
       'ACP completion frees capacity across chats while same-chat writes wait for workspace ownership',
       'artifact-only failure is observable without rewriting successful ACP status',

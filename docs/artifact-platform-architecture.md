@@ -137,6 +137,7 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
   - **Skills**: 有効な Built-in スキルを配布元の固定スラッグで先に提供し（一覧・取得・チャット別 HOME・strict `bwrap` の全経路）、カスタム Skill の内容・Built-in の読み取り専用・明示的無効化は維持する。
   - **MCP**: 内蔵サーバーは常に固定名 `agy_artifact` で外部 MCP より先に ACP `mcpServers` へ登録する（改名・名称追跡・許可ルール移行は行わない）。既存の認可および利用者の `settings.json` 承認設定は維持する。
   - **Rules**: `.gemini/config/rules/agy-chatui-ui.md` をビルトイン所有の固定配布先とし、初回配置・既存環境更新の両方で同期する（ユーザー自身の Rules には干渉しない）。
+- **準備完了の条件**: 有効な内蔵スキルの配布・参照、内蔵ルールの実行環境への配置、内蔵 MCP の起動と ACP への引き渡しが揃わなければ、正常として続行しない。利用者が明示的に無効化した機能は除く。チャットと未送信入力を保持して原因別の次の操作を表示し、同じチャットから再試行する。明示的なセッション切替も、交換先が準備できてから反映する。AGY のプロンプトやネイティブ動作は代替しない。
 - **認証・越境防御**: `Host` ヘッダー検証、セッション単位 Bearer トークン（即失効）、`Origin` ヘッダー無条件 `403` 拒否、入口および Stage T3 での 2 回ライブ DB 権限再検証を強制する。
 - **プロンプトインジェクション分離**: `edit_request_get` は `userInstruction` と `untrustedTargetContent`（および必要時の領域 PNG `image`）を厳密分離して返却する。
 

@@ -8,8 +8,9 @@ import {
   isValidSkillSlug,
   LEGACY_BUILTIN_SYNC_MARKER,
   resolveActiveBuiltinSkillsForProfile,
+  skillsUnavailable,
 } from '../skills/builtin-skills.js';
-import { syncBuiltinUiRulesToProfile } from '../rich/builtin-ui-rules.js';
+import { buildBuiltinUiRulesMarkdown, builtinRulesUnavailable, BUILTIN_UI_RULE_FILENAME, syncBuiltinUiRulesToProfile } from '../rich/builtin-ui-rules.js';
 import type { SandboxStatus } from '../types.js';
 
 const require = createRequire(import.meta.url);
@@ -719,7 +720,11 @@ export function ensurePerChatHomeDir(
   for (const builtin of activeBuiltins) {
     desiredBuiltins.set(builtin.slug, builtin.dir);
   }
-  syncSymlinkSkillsDir(path.join(chatConfigDir, 'skills'), desiredBuiltins);
+  try {
+    syncSymlinkSkillsDir(path.join(chatConfigDir, 'skills'), desiredBuiltins);
+  } catch (cause) {
+    throw skillsUnavailable('チャット環境に配置できません。', cause);
+  }
 
   // 2. .gemini/skills -> Project skills (original folder, scoped to project chats only)
   const desiredProjectSkills = projectSkillsDir
@@ -754,6 +759,31 @@ export function ensurePerChatHomeDir(
   }
 
   return chatHomeDir;
+}
+
+/** Check the exact input path the child will read, not just its source catalog. */
+export function assertChatBuiltinProjection(profileDir: string, workspaceDir: string, builtinSkillsDir: string, sandboxed: boolean): void {
+  const configDir = sandboxed
+    ? path.join(profileDir, '.gemini', 'config')
+    : path.join(profileDir, '.chat-homes', path.basename(workspaceDir), '.gemini', 'config');
+  try {
+    if (fs.readFileSync(path.join(configDir, 'rules', BUILTIN_UI_RULE_FILENAME), 'utf8') !== buildBuiltinUiRulesMarkdown()) {
+      throw new Error('Built-in rule not visible in chat HOME');
+    }
+  } catch (cause) {
+    throw builtinRulesUnavailable(cause);
+  }
+  if (sandboxed) return; // The sandbox binds the verified source directories read-only.
+  const { active } = resolveActiveBuiltinSkillsForProfile(profileDir, builtinSkillsDir);
+  for (const skill of active) {
+    try {
+      const target = path.join(configDir, 'skills', skill.slug);
+      if (fs.realpathSync(target) !== skill.dir) throw new Error('Built-in is not mapped to its distribution');
+      fs.accessSync(path.join(target, 'SKILL.md'), fs.constants.R_OK);
+    } catch (cause) {
+      throw skillsUnavailable(`「${skill.slug}」をチャット環境で読み込めません。`, cause);
+    }
+  }
 }
 
 export function buildAgyCommandSpec(params: {

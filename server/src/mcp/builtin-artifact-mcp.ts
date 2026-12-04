@@ -104,6 +104,7 @@ export class BuiltinArtifactMcpServer {
           strictTools: true,
         };
       },
+      isAvailable: () => Boolean(this.listener?.listening && this.tokens.has(token)),
       revoke: () => this.tokens.delete(token),
     };
   }
@@ -116,6 +117,12 @@ export class BuiltinArtifactMcpServer {
       });
     });
     this.listener = listener;
+    listener.once('close', () => {
+      if (this.listener !== listener) return;
+      this.listener = undefined;
+      this.listening = undefined;
+      this.tokens.clear();
+    });
     try {
       await new Promise<void>((resolve, reject) => {
         listener.once('error', reject);

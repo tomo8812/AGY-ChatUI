@@ -13,8 +13,8 @@ import {
 import type { AppConfig } from '../src/config.js';
 import { BUILTIN_ARTIFACT_MCP_NAME } from '../src/mcp/builtin-artifact-mcp.js';
 import { buildBuiltinUiRulesMarkdown, BUILTIN_UI_RULE_FILENAME } from '../src/rich/builtin-ui-rules.js';
-import { writeProfileDisabledBuiltins } from '../src/skills/builtin-skills.js';
-import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
+import { computeSkillDirectoryDigest, writeProfileDisabledBuiltins } from '../src/skills/builtin-skills.js';
+import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
@@ -263,7 +263,8 @@ describe('Transparent Delivery & User Request Preservation', () => {
     );
     expect(failRetry.status).toBe(503);
     expect(failRetry.data.error).toBe('BUILTIN_MCP_STARTUP_FAILED');
-    expect(failRetry.data.message).toContain('simulated loopback bind failure');
+    expect(failRetry.data.message).toContain('同じチャットで再試行');
+    expect(failRetry.data.message).not.toContain('simulated loopback bind failure');
   });
 
   it('preserves sessionId on restore failure, stops before sending on missing attachment, and never overwrites ACP commands with same-name local skills', async () => {
@@ -456,6 +457,136 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(retryDisabled.data.chat.acpSessionId).toBeTruthy();
   });
 
+  it('[B01] reports missing packaged skills at creation and reload, and admits the same chat after repair', async () => {
+    const skills = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-expected-skills-'));
+    cleanups.push(() => fs.rmSync(skills, { recursive: true, force: true }));
+    const docx = path.join(skills, 'docx');
+    fs.mkdirSync(docx);
+    fs.writeFileSync(path.join(docx, 'SKILL.md'), '---\nname: docx\ndescription: Document editing\n---\n');
+    const resource = path.join(docx, 'reference.md');
+    fs.writeFileSync(resource, 'Known packed resource');
+    fs.writeFileSync(path.join(skills, '.builtin-skills-manifest.json'), JSON.stringify({
+      skills: { docx: { sha256: computeSkillDirectoryDigest(docx) } },
+    }));
+    const srv = await createTestServer({ builtinSkillsDir: skills });
+    cleanups.push(() => srv.cleanup());
+    const { client: alice } = await registerAndSeedAgy(srv, 'builtin_skills', 'user:builtin-skills@gmail.com');
+    fs.unlinkSync(resource);
+    type Startup = { chat: { id: string; acpSessionId: string | null }; builtinReadinessError: { code: string; message: string } | undefined };
+    const created = await alice.request<Startup>('POST', '/api/chats', { title: 'Packaged skills' });
+    expect(created.status).toBe(201);
+    expect(created.data.chat.acpSessionId).toBeNull();
+    expect(created.data.builtinReadinessError).toMatchObject({ code: 'BUILTIN_SKILLS_UNAVAILABLE', message: expect.stringContaining('再試行') });
+    const chatPath = `/api/chats/${created.data.chat.id}`;
+    const opened = await alice.request<Startup>('GET', chatPath);
+    expect(opened.data.builtinReadinessError?.code).toBe('BUILTIN_SKILLS_UNAVAILABLE');
+    fs.writeFileSync(resource, 'Known packed resource');
+    const repaired = await alice.request<Startup>('POST', `${chatPath}/session/retry`, {});
+    expect(repaired.status).toBe(200);
+    expect(repaired.data.chat).toMatchObject({ id: created.data.chat.id, acpSessionId: expect.any(String) });
+    expect(repaired.data.builtinReadinessError).toBeUndefined();
+  });
+
+  it('[B01] does not launch with an invisible rule or overwrite neighboring rules; retry restores the same native session', async () => {
+    const srv = await createTestServer();
+    cleanups.push(() => srv.cleanup());
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'builtin_rules', 'user:builtin-rules@gmail.com');
+    const created = await alice.request<{ chat: { id: string; acpSessionId: string; workspaceDir: string } }>('POST', '/api/chats', {});
+    const { id, acpSessionId } = created.data.chat;
+    expect(acpSessionId).toBeTruthy();
+    await srv.ctx.acp.stopChatWorkerIfIdle(userId, id);
+    const profile = srv.ctx.db.getAgyProfile(userId)!;
+    const root = path.join(profile.profileDir, '.chat-homes', id, '.gemini', 'config', 'rules');
+    const original = fs.readlinkSync(root);
+    fs.unlinkSync(root);
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'custom.md'), '# User rule');
+    const failed = await alice.request<{ error: string; message: string }>('POST', `/api/chats/${id}/session/retry`, {});
+    expect(failed.status).toBe(503);
+    expect(failed.data).toMatchObject({ error: 'BUILTIN_RULES_UNAVAILABLE', message: expect.stringContaining('再試行') });
+    expect(srv.ctx.db.getChat(userId, id)?.acpSessionId).toBe(acpSessionId);
+    expect(fs.readFileSync(path.join(root, 'custom.md'), 'utf8')).toBe('# User rule');
+    fs.renameSync(root, root + '.retained');
+    fs.symlinkSync(original, root);
+    const recovered = await alice.request<{ chat: { acpSessionId: string } }>('POST', `/api/chats/${id}/session/retry`, {});
+    expect(recovered.status).toBe(200);
+    expect(recovered.data.chat.acpSessionId).toBe(acpSessionId);
+  });
+
+  it('[B01] returns unsent input when the queued first turn cannot assemble the built-in MCP', async () => {
+    const srv = await createTestServer();
+    cleanups.push(() => srv.cleanup());
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'builtin_send', 'user:builtin-send@gmail.com');
+    await alice.connectWs();
+    const binding = vi.spyOn(srv.ctx.mcpService, 'bindBuiltinArtifactServer')
+      .mockRejectedValue(new Error('Internal MCP bind detail'));
+    const created = await alice.request<{ chat: { id: string; acpSessionId: string | null }; builtinReadinessError: { code: string } }>(
+      'POST', '/api/chats', {},
+    );
+    expect(created.data.builtinReadinessError.code).toBe('BUILTIN_MCP_STARTUP_FAILED');
+    const chatId = created.data.chat.id;
+    const content = 'Preserve this unsubmitted user request';
+    const queued = await alice.request<{ run: { id: string } }>('POST', `/api/chats/${chatId}/messages`, { text: content });
+    expect(queued.status).toBe(202);
+    const finished = await alice.waitForFrame((frame) => {
+      const evt = frame.event as { type?: string; runId?: string } | undefined;
+      return frame.kind === 'event' && evt?.type === 'run.finished' && evt.runId === queued.data.run.id;
+    }, 15_000, false);
+    expect(finished.event).toMatchObject({
+      payload: {
+        errorCode: 'BUILTIN_MCP_STARTUP_FAILED',
+        run: { status: 'error', errorMessage: expect.stringContaining('再試行') },
+        unsentInput: { text: content, attachments: [] },
+      },
+    });
+    expect(JSON.stringify(finished.event)).not.toContain('Internal MCP bind detail');
+    expect(srv.ctx.db.listMessages(userId, chatId).find((m) => m.role === 'user')).toMatchObject({
+      status: 'error', contentText: content,
+    });
+    expect(srv.ctx.db.getChat(userId, chatId)?.acpSessionId).toBeNull();
+    binding.mockRestore();
+    const retried = await alice.request('POST', `/api/chats/${chatId}/session/retry`, {});
+    expect(retried.status).toBe(200);
+  });
+
+  it('[B01] a second tab can read native approval while changed built-in settings wait for idle', async () => {
+    const srv = await createTestServer();
+    cleanups.push(() => srv.cleanup());
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'builtin_hot', 'user:builtin-hot@gmail.com');
+    const other = new TestApiClient(srv.baseUrl);
+    await alice.connectWs();
+    expect((await other.request('POST', '/api/auth/login', { username: 'builtin_hot', password: 'password123' })).status).toBe(200);
+    const result = await alice.request<{ chat: { id: string; acpSessionId: string } }>('POST', '/api/chats', {});
+    const { id, acpSessionId } = result.data.chat;
+    const url = `/api/chats/${id}`;
+    const queued = await alice.request<{ run: { id: string } }>('POST', `${url}/messages`, { text: 'Keep native approval [PERMISSION]' });
+    const waitEvent = (type: string) => alice.waitForFrame((frame) =>
+      frame.kind === 'event' && frame.event?.type === type && frame.event?.runId === queued.data.run.id);
+    await waitEvent('permission.requested');
+    let initialReload: Awaited<ReturnType<typeof other.request<{ pendingPermissions: Array<{ id: string }> }>>> | undefined;
+    let pendingReload: Promise<unknown> | undefined;
+    try {
+      const toggle = await alice.request('PUT', '/api/mcp/builtin-artifact', {
+        scope: 'chat', id, enabled: false, disabledTools: null,
+      });
+      expect(toggle.status).toBe(200);
+      pendingReload = other.request<{ pendingPermissions: Array<{ id: string }> }>('GET', url).then((res) => { initialReload = res; });
+      // The UI must be able to obtain approval controls before the native run ends.
+      await vi.waitFor(() => expect(initialReload?.data.pendingPermissions).toHaveLength(1));
+      expect(srv.ctx.db.getChat(userId, id)?.acpSessionId).toBe(acpSessionId);
+    } finally {
+      await alice.request('POST', `${url}/runs/${queued.data.run.id}/cancel`, {});
+      await waitEvent('run.finished');
+      await pendingReload;
+    }
+    const ready = await other.request<{ chat: { acpSessionId: string }; builtinReadinessError?: unknown }>(
+      'POST', `${url}/session/retry`, {},
+    );
+    expect(ready.status).toBe(200);
+    expect(ready.data.chat.acpSessionId).toBe(acpSessionId);
+    expect(ready.data.builtinReadinessError).toBeUndefined();
+  });
+
   it('does not evict valid HTML draft preview tokens on GET when preview cache is at exact capacity (64)', async () => {
     const srv = await createTestServer();
     cleanups.push(() => srv.cleanup());
@@ -521,7 +652,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(String(getNewest.data)).toContain('u7-i7');
   });
 
-  it('guards session reset against stale sessionId / active runs and reports new-session startup failures explicitly', async () => {
+  it('[B01] guards session reset against stale session IDs and retains the old ID on failed replacement', async () => {
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     cleanups.push(() => srv.cleanup());
     const { client: alice, userId } = await registerAndSeedAgy(srv, 'reset_guard', 'user:reset-guard@gmail.com');
@@ -589,7 +720,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(srv.ctx.db.getChat(userId, chatId)?.acpSessionId).toBe(liveSessionId);
     srv.ctx.db.updateAgyProfile(userId, { authStatus: 'authenticated' });
 
-    // 3. When idle worker is stopped and new-session startup fails after reset, return non-2xx with sessionReset: true
+    // 3. A failed replacement must leave the previous native session selectable.
     vi.spyOn(srv.ctx.mcpService, 'bindBuiltinArtifactServer').mockRejectedValueOnce(new Error('EADDRINUSE'));
     const failStartupRes = await alice.request<{
       error: string;
@@ -598,8 +729,13 @@ describe('Transparent Delivery & User Request Preservation', () => {
     }>('POST', `/api/chats/${chatId}/session/reset`, { expectedSessionId: liveSessionId });
     expect(failStartupRes.status).toBe(503);
     expect(failStartupRes.data.error).toBe('BUILTIN_MCP_STARTUP_FAILED');
-    expect(failStartupRes.data.sessionReset).toBe(true);
-    expect(failStartupRes.data.chat.acpSessionId).toBeNull();
+    expect(failStartupRes.data.sessionReset).toBe(false);
+    expect(failStartupRes.data.chat.acpSessionId).toBe(liveSessionId);
+    const recovered = await alice.request<{ chat: { acpSessionId: string } }>(
+      'POST', `/api/chats/${chatId}/session/retry`, {},
+    );
+    expect(recovered.status).toBe(200);
+    expect(recovered.data.chat.acpSessionId).toBe(liveSessionId);
   });
 
   it('preserves distinct-case ACP commands (e.g. Foo vs foo) by exact name without collapsing them', async () => {

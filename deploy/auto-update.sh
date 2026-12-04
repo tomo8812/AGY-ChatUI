@@ -301,6 +301,42 @@ if candidates:
     return 2
   fi
 
+  # Bind the metadata used for Git checkout and logging to the actual payload
+  # before the installer can touch live files. It independently rechecks SHA.
+  local expected_sha actual_sha archive="${tmp_dir}/antigravity-chat-bundle.tar.gz"
+  expected_sha="$(awk 'NR == 1 {print $1}' "${archive}.sha256")"
+  actual_sha="$(sha256sum "${archive}" | awk '{print $1}')"
+  if [[ ! "${expected_sha}" =~ ^[0-9a-f]{64}$ || "${expected_sha}" != "${actual_sha}" ]]; then
+    echo "[auto-update] ERROR: Checksum mismatch for ${selected_tag}." >&2
+    return 2
+  fi
+  if ! tar -xOzf "${archive}" BUILD_INFO.json >"${tmp_dir}/embedded-build-info.json" 2>/dev/null &&
+     ! tar -xOzf "${archive}" ./BUILD_INFO.json >"${tmp_dir}/embedded-build-info.json" 2>/dev/null; then
+    echo "[auto-update] ERROR: Bundle metadata is missing for ${selected_tag}." >&2
+    return 2
+  fi
+  if ! node -e '
+    const fs = require("node:fs");
+    function identity(file) {
+      const d = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (!d || typeof d.version !== "string" || !d.version.trim() || !/^[0-9a-fA-F]{40}$/.test(d.commitSha)) {
+        throw new Error("Invalid bundle identity");
+      }
+      const sha = d.commitSha.slice(0, 8);
+      if ((d.shortSha != null && d.shortSha !== sha) ||
+          (d.buildId != null && (typeof d.buildId !== "string" || !d.buildId.trim())) ||
+          (Object.hasOwn(d, "healthBuildIdContract") && (d.healthBuildIdContract !== 1 || !d.buildId))) {
+        throw new Error("Invalid bundle identity");
+      }
+      return JSON.stringify([d.commitSha, sha, d.version, d.tag ?? ("v" + d.version.replace(/^v/, "")),
+        d.buildId ?? null, d.healthBuildIdContract ?? null]);
+    }
+    if (identity(process.argv[1]) !== identity(process.argv[2])) process.exit(1);
+  ' "${tmp_dir}/BUILD_INFO.json" "${tmp_dir}/embedded-build-info.json" 2>/dev/null; then
+    echo "[auto-update] ERROR: Downloaded and embedded bundle metadata do not match for ${selected_tag}." >&2
+    return 2
+  fi
+
   local -a apply_flags=(--require-service)
   local status="" advance_checkout=0
   if [[ -d "${APP_DIR}/.git" ]]; then

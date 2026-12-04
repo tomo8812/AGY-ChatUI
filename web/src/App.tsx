@@ -40,6 +40,7 @@ import {
   setViewerCacheUser,
 } from './utils/viewerCache';
 import { newerMessage } from './utils/messageSnapshot';
+import { isBuiltinReadinessCode } from './utils/builtinReadiness';
 import { readPendingPrompts, savePendingPrompts, SendOutcomeUnknownError, type PendingPrompt } from './utils/pendingPromptReceipt';
 import type {
   AgyLoginFlowState,
@@ -48,6 +49,7 @@ import type {
   AttachmentRef,
   AvailableCommandItem,
   BootstrapResponse,
+  BuiltinReadinessErrorInfo,
   ChatRecord,
   MessageActivity,
   MessageRecord,
@@ -66,6 +68,12 @@ import type {
   WebUser,
   WsIncomingMessage,
 } from './types';
+
+function builtinReadinessFrom(error: unknown): BuiltinReadinessErrorInfo | null {
+  return error instanceof ApiError && isBuiltinReadinessCode(error.code)
+    ? { code: error.code, message: error.message }
+    : null;
+}
 
 function applyThemeToDocument(theme: 'system' | 'light' | 'dark'): void {
   const prefersDark =
@@ -173,6 +181,39 @@ export const App: React.FC = () => {
       });
     },
     []
+  );
+  const [builtinReadinessErrorsByChat, setBuiltinReadinessErrorsByChat] = useState<
+    Record<string, BuiltinReadinessErrorInfo>
+  >({});
+  const [userBuiltinReadinessError, setUserBuiltinReadinessError] = useState<BuiltinReadinessErrorInfo | null>(null);
+  // The GET detail check and durable events share the same user sequence.
+  // A new tab may replay historical failures after its live detail already
+  // proved readiness; do not let those events reverse the newer result.
+  const builtinReadinessUserSeqRef = useRef(new Map<string, number>());
+  const builtinReadinessDetailChecksRef = useRef(new Map<string, number>());
+  const builtinReadinessDetailOrdinalRef = useRef(0);
+  const observeBuiltinReadinessEvent = useCallback((chatId: string, userSeq: number): boolean => {
+    if (!Number.isSafeInteger(userSeq)) return true; // legacy sync transport
+    const seen = builtinReadinessUserSeqRef.current.get(chatId) ?? -1;
+    if (userSeq <= seen) return false;
+    builtinReadinessUserSeqRef.current.set(chatId, userSeq);
+    return true;
+  }, []);
+  const setBuiltinReadinessErrorForChat = useCallback(
+    (chatId: string, info: BuiltinReadinessErrorInfo | null) => {
+      if (info) setSessionRestoreErrorForChat(chatId, null);
+      setBuiltinReadinessErrorsByChat((prev) => {
+        if (!info) {
+          if (!(chatId in prev)) return prev;
+          const next = { ...prev };
+          delete next[chatId];
+          return next;
+        }
+        if (prev[chatId]?.code === info.code && prev[chatId]?.message === info.message) return prev;
+        return { ...prev, [chatId]: info };
+      });
+    },
+    [setSessionRestoreErrorForChat]
   );
   const [sessionRecoveryBusy, setSessionRecoveryBusy] = useState(false);
   const recoveredDraftSeqRef = useRef(0);
@@ -561,6 +602,8 @@ export const App: React.FC = () => {
   const loadChatDetail = useCallback(async (chatId: string) => {
     const ownerId = userIdRef.current;
     const requestedAt = Date.now();
+    const readinessCheck = ++builtinReadinessDetailOrdinalRef.current;
+    builtinReadinessDetailChecksRef.current.set(chatId, readinessCheck);
     if (activeChatIdRef.current === chatId) {
       setChatLoadError(null);
     }
@@ -568,6 +611,7 @@ export const App: React.FC = () => {
     try {
       detail = await api.getChat(chatId);
     } catch (err) {
+      if (userIdRef.current !== ownerId) return;
       if (ownerId && err instanceof ApiError && err.status === 404 && err.code === 'NOT_FOUND') {
         markPendingPromptChatUnavailable(ownerId, chatId);
       }
@@ -580,7 +624,18 @@ export const App: React.FC = () => {
       }
       return;
     }
-    setSessionRestoreErrorForChat(chatId, detail.sessionRestoreError ?? null);
+    if (userIdRef.current !== ownerId) return;
+    const userSeq = detail.builtinReadinessUserSeq;
+    const seen = builtinReadinessUserSeqRef.current.get(chatId) ?? -1;
+    const checked = typeof userSeq === 'number' && Number.isSafeInteger(userSeq);
+    if (builtinReadinessDetailChecksRef.current.get(chatId) === readinessCheck &&
+      (checked ? userSeq >= seen : seen < 0)) {
+      if (checked) builtinReadinessUserSeqRef.current.set(chatId, userSeq);
+      setSessionRestoreErrorForChat(chatId, detail.sessionRestoreError ?? null);
+      if (checked || detail.builtinReadinessError || detail.sessionOptions || detail.sessionRestoreError) {
+        setBuiltinReadinessErrorForChat(chatId, detail.builtinReadinessError ?? null);
+      }
+    }
     if (activeChatIdRef.current !== chatId) return;
     setChatLoadError(null);
     seedChatArtifacts(chatId, detail.artifacts);
@@ -648,7 +703,7 @@ export const App: React.FC = () => {
     setChats((prev) =>
       prev.map((c) => (c.id === chatId ? { ...detail.chat, activeRun: detail.activeRun } : c))
     );
-  }, [markPendingPromptChatUnavailable]);
+  }, [markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat]);
 
   // Isolate viewer caches strictly per authenticated WebUser
   useEffect(() => {
@@ -1072,6 +1127,7 @@ export const App: React.FC = () => {
 
     if (!user || !isAgyAuthenticated) {
       setUserOptions(null);
+      setUserBuiltinReadinessError(null);
       return;
     }
 
@@ -1079,11 +1135,16 @@ export const App: React.FC = () => {
     void api
       .getAgyOptions(preferencesRef.current?.defaultModelId ?? null)
       .then((res) => {
-        if (active && res.sessionOptions) {
-          setUserOptions(res.sessionOptions);
+        if (!active) return;
+        if (res.builtinReadinessError || res.sessionOptions) {
+          setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
         }
+        if (res.sessionOptions) setUserOptions(res.sessionOptions);
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        const readiness = builtinReadinessFrom(error);
+        if (active && readiness) setUserBuiltinReadinessError(readiness);
+      });
 
     if (justAuthenticated) {
       void triggerQuotaRefresh(true, 10_000);
@@ -1196,7 +1257,12 @@ export const App: React.FC = () => {
         break;
       }
       case 'chat.created': {
-        // Un-sent 0-message chats stay out of sidebar history until the first message is sent
+        // Un-sent 0-message chats stay out of sidebar history until the first message is sent.
+        const readiness = p.builtinReadinessError as BuiltinReadinessErrorInfo | undefined;
+        if (evt.chatId && readiness && isBuiltinReadinessCode(readiness.code) &&
+          observeBuiltinReadinessEvent(evt.chatId, evt.userSeq)) {
+          setBuiltinReadinessErrorForChat(evt.chatId, readiness);
+        }
         break;
       }
       case 'chat.updated': {
@@ -1226,6 +1292,10 @@ export const App: React.FC = () => {
       }
       case 'chat.config_updated': {
         const opts = p.sessionOptions as ParsedSessionOptions | undefined;
+        if (p.builtinReady === true && opts && evt.chatId &&
+          observeBuiltinReadinessEvent(evt.chatId, evt.userSeq)) {
+          setBuiltinReadinessErrorForChat(evt.chatId, null);
+        }
         if (opts && evt.chatId === curChatId) {
           setSessionOptions(opts);
         }
@@ -1257,6 +1327,7 @@ export const App: React.FC = () => {
           const ownerId = userIdRef.current;
           if (ownerId === evt.userId) markPendingPromptChatUnavailable(ownerId, chatId);
           forgetDeletedChatDrafts(chatId);
+          setBuiltinReadinessErrorForChat(chatId, null);
           invalidateChatViewerCache(chatId);
           setViewerArtifact((cur) => (cur?.chatId === chatId ? null : cur));
           setChats((prev) => prev.filter((c) => c.id !== chatId));
@@ -1353,11 +1424,22 @@ export const App: React.FC = () => {
           }
         }
         const errorCode = typeof p.errorCode === 'string' ? p.errorCode : null;
-        if (errorCode === 'SESSION_RESTORE_FAILED' && evt.chatId) {
-          setSessionRestoreErrorForChat(evt.chatId, {
-            sessionId: typeof p.failedSessionId === 'string' ? p.failedSessionId : '',
-            message: run?.errorMessage || msg?.errorMessage || '既存セッションの復元に失敗しました。',
-          });
+        if (evt.chatId && (isBuiltinReadinessCode(errorCode) || errorCode === 'SESSION_RESTORE_FAILED' || run?.status === 'completed') &&
+          observeBuiltinReadinessEvent(evt.chatId, evt.userSeq)) {
+          if (isBuiltinReadinessCode(errorCode)) {
+            setBuiltinReadinessErrorForChat(evt.chatId, {
+              code: errorCode,
+              message: run?.errorMessage || msg?.errorMessage || '内蔵機能を準備できませんでした。',
+            });
+          } else {
+            setBuiltinReadinessErrorForChat(evt.chatId, null);
+            if (errorCode === 'SESSION_RESTORE_FAILED') {
+              setSessionRestoreErrorForChat(evt.chatId, {
+                sessionId: typeof p.failedSessionId === 'string' ? p.failedSessionId : '',
+                message: run?.errorMessage || msg?.errorMessage || '既存セッションの復元に失敗しました。',
+              });
+            }
+          }
         }
         const unsentInput = p.unsentInput as
           | { text?: string; attachments?: AttachmentRef[] }
@@ -1365,7 +1447,8 @@ export const App: React.FC = () => {
         if (
           unsentInput &&
           evt.chatId &&
-          (errorCode === 'SESSION_RESTORE_FAILED' || errorCode === 'ATTACHMENT_PREPARE_FAILED' || errorCode === 'WORKSPACE_RECOVERY_REQUIRED')
+          (errorCode === 'SESSION_RESTORE_FAILED' || errorCode === 'ATTACHMENT_PREPARE_FAILED' ||
+            errorCode === 'WORKSPACE_RECOVERY_REQUIRED' || isBuiltinReadinessCode(errorCode))
         ) {
           queueRecoveredDraft(evt.chatId, {
             text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
@@ -1642,7 +1725,7 @@ export const App: React.FC = () => {
         break;
       }
     }
-  }, [queueRecoveredDraft, forgetDeletedChatDrafts, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, markPendingPromptChatUnavailable]);
+  }, [queueRecoveredDraft, forgetDeletedChatDrafts, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, observeBuiltinReadinessEvent]);
 
   const handleEphemeralEvent = useCallback(
     (evt: Extract<WsIncomingMessage, { kind: 'ephemeral' }>['event']) => {
@@ -1754,6 +1837,9 @@ export const App: React.FC = () => {
         }
         const detail = snapshot.activeChatDetail;
         if (detail && chatId === detail.chat.id) {
+          if (detail.builtinReadinessError !== undefined) {
+            setBuiltinReadinessErrorForChat(chatId, detail.builtinReadinessError ?? null);
+          }
           setChatLoadError(null);
           setMessages(detail.messages);
           setArtifacts(detail.artifacts);
@@ -1787,6 +1873,10 @@ export const App: React.FC = () => {
         setViewerArtifact(null);
         setWsClientId('local');
         setUser(null);
+        builtinReadinessUserSeqRef.current.clear();
+        builtinReadinessDetailChecksRef.current.clear();
+        setBuiltinReadinessErrorsByChat({});
+        setUserBuiltinReadinessError(null);
         setAgyProfile(null);
         setSandboxStatus(null);
         setUserOptions(null);
@@ -1823,7 +1913,7 @@ export const App: React.FC = () => {
       client.stop();
       if (wsRef.current === client) wsRef.current = null;
     };
-  }, [user?.id, loadSkillsList, handleDurableEvent, handleEphemeralEvent, notifyDetectedBuild]);
+  }, [user?.id, loadSkillsList, handleDurableEvent, handleEphemeralEvent, notifyDetectedBuild, setBuiltinReadinessErrorForChat]);
 
   const activeChat = useMemo(
     () =>
@@ -1951,12 +2041,19 @@ export const App: React.FC = () => {
     setDraftResetToken((t) => t + 1);
   }, [cleanupEmptyDraftChat]);
 
-  const createDraftBackedChat = useCallback(async (expectedSwitchSeq?: number): Promise<ChatRecord> => {
+  const createDraftBackedChat = useCallback(async (expectedSwitchSeq?: number) => {
+    const ownerId = userIdRef.current;
     const res = await api.createChat({
       projectId: draftProjectIdRef.current,
       modelId: selectedModelIdRef.current || null,
       effortValue: selectedEffortValueRef.current || null,
     });
+    if (userIdRef.current !== ownerId) return res;
+    if (res.builtinReadinessError) {
+      setBuiltinReadinessErrorForChat(res.chat.id, res.builtinReadinessError);
+    } else if (res.sessionOptions) {
+      setUserBuiltinReadinessError(null);
+    }
     if (expectedSwitchSeq === undefined || chatSwitchSeqRef.current === expectedSwitchSeq) {
       draftCreatedChatRef.current = res.chat;
       setDraftCreatedChat(res.chat);
@@ -1966,8 +2063,8 @@ export const App: React.FC = () => {
       activeChatIdRef.current = res.chat.id;
       setActiveChatId(res.chat.id);
     }
-    return res.chat;
-  }, []);
+    return res;
+  }, [setBuiltinReadinessErrorForChat]);
 
   const optionsByModelRef = useRef<Map<string, ParsedSessionOptions>>(new Map());
 
@@ -2011,6 +2108,7 @@ export const App: React.FC = () => {
           prev && prev.id === curChat.id ? { ...prev, ...res.chat } : prev
         );
         if (res.sessionOptions) {
+          setBuiltinReadinessErrorForChat(curChat.id, null);
           optionsByModelRef.current.set(modelId, res.sessionOptions);
           if (activeChatIdRef.current === curChat.id) {
             setSessionOptions(res.sessionOptions);
@@ -2024,9 +2122,11 @@ export const App: React.FC = () => {
         if (activeChatIdRef.current === curChat.id) {
           setSessionOptions(prevSessionOpts);
         }
-        setActionError(
-          err instanceof ApiError ? err.message : 'モデルの変更を保存できませんでした。'
-        );
+        const readiness = builtinReadinessFrom(err);
+        if (readiness) setBuiltinReadinessErrorForChat(curChat.id, readiness);
+        else if (activeChatIdRef.current === curChat.id) {
+          setActionError(err instanceof ApiError ? err.message : 'モデルの変更を保存できませんでした。');
+        }
       }
       return;
     }
@@ -2051,9 +2151,18 @@ export const App: React.FC = () => {
     try {
       const [prefRes, optRes] = await Promise.all([
         api.updatePreferences({ defaultModelId: modelId }),
-        api.getAgyOptions(modelId),
+        api.getAgyOptions(modelId).catch((error: unknown) => {
+          const readiness = builtinReadinessFrom(error);
+          if (!readiness) throw error;
+          // The preference update is separate and may succeed. Report ACP
+          // readiness without claiming the saved preference was rolled back.
+          return { sessionOptions: null, builtinReadinessError: readiness };
+        }),
       ]);
       let nextPrefs = prefRes.preferences;
+      if (optRes.builtinReadinessError || optRes.sessionOptions) {
+        setUserBuiltinReadinessError(optRes.builtinReadinessError ?? null);
+      }
       if (optRes.sessionOptions) {
         optionsByModelRef.current.set(modelId, optRes.sessionOptions);
         setUserOptions(optRes.sessionOptions);
@@ -2088,7 +2197,7 @@ export const App: React.FC = () => {
         err instanceof ApiError ? err.message : 'モデルの変更を保存できませんでした。'
       );
     }
-  }, []);
+  }, [setBuiltinReadinessErrorForChat]);
 
   const handleChangeEffort = useCallback(async (effortValue: string) => {
     const curChat = activeChatRef.current;
@@ -2119,8 +2228,9 @@ export const App: React.FC = () => {
         setDraftCreatedChat((prev) =>
           prev && prev.id === curChat.id ? { ...prev, ...res.chat } : prev
         );
-        if (res.sessionOptions && activeChatIdRef.current === curChat.id) {
-          setSessionOptions(res.sessionOptions);
+        if (res.sessionOptions) {
+          setBuiltinReadinessErrorForChat(curChat.id, null);
+          if (activeChatIdRef.current === curChat.id) setSessionOptions(res.sessionOptions);
         }
       } catch (err) {
         setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, effortValue: prevEffortValue } : c)));
@@ -2130,9 +2240,11 @@ export const App: React.FC = () => {
         if (activeChatIdRef.current === curChat.id) {
           setSessionOptions(prevSessionOpts);
         }
-        setActionError(
-          err instanceof ApiError ? err.message : '推論レベルの変更を保存できませんでした。'
-        );
+        const readiness = builtinReadinessFrom(err);
+        if (readiness) setBuiltinReadinessErrorForChat(curChat.id, readiness);
+        else if (activeChatIdRef.current === curChat.id) {
+          setActionError(err instanceof ApiError ? err.message : '推論レベルの変更を保存できませんでした。');
+        }
       }
       return;
     }
@@ -2162,7 +2274,7 @@ export const App: React.FC = () => {
         err instanceof ApiError ? err.message : '推論レベルの変更を保存できませんでした。'
       );
     }
-  }, []);
+  }, [setBuiltinReadinessErrorForChat]);
 
   const handleChangeModelCb = useCallback(
     (modelId: string) => {
@@ -2203,7 +2315,7 @@ export const App: React.FC = () => {
     if (activeChatIdRef.current) return activeChatIdRef.current;
     const switchSeq = chatSwitchSeqRef.current;
     const created = await createDraftBackedChat(switchSeq);
-    return created.id;
+    return created.chat.id;
   }, [createDraftBackedChat]);
 
   const handleUploadFiles = useCallback(
@@ -2264,7 +2376,15 @@ export const App: React.FC = () => {
       sendingPromptIdsRef.current.add(clientMessageId);
       setSendingPromptCount((count) => count + 1);
       try {
-        chatId = chatId || (await createDraftBackedChat(switchSeq)).id;
+        if (!chatId) {
+          const created = await createDraftBackedChat(switchSeq);
+          chatId = created.chat.id;
+          // Keep the created ChatUI chat for drafting but do not enqueue a turn
+          // after this same request has established ACP cannot start.
+          if (created.builtinReadinessError) {
+            throw new ApiError(503, created.builtinReadinessError.code, created.builtinReadinessError.message);
+          }
+        }
         const targetChatId = chatId;
         pending = { chatId, clientMessageId, text, attachments: files };
         // Persist before crossing HTTP so a navigation/crash during the request cannot
@@ -2302,16 +2422,19 @@ export const App: React.FC = () => {
             res = await post();
           } catch (error) {
             if (currentPrompt()?.chatUnavailable) throw new SendOutcomeUnknownError();
-            const knownPreflightError = error instanceof ApiError && [
-              'SESSION_RESTORE_FAILED', 'BUILTIN_MCP_STARTUP_FAILED',
-            ].includes(error.code);
+            const knownPreflightError = error instanceof ApiError &&
+              (error.code === 'SESSION_RESTORE_FAILED' || isBuiltinReadinessCode(error.code));
             const uncertain = !(error instanceof ApiError) || (error.status >= 500 && !knownPreflightError);
             if (!retry && !uncertain) throw error;
             let replay;
+            // Preserve the receipt key and surface the specific readiness issue
+            // even when only a subsequent replay reveals it.
+            let readiness = builtinReadinessFrom(error);
             if (!retry) {
               try {
                 replay = await post();
               } catch (replayError) {
+                readiness ??= builtinReadinessFrom(replayError);
                 // A missing chat is authoritative about whether it can be replayed,
                 // not about whether the original attempt was accepted before deletion.
                 if (replayError instanceof ApiError && replayError.status === 404 && replayError.code === 'NOT_FOUND') {
@@ -2321,6 +2444,9 @@ export const App: React.FC = () => {
             }
             const receipt = replay ?? await getReceipt();
             if (!receipt) {
+              if (readiness && userIdRef.current === ownerId && !currentPrompt()?.chatUnavailable) {
+                setBuiltinReadinessErrorForChat(targetChatId, readiness);
+              }
               if (retry && error instanceof ApiError) {
                 if (error.status === 404 && error.code === 'NOT_FOUND') {
                   markPendingPromptChatUnavailable(ownerId, targetChatId);
@@ -2355,7 +2481,13 @@ export const App: React.FC = () => {
         }
         // Do not erase a committed row that may already have arrived over WebSocket.
         setMessages((prev) => prev.filter((message) => message.id !== optimisticUserMsg.id));
+        const readiness = builtinReadinessFrom(err);
+        if (readiness && userIdRef.current === ownerId) {
+          if (chatId) setBuiltinReadinessErrorForChat(chatId, readiness);
+          else setUserBuiltinReadinessError(readiness);
+        }
         if (err instanceof ApiError && err.code === 'SESSION_RESTORE_FAILED' && chatId) {
+          setBuiltinReadinessErrorForChat(chatId, null);
           const data = err.data as { sessionId?: string } | undefined;
           const targetChat = chatsRef.current.find((c) => c.id === chatId);
           setSessionRestoreErrorForChat(chatId, {
@@ -2407,7 +2539,7 @@ export const App: React.FC = () => {
       }
       void triggerQuotaRefresh(true, 5_000);
     },
-    [createDraftBackedChat, publishPendingPrompts, recordPendingPrompt, triggerQuotaRefresh, setSessionRestoreErrorForChat, markPendingPromptChatUnavailable]
+    [createDraftBackedChat, publishPendingPrompts, recordPendingPrompt, triggerQuotaRefresh, setSessionRestoreErrorForChat, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat]
   );
 
   const handleCancelRun = useCallback(async (runId: string) => {
@@ -2422,18 +2554,28 @@ export const App: React.FC = () => {
 
   const handleRetrySessionRestore = useCallback(async () => {
     const chatId = activeChatIdRef.current;
-    if (!chatId) return;
+    const ownerId = userIdRef.current;
+    if (!chatId || !ownerId) return;
     setSessionRecoveryBusy(true);
     try {
       const res = await api.retryChatSession(chatId);
+      if (userIdRef.current !== ownerId) return;
+      setBuiltinReadinessErrorForChat(chatId, null);
       setSessionRestoreErrorForChat(chatId, null);
       setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.chat } : c)));
+      setDraftCreatedChat((current) => current?.id === chatId ? { ...current, ...res.chat } : current);
       if (activeChatIdRef.current === chatId) {
         setActionError(null);
         setSessionOptions(res.sessionOptions);
       }
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'SESSION_RESTORE_FAILED') {
+      if (userIdRef.current !== ownerId) return;
+      const readiness = builtinReadinessFrom(err);
+      if (readiness) {
+        setBuiltinReadinessErrorForChat(chatId, readiness);
+        if (activeChatIdRef.current === chatId) setActionError(null);
+      } else if (err instanceof ApiError && err.code === 'SESSION_RESTORE_FAILED') {
+        setBuiltinReadinessErrorForChat(chatId, null);
         const data = err.data as { sessionId?: string } | undefined;
         const targetChat = chatsRef.current.find((c) => c.id === chatId);
         setSessionRestoreErrorForChat(chatId, {
@@ -2455,11 +2597,41 @@ export const App: React.FC = () => {
     } finally {
       setSessionRecoveryBusy(false);
     }
-  }, [setSessionRestoreErrorForChat]);
+  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat]);
+
+  const handleRetryBuiltinReadiness = useCallback(async () => {
+    if (activeChatIdRef.current) {
+      await handleRetrySessionRestore();
+      return;
+    }
+    const ownerId = userIdRef.current;
+    setSessionRecoveryBusy(true);
+    try {
+      const res = await api.getAgyOptions(preferencesRef.current?.defaultModelId ?? null);
+      if (userIdRef.current !== ownerId) return;
+      if (res.builtinReadinessError || res.sessionOptions) {
+        setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
+      }
+      if (res.sessionOptions) {
+        setUserOptions(res.sessionOptions);
+        if (!activeChatIdRef.current) setActionError(null);
+      }
+    } catch (err) {
+      if (userIdRef.current !== ownerId) return;
+      const readiness = builtinReadinessFrom(err);
+      if (readiness) setUserBuiltinReadinessError(readiness);
+      if (!readiness && !activeChatIdRef.current) {
+        setActionError(err instanceof ApiError ? err.message : '準備状況を確認できませんでした。');
+      }
+    } finally {
+      setSessionRecoveryBusy(false);
+    }
+  }, [handleRetrySessionRestore]);
 
   const handleResetChatSession = useCallback(async () => {
     const chatId = activeChatIdRef.current;
-    if (!chatId) return;
+    const ownerId = userIdRef.current;
+    if (!chatId || !ownerId) return;
     const expectedSessionId = (
       sessionRestoreErrorsByChatRef.current[chatId]?.sessionId ||
       chatsRef.current.find((c) => c.id === chatId)?.acpSessionId ||
@@ -2472,6 +2644,8 @@ export const App: React.FC = () => {
     setSessionRecoveryBusy(true);
     try {
       const res = await api.resetChatSession(chatId, expectedSessionId);
+      if (userIdRef.current !== ownerId) return;
+      setBuiltinReadinessErrorForChat(chatId, null);
       setSessionRestoreErrorForChat(chatId, null);
       setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.chat } : c)));
       if (activeChatIdRef.current === chatId) {
@@ -2479,12 +2653,19 @@ export const App: React.FC = () => {
         setSessionOptions(res.sessionOptions);
       }
     } catch (err) {
+      if (userIdRef.current !== ownerId) return;
       const data =
         err instanceof ApiError
           ? (err.data as { sessionReset?: boolean; chat?: ChatRecord } | undefined)
           : undefined;
       if (data?.chat) {
         setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...data.chat } : c)));
+      }
+      const readiness = builtinReadinessFrom(err);
+      if (readiness) {
+        setBuiltinReadinessErrorForChat(chatId, readiness);
+        if (activeChatIdRef.current === chatId) setActionError(null);
+        return;
       }
       if (err instanceof ApiError && (err.status === 409 || data?.sessionReset)) {
         setSessionRestoreErrorForChat(chatId, null);
@@ -2495,7 +2676,7 @@ export const App: React.FC = () => {
     } finally {
       setSessionRecoveryBusy(false);
     }
-  }, [setSessionRestoreErrorForChat]);
+  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat]);
 
   const handleSelectChat = useCallback(
     (id: string) => {
@@ -2536,13 +2717,20 @@ export const App: React.FC = () => {
   const handleSyncProject = useCallback(async () => {
     const curChat = activeChatRef.current;
     if (!curChat) return;
-    const res = await api.syncChatProject(curChat.id);
+    let res: Awaited<ReturnType<typeof api.syncChatProject>>;
+    try {
+      res = await api.syncChatProject(curChat.id);
+    } catch (err) {
+      const readiness = builtinReadinessFrom(err);
+      if (readiness) setBuiltinReadinessErrorForChat(curChat.id, readiness);
+      throw err;
+    }
     setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, ...res.chat } : c)));
     setDraftCreatedChat((prev) =>
       prev && prev.id === curChat.id ? { ...prev, ...res.chat } : prev
     );
     await loadChatDetail(curChat.id);
-  }, [loadChatDetail]);
+  }, [loadChatDetail, setBuiltinReadinessErrorForChat]);
 
   const handlePermissionUpdated = useCallback((perm: PendingPermissionRecord) => {
     setPendingPermissions((prev) => prev.filter((x) => x.id !== perm.id));
@@ -2595,6 +2783,10 @@ export const App: React.FC = () => {
     setViewerArtifact(null);
     setWsClientId('local');
     setUser(null);
+    builtinReadinessUserSeqRef.current.clear();
+    builtinReadinessDetailChecksRef.current.clear();
+    setBuiltinReadinessErrorsByChat({});
+    setUserBuiltinReadinessError(null);
     setAgyProfile(null);
     setSandboxStatus(null);
     setUserOptions(null);
@@ -2739,6 +2931,8 @@ export const App: React.FC = () => {
             isDraftChat={Boolean(draftCreatedChat && activeChat?.id === draftCreatedChat.id)}
             chatLoadError={chatLoadError}
             sessionRestoreError={activeChatId ? (sessionRestoreErrorsByChat[activeChatId] ?? null) : null}
+            builtinReadinessError={activeChatId ? (builtinReadinessErrorsByChat[activeChatId] ?? null) : userBuiltinReadinessError}
+            onRetryBuiltinReadiness={handleRetryBuiltinReadiness}
             sessionRecoveryBusy={sessionRecoveryBusy}
             recoveredDrafts={recoveredDraftsByChat[activeChatId ?? '__new__'] ?? []}
             onQueueRecoveredDraft={queueRecoveredDraft}

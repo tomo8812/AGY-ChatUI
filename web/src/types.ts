@@ -458,6 +458,11 @@ export interface BootstrapResponse {
   sandbox?: SandboxStatus | null;
 }
 
+export interface BuiltinReadinessErrorInfo {
+  code: string;
+  message: string;
+}
+
 export interface SessionRestoreErrorInfo {
   sessionId: string;
   message: string;
@@ -473,6 +478,8 @@ export interface ChatDetailResponse {
   project: ProjectRecord | null;
   sessionOptions: ParsedSessionOptions | null;
   sessionRestoreError?: SessionRestoreErrorInfo | null;
+  builtinReadinessError?: BuiltinReadinessErrorInfo | null;
+  builtinReadinessUserSeq?: number;
 }
 
 export interface SyncSnapshotResponse {

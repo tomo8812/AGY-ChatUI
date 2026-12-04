@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { BuiltinReadinessError } from '../acp/builtin-readiness.js';
 
 export const BUILTIN_STATE_FILENAME = '.builtin-skills-state.json';
 export const LEGACY_BUILTIN_SYNC_MARKER = '.agy-builtin-skill';
@@ -193,6 +194,79 @@ export function readBuiltinSkillsCatalog(builtinSkillsDir?: string | null): Map<
   }
 
   return catalog;
+}
+
+/** The packaged inventory is independent of the directories that happen to exist. */
+const PACKAGED_SKILLS = ['docx', 'pdf', 'pptx', 'xlsx'];
+
+export function assertPackagedBuiltinSkills(profileDir: string, skillsDir: string, required: boolean): void {
+  const statePath = path.join(profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME);
+  try {
+    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    if (!state || typeof state !== 'object' || Array.isArray(state) ||
+        (state.disabled !== undefined && (!Array.isArray(state.disabled) ||
+          state.disabled.some((slug: unknown) => typeof slug !== 'string' || !isValidSkillSlug(slug))))) {
+      throw new Error('Invalid profile skill state');
+    }
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw skillsUnavailable('このアカウントの内蔵スキル設定を読み込めません。', cause);
+    }
+  }
+  const manifestPath = path.join(skillsDir, BUILTIN_MANIFEST_FILENAME);
+  let contents: string;
+  try {
+    contents = fs.readFileSync(manifestPath, 'utf8');
+  } catch (cause) {
+    // Unpackaged mock/unit fixtures may declare their small catalog directly.
+    if (!required && (cause as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw skillsUnavailable('配布一覧を読み込めません。', cause);
+  }
+
+  let manifest: Record<string, { sha256?: unknown }>;
+  try {
+    const value = JSON.parse(contents)?.skills;
+    if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length ||
+        Object.entries(value).some(([slug, item]) =>
+          !isValidSkillSlug(slug) || !item || typeof (item as { sha256?: unknown }).sha256 !== 'string' ||
+          !/^[0-9a-f]{64}$/.test((item as { sha256: string }).sha256))) throw new Error('Invalid skill manifest');
+    manifest = value;
+  } catch (cause) {
+    throw skillsUnavailable('配布一覧が壊れています。', cause);
+  }
+
+  const disabled = readProfileDisabledBuiltins(profileDir);
+  const expected = new Set([...Object.keys(manifest), ...(required ? PACKAGED_SKILLS : [])]);
+  const catalog = readBuiltinSkillsCatalog(skillsDir);
+  if (required && [...catalog.keys()].some((slug) => !Object.hasOwn(manifest, slug))) {
+    throw skillsUnavailable('配布一覧にないスキルが混在しています。');
+  }
+  for (const slug of expected) {
+    if (disabled.has(slug)) continue;
+    const skill = catalog.get(slug);
+    let readable = false;
+    if (skill) {
+      try {
+        const entry = path.join(skill.dir, 'SKILL.md');
+        readable = fs.lstatSync(entry).isFile() && fs.statSync(entry).size > 0;
+        if (readable) fs.accessSync(entry, fs.constants.R_OK);
+      } catch {
+        readable = false;
+      }
+    }
+    if (!skill || !readable || !Object.hasOwn(manifest, slug) ||
+        computeSkillDirectoryDigest(skill.dir) !== manifest[slug]?.sha256) {
+      throw skillsUnavailable(`「${slug}」が見つからないか、配布内容と一致しません。`);
+    }
+  }
+}
+
+export function skillsUnavailable(reason: string, cause?: unknown): BuiltinReadinessError {
+  return new BuiltinReadinessError(
+    'BUILTIN_SKILLS_UNAVAILABLE',
+    `内蔵スキルを準備できません。${reason} 管理者に配布パッケージの修復を依頼し、同じチャットで再試行してください。`,
+    { cause },
+  );
 }
 
 function readExistingProfileStateRaw(configDir: string): {

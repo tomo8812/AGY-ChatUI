@@ -63,6 +63,7 @@ import type { SyncHub } from '../sync/hub.js';
 import type {
   AcpConfigOption,
   AcpSelectOption,
+  AgyProfile,
   ArtifactRecord,
   AttachmentRef,
   AvailableCommandItem,
@@ -78,10 +79,13 @@ import type {
   SyncEventEnvelope,
   ToolCallItem,
 } from '../types.js';
+import { BuiltinReadinessError } from './builtin-readiness.js';
+import { assertPackagedBuiltinSkills } from '../skills/builtin-skills.js';
 import type { SkillService } from '../skills/skill-service.js';
 import { BUILTIN_ARTIFACT_MCP_NAME, BUILTIN_ARTIFACT_TOOLS } from '../mcp/builtin-artifact-mcp.js';
 import type { McpService } from '../mcp/mcp-service.js';
 import {
+  assertChatBuiltinProjection,
   buildAgyCommandSpec,
   probeBwrapSandbox,
   SANDBOX_HOME_MOUNT,
@@ -138,14 +142,19 @@ export class AttachmentPrepareError extends Error {
   }
 }
 
-export class BuiltinMcpStartupError extends Error {
-  public readonly code = 'BUILTIN_MCP_STARTUP_FAILED' as const;
-  public readonly detail: string;
+interface WorkerStartupResources {
+  ready: boolean;
+  builtinMcp?: Awaited<ReturnType<McpService['bindBuiltinArtifactServer']>>;
+  closeConnection?: () => void;
+  closeStderr?: () => void;
+}
 
-  constructor(detail: string) {
-    super(`内蔵MCPサーバー (${BUILTIN_ARTIFACT_MCP_NAME}) の起動に失敗しました: ${detail}`);
-    this.name = 'BuiltinMcpStartupError';
-    this.detail = detail;
+class BuiltinMcpStartupError extends BuiltinReadinessError {
+  constructor(reason: 'transport' | 'startup', cause?: unknown) {
+    const next = reason === 'transport'
+      ? '管理者に HTTP MCP 対応版の Antigravity へ更新を依頼し、同じチャットで再試行してください。'
+      : '少し待って同じチャットで再試行してください。繰り返す場合は管理者に内蔵 MCP の起動状況を確認してもらってください。';
+    super('BUILTIN_MCP_STARTUP_FAILED', `内蔵 Artifact MCP を準備できません。${next}`, { cause });
   }
 }
 
@@ -608,6 +617,7 @@ export class AcpClientManager {
   private readonly userMcpConfigEpoch = new Map<string, number>();
   private readonly chatMcpConfigEpoch = new Map<string, number>();
   private readonly cleanupTimer: NodeJS.Timeout;
+  private readonly startupTimeoutMs = 20_000;
   private readonly workspaceHandoffs = new Map<string, Promise<void>>();
   private readonly backgroundProjectors = new Map<string, Set<Promise<void>>>();
   private backgroundWorkspaceReady: (() => void) | undefined;
@@ -860,6 +870,8 @@ export class AcpClientManager {
       return null;
     }
 
+    assertPackagedBuiltinSkills(profile.profileDir, this.config.builtinSkillsDir, this.config.agyMode === 'real');
+
     // Reuse an already-running worker for this user if model matches (or no preference specified)
     for (const worker of this.workers.values()) {
       if (
@@ -1109,7 +1121,7 @@ export class AcpClientManager {
     return Boolean(worker && worker.process.exitCode === null && worker.process.signalCode === null);
   }
 
-  /** Explicitly clears a chat's stored ACP session ID and stops its worker so the next turn starts a new session. */
+  /** Prepare an explicit replacement without clearing the previous native session on failure. */
   async resetChatSession(
     userId: string,
     chatId: string,
@@ -1163,8 +1175,13 @@ export class AcpClientManager {
       }
     }
 
-    await this.stopWorkerByKey(key);
-    return this.db.updateChat(userId, chatId, { acpSessionId: null });
+    const replacement = (async () => {
+      await this.stopWorkerByKey(key);
+      return this.startWorker(userId, chatId, expectedSessionId);
+    })().finally(() => this.connecting.delete(key));
+    this.connecting.set(key, replacement);
+    await replacement;
+    return this.db.getChat(userId, chatId);
   }
 
   async ensureSessionOptions(userId: string, chatId: string): Promise<ParsedSessionOptions> {
@@ -1819,6 +1836,18 @@ export class AcpClientManager {
           existing.needsConfigReload ||
           existing.mcpConfigEpoch !== this.getExpectedMcpConfigEpoch(userId, chatId);
         if (!staleConfig) {
+          try {
+            assertPackagedBuiltinSkills(existing.profileDir, this.config.builtinSkillsDir, this.config.agyMode === 'real');
+            assertChatBuiltinProjection(existing.profileDir, existing.workspaceDir, this.config.builtinSkillsDir, existing.sandboxed);
+            if (this.mcpService?.isBuiltinArtifactServerEnabled({ userId, chatId }) && !existing.builtinMcp?.isAvailable()) {
+              throw new BuiltinMcpStartupError('startup');
+            }
+          } catch (err) {
+            // An outer readiness failure does not interrupt native work. Repair
+            // from the same saved session when the next retry can start a worker.
+            existing.needsConfigReload = true;
+            throw err;
+          }
           existing.lastUsedAt = Date.now();
           return existing;
         }
@@ -1864,7 +1893,7 @@ export class AcpClientManager {
     }
   }
 
-  private async startWorker(userId: string, chatId: string): Promise<WorkerInstance> {
+  private async startWorker(userId: string, chatId: string, replaceSessionId?: string): Promise<WorkerInstance> {
     const startMcpConfigEpoch = this.getExpectedMcpConfigEpoch(userId, chatId);
     const profile = this.db.getAgyProfile(userId);
     if (!profile || profile.authStatus !== 'authenticated') {
@@ -1876,40 +1905,53 @@ export class AcpClientManager {
       throw new Error('Chat not found or unauthorized');
     }
 
+    if (replaceSessionId !== undefined && chat.acpSessionId !== replaceSessionId) {
+      throw new SessionResetConflictError('session_changed', chat.acpSessionId, 'セッションが更新されました。最新の状態を確認してください。');
+    }
+    assertPackagedBuiltinSkills(profile.profileDir, this.config.builtinSkillsDir, this.config.agyMode === 'real');
+
     // Evict oldest idle worker if we are at worker pool ceiling (crucial on 1GB E2 Micro)
     this.evictOneIdleIfFull();
 
-    fs.mkdirSync(chat.workspaceDir, { recursive: true, mode: 0o700 });
-    if (this.skillService) {
-      this.skillService.syncBuiltinSkillsToProfile(profile.profileDir);
-    }
-    if (chat.projectId && this.skillService) {
-      this.skillService.syncProjectSkillsToChat(userId, chat.projectId, chat.workspaceDir);
-    }
-    const sandboxStatus = probeBwrapSandbox(this.config);
-    if (this.config.agyMode === 'real' && this.config.sandboxMode === 'strict' && !sandboxStatus.active) {
-      throw new Error(
-        `${sandboxStatus.reason ?? 'サンドボックス環境を初期化できません。'}${
-          sandboxStatus.remediation ? ` (${sandboxStatus.remediation})` : ''
-        }`
-      );
-    }
+    let spec: ReturnType<typeof buildAgyCommandSpec>;
+    try {
+      fs.mkdirSync(chat.workspaceDir, { recursive: true, mode: 0o700 });
+      if (this.skillService) {
+        this.skillService.syncBuiltinSkillsToProfile(profile.profileDir);
+      }
+      if (chat.projectId && this.skillService) {
+        this.skillService.syncProjectSkillsToChat(userId, chat.projectId, chat.workspaceDir);
+      }
+      const sandboxStatus = probeBwrapSandbox(this.config);
+      if (this.config.agyMode === 'real' && this.config.sandboxMode === 'strict' && !sandboxStatus.active) {
+        throw new Error(
+          `${sandboxStatus.reason ?? 'サンドボックス環境を初期化できません。'}${
+            sandboxStatus.remediation ? ` (${sandboxStatus.remediation})` : ''
+          }`
+        );
+      }
 
-    const projectForSkills = chat.projectId ? this.db.getProject(userId, chat.projectId) : null;
-    const projectSkillsDir = projectForSkills
-      ? path.join(path.dirname(projectForSkills.storageDir), 'skills')
-      : null;
+      const projectForSkills = chat.projectId ? this.db.getProject(userId, chat.projectId) : null;
+      const projectSkillsDir = projectForSkills
+        ? path.join(path.dirname(projectForSkills.storageDir), 'skills')
+        : null;
 
-    const apiKey = this.loadApiKeyForUser(userId);
-    const spec = buildAgyCommandSpec({
-      config: this.config,
-      subcommandArgs: ['acp'],
-      profileDir: profile.profileDir,
-      workspaceDir: chat.workspaceDir,
-      projectSkillsDir,
-      geminiApiKey: apiKey,
-      enableSandboxBwrap: sandboxStatus.active,
-    });
+      const apiKey = this.loadApiKeyForUser(userId);
+      spec = buildAgyCommandSpec({
+        config: this.config,
+        subcommandArgs: ['acp'],
+        profileDir: profile.profileDir,
+        workspaceDir: chat.workspaceDir,
+        projectSkillsDir,
+        geminiApiKey: apiKey,
+        enableSandboxBwrap: sandboxStatus.active,
+      });
+
+      assertChatBuiltinProjection(profile.profileDir, chat.workspaceDir, this.config.builtinSkillsDir, spec.sandboxed);
+    } catch (error) {
+      if (error instanceof BuiltinReadinessError) throw error;
+      throw this.workerStartupError(error);
+    }
 
     if (this.config.agyMode === 'real' && !spec.layeredRuntimeIsolated) {
       console.warn(
@@ -1917,15 +1959,94 @@ export class AcpClientManager {
       );
     }
 
-    const child = spawn(spec.command, spec.args, {
+    const spawnAcpWorker = () => spawn(spec.command, spec.args, {
       cwd: chat.workspaceDir,
       env: spec.env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    let child: ReturnType<typeof spawnAcpWorker>;
+    try {
+      child = spawnAcpWorker();
+    } catch (cause) {
+      throw this.workerStartupError(cause);
+    }
+
+    const startup = new AbortController();
+    const timer = setTimeout(() => startup.abort(this.workerStartupError(undefined, true)), this.startupTimeoutMs);
+    timer.unref();
+    const resources: WorkerStartupResources = { ready: false };
+    const failOnProcessExit = (cause?: unknown) => {
+      if (!resources.ready) startup.abort(this.workerStartupError(cause));
+    };
+    child.on('error', failOnProcessExit);
+    child.once('exit', failOnProcessExit);
+
+    const withinStartup = async <T>(run: () => Promise<T>): Promise<T> => {
+      startup.signal.throwIfAborted();
+      let onAbort: () => void = () => {};
+      const interrupted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(startup.signal.reason);
+        startup.signal.addEventListener('abort', onAbort, { once: true });
+      });
+      try {
+        return await Promise.race([run(), interrupted]);
+      } finally {
+        startup.signal.removeEventListener('abort', onAbort);
+      }
+    };
+    try {
+      return await this.connectStartingWorker({
+        child, chat, profile, spec, startMcpConfigEpoch, replaceSessionId, startup, withinStartup, resources,
+      });
+    } catch (error) {
+      if (error instanceof BuiltinReadinessError || error instanceof SessionRestoreError || error instanceof SessionResetConflictError) {
+        throw error;
+      }
+      throw this.workerStartupError(error);
+    } finally {
+      clearTimeout(timer);
+      child.off('exit', failOnProcessExit);
+      if (!resources.ready) {
+        startup.abort(this.workerStartupError());
+        resources.builtinMcp?.revoke();
+        try { resources.closeConnection?.(); } catch { /* already closed */ }
+        try { resources.closeStderr?.(); } catch { /* already closed */ }
+        if (child.pid && child.exitCode === null && child.signalCode === null) {
+          try { child.kill('SIGTERM'); } catch { /* already closed */ }
+          const escalate = setTimeout(() => {
+            if (child.exitCode === null && child.signalCode === null) {
+              try { child.kill('SIGKILL'); } catch { /* already closed */ }
+            }
+          }, 1_000);
+          escalate.unref();
+          child.once('exit', () => clearTimeout(escalate));
+        }
+      }
+    }
+  }
+
+  private async connectStartingWorker(params: {
+    child: ChildProcessWithoutNullStreams;
+    chat: ChatRecord;
+    profile: AgyProfile;
+    spec: ReturnType<typeof buildAgyCommandSpec>;
+    startMcpConfigEpoch: number;
+    replaceSessionId?: string;
+    startup: AbortController;
+    withinStartup: <T>(run: () => Promise<T>) => Promise<T>;
+    resources: WorkerStartupResources;
+  }): Promise<WorkerInstance> {
+    const { child, chat, profile, spec, startMcpConfigEpoch, replaceSessionId, startup, withinStartup, resources } = params;
+    const { id: chatId, userId } = chat;
+    const fallbackOptionalConfig = () => {
+      startup.signal.throwIfAborted();
+      return null; // A native rejection of an optional setting is not a startup timeout.
+    };
 
     const workerKey = `${userId}:${chatId}`;
     const stderrTail: string[] = [];
     const stderrRl = readline.createInterface({ input: child.stderr });
+    resources.closeStderr = () => stderrRl.close();
     stderrRl.on('line', (line) => {
       stderrTail.push(line);
       if (stderrTail.length > 40) stderrTail.shift();
@@ -2267,6 +2388,7 @@ export class AcpClientManager {
       Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
     );
     const conn = acpClientApp.connect(stream);
+    resources.closeConnection = () => conn.close();
 
     child.once('exit', () => {
       if (workerRef) {
@@ -2277,7 +2399,7 @@ export class AcpClientManager {
       }
     });
 
-    const init = (await (conn.agent.request as (method: string, params: unknown) => Promise<unknown>)(
+    const init = (await withinStartup(() => (conn.agent.request as (method: string, params: unknown) => Promise<unknown>)(
       methods.agent.initialize,
       {
         protocolVersion: PROTOCOL_VERSION,
@@ -2296,7 +2418,7 @@ export class AcpClientManager {
           version: this.config.appVersion,
         },
       }
-    )) as InitializeResponse;
+    ))) as InitializeResponse;
 
     const supportsSystemPrompt = Boolean(init.agentCapabilities?.sessionCapabilities?.systemPrompt);
     let systemPromptPayload:
@@ -2323,48 +2445,39 @@ export class AcpClientManager {
       currentEffortValue: null,
     };
 
-    const externalMcpServers = this.mcpService
-      ? await this.mcpService.resolveAcpMcpServersForUser(
+    const mcpService = this.mcpService;
+    const externalMcpServers = mcpService
+      ? await withinStartup(() => mcpService.resolveAcpMcpServersForUser(
           userId,
           init.agentCapabilities?.mcpCapabilities,
           { projectId: chat.projectId, chatId: chat.id }
-        )
+        ))
       : [];
 
     const externalMcpNames = new Set(externalMcpServers.map(({ name }) => name));
-    let builtinMcp: Awaited<ReturnType<McpService['bindBuiltinArtifactServer']>>;
-    if (this.mcpService) {
-      const builtinEnabled = this.mcpService.isBuiltinArtifactServerEnabled({
+    if (mcpService) {
+      const builtinEnabled = mcpService.isBuiltinArtifactServerEnabled({
         userId,
         chatId,
       });
       if (builtinEnabled && init.agentCapabilities?.mcpCapabilities?.http === false) {
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          // ignore
-        }
-        throw new BuiltinMcpStartupError(
-          'エージェントが HTTP MCP (mcpCapabilities.http) をサポートしていないため、内蔵 Artifact MCP サーバーを提供できません。'
-        );
+        throw new BuiltinMcpStartupError('transport');
       }
       if (builtinEnabled) {
         try {
-          builtinMcp = await this.mcpService.bindBuiltinArtifactServer({
-            userId,
-            chatId,
+          resources.builtinMcp = await withinStartup(async () => {
+            const binding = await mcpService.bindBuiltinArtifactServer({ userId, chatId });
+            if (startup.signal.aborted) binding?.revoke();
+            startup.signal.throwIfAborted();
+            return binding;
           });
+          if (!resources.builtinMcp?.isAvailable()) throw new Error('Enabled built-in MCP did not provide a live binding');
         } catch (error) {
-          try {
-            child.kill('SIGTERM');
-          } catch {
-            // ignore
-          }
-          const detail = error instanceof Error ? error.message : String(error);
-          throw new BuiltinMcpStartupError(detail);
+          throw new BuiltinMcpStartupError('startup', error);
         }
       }
     }
+    const { builtinMcp } = resources;
     if (builtinMcp) {
       if (child.exitCode !== null || child.signalCode !== null) builtinMcp.revoke();
       else child.once('exit', builtinMcp.revoke);
@@ -2372,16 +2485,17 @@ export class AcpClientManager {
     const mcpServers = builtinMcp ? [builtinMcp.server, ...externalMcpServers] : externalMcpServers;
 
     // Restore existing ACP session faithfully; never silently replace restore failure with session/new.
-    if (chat.acpSessionId) {
+    if (chat.acpSessionId && replaceSessionId === undefined) {
       isRestoringSession = true;
       try {
+        const storedSessionId = chat.acpSessionId;
         if (init.agentCapabilities?.loadSession) {
-          const loadRes = (await conn.agent.request(methods.agent.session.load, {
-            sessionId: chat.acpSessionId,
+          const loadRes = (await withinStartup(() => conn.agent.request(methods.agent.session.load, {
+            sessionId: storedSessionId,
             cwd: spec.sandboxWorkspaceRoot,
             mcpServers,
             ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
-          })) as LoadSessionResponse | undefined;
+          }))) as LoadSessionResponse | undefined;
           acpSessionId = chat.acpSessionId;
           restoredExistingSession = true;
           parsedOptions = normalizeConfigOptions(
@@ -2389,12 +2503,12 @@ export class AcpClientManager {
             earlyAvailableCommands
           );
         } else if (init.agentCapabilities?.sessionCapabilities?.resume) {
-          const resumeRes = (await conn.agent.request(methods.agent.session.resume, {
-            sessionId: chat.acpSessionId,
+          const resumeRes = (await withinStartup(() => conn.agent.request(methods.agent.session.resume, {
+            sessionId: storedSessionId,
             cwd: spec.sandboxWorkspaceRoot,
             mcpServers,
             ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
-          })) as ResumeSessionResponse | undefined;
+          }))) as ResumeSessionResponse | undefined;
           acpSessionId = chat.acpSessionId;
           restoredExistingSession = true;
           parsedOptions = normalizeConfigOptions(
@@ -2408,17 +2522,16 @@ export class AcpClientManager {
           );
         }
       } catch (err) {
-        builtinMcp?.revoke();
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          // ignore
+        if (err instanceof SessionRestoreError || err instanceof BuiltinReadinessError) throw err;
+        // A transient or generic native load failure is not proof that the
+        // session was lost (it might have failed to register a required MCP).
+        if (err instanceof RequestError && err.code === -32002 && (
+          (err.data as { sessionId?: unknown } | undefined)?.sessionId === chat.acpSessionId ||
+          /^Session (?:was )?not found[.!]?$/i.test(err.message.trim())
+        )) {
+          throw new SessionRestoreError(chat.acpSessionId, 'Antigravity が既存セッションを見つけられませんでした。');
         }
-        if (err instanceof SessionRestoreError) {
-          throw err;
-        }
-        const detail = err instanceof Error ? err.message : String(err);
-        throw new SessionRestoreError(chat.acpSessionId, detail);
+        throw err;
       } finally {
         isRestoringSession = false;
       }
@@ -2426,18 +2539,17 @@ export class AcpClientManager {
 
     if (!acpSessionId) {
       try {
-        const newRes = (await conn.agent.request(methods.agent.session.new, {
+        const newRes = (await withinStartup(() => conn.agent.request(methods.agent.session.new, {
           cwd: spec.sandboxWorkspaceRoot,
           mcpServers,
           ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
-        })) as NewSessionResponse;
+        }))) as NewSessionResponse;
         acpSessionId = newRes.sessionId;
         parsedOptions = normalizeConfigOptions(
           newRes.configOptions ?? earlyConfigOptions,
           earlyAvailableCommands
         );
       } catch (err) {
-        builtinMcp?.revoke();
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes('-32000') || /authentication required/i.test(msg)) {
           this.db.updateAgyProfile(userId, { authStatus: 'unauthenticated', lastError: msg });
@@ -2447,23 +2559,19 @@ export class AcpClientManager {
             payload: { profile: this.db.getAgyProfile(userId) },
           });
         }
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          // ignore
-        }
         throw err;
       }
     }
 
+    if (!acpSessionId) throw new Error('ACP did not provide a session ID');
+    const sessionId = acpSessionId;
+
     if (chat.modelId && parsedOptions.modelOptionId && parsedOptions.currentModelId !== chat.modelId) {
-      const res = await conn.agent
-        .request(methods.agent.session.setConfigOption, {
-          sessionId: acpSessionId,
-          configId: parsedOptions.modelOptionId,
-          value: chat.modelId,
-        })
-        .catch(() => null);
+      const res = await withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: parsedOptions.modelOptionId!,
+          value: chat.modelId!,
+        })).catch(fallbackOptionalConfig);
       if (res) {
         parsedOptions = normalizeConfigOptions(res.configOptions, earlyAvailableCommands);
       }
@@ -2474,13 +2582,11 @@ export class AcpClientManager {
       parsedOptions.effortOptionId &&
       parsedOptions.currentEffortValue !== chat.effortValue
     ) {
-      const res = await conn.agent
-        .request(methods.agent.session.setConfigOption, {
-          sessionId: acpSessionId,
-          configId: parsedOptions.effortOptionId,
-          value: chat.effortValue,
-        })
-        .catch(() => null);
+      const res = await withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: parsedOptions.effortOptionId!,
+          value: chat.effortValue!,
+        })).catch(fallbackOptionalConfig);
       if (res) {
         parsedOptions = normalizeConfigOptions(res.configOptions, earlyAvailableCommands);
       }
@@ -2503,13 +2609,11 @@ export class AcpClientManager {
         modeOption.currentValue !== requestedMode &&
         modeOption.options.some((item) => item.value === requestedMode)
       ) {
-        const res = await conn.agent
-          .request(methods.agent.session.setConfigOption, {
-            sessionId: acpSessionId,
+        const res = await withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
+            sessionId,
             configId: modeOption.id,
             value: requestedMode,
-          })
-          .catch(() => null);
+          })).catch(fallbackOptionalConfig);
         if (res) {
           parsedOptions = normalizeConfigOptions(res.configOptions, earlyAvailableCommands);
         }
@@ -2523,6 +2627,14 @@ export class AcpClientManager {
       earlyAvailableCommands
     );
 
+    const currentChat = this.db.getChat(userId, chatId);
+    if (!currentChat || (replaceSessionId !== undefined && (
+      currentChat.acpSessionId !== replaceSessionId || startMcpConfigEpoch !== this.getExpectedMcpConfigEpoch(userId, chatId)
+    ))) {
+      throw new SessionResetConflictError('session_changed', currentChat?.acpSessionId ?? null, 'チャットまたは設定が更新されました。最新の状態を確認して再試行してください。');
+    }
+
+    startup.signal.throwIfAborted();
     this.db.updateChat(userId, chatId, {
       acpSessionId,
       modelId: parsedOptions.currentModelId ?? chat.modelId,
@@ -2559,10 +2671,25 @@ export class AcpClientManager {
     };
 
     this.workers.set(workerKey, workerRef);
+    resources.ready = true;
     for (const early of earlyNotifications) {
-      this.handleSessionNotification(workerRef, early);
+      // A malformed early update must not roll back a successful native startup.
+      try {
+        this.handleSessionNotification(workerRef, early);
+      } catch {
+        console.warn('[acp] Could not project a buffered native startup notification.');
+      }
     }
     return workerRef;
+  }
+
+  private workerStartupError(cause?: unknown, timedOut = false): BuiltinReadinessError {
+    const what = timedOut ? 'Antigravity の準備が時間内に完了しませんでした。' : 'Antigravity を準備できませんでした。';
+    return new BuiltinReadinessError(
+      'ACP_STARTUP_UNAVAILABLE',
+      `${what} 同じチャットで再試行してください。繰り返す場合は管理者に Antigravity と内蔵 MCP の起動状況を確認してもらってください。`,
+      { cause },
+    );
   }
 
   private appendTurnThoughtChunk(
