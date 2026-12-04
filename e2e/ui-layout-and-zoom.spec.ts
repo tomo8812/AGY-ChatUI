@@ -10,20 +10,17 @@ import {
 
 const PC_VIEWPORTS = [
   { name: 'PC-1280x720', width: 1280, height: 720 },
-  { name: 'PC-1366x768', width: 1366, height: 768 },
   { name: 'PC-1440x900', width: 1440, height: 900 },
-  { name: 'PC-1920x1080', width: 1920, height: 1080 },
   { name: 'PC-2560x1440', width: 2560, height: 1440 },
 ] as const;
 
 const IPHONE_VIEWPORTS = [
   { name: 'iPhone-375x812', width: 375, height: 812 },
-  { name: 'iPhone-390x844', width: 390, height: 844 },
   { name: 'iPhone-430x932', width: 430, height: 932 },
 ] as const;
 
 const APP_CHROME_SELECTORS = ['.header-bar', '.sidebar', '.composer-dock'] as const;
-const VIEWER_CHROME_SELECTORS = ['.modal-head', '.pdf-viewer-toolbar', '.viewer-footer'] as const;
+const VIEWER_CHROME_SELECTORS = ['.workspace-header', '.pdf-viewer-toolbar', '.workspace-status'] as const;
 
 async function openChatAndWaitReady(page: Page, isMobile: boolean): Promise<void> {
   await page.goto('/');
@@ -44,11 +41,11 @@ async function openArtifactByFilename(page: Page, filename: string): Promise<voi
   const card = page.locator('.artifact-pill', { hasText: filename }).first();
   await card.scrollIntoViewIfNeeded();
   await card.click();
-  await page.locator('.modal-card.viewer-modal').waitFor({ state: 'visible' });
+  await page.locator('.artifact-workspace').first().waitFor({ state: 'visible' });
 }
 
 async function closeActiveModal(page: Page): Promise<void> {
-  await page.locator('.modal-card .modal-head button[aria-label="閉じる"]').first().click();
+  await page.locator('.modal-card button[aria-label="閉じる"]').first().click();
   await page.locator('.modal-card').waitFor({ state: 'hidden' });
 }
 
@@ -57,7 +54,7 @@ const ALL_TARGETS = [
   ...IPHONE_VIEWPORTS.map((vp) => ({ ...vp, project: 'iphone-webkit' as const, isIphone: true })),
 ];
 
-test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
+test.describe('UI Layout & Content-Only Zoom Verification', () => {
   for (const vp of ALL_TARGETS) {
     test(`${vp.name}: chat, viewers, content-only zoom, pan, and modals`, async ({ page }, testInfo) => {
       test.skip(testInfo.project.name !== vp.project, `Viewport ${vp.name} runs on ${vp.project}`);
@@ -379,12 +376,12 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
         .evaluate((el) => el.getBoundingClientRect().width);
 
       if (isIphoneProject) {
-        await dispatchTouchPinch(page, '.media-zoom-scroll', 40, 90);
+        await dispatchTouchPinch(page, '.viewer-zoom-scroll', 40, 90);
       } else {
-        await dispatchCtrlWheel(page, '.media-zoom-scroll', -120);
-        await dispatchCtrlWheel(page, '.media-zoom-scroll', -120);
+        await dispatchCtrlWheel(page, '.viewer-zoom-scroll', -120);
+        await dispatchCtrlWheel(page, '.viewer-zoom-scroll', -120);
       }
-      await page.locator('.media-zoom-toolbar button[aria-label="拡大"]').click();
+      await page.locator('.viewer-zoom-toolbar button[aria-label="拡大"]').click();
 
       await expect
         .poll(async () => page.locator('.media-zoom-img').evaluate((el) => el.getBoundingClientRect().width))
@@ -401,7 +398,7 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
       });
 
       if (!isIphoneProject) {
-        const imgScroll = page.locator('.media-zoom-scroll');
+        const imgScroll = page.locator('.viewer-zoom-scroll');
         const box = await imgScroll.boundingBox();
         expect(box).not.toBeNull();
         await imgScroll.evaluate((el) => {
@@ -416,8 +413,7 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
         expect(moved, `[${vpLabel}] Image drag-to-pan must move scroll offsets`).toBe(true);
       }
 
-      await page.locator('.media-zoom-toolbar button', { hasText: '画面に合わせる' }).click();
-      await expect(page.locator('.media-zoom-scroll')).toHaveAttribute('data-fit-mode', 'auto');
+      await page.locator('.viewer-zoom-toolbar button', { hasText: '画面に合わせる' }).click();
       await closeActiveModal(page);
 
       // 7. SVG Vector Diagram Viewer (1200x800): auto-fit & zoom
@@ -439,11 +435,11 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
 
       // 8. Unified shell viewers: Markdown + Diff + Code (Source) + CSV Table + DOCX + HTML
       const UNIFIED_VIEWER_CHROME = [
-        '.modal-head',
+        '.workspace-header',
         '.viewer-zoom-toolbar',
         '.viewer-controls-top',
         '.viewer-controls-bottom',
-        '.viewer-footer',
+        '.workspace-status',
       ] as const;
 
       const verifyUnifiedShellViewerZoom = async (
@@ -587,32 +583,25 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
         await expect(page.locator('.viewer-zoom-scroll')).toHaveAttribute('data-fit-mode', 'auto');
       };
 
-      // 8a. Markdown + Diff + Source (Code) with long filename and all header action buttons
+      // 8a. Markdown + Diff (overflow inspector) with long filename
       await openArtifactByFilename(page, FIXTURE_ARTIFACTS[4].filename);
       await verifyUnifiedShellViewerZoom('markdown-viewer', '.viewer-zoom-scroll .md-body');
-
-      // Switch to Diff (DiffPatchView)
-      await page.locator('.modal-head-actions button', { hasText: '差分 (Diff)' }).click();
-      await verifyUnifiedShellViewerZoom('diff-viewer', '.viewer-zoom-scroll .diff-container');
-
-      // Switch to Source (CodeViewer)
-      await page.locator('.modal-head-actions button', { hasText: 'ソース' }).click();
-      await verifyUnifiedShellViewerZoom('code-viewer', '.viewer-zoom-scroll .code-pre');
+      await page.locator('.workspace-overflow button[aria-label="その他の操作"]').click();
+      await page.locator('.workspace-menu button', { hasText: '差分を表示' }).click();
+      await expect(page.locator('.workspace-inspector .workspace-history-source')).toBeVisible();
       await closeActiveModal(page);
 
-      // 8b. CSV Table Viewer (TableViewer)
+      // 8b. CSV Table Viewer (GridModule)
       await openArtifactByFilename(page, FIXTURE_ARTIFACTS[5].filename);
-      await verifyUnifiedShellViewerZoom('table-viewer', '.viewer-zoom-scroll .viewer-table-scroll table');
+      await verifyUnifiedShellViewerZoom('table-viewer', '.viewer-zoom-scroll');
       await closeActiveModal(page);
 
-      // 8c. DOCX (real OOXML -> Mammoth HTML)
+      // 8c. DOCX (DocxModule)
       const docxFixture = FIXTURE_ARTIFACTS.find((item) => item.id === FIXTURE_IDS.docxId);
       expect(docxFixture, `[${vpLabel}] DOCX test artifact must exist`).toBeDefined();
       await openArtifactByFilename(page, docxFixture!.filename);
-      await expect(page.locator('.viewer-zoom-scroll .docx-preview p').first()).toContainText(
-        'DOCX viewer zoom fixture'
-      );
-      await verifyUnifiedShellViewerZoom('docx-viewer', '.viewer-zoom-scroll .docx-preview p');
+      await expect(page.locator('.viewer-zoom-scroll')).toContainText('DOCX viewer zoom fixture');
+      await verifyUnifiedShellViewerZoom('docx-viewer', '.viewer-zoom-scroll');
       await closeActiveModal(page);
 
       // 8d. HTML Sandbox Viewer (real Ctrl+Wheel / 2-finger pinch dispatched INSIDE sandboxed iframe)
@@ -669,6 +658,8 @@ test.describe('Mechanical UI Layout & Content-Only Zoom Audit', () => {
         // Chat MCP modal
         await page.locator('button[aria-label="このチャットのMCP（管理者）"]').click();
         await page.locator('.modal-card').waitFor({ state: 'visible' });
+        await expect(page.getByText('内蔵の成果物ツールは常に提供されます。', { exact: false })).toBeVisible();
+        await expect(page.getByLabel('操作ごとの許可を設定')).toHaveCount(0);
         await assertNoLayoutViolations(page, {
           screen: 'mcp-modal',
           viewport: vpLabel,

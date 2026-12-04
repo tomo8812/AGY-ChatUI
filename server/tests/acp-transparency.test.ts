@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { deriveAgyPermissionRule } from '../src/acp/client-manager.js';
 import { getAgyPermissionRules } from '../src/acp/profile-settings.js';
 import type { AcpConfigOption, MessageRecord } from '../src/types.js';
 import { PathContainmentError, resolveContainedWriteTarget, supportsWorkspaceTextWrites, writeWorkspaceTextFile } from '../src/files/workspace.js';
 import { getMessageActivity } from '../../web/src/utils/messageActivity.js';
 import { newerMessage } from '../../web/src/utils/messageSnapshot.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -22,7 +21,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
   it('passes the saved agent mode to new sessions and leaves restored sessions to ACP', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     type ChatResponse = {
       chat: { id: string };
       sessionOptions: { configOptions: AcpConfigOption[] } | null;
@@ -48,7 +47,22 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
 
     expect(await srv.ctx.acp.stopChatWorkerIfIdle(userId, planChat.data.chat.id)).toBe(true);
     srv.ctx.db.updateChat(userId, planChat.data.chat.id, { acpSessionId: 'missing-session' });
-    expect(getMode((await client.request<ChatResponse>('GET', chatUrl)).data)).toBe('auto');
+    const failedRestoreRes = await client.request<
+      ChatResponse & {
+        chat: { id: string; acpSessionId: string | null };
+        sessionRestoreError?: { sessionId: string; message: string };
+      }
+    >('GET', chatUrl);
+    expect(failedRestoreRes.data.sessionOptions).toBeNull();
+    expect(failedRestoreRes.data.sessionRestoreError?.sessionId).toBe('missing-session');
+    expect(failedRestoreRes.data.chat.acpSessionId).toBe('missing-session');
+
+    // Explicit user reset switches to a new session and applies the saved agent mode ('auto')
+    const resetRes = await client.request<ChatResponse>('POST', `${chatUrl}/session/reset`, {
+      expectedSessionId: 'missing-session',
+    });
+    expect(resetRes.status).toBe(200);
+    expect(getMode(resetRes.data)).toBe('auto');
 
     const profile = srv.ctx.db.getAgyProfile(userId)!;
     const settingsFile = path.join(profile.profileDir, '.gemini', 'antigravity-cli', 'settings.json');
@@ -68,7 +82,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
   it.skipIf(!supportsWorkspaceTextWrites)('relays native ACP permission requests and replays activity in ACP order', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await client.connectWs();
 
     const { data: { chat } } = await client.request<{ chat: { id: string; workspaceDir: string } }>(
@@ -179,7 +193,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>(
@@ -255,7 +269,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>(
@@ -318,7 +332,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {
@@ -361,7 +375,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {
@@ -460,7 +474,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {
@@ -503,228 +517,54 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     alice.closeWs();
   });
 
-  it('derives native Antigravity permission rules strictly for unambiguously identified known MCP tools without guessing', async () => {
-    // 1) Structured ServerName + ToolName must match an effective known MCP server
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'tc-1',
-          title: 'call_mcp_tool',
-          name: 'call_mcp_tool',
-          status: 'pending',
-          rawInput: { ServerName: 'linear', ToolName: 'create_issue' },
-        },
-        knownMcpServers: [{ name: 'linear', discoveredTools: ['create_issue'] }],
-      })
-    ).toBe('mcp(linear/create_issue)');
-
-    // Unknown server or unknown discovered tool must return null (no guessing)
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'tc-1b',
-          title: 'call_mcp_tool',
-          name: 'call_mcp_tool',
-          status: 'pending',
-          rawInput: { ServerName: 'unregistered', ToolName: 'create_issue' },
-        },
-        knownMcpServers: [{ name: 'linear', discoveredTools: ['create_issue'] }],
-      })
-    ).toBeNull();
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'tc-1c',
-          title: 'call_mcp_tool',
-          name: 'call_mcp_tool',
-          status: 'pending',
-          rawInput: { ServerName: 'linear', ToolName: 'unlisted_tool' },
-        },
-        knownMcpServers: [{ name: 'linear', discoveredTools: ['create_issue'] }],
-      })
-    ).toBeNull();
-
-    // 2) Prefixed eager MCP names match known server unambiguously without underscore-splitting fallback
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'tc-2',
-          title: 'mcp_my_srv_fetch',
-          name: 'mcp_my_srv_fetch',
-          status: 'pending',
-        },
-        knownMcpServerNames: ['my_srv'],
-      })
-    ).toBe('mcp(my_srv/fetch)');
-
-    // Must NOT fall back to splitting on first '_' for unknown servers
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'tc-2b',
-          title: 'mcp_my_srv_fetch',
-          name: 'mcp_my_srv_fetch',
-          status: 'pending',
-        },
-        knownMcpServerNames: [],
-      })
-    ).toBeNull();
-
-    // Ambiguous server prefixes return null unless discoveredTools disambiguates uniquely
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'tc-2c',
-          title: 'mcp_foo_bar_baz',
-          name: 'mcp_foo_bar_baz',
-          status: 'pending',
-        },
-        knownMcpServers: [{ name: 'foo' }, { name: 'foo_bar' }],
-      })
-    ).toBeNull();
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'tc-2d',
-          title: 'mcp_foo_bar_baz',
-          name: 'mcp_foo_bar_baz',
-          status: 'pending',
-        },
-        knownMcpServers: [
-          { name: 'foo', discoveredTools: ['other'] },
-          { name: 'foo_bar', discoveredTools: ['baz'] },
-        ],
-      })
-    ).toBe('mcp(foo_bar/baz)');
-
-    // 3) Must NOT heuristically guess rules for commands, file edits, URLs, or questions
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'tc-3',
-          title: 'Run command',
-          name: 'run_command',
-          kind: 'execute',
-          status: 'pending',
-          rawInput: { CommandLine: 'git status' },
-        },
-        knownMcpServerNames: ['linear'],
-      })
-    ).toBeNull();
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'tc-4',
-          title: 'Read URL',
-          name: 'read_url_content',
-          kind: 'fetch',
-          status: 'pending',
-          rawInput: { Url: 'https://docs.example.com/guide' },
-        },
-        knownMcpServerNames: ['linear'],
-      })
-    ).toBeNull();
-    expect(
-      deriveAgyPermissionRule({
-        toolCall: {
-          toolCallId: 'interaction_abc',
-          title: 'Ask question',
-          status: 'pending',
-        },
-        knownMcpServerNames: ['linear'],
-      })
-    ).toBeNull();
-
-    const srv = await createTestServer({ allowPrivateMcpUrls: true });
+  it('[B01] forwards only native permission choices without rewriting settings', async () => {
+    const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'native_permission');
     await alice.connectWs();
-
-    // Register known MCP server for Alice with cached discovered tool `safe_fetch`
-    const mcpCreate = await alice.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
-      name: 'known_mcp',
-      scope: 'profile',
-      transport: 'http',
-      url: 'http://127.0.0.1:4999/mcp',
+    const { data: { chat } } = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {});
+    const settingsPath = path.join(srv.ctx.db.getAgyProfile(userId)!.profileDir, '.gemini', 'antigravity-cli', 'settings.json');
+    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+    fs.writeFileSync(settingsPath, JSON.stringify({ permissions: { allow: ['mcp(another/server)'], ask: ['mcp(known_mcp/safe_fetch)'] } }, null, 2));
+    const settingsBefore = fs.readFileSync(settingsPath);
+    const sent = await alice.request<{ run: { id: string } }>('POST', `/api/chats/${chat.id}/messages`, {
+      text: '[MCP_PERMISSION] [NATIVE_ALWAYS]',
     });
-    expect(mcpCreate.status).toBe(201);
-    srv.ctx.db.updateMcpServer(mcpCreate.data.server.id, {
-      discoveredToolsJson: JSON.stringify([{ name: 'safe_fetch', description: 'Safe fetch' }]),
+    const wait = (type: string) => alice.waitForFrame((f) => f.kind === 'event' &&
+      f.event?.type === type && f.event?.runId === sent.data.run.id);
+    const approval = (await wait('permission.requested')).event!.payload as {
+      permission: { id: string; options: Array<{ optionId: string; kind: string }>; alwaysAllowRule: string | null };
+    };
+    expect(approval.permission.alwaysAllowRule).toBeNull();
+    expect(approval.permission.options.map((opt) => opt.optionId)).toEqual(['allow_once', 'allow_native_persist', 'reject_once']);
+    const url = `/api/chats/${chat.id}/permissions/${approval.permission.id}`;
+    for (const invalid of [{ optionId: 'allow_once', alwaysAllow: true }, { optionId: 'synthetic' }]) {
+      const rejected = await alice.request<{ error: string }>('POST', url, invalid);
+      expect(rejected.data.error).toBe('INVALID_PERMISSION_OPTION');
+      expect(rejected.status).toBe(400);
+      expect(srv.ctx.db.getPermission(userId, approval.permission.id)?.status).toBe('pending');
+    }
+    expect((await alice.request('POST', url, { optionId: 'allow_native_persist' })).status).toBe(200);
+    const completed = (await wait('run.finished')).event!.payload as { message: { contentText: string } };
+    expect(completed.message.contentText).toContain('optionId=allow_native_persist');
+    expect(fs.readFileSync(settingsPath)).toEqual(settingsBefore);
+
+    const unknown = await alice.request<{ run: { id: string } }>('POST', `/api/chats/${chat.id}/messages`, {
+      text: '[UNTRACKED_CHILD_APPROVAL]',
     });
-
-    const chatRes = await alice.request<{ chat: { id: string; workspaceDir: string } }>(
-      'POST',
-      '/api/chats',
-      { title: 'Always Allow Chat Test' }
-    );
-    const chatId = chatRes.data.chat.id;
-    const workspaceDir = chatRes.data.chat.workspaceDir;
-
-    // A) File write without native allow_always must NOT synthesize write_file(...) rule
-    await alice.request('POST', `/api/chats/${chatId}/messages`, {
-      text: 'Run [PERMISSION]',
-    });
-    const permFrame = await alice.waitForFrame(
-      (f) => f.kind === 'event' && (f.event as { type: string }).type === 'permission.requested'
-    );
-    const perm = (
-      permFrame.event as { payload?: { permission?: { id: string; alwaysAllowRule?: string | null } } }
-    ).payload?.permission;
-    expect(perm?.id).toBeTruthy();
-    expect(perm?.alwaysAllowRule).toBeNull();
-
-    const resolveRes = await alice.request('POST', `/api/chats/${chatId}/permissions/${perm!.id}`, {
-      optionId: 'allow_once',
-      alwaysAllow: true,
-    });
-    expect(resolveRes.status).toBe(200);
-    await alice.waitForFrame(
-      (f) => f.kind === 'event' && (f.event as { type: string }).type === 'run.finished'
-    );
-    expect(fs.existsSync(path.join(workspaceDir, 'created-by-tool.md'))).toBe(true);
-    const profileAfterWrite = srv.ctx.db.getAgyProfile(userId)!;
-    expect(getAgyPermissionRules(profileAfterWrite.profileDir).allow).not.toContain('write_file(created-by-tool.md)');
-
-    // B) Verified known MCP server + tool derives mcp(known_mcp/safe_fetch) and persists on explicit Always Allow
-    const mcpRun = await alice.request<{ run: { id: string } }>('POST', `/api/chats/${chatId}/messages`, {
-      text: '[MCP_PERMISSION]',
-    });
-    const mcpPermFrame = await alice.waitForFrame(
-      (f) =>
-        f.kind === 'event' &&
-        (f.event as { type: string; runId: string }).type === 'permission.requested' &&
-        (f.event as { runId: string }).runId === mcpRun.data.run.id
-    );
-    const mcpPerm = (
-      mcpPermFrame.event as { payload?: { permission?: { id: string; alwaysAllowRule?: string | null } } }
-    ).payload?.permission;
-    expect(mcpPerm?.alwaysAllowRule).toBe('mcp(known_mcp/safe_fetch)');
-
-    const mcpResolve = await alice.request('POST', `/api/chats/${chatId}/permissions/${mcpPerm!.id}`, {
-      optionId: 'allow_once',
-      alwaysAllow: true,
-    });
-    expect(mcpResolve.status).toBe(200);
-    await alice.waitForFrame(
-      (f) =>
-        f.kind === 'event' &&
-        (f.event as { type: string; payload?: { run?: { id: string } } }).type === 'run.finished' &&
-        (f.event as { payload?: { run?: { id: string } } }).payload?.run?.id === mcpRun.data.run.id
-    );
-
-    const profileAfterMcp = srv.ctx.db.getAgyProfile(userId)!;
-    expect(getAgyPermissionRules(profileAfterMcp.profileDir).allow).toContain('mcp(known_mcp/safe_fetch)');
-    expect(JSON.parse(srv.ctx.db.getMcpServerById(mcpCreate.data.server.id)!.alwaysAllowToolsJson)).toContain('safe_fetch');
-
+    const afterUnknown = await alice.waitForFrame((frame) => frame.kind === 'event' &&
+      frame.event?.type === 'run.finished' && frame.event?.runId === unknown.data.run.id);
+    expect((afterUnknown.event!.payload as { message: { contentText: string } }).message.contentText)
+      .toContain('Untracked approval: protocol error');
+    expect(srv.ctx.db.listPendingPermissionsForChat(userId, chat.id)).toEqual([]);
     alice.closeWs();
   });
 
   it('supports interaction_* questions, ACP elicitation form/url modes, completion, cancel, and recovery', async () => {
-    const srv = await createTestServer();
+    const srv = await createTestServer({ allowPrivateMcpUrls: true });
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {
@@ -942,12 +782,13 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     srv.ctx.db.recoverInterruptedRuns();
     expect(srv.ctx.db.getElicitation(userId, 'elicit-recover-1')?.status).toBe('cancelled');
 
-    // 6) Selecting a reject option with alwaysAllow=true must NOT persist alwaysAllowRule
+    // 6) Relay native rejection exactly, without changing permission settings.
     const rejectMcp = await alice.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'known_mcp',
       scope: 'profile',
       transport: 'http',
-      url: 'https://example.com/mcp',
+      // The mock ACP records registration but makes no MCP connection.
+      url: 'http://127.0.0.1:4999/mcp',
     });
     expect(rejectMcp.status).toBe(201);
     srv.ctx.db.updateMcpServer(rejectMcp.data.server.id, {
@@ -966,10 +807,9 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const rPerm = (
       rPermFrame.event as { payload: { permission: { id: string; alwaysAllowRule?: string | null } } }
     ).payload.permission;
-    expect(rPerm.alwaysAllowRule).toBe('mcp(known_mcp/safe_fetch)');
+    expect(rPerm.alwaysAllowRule).toBeNull();
     const rejectRes = await alice.request('POST', `/api/chats/${chatId}/permissions/${rPerm.id}`, {
       optionId: 'reject_once',
-      alwaysAllow: true,
     });
     expect(rejectRes.status).toBe(200);
     await alice.waitForFrame(
@@ -988,7 +828,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alicebgelicit', 'user:alice-bg-elicit');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alicebgelicit', 'user:alice-bg-elicit');
     await alice.connectWs();
 
     const chatRes = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {

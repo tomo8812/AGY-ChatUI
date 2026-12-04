@@ -7,6 +7,10 @@ on:
   pull_request:
     branches:
       - main
+      - feat/artifact-platform-pr1
+      - feat/artifact-platform-pr2
+      - feat/artifact-platform-pr3a-chat
+      - feat/artifact-platform-pr3b
   workflow_dispatch:
     inputs:
       bump:
@@ -34,7 +38,11 @@ jobs:
     name: Typecheck, Test & Build Bundle
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+      release_version: ${{ steps.ver.outputs.version }}
+      previous_tag: ${{ steps.ver.outputs.prev_tag }}
 
     steps:
       - name: Checkout repository with full history & tags
@@ -79,53 +87,112 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
           VITE_APP_COMMIT_SHA: ${{ steps.ver.outputs.short_sha }}
-        run: |
-          npm run build
-          node scripts/version.mjs stamp-sw \
-            --file web/dist/sw.js \
-            --version "${{ steps.ver.outputs.version }}" \
-            --sha "${{ steps.ver.outputs.short_sha }}"
+        run: npm run build
 
-      - name: Run automated test suite
-        run: npm test
+      - name: Compute environment cache keys
+        id: env-keys
+        run: |
+          UBUNTU_CODENAME="$(lsb_release -cs)"
+          PY_VERSION="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+          APT_PKGS="libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils pandoc qpdf ffmpeg librsvg2-bin"
+          PY_PKGS="lxml openpyxl python-docx python-pptx pillow pypdf reportlab"
+          APT_HASH="$(printf '%s\n' "$APT_PKGS" "$(sha256sum scripts/ci-apt-cache.sh)" | sha256sum | cut -c1-16)"
+          PY_DEPS_HASH="$(printf '%s' "$PY_PKGS" | sha256sum | cut -c1-16)"
+          {
+            echo "ubuntu_codename=${UBUNTU_CODENAME}"
+            echo "py_version=${PY_VERSION}"
+            echo "apt_hash=${APT_HASH}"
+            echo "py_deps_hash=${PY_DEPS_HASH}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore APT .deb archives (server doc runtime)
+        id: apt-cache-server
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/apt-archives-server-doc
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-${{ steps.env-keys.outputs.apt_hash }}-
+          restore-keys: |
+            apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-${{ steps.env-keys.outputs.apt_hash }}-
+            apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-
+
+      - name: Cache Python document test venv
+        id: py-venv-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/agy-doc-venv
+            ~/.cache/pip
+          key: py-doc-venv-${{ runner.os }}-${{ steps.env-keys.outputs.py_version }}-${{ steps.env-keys.outputs.py_deps_hash }}
+          restore-keys: |
+            py-doc-venv-${{ runner.os }}-${{ steps.env-keys.outputs.py_version }}-
+
+      - name: Cache SmartArt test fixture
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/agy-test-fixtures
+          key: smartart-fixture-v1
+
+      - name: Setup Python document test runtime
+        id: setup-server-doc
+        run: |
+          BEFORE_HASH="$(find "$HOME/.cache/apt-archives-server-doc" -maxdepth 1 -name '*.deb' -printf '%f\n' 2>/dev/null | sort | sha256sum | cut -c1-12)"
+          bash scripts/ci-apt-cache.sh prepare "$HOME/.cache/apt-archives-server-doc"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils pandoc qpdf ffmpeg librsvg2-bin
+          bash scripts/ci-apt-cache.sh sync "$HOME/.cache/apt-archives-server-doc"
+          AFTER_HASH="$(find "$HOME/.cache/apt-archives-server-doc" -maxdepth 1 -name '*.deb' -printf '%f\n' 2>/dev/null | sort | sha256sum | cut -c1-12)"
+          {
+            echo "debs_hash=${AFTER_HASH}"
+            if [ "$BEFORE_HASH" != "$AFTER_HASH" ] || [ -z "${{ steps.apt-cache-server.outputs.cache-matched-key }}" ]; then
+              echo "apt_changed=true"
+            else
+              echo "apt_changed=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
+          if [ "${{ steps.py-venv-cache.outputs.cache-hit }}" != "true" ] || [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
+            if [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
+              python3 -m venv "$HOME/.cache/agy-doc-venv"
+            fi
+            "$HOME/.cache/agy-doc-venv/bin/pip" install --quiet lxml openpyxl python-docx python-pptx pillow pypdf reportlab
+          fi
+
+      - name: Save updated APT .deb archives (server doc runtime)
+        if: steps.setup-server-doc.outputs.apt_changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/apt-archives-server-doc
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-server-doc-${{ steps.env-keys.outputs.apt_hash }}-${{ steps.setup-server-doc.outputs.debs_hash }}
+
+      - name: Run automated test suite and verify server acceptance
+        run: |
+          node --test scripts/check-acceptance-report.test.mjs scripts/check-deployment-workflow.test.mjs scripts/test-apply-bundle.mjs scripts/test-auto-update-activation.mjs scripts/test-runtime-release-publication.mjs
+          ARTIFACT_DOC_PYTHON="$HOME/.cache/agy-doc-venv/bin/python" npm --workspace=server test -- \
+            --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/agy-server-tests.json"
+          node scripts/check-acceptance-report.mjs server "$RUNNER_TEMP/agy-server-tests.json"
+
+      - name: Round-trip real document fixtures
+        run: |
+          mkdir -p "$HOME/.cache/agy-test-fixtures"
+          if [ ! -s "$HOME/.cache/agy-test-fixtures/smartart-simple.pptx" ]; then
+            curl --fail --silent --show-error --retry 3 \
+              https://raw.githubusercontent.com/apache/poi/cc7fcdfab3aad498c568ac6a562a48bd82df4030/test-data/slideshow/smartart-simple.pptx \
+              -o "$HOME/.cache/agy-test-fixtures/smartart-simple.pptx"
+          fi
+          AGY_TEST_SMARTART_FILE="$HOME/.cache/agy-test-fixtures/smartart-simple.pptx" \
+            "$HOME/.cache/agy-doc-venv/bin/python" server/tests/run_doc_worker_tests.py
 
       - name: Package self-contained runtime bundle
+        env:
+          RELEASE_VERSION: ${{ steps.ver.outputs.version }}
+          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
         run: |
-          rm -rf .bundle-stage antigravity-chat-bundle.tar.gz antigravity-chat-bundle.tar.gz.sha256 BUILD_INFO.json
-          mkdir -p .bundle-stage/server .bundle-stage/web .bundle-stage/scripts
+          skills_dir="$(mktemp -d "$RUNNER_TEMP/agy-skills.XXXXXXXX")"
+          trap 'rm -rf "$skills_dir"' EXIT
+          node scripts/fetch-anthropic-skills.mjs --out "$skills_dir"
+          bash scripts/package-runtime-bundle.sh . "$skills_dir" "$RELEASE_VERSION" "$RELEASE_TAG" "$GITHUB_SHA"
 
-          cp package.json package-lock.json .bundle-stage/
-          cp server/package.json .bundle-stage/server/
-          cp web/package.json .bundle-stage/web/
-          cp scripts/version.mjs .bundle-stage/scripts/
-          cp -r server/dist .bundle-stage/server/
-          cp -r server/scripts .bundle-stage/server/
-          cp -r web/dist .bundle-stage/web/
-          cp -r deploy .bundle-stage/
-
-          # Dynamically fetch latest Anthropic document skills (docx, pptx, xlsx, pdf) at build time
-          node scripts/fetch-anthropic-skills.mjs --out .bundle-stage/builtin-skills
-
-          # Install ONLY pure-JS production deps for server (~41MB, zero native C++ addons)
-          npm --prefix .bundle-stage ci --omit=dev --workspace=server --no-audit --no-fund
-
-          # Stamp resolved release version into packaged manifests & BUILD_INFO.json
-          node scripts/version.mjs stamp-manifests \
-            --dir .bundle-stage \
-            --version "${{ steps.ver.outputs.version }}"
-
-          node scripts/version.mjs write-build-info \
-            --out .bundle-stage/BUILD_INFO.json \
-            --version "${{ steps.ver.outputs.version }}" \
-            --tag "${{ steps.ver.outputs.release_tag }}" \
-            --sha "${GITHUB_SHA}" \
-            --files ".bundle-stage/web/dist/index.html,.bundle-stage/web/dist/sw.js,.bundle-stage/server/dist/app.js"
-
-          cp .bundle-stage/BUILD_INFO.json BUILD_INFO.json
-          tar -czf antigravity-chat-bundle.tar.gz -C .bundle-stage .
-          sha256sum antigravity-chat-bundle.tar.gz > antigravity-chat-bundle.tar.gz.sha256
-          ls -lh antigravity-chat-bundle.tar.gz
-          cat BUILD_INFO.json
+      - name: Verify packaged runtime from a fresh install
+        run: node scripts/verify-runtime-bundle.mjs .
 
       - name: Upload workflow bundle artifact
         uses: actions/upload-artifact@v4
@@ -138,71 +205,21 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      - name: Publish versioned GitHub Release
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
-          RELEASE_VERSION: ${{ steps.ver.outputs.version }}
-          PREV_TAG: ${{ steps.ver.outputs.prev_tag }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          BUILD_ID="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("BUILD_INFO.json","utf8")).buildId)')"
-
-          # Create & push annotated SemVer git tag (vX.Y.Z)
-          if ! git ls-remote --tags origin "refs/tags/${RELEASE_TAG}" | grep -q "refs/tags/${RELEASE_TAG}"; then
-            git tag -a "${RELEASE_TAG}" "${GITHUB_SHA}" -m "Release ${RELEASE_TAG}"
-            git push origin "refs/tags/${RELEASE_TAG}"
-          fi
-
-          rm -f generated_notes.md release_notes.md
-          if [ -n "${PREV_TAG}" ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-              -f tag_name="${RELEASE_TAG}" \
-              -f target_commitish="${GITHUB_SHA}" \
-              -f previous_tag_name="${PREV_TAG}" \
-              --jq '.body' > generated_notes.md || true
-          fi
-
-          node scripts/version.mjs notes \
-            --version "${RELEASE_VERSION}" \
-            --tag "${RELEASE_TAG}" \
-            --prev-tag "${PREV_TAG}" \
-            --sha "${GITHUB_SHA}" \
-            --build-id "${BUILD_ID}" \
-            --generated-file generated_notes.md \
-            --out release_notes.md
-
-          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release edit "${RELEASE_TAG}" \
-              --target "${GITHUB_SHA}" \
-              --title "${RELEASE_TAG}" \
-              --notes-file release_notes.md \
-              --latest
-            gh release upload "${RELEASE_TAG}" \
-              antigravity-chat-bundle.tar.gz \
-              antigravity-chat-bundle.tar.gz.sha256 \
-              BUILD_INFO.json \
-              --clobber
-          else
-            gh release create "${RELEASE_TAG}" \
-              antigravity-chat-bundle.tar.gz \
-              antigravity-chat-bundle.tar.gz.sha256 \
-              BUILD_INFO.json \
-              --verify-tag \
-              --title "${RELEASE_TAG}" \
-              --notes-file release_notes.md \
-              --latest
-          fi
-
   ui-layout-test:
-    name: UI Layout & Content Zoom Inspection (Chromium + WebKit)
+    name: UI Layout & Content Zoom Inspection (${{ matrix.label }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: pc-chromium
+            browser: chromium
+            label: PC Chromium
+          - project: iphone-webkit
+            browser: webkit
+            label: iPhone WebKit
 
     steps:
       - name: Checkout repository
@@ -217,41 +234,195 @@ jobs:
       - name: Install workspace dependencies
         run: npm ci
 
-      - name: Cache Playwright browsers
+      - name: Compute environment cache keys
+        id: env-keys
+        run: |
+          UBUNTU_CODENAME="$(lsb_release -cs)"
+          PW_VERSION="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
+          PY_VERSION="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+          APT_PKGS="${{ matrix.browser }}:${PW_VERSION}:libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils"
+          PY_PKGS="lxml openpyxl python-docx python-pptx pillow pypdf reportlab"
+          APT_HASH="$(printf '%s\n' "$APT_PKGS" "$(sha256sum scripts/ci-apt-cache.sh)" | sha256sum | cut -c1-16)"
+          PY_DEPS_HASH="$(printf '%s' "$PY_PKGS" | sha256sum | cut -c1-16)"
+          {
+            echo "ubuntu_codename=${UBUNTU_CODENAME}"
+            echo "pw_version=${PW_VERSION}"
+            echo "py_version=${PY_VERSION}"
+            echo "apt_hash=${APT_HASH}"
+            echo "py_deps_hash=${PY_DEPS_HASH}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browser (${{ matrix.browser }})
         id: playwright-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ steps.env-keys.outputs.pw_version }}
 
-      - name: Install Playwright Chromium & WebKit
+      - name: Restore APT .deb archives (UI ${{ matrix.browser }})
+        id: apt-cache-ui
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/apt-archives-ui-${{ matrix.browser }}
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-${{ steps.env-keys.outputs.apt_hash }}-
+          restore-keys: |
+            apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-${{ steps.env-keys.outputs.apt_hash }}-
+            apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-
+
+      - name: Cache Python document test venv
+        id: py-venv-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/agy-doc-venv
+            ~/.cache/pip
+          key: py-doc-venv-${{ runner.os }}-${{ steps.env-keys.outputs.py_version }}-${{ steps.env-keys.outputs.py_deps_hash }}
+          restore-keys: |
+            py-doc-venv-${{ runner.os }}-${{ steps.env-keys.outputs.py_version }}-
+
+      - name: Cache real document E2E fixtures
+        id: fixtures-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/agy-e2e-fixtures
+          key: e2e-fixtures-${{ runner.os }}-${{ hashFiles('e2e/prototype/make-fixtures.py') }}
+
+      - name: Setup Playwright (${{ matrix.browser }}), OS runtime & document fixtures
+        id: setup-ui-env
         run: |
+          BEFORE_HASH="$(find "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}" -maxdepth 1 -name '*.deb' -printf '%f\n' 2>/dev/null | sort | sha256sum | cut -c1-12)"
+          bash scripts/ci-apt-cache.sh prepare "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}"
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
-            npx playwright install --with-deps chromium webkit
+            npx playwright install --with-deps ${{ matrix.browser }}
           else
-            npx playwright install-deps chromium webkit
+            npx playwright install-deps ${{ matrix.browser }}
           fi
+          sudo apt-get install -y --no-install-recommends libreoffice-calc libreoffice-impress libreoffice-writer poppler-utils
+          bash scripts/ci-apt-cache.sh sync "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}"
+          AFTER_HASH="$(find "$HOME/.cache/apt-archives-ui-${{ matrix.browser }}" -maxdepth 1 -name '*.deb' -printf '%f\n' 2>/dev/null | sort | sha256sum | cut -c1-12)"
+          {
+            echo "debs_hash=${AFTER_HASH}"
+            if [ "$BEFORE_HASH" != "$AFTER_HASH" ] || [ -z "${{ steps.apt-cache-ui.outputs.cache-matched-key }}" ]; then
+              echo "apt_changed=true"
+            else
+              echo "apt_changed=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "${{ steps.py-venv-cache.outputs.cache-hit }}" != "true" ] || [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
+            if [ ! -x "$HOME/.cache/agy-doc-venv/bin/python" ]; then
+              python3 -m venv "$HOME/.cache/agy-doc-venv"
+            fi
+            "$HOME/.cache/agy-doc-venv/bin/pip" install --quiet lxml openpyxl python-docx python-pptx pillow pypdf reportlab
+          fi
+
+          mkdir -p "${RUNNER_TEMP}/pr3a-runtime"
+          ln -sfn "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" "${RUNNER_TEMP}/pr3a-runtime/playwright"
+          ln -sfn "$HOME/.cache/agy-doc-venv" "${RUNNER_TEMP}/pr3a-runtime/venv"
+
+          if [ "${{ steps.fixtures-cache.outputs.cache-hit }}" != "true" ] || [ ! -f "$HOME/.cache/agy-e2e-fixtures/sample.pptx" ]; then
+            rm -rf "$HOME/.cache/agy-e2e-fixtures"
+            "$HOME/.cache/agy-doc-venv/bin/python" e2e/prototype/make-fixtures.py "$HOME/.cache/agy-e2e-fixtures"
+          fi
+
+          echo "AGY_PR3A_RUNTIME_DIR=${RUNNER_TEMP}/pr3a-runtime" >> "$GITHUB_ENV"
+          echo "AGY_PR3A_FIXTURE_DIR=$HOME/.cache/agy-e2e-fixtures" >> "$GITHUB_ENV"
+
+      - name: Save updated APT .deb archives (UI ${{ matrix.browser }})
+        if: steps.setup-ui-env.outputs.apt_changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/apt-archives-ui-${{ matrix.browser }}
+          key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-${{ steps.env-keys.outputs.apt_hash }}-${{ steps.setup-ui-env.outputs.debs_hash }}
 
       - name: Build web production bundle
         run: npm --workspace=web run build
 
-      - name: Run mechanical UI layout & zoom tests
-        run: npm run test:ui
+      - name: Run product actor acceptance
+        env:
+          AGY_PR3A_PROFILE: full
+        run: |
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/agy-browser-tests.json"
+          npx playwright test 'acceptance-.*\.spec\.ts' --project=${{ matrix.project }} \
+            --workers=1 --retries=0 --reporter=list,html,json
+          node scripts/check-acceptance-report.mjs browser "$PLAYWRIGHT_JSON_OUTPUT_FILE" "${{ matrix.project }}"
+
+      - name: Run mechanical UI layout, zoom & real-file integration tests
+        env:
+          AGY_PR3A_PROFILE: full
+          AGY_PLAYWRIGHT_LEGACY_ONLY: '1'
+        run: npx playwright test --project=${{ matrix.project }}
+
+      - name: Upload browser verification captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-verification-captures-${{ matrix.project }}
+          path: |
+            test-results/**/*.png
+            test-results/**/real-file-evidence.json
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-ui-layout-report
+          name: playwright-ui-layout-report-${{ matrix.project }}
           path: |
             playwright-report/
             test-results/
           retention-days: 7
           if-no-files-found: ignore
 
+  publish-release:
+    name: Publish only a verified release
+    needs: [ci, ui-layout-test]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: antigravity-chat-bundle
+          path: .
+
+      - name: Publish versioned GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.ci.outputs.release_tag }}
+          RELEASE_VERSION: ${{ needs.ci.outputs.release_version }}
+          PREV_TAG: ${{ needs.ci.outputs.previous_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/publish-runtime-release.sh . canonical-bundle
+
+      - name: Verify the canonical archive selected for deployment
+        run: node scripts/verify-runtime-bundle.mjs canonical-bundle
+
+      - name: Upload canonical deployment bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: canonical-deployment-bundle
+          path: canonical-bundle/
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
   deploy-tailscale:
     name: Push Deploy to Oracle VM via Tailscale
-    needs: [ci, ui-layout-test]
+    needs: [publish-release]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.ENABLE_TAILSCALE_DEPLOY == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -267,7 +438,7 @@ jobs:
       - name: Download prebuilt bundle
         uses: actions/download-artifact@v4
         with:
-          name: antigravity-chat-bundle
+          name: canonical-deployment-bundle
           path: bundle
 
       - name: Connect ephemeral runner to Tailscale
@@ -316,4 +487,4 @@ jobs:
             "${TARGET}:/tmp/acy-deploy/"
 
           ssh "${SSH_OPTS[@]}" "${TARGET}" \
-            "sudo -n bash /tmp/acy-deploy/apply-bundle.sh /tmp/acy-deploy/antigravity-chat-bundle.tar.gz --sha256 /tmp/acy-deploy/antigravity-chat-bundle.tar.gz.sha256 && rm -rf /tmp/acy-deploy"
+            "sudo -n bash /tmp/acy-deploy/apply-bundle.sh /tmp/acy-deploy/antigravity-chat-bundle.tar.gz --require-service --sha256 /tmp/acy-deploy/antigravity-chat-bundle.tar.gz.sha256 && rm -rf /tmp/acy-deploy"

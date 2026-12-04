@@ -4,11 +4,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { normalizeClientLinkReference } from '../../web/src/utils/viewerCache';
 import { afterEach, describe, expect, it } from 'vitest';
-import { getChatBrainHostDir } from '../src/acp/env-isolation.js';
+import { ensurePerChatHomeDir, getChatBrainHostDir } from '../src/acp/env-isolation.js';
+import { ArtifactService } from '../src/artifacts/artifact-service.js';
+import { loadConfig } from '../src/config.js';
 import { AppDatabase } from '../src/db/database.js';
 import { normalizeLinkCandidatePath, resolveArtifactFile, resolveAuthorizedChatFileReference } from '../src/files/link-resolver.js';
+import { SyncHub } from '../src/sync/hub.js';
 import type { ArtifactRecord } from '../src/types.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -25,7 +28,7 @@ describe('native and legacy file links', () => {
     }
   });
 
-  it('resolves the current chat scratch and playground aliases and keeps their files isolated', () => {
+  it('resolves the current chat scratch and playground aliases and keeps their files isolated', async () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-native-links-'));
     const db = new AppDatabase(':memory:');
     cleanups.push(() => {
@@ -44,7 +47,9 @@ describe('native and legacy file links', () => {
     };
     const chat = createChat('chat');
     const other = createChat('other');
-    const resolve = (chatId: string, reference: string) => resolveAuthorizedChatFileReference({ db, userId, chatId, reference });
+    const artifactService = new ArtifactService(loadConfig({ dataRoot: temp }), db, new SyncHub(db));
+    const resolve = (chatId: string, reference: string) =>
+      resolveAuthorizedChatFileReference({ artifactService, db, userId, chatId, reference });
 
     for (const kind of ['scratch', 'playground']) {
       const root = path.join(profile, `.chat-${kind}`, path.basename(chat.workspaceDir));
@@ -54,17 +59,17 @@ describe('native and legacy file links', () => {
       fs.writeFileSync(file, kind);
       const sandboxPath = `/home/sandbox/.gemini/antigravity/${kind}/`;
       const encoded = filename.split('/').map(encodeURIComponent).join('/');
-      const first = resolve(chat.id, `file://${sandboxPath}${encoded}`)!.artifact;
+      const first = (await resolve(chat.id, `file://${sandboxPath}${encoded}`))!.artifact;
       expect(first.relPath).toBe(`/home/sandbox/.gemini/${kind}/${filename}`);
       for (const reference of [file, `${sandboxPath}${encoded}`, `~/.gemini/jetski/${kind}/${filename}`]) {
-        expect(resolve(chat.id, reference)?.artifact.id).toBe(first.id);
-        expect(resolve(other.id, reference)).toBeNull();
+        expect((await resolve(chat.id, reference))?.artifact.id).toBe(first.id);
+        expect(await resolve(other.id, reference)).toBeNull();
       }
       const otherRoot = path.join(profile, `.chat-${kind}`, path.basename(other.workspaceDir));
       fs.symlinkSync(root, otherRoot);
-      expect(resolve(other.id, `${sandboxPath}${encoded}`)).toBeNull();
+      expect(await resolve(other.id, `${sandboxPath}${encoded}`)).toBeNull();
       fs.symlinkSync(file, path.join(chat.workspaceDir, 'outside.md'));
-      expect(resolve(chat.id, '/workspace/outside.md')).toBeNull();
+      expect(await resolve(chat.id, '/workspace/outside.md')).toBeNull();
       fs.unlinkSync(path.join(chat.workspaceDir, 'outside.md'));
       expect(resolveArtifactFile(db, chat, first)?.absPath).toBe(file);
     }
@@ -73,8 +78,8 @@ describe('native and legacy file links', () => {
   it('serves a file listed in generated through the screenshot link without requiring the brain source', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
     const createChat = async () => (await alice.request<{ chat: { id: string; workspaceDir: string } }>(
       'POST', '/api/chats', { title: 'Generated file link' }
     )).data.chat;
@@ -133,7 +138,7 @@ describe('native and legacy file links', () => {
   it('preserves uploaded filenames, MIME types and preview kinds when refreshing by ID or path', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const chat = (await alice.request<{ chat: { id: string; workspaceDir: string } }>(
       'POST', '/api/chats', { title: 'Attachment refresh' }
     )).data.chat;
@@ -166,7 +171,7 @@ describe('native and legacy file links', () => {
   it('keeps every streamed Markdown reference resolvable and delta offsets contiguous', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs();
     cleanups.push(() => alice.closeWs());
     const chat = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Stream links' })).data.chat;
@@ -229,8 +234,8 @@ describe('native and legacy file links', () => {
   it('resolves non-sensitive user profile files while blocking secrets, other chats, and other profiles', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
-    const { client: alice, userId: aliceId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob, userId: bobId } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice, userId: aliceId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob, userId: bobId } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
 
     const aliceChat = (await alice.request<{ chat: { id: string; workspaceDir: string } }>(
       'POST', '/api/chats', { title: 'Alice skills' }
@@ -379,11 +384,7 @@ describe('native and legacy file links', () => {
     fs.mkdirSync(path.dirname(chatOnlyFile), { recursive: true });
     fs.writeFileSync(chatOnlyFile, '# Chat Home Only');
     fs.writeFileSync(shadowedMemo, '# Chat Home Shadowed Memo');
-    const chatHomeGeminiConfig = path.join(aliceChatHome, '.gemini', 'config');
-    if (!fs.existsSync(chatHomeGeminiConfig)) {
-      fs.mkdirSync(path.dirname(chatHomeGeminiConfig), { recursive: true });
-      fs.symlinkSync(path.join(aliceProfile, '.gemini', 'config'), chatHomeGeminiConfig);
-    }
+    ensurePerChatHomeDir(aliceProfile, aliceChat.workspaceDir);
 
     const chatOnlyRes = await resolveAlice(`file://${chatOnlyFile}`);
     expect(chatOnlyRes.status).toBe(200);
@@ -416,7 +417,7 @@ describe('native and legacy file links', () => {
     expect((await resolveAlice(`file://${path.join(aliceChatHome, 'notes', 'home-only.md')}`)).status).toBe(404);
 
     const viaChatHomeSkill = await resolveAlice(
-      `file://${path.join(aliceChatHome, '.gemini', 'config', 'skills', 'algorithmic-art', 'SKILL.md')}`
+      `file://${path.join(aliceChatHome, '.gemini', 'antigravity', 'skills', 'algorithmic-art', 'SKILL.md')}`
     );
     expect(viaChatHomeSkill.status).toBe(200);
     expect(viaChatHomeSkill.data.artifact.id).toBe(fromFileUri.data.artifact.id);

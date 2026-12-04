@@ -6,6 +6,7 @@ import type { AcpClientManager } from '../acp/client-manager.js';
 import { authenticateRequest } from '../auth/session.js';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
+import { BUILTIN_ARTIFACT_TOOLS } from '../mcp/builtin-artifact-mcp.js';
 import { McpService, McpValidationError } from '../mcp/mcp-service.js';
 import type { McpScope } from '../types.js';
 import { requireAuth, type RouteDeps } from './auth-routes.js';
@@ -357,6 +358,21 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
       await acp.stopIdleWorkersForChats(target.ownerUserId, [target.chatId]);
     }
   };
+
+  app.get('/api/mcp/builtin-artifact', async (req, reply) => {
+    const session = requireAdmin(req, reply, db);
+    if (!session) return;
+    return { required: true, tools: Object.entries(BUILTIN_ARTIFACT_TOOLS).map(([name, label]) => ({ name, label })) };
+  });
+
+  app.put('/api/mcp/builtin-artifact', async (req, reply) => {
+    const session = requireAdmin(req, reply, db);
+    if (!session) return;
+    return reply.code(405).header('Allow', 'GET, HEAD').send({
+      error: 'BUILTIN_MCP_READONLY',
+      message: '内蔵の成果物ツールは常に提供されます。実行の許可・拒否は Antigravity の設定で変更してください。',
+    });
+  });
 
   app.get('/api/mcp/servers', async (req, reply) => {
     const session = requireAdmin(req, reply, db);

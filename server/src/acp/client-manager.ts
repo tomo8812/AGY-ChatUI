@@ -29,13 +29,19 @@ import {
   type SessionUpdate,
   type ToolCall,
 } from '@agentclientprotocol/sdk';
+import type { ArtifactService } from '../artifacts/artifact-service.js';
+import { ArtifactError } from '../artifacts/errors.js';
 import type { AppConfig } from '../config.js';
-import type { AppDatabase } from '../db/database.js';
+import type { AppDatabase, WorkspaceHandoffRecord } from '../db/database.js';
 import { decryptSmallSecret } from '../auth/password.js';
 import {
   captureWorkspaceSnapshot,
+  recordWorkspaceWriteEvidence,
   syncWorkspaceChangesAsArtifacts,
+  workspaceEvidenceKey,
+  type WorkspaceAttribution,
   type WorkspaceSnapshot,
+  type WorkspaceWriteEvidence,
 } from '../files/artifacts.js';
 import {
   detectContentFileType,
@@ -43,6 +49,7 @@ import {
   normalizeLinkCandidatePath,
   resolveArtifactFile,
   resolveAuthorizedChatFileReference,
+  resolveChatFileForReference,
 } from '../files/link-resolver.js';
 import {
   detectMimeAndPreviewKind,
@@ -60,123 +67,127 @@ import type { SyncHub } from '../sync/hub.js';
 import type {
   AcpConfigOption,
   AcpSelectOption,
+  AgyProfile,
+  ArtifactRecord,
   AttachmentRef,
   AvailableCommandItem,
   ChatRecord,
   ElicitationContentValue,
   ElicitationFormSchema,
   MessageActivity,
+  MessageRecord,
   PendingElicitationRecord,
   PendingPermissionRecord,
   SessionMessageItem,
   SubagentActivityItem,
+  SyncEventEnvelope,
   ToolCallItem,
 } from '../types.js';
+import { BuiltinReadinessError } from './builtin-readiness.js';
+import { assertPackagedBuiltinSkills } from '../skills/builtin-skills.js';
 import type { SkillService } from '../skills/skill-service.js';
 import type { McpService } from '../mcp/mcp-service.js';
 import { temporaryMcpPermissionResponse } from './temporary-mcp-permission-compat.js';
 import {
+  assertChatBuiltinProjection,
   buildAgyCommandSpec,
   probeBwrapSandbox,
   SANDBOX_HOME_MOUNT,
   SANDBOX_WORKSPACE_MOUNT,
 } from './env-isolation.js';
 import {
-  addAgyAllowPermissionRule,
   AGY_AGENT_MODES,
-  formatMcpPermissionRule,
   getAgyAgentMode,
-  isValidAgyPermissionRule,
 } from './profile-settings.js';
 
-export interface KnownMcpServerPermissionTarget {
-  name: string;
-  discoveredTools?: string[];
+export const WORKSPACE_RECOVERY_REQUIRED = 'WORKSPACE_RECOVERY_REQUIRED' as const;
+
+export function workspaceRecoveryError(): ArtifactError {
+  return new ArtifactError(
+    WORKSPACE_RECOVERY_REQUIRED,
+    '前の応答の成果物を復旧できていません。チャットは保持されています。サーバーの復旧状況を確認してから再試行してください。',
+    409,
+  );
 }
 
-export function deriveAgyPermissionRule(params: {
-  toolCall: ToolCallItem;
-  knownMcpServers?: Array<string | KnownMcpServerPermissionTarget>;
-  knownMcpServerNames?: string[];
-}): string | null {
-  const { toolCall } = params;
-  if (!toolCall || toolCall.toolCallId.startsWith('interaction_')) {
-    return null;
+export class SessionRestoreError extends Error {
+  public readonly code = 'SESSION_RESTORE_FAILED' as const;
+  public readonly sessionId: string;
+  public readonly detail: string;
+
+  constructor(sessionId: string, detail: string) {
+    super(`既存セッション (${sessionId}) の復元に失敗しました: ${detail}`);
+    this.name = 'SessionRestoreError';
+    this.sessionId = sessionId;
+    this.detail = detail;
   }
+}
 
-  const serverMap = new Map<string, Set<string> | null>();
-  const addKnown = (entry: string | KnownMcpServerPermissionTarget) => {
-    const rawName = typeof entry === 'string' ? entry : entry.name;
-    const cleanName = rawName.trim();
-    if (!cleanName) return;
-    const tools =
-      typeof entry === 'object' && Array.isArray(entry.discoveredTools)
-        ? entry.discoveredTools.map((t) => t.trim()).filter(Boolean)
-        : [];
-    serverMap.set(cleanName, tools.length > 0 ? new Set(tools) : null);
-  };
-  for (const s of params.knownMcpServers ?? []) addKnown(s);
-  for (const s of params.knownMcpServerNames ?? []) addKnown(s);
+export interface FailedAttachmentDetail {
+  artifactId: string;
+  filename: string | null;
+  reason: string;
+}
 
-  if (serverMap.size === 0) {
-    return null;
+export class AttachmentPrepareError extends Error {
+  public readonly code = 'ATTACHMENT_PREPARE_FAILED' as const;
+  public readonly failedAttachments: FailedAttachmentDetail[];
+
+  constructor(failedAttachments: FailedAttachmentDetail[]) {
+    const summary = failedAttachments
+      .map((item) => `「${item.filename ?? item.artifactId}」（${item.reason}）`)
+      .join('、');
+    super(`添付ファイルを準備できなかったため送信を中止しました: ${summary}`);
+    this.name = 'AttachmentPrepareError';
+    this.failedAttachments = failedAttachments;
   }
+}
 
-  const name = (toolCall.name ?? '').trim();
-  const rawObj =
-    toolCall.rawInput && typeof toolCall.rawInput === 'object' && !Array.isArray(toolCall.rawInput)
-      ? (toolCall.rawInput as Record<string, unknown>)
-      : null;
+interface WorkerStartupResources {
+  ready: boolean;
+  builtinMcp?: Awaited<ReturnType<McpService['bindBuiltinArtifactServer']>>;
+  closeConnection?: () => void;
+  closeStderr?: () => void;
+}
 
-  const firstStr = (...candidates: unknown[]): string | null => {
-    for (const c of candidates) {
-      if (typeof c === 'string' && c.trim()) return c.trim();
-    }
-    return null;
-  };
+interface ProjectSessionRefresh {
+  expectedSessionId: string | null;
+  projectId: string;
+  projectContextVersion: number;
+  prepareWorkspace: () => Promise<string[]>;
+  assertAuthorized: () => void;
+}
 
-  const matchKnownServerTool = (serverName: string, toolName: string): string | null => {
-    if (!serverMap.has(serverName) || !toolName) return null;
-    const discovered = serverMap.get(serverName) ?? null;
-    if (discovered && !discovered.has(toolName)) return null;
-    const rule = formatMcpPermissionRule(serverName, toolName);
-    return isValidAgyPermissionRule(rule) ? rule : null;
-  };
+interface SessionReplacement {
+  expectedSessionId: string | null;
+  project?: ProjectSessionRefresh;
+  syncedPaths?: string[];
+}
 
-  // 1) Explicit structured MCP metadata matching a registered known MCP server
-  const mcpServerFromInput = firstStr(
-    rawObj?.ServerName,
-    rawObj?.serverName,
-    rawObj?.mcpServer
-  );
-  const mcpToolFromInput = firstStr(
-    rawObj?.ToolName,
-    rawObj?.toolName,
-    rawObj?.mcpTool
-  );
-  if (mcpServerFromInput && mcpToolFromInput) {
-    return matchKnownServerTool(mcpServerFromInput, mcpToolFromInput);
+class BuiltinMcpStartupError extends BuiltinReadinessError {
+  constructor(reason: 'transport' | 'startup', cause?: unknown) {
+    const next = reason === 'transport'
+      ? '管理者に HTTP MCP 対応版の Antigravity へ更新を依頼し、同じチャットで再試行してください。'
+      : '少し待って同じチャットで再試行してください。繰り返す場合は管理者に内蔵 MCP の起動状況を確認してもらってください。';
+    super('BUILTIN_MCP_STARTUP_FAILED', `内蔵 Artifact MCP を準備できません。${next}`, { cause });
   }
+}
 
-  // 2) Prefixed eager MCP tool name matching an unambiguous known MCP server
-  for (const [prefix, sep] of [
-    ['mcp__', '__'],
-    ['mcp_', '_'],
-  ] as const) {
-    if (!name.startsWith(prefix)) continue;
-    const rest = name.slice(prefix.length);
-    const matches: string[] = [];
-    for (const srvName of serverMap.keys()) {
-      if (!rest.startsWith(`${srvName}${sep}`)) continue;
-      const candidateTool = rest.slice(srvName.length + sep.length);
-      const rule = matchKnownServerTool(srvName, candidateTool);
-      if (rule) matches.push(rule);
-    }
-    // Only return a rule when the known server + tool identification is completely unambiguous
-    return matches.length === 1 ? matches[0] : null;
+export class SessionResetConflictError extends Error {
+  public readonly code = 'SESSION_RESET_CONFLICT' as const;
+  public readonly reason: 'active_run' | 'session_changed' | 'session_restored';
+  public readonly currentSessionId: string | null;
+
+  constructor(
+    reason: 'active_run' | 'session_changed' | 'session_restored',
+    currentSessionId: string | null,
+    message: string
+  ) {
+    super(message);
+    this.name = 'SessionResetConflictError';
+    this.reason = reason;
+    this.currentSessionId = currentSessionId;
   }
-
-  return null;
 }
 
 export function classifySubagentToolCall(params: {
@@ -455,7 +466,10 @@ interface TrackedSubagentState {
   contentText: string;
   toolCalls: SubagentActivityItem[];
   lastActivityAt: number;
+  nativeOriginKnown?: boolean;
 }
+
+type ArtifactSyncIssue = { relPath: string | null; message: string; kind?: 'unattributed' };
 
 interface ActiveTurnBridge {
   runId: string;
@@ -471,7 +485,12 @@ interface ActiveTurnBridge {
   pendingResolvers: Map<string, (outcome: RequestPermissionResponse) => void>;
   pendingElicitationResolvers: Map<string, (resp: CreateElicitationResponse) => void>;
   beforeWorkspaceSnap: WorkspaceSnapshot;
-  emittedArtifactIds: Set<string>;
+  /** Shared disk deltas are not a source-of-truth for native origin during overlap. */
+  workspaceOverlapWith: Set<string>;
+  workspaceWriteEvidence: WorkspaceWriteEvidence;
+  artifactIds: Set<string>;
+  pendingArtifactOps: Promise<void>[];
+  backgroundSyncChain: Promise<void>;
   lastActivityAt: number;
   subagents: Map<string, TrackedSubagentState>;
   asyncSubagentToolIds: Set<string>;
@@ -508,6 +527,7 @@ interface WorkerInstance {
   stderrTail: string[];
   needsConfigReload: boolean;
   mcpConfigEpoch: number;
+  builtinMcp?: Awaited<ReturnType<McpService['bindBuiltinArtifactServer']>>;
   detachedElicitationResolvers: Map<string, (resp: CreateElicitationResponse) => void>;
   idleWaiters: Set<() => void>;
 }
@@ -521,11 +541,16 @@ export class AcpClientManager {
   private readonly userMcpConfigEpoch = new Map<string, number>();
   private readonly chatMcpConfigEpoch = new Map<string, number>();
   private readonly cleanupTimer: NodeJS.Timeout;
+  private readonly startupTimeoutMs = 20_000;
+  private readonly workspaceHandoffs = new Map<string, Promise<void>>();
+  private readonly backgroundProjectors = new Map<string, Set<Promise<void>>>();
+  private backgroundWorkspaceReady: (() => void) | undefined;
 
   constructor(
     private readonly config: AppConfig,
     private readonly db: AppDatabase,
     private readonly hub: SyncHub,
+    private readonly artifactService: ArtifactService,
     private readonly skillService?: SkillService,
     private readonly pushService?: PushNotificationService,
     private readonly mcpService?: McpService
@@ -577,6 +602,20 @@ export class AcpClientManager {
     });
   }
 
+  private waitForBackgroundWorkspaceProjection(
+    projectors: Set<Promise<void>>, abortSignal: AbortSignal,
+  ): Promise<void> {
+    abortSignal.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => reject(abortSignal.reason);
+      abortSignal.addEventListener('abort', onAbort, { once: true });
+      void Promise.allSettled(projectors).then(() => {
+        abortSignal.removeEventListener('abort', onAbort);
+        resolve();
+      });
+    });
+  }
+
   private maybeReloadIdleFlaggedWorker(w: WorkerInstance): void {
     if (this.isWorkerBusy(w)) return;
     this.notifyWorkerIdleWaiters(w);
@@ -591,6 +630,8 @@ export class AcpClientManager {
   async shutdown(): Promise<void> {
     clearInterval(this.cleanupTimer);
     await Promise.allSettled([...this.workers.keys()].map((k) => this.stopWorkerByKey(k)));
+    await Promise.allSettled(this.workspaceHandoffs.values());
+    await Promise.allSettled([...this.backgroundProjectors.values()].flatMap((work) => [...work]));
   }
 
   invalidateUserOptionsCache(userId: string): void {
@@ -659,7 +700,32 @@ export class AcpClientManager {
   }
 
   async stopChatWorker(userId: string, chatId: string): Promise<void> {
-    await this.stopWorkerByKey(`${userId}:${chatId}`);
+    const key = `${userId}:${chatId}`;
+    const starting = this.connecting.get(key);
+    await this.stopWorkerByKey(key);
+    if (starting) {
+      await starting.catch(() => {});
+      await this.stopWorkerByKey(key);
+    }
+    // Explicit deletion/refresh must not remove a workspace while its
+    // already completed ACP turn is still publishing artifacts from it.
+    await this.workspaceHandoffs.get(key)?.catch(() => {});
+    await Promise.allSettled(this.backgroundProjectors.get(key) ?? []);
+  }
+
+  hasBackgroundWorkspaceProjection(userId: string, chatId: string): boolean {
+    return this.backgroundProjectors.has(`${userId}:${chatId}`);
+  }
+
+  onBackgroundWorkspaceReady(listener: () => void): void {
+    this.backgroundWorkspaceReady = listener;
+  }
+
+  hasChatWorkerActivity(userId: string, chatId: string): boolean {
+    const key = `${userId}:${chatId}`;
+    const worker = this.workers.get(key);
+    return this.connecting.has(key) || this.workspaceHandoffs.has(key) || this.backgroundProjectors.has(key) ||
+      this.db.hasPendingWorkspaceHandoff(userId, chatId) || Boolean(worker && this.isWorkerBusy(worker));
   }
 
   async stopChatWorkerIfIdle(userId: string, chatId: string): Promise<boolean> {
@@ -679,15 +745,27 @@ export class AcpClientManager {
     const skillCommands = this.skillService
       ? this.skillService.listAvailableSkillCommands(userId, ctx)
       : [];
-    const byName = new Map<string, AvailableCommandItem>();
+    const acpByExactName = new Map<string, AvailableCommandItem>();
+    const acpLowerNames = new Set<string>();
 
+    // Preserve ACP-provided commands by their exact original name so distinct-case commands (e.g. `Foo` vs `foo`) are never collapsed.
     for (const cmd of acpCommands ?? []) {
-      byName.set(cmd.name.toLowerCase(), cmd);
+      if (!acpByExactName.has(cmd.name)) {
+        acpByExactName.set(cmd.name, cmd);
+      }
+      acpLowerNames.add(cmd.name.toLowerCase());
     }
+
+    const result: AvailableCommandItem[] = [...acpByExactName.values()];
+    const addedSkillLowerNames = new Set<string>();
     for (const sk of skillCommands) {
-      byName.set(sk.name.toLowerCase(), sk);
+      const key = sk.name.toLowerCase();
+      if (!acpLowerNames.has(key) && !addedSkillLowerNames.has(key)) {
+        addedSkillLowerNames.add(key);
+        result.push(sk);
+      }
     }
-    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return result.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   private enrichParsedOptions(
@@ -715,6 +793,8 @@ export class AcpClientManager {
     if (!profile || profile.authStatus !== 'authenticated') {
       return null;
     }
+
+    assertPackagedBuiltinSkills(profile.profileDir, this.config.builtinSkillsDir, this.config.agyMode === 'real');
 
     // Reuse an already-running worker for this user if model matches (or no preference specified)
     for (const worker of this.workers.values()) {
@@ -954,6 +1034,134 @@ export class AcpClientManager {
     }
   }
 
+  /** Read options from an existing worker without starting, resuming or modifying ACP. */
+  peekSessionOptions(userId: string, chatId: string): ParsedSessionOptions | null {
+    if (!this.db.getChat(userId, chatId)) return null;
+    return this.workers.get(`${userId}:${chatId}`)?.parsedOptions ?? null;
+  }
+
+  hasLiveWorker(userId: string, chatId: string): boolean {
+    const worker = this.workers.get(`${userId}:${chatId}`);
+    return Boolean(worker && worker.process.exitCode === null && worker.process.signalCode === null);
+  }
+
+  /** Check a read-only idempotent acknowledgement without queuing or interrupting ACP. */
+  hasReadyLiveSession(userId: string, chatId: string): boolean {
+    this.assertProjectMirrorReady(userId, chatId);
+    if (this.isWorkspaceRecoveryBlocked(userId, chatId)) throw workspaceRecoveryError();
+    if (this.db.getAgyProfile(userId)?.authStatus !== 'authenticated') throw this.workerAuthenticationRequired();
+    const worker = this.workers.get(`${userId}:${chatId}`);
+    const chat = this.db.getChat(userId, chatId);
+    if (!chat || !worker || worker.process.killed || worker.process.exitCode !== null ||
+        worker.process.signalCode !== null || worker.acpSessionId !== chat.acpSessionId ||
+        worker.needsConfigReload ||
+        worker.mcpConfigEpoch !== this.getExpectedMcpConfigEpoch(userId, chatId)) {
+      return false;
+    }
+    this.assertWorkerBuiltins(worker);
+    return true;
+  }
+
+  /** Prepare an explicit replacement without clearing the previous native session on failure. */
+  async resetChatSession(
+    userId: string,
+    chatId: string,
+    options: { expectedSessionId: string }
+  ): Promise<ChatRecord | null> {
+    const key = `${userId}:${chatId}`;
+    const chat = this.db.getChat(userId, chatId);
+    if (!chat) return null;
+
+    const expectedSessionId = options.expectedSessionId.trim();
+    if (!expectedSessionId) {
+      throw new SessionResetConflictError(
+        'session_changed',
+        chat.acpSessionId,
+        'リセット対象のセッションIDが指定されていません。'
+      );
+    }
+    if (chat.acpSessionId !== expectedSessionId) {
+      throw new SessionResetConflictError(
+        'session_changed',
+        chat.acpSessionId,
+        'セッション状態が既に更新されています。最新の状態を確認してください。'
+      );
+    }
+
+    if (this.isWorkspaceRecoveryBlocked(userId, chatId)) throw workspaceRecoveryError();
+    if (this.db.getActiveRunForChat(userId, chatId) || this.connecting.has(key) ||
+        this.workspaceHandoffs.has(key) || this.backgroundProjectors.has(key)) {
+      throw new SessionResetConflictError(
+        'active_run',
+        chat.acpSessionId,
+        'このチャットは現在実行中のため、セッションをリセットできません。'
+      );
+    }
+
+    const existing = this.workers.get(key);
+    if (existing && !existing.process.killed && existing.process.exitCode === null) {
+      if (this.isWorkerBusy(existing)) {
+        throw new SessionResetConflictError(
+          'active_run',
+          chat.acpSessionId,
+          'このチャットは現在実行中のため、セッションをリセットできません。'
+        );
+      }
+      if (existing.acpSessionId === expectedSessionId) {
+        throw new SessionResetConflictError(
+          'session_restored',
+          chat.acpSessionId,
+          'このセッションは既に別の画面で復元済みです。'
+        );
+      }
+    }
+
+    const replacement = (async () => {
+      await this.stopWorkerByKey(key);
+      return this.startWorker(userId, chatId, { expectedSessionId });
+    })().finally(() => this.connecting.delete(key));
+    this.connecting.set(key, replacement);
+    await replacement;
+    return this.db.getChat(userId, chatId);
+  }
+
+  async replaceProjectContextSession(
+    userId: string,
+    chatId: string,
+    project: ProjectSessionRefresh,
+  ): Promise<{ chat: ChatRecord; syncedPaths: string[] }> {
+    // The caller holds the scheduler's idle-context fence; no native turn or
+    // pending background task is interrupted to apply a project edit.
+    project.assertAuthorized();
+    if (this.hasChatWorkerActivity(userId, chatId) || this.db.getActiveRunForChat(userId, chatId)) {
+      throw new SessionResetConflictError('active_run', project.expectedSessionId, '処理が終わってから再試行してください。');
+    }
+    const key = `${userId}:${chatId}`;
+    const replacement: SessionReplacement = { expectedSessionId: project.expectedSessionId, project };
+    this.assertReplacementCurrent(userId, chatId, replacement);
+    const starting = (async () => {
+      await this.stopWorkerByKey(key);
+      return this.startWorker(userId, chatId, replacement);
+    })().finally(() => this.connecting.delete(key));
+    this.connecting.set(key, starting);
+    await starting;
+    return { chat: this.db.getChat(userId, chatId)!, syncedPaths: replacement.syncedPaths ?? [] };
+  }
+
+  private assertReplacementCurrent(userId: string, chatId: string, replacement: SessionReplacement): void {
+    const current = this.db.getChat(userId, chatId);
+    const target = replacement.project;
+    target?.assertAuthorized();
+    if (!current || current.acpSessionId !== replacement.expectedSessionId || (target && (
+      current.projectId !== target.projectId ||
+      this.db.getProject(userId, target.projectId)?.contextVersion !== target.projectContextVersion
+    ))) {
+      throw new SessionResetConflictError(
+        'session_changed', current?.acpSessionId ?? null, 'チャットまたはプロジェクトが更新されました。最新の状態を確認して再試行してください。',
+      );
+    }
+  }
+
   async ensureSessionOptions(userId: string, chatId: string): Promise<ParsedSessionOptions> {
     const chat = this.db.getChat(userId, chatId);
     const worker = await this.getOrStartWorker(userId, chatId);
@@ -1037,7 +1245,6 @@ export class AcpClientManager {
     chatId: string;
     permissionId: string;
     selectedOptionId: string | null;
-    alwaysAllow?: boolean;
     cancel?: boolean;
     clientId?: string | null;
   }): PendingPermissionRecord | null {
@@ -1046,33 +1253,10 @@ export class AcpClientManager {
       return null;
     }
 
-    const explicitlyRequestedOption =
-      !params.cancel && params.selectedOptionId
-        ? existing.options.find((o) => o.optionId === params.selectedOptionId) ?? null
-        : null;
-    const explicitNonAllow = Boolean(
-      explicitlyRequestedOption && !explicitlyRequestedOption.kind.startsWith('allow')
-    );
-
-    let effectiveOptionId = params.cancel ? null : params.selectedOptionId;
-    if (!params.cancel && params.alwaysAllow && !explicitNonAllow) {
-      const nativeAlwaysOpt = existing.options.find((o) => o.kind === 'allow_always');
-      const allowOnceOpt = existing.options.find((o) => o.kind.startsWith('allow'));
-      if (nativeAlwaysOpt) {
-        effectiveOptionId = nativeAlwaysOpt.optionId;
-      } else if (!effectiveOptionId && allowOnceOpt) {
-        effectiveOptionId = allowOnceOpt.optionId;
-      }
+    const effectiveOptionId = params.cancel ? null : params.selectedOptionId;
+    if (!params.cancel && !existing.options.some((option) => option.optionId === effectiveOptionId)) {
+      return null;
     }
-
-    const chosenOption = effectiveOptionId
-      ? existing.options.find((o) => o.optionId === effectiveOptionId) ?? null
-      : null;
-    const isChosenAllow = Boolean(chosenOption && chosenOption.kind.startsWith('allow'));
-    const isAlwaysAllow =
-      !params.cancel &&
-      isChosenAllow &&
-      (chosenOption?.kind === 'allow_always' || Boolean(params.alwaysAllow));
 
     const status = params.cancel ? 'cancelled' : 'resolved';
     const updated = this.db.resolvePermissionAtomically({
@@ -1084,23 +1268,6 @@ export class AcpClientManager {
     });
     if (!updated) {
       return null;
-    }
-
-    if (isAlwaysAllow && existing.alwaysAllowRule) {
-      const profile = this.db.getAgyProfile(params.userId);
-      if (profile) {
-        try {
-          this.db.withAgyProfileSettingsWrite(() => {
-            addAgyAllowPermissionRule(profile.profileDir, existing.alwaysAllowRule!);
-          });
-          const mcpMatch = /^mcp\(([^/]+)\/(.+)\)$/.exec(existing.alwaysAllowRule);
-          if (mcpMatch) {
-            this.mcpService?.recordToolAlwaysAllowFromChat(params.userId, mcpMatch[1], mcpMatch[2]);
-          }
-        } catch (err) {
-          console.warn('[acp] Failed to persist always-allow permission rule:', err);
-        }
-      }
     }
 
     const worker = this.workers.get(`${params.userId}:${params.chatId}`);
@@ -1306,7 +1473,7 @@ export class AcpClientManager {
     attachments: AttachmentRef[];
     assistantMessageId: string;
     abortSignal: AbortSignal;
-  }): Promise<{ stopReason: PromptResponse['stopReason'] }> {
+  }): Promise<{ stopReason: PromptResponse['stopReason']; workspaceHandoff: Promise<void> }> {
     const chat = this.db.getChat(params.userId, params.chatId);
     if (!chat) throw new Error('Chat not found');
 
@@ -1314,24 +1481,44 @@ export class AcpClientManager {
       this.skillService.syncProjectSkillsToChat(params.userId, chat.projectId, chat.workspaceDir);
     }
 
-    const worker = await this.getOrStartWorker(params.userId, params.chatId, params.abortSignal);
-    if (worker.userId !== params.userId || !worker.acpSessionId) {
-      throw new Error('ACP session mismatch or unavailable');
-    }
+    const workerKey = `${params.userId}:${params.chatId}`;
+    let worker: WorkerInstance;
+    do {
+      worker = await this.getOrStartWorker(params.userId, params.chatId, params.abortSignal);
+      if (worker.userId !== params.userId || !worker.acpSessionId) {
+        throw new Error('ACP session mismatch or unavailable');
+      }
 
-    // Apply chat-scoped model/effort before prompting if out of sync
-    if (
-      (chat.modelId && worker.parsedOptions.currentModelId !== chat.modelId && worker.parsedOptions.modelOptionId) ||
-      (chat.effortValue && worker.parsedOptions.currentEffortValue !== chat.effortValue && worker.parsedOptions.effortOptionId)
-    ) {
-      await this.setChatConfig(params.userId, params.chatId, {
-        modelId: chat.modelId ?? undefined,
-        effortValue: chat.effortValue ?? undefined,
-      }).catch(() => {});
-    }
+      // Apply chat-scoped model/effort before prompting if out of sync
+      if (
+        (chat.modelId && worker.parsedOptions.currentModelId !== chat.modelId && worker.parsedOptions.modelOptionId) ||
+        (chat.effortValue && worker.parsedOptions.currentEffortValue !== chat.effortValue && worker.parsedOptions.effortOptionId)
+      ) {
+        await this.setChatConfig(params.userId, params.chatId, {
+          modelId: chat.modelId ?? undefined,
+          effortValue: chat.effortValue ?? undefined,
+        }).catch(() => {});
+      }
+
+      // An older child may admit a projector while worker/config preparation
+      // awaits. Only fence admitted projection, never a merely running child.
+      // Keep the final check and the snapshot/native dispatch in one JS turn.
+      let projectors: Set<Promise<void>> | undefined;
+      while ((projectors = this.backgroundProjectors.get(workerKey))) {
+        await this.waitForBackgroundWorkspaceProjection(projectors, params.abortSignal);
+      }
+      params.abortSignal.throwIfAborted();
+    } while (
+      this.workers.get(workerKey) !== worker || worker.process.killed || worker.process.exitCode !== null ||
+      worker.needsConfigReload || worker.mcpConfigEpoch !== this.getExpectedMcpConfigEpoch(params.userId, params.chatId)
+    );
+    // Nothing below this check awaits before the native request is sent.
+    this.assertWorkerBuiltins(worker);
 
     const beforeSkillsSig = captureWorkspaceSkillsSignature(chat.workspaceDir);
     const beforeSnap = captureWorkspaceSnapshot(chat.workspaceDir);
+    const olderNativeBridges = this.getBridgesNewestFirst(worker).filter((turn) => this.isBridgeBusy(turn));
+    for (const earlier of olderNativeBridges) earlier.workspaceOverlapWith.add(params.assistantMessageId);
     const nowInit = Date.now();
     const bridge: ActiveTurnBridge = {
       runId: params.runId,
@@ -1347,7 +1534,11 @@ export class AcpClientManager {
       pendingResolvers: new Map(),
       pendingElicitationResolvers: new Map(),
       beforeWorkspaceSnap: beforeSnap,
-      emittedArtifactIds: new Set(),
+      workspaceOverlapWith: new Set(olderNativeBridges.map((turn) => turn.assistantMessageId)),
+      workspaceWriteEvidence: new Map(),
+      artifactIds: new Set(),
+      pendingArtifactOps: [],
+      backgroundSyncChain: Promise.resolve(),
       lastActivityAt: nowInit,
       subagents: new Map(),
       asyncSubagentToolIds: new Set(),
@@ -1378,11 +1569,20 @@ export class AcpClientManager {
         promptBlocks.push({ type: 'text', text: params.userText });
       }
 
+      const failedAttachments: FailedAttachmentDetail[] = [];
       for (const att of params.attachments) {
         try {
-          const file = resolveArtifactFile(this.db, chat, att);
-          if (!file) continue;
+          const file = resolveArtifactFile(this.db, chat, att, this.config.builtinSkillsDir);
+          if (!file) {
+            failedAttachments.push({
+              artifactId: att.artifactId,
+              filename: att.filename,
+              reason: 'ファイルが見つからないか、ワークスペース外のため参照できません。',
+            });
+            continue;
+          }
           const { absPath, relPath } = file;
+          fs.accessSync(absPath, fs.constants.R_OK);
           const acpFilePath = worker.sandboxed
             ? path.posix.resolve(worker.sandboxWorkspaceRoot, relPath)
             : absPath;
@@ -1403,9 +1603,17 @@ export class AcpClientManager {
               uri: `file://${acpFilePath}`,
             });
           }
-        } catch {
-          // ignore inaccessible attachment
+        } catch (err) {
+          failedAttachments.push({
+            artifactId: att.artifactId,
+            filename: att.filename,
+            reason: err instanceof Error ? err.message : 'ファイルを読み取れませんでした。',
+          });
         }
+      }
+
+      if (failedAttachments.length > 0) {
+        throw new AttachmentPrepareError(failedAttachments);
       }
 
       if (promptBlocks.length === 0) {
@@ -1428,80 +1636,121 @@ export class AcpClientManager {
       const hintPaths = bridge.toolCalls.flatMap(tool => (tool.locations ?? [])
         .map(location => toHostWorkspacePath(worker.workspaceDir, worker.sandboxWorkspaceRoot, location.path)));
 
-      const newArtifacts = syncWorkspaceChangesAsArtifacts({
-        db: this.db,
-        userId: params.userId,
-        chatId: params.chatId,
-        workspaceDir: chat.workspaceDir,
-        messageId: params.assistantMessageId,
-        runId: params.runId,
-        before: beforeSnap,
-        hintPaths,
-      });
-
+      // Commit the native result, replayable completion event and outstanding
+      // workspace ownership together. A completed run can never be recovered as
+      // interrupted, or allow a later prompt to overwrite unadopted files.
       if (bridge.activity.at(-1)?.kind === 'content') bridge.activity.push({ kind: 'answer_end' });
-
-      const finalStatus = response.stopReason === 'cancelled' ? 'cancelled' : 'completed';
-      const updatedMsg = this.db.updateMessage(params.userId, params.assistantMessageId, {
-        contentText: bridge.contentText,
-        thoughtsText: bridge.thoughtsText,
-        toolCalls: bridge.toolCalls,
-        activity: bridge.activity,
-        sessionMessages: bridge.sessionMessages,
-        artifactIds: [...new Set([...bridge.emittedArtifactIds, ...newArtifacts.map(a => a.id)])],
-        status: finalStatus,
-      })!;
-
-      for (const art of newArtifacts) {
-        if (bridge.emittedArtifactIds.has(art.id)) continue;
-        bridge.emittedArtifactIds.add(art.id);
-        this.hub.emitDurable({
-          userId: params.userId,
-          type: 'artifact.created',
-          chatId: params.chatId,
-          runId: params.runId,
-          payload: { artifact: art },
-        });
-      }
-
-      this.hub.emitDurable({
-        userId: params.userId,
-        type: 'message.updated',
-        chatId: params.chatId,
+      const initialAttribution = this.workspaceAttribution(worker, bridge);
+      const handoff: WorkspaceHandoffRecord = {
         runId: params.runId,
-        payload: { message: updatedMsg },
-      });
-
-      const afterSkillsSig = captureWorkspaceSkillsSignature(chat.workspaceDir);
-      if (afterSkillsSig !== beforeSkillsSig && this.skillService) {
-        const refreshed = this.enrichParsedOptions(params.userId, worker.parsedOptions, {
-          projectId: chat.projectId,
-          chatId: params.chatId,
+        userId: params.userId,
+        chatId: params.chatId,
+        assistantMessageId: params.assistantMessageId,
+        beforeSnapshotJson: JSON.stringify([...beforeSnap]),
+        hintPathsJson: JSON.stringify(initialAttribution
+          ? {
+              hintPaths,
+              evidence: [...initialAttribution.evidence],
+              disputed: [...initialAttribution.evidence].map(([relPath, sha256]) => workspaceEvidenceKey(relPath, sha256))
+                .filter((key) => initialAttribution.competingEvidence.has(key)),
+            }
+          : hintPaths),
+      };
+      const nativeEvents: SyncEventEnvelope[] = [];
+      const status = response.stopReason === 'cancelled' ? 'cancelled' : 'completed';
+      this.db.db.exec('BEGIN IMMEDIATE;');
+      try {
+        const message = this.db.updateMessage(params.userId, params.assistantMessageId, {
+          contentText: bridge.contentText,
+          thoughtsText: bridge.thoughtsText,
+          toolCalls: bridge.toolCalls,
+          activity: bridge.activity,
+          sessionMessages: bridge.sessionMessages,
+          artifactIds: [...bridge.artifactIds],
+          status,
         });
-        worker.parsedOptions = refreshed;
-        this.hub.emitDurable({
-          userId: params.userId,
-          type: 'skills.updated',
-          projectId: chat.projectId,
-          chatId: params.chatId,
-          payload: {
-            scope: 'workspace',
-            projectId: chat.projectId,
-            chatId: params.chatId,
-          },
+        const run = this.db.updateRun(params.userId, params.runId, {
+          status, stopReason: response.stopReason, finishedAt: Date.now(),
         });
-        this.hub.emitDurable({
-          userId: params.userId,
-          type: 'chat.commands_updated',
-          chatId: params.chatId,
-          payload: {
-            availableCommands: refreshed.availableCommands ?? [],
-            sessionOptions: refreshed,
-          },
-        });
+        if (!message || !run) throw new Error('Native completion target no longer exists');
+        this.db.insertWorkspaceHandoffInTx(handoff);
+        for (const [type, payload] of [
+          ['message.updated', { message }],
+          ['run.finished', { run, message, nextActiveRun: this.db.getActiveRunForChat(params.userId, params.chatId) }],
+        ] as const) {
+          nativeEvents.push(this.db.insertSyncEventInTx({
+            eventId: crypto.randomUUID(), userId: params.userId, chatId: params.chatId, runId: params.runId,
+            type, payload,
+          }));
+        }
+        this.db.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.db.exec('ROLLBACK;');
+        throw err;
       }
+      for (const envelope of nativeEvents) this.hub.broadcastPersistedEvent(envelope);
 
-      return { stopReason: response.stopReason };
+      // Adoption runs outside the ACP slot; the same-chat ownership fence is
+      // released only after this handoff has committed or reported its errors.
+      const olderProjectors = [...(this.backgroundProjectors.get(worker.key) ?? [])];
+      const workspaceHandoff = new Promise<void>((resolve) => setImmediate(resolve))
+        .then(async () => {
+          // Let an already admitted older child's owned projection settle before
+          // adopting remaining shared deltas. Native B is already complete.
+          await Promise.allSettled(olderProjectors);
+          await this.drainPendingArtifactOps(bridge);
+          await this.adoptWorkspaceHandoff(handoff, beforeSnap, hintPaths, bridge.artifactIds,
+            this.workspaceAttribution(worker, bridge));
+          if (!this.db.getChat(params.userId, params.chatId)) return;
+          try {
+            const afterSkillsSig = captureWorkspaceSkillsSignature(chat.workspaceDir);
+            if (afterSkillsSig !== beforeSkillsSig && this.skillService) {
+              const refreshed = this.enrichParsedOptions(params.userId, worker.parsedOptions, {
+                projectId: chat.projectId,
+                chatId: params.chatId,
+              });
+              worker.parsedOptions = refreshed;
+              this.hub.emitDurable({
+                userId: params.userId,
+                type: 'skills.updated',
+                projectId: chat.projectId,
+                chatId: params.chatId,
+                payload: {
+                  scope: 'workspace',
+                  projectId: chat.projectId,
+                  chatId: params.chatId,
+                },
+              });
+              this.hub.emitDurable({
+                userId: params.userId,
+                type: 'chat.commands_updated',
+                chatId: params.chatId,
+                payload: {
+                  availableCommands: refreshed.availableCommands ?? [],
+                  sessionOptions: refreshed,
+                },
+              });
+            }
+          } catch {
+            // Non-fatal post-turn skills refresh error must not alter completed ACP response
+          }
+        }).catch((err: unknown) => {
+          this.reportWorkspaceHandoffFailure(handoff, err);
+          throw err;
+        });
+      this.workspaceHandoffs.set(worker.key, workspaceHandoff);
+      // Late ACP wakeup updates can still stream; their workspace scans are
+      // serialized behind the original turn's adoption rather than racing it.
+      bridge.backgroundSyncChain = workspaceHandoff.catch(() => {});
+      void workspaceHandoff.finally(() => {
+        if (this.workspaceHandoffs.get(worker.key) === workspaceHandoff) {
+          this.workspaceHandoffs.delete(worker.key);
+        }
+        if (this.workers.get(worker.key) === worker) {
+          this.maybeReloadIdleFlaggedWorker(worker);
+        }
+      }).catch(() => { /* Scheduler reports handoff failures without rewriting ACP status. */ });
+      return { stopReason: response.stopReason, workspaceHandoff };
     } catch (err) {
       bridge.initialPromptDone = true;
       bridge.parentState = 'idle';
@@ -1526,6 +1775,22 @@ export class AcpClientManager {
     }
   }
 
+  private assertWorkerBuiltins(worker: WorkerInstance): void {
+    assertPackagedBuiltinSkills(worker.profileDir, this.config.builtinSkillsDir, this.config.agyMode === 'real');
+    assertChatBuiltinProjection(worker.profileDir, worker.workspaceDir, this.config.builtinSkillsDir, worker.sandboxed);
+    if (!worker.builtinMcp?.isAvailable()) throw new BuiltinMcpStartupError('startup');
+  }
+
+  private assertProjectMirrorReady(userId: string, chatId: string): void {
+    const chat = this.db.getChat(userId, chatId);
+    if ((chat?.projectId && chat.projectContextVersion === 0) || this.db.isProjectContextPending(userId, chatId)) {
+      throw new BuiltinReadinessError(
+        'ACP_STARTUP_UNAVAILABLE',
+        'プロジェクト情報を準備できていません。「このチャットを最新化」から同じチャットで再試行してください。',
+      );
+    }
+  }
+
   private async getOrStartWorker(
     userId: string,
     chatId: string,
@@ -1533,12 +1798,22 @@ export class AcpClientManager {
   ): Promise<WorkerInstance> {
     const key = `${userId}:${chatId}`;
     while (true) {
+      this.assertProjectMirrorReady(userId, chatId);
+      if (this.isWorkspaceRecoveryBlocked(userId, chatId)) throw workspaceRecoveryError();
       const existing = this.workers.get(key);
       if (existing && !existing.process.killed && existing.process.exitCode === null) {
         const staleConfig =
           existing.needsConfigReload ||
           existing.mcpConfigEpoch !== this.getExpectedMcpConfigEpoch(userId, chatId);
         if (!staleConfig) {
+          try {
+            this.assertWorkerBuiltins(existing);
+          } catch (err) {
+            // An outer readiness failure does not interrupt native work. Repair
+            // from the same saved session when the next retry can start a worker.
+            existing.needsConfigReload = true;
+            throw err;
+          }
           existing.lastUsedAt = Date.now();
           return existing;
         }
@@ -1584,11 +1859,11 @@ export class AcpClientManager {
     }
   }
 
-  private async startWorker(userId: string, chatId: string): Promise<WorkerInstance> {
+  private async startWorker(userId: string, chatId: string, replacement?: SessionReplacement): Promise<WorkerInstance> {
     const startMcpConfigEpoch = this.getExpectedMcpConfigEpoch(userId, chatId);
     const profile = this.db.getAgyProfile(userId);
     if (!profile || profile.authStatus !== 'authenticated') {
-      throw new Error('Antigravity認証が完了していません。設定から公式認証を完了してください。');
+      throw this.workerAuthenticationRequired();
     }
 
     const chat = this.db.getChat(userId, chatId);
@@ -1596,34 +1871,52 @@ export class AcpClientManager {
       throw new Error('Chat not found or unauthorized');
     }
 
+    if (replacement) this.assertReplacementCurrent(userId, chatId, replacement);
+    if (!replacement?.project) this.assertProjectMirrorReady(userId, chatId);
+    assertPackagedBuiltinSkills(profile.profileDir, this.config.builtinSkillsDir, this.config.agyMode === 'real');
+
     // Evict oldest idle worker if we are at worker pool ceiling (crucial on 1GB E2 Micro)
     this.evictOneIdleIfFull();
 
-    fs.mkdirSync(chat.workspaceDir, { recursive: true, mode: 0o700 });
-    if (this.skillService) {
-      this.skillService.syncBuiltinSkillsToProfile(profile.profileDir);
-    }
-    if (chat.projectId && this.skillService) {
-      this.skillService.syncProjectSkillsToChat(userId, chat.projectId, chat.workspaceDir);
-    }
-    const sandboxStatus = probeBwrapSandbox(this.config);
-    if (this.config.agyMode === 'real' && this.config.sandboxMode === 'strict' && !sandboxStatus.active) {
-      throw new Error(
-        `${sandboxStatus.reason ?? 'サンドボックス環境を初期化できません。'}${
-          sandboxStatus.remediation ? ` (${sandboxStatus.remediation})` : ''
-        }`
-      );
-    }
+    let spec: ReturnType<typeof buildAgyCommandSpec>;
+    try {
+      fs.mkdirSync(chat.workspaceDir, { recursive: true, mode: 0o700 });
+      if (this.skillService) {
+        this.skillService.syncBuiltinSkillsToProfile(profile.profileDir);
+      }
+      if (chat.projectId && this.skillService) {
+        this.skillService.syncProjectSkillsToChat(userId, chat.projectId, chat.workspaceDir);
+      }
+      const sandboxStatus = probeBwrapSandbox(this.config);
+      if (this.config.agyMode === 'real' && this.config.sandboxMode === 'strict' && !sandboxStatus.active) {
+        throw new Error(
+          `${sandboxStatus.reason ?? 'サンドボックス環境を初期化できません。'}${
+            sandboxStatus.remediation ? ` (${sandboxStatus.remediation})` : ''
+          }`
+        );
+      }
 
-    const apiKey = this.loadApiKeyForUser(userId);
-    const spec = buildAgyCommandSpec({
-      config: this.config,
-      subcommandArgs: ['acp'],
-      profileDir: profile.profileDir,
-      workspaceDir: chat.workspaceDir,
-      geminiApiKey: apiKey,
-      enableSandboxBwrap: sandboxStatus.active,
-    });
+      const projectForSkills = chat.projectId ? this.db.getProject(userId, chat.projectId) : null;
+      const projectSkillsDir = projectForSkills
+        ? path.join(path.dirname(projectForSkills.storageDir), 'skills')
+        : null;
+
+      const apiKey = this.loadApiKeyForUser(userId);
+      spec = buildAgyCommandSpec({
+        config: this.config,
+        subcommandArgs: ['acp'],
+        profileDir: profile.profileDir,
+        workspaceDir: chat.workspaceDir,
+        projectSkillsDir,
+        geminiApiKey: apiKey,
+        enableSandboxBwrap: sandboxStatus.active,
+      });
+
+      assertChatBuiltinProjection(profile.profileDir, chat.workspaceDir, this.config.builtinSkillsDir, spec.sandboxed);
+    } catch (error) {
+      if (error instanceof BuiltinReadinessError) throw error;
+      throw this.workerStartupError(error);
+    }
 
     if (this.config.agyMode === 'real' && !spec.layeredRuntimeIsolated) {
       console.warn(
@@ -1631,15 +1924,116 @@ export class AcpClientManager {
       );
     }
 
-    const child = spawn(spec.command, spec.args, {
+    const spawnAcpWorker = () => spawn(spec.command, spec.args, {
       cwd: chat.workspaceDir,
       env: spec.env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    let child: ReturnType<typeof spawnAcpWorker>;
+    try {
+      child = spawnAcpWorker();
+    } catch (cause) {
+      throw this.workerStartupError(cause);
+    }
+
+    const startup = new AbortController();
+    const timer = setTimeout(() => startup.abort(this.workerStartupError(undefined, true)), this.startupTimeoutMs);
+    timer.unref();
+    const resources: WorkerStartupResources = { ready: false };
+    const failOnProcessExit = (cause?: unknown) => {
+      if (!resources.ready) startup.abort(this.workerStartupError(cause));
+    };
+    child.on('error', failOnProcessExit);
+    child.once('exit', failOnProcessExit);
+
+    const withinStartup = async <T>(run: () => Promise<T>): Promise<T> => {
+      startup.signal.throwIfAborted();
+      let onAbort: () => void = () => {};
+      const interrupted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(startup.signal.reason);
+        startup.signal.addEventListener('abort', onAbort, { once: true });
+      });
+      try {
+        return await Promise.race([run(), interrupted]);
+      } finally {
+        startup.signal.removeEventListener('abort', onAbort);
+      }
+    };
+    try {
+      return await this.connectStartingWorker({
+        child, chat, profile, spec, startMcpConfigEpoch, replacement, startup, withinStartup, resources,
+        endNativeStartupDeadline: () => clearTimeout(timer),
+      });
+    } catch (error) {
+      if (error instanceof BuiltinReadinessError || error instanceof SessionRestoreError || error instanceof SessionResetConflictError || error instanceof ArtifactError) {
+        throw error;
+      }
+      if (error instanceof RequestError && error.code === -32000) {
+        const authError = this.workerAuthenticationRequired(error);
+        this.db.updateAgyProfile(userId, { authStatus: 'unauthenticated', lastError: authError.message });
+        this.hub.emitDurable({
+          userId, type: 'agy.auth_changed', payload: { profile: this.db.getAgyProfile(userId) },
+        });
+        throw authError;
+      }
+      throw this.workerStartupError(error);
+    } finally {
+      clearTimeout(timer);
+      child.off('exit', failOnProcessExit);
+      if (!resources.ready) {
+        startup.abort(this.workerStartupError());
+        resources.builtinMcp?.revoke();
+        try { resources.closeConnection?.(); } catch { /* already closed */ }
+        try { resources.closeStderr?.(); } catch { /* already closed */ }
+        if (child.pid && child.exitCode === null && child.signalCode === null) {
+          try { child.kill('SIGTERM'); } catch { /* already closed */ }
+          const escalate = setTimeout(() => {
+            if (child.exitCode === null && child.signalCode === null) {
+              try { child.kill('SIGKILL'); } catch { /* already closed */ }
+            }
+          }, 1_000);
+          escalate.unref();
+          child.once('exit', () => clearTimeout(escalate));
+        }
+      }
+    }
+  }
+
+  private async connectStartingWorker(params: {
+    child: ChildProcessWithoutNullStreams;
+    chat: ChatRecord;
+    profile: AgyProfile;
+    spec: ReturnType<typeof buildAgyCommandSpec>;
+    startMcpConfigEpoch: number;
+    replacement?: SessionReplacement;
+    endNativeStartupDeadline: () => void;
+    startup: AbortController;
+    withinStartup: <T>(run: () => Promise<T>) => Promise<T>;
+    resources: WorkerStartupResources;
+  }): Promise<WorkerInstance> {
+    const { child, chat, profile, spec, startMcpConfigEpoch, replacement, startup, withinStartup, resources } = params;
+    const { id: chatId, userId } = chat;
+    const fallbackOptionalConfig = (error: unknown) => {
+      startup.signal.throwIfAborted();
+      if (error instanceof RequestError && error.code === -32000) throw error;
+      return null; // Rejecting an optional setting is not a startup error.
+    };
+
+    const failUnroutableStartupInteraction = (): never => {
+      // No worker/run has been published yet. Neither guess who owns this
+      // interaction nor send a fake user cancellation back to the agent.
+      const error = new BuiltinReadinessError(
+        'ACP_STARTUP_UNAVAILABLE',
+        '起動または復元中に Antigravity から確認が求められました。公式 Antigravity 側で確認を済ませ、同じチャットで再試行してください。',
+      );
+      startup.abort(error);
+      throw new RequestError(-32603, 'The client cannot present this interaction until session readiness is established.');
+    };
 
     const workerKey = `${userId}:${chatId}`;
     const stderrTail: string[] = [];
     const stderrRl = readline.createInterface({ input: child.stderr });
+    resources.closeStderr = () => stderrRl.close();
     stderrRl.on('line', (line) => {
       stderrTail.push(line);
       if (stderrTail.length > 40) stderrTail.shift();
@@ -1685,18 +2079,29 @@ export class AcpClientManager {
       .onRequest(methods.client.fs.writeTextFile, async ({ params }) => {
         if (!workerRef) throw new RequestError(-32603, 'Worker uninitialized');
         try {
-          writeWorkspaceTextFile(workerRef.workspaceDir, workspaceFilePath(workerRef, params.path), params.content);
+          const candidate = workspaceFilePath(workerRef, params.path);
+          writeWorkspaceTextFile(workerRef.workspaceDir, candidate, params.content);
+          const matchingChildren = params.sessionId && params.sessionId !== workerRef.acpSessionId
+            ? this.getBridgesNewestFirst(workerRef).filter(
+                (bridge) => bridge.subagents.get(params.sessionId)?.nativeOriginKnown,
+              )
+            : [];
+          const owner = params.sessionId && params.sessionId === workerRef.acpSessionId
+            ? workerRef.activeTurn
+            : matchingChildren.length === 1 ? matchingChildren[0] : undefined;
+          if (owner) recordWorkspaceWriteEvidence(workerRef.workspaceDir, owner.workspaceWriteEvidence, candidate, params.content);
           return {};
         } catch (err) {
           throw new RequestError(-32602, err instanceof Error ? err.message : 'File write denied');
         }
       })
       .onRequest(methods.client.session.requestPermission, async ({ params, signal }) => {
-        const turn = workerRef
-          ? this.resolveBridgeForPermission(workerRef, params.toolCall.toolCallId, (params as { sessionId?: string }).sessionId)
-          : null;
-        if (!workerRef || !turn) {
-          return { outcome: { outcome: 'cancelled' as const } };
+        if (!workerRef) return failUnroutableStartupInteraction();
+        const turn = this.resolveBridgeForPermission(
+          workerRef, params.toolCall.toolCallId, (params as { sessionId?: string }).sessionId,
+        );
+        if (!turn) {
+          throw new RequestError(-32603, 'The client could not associate this approval with a native turn.');
         }
         workerRef.lastUsedAt = Date.now();
         workerRef.lastBackgroundActivityAt = Date.now();
@@ -1742,40 +2147,6 @@ export class AcpClientManager {
         }
 
         const isQuestion = toolCall.toolCallId.startsWith('interaction_');
-        const isToolApproval =
-          !isQuestion &&
-          options.some((o) => o.kind.startsWith('allow')) &&
-          options.some((o) => o.kind.startsWith('reject'));
-        const knownMcpServers: KnownMcpServerPermissionTarget[] = (() => {
-          if (!isToolApproval) return [];
-          const byName = new Map<string, KnownMcpServerPermissionTarget>();
-          for (const s of this.db.listEffectiveMcpServersForUser(turn.userId)) {
-            let discoveredTools: string[] = [];
-            try {
-              const parsed = JSON.parse(s.discoveredToolsJson);
-              if (Array.isArray(parsed)) {
-                discoveredTools = parsed
-                  .map((t) =>
-                    t && typeof t === 'object' && typeof (t as { name?: unknown }).name === 'string'
-                      ? (t as { name: string }).name.trim()
-                      : ''
-                  )
-                  .filter(Boolean);
-              }
-            } catch {
-              // ignore malformed cached discovery json
-            }
-            byName.set(s.name, { name: s.name, discoveredTools });
-          }
-          return [...byName.values()];
-        })();
-        const alwaysAllowRule = isToolApproval
-          ? deriveAgyPermissionRule({
-              toolCall,
-              knownMcpServers,
-            })
-          : null;
-
         const record = this.db.createPendingPermission({
           id: permId,
           runId: turn.runId,
@@ -1783,7 +2154,6 @@ export class AcpClientManager {
           userId: turn.userId,
           toolCall,
           options,
-          alwaysAllowRule,
         });
 
         const existingRun = turn.runId ? this.db.getRun(turn.userId, turn.runId) : null;
@@ -1832,9 +2202,7 @@ export class AcpClientManager {
       .onRequest(
         methods.client.elicitation.create,
         async ({ params, signal }): Promise<CreateElicitationResponse> => {
-          if (!workerRef) {
-            return { action: 'cancel' };
-          }
+          if (!workerRef) return failUnroutableStartupInteraction();
           const activeWorker = workerRef;
           const req = params as CreateElicitationRequest;
           const sessionId =
@@ -1973,6 +2341,7 @@ export class AcpClientManager {
       Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
     );
     const conn = acpClientApp.connect(stream);
+    resources.closeConnection = () => conn.close();
 
     child.once('exit', () => {
       if (workerRef) {
@@ -1983,7 +2352,7 @@ export class AcpClientManager {
       }
     });
 
-    const init = (await (conn.agent.request as (method: string, params: unknown) => Promise<unknown>)(
+    const init = (await withinStartup(() => (conn.agent.request as (method: string, params: unknown) => Promise<unknown>)(
       methods.agent.initialize,
       {
         protocolVersion: PROTOCOL_VERSION,
@@ -2002,19 +2371,27 @@ export class AcpClientManager {
           version: this.config.appVersion,
         },
       }
-    )) as InitializeResponse;
+    ))) as InitializeResponse;
 
     const supportsSystemPrompt = Boolean(init.agentCapabilities?.sessionCapabilities?.systemPrompt);
     let systemPromptPayload:
       | { mode: 'append'; content: Array<{ type: 'text'; text: string }> }
       | undefined;
 
-    if (supportsSystemPrompt && chat.projectId) {
-      const proj = this.db.getProject(userId, chat.projectId);
-      if (proj?.instructions.trim()) {
+    // User-authored project instructions are a native new-session option.
+    // Restoration keeps the old native context, not newer project text.
+    if ((!chat.acpSessionId || replacement) && chat.projectId) {
+      const project = this.db.getProject(userId, chat.projectId);
+      if (project?.instructions.trim()) {
+        if (!supportsSystemPrompt) {
+          throw new BuiltinReadinessError(
+            'ACP_STARTUP_UNAVAILABLE',
+            'この Antigravity はプロジェクト指示の設定に対応していません。管理者に確認し、対応版で再試行してください。',
+          );
+        }
         systemPromptPayload = {
           mode: 'append',
-          content: [{ type: 'text', text: proj.instructions.trim() }],
+          content: [{ type: 'text', text: project.instructions }],
         };
       }
     }
@@ -2029,25 +2406,49 @@ export class AcpClientManager {
       currentEffortValue: null,
     };
 
-    const mcpServers = this.mcpService
-      ? await this.mcpService.resolveAcpMcpServersForUser(
+    const mcpService = this.mcpService;
+    const externalMcpServers = mcpService
+      ? await withinStartup(() => mcpService.resolveAcpMcpServersForUser(
           userId,
           init.agentCapabilities?.mcpCapabilities,
           { projectId: chat.projectId, chatId: chat.id }
-        )
+        ))
       : [];
 
-    // Try load / resume existing ACP session seamlessly
-    if (chat.acpSessionId) {
+    if (init.agentCapabilities?.mcpCapabilities?.http === false) {
+      throw new BuiltinMcpStartupError('transport');
+    }
+    try {
+      if (!mcpService) throw new Error('Built-in MCP service is not configured');
+      resources.builtinMcp = await withinStartup(async () => {
+        const binding = await mcpService.bindBuiltinArtifactServer({ userId, chatId });
+        if (startup.signal.aborted) binding?.revoke();
+        startup.signal.throwIfAborted();
+        return binding;
+      });
+      if (!resources.builtinMcp?.isAvailable()) throw new Error('Built-in MCP did not provide a live binding');
+    } catch (error) {
+      throw new BuiltinMcpStartupError('startup', error);
+    }
+    const { builtinMcp } = resources;
+    if (!builtinMcp) throw new BuiltinMcpStartupError('startup');
+    {
+      if (child.exitCode !== null || child.signalCode !== null) builtinMcp.revoke();
+      else child.once('exit', builtinMcp.revoke);
+    }
+    const mcpServers = [builtinMcp.server, ...externalMcpServers];
+
+    // Restore existing ACP session faithfully; never silently replace restore failure with session/new.
+    if (chat.acpSessionId && !replacement) {
       isRestoringSession = true;
       try {
+        const storedSessionId = chat.acpSessionId;
         if (init.agentCapabilities?.loadSession) {
-          const loadRes = (await conn.agent.request(methods.agent.session.load, {
-            sessionId: chat.acpSessionId,
+          const loadRes = (await withinStartup(() => conn.agent.request(methods.agent.session.load, {
+            sessionId: storedSessionId,
             cwd: spec.sandboxWorkspaceRoot,
             mcpServers,
-            ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
-          })) as LoadSessionResponse | undefined;
+          }))) as LoadSessionResponse | undefined;
           acpSessionId = chat.acpSessionId;
           restoredExistingSession = true;
           parsedOptions = normalizeConfigOptions(
@@ -2055,65 +2456,61 @@ export class AcpClientManager {
             earlyAvailableCommands
           );
         } else if (init.agentCapabilities?.sessionCapabilities?.resume) {
-          const resumeRes = (await conn.agent.request(methods.agent.session.resume, {
-            sessionId: chat.acpSessionId,
+          const resumeRes = (await withinStartup(() => conn.agent.request(methods.agent.session.resume, {
+            sessionId: storedSessionId,
             cwd: spec.sandboxWorkspaceRoot,
             mcpServers,
-            ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
-          })) as ResumeSessionResponse | undefined;
+          }))) as ResumeSessionResponse | undefined;
           acpSessionId = chat.acpSessionId;
           restoredExistingSession = true;
           parsedOptions = normalizeConfigOptions(
             resumeRes?.configOptions ?? earlyConfigOptions,
             earlyAvailableCommands
           );
+        } else {
+          throw new SessionRestoreError(
+            chat.acpSessionId,
+            'エージェントが既存セッションの復元 (load/resume) をサポートしていません。'
+          );
         }
-      } catch {
-        acpSessionId = null;
+      } catch (err) {
+        if (err instanceof SessionRestoreError || err instanceof BuiltinReadinessError) throw err;
+        // A transient or generic native load failure is not proof that the
+        // session was lost (it might have failed to register a required MCP).
+        if (err instanceof RequestError && err.code === -32002 && (
+          (err.data as { sessionId?: unknown } | undefined)?.sessionId === chat.acpSessionId ||
+          /^Session (?:was )?not found[.!]?$/i.test(err.message.trim())
+        )) {
+          throw new SessionRestoreError(chat.acpSessionId, 'Antigravity が既存セッションを見つけられませんでした。');
+        }
+        throw err;
       } finally {
         isRestoringSession = false;
       }
     }
 
     if (!acpSessionId) {
-      try {
-        const newRes = (await conn.agent.request(methods.agent.session.new, {
-          cwd: spec.sandboxWorkspaceRoot,
-          mcpServers,
-          ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
-        })) as NewSessionResponse;
-        acpSessionId = newRes.sessionId;
-        parsedOptions = normalizeConfigOptions(
-          newRes.configOptions ?? earlyConfigOptions,
-          earlyAvailableCommands
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes('-32000') || /authentication required/i.test(msg)) {
-          this.db.updateAgyProfile(userId, { authStatus: 'unauthenticated', lastError: msg });
-          this.hub.emitDurable({
-            userId,
-            type: 'agy.auth_changed',
-            payload: { profile: this.db.getAgyProfile(userId) },
-          });
-        }
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          // ignore
-        }
-        throw err;
-      }
+      const newRes = (await withinStartup(() => conn.agent.request(methods.agent.session.new, {
+        cwd: spec.sandboxWorkspaceRoot,
+        mcpServers,
+        ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
+      }))) as NewSessionResponse;
+      acpSessionId = newRes.sessionId;
+      parsedOptions = normalizeConfigOptions(
+        newRes.configOptions ?? earlyConfigOptions,
+        earlyAvailableCommands
+      );
     }
 
+    if (!acpSessionId) throw new Error('ACP did not provide a session ID');
+    const sessionId = acpSessionId;
+
     if (chat.modelId && parsedOptions.modelOptionId && parsedOptions.currentModelId !== chat.modelId) {
-      const res = await conn.agent
-        .request(methods.agent.session.setConfigOption, {
-          sessionId: acpSessionId,
-          configId: parsedOptions.modelOptionId,
-          value: chat.modelId,
-        })
-        .catch(() => null);
+      const res = await withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: parsedOptions.modelOptionId!,
+          value: chat.modelId!,
+        })).catch(fallbackOptionalConfig);
       if (res) {
         parsedOptions = normalizeConfigOptions(res.configOptions, earlyAvailableCommands);
       }
@@ -2124,13 +2521,11 @@ export class AcpClientManager {
       parsedOptions.effortOptionId &&
       parsedOptions.currentEffortValue !== chat.effortValue
     ) {
-      const res = await conn.agent
-        .request(methods.agent.session.setConfigOption, {
-          sessionId: acpSessionId,
-          configId: parsedOptions.effortOptionId,
-          value: chat.effortValue,
-        })
-        .catch(() => null);
+      const res = await withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: parsedOptions.effortOptionId!,
+          value: chat.effortValue!,
+        })).catch(fallbackOptionalConfig);
       if (res) {
         parsedOptions = normalizeConfigOptions(res.configOptions, earlyAvailableCommands);
       }
@@ -2153,13 +2548,11 @@ export class AcpClientManager {
         modeOption.currentValue !== requestedMode &&
         modeOption.options.some((item) => item.value === requestedMode)
       ) {
-        const res = await conn.agent
-          .request(methods.agent.session.setConfigOption, {
-            sessionId: acpSessionId,
+        const res = await withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
+            sessionId,
             configId: modeOption.id,
             value: requestedMode,
-          })
-          .catch(() => null);
+          })).catch(fallbackOptionalConfig);
         if (res) {
           parsedOptions = normalizeConfigOptions(res.configOptions, earlyAvailableCommands);
         }
@@ -2173,14 +2566,56 @@ export class AcpClientManager {
       earlyAvailableCommands
     );
 
-    this.db.updateChat(userId, chatId, {
-      acpSessionId,
-      modelId: parsedOptions.currentModelId ?? chat.modelId,
-      effortValue: parsedOptions.currentEffortValue ?? chat.effortValue,
-    });
+    const verifyCommit = () => {
+      startup.signal.throwIfAborted();
+      const current = this.db.getChat(userId, chatId);
+      if (!current || (replacement && startMcpConfigEpoch !== this.getExpectedMcpConfigEpoch(userId, chatId))) {
+        throw new SessionResetConflictError('session_changed', current?.acpSessionId ?? null, 'チャットまたは設定が更新されました。最新の状態を確認して再試行してください。');
+      }
+      if (replacement) this.assertReplacementCurrent(userId, chatId, replacement);
+    };
+    verifyCommit();
+    params.endNativeStartupDeadline();
+    if (replacement?.project) {
+      // Failures scheduling native startup/binding are detected before
+      // touching the project mirror. The scheduler blocks prompt dispatch
+      // until the mirror and the new native session have both been prepared.
+      // Project file mutations are individually journaled. A failure or
+      // process exit after the first write must fence off the mixed mirror
+      // across restarts, until the same chat explicitly finishes a refresh.
+      this.db.markProjectContextPending(userId, chatId);
+      replacement.syncedPaths = await replacement.project.prepareWorkspace();
+      verifyCommit();
+      assertPackagedBuiltinSkills(profile.profileDir, this.config.builtinSkillsDir, this.config.agyMode === 'real');
+      assertChatBuiltinProjection(profile.profileDir, chat.workspaceDir, this.config.builtinSkillsDir, spec.sandboxed);
+      if (!builtinMcp?.isAvailable()) throw new BuiltinMcpStartupError('startup');
+    }
+
+    const publishSession = () => {
+      if (!this.db.updateChat(userId, chatId, {
+        acpSessionId,
+        modelId: parsedOptions.currentModelId ?? chat.modelId,
+        effortValue: parsedOptions.currentEffortValue ?? chat.effortValue,
+        ...(replacement?.project ? { projectContextVersion: replacement.project.projectContextVersion } : {}),
+      })) throw new Error('Session target no longer exists');
+    };
+    if (replacement?.project) {
+      this.db.db.exec('BEGIN IMMEDIATE;');
+      try {
+        publishSession();
+        this.db.clearProjectContextPending(userId, chatId);
+        this.db.db.exec('COMMIT;');
+      } catch (error) {
+        this.db.db.exec('ROLLBACK;');
+        throw error;
+      }
+    } else {
+      publishSession();
+    }
 
     workerRef = {
       key: workerKey,
+      builtinMcp,
       userId,
       chatId,
       profileDir: profile.profileDir,
@@ -2207,10 +2642,33 @@ export class AcpClientManager {
     };
 
     this.workers.set(workerKey, workerRef);
+    resources.ready = true;
     for (const early of earlyNotifications) {
-      this.handleSessionNotification(workerRef, early);
+      // A malformed early update must not roll back a successful native startup.
+      try {
+        this.handleSessionNotification(workerRef, early);
+      } catch {
+        console.warn('[acp] Could not project a buffered native startup notification.');
+      }
     }
     return workerRef;
+  }
+
+  private workerAuthenticationRequired(cause?: unknown): BuiltinReadinessError {
+    return new BuiltinReadinessError(
+      'ACP_STARTUP_UNAVAILABLE',
+      'Antigravity の認証が必要です。設定で公式認証を済ませてから、同じチャットで再試行してください。',
+      { cause },
+    );
+  }
+
+  private workerStartupError(cause?: unknown, timedOut = false): BuiltinReadinessError {
+    const what = timedOut ? 'Antigravity の準備が時間内に完了しませんでした。' : 'Antigravity を準備できませんでした。';
+    return new BuiltinReadinessError(
+      'ACP_STARTUP_UNAVAILABLE',
+      `${what} 同じチャットで再試行してください。繰り返す場合は管理者に Antigravity と内蔵 MCP の起動状況を確認してもらってください。`,
+      { cause },
+    );
   }
 
   private appendTurnThoughtChunk(
@@ -2275,11 +2733,26 @@ export class AcpClientManager {
       const identity = crypto.createHash('sha256').update(JSON.stringify([filename, mimeType, hash])).digest('hex');
       const storageStem = [...stem].slice(0, 32).join('');
       const target = resolveContainedWriteTarget(worker.workspaceDir, `generated/${storageStem}-${identity}${suffix}`);
-      fs.mkdirSync(path.dirname(target.absPath), { recursive: true, mode: 0o700 });
-      if (!fs.existsSync(target.absPath) || sha256File(target.absPath) !== hash) {
-        fs.writeFileSync(target.absPath, data);
-      }
-      this.publishArtifactReference(turn, target.relPath, filename, mimeType);
+      // Synchronously kick off ArtifactService write so ArtifactLockManager reserves the path lock immediately
+      // before run.delta is emitted, while preserving exact ACP streaming chunk order.
+      const op = this.artifactService
+        .saveInlineGeneratedAsset({
+          userId: turn.userId,
+          chatId: turn.chatId,
+          relPath: target.relPath,
+          filename,
+          mimeType,
+          data,
+          messageId: turn.assistantMessageId,
+          runId: turn.runId,
+        })
+        .then(({ artifact }) => {
+          turn.artifactIds.add(artifact.id);
+        })
+        .catch(() => {
+          // Non-fatal during streaming; final workspace sync will reconcile if needed
+        });
+      turn.pendingArtifactOps.push(op);
       return target.relPath;
     } catch {
       return null;
@@ -2327,7 +2800,17 @@ export class AcpClientManager {
   }
 
   private publishArtifactReference(turn: ActiveTurnBridge, reference: string, label?: string, mimeType?: string | null): boolean {
-    const resolved = resolveAuthorizedChatFileReference({
+    const file = resolveChatFileForReference({
+      db: this.db,
+      userId: turn.userId,
+      chatId: turn.chatId,
+      reference,
+      builtinSkillsDir: this.config.builtinSkillsDir,
+    });
+    if (!file) return false;
+
+    const op = resolveAuthorizedChatFileReference({
+      artifactService: this.artifactService,
       db: this.db,
       userId: turn.userId,
       chatId: turn.chatId,
@@ -2337,19 +2820,16 @@ export class AcpClientManager {
       label,
       mimeType,
       builtinSkillsDir: this.config.builtinSkillsDir,
-    });
-    if (!resolved) return false;
-    const { artifact } = resolved;
-    if (!turn.emittedArtifactIds.has(artifact.id)) {
-      turn.emittedArtifactIds.add(artifact.id);
-      this.hub.emitDurable({
-        userId: turn.userId,
-        chatId: turn.chatId,
-        runId: turn.runId,
-        type: 'artifact.created',
-        payload: { artifact },
+    })
+      .then((resolved) => {
+        if (!resolved) return;
+        const { artifact } = resolved;
+        turn.artifactIds.add(artifact.id);
+      })
+      .catch(() => {
+        // Non-fatal during streaming
       });
-    }
+    turn.pendingArtifactOps.push(op);
     return true;
   }
 
@@ -2427,8 +2907,7 @@ export class AcpClientManager {
   ): ActiveTurnBridge | null {
     const bridges = this.getBridgesNewestFirst(worker);
     if (sessionId && worker.acpSessionId && sessionId !== worker.acpSessionId) {
-      const bySub = bridges.find((b) => b.subagents.has(sessionId));
-      if (bySub) return bySub;
+      return bridges.find((b) => b.subagents.has(sessionId)) ?? null;
     }
     if (toolCallId) {
       const byTool = bridges.find(
@@ -2438,6 +2917,7 @@ export class AcpClientManager {
       );
       if (byTool) return byTool;
     }
+    if (!sessionId && bridges.some((bridge) => bridge !== worker.activeTurn && this.isBridgeBusy(bridge))) return null;
     return worker.activeTurn ?? this.ensureBackgroundBridge(worker);
   }
 
@@ -2536,6 +3016,7 @@ export class AcpClientManager {
       thoughtsDelta?: string;
       contentDelta?: string;
       childToolCall?: SubagentActivityItem;
+      nativeOriginKnown?: boolean;
     }
   ): void {
     const existingTrack = turn.subagents.get(params.subSessionId);
@@ -2598,6 +3079,7 @@ export class AcpClientManager {
       contentText: nextContent,
       toolCalls: nextChildTools,
       lastActivityAt: Date.now(),
+      nativeOriginKnown: params.nativeOriginKnown || existingTrack?.nativeOriginKnown,
     };
     turn.subagents.set(params.subSessionId, tracked);
 
@@ -2723,6 +3205,10 @@ export class AcpClientManager {
             ? { locations: prevChildTool.locations }
             : {}),
       };
+      if (existingTrack?.nativeOriginKnown) {
+        this.recordCompletedWorkspaceWrite(worker, turn, childTool,
+          (update as { content?: unknown }).content);
+      }
       this.upsertSubagentToolCall(worker, turn, {
         subSessionId: childSessionId,
         childToolCall: childTool,
@@ -2868,7 +3354,11 @@ export class AcpClientManager {
       pendingResolvers: new Map(),
       pendingElicitationResolvers: new Map(),
       beforeWorkspaceSnap,
-      emittedArtifactIds: new Set(latestAssistant.artifactIds),
+      workspaceOverlapWith: new Set(),
+      workspaceWriteEvidence: new Map(),
+      artifactIds: new Set(latestAssistant.artifactIds),
+      pendingArtifactOps: [],
+      backgroundSyncChain: Promise.resolve(),
       lastActivityAt: Date.now(),
       subagents: new Map(),
       asyncSubagentToolIds: new Set(),
@@ -2888,52 +3378,240 @@ export class AcpClientManager {
     return bridge;
   }
 
-  private syncBackgroundWorkspaceArtifacts(
-    worker: WorkerInstance,
-    bridge: ActiveTurnBridge
-  ): void {
-    if (worker.activeTurn && worker.activeTurn !== bridge) {
-      return;
-    }
-    const newArtifacts = syncWorkspaceChangesAsArtifacts({
-      db: this.db,
-      userId: worker.userId,
-      chatId: worker.chatId,
-      workspaceDir: worker.workspaceDir,
-      messageId: bridge.assistantMessageId,
-      runId: bridge.runId || null,
-      before: bridge.beforeWorkspaceSnap,
-      skipIfAlreadyOwnedByOtherMessage: true,
-    });
-    for (const art of newArtifacts) {
-      if (bridge.emittedArtifactIds.has(art.id)) continue;
-      bridge.emittedArtifactIds.add(art.id);
-      this.hub.emitDurable({
-        userId: worker.userId,
-        type: 'artifact.created',
-        chatId: worker.chatId,
-        runId: bridge.runId || null,
-        payload: { artifact: art },
-      });
+  isWorkspaceRecoveryBlocked(userId: string, chatId: string): boolean {
+    return !this.workspaceHandoffs.has(`${userId}:${chatId}`) && this.db.hasPendingWorkspaceHandoff(userId, chatId);
+  }
+
+  /** Recover workspace effects before any HTTP request can start the next ACP turn. */
+  async recoverPendingWorkspaceHandoffs(): Promise<void> {
+    for (const handoff of this.db.listPendingWorkspaceHandoffs()) {
+      try {
+        const snapshot: unknown = JSON.parse(handoff.beforeSnapshotJson);
+        const rawHints: unknown = JSON.parse(handoff.hintPathsJson);
+        const manifest = rawHints && typeof rawHints === 'object' && !Array.isArray(rawHints)
+          ? rawHints as { hintPaths?: unknown; evidence?: unknown; disputed?: unknown }
+          : null;
+        const hintPaths = manifest ? manifest.hintPaths : rawHints;
+        const evidence = manifest?.evidence;
+        const disputed = manifest?.disputed ?? [];
+        if (!Array.isArray(snapshot) || !snapshot.every((entry: unknown) =>
+          Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' &&
+          entry[1] && typeof entry[1].sha256 === 'string' &&
+          (entry[1].textSample === null || typeof entry[1].textSample === 'string')
+        ) || !Array.isArray(hintPaths) || !hintPaths.every((p) => typeof p === 'string') ||
+          (manifest && (!Array.isArray(evidence) || !evidence.every((item: unknown) =>
+            Array.isArray(item) && item.length === 2 &&
+            typeof item[0] === 'string' && typeof item[1] === 'string' && /^[a-f0-9]{64}$/.test(item[1])
+          ))) || !Array.isArray(disputed) || !disputed.every((key) => typeof key === 'string')) {
+          throw new Error('Invalid workspace handoff manifest');
+        }
+        await this.adoptWorkspaceHandoff(handoff, new Map(snapshot), hintPaths, undefined,
+          manifest ? { evidence: new Map(evidence as [string, string][]), competingEvidence: new Set(disputed as string[]) } : undefined);
+      } catch (err) {
+        // Corrupt/unavailable persistence is different from ordinary per-file
+        // adoption errors. Keep this journal row (and chat fence) for recovery.
+        this.reportWorkspaceHandoffFailure(handoff, err);
+      }
     }
   }
 
-  private flushBackgroundBridgeToMessage(
+  private reportWorkspaceHandoffFailure(handoff: WorkspaceHandoffRecord, err: unknown): void {
+    console.error('[acp] Pending workspace handoff recovery failed:', handoff.runId, err);
+    try {
+      if (!this.db.getChat(handoff.userId, handoff.chatId)) return;
+      this.publishWorkspaceWarnings({
+        userId: handoff.userId, chatId: handoff.chatId, runId: handoff.runId,
+        messageId: handoff.assistantMessageId,
+      }, [{ relPath: null, message: err instanceof Error ? err.message : String(err) }]);
+    } catch (reportError) {
+      console.error('[acp] Could not publish workspace handoff failure:', handoff.runId, reportError);
+    }
+  }
+
+  private publishWorkspaceWarnings(
+    ids: { userId: string; chatId: string; runId: string | null; messageId: string },
+    errors: ArtifactSyncIssue[],
+    update?: () => MessageRecord | null,
+  ): void {
+    const { userId, chatId, runId, messageId } = ids;
+    const envelopes: SyncEventEnvelope[] = [];
+    this.db.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const warned = this.db.recordArtifactSyncWarnings(userId, messageId, errors);
+      const message = update ? update() : warned;
+      if (message) {
+        envelopes.push(this.db.insertSyncEventInTx({
+          eventId: crypto.randomUUID(), userId, chatId, runId, type: 'message.updated', payload: { message },
+        }));
+        envelopes.push(this.db.insertSyncEventInTx({
+          eventId: crypto.randomUUID(), userId, chatId, runId, type: 'artifact.sync_error',
+          payload: { chatId, messageId, errors },
+        }));
+      }
+      this.db.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.db.exec('ROLLBACK;');
+      throw err;
+    }
+    for (const envelope of envelopes) this.hub.broadcastPersistedEvent(envelope);
+  }
+
+  private async adoptWorkspaceHandoff(
+    handoff: WorkspaceHandoffRecord,
+    before: WorkspaceSnapshot,
+    hintPaths: string[],
+    liveIds?: Set<string>,
+    attribution?: WorkspaceAttribution,
+  ): Promise<void> {
+    const { userId, chatId, runId, assistantMessageId: messageId } = handoff;
+    const chat = this.db.getChat(userId, chatId);
+    if (!chat) return;
+    if (!fs.existsSync(chat.workspaceDir)) throw new Error('Workspace handoff directory missing');
+    const artifactErrors: ArtifactSyncIssue[] = [];
+    let newArtifacts: ArtifactRecord[] = [];
+    const reportError = (relPath: string | null, err: unknown) => {
+      artifactErrors.push({ relPath, message: err instanceof Error ? err.message : String(err) });
+    };
+    try {
+      newArtifacts = await syncWorkspaceChangesAsArtifacts({
+        artifactService: this.artifactService, db: this.db, userId, chatId,
+        workspaceDir: chat.workspaceDir, messageId, runId, before, hintPaths, attribution,
+        onUnattributed: (relPath) => artifactErrors.push({ relPath, message: this.unattributedWorkspaceNote, kind: 'unattributed' }),
+        onError: reportError,
+      });
+    } catch (err) {
+      reportError(null, err);
+    }
+    for (const artifact of newArtifacts) liveIds?.add(artifact.id);
+    if (!this.db.getChat(userId, chatId)) return;
+
+    // An artifact's own transaction can have committed before a crash even
+    // when its message projection did not. Merge already-owned IDs; do not
+    // create a second revision or discard independently streamed IDs.
+    const envelopes: SyncEventEnvelope[] = [];
+    this.db.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const current = this.db.getMessage(userId, messageId);
+      if (!current) throw new Error('Workspace handoff message no longer exists');
+      const artifactIds = new Set([...current.artifactIds, ...(liveIds ?? []), ...newArtifacts.map(({ id }) => id)]);
+      for (const id of this.db.listWorkspaceHandoffArtifactIds(userId, chatId, runId, messageId)) {
+        artifactIds.add(id);
+      }
+      const warned = artifactErrors.length > 0
+        ? this.db.recordArtifactSyncWarnings(userId, messageId, artifactErrors)
+        : null;
+      const message = artifactIds.size !== current.artifactIds.length
+        ? this.db.updateMessage(userId, messageId, { artifactIds: [...artifactIds] })
+        : warned;
+      if (message) {
+        envelopes.push(this.db.insertSyncEventInTx({
+          eventId: crypto.randomUUID(), userId, chatId, runId, type: 'message.updated', payload: { message },
+        }));
+      }
+      if (artifactErrors.length > 0) {
+        envelopes.push(this.db.insertSyncEventInTx({
+          eventId: crypto.randomUUID(), userId, chatId, runId, type: 'artifact.sync_error',
+          payload: { chatId, messageId, errors: artifactErrors },
+        }));
+      }
+      this.db.deleteWorkspaceHandoffInTx(userId, runId);
+      this.db.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.db.exec('ROLLBACK;');
+      throw err;
+    }
+    for (const envelope of envelopes) this.hub.broadcastPersistedEvent(envelope);
+  }
+
+  private async drainPendingArtifactOps(bridge: ActiveTurnBridge): Promise<void> {
+    while (bridge.pendingArtifactOps.length > 0) {
+      const batch = bridge.pendingArtifactOps.splice(0, bridge.pendingArtifactOps.length);
+      await Promise.allSettled(batch);
+    }
+  }
+
+  private readonly unattributedWorkspaceNote =
+    '複数の Antigravity セッションが同時に作業したため、変更元を特定できません。ファイルは作業フォルダにあります。';
+
+  private workspaceAttribution(
+    worker: WorkerInstance, bridge: ActiveTurnBridge, evidenceOnly = false,
+  ): WorkspaceAttribution | undefined {
+    if (bridge.workspaceOverlapWith.size === 0 && !evidenceOnly) return undefined;
+    const competingEvidence = new Set<string>();
+    for (const other of this.getBridgesNewestFirst(worker)) {
+      if (!bridge.workspaceOverlapWith.has(other.assistantMessageId)) continue;
+      for (const [relPath, sha256] of other.workspaceWriteEvidence) {
+        competingEvidence.add(workspaceEvidenceKey(relPath, sha256));
+      }
+    }
+    return { evidence: new Map(bridge.workspaceWriteEvidence), competingEvidence, evidenceOnly };
+  }
+
+  private recordCompletedWorkspaceWrite(
+    worker: WorkerInstance, bridge: ActiveTurnBridge,
+    tool: Pick<ToolCallItem, 'status'>,
+    rawContent: unknown,
+  ): void {
+    if (tool.status !== 'completed' || !Array.isArray(rawContent)) return;
+    for (const entry of rawContent) {
+      if (!entry || entry.type !== 'diff' || typeof entry.path !== 'string' || typeof entry.newText !== 'string') continue;
+      const target = toHostWorkspacePath(worker.workspaceDir, worker.sandboxWorkspaceRoot, entry.path);
+      recordWorkspaceWriteEvidence(worker.workspaceDir, bridge.workspaceWriteEvidence, target, entry.newText);
+    }
+  }
+
+  private async syncBackgroundWorkspaceArtifacts(
     worker: WorkerInstance,
     bridge: ActiveTurnBridge,
-    syncArtifacts = false
-  ): void {
-    if (syncArtifacts) {
-      this.syncBackgroundWorkspaceArtifacts(worker, bridge);
+  ): Promise<ArtifactSyncIssue[]> {
+    const artifactErrors: ArtifactSyncIssue[] = [];
+    try {
+      await this.drainPendingArtifactOps(bridge);
+      // Only natively evidenced paths can be projected by A while B is
+      // active. Any unowned changes remain available for B's neutral sweep.
+      const foregroundOwner = worker.activeTurn ?? (this.workspaceHandoffs.has(worker.key) ? worker.backgroundBridge : null);
+      const evidenceOnly = Boolean(foregroundOwner && foregroundOwner !== bridge);
+      const newArtifacts = await syncWorkspaceChangesAsArtifacts({
+        artifactService: this.artifactService,
+        db: this.db,
+        userId: worker.userId,
+        chatId: worker.chatId,
+        workspaceDir: worker.workspaceDir,
+        messageId: bridge.assistantMessageId,
+        runId: bridge.runId || null,
+        before: bridge.beforeWorkspaceSnap,
+        skipIfAlreadyOwnedByOtherMessage: true,
+        attribution: this.workspaceAttribution(worker, bridge, evidenceOnly),
+        onUnattributed: (relPath) => artifactErrors.push({ relPath, message: this.unattributedWorkspaceNote, kind: 'unattributed' }),
+        onError: (relPath, err) => {
+          artifactErrors.push({ relPath, message: err instanceof Error ? err.message : String(err) });
+        },
+      });
+      for (const art of newArtifacts) bridge.artifactIds.add(art.id);
+    } catch (err) {
+      artifactErrors.push({ relPath: null, message: err instanceof Error ? err.message : String(err) });
     }
-    const updated = this.db.updateMessage(worker.userId, bridge.assistantMessageId, {
+    return artifactErrors;
+  }
+
+  private persistAndBroadcastBackgroundMessage(
+    worker: WorkerInstance, bridge: ActiveTurnBridge, errors: ArtifactSyncIssue[] = [],
+  ): void {
+    const update = () => this.db.updateMessage(worker.userId, bridge.assistantMessageId, {
       contentText: bridge.contentText,
       thoughtsText: bridge.thoughtsText,
       toolCalls: bridge.toolCalls,
       activity: bridge.activity,
       sessionMessages: bridge.sessionMessages,
-      artifactIds: [...bridge.emittedArtifactIds],
+      artifactIds: [...bridge.artifactIds],
     });
+    if (errors.length > 0) {
+      this.publishWorkspaceWarnings({
+        userId: worker.userId, chatId: worker.chatId, runId: bridge.runId || null, messageId: bridge.assistantMessageId,
+      }, errors, update);
+      return;
+    }
+    const updated = update();
     if (updated) {
       this.hub.emitDurable({
         userId: worker.userId,
@@ -2943,6 +3621,43 @@ export class AcpClientManager {
         payload: { message: updated },
       });
     }
+  }
+
+  private flushBackgroundBridgeToMessage(
+    worker: WorkerInstance,
+    bridge: ActiveTurnBridge,
+    syncArtifacts = false
+  ): void {
+    if (!syncArtifacts) {
+      this.persistAndBroadcastBackgroundMessage(worker, bridge);
+      return;
+    }
+    const projector = bridge.backgroundSyncChain
+      .then(async () => {
+        const errors = await this.syncBackgroundWorkspaceArtifacts(worker, bridge);
+        this.persistAndBroadcastBackgroundMessage(worker, bridge, errors);
+      })
+      .catch(() => {
+        this.persistAndBroadcastBackgroundMessage(worker, bridge);
+      });
+    bridge.backgroundSyncChain = projector;
+    // Reactive Wakeup can publish idle before its ChatUI file projection has
+    // settled. A refresh/reset/close must not treat that projection as idle.
+    let projectors = this.backgroundProjectors.get(worker.key);
+    if (!projectors) {
+      projectors = new Set();
+      this.backgroundProjectors.set(worker.key, projectors);
+    }
+    projectors.add(projector);
+    void projector.finally(() => {
+      projectors.delete(projector);
+      const idle = projectors.size === 0;
+      if (idle) this.backgroundProjectors.delete(worker.key);
+      if (this.workers.get(worker.key) === worker) this.maybeReloadIdleFlaggedWorker(worker);
+      if (idle) this.backgroundWorkspaceReady?.();
+    }).catch((err: unknown) => {
+      console.error('[acp] Background workspace projection failed:', bridge.runId, err);
+    });
   }
 
   private handleSessionNotification(worker: WorkerInstance, params: SessionNotification): void {
@@ -3030,6 +3745,10 @@ export class AcpClientManager {
       return;
     }
 
+    if (isBackgroundTurn && worker.activeTurn) {
+      turn.workspaceOverlapWith.add(worker.activeTurn.assistantMessageId);
+      worker.activeTurn.workspaceOverlapWith.add(turn.assistantMessageId);
+    }
     const now = Date.now();
     turn.lastActivityAt = now;
     worker.lastUsedAt = now;
@@ -3070,9 +3789,11 @@ export class AcpClientManager {
       const resolvedSubState = hasExplicitNullState
         ? 'idle'
         : subStateObj?.state ?? (subStateObj?.stopReason ? 'idle' : undefined);
+      const nativeToolId = typeof rawUpdate.toolCallId === 'string' ? rawUpdate.toolCallId : null;
       this.upsertSubagentToolCall(worker, turn, {
         subSessionId: typeof rawUpdate.sessionId === 'string' ? rawUpdate.sessionId : 'subagent',
-        toolCallId: typeof rawUpdate.toolCallId === 'string' ? rawUpdate.toolCallId : null,
+        toolCallId: nativeToolId,
+        nativeOriginKnown: Boolean(nativeToolId && turn.asyncSubagentToolIds.has(nativeToolId)),
         title: typeof rawUpdate.title === 'string' ? rawUpdate.title : null,
         description: typeof rawUpdate.description === 'string' ? rawUpdate.description : null,
         state: resolvedSubState,
@@ -3121,6 +3842,7 @@ export class AcpClientManager {
               this.upsertSubagentToolCall(worker, turn, {
                 subSessionId: subId,
                 toolCallId: typeof item.toolCallId === 'string' ? item.toolCallId : null,
+                nativeOriginKnown: Boolean(item.toolCallId && turn.asyncSubagentToolIds.has(item.toolCallId)),
                 state: 'running',
               });
             }
@@ -3300,6 +4022,7 @@ export class AcpClientManager {
       else turn.toolCalls.push(nextTool);
 
 
+      this.recordCompletedWorkspaceWrite(worker, turn, nextTool, (update as { content?: unknown }).content);
       this.publishToolActivity(worker, turn, nextTool.toolCallId);
       finalizeIfBackground();
       return;
@@ -3356,6 +4079,7 @@ export class AcpClientManager {
       else turn.toolCalls.push(merged);
 
 
+      this.recordCompletedWorkspaceWrite(worker, turn, merged, rawContent);
       this.publishToolActivity(worker, turn, merged.toolCallId);
       finalizeIfBackground(isTerminalToolUpdate);
     }
@@ -3441,7 +4165,7 @@ export class AcpClientManager {
   }
 
   private isWorkerBusy(w: WorkerInstance): boolean {
-    if (w.inFlight || w.activeTurn !== null) return true;
+    if (w.inFlight || w.activeTurn !== null || this.workspaceHandoffs.has(w.key) || this.backgroundProjectors.has(w.key)) return true;
     if (w.detachedElicitationResolvers.size > 0) return true;
     for (const b of w.turnBridges.values()) {
       if (this.isBridgeBusy(b)) return true;

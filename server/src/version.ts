@@ -125,7 +125,12 @@ export function loadAppBuildInfo(webDistDir: string, versionOverride?: string): 
         : null;
   const builtAt =
     raw && typeof raw.builtAt === 'string' && raw.builtAt.trim() ? raw.builtAt.trim() : null;
-  const buildId = computeBuildId(webDistDir);
+  // Release metadata, health, and WS hello must identify the same packaged build.
+  // Unpackaged runs retain content-based identity for development and tests.
+  const buildId =
+    process.env.AGY_BUILD_ID?.trim() ||
+    (typeof raw?.buildId === 'string' ? raw.buildId.trim() : '') ||
+    computeBuildId(webDistDir);
 
   return {
     version: rawVersion.replace(/^v/, ''),

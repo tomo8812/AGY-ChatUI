@@ -14,7 +14,7 @@ import {
   loadOrCreateVapidKeys,
   PushNotificationService,
 } from '../src/notifications/web-push.js';
-import { createTestServer, registerAndBindAgy, TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
 function decryptAes128GcmPayload(params: {
   encryptedBody: Buffer;
@@ -239,8 +239,8 @@ describe('Notifications & Pure-Node Web Push (RFC 8291 / 8292)', () => {
     const anonCfg = await anon.request('GET', '/api/notifications/config');
     expect(anonCfg.status).toBe(401);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
 
     const cfgRes = await alice.request<{ vapidPublicKey: string; subscriptionCount: number }>(
       'GET',
@@ -456,7 +456,7 @@ describe('Notifications & Pure-Node Web Push (RFC 8291 / 8292)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs({ clientId: 'alice-wakeup' });
     cleanups.push(async () => alice.closeWs());
 
@@ -683,7 +683,7 @@ describe('Notifications & Pure-Node Web Push (RFC 8291 / 8292)', () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs({ clientId: 'alice-fg' });
     cleanups.push(async () => alice.closeWs());
 

@@ -63,6 +63,7 @@ export interface ProjectFileRecord {
   id: string;
   projectId: string;
   userId: string;
+  artifactId?: string | null;
   relPath: string;
   filename: string;
   mimeType: string;
@@ -163,6 +164,13 @@ export type MessageActivity =
   | { kind: 'tool'; toolCallId: string }
   | { kind: 'answer_end' };
 
+export interface ArtifactSyncWarnings {
+  paths: string[];
+  hasOtherFailures: boolean;
+  unattributedPaths?: string[];
+  hasOtherUnattributed?: boolean;
+}
+
 export interface MessageRecord {
   id: string;
   chatId: string;
@@ -176,6 +184,7 @@ export interface MessageRecord {
   sessionMessages?: SessionMessageItem[];
   attachments: AttachmentRef[];
   artifactIds: string[];
+  artifactSyncWarnings?: ArtifactSyncWarnings;
   status: 'queued' | 'streaming' | 'completed' | 'cancelled' | 'error';
   runId: string | null;
   errorMessage: string | null;
@@ -305,10 +314,15 @@ export interface PendingElicitationRecord {
   resolvedAt: number | null;
 }
 
+export type ArtifactScopeKind = 'chat' | 'project';
+export type ArtifactLifecycleState = 'pending_create' | 'active' | 'deleted';
+
 export interface ArtifactRecord {
   id: string;
   userId: string;
-  chatId: string;
+  scopeKind: ArtifactScopeKind;
+  chatId: string | null;
+  projectId: string | null;
   messageId: string | null;
   runId: string | null;
   relPath: string;
@@ -316,9 +330,15 @@ export interface ArtifactRecord {
   mimeType: string;
   sizeBytes: number;
   sha256: string;
-  source: 'attachment' | 'generated' | 'project_copy';
+  source: 'attachment' | 'generated' | 'project_copy' | 'project_upload' | 'user_edit' | 'mcp';
   previewKind: PreviewKind;
   diffPatch: string | null;
+  lifecycleState: ArtifactLifecycleState;
+  deletedOnDisk: boolean;
+  revision: number;
+  dependencyManifestHash: string | null;
+  sourceArtifactId: string | null;
+  sourceBaseRevision: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -377,7 +397,6 @@ export interface SkillSummary {
   description: string;
   scope: SkillScope;
   origin?: SkillOrigin;
-  hasBuiltinConflict?: boolean;
   projectId: string | null;
   chatId: string | null;
   enabled: boolean;
@@ -422,6 +441,7 @@ export interface SandboxStatus {
 
 export interface SyncEventEnvelope {
   seq: number;
+  userSeq: number;
   eventId: string;
   userId: string;
   type: string;

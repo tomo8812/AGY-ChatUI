@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AcpClientManager } from '../acp/client-manager.js';
 import { PathContainmentError, sanitizeFileName } from '../files/workspace.js';
 import { SkillService, SkillValidationError } from '../skills/skill-service.js';
-import type { SkillScope } from '../types.js';
+import type { SkillOrigin, SkillScope } from '../types.js';
 import { requireAuth, type RouteDeps } from './auth-routes.js';
 
 export interface SkillRouteDeps extends RouteDeps {
@@ -12,9 +12,16 @@ export interface SkillRouteDeps extends RouteDeps {
 }
 
 const scopeSchema = z.enum(['global', 'project', 'workspace']);
+const originSchema = z.enum(['builtin', 'custom']);
+
+function parseOptionalOrigin(raw: unknown): SkillOrigin | undefined {
+  const parsed = originSchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+}
 
 const createOrUpdateSkillSchema = z.object({
   scope: scopeSchema.optional(),
+  origin: originSchema.optional(),
   projectId: z.string().nullable().optional(),
   chatId: z.string().nullable().optional(),
   slug: z.string().trim().min(1).max(64).optional(),
@@ -117,11 +124,12 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
     if (!parsedScope.success) {
       return reply.code(400).send({ error: 'INVALID_SCOPE', message: '無効なスキルスコープです。' });
     }
-    const query = (req.query ?? {}) as { projectId?: string; chatId?: string };
+    const query = (req.query ?? {}) as { projectId?: string; chatId?: string; origin?: string };
     try {
       const detail = skillService.getSkillDetail(session.user.id, {
         scope: parsedScope.data,
         slug,
+        origin: parseOptionalOrigin(query.origin),
         projectId: query.projectId || null,
         chatId: query.chatId || null,
       });
@@ -144,9 +152,10 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
       return reply.code(400).send({ error: 'INVALID_INPUT', message: '入力値が不正です。' });
     }
 
-    const query = (req.query ?? {}) as { projectId?: string; chatId?: string };
+    const query = (req.query ?? {}) as { projectId?: string; chatId?: string; origin?: string };
     const projectId = parsedBody.data.projectId ?? query.projectId ?? null;
     const chatId = parsedBody.data.chatId ?? query.chatId ?? null;
+    const origin = parsedBody.data.origin ?? parseOptionalOrigin(query.origin);
 
     try {
       // Toggle-only shortcut when no content fields are passed
@@ -161,6 +170,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
         const { detail, affectedProjectChatIds } = skillService.setSkillEnabled(session.user.id, {
           scope: parsedScope.data,
           slug,
+          origin,
           projectId,
           chatId,
           enabled: parsedBody.data.enabled,
@@ -171,6 +181,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
 
       const { detail, affectedProjectChatIds } = skillService.saveSkill(session.user.id, {
         scope: parsedScope.data,
+        origin,
         projectId,
         chatId,
         slug,
@@ -196,11 +207,12 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
     if (!parsedScope.success) {
       return reply.code(400).send({ error: 'INVALID_SCOPE', message: '無効なスキルスコープです。' });
     }
-    const query = (req.query ?? {}) as { projectId?: string; chatId?: string };
+    const query = (req.query ?? {}) as { projectId?: string; chatId?: string; origin?: string };
     try {
       const { affectedProjectChatIds } = skillService.deleteSkill(session.user.id, {
         scope: parsedScope.data,
         slug,
+        origin: parseOptionalOrigin(query.origin),
         projectId: query.projectId || null,
         chatId: query.chatId || null,
       });
@@ -219,7 +231,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
     if (!parsedScope.success) {
       return reply.code(400).send({ error: 'INVALID_SCOPE', message: '無効なスキルスコープです。' });
     }
-    const query = (req.query ?? {}) as { projectId?: string; chatId?: string; folder?: string };
+    const query = (req.query ?? {}) as { projectId?: string; chatId?: string; folder?: string; origin?: string };
     const allowedFolders = new Set(['scripts', 'references', 'examples', 'resources', 'assets']);
     const folderPrefix = query.folder && allowedFolders.has(query.folder) ? query.folder : '';
 
@@ -229,6 +241,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
         const jsonSchema = z.object({
           relPath: z.string().trim().min(1).max(200),
           content: z.string().max(500_000),
+          origin: originSchema.optional(),
           projectId: z.string().nullable().optional(),
           chatId: z.string().nullable().optional(),
         });
@@ -239,6 +252,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
         const { detail, affectedProjectChatIds } = skillService.upsertResourceFile(session.user.id, {
           scope: parsedScope.data,
           slug,
+          origin: parsed.data.origin ?? parseOptionalOrigin(query.origin),
           projectId: parsed.data.projectId ?? query.projectId ?? null,
           chatId: parsed.data.chatId ?? query.chatId ?? null,
           relPath: parsed.data.relPath,
@@ -251,6 +265,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
       let lastDetail = null;
       let affected: string[] = [];
       let count = 0;
+      const origin = parseOptionalOrigin(query.origin);
       for await (const part of req.parts()) {
         if (part.type !== 'file') continue;
         const safeName = sanitizeFileName(part.filename || 'resource.txt');
@@ -259,6 +274,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
         const res = skillService.upsertResourceFile(session.user.id, {
           scope: parsedScope.data,
           slug,
+          origin,
           projectId: query.projectId || null,
           chatId: query.chatId || null,
           relPath,
@@ -287,7 +303,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
     if (!parsedScope.success) {
       return reply.code(400).send({ error: 'INVALID_SCOPE' });
     }
-    const query = (req.query ?? {}) as { projectId?: string; chatId?: string; path?: string };
+    const query = (req.query ?? {}) as { projectId?: string; chatId?: string; path?: string; origin?: string };
     if (!query.path) {
       return reply.code(400).send({ error: 'PATH_REQUIRED', message: 'path クエリが必要です。' });
     }
@@ -295,6 +311,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
       const { absPath, relPath } = skillService.readResourceFile(session.user.id, {
         scope: parsedScope.data,
         slug,
+        origin: parseOptionalOrigin(query.origin),
         projectId: query.projectId || null,
         chatId: query.chatId || null,
         relPath: query.path,
@@ -315,7 +332,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
     if (!parsedScope.success) {
       return reply.code(400).send({ error: 'INVALID_SCOPE' });
     }
-    const query = (req.query ?? {}) as { projectId?: string; chatId?: string; path?: string };
+    const query = (req.query ?? {}) as { projectId?: string; chatId?: string; path?: string; origin?: string };
     if (!query.path) {
       return reply.code(400).send({ error: 'PATH_REQUIRED', message: 'path クエリが必要です。' });
     }
@@ -323,6 +340,7 @@ export async function registerSkillRoutes(app: FastifyInstance, deps: SkillRoute
       const { detail, affectedProjectChatIds } = skillService.deleteResourceFile(session.user.id, {
         scope: parsedScope.data,
         slug,
+        origin: parseOptionalOrigin(query.origin),
         projectId: query.projectId || null,
         chatId: query.chatId || null,
         relPath: query.path,

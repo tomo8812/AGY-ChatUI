@@ -1,10 +1,12 @@
 import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
-import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
+import type { RichDocumentV1 } from '../../../shared/rich-schema';
 import type { ArtifactRecord, MessageRecord } from '../types';
 import {
   codeHighlightCache,
@@ -16,6 +18,16 @@ import {
   subscribeArtifactUpdates,
 } from '../utils/viewerCache';
 import { CheckIcon, CopyIcon, DownloadIcon } from './Icons';
+import { isValidHttpUrl, validateRichMermaidCode } from './shared-ui/RichExprEvaluator';
+import { countHastSvgElements, countSanitizedSvgMarkupElements } from '../../../shared/rich-svg-accounting';
+import { addSvgElements, type BlockRenderAccounting } from './shared-ui/runtime';
+
+export interface RichSvgAccountingHook {
+  accounting: BlockRenderAccounting;
+  scopePath: string;
+  deps: readonly string[];
+  onExceeded?: () => void;
+}
 
 interface HastNode {
   type?: string;
@@ -74,10 +86,19 @@ const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const REHYPE_PLUGINS = [rehypeKatex, rehypeUniqueHeadingIds];
 
 let mermaidRenderSeq = 0;
+let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
+
+/** Strict rich rendering must not share a cached result with ordinary chat diagrams. */
+function enqueueMermaid<T>(task: () => Promise<T>): Promise<T> {
+  const result = mermaidRenderQueue.then(task, task);
+  mermaidRenderQueue = result.catch(() => {});
+  return result;
+}
 
 const markdownUrlTransform = (url: string): string => {
-  if (/^file:\/\//i.test(url.trim())) {
-    return url.trim();
+  const trimmed = url.trim();
+  if (/^file:\/\//i.test(trimmed)) {
+    return trimmed;
   }
   return defaultUrlTransform(url);
 };
@@ -129,26 +150,120 @@ function extractReactText(node: React.ReactNode): string {
   return '';
 }
 
-export const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = React.memo(
-  ({ code, streaming = false }) => {
+export const MermaidBlock: React.FC<{
+  code: string;
+  streaming?: boolean;
+  strictRich?: boolean;
+  richSvgAccounting?: RichSvgAccountingHook;
+}> = React.memo(
+  ({ code, streaming = false, strictRich = false, richSvgAccounting }) => {
     const uid = useId().replace(/:/g, '_');
     const trimmed = code.trim();
     const theme = useSyncExternalStore(subscribeTheme, getEffectiveTheme);
-    const cacheKey = `${theme}:${fastTextHash(trimmed)}`;
+    const cacheKey = `${strictRich ? 'strict-rich' : 'normal'}:${theme}:${fastTextHash(trimmed)}`;
+    const accountingScopePath = richSvgAccounting?.scopePath;
+    const accountingInstance = richSvgAccounting?.accounting;
+    const accountingRef = useRef(richSvgAccounting);
+    accountingRef.current = richSvgAccounting;
 
-    const [svgHtml, setSvgHtml] = useState<string | null>(() => mermaidSvgCache.get(cacheKey) ?? null);
+    const subscribeAccounting = useCallback(
+      (cb: () => void) =>
+        strictRich && accountingInstance ? accountingInstance.subscribeInvalidation(cb) : () => {},
+      [strictRich, accountingInstance]
+    );
+    const getAccountingVersion = useCallback(
+      () => (strictRich && accountingInstance ? accountingInstance.getInvalidationVersion() : 0),
+      [strictRich, accountingInstance]
+    );
+    const accountingVersion = useSyncExternalStore(subscribeAccounting, getAccountingVersion);
+
+    // When strictRich is active, never bypass accounting via initial cache state.
+    const [svgHtml, setSvgHtml] = useState<string | null>(() =>
+      strictRich ? null : (mermaidSvgCache.get(cacheKey) ?? null)
+    );
+    const renderedCacheKeyRef = useRef<string | null>(
+      strictRich ? null : (mermaidSvgCache.has(cacheKey) ? cacheKey : null)
+    );
     const [showSource, setShowSource] = useState(false);
     const [renderError, setRenderError] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
 
     useEffect(() => {
+      return () => {
+        const hook = accountingRef.current;
+        if (hook && accountingScopePath) {
+          hook.accounting.removeScope(accountingScopePath);
+        }
+      };
+    }, [accountingScopePath]);
+
+    // Re-register SVG accounting if BlockRenderAccounting invalidated our scope on a state update
+    // while the evaluated Mermaid code (and therefore cacheKey/svgHtml) remained identical.
+    useLayoutEffect(() => {
+      const hook = accountingRef.current;
+      if (!strictRich || !svgHtml || renderedCacheKeyRef.current !== cacheKey) return;
+      if (!hook) {
+        renderedCacheKeyRef.current = null;
+        setSvgHtml(null);
+        setRenderError('描画会計コンテキストが不足しているため図を表示できません。');
+        return;
+      }
+      if (hook.accounting.hasScope(hook.scopePath)) return;
+      const elementCount = countSanitizedSvgMarkupElements(svgHtml);
+      try {
+        const cycle = hook.accounting.beginScope(hook.scopePath, hook.deps);
+        addSvgElements(cycle, elementCount);
+      } catch {
+        hook.accounting.removeScope(hook.scopePath);
+        renderedCacheKeyRef.current = null;
+        setSvgHtml(null);
+        setRenderError('SVG要素数の上限を超過したため図を表示できません。');
+        hook.onExceeded?.();
+      }
+    }, [strictRich, accountingScopePath, cacheKey, svgHtml, accountingVersion]);
+
+    useEffect(() => {
+      const commitSvgWithAccounting = (safeSvg: string): boolean => {
+        const hook = accountingRef.current;
+        if (!strictRich) {
+          renderedCacheKeyRef.current = cacheKey;
+          setSvgHtml(safeSvg);
+          setRenderError(null);
+          return true;
+        }
+        if (!hook) {
+          renderedCacheKeyRef.current = null;
+          setSvgHtml(null);
+          setRenderError('描画会計コンテキストが不足しているため図を表示できません。');
+          return false;
+        }
+        const elementCount = countSanitizedSvgMarkupElements(safeSvg);
+        try {
+          const cycle = hook.accounting.beginScope(hook.scopePath, hook.deps);
+          addSvgElements(cycle, elementCount);
+        } catch {
+          hook.accounting.removeScope(hook.scopePath);
+          renderedCacheKeyRef.current = null;
+          setSvgHtml(null);
+          setRenderError('SVG要素数の上限を超過したため図を表示できません。');
+          hook.onExceeded?.();
+          return false;
+        }
+        renderedCacheKeyRef.current = cacheKey;
+        setSvgHtml(safeSvg);
+        setRenderError(null);
+        return true;
+      };
+
       const cached = mermaidSvgCache.get(cacheKey);
       if (cached) {
-        setSvgHtml(cached);
-        setRenderError(null);
+        commitSvgWithAccounting(cached);
         return;
       }
       if (!trimmed) {
+        const hook = accountingRef.current;
+        if (hook) hook.accounting.removeScope(hook.scopePath);
+        renderedCacheKeyRef.current = null;
         setSvgHtml(null);
         return;
       }
@@ -158,24 +273,39 @@ export const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = Rea
       const timer = window.setTimeout(() => {
         const render = async () => {
           try {
-            const mermaid = (await import('mermaid')).default;
-            mermaid.initialize({
-              startOnLoad: false,
-              securityLevel: 'strict',
-              theme: theme === 'dark' ? 'dark' : 'default',
+            const result = await enqueueMermaid(async () => {
+              if (strictRich) {
+                const invalid = validateRichMermaidCode(trimmed);
+                if (invalid) throw new Error(invalid);
+              }
+              const mermaid = (await import('mermaid')).default;
+              if (!active) return null;
+              mermaid.initialize({
+                startOnLoad: false,
+                securityLevel: 'strict',
+                theme: theme === 'dark' ? 'dark' : 'default',
+                ...(strictRich ? { htmlLabels: false, flowchart: { htmlLabels: false } } : {}),
+              });
+              mermaidRenderSeq += 1;
+              return mermaid.render(`mmd_${uid}_${mermaidRenderSeq}`, trimmed);
             });
-            mermaidRenderSeq += 1;
-            const result = await mermaid.render(`mmd_${uid}_${mermaidRenderSeq}`, trimmed);
-            if (!active) return;
+            if (!active || !result) return;
             const safeSvg = DOMPurify.sanitize(result.svg, {
               USE_PROFILES: { svg: true, svgFilters: true },
+              ...(strictRich ? {
+                FORBID_TAGS: ['image', 'foreignObject', 'use', 'style', 'a', 'script', 'feImage'],
+                FORBID_ATTR: ['style', 'href', 'xlink:href', 'src'],
+              } : {}),
             });
             mermaidSvgCache.set(cacheKey, safeSvg);
-            setSvgHtml(safeSvg);
-            setRenderError(null);
+            commitSvgWithAccounting(safeSvg);
           } catch (err) {
             if (!active) return;
+            const hook = accountingRef.current;
+            if (hook) hook.accounting.removeScope(hook.scopePath);
             if (!streaming) {
+              renderedCacheKeyRef.current = null;
+              setSvgHtml(null);
               setRenderError(err instanceof Error ? err.message : 'Mermaidの描画に失敗しました');
             }
           }
@@ -187,7 +317,7 @@ export const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = Rea
         active = false;
         window.clearTimeout(timer);
       };
-    }, [trimmed, cacheKey, theme, streaming, uid]);
+    }, [trimmed, cacheKey, theme, streaming, uid, strictRich, accountingScopePath]);
 
     const handleCopy = useCallback(async () => {
       await navigator.clipboard.writeText(code);
@@ -226,8 +356,8 @@ export const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = Rea
   }
 );
 
-export const CodeBlock: React.FC<{ language: string; code: string; streaming?: boolean }> = React.memo(
-  ({ language, code, streaming = false }) => {
+export const CodeBlock: React.FC<{ language: string; code: string; streaming?: boolean; copyable?: boolean }> = React.memo(
+  ({ language, code, streaming = false, copyable = true }) => {
     const [copied, setCopied] = useState(false);
     const [wrapped, setWrapped] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
@@ -295,10 +425,10 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
             <button type="button" className="chip-btn" onClick={handleDownload} title="ファイルとして保存">
               <DownloadIcon size={13} />
             </button>
-            <button type="button" className="chip-btn" onClick={handleCopy}>
+            {copyable && <button type="button" className="chip-btn" onClick={handleCopy}>
               {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
               <span>{copied ? 'コピー済' : 'コピー'}</span>
-            </button>
+            </button>}
           </div>
         </div>
         {!collapsed && (
@@ -400,18 +530,85 @@ const CopyableBlockquote: React.FC<{ children: React.ReactNode }> = React.memo((
 
 const DIRECT_URL_RE = /^https?:|^data:|^blob:|^\/api\/files\//i;
 
+export interface MarkdownArtifactContext {
+  artifactId: string;
+  scopeKind?: 'chat' | 'project';
+  relPath: string;
+  revision: number;
+  dependencyManifestHash?: string | null;
+  pinnedRevision?: boolean;
+}
+
+export function resolveMarkdownRelativePath(baseRelPath: string, rawRef: string): string | null {
+  const trimmed = rawRef.trim();
+  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return null;
+  }
+  const stripped = trimmed.split('#')[0].split('?')[0].trim();
+  let clean: string;
+  try {
+    clean = decodeURIComponent(stripped);
+  } catch {
+    return null;
+  }
+  if (!clean || /[\\\0]/.test(clean) || clean.startsWith('/')) return null;
+
+  const baseNorm = baseRelPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const lastSlash = baseNorm.lastIndexOf('/');
+  const baseSegments = lastSlash >= 0 ? baseNorm.slice(0, lastSlash).split('/').filter(Boolean) : [];
+  const rawSegments = clean.split('/');
+  const out = [...baseSegments];
+  for (const seg of rawSegments) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (out.length === 0) return null;
+      out.pop();
+    } else {
+      out.push(seg);
+    }
+  }
+  return out.length > 0 ? out.join('/') : null;
+}
+
 const WorkspaceImage: React.FC<{
   chatId?: string;
   src: string;
   alt?: string;
   messageStatus?: MessageRecord['status'];
+  artifactContext?: MarkdownArtifactContext;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
-}> = React.memo(({ chatId, src, alt, messageStatus, onOpenArtifact }) => {
+}> = React.memo(({ chatId, src, alt, messageStatus, artifactContext, onOpenArtifact }) => {
   const isDirect = DIRECT_URL_RE.test(src);
 
+  const resolvedArtifactRel = useMemo(() => {
+    if (isDirect || !artifactContext || !src) return null;
+    return resolveMarkdownRelativePath(artifactContext.relPath, src);
+  }, [isDirect, artifactContext?.relPath, src]);
+
+  const pinnedDepUrl = useMemo(() => {
+    if (!artifactContext || !resolvedArtifactRel) return null;
+    const qs = new URLSearchParams({ path: resolvedArtifactRel });
+    if (artifactContext.dependencyManifestHash) {
+      qs.set('d', artifactContext.dependencyManifestHash.slice(0, 8));
+    }
+    return `/api/files/${encodeURIComponent(artifactContext.artifactId)}/revisions/${artifactContext.revision}/dep?${qs.toString()}`;
+  }, [artifactContext?.artifactId, artifactContext?.revision, artifactContext?.dependencyManifestHash, resolvedArtifactRel]);
+
+  const [depFailedUrl, setDepFailedUrl] = useState<string | null>(null);
+  const depFailed = Boolean(pinnedDepUrl && depFailedUrl === pinnedDepUrl);
+
+  // For live artifact draft previews where a newly referenced image is not yet in saved revision deps,
+  // fall back to resolving the parent-relative path (never the chat root!) only when not pinnedRevision.
+  const useLiveLinkLookup =
+    !isDirect &&
+    Boolean(chatId) &&
+    Boolean(src) &&
+    (!artifactContext || (!artifactContext.pinnedRevision && depFailed && Boolean(resolvedArtifactRel)));
+  const effectiveLookupSrc = artifactContext ? (resolvedArtifactRel ?? '') : src;
+
   const [resolved, setResolved] = useState<{ url: string; artifact: ArtifactRecord } | null>(() => {
-    if (isDirect || !chatId || !src) return null;
-    const hit = peekResolvedLink(chatId, src);
+    if (!useLiveLinkLookup || !chatId || !effectiveLookupSrc) return null;
+    const hit = peekResolvedLink(chatId, effectiveLookupSrc);
     return hit ? { url: hit.previewUrl, artifact: hit.artifact } : null;
   });
   const [failed, setFailed] = useState(false);
@@ -419,12 +616,12 @@ const WorkspaceImage: React.FC<{
   const prevStatusRef = useRef<MessageRecord['status'] | undefined>(messageStatus);
 
   useEffect(() => {
-    if (isDirect || !chatId || !src) {
+    if (!useLiveLinkLookup || !chatId || !effectiveLookupSrc) {
       setResolved(null);
       setFailed(false);
       return;
     }
-    const hit = peekResolvedLink(chatId, src);
+    const hit = peekResolvedLink(chatId, effectiveLookupSrc);
     if (hit) {
       setResolved((cur) =>
         cur && cur.url === hit.previewUrl && cur.artifact.updatedAt === hit.artifact.updatedAt
@@ -437,24 +634,24 @@ const WorkspaceImage: React.FC<{
       setFailed(false);
       setRetryToken(0);
     }
-  }, [chatId, src, isDirect]);
+  }, [useLiveLinkLookup, chatId, effectiveLookupSrc]);
 
   useEffect(() => {
     const prev = prevStatusRef.current;
     prevStatusRef.current = messageStatus;
-    if (prev !== 'completed' && messageStatus === 'completed' && !resolved && !isDirect && chatId && src) {
+    if (prev !== 'completed' && messageStatus === 'completed' && !resolved && useLiveLinkLookup && chatId && effectiveLookupSrc) {
       setFailed(false);
       setRetryToken((t) => t + 1);
     }
-  }, [messageStatus, resolved, isDirect, chatId, src]);
+  }, [messageStatus, resolved, useLiveLinkLookup, chatId, effectiveLookupSrc]);
 
   useEffect(() => {
-    if (isDirect || !chatId || !src || resolved) return;
+    if (!useLiveLinkLookup || !chatId || !effectiveLookupSrc || resolved) return;
     let active = true;
     let retryTimer: number | undefined;
 
     const attemptResolve = (allowRetry: boolean, forceRefresh = false) => {
-      resolveLinkCached(chatId, src, { forceRefresh })
+      resolveLinkCached(chatId, effectiveLookupSrc, { forceRefresh })
         .then((res) => {
           if (!active) return;
           setFailed(false);
@@ -478,14 +675,14 @@ const WorkspaceImage: React.FC<{
       active = false;
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     };
-  }, [chatId, src, isDirect, retryToken, resolved]);
+  }, [useLiveLinkLookup, chatId, effectiveLookupSrc, retryToken, resolved]);
 
   const resolvedRef = useRef(resolved);
   resolvedRef.current = resolved;
 
-  // Keep inline image URL up-to-date when artifact bytes change on server
+  // Keep inline image URL up-to-date for normal chat messages (never for revision-pinned artifact views!)
   useEffect(() => {
-    if (isDirect || !chatId || !src) return;
+    if (isDirect || artifactContext || !chatId || !src) return;
     const normalizedSrc = normalizeClientLinkReference(src);
     return subscribeArtifactUpdates((updated) => {
       if (updated.chatId !== chatId) return;
@@ -504,13 +701,33 @@ const WorkspaceImage: React.FC<{
         setResolved({ url: nextUrl, artifact: updated });
       }
     });
-  }, [chatId, src, isDirect]);
+  }, [chatId, src, isDirect, artifactContext]);
 
   if (isDirect) {
     return <img src={src} alt={alt ?? ''} className="md-inline-img" loading="lazy" decoding="async" />;
   }
   if (!src) {
     return <span className="muted-xs">[画像リンク解決不可: {alt || '空のパス'}]</span>;
+  }
+  if (artifactContext) {
+    if (!pinnedDepUrl) {
+      return <span className="muted-xs">[画像リンク解決不可: {alt || src}]</span>;
+    }
+    if (!depFailed) {
+      return (
+        <img
+          src={pinnedDepUrl}
+          alt={alt ?? ''}
+          className="md-inline-img"
+          loading="lazy"
+          decoding="async"
+          onError={() => setDepFailedUrl(pinnedDepUrl)}
+        />
+      );
+    }
+    if (artifactContext.pinnedRevision || !chatId) {
+      return <span className="muted-xs">[画像リンク解決不可: {alt || src}]</span>;
+    }
   }
   if (failed) {
     return <span className="muted-xs">[画像リンク解決不可: {alt || src}]</span>;
@@ -530,9 +747,16 @@ const WorkspaceImage: React.FC<{
   );
 });
 
+export interface InteractiveUiContext {
+  renderDocument: (document: RichDocumentV1) => React.ReactNode;
+}
+
 interface MarkdownRenderContextValue {
+  strictRich?: boolean;
   chatId?: string;
   messageStatus?: MessageRecord['status'];
+  artifactContext?: MarkdownArtifactContext;
+  richSvgAccounting?: RichSvgAccountingHook;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
   onWorkspaceHref: (href: string) => void;
 }
@@ -542,7 +766,8 @@ const MarkdownRenderContext = React.createContext<MarkdownRenderContextValue>({
 });
 
 const MarkdownPre: React.FC<{ children?: React.ReactNode }> = React.memo(({ children }) => {
-  const { messageStatus } = useContext(MarkdownRenderContext);
+  const { messageStatus, strictRich, richSvgAccounting } = useContext(MarkdownRenderContext);
+  const preId = useId();
   const first = Array.isArray(children) ? children[0] : children;
   if (React.isValidElement<{ className?: string; children?: React.ReactNode }>(first)) {
     const className = first.props.className ?? '';
@@ -551,7 +776,10 @@ const MarkdownPre: React.FC<{ children?: React.ReactNode }> = React.memo(({ chil
     const rawCode = extractReactText(first.props.children);
     const isStreaming = messageStatus === 'streaming';
     if (lang.toLowerCase() === 'mermaid') {
-      return <MermaidBlock code={rawCode} streaming={isStreaming} />;
+      const scopedAccounting = richSvgAccounting
+        ? { ...richSvgAccounting, scopePath: `${richSvgAccounting.scopePath}:mmd:${preId}` }
+        : undefined;
+      return <MermaidBlock code={rawCode} streaming={isStreaming} strictRich={strictRich} richSvgAccounting={scopedAccounting} />;
     }
     return <CodeBlock language={lang} code={rawCode} streaming={isStreaming} />;
   }
@@ -582,8 +810,9 @@ const FileLinkButton: React.FC<{
 );
 
 const MarkdownLink: React.FC<{ href?: string; children?: React.ReactNode }> = React.memo(({ href, children }) => {
-  const { onWorkspaceHref } = useContext(MarkdownRenderContext);
+  const { onWorkspaceHref, strictRich } = useContext(MarkdownRenderContext);
   const rawHref = (href ?? '').trim();
+  if (strictRich && !isValidHttpUrl(rawHref)) return <span>{children}</span>;
   if (rawHref.startsWith('#')) {
     const rawTarget = rawHref.slice(1);
     let decodedTarget = rawTarget;
@@ -637,13 +866,16 @@ const MarkdownLink: React.FC<{ href?: string; children?: React.ReactNode }> = Re
 });
 
 const MarkdownImage: React.FC<{ src?: string; alt?: string }> = React.memo(({ src, alt }) => {
-  const { chatId, messageStatus, onOpenArtifact } = useContext(MarkdownRenderContext);
+  const { chatId, messageStatus, artifactContext, onOpenArtifact, strictRich } = useContext(MarkdownRenderContext);
+  // Rich documents load authorized media only through the explicit media_asset node.
+  if (strictRich) return <span className="muted-xs">{alt || '画像'}</span>;
   return (
     <WorkspaceImage
       chatId={chatId}
       src={src ?? ''}
       alt={alt}
       messageStatus={messageStatus}
+      artifactContext={artifactContext}
       onOpenArtifact={onOpenArtifact}
     />
   );
@@ -660,37 +892,53 @@ const MARKDOWN_COMPONENTS: Components = {
 };
 
 export interface MarkdownContentProps {
+  strictRich?: boolean;
   content: string;
   chatId?: string;
   messageStatus?: MessageRecord['status'];
+  artifactContext?: MarkdownArtifactContext;
+  richSvgAccounting?: RichSvgAccountingHook;
+  interactiveUi?: InteractiveUiContext;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
   onResolveError?: (message: string) => void;
 }
 
-export type FileLinkProps = Pick<MarkdownContentProps, 'chatId' | 'onOpenArtifact' | 'onResolveError'>;
+export type FileLinkProps = Pick<MarkdownContentProps, 'chatId' | 'artifactContext' | 'onOpenArtifact' | 'onResolveError'>;
 
-function useOpenFileReference({ chatId, onOpenArtifact, onResolveError }: FileLinkProps) {
+function useOpenFileReference({ chatId, artifactContext, onOpenArtifact, onResolveError }: FileLinkProps) {
   const onResolveErrorRef = useRef(onResolveError);
   onResolveErrorRef.current = onResolveError;
 
   return useCallback(async (reference: string) => {
-    if (!reference.trim()) {
+    const trimmed = reference.trim();
+    if (!trimmed) {
       onResolveErrorRef.current?.('参照されたファイルパスが空のため開けませんでした。');
       return;
     }
     if (!chatId || !onOpenArtifact) return;
+    let effectiveRef = trimmed;
+    if (artifactContext && !trimmed.startsWith('/') && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+      const rel = resolveMarkdownRelativePath(artifactContext.relPath, trimmed);
+      if (!rel) {
+        onResolveErrorRef.current?.(
+          `参照されたファイル "${reference}" はワークスペース外のパスのため開けませんでした。`
+        );
+        return;
+      }
+      effectiveRef = rel;
+    }
     try {
-      const cached = peekResolvedLink(chatId, reference);
+      const cached = peekResolvedLink(chatId, effectiveRef);
       const resolved = cached && !cached.artifact.relPath.startsWith('/')
         ? cached
-        : await resolveLinkCached(chatId, reference, { forceRefresh: Boolean(cached) });
+        : await resolveLinkCached(chatId, effectiveRef, { forceRefresh: Boolean(cached) });
       onOpenArtifact(resolved.artifact);
     } catch {
       onResolveErrorRef.current?.(
         `参照されたファイル "${reference}" を開けませんでした（存在しないかアクセス権限がありません）。`
       );
     }
-  }, [chatId, onOpenArtifact]);
+  }, [chatId, artifactContext?.relPath, onOpenArtifact]);
 }
 
 export const FileReferenceLink: React.FC<FileLinkProps & { reference: string }> = ({ reference, ...props }) => {
@@ -698,31 +946,148 @@ export const FileReferenceLink: React.FC<FileLinkProps & { reference: string }> 
   return <FileLinkButton reference={reference} onOpen={onOpen}>{reference}</FileLinkButton>;
 };
 
+function createStrictRichMathSvgRehypePlugin(hook?: RichSvgAccountingHook) {
+  return function rehypeStrictRichMathSvg() {
+    return (tree: HastNode) => {
+      const svgCount = countHastSvgElements(tree);
+      const mathScopePath = hook ? `${hook.scopePath}:math` : undefined;
+      if (svgCount <= 0) {
+        if (hook && mathScopePath) {
+          hook.accounting.removeScope(mathScopePath);
+        }
+        return;
+      }
+      if (!hook || !mathScopePath) {
+        throw new Error('描画会計コンテキストが不足しているため数式SVGを表示できません。');
+      }
+      try {
+        const cycle = hook.accounting.beginScope(mathScopePath, hook.deps);
+        addSvgElements(cycle, svgCount);
+      } catch (err) {
+        hook.accounting.removeScope(mathScopePath);
+        hook.onExceeded?.();
+        throw err;
+      }
+    };
+  };
+}
+
 export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
-  ({ content, chatId, messageStatus, onOpenArtifact, onResolveError }) => {
-    const handleWorkspaceHref = useOpenFileReference({ chatId, onOpenArtifact, onResolveError });
+  ({ content, chatId, messageStatus, artifactContext, richSvgAccounting, interactiveUi, onOpenArtifact, onResolveError, strictRich = false }) => {
+    const handleWorkspaceHref = useOpenFileReference({ chatId, artifactContext, onOpenArtifact, onResolveError });
+    const accountingInstance = richSvgAccounting?.accounting;
+    const mathScopePath = strictRich && richSvgAccounting ? `${richSvgAccounting.scopePath}:math` : undefined;
+
+    const subscribeAccounting = useCallback(
+      (cb: () => void) =>
+        strictRich && accountingInstance ? accountingInstance.subscribeInvalidation(cb) : () => {},
+      [strictRich, accountingInstance]
+    );
+    const getAccountingVersion = useCallback(
+      () => (strictRich && accountingInstance ? accountingInstance.getInvalidationVersion() : 0),
+      [strictRich, accountingInstance]
+    );
+    const accountingVersion = useSyncExternalStore(subscribeAccounting, getAccountingVersion, getAccountingVersion);
+
+    useEffect(() => {
+      if (!mathScopePath || !accountingInstance) return;
+      return () => {
+        accountingInstance.removeScope(mathScopePath);
+      };
+    }, [accountingInstance, mathScopePath]);
+
+    const rehypePlugins = useMemo(
+      () =>
+        strictRich
+          ? [rehypeKatex, createStrictRichMathSvgRehypePlugin(richSvgAccounting), rehypeUniqueHeadingIds]
+          : REHYPE_PLUGINS,
+      [strictRich, richSvgAccounting, accountingVersion]
+    );
+
+    const isStreaming = messageStatus === 'streaming';
+    const segments = useMemo(
+      () =>
+        !strictRich && interactiveUi
+          ? splitMarkdownWithDeclarativeUi(content, { isStreaming })
+          : null,
+      [content, strictRich, interactiveUi, isStreaming]
+    );
 
     const contextValue = useMemo<MarkdownRenderContextValue>(
       () => ({
         chatId,
         messageStatus,
+        artifactContext,
+        richSvgAccounting,
         onOpenArtifact,
         onWorkspaceHref: handleWorkspaceHref,
+        strictRich,
       }),
-      [chatId, messageStatus, onOpenArtifact, handleWorkspaceHref]
+      [chatId, messageStatus, artifactContext, richSvgAccounting, onOpenArtifact, handleWorkspaceHref, strictRich]
     );
+
+    const urlTransform = strictRich
+      ? (url: string, key: string) => (key === 'href' && isValidHttpUrl(url) ? url : '')
+      : markdownUrlTransform;
+
+    if (!segments || (segments.length === 1 && segments[0].kind === 'markdown')) {
+      return (
+        <div className="md-body">
+          <MarkdownRenderContext.Provider value={contextValue}>
+            <ReactMarkdown
+              skipHtml={strictRich}
+              urlTransform={urlTransform}
+              remarkPlugins={REMARK_PLUGINS}
+              rehypePlugins={rehypePlugins}
+              components={MARKDOWN_COMPONENTS}
+            >
+              {content}
+            </ReactMarkdown>
+          </MarkdownRenderContext.Provider>
+        </div>
+      );
+    }
 
     return (
       <div className="md-body">
         <MarkdownRenderContext.Provider value={contextValue}>
-          <ReactMarkdown
-            urlTransform={markdownUrlTransform}
-            remarkPlugins={REMARK_PLUGINS}
-            rehypePlugins={REHYPE_PLUGINS}
-            components={MARKDOWN_COMPONENTS}
-          >
-            {content}
-          </ReactMarkdown>
+          {segments.map((seg, idx) => {
+            if (seg.kind === 'markdown') {
+              return (
+                <ReactMarkdown
+                  key={`md_${idx}`}
+                  skipHtml={false}
+                  urlTransform={urlTransform}
+                  remarkPlugins={REMARK_PLUGINS}
+                  rehypePlugins={rehypePlugins}
+                  components={MARKDOWN_COMPONENTS}
+                >
+                  {seg.text}
+                </ReactMarkdown>
+              );
+            }
+            if (seg.kind === 'ui_pending') {
+              return (
+                <div key={seg.key} className="rich-inline-pending" role="status" data-rich-pending="true">
+                  UIを構築中...
+                </div>
+              );
+            }
+            if (seg.kind === 'ui_invalid') {
+              return (
+                <div key={seg.key} className="rich-inline-fallback" role="note" data-rich-fallback="parse">
+                  <span className="rich-inline-fallback-label">
+                    このインタラクティブUIは表示できませんでした。
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <React.Fragment key={seg.key}>
+                {interactiveUi!.renderDocument(seg.document)}
+              </React.Fragment>
+            );
+          })}
         </MarkdownRenderContext.Provider>
       </div>
     );

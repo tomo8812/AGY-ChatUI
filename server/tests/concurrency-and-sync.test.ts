@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createTestServer, registerAndBindAgy, TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
 describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Recovery', () => {
   const cleanups: Array<() => Promise<void>> = [];
@@ -10,12 +10,33 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     }
   });
 
+
+  it('snapshot uses the same active-run priority across chats and excludes other users', async () => {
+    const srv=await createTestServer();cleanups.push(srv.cleanup);
+    const {client:alice,userId}=await registerAndSeedAgy(srv,'alice','user:alice@gmail.com');
+    const {client:bob,userId:bobId}=await registerAndSeedAgy(srv,'bob','user:bob@gmail.com');
+    const createChat=async(client:TestApiClient)=>(await client.request<{chat:{id:string}}>('POST','/api/chats',{})).data.chat.id;
+    const a=await createChat(alice),b=await createChat(alice),other=await createChat(bob);
+    const db=srv.ctx.db;
+    const add=(chatId:string,owner:string,id:string,status:'queued'|'running'|'awaiting_permission'|'completed')=>{
+      const msg=db.createMessage({id:'msg-'+id,chatId,userId:owner,role:'assistant',contentText:id,status:'streaming',runId:id});
+      return db.createRun({id,chatId,userId:owner,userMessageId:msg.id,assistantMessageId:msg.id,status,queuePosition:0,modelId:null,effortValue:null});
+    };
+    add(a,userId,'queued','queued');add(a,userId,'working','running');
+    add(b,userId,'finished','completed');add(b,userId,'permission','awaiting_permission');
+    add(other,bobId,'foreign','running');
+    const snap=db.getSyncSnapshot(userId,a);
+    expect(snap.chats.map(c=>[c.id,c.activeRun?.id]).sort()).toEqual([[a,'working'],[b,'permission']].sort());
+    expect(snap.activeChatDetail?.activeRun?.id).toBe(db.getActiveRunForChat(userId,a)?.id);
+    expect(snap.chats.some(c=>c.id===other)).toBe(false);
+  });
+
   it('runs multiple users simultaneously on isolated HOME profiles without blocking one another', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
 
     await alice.connectWs({ clientId: 'alice-dev1' });
     await bob.connectWs({ clientId: 'bob-dev1' });
@@ -23,20 +44,31 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     const chatA = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {})).data.chat.id;
     const chatB = (await bob.request<{ chat: { id: string } }>('POST', '/api/chats', {})).data.chat.id;
 
-    const t0 = Date.now();
-    await Promise.all([
-      alice.request('POST', `/api/chats/${chatA}/messages`, { text: '[SLEEP_MS:650] From Alice' }),
-      bob.request('POST', `/api/chats/${chatB}/messages`, { text: '[SLEEP_MS:650] From Bob' }),
+    const [runA, runB] = await Promise.all([
+      alice.request<{ run: { id: string } }>('POST', `/api/chats/${chatA}/messages`, { text: '[PERMISSION] From Alice' }),
+      bob.request<{ run: { id: string } }>('POST', `/api/chats/${chatB}/messages`, { text: '[PERMISSION] From Bob' }),
     ]);
-
+    expect([runA.status, runB.status]).toEqual([202, 202]);
+    const waitFor = (client: TestApiClient, type: string, runId: string) => client.waitForFrame(
+      (f) => f.kind === 'event' && f.event?.type === type && f.event?.runId === runId,
+    );
+    // Each native worker must reach its own approval before either is released.
+    // A serialized scheduler cannot get both approvals; CPU speed is irrelevant.
+    const [approvalA, approvalB] = await Promise.all([
+      waitFor(alice, 'permission.requested', runA.data.run.id),
+      waitFor(bob, 'permission.requested', runB.data.run.id),
+    ]);
+    const idOf = (frame: typeof approvalA) => (frame.event?.payload as { permission: { id: string } }).permission.id;
+    expect(idOf(approvalA)).not.toBe(idOf(approvalB));
+    const decisions = await Promise.all([
+      alice.request('POST', `/api/chats/${chatA}/permissions/${idOf(approvalA)}`, { optionId: 'allow_once' }),
+      bob.request('POST', `/api/chats/${chatB}/permissions/${idOf(approvalB)}`, { optionId: 'allow_once' }),
+    ]);
+    expect(decisions.map(({ status }) => status)).toEqual([200, 200]);
     const [doneA, doneB] = await Promise.all([
-      alice.waitForFrame((f) => f.kind === 'event' && (f.event as { type: string }).type === 'run.finished'),
-      bob.waitForFrame((f) => f.kind === 'event' && (f.event as { type: string }).type === 'run.finished'),
+      waitFor(alice, 'run.finished', runA.data.run.id),
+      waitFor(bob, 'run.finished', runB.data.run.id),
     ]);
-    const elapsed = Date.now() - t0;
-
-    // Parallel execution finishes far under serialized time (650ms * 2 = 1300ms + startup)
-    expect(elapsed).toBeLessThan(1250);
 
     const textA = ((doneA.event as { payload: { message: { contentText: string } } }).payload.message).contentText;
     const textB = ((doneB.event as { payload: { message: { contentText: string } } }).payload.message).contentText;
@@ -53,7 +85,7 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: aliceA } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: aliceA } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await aliceA.connectWs({ clientId: 'alice-pc' });
 
     const chatId = (await aliceA.request<{ chat: { id: string } }>('POST', '/api/chats', {})).data.chat.id;
@@ -120,7 +152,7 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: devA, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: devA, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     const devB = new TestApiClient(srv.baseUrl);
     await devB.request('POST', '/api/auth/login', { username: 'alice', password: 'password123' });
 
@@ -211,7 +243,7 @@ describe('Concurrency, Fair Scheduler, Multi-Device WS Catchup, Permissions & Re
     expect(rootHtml.status).toBe(200);
     expect(await rootHtml.text()).toContain('<div id="root"></div>');
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs({ clientId: 'alice-cancel' });
 
     const chatId = (await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {})).data.chat.id;

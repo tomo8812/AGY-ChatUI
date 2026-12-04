@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseDelimitedUsageLines, parseUsageOutput } from '../src/acp/quota-service.js';
-import { createTestServer, registerAndBindAgy, TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
 describe('Quota TSV Parsing, Pre-Chat Model/Effort Options, Cooldown Refresh, and Update Build IDs', () => {
   const cleanups: Array<() => Promise<void>> = [];
@@ -92,7 +92,7 @@ describe('Quota TSV Parsing, Pre-Chat Model/Effort Options, Cooldown Refresh, an
     expect(denied.status).toBe(403);
     expect(denied.data.error).toBe('AGY_AUTH_REQUIRED');
 
-    const { client } = await registerAndBindAgy(srv.baseUrl, 'prouser', 'user:prouser@gmail.com');
+    const { client } = await registerAndSeedAgy(srv, 'prouser', 'user:prouser@gmail.com');
 
     // Default model (gemini-2.5-pro) exposes low/medium/high effort steps
     const defaultOpts = await client.request<{
@@ -138,7 +138,7 @@ describe('Quota TSV Parsing, Pre-Chat Model/Effort Options, Cooldown Refresh, an
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'quotauser', 'user:quota@gmail.com');
+    const { client, userId } = await registerAndSeedAgy(srv, 'quotauser', 'user:quota@gmail.com');
     const profileDir = srv.ctx.db.getAgyProfile(userId)!.profileDir;
     const settingsFile = path.join(profileDir, '.gemini', 'antigravity-cli', 'settings.json');
     const settings = '{ "agentMode": "auto", "toolPermission": "strict" }\n';
@@ -187,7 +187,7 @@ describe('Quota TSV Parsing, Pre-Chat Model/Effort Options, Cooldown Refresh, an
       const srv = await createTestServer();
       cleanups.push(srv.cleanup);
 
-      const { client } = await registerAndBindAgy(srv.baseUrl, 'upduser', 'user:upd@gmail.com');
+      const { client } = await registerAndSeedAgy(srv, 'upduser', 'user:upd@gmail.com');
 
       const health = await client.request<{ ok: boolean; buildId: string }>('GET', '/api/health');
       expect(health.status).toBe(200);

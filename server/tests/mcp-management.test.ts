@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getAgyPermissionRules } from '../src/acp/profile-settings.js';
 import {
   createTestServer,
-  registerAndBindAgy,
+  registerAndSeedAgy,
   TestApiClient,
 } from './helpers/test-harness.js';
 
@@ -56,8 +56,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     servers.push(srv);
 
     // First registered user is admin, second is regular user
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'mcpadmin', 'user:admin-a');
-    const { client: regular } = await registerAndBindAgy(srv.baseUrl, 'mcpuser', 'user:regular-b');
+    const { client: admin } = await registerAndSeedAgy(srv, 'mcpadmin', 'user:admin-a');
+    const { client: regular } = await registerAndSeedAgy(srv, 'mcpuser', 'user:regular-b');
 
     const adminMe = await admin.request<{ user: { role: string } }>('GET', '/api/auth/me');
     const regularMe = await regular.request<{ user: { role: string } }>('GET', '/api/auth/me');
@@ -230,11 +230,13 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(adminChat.status).toBe(201);
     const adminMcp = await runInspectPrompt(admin, adminChat.data.chat.id);
     const adminNames = adminMcp.map((m) => m.name).sort();
-    expect(adminNames).toEqual(['admin-private', 'shared-api', 'shared-local', 'shared-sse']);
+    expect(adminNames).toEqual(['admin-private', 'shared-api', 'shared-api', 'shared-local', 'shared-sse']);
 
-    // Profile-scoped override wins for admin
-    const adminSharedApi = adminMcp.find((m) => m.name === 'shared-api') as { url: string };
-    expect(adminSharedApi.url).toBe('https://93.184.216.36/mcp');
+    // Both shared and profile-scoped `shared-api` are passed through to ACP without dropping or renaming
+    const adminSharedApiUrls = adminMcp
+      .filter((m) => m.name === 'shared-api')
+      .map((m) => (m as { url: string }).url);
+    expect(adminSharedApiUrls).toEqual(['https://93.184.216.34/mcp', 'https://93.184.216.36/mcp']);
 
     // SSRF protection: reject loopback, private, and link-local/metadata URLs by default
     for (const blockedUrl of [
@@ -302,8 +304,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'oauthadmin', 'user:oauth-a');
-    const { client: regular } = await registerAndBindAgy(srv.baseUrl, 'oauthuser', 'user:oauth-b');
+    const { client: admin } = await registerAndSeedAgy(srv, 'oauthadmin', 'user:oauth-a');
+    const { client: regular } = await registerAndSeedAgy(srv, 'oauthuser', 'user:oauth-b');
     await admin.connectWs({ clientId: 'oauth-admin-ws' });
 
     // Local mock OAuth 2.1 + Remote Streamable HTTP MCP server
@@ -673,7 +675,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
 
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'mcptestadmin', 'user:admin-t');
+    const { client: admin } = await registerAndSeedAgy(srv, 'mcptestadmin', 'user:admin-t');
 
     // 1) Non-MCP stdio process that just prints "ok" and exits must fail test
     const badStdio = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
@@ -767,7 +769,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'toolsadmin', 'user:tools-a');
+    const { client: admin } = await registerAndSeedAgy(srv, 'toolsadmin', 'user:tools-a');
     await admin.connectWs({ clientId: 'tools-admin-ws' });
 
     const upstreamCalls: string[] = [];
@@ -1245,8 +1247,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'iospwaadmin', 'user:ios-admin');
-    const { client: regular } = await registerAndBindAgy(srv.baseUrl, 'iospwauser', 'user:ios-user');
+    const { client: admin } = await registerAndSeedAgy(srv, 'iospwaadmin', 'user:ios-admin');
+    const { client: regular } = await registerAndSeedAgy(srv, 'iospwauser', 'user:ios-user');
 
     let mockBaseUrl = '';
     let expectedPkceChallenge = '';
@@ -1452,8 +1454,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin, userId: adminUserId } = await registerAndBindAgy(srv.baseUrl, 'syncadmin', 'user:sync-admin');
-    const { userId: memberUserId } = await registerAndBindAgy(srv.baseUrl, 'syncmember', 'user:sync-member');
+    const { client: admin, userId: adminUserId } = await registerAndSeedAgy(srv, 'syncadmin', 'user:sync-admin');
+    const { userId: memberUserId } = await registerAndSeedAgy(srv, 'syncmember', 'user:sync-member');
 
     let remoteBaseUrl = '';
     const mockHttpMcp = http.createServer(async (req, res) => {
@@ -1570,7 +1572,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(listJson.result.tools.map((t) => t.name)).toEqual(['tool_alpha', 'tool_gamma']);
 
     // 6) Newly registered user also receives shared alwaysAllow rules in settings.json
-    const { userId: newUserId } = await registerAndBindAgy(srv.baseUrl, 'latejoiner', 'user:late@gmail.com');
+    const { userId: newUserId } = await registerAndSeedAgy(srv, 'latejoiner', 'user:late@gmail.com');
     const lateProfile = srv.ctx.db.getAgyProfile(newUserId)!;
     expect(getAgyPermissionRules(lateProfile.profileDir).allow).toContain('mcp(perm-sync-mcp/tool_alpha)');
 
@@ -1582,7 +1584,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(getAgyPermissionRules(lateProfile.profileDir).allow).not.toContain('mcp(perm-sync-mcp/tool_alpha)');
   });
 
-  it('enforces disabledTools before tool discovery and prevents non-owners from mutating shared alwaysAllowTools from chat', async () => {
+  it('enforces external disabledTools before discovery and keeps native decisions out of shared and profile config rows', async () => {
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
@@ -1628,8 +1630,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const port = (mockHttpMcp.address() as { port: number }).port;
     const upstreamUrl = `http://127.0.0.1:${port}`;
 
-    const { client: admin, userId: adminUserId } = await registerAndBindAgy(srv.baseUrl, 'admin', 'user:admin@gmail.com');
-    const { client: member, userId: memberUserId } = await registerAndBindAgy(srv.baseUrl, 'member', 'user:member@gmail.com');
+    const { client: admin, userId: adminUserId } = await registerAndSeedAgy(srv, 'admin', 'user:admin@gmail.com');
+    const { client: member, userId: memberUserId } = await registerAndSeedAgy(srv, 'member', 'user:member@gmail.com');
 
     // Create shared MCP with disabledTools BEFORE any discovery (discoveredToolsJson stays '[]')
     const sharedCreate = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
@@ -1663,37 +1665,27 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const callDisabledJson = (await callDisabledResp.json()) as { error?: { code: number } };
     expect(callDisabledJson.error?.code).toBe(-32602);
 
-    // Profile server owned by admin gets updated only by admin, while shared server is untouched
     const profileCreate = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
-      name: 'admin-profile-mcp',
-      scope: 'profile',
-      transport: 'http',
-      url: upstreamUrl,
+      name: 'admin-profile-mcp', scope: 'profile', transport: 'http', url: upstreamUrl,
     });
     expect(profileCreate.status).toBe(201);
     const profileId = profileCreate.data.server.id;
 
-    srv.ctx.mcpService.recordToolAlwaysAllowFromChat(memberUserId, 'pre-discovery-shared', 'safe_tool');
-    srv.ctx.mcpService.recordToolAlwaysAllowFromChat(adminUserId, 'pre-discovery-shared', 'safe_tool');
-    expect(JSON.parse(srv.ctx.db.getMcpServerById(sharedId)!.alwaysAllowToolsJson)).toEqual([]);
-
-    srv.ctx.mcpService.recordToolAlwaysAllowFromChat(memberUserId, 'admin-profile-mcp', 'safe_tool');
-    expect(JSON.parse(srv.ctx.db.getMcpServerById(profileId)!.alwaysAllowToolsJson)).toEqual([]);
-
-    srv.ctx.mcpService.recordToolAlwaysAllowFromChat(adminUserId, 'admin-profile-mcp', 'safe_tool');
-    expect(JSON.parse(srv.ctx.db.getMcpServerById(profileId)!.alwaysAllowToolsJson)).toEqual(['safe_tool']);
-
-    // Personal chat allow rule on a shared server stays in member's settings.json without leaking into shared toPublicRecord
+    // Native decisions are fixture state on disk, not mutations of admin data.
     const { addAgyAllowPermissionRule } = await import('../src/acp/profile-settings.js');
     const memberProfile = srv.ctx.db.getAgyProfile(memberUserId)!;
+    const adminProfile = srv.ctx.db.getAgyProfile(adminUserId)!;
     addAgyAllowPermissionRule(memberProfile.profileDir, 'mcp(pre-discovery-shared/safe_tool)');
+    addAgyAllowPermissionRule(memberProfile.profileDir, 'mcp(admin-profile-mcp/member_only)');
+    addAgyAllowPermissionRule(adminProfile.profileDir, 'mcp(admin-profile-mcp/safe_tool)');
+    expect(JSON.parse(srv.ctx.db.getMcpServerById(sharedId)!.alwaysAllowToolsJson)).toEqual([]);
+    expect(JSON.parse(srv.ctx.db.getMcpServerById(profileId)!.alwaysAllowToolsJson)).toEqual([]);
 
     const adminList = await admin.request<{ servers: Array<{ id: string; alwaysAllowTools: string[] }> }>(
-      'GET',
-      '/api/mcp/servers'
+      'GET', '/api/mcp/servers',
     );
-    const sharedFromApi = adminList.data.servers.find((s) => s.id === sharedId);
-    expect(sharedFromApi?.alwaysAllowTools).toEqual([]);
+    expect(adminList.data.servers.find((s) => s.id === sharedId)?.alwaysAllowTools).toEqual([]);
+    expect(adminList.data.servers.find((s) => s.id === profileId)?.alwaysAllowTools).toEqual(['safe_tool']);
 
     // Admin PATCH or startup sync preserves member's personal chat allow rule on pre-discovery-shared
     const patchShared = await admin.request('PATCH', `/api/mcp/servers/${sharedId}`, {
@@ -1752,7 +1744,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const port = (mockHttpMcp.address() as { port: number }).port;
     const upstreamUrl = `http://127.0.0.1:${port}`;
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'busyadmin', 'user:busy-admin@gmail.com');
+    const { client: admin } = await registerAndSeedAgy(srv, 'busyadmin', 'user:busy-admin@gmail.com');
     await admin.connectWs();
 
     const createRes = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
@@ -1841,87 +1833,124 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     admin.closeWs();
   });
 
-  it('isolates same-name shared and profile MCP alwaysAllow permissions per user in settings.json', async () => {
+  it('syncs same-name shared and profile MCP alwaysAllow permissions without picking a winner, never broadens conflicting permissions, and preserves existing native rules', async () => {
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
+    const { addAgyAllowPermissionRule } = await import('../src/acp/profile-settings.js');
 
-    const { client: admin, userId: adminUserId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: admin, userId: adminUserId } = await registerAndSeedAgy(srv,
       'iso_admin',
       'user:iso-admin@gmail.com'
     );
-    const { userId: memberUserId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { userId: memberUserId } = await registerAndSeedAgy(srv,
       'iso_member',
       'user:iso-member@gmail.com'
     );
     const adminProfile = srv.ctx.db.getAgyProfile(adminUserId)!;
     const memberProfile = srv.ctx.db.getAgyProfile(memberUserId)!;
 
-    // 1) Shared server with `shared_tool` always-allowed
+    // Seed a pre-existing user-authored native rule that must never be wiped by ChatUI syncs
+    addAgyAllowPermissionRule(adminProfile.profileDir, 'mcp(shared-or-profile/user_native_rule)');
+
+    // 1) Shared server with `shared_tool` and `common_tool` always-allowed
     const sharedCreate = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'shared-or-profile',
       scope: 'shared',
       transport: 'http',
       url: 'http://127.0.0.1:4100/mcp',
-      alwaysAllowTools: ['shared_tool'],
+      alwaysAllowTools: ['shared_tool', 'common_tool'],
     });
     expect(sharedCreate.status).toBe(201);
     const sharedId = sharedCreate.data.server.id;
 
     expect(getAgyPermissionRules(adminProfile.profileDir).allow).toContain('mcp(shared-or-profile/shared_tool)');
+    expect(getAgyPermissionRules(adminProfile.profileDir).allow).toContain('mcp(shared-or-profile/common_tool)');
+    expect(getAgyPermissionRules(adminProfile.profileDir).allow).toContain('mcp(shared-or-profile/user_native_rule)');
     expect(getAgyPermissionRules(memberProfile.profileDir).allow).toContain('mcp(shared-or-profile/shared_tool)');
+    expect(getAgyPermissionRules(memberProfile.profileDir).allow).toContain('mcp(shared-or-profile/common_tool)');
 
-    // 2) Admin creates same-name profile server with `profile_tool` always-allowed (overrides shared)
+    // 2) Admin creates same-name profile server with `profile_tool` and `common_tool`:
+    // Neither side wins by name -> only the intersection (`common_tool`) is synced;
+    // conflicting `shared_tool` and `profile_tool` are NOT implicitly broadened, and `user_native_rule` is preserved.
     const profileCreate = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'shared-or-profile',
       scope: 'profile',
       transport: 'http',
       url: 'http://127.0.0.1:4200/mcp',
-      alwaysAllowTools: ['profile_tool'],
+      alwaysAllowTools: ['profile_tool', 'common_tool'],
     });
     expect(profileCreate.status).toBe(201);
     const profileId = profileCreate.data.server.id;
 
-    const adminAllowAfterOverride = getAgyPermissionRules(adminProfile.profileDir).allow;
-    expect(adminAllowAfterOverride).toContain('mcp(shared-or-profile/profile_tool)');
-    expect(adminAllowAfterOverride).not.toContain('mcp(shared-or-profile/shared_tool)');
+    const adminAllowAfterBoth = getAgyPermissionRules(adminProfile.profileDir).allow;
+    expect(adminAllowAfterBoth).toContain('mcp(shared-or-profile/common_tool)');
+    expect(adminAllowAfterBoth).toContain('mcp(shared-or-profile/user_native_rule)');
+    expect(adminAllowAfterBoth).not.toContain('mcp(shared-or-profile/profile_tool)');
+    expect(adminAllowAfterBoth).not.toContain('mcp(shared-or-profile/shared_tool)');
     expect(getAgyPermissionRules(memberProfile.profileDir).allow).toContain('mcp(shared-or-profile/shared_tool)');
 
-    // 3) Updating shared server's alwaysAllowTools must NOT leak into admin's profile override
+    // 3) Updating shared server IS reflected for admin (not skipped):
+    // Removing `common_tool` and adding `profile_tool` updates the intersection to `['profile_tool']`!
     const sharedPatch = await admin.request('PATCH', `/api/mcp/servers/${sharedId}`, {
-      alwaysAllowTools: ['shared_tool', 'shared_tool_2'],
+      alwaysAllowTools: ['shared_tool', 'shared_tool_2', 'profile_tool'],
     });
     expect(sharedPatch.status).toBe(200);
 
     const adminAllowAfterSharedPatch = getAgyPermissionRules(adminProfile.profileDir).allow;
     expect(adminAllowAfterSharedPatch).toContain('mcp(shared-or-profile/profile_tool)');
+    expect(adminAllowAfterSharedPatch).toContain('mcp(shared-or-profile/user_native_rule)');
+    expect(adminAllowAfterSharedPatch).not.toContain('mcp(shared-or-profile/common_tool)');
     expect(adminAllowAfterSharedPatch).not.toContain('mcp(shared-or-profile/shared_tool)');
     expect(adminAllowAfterSharedPatch).not.toContain('mcp(shared-or-profile/shared_tool_2)');
 
     const memberAllowAfterSharedPatch = getAgyPermissionRules(memberProfile.profileDir).allow;
     expect(memberAllowAfterSharedPatch).toContain('mcp(shared-or-profile/shared_tool)');
     expect(memberAllowAfterSharedPatch).toContain('mcp(shared-or-profile/shared_tool_2)');
-    expect(memberAllowAfterSharedPatch).not.toContain('mcp(shared-or-profile/profile_tool)');
+    expect(memberAllowAfterSharedPatch).toContain('mcp(shared-or-profile/profile_tool)');
 
-    // Startup sync must also preserve admin's profile isolation
+    // Startup sync preserves the same intersection and user-authored native rule
     srv.ctx.mcpService.syncAllSharedMcpPermissionsToProfile(adminProfile.profileDir);
     const adminAllowAfterStartupSync = getAgyPermissionRules(adminProfile.profileDir).allow;
     expect(adminAllowAfterStartupSync).toContain('mcp(shared-or-profile/profile_tool)');
+    expect(adminAllowAfterStartupSync).toContain('mcp(shared-or-profile/user_native_rule)');
     expect(adminAllowAfterStartupSync).not.toContain('mcp(shared-or-profile/shared_tool_2)');
 
-    // 4) Disabling admin's profile override falls back to shared server -> clears profile rules & restores shared rules
+    // 3b) If user manually moves `mcp(shared-or-profile/profile_tool)` from native `allow` to `ask`,
+    // an unrelated edit (e.g. URL change) or startup resync must NOT overwrite `ask` back to `allow`.
+    const { updateAgyPermissionRules } = await import('../src/acp/profile-settings.js');
+    updateAgyPermissionRules(adminProfile.profileDir, (current) => ({
+      allow: current.allow.filter((r) => r !== 'mcp(shared-or-profile/profile_tool)'),
+      ask: [...current.ask, 'mcp(shared-or-profile/profile_tool)'],
+      deny: current.deny,
+    }));
+    const unrelatedPatch = await admin.request('PATCH', `/api/mcp/servers/${sharedId}`, {
+      url: 'http://127.0.0.1:4101/mcp',
+    });
+    expect(unrelatedPatch.status).toBe(200);
+    srv.ctx.mcpService.syncAllSharedMcpPermissionsToProfile(adminProfile.profileDir);
+    const adminRulesAfterUnrelated = getAgyPermissionRules(adminProfile.profileDir);
+    expect(adminRulesAfterUnrelated.ask).toContain('mcp(shared-or-profile/profile_tool)');
+    expect(adminRulesAfterUnrelated.allow).not.toContain('mcp(shared-or-profile/profile_tool)');
+    // Restore allow for subsequent disable/delete assertions
+    updateAgyPermissionRules(adminProfile.profileDir, (current) => ({
+      allow: [...current.allow, 'mcp(shared-or-profile/profile_tool)'],
+      ask: current.ask.filter((r) => r !== 'mcp(shared-or-profile/profile_tool)'),
+      deny: current.deny,
+    }));
+
+    // 4) Disabling admin's profile server leaves only shared enabled -> syncs shared rules & keeps native rule
     const disableProfile = await admin.request('PATCH', `/api/mcp/servers/${profileId}`, {
       enabled: false,
     });
     expect(disableProfile.status).toBe(200);
 
     const adminAllowAfterDisable = getAgyPermissionRules(adminProfile.profileDir).allow;
-    expect(adminAllowAfterDisable).not.toContain('mcp(shared-or-profile/profile_tool)');
     expect(adminAllowAfterDisable).toContain('mcp(shared-or-profile/shared_tool)');
     expect(adminAllowAfterDisable).toContain('mcp(shared-or-profile/shared_tool_2)');
+    expect(adminAllowAfterDisable).toContain('mcp(shared-or-profile/profile_tool)');
+    expect(adminAllowAfterDisable).toContain('mcp(shared-or-profile/user_native_rule)');
 
-    // Re-enabling admin's profile override switches back to profile rules cleanly
+    // Re-enabling admin's profile server returns to intersection (`profile_tool`) without losing `user_native_rule`
     const reenableProfile = await admin.request('PATCH', `/api/mcp/servers/${profileId}`, {
       enabled: true,
     });
@@ -1929,17 +1958,19 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
 
     const adminAllowAfterReenable = getAgyPermissionRules(adminProfile.profileDir).allow;
     expect(adminAllowAfterReenable).toContain('mcp(shared-or-profile/profile_tool)');
+    expect(adminAllowAfterReenable).toContain('mcp(shared-or-profile/user_native_rule)');
     expect(adminAllowAfterReenable).not.toContain('mcp(shared-or-profile/shared_tool)');
     expect(adminAllowAfterReenable).not.toContain('mcp(shared-or-profile/shared_tool_2)');
 
-    // 5) Deleting admin's profile override restores shared server's rules for admin cleanly
+    // 5) Deleting admin's profile server restores shared server's full rules for admin cleanly
     const delProfile = await admin.request('DELETE', `/api/mcp/servers/${profileId}`);
     expect(delProfile.status).toBe(200);
 
     const adminAllowAfterDelete = getAgyPermissionRules(adminProfile.profileDir).allow;
-    expect(adminAllowAfterDelete).not.toContain('mcp(shared-or-profile/profile_tool)');
     expect(adminAllowAfterDelete).toContain('mcp(shared-or-profile/shared_tool)');
     expect(adminAllowAfterDelete).toContain('mcp(shared-or-profile/shared_tool_2)');
+    expect(adminAllowAfterDelete).toContain('mcp(shared-or-profile/profile_tool)');
+    expect(adminAllowAfterDelete).toContain('mcp(shared-or-profile/user_native_rule)');
   });
 
   it('waits for an active background task to finish undisturbed before reloading disabled MCP tools for a new turn', async () => {
@@ -1987,7 +2018,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const port = (mockHttpMcp.address() as { port: number }).port;
     const upstreamUrl = `http://127.0.0.1:${port}`;
 
-    const { client: admin } = await registerAndBindAgy(srv.baseUrl, 'bgmcpadmin', 'user:bg-mcp-admin@gmail.com');
+    const { client: admin } = await registerAndSeedAgy(srv, 'bgmcpadmin', 'user:bg-mcp-admin@gmail.com');
     await admin.connectWs();
 
     const createRes = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
@@ -2079,8 +2110,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin, userId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: admin, userId } = await registerAndSeedAgy(srv,
       'scopedmcpadmin',
       'user:scoped-admin'
     );
@@ -2177,14 +2207,17 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     );
     expect(chatList.data.servers.map((s) => s.name).sort()).toEqual(['chat-only-mcp', 'shared-mcp']);
 
-    // Effective resolution for target chat includes shared (overridden), project, and chat
+    // Effective resolution for target chat passes all enabled scoped MCP servers (shared, project, and chat) without dropping same-name entries
     const effectiveTarget = await srv.ctx.mcpService.resolveAcpMcpServersForUser(userId, null, {
       projectId,
       chatId,
     });
-    expect(effectiveTarget.map((s) => s.name).sort()).toEqual(['chat-only-mcp', 'proj-only-mcp', 'shared-mcp']);
-    const overridden = effectiveTarget.find((s) => s.name === 'shared-mcp') as { args?: string[] } | undefined;
-    expect(overridden?.args).toEqual(['-e', 'console.log("chat-override")']);
+    expect(effectiveTarget.map((s) => s.name).sort()).toEqual(['chat-only-mcp', 'proj-only-mcp', 'shared-mcp', 'shared-mcp']);
+    const sharedNamedArgs = effectiveTarget
+      .filter((s) => s.name === 'shared-mcp')
+      .map((s) => (s as { args?: string[] }).args);
+    expect(sharedNamedArgs).toContainEqual(['-e', 'process.exit(0)']);
+    expect(sharedNamedArgs).toContainEqual(['-e', 'console.log("chat-override")']);
 
     // Effective resolution for unrelated chat only includes shared
     const effectiveOther = await srv.ctx.mcpService.resolveAcpMcpServersForUser(userId, null, {
@@ -2198,8 +2231,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
-    const { client: admin, userId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: admin, userId } = await registerAndSeedAgy(srv,
       'projdeladmin',
       'user:projdel-admin'
     );

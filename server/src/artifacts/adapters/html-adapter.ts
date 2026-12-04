@@ -1,0 +1,155 @@
+import { applyPatch } from 'diff';
+import { ArtifactError, unsupportedOperationError } from '../errors.js';
+import type {
+  AdapterEditResult,
+  AdapterOperation,
+  AdapterVerifyResult,
+  OperationCapability,
+  TargetResolutionResult,
+  TargetSelector,
+} from '../types.js';
+import {
+  browserVerifyCapability,
+  resolveTextSnippetByContext,
+  literalSearchReplace,
+  replaceLineRangePreservingLineEndings,
+  sha256Buffer,
+  sha256Text,
+  splitLines,
+  type AdapterCapabilityContext,
+  type AdapterFileMeta,
+  type FormatAdapter,
+} from './base.js';
+
+import { selectHtmlElements } from './html-select.js';
+import { verifyHtml } from './html-validator.js';
+
+import { editMarkup, elementMetadata, markupCapabilities, markupElements } from './markup-edit.js';
+
+export class HtmlAdapter implements FormatAdapter {
+  readonly format = 'html' as const;
+  readonly previewKind = 'html' as const;
+  readonly directEditUiSupported = true;
+  readonly targetPinSupported = true;
+  readonly requiresExternalWorker = false;
+
+  getOperations(ctx: AdapterCapabilityContext): OperationCapability[] {
+    const webReady = ctx.runtimeProfile === 'full_runtime' && ctx.sandboxAvailable;
+    const remediation =
+      ctx.runtimeProfile === 'full_runtime'
+        ? 'bubblewrap サンドボックスを有効化してください。'
+        : 'Full Runtime（deploy/setup-doc-runtime.sh, INSTALL_DOC_RUNTIME=full）を有効化してください。';
+    return [
+      ...markupCapabilities('html'),
+      browserVerifyCapability(ctx),
+      { operation: 'create', availability: 'supported', scope: 'mcp_and_ui' },
+      { operation: 'get_structure', availability: 'supported', scope: 'mcp_and_ui' },
+      { operation: 'read_range', availability: 'supported', scope: 'mcp_and_ui' },
+      { operation: 'edit', availability: 'supported', scope: 'mcp_and_ui' },
+      { operation: 'verify', availability: 'supported', scope: 'mcp_and_ui' },
+      {
+        operation: 'render_png',
+        availability: webReady ? 'supported' : 'disabled_by_resource_tier',
+        scope: 'mcp_only',
+        remediation: webReady ? undefined : remediation,
+      },
+      {
+        operation: 'export:png',
+        availability: webReady ? 'supported' : 'disabled_by_resource_tier',
+        scope: 'mcp_and_ui',
+        remediation: webReady ? undefined : remediation,
+      },
+    ];
+  }
+
+  create(params: Record<string, unknown>, _meta: AdapterFileMeta): Buffer {
+    if (typeof params.content === 'string') {
+      return Buffer.from(params.content, 'utf8');
+    }
+    const title = String(params.title ?? 'Document');
+    const body = String(params.body ?? '');
+    return Buffer.from(
+      `<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8" />\n  <title>${title}</title>\n</head>\n<body>\n${body}\n</body>\n</html>\n`,
+      'utf8'
+    );
+  }
+
+  getStructure(buffer: Buffer, _meta: AdapterFileMeta): Record<string, unknown> {
+    const text = buffer.toString('utf8');
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(text);
+    const elements = elementMetadata(markupElements(text, 'html'));
+    return {
+      format: 'html',
+      title: titleMatch ? titleMatch[1].trim() : null,
+      lineCount: splitLines(text).length,
+      docSha256: sha256Buffer(buffer),
+      identifiedElements: elements.filter(({ id }) => id !== null),
+      elements,
+    };
+  }
+
+  readRange(buffer: Buffer, range: Record<string, unknown>, _meta: AdapterFileMeta): Record<string, unknown> {
+    const lines = splitLines(buffer.toString('utf8'));
+    const startLine = Math.max(1, Number(range.startLine ?? 1));
+    const endLine = Math.min(lines.length, Math.max(startLine, Number(range.endLine ?? lines.length)));
+    return {
+      startLine,
+      endLine,
+      totalLines: lines.length,
+      text: lines.slice(startLine - 1, endLine).join('\n'),
+    };
+  }
+
+  applyOperations(buffer: Buffer, operations: AdapterOperation[], _meta: AdapterFileMeta): AdapterEditResult {
+    let text = buffer.toString('utf8');
+    for (const op of operations) {
+      if (op.op === 'replace_source' && typeof op.content === 'string') {
+        text = op.content;
+      } else if (op.op === 'replace_range') {
+        const startLine = Number(op.startLine ?? 1);
+        const endLine = Number(op.endLine ?? startLine);
+        text = replaceLineRangePreservingLineEndings(text, startLine, endLine, String(op.content ?? ''));
+      } else if (op.op === 'search_replace' && typeof op.search === 'string' && typeof op.replace === 'string') {
+        text = literalSearchReplace(text, op.search, op.replace, Boolean(op.all));
+      } else if ((op.op === 'apply_patch' || op.op === 'html.apply_patch') && typeof op.patch === 'string') {
+        const edited = applyPatch(text, op.patch);
+        if (edited === false) throw new ArtifactError('PATCH_CONFLICT', 'HTML patch does not match the current revision.', 409);
+        text = edited;
+      } else {
+        const edited = editMarkup(text, op, 'html');
+        if (edited !== undefined) {
+          text = edited;
+          continue;
+        }
+        throw unsupportedOperationError(op.op, 'unsupported_by_format', `HTML adapter does not support op '${op.op}'.`);
+      }
+    }
+    return {
+      buffer: Buffer.from(text, 'utf8'),
+      summary: `Updated HTML (${operations.length} op${operations.length === 1 ? '' : 's'})`,
+    };
+  }
+
+  verify(buffer: Buffer, meta: AdapterFileMeta): AdapterVerifyResult {
+    return verifyHtml(buffer, meta);
+  }
+
+  resolveTarget(buffer: Buffer, selector: TargetSelector, _meta: AdapterFileMeta): TargetResolutionResult {
+    const text = buffer.toString('utf8');
+    if (selector.kind === 'html_source_range') {
+      return resolveTextSnippetByContext({
+        text,
+        startLine: selector.startLine,
+        endLine: selector.endLine,
+        expectedSnippetHash: selector.expectedSnippetHash,
+        contextBeforeHash: selector.contextBeforeHash,
+        contextAfterHash: selector.contextAfterHash,
+        occurrenceIndex: selector.occurrenceIndex,
+        snippetHint: _meta.snippetHint,
+        requireOccurrenceIndex: true,
+      });
+    }
+
+    return { status: 'needs_review', reason: 'unsupported_selector_kind' };
+  }
+}

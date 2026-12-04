@@ -1,11 +1,15 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { detectMimeAndPreviewKind } from '../files/workspace.js';
 import type {
   AgyAuthMethod,
   AgyAuthStatus,
   AgyProfile,
+  ArtifactLifecycleState,
   ArtifactRecord,
+  ArtifactScopeKind,
   AttachmentRef,
   ChatRecord,
   ElicitationContentValue,
@@ -38,6 +42,12 @@ export interface StoredUserRow extends WebUser {
   passwordHash: string;
 }
 
+type UserCredentials = { id: string; username: string; displayName: string; passwordHash: string };
+type NewUser = UserCredentials & { role: UserRole; profileDir: string };
+type RegistrationResult =
+  | { status: 'created'; user: WebUser }
+  | { status: 'signup_disabled' | 'username_taken' };
+
 export interface StoredMcpServerRow {
   id: string;
   name: string;
@@ -69,6 +79,16 @@ export interface StoredMcpServerRow {
   updatedAt: number;
 }
 
+/** Durable workspace adoption associated with an already completed native turn. */
+export interface WorkspaceHandoffRecord {
+  runId: string;
+  userId: string;
+  chatId: string;
+  assistantMessageId: string;
+  beforeSnapshotJson: string;
+  hintPathsJson: string;
+}
+
 export class AppDatabase {
   public readonly db: DatabaseSync;
 
@@ -76,7 +96,7 @@ export class AppDatabase {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(dbPath);
     this.db.exec('PRAGMA journal_mode = WAL;');
-    this.db.exec('PRAGMA synchronous = NORMAL;');
+    this.db.exec('PRAGMA synchronous = FULL;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.migrate();
@@ -193,6 +213,10 @@ export class AppDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_chats_user_msg ON chats(user_id, last_message_at DESC);
 
+      CREATE TABLE IF NOT EXISTS chat_project_context_pending (
+        chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS messages (
         id TEXT PRIMARY KEY,
         chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -206,6 +230,7 @@ export class AppDatabase {
         activity_json TEXT NOT NULL DEFAULT '[]',
         attachments_json TEXT NOT NULL DEFAULT '[]',
         artifact_refs_json TEXT NOT NULL DEFAULT '[]',
+        artifact_sync_warnings_json TEXT,
         status TEXT NOT NULL DEFAULT 'completed',
         run_id TEXT,
         error_message TEXT,
@@ -232,6 +257,16 @@ export class AppDatabase {
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_runs_chat_created ON runs(chat_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_runs_active_user_chat ON runs(user_id, chat_id, created_at) WHERE status IN ('queued', 'running', 'awaiting_permission');
+
+      CREATE TABLE IF NOT EXISTS workspace_handoffs (
+        run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL UNIQUE REFERENCES chats(id) ON DELETE CASCADE,
+        assistant_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        before_snapshot_json TEXT NOT NULL,
+        hint_paths_json TEXT NOT NULL
+      );
 
       CREATE TABLE IF NOT EXISTS pending_permissions (
         id TEXT PRIMARY KEY,
@@ -274,7 +309,9 @@ export class AppDatabase {
       CREATE TABLE IF NOT EXISTS artifacts (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        scope_kind TEXT NOT NULL DEFAULT 'chat',
+        chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
         message_id TEXT,
         run_id TEXT,
         rel_path TEXT NOT NULL,
@@ -285,11 +322,212 @@ export class AppDatabase {
         source TEXT NOT NULL,
         preview_kind TEXT NOT NULL,
         diff_patch TEXT,
+        lifecycle_state TEXT NOT NULL DEFAULT 'active',
+        deleted_on_disk INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL DEFAULT 1,
+        dependency_manifest_hash TEXT,
+        source_artifact_id TEXT REFERENCES artifacts(id) ON DELETE SET NULL,
+        source_base_revision INTEGER,
+        deleted_source_artifact_id TEXT,
+        deleted_source_base_revision INTEGER,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
-        UNIQUE (chat_id, rel_path)
+        CHECK (
+          (scope_kind = 'chat' AND chat_id IS NOT NULL AND project_id IS NULL)
+          OR (scope_kind = 'project' AND project_id IS NOT NULL AND chat_id IS NULL)
+        ),
+        CHECK (source_base_revision IS NULL OR source_artifact_id IS NOT NULL)
       );
       CREATE INDEX IF NOT EXISTS idx_artifacts_chat ON artifacts(chat_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS artifact_revisions (
+        id TEXT PRIMARY KEY,
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL,
+        parent_revision INTEGER,
+        sha256 TEXT NOT NULL,
+        dependency_manifest_hash TEXT,
+        size_bytes INTEGER NOT NULL,
+        blob_sha256 TEXT,
+        blob_available INTEGER NOT NULL DEFAULT 1,
+        actor_kind TEXT NOT NULL,
+        actor_id TEXT,
+        operation_type TEXT NOT NULL,
+        operation_summary TEXT NOT NULL DEFAULT '',
+        operation_payload_json TEXT,
+        batch_id TEXT,
+        diff_patch TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE (artifact_id, revision)
+      );
+
+      CREATE TABLE IF NOT EXISTS artifact_revision_deps (
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        scope_kind TEXT NOT NULL,
+        chat_id TEXT,
+        project_id TEXT,
+        rel_path TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'present',
+        sha256 TEXT,
+        blob_sha256 TEXT,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+        PRIMARY KEY (artifact_id, revision, rel_path)
+      );
+      CREATE INDEX IF NOT EXISTS idx_artifact_rev_deps_scope_path
+        ON artifact_revision_deps(user_id, scope_kind, COALESCE(chat_id, ''), COALESCE(project_id, ''), rel_path);
+
+      CREATE TABLE IF NOT EXISTS artifact_idempotency (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        scope_key TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        status TEXT NOT NULL,
+        server_boot_id TEXT NOT NULL,
+        commit_id TEXT,
+        actor_kind TEXT NOT NULL,
+        actor_id TEXT,
+        request_fingerprint TEXT NOT NULL,
+        artifact_id TEXT,
+        committed_revision INTEGER,
+        no_op INTEGER NOT NULL DEFAULT 0,
+        response_json TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, scope_key, idempotency_key)
+      );
+
+      -- Released v1.11.0 has no artifact commit journal. Upgrades from that
+      -- baseline create the current schema here, not via development-only ALTERs.
+      -- Intentionally NO foreign key CASCADE on artifact_id so audit/recovery survives pending_create cleanup
+      CREATE TABLE IF NOT EXISTS artifact_commit_journal (
+        commit_id TEXT PRIMARY KEY,
+        artifact_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        chat_id TEXT,
+        project_id TEXT,
+        scope_kind TEXT NOT NULL,
+        rel_path TEXT NOT NULL,
+        is_create INTEGER NOT NULL DEFAULT 0,
+        target_revision INTEGER NOT NULL,
+        parent_revision INTEGER,
+        expected_prev_sha256 TEXT,
+        expected_prev_ino TEXT,
+        new_sha256 TEXT NOT NULL,
+        new_dependency_manifest_hash TEXT,
+        new_deps_json TEXT,
+        new_size_bytes INTEGER NOT NULL,
+        prev_blob_sha256 TEXT,
+        new_blob_sha256 TEXT NOT NULL,
+        private_stage_path TEXT NOT NULL,
+        stage_ino TEXT,
+        actor_kind TEXT NOT NULL,
+        actor_id TEXT,
+        operation_type TEXT NOT NULL,
+        operation_summary TEXT NOT NULL,
+        operation_payload_json TEXT,
+        batch_id TEXT,
+        batch_seq INTEGER,
+        staging_isolation_mode TEXT,
+        finalization_json TEXT,
+        idempotency_scope_key TEXT,
+        idempotency_key TEXT,
+        request_fingerprint TEXT,
+        diff_patch TEXT,
+        state TEXT NOT NULL,
+        audit_note TEXT,
+        sync_event_seq INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS artifact_commit_outbox_expirations (
+        commit_id TEXT NOT NULL REFERENCES artifact_commit_journal(commit_id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        event_id TEXT NOT NULL,
+        expired_at INTEGER NOT NULL,
+        PRIMARY KEY (commit_id, seq)
+      );
+
+      CREATE TABLE IF NOT EXISTS artifact_dep_propagation_queue (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        scope_kind TEXT NOT NULL,
+        chat_id TEXT,
+        project_id TEXT,
+        changed_rel_path TEXT NOT NULL,
+        source_artifact_id TEXT NOT NULL,
+        source_revision INTEGER NOT NULL,
+        batch_id TEXT,
+        exclude_artifact_ids_json TEXT NOT NULL DEFAULT '[]',
+        state TEXT NOT NULL DEFAULT 'pending',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS artifact_restore_batches (
+        batch_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        scope_kind TEXT NOT NULL,
+        chat_id TEXT,
+        project_id TEXT,
+        parent_artifact_id TEXT NOT NULL,
+        shared_policy TEXT NOT NULL,
+        state TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS artifact_restore_batch_items (
+        batch_id TEXT NOT NULL REFERENCES artifact_restore_batches(batch_id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        artifact_id TEXT NOT NULL,
+        target_revision INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        committed_revision INTEGER,
+        error_code TEXT,
+        PRIMARY KEY (batch_id, seq)
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_edit_request_batches (
+        batch_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        sent_message_id TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_edit_requests (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        target_kind TEXT NOT NULL,
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        base_revision INTEGER NOT NULL,
+        format TEXT NOT NULL,
+        container_ref_json TEXT NOT NULL DEFAULT '{}',
+        selector_json TEXT NOT NULL,
+        range_json TEXT,
+        content_coords_json TEXT,
+        selected_content_snapshot TEXT NOT NULL DEFAULT '',
+        surrounding_context TEXT,
+        region_image_blob_sha256 TEXT,
+        instruction TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        view_state_snapshot_json TEXT,
+        batch_id TEXT REFERENCES ai_edit_request_batches(batch_id) ON DELETE SET NULL,
+        sent_message_id TEXT,
+        agent_base_revision INTEGER,
+        applied_revision INTEGER,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
 
       CREATE TABLE IF NOT EXISTS quota_snapshots (
         user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -303,6 +541,7 @@ export class AppDatabase {
       CREATE TABLE IF NOT EXISTS sync_events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        user_seq INTEGER NOT NULL DEFAULT 0,
         event_id TEXT NOT NULL,
         event_type TEXT NOT NULL,
         chat_id TEXT,
@@ -313,6 +552,11 @@ export class AppDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_sync_events_user_seq ON sync_events(user_id, seq);
 
+      CREATE TABLE IF NOT EXISTS builtin_mcp_settings (
+        scope_key TEXT PRIMARY KEY,
+        enabled INTEGER CHECK (enabled IN (0, 1)),
+        disabled_tools_json TEXT
+      );
       CREATE TABLE IF NOT EXISTS mcp_servers (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -367,6 +611,9 @@ export class AppDatabase {
     }
     if (!msgCols.some((col) => col.name === 'session_messages_json')) {
       this.db.exec("ALTER TABLE messages ADD COLUMN session_messages_json TEXT NOT NULL DEFAULT '[]';");
+    }
+    if (!msgCols.some((col) => col.name === 'artifact_sync_warnings_json')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN artifact_sync_warnings_json TEXT;');
     }
     const permCols = this.db.prepare('PRAGMA table_info(pending_permissions)').all() as Array<{ name: string }>;
     if (!permCols.some((col) => col.name === 'always_allow_rule')) {
@@ -443,6 +690,254 @@ export class AppDatabase {
         PRAGMA foreign_keys = ON;
       `);
     }
+
+    // Migrate legacy artifacts table (which had chat_id NOT NULL and lacked scope_kind/lifecycle_state/revision)
+    const artCols = this.db.prepare('PRAGMA table_info(artifacts)').all() as Array<{ name: string }>;
+    if (!artCols.some((col) => col.name === 'scope_kind')) {
+      this.db.exec(`
+        PRAGMA foreign_keys = OFF;
+        BEGIN;
+        CREATE TABLE artifacts_new (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          scope_kind TEXT NOT NULL DEFAULT 'chat',
+          chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE,
+          project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+          message_id TEXT,
+          run_id TEXT,
+          rel_path TEXT NOT NULL,
+          filename TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          sha256 TEXT NOT NULL,
+          source TEXT NOT NULL,
+          preview_kind TEXT NOT NULL,
+          diff_patch TEXT,
+          lifecycle_state TEXT NOT NULL DEFAULT 'active',
+          deleted_on_disk INTEGER NOT NULL DEFAULT 0,
+          revision INTEGER NOT NULL DEFAULT 1,
+          dependency_manifest_hash TEXT,
+          source_artifact_id TEXT REFERENCES artifacts(id) ON DELETE SET NULL,
+          source_base_revision INTEGER,
+          deleted_source_artifact_id TEXT,
+          deleted_source_base_revision INTEGER,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          CHECK (
+            (scope_kind = 'chat' AND chat_id IS NOT NULL AND project_id IS NULL)
+            OR (scope_kind = 'project' AND project_id IS NOT NULL AND chat_id IS NULL)
+          ),
+          CHECK (source_base_revision IS NULL OR source_artifact_id IS NOT NULL)
+        );
+        INSERT INTO artifacts_new (
+          id, user_id, scope_kind, chat_id, project_id, message_id, run_id, rel_path, filename,
+          mime_type, size_bytes, sha256, source, preview_kind, diff_patch,
+          lifecycle_state, deleted_on_disk, revision, dependency_manifest_hash,
+          source_artifact_id, source_base_revision, deleted_source_artifact_id, deleted_source_base_revision,
+          created_at, updated_at
+        )
+        SELECT
+          id, user_id, 'chat', chat_id, NULL, message_id, run_id, rel_path, filename,
+          mime_type, size_bytes, sha256, source, preview_kind, diff_patch,
+          'active', 0, 1, NULL,
+          NULL, NULL, NULL, NULL, created_at, updated_at
+        FROM artifacts;
+        DROP TABLE artifacts;
+        ALTER TABLE artifacts_new RENAME TO artifacts;
+        COMMIT;
+        PRAGMA foreign_keys = ON;
+      `);
+    }
+
+    // Ensure partial unique indexes and lookup indexes on unified artifacts table
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_artifacts_chat ON artifacts(chat_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts(project_id, updated_at DESC);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_chat_rel_active
+        ON artifacts(chat_id, rel_path) WHERE scope_kind = 'chat' AND lifecycle_state != 'deleted';
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_project_rel_active
+        ON artifacts(project_id, rel_path) WHERE scope_kind = 'project' AND lifecycle_state != 'deleted';
+    `);
+
+    // Add project_files.artifact_id and backfill 1:1 unified project artifacts
+    const pfCols = this.db.prepare('PRAGMA table_info(project_files)').all() as Array<{ name: string }>;
+    if (!pfCols.some((col) => col.name === 'artifact_id')) {
+      this.db.exec('ALTER TABLE project_files ADD COLUMN artifact_id TEXT REFERENCES artifacts(id) ON DELETE CASCADE;');
+    }
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_project_files_artifact_id
+        ON project_files(artifact_id) WHERE artifact_id IS NOT NULL;
+    `);
+    const unlinkedProjectFiles = this.db
+      .prepare('SELECT * FROM project_files WHERE artifact_id IS NULL')
+      .all() as Array<Record<string, unknown>>;
+    if (unlinkedProjectFiles.length > 0) {
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        for (const pf of unlinkedProjectFiles) {
+          const projectId = String(pf.project_id);
+          const userId = String(pf.user_id);
+          const relPath = String(pf.rel_path);
+          const filename = String(pf.filename);
+          const mimeType = String(pf.mime_type);
+          const sizeBytes = Number(pf.size_bytes);
+          const sha256 = String(pf.sha256);
+          const createdAt = Number(pf.created_at);
+          const existingArt = this.db
+            .prepare(
+              `SELECT id FROM artifacts
+               WHERE scope_kind = 'project' AND project_id = ? AND rel_path = ? AND lifecycle_state != 'deleted'`
+            )
+            .get(projectId, relPath) as { id: string } | undefined;
+          let artifactId = existingArt?.id;
+          if (!artifactId) {
+            artifactId = crypto.randomUUID();
+            const { previewKind } = detectMimeAndPreviewKind(filename, mimeType);
+            this.db
+              .prepare(
+                `INSERT INTO artifacts (
+                   id, user_id, scope_kind, chat_id, project_id, message_id, run_id,
+                   rel_path, filename, mime_type, size_bytes, sha256, source, preview_kind,
+                   diff_patch, lifecycle_state, deleted_on_disk, revision, dependency_manifest_hash,
+                   source_artifact_id, source_base_revision, created_at, updated_at
+                 ) VALUES (?, ?, 'project', NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, 'project_upload', ?, NULL, 'active', 0, 1, NULL, NULL, NULL, ?, ?)`
+              )
+              .run(
+                artifactId,
+                userId,
+                projectId,
+                relPath,
+                filename,
+                mimeType,
+                sizeBytes,
+                sha256,
+                previewKind,
+                createdAt,
+                createdAt
+              );
+          }
+          this.db
+            .prepare('UPDATE project_files SET artifact_id = ? WHERE id = ?')
+            .run(artifactId, String(pf.id));
+        }
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.exec('ROLLBACK;');
+        throw err;
+      }
+    }
+
+    // The released v1.11.0 schema has artifacts, but no artifact_commit_journal
+    // or ai_edit_requests. The PR's unreleased PR3B base is not a migration
+    // baseline. Retain the guarded provenance migrations for released artifacts.
+    const artifactProvenanceCols = this.db.prepare('PRAGMA table_info(artifacts)').all() as Array<{ name: string }>;
+    if (!artifactProvenanceCols.some((col) => col.name === 'deleted_source_artifact_id')) {
+      this.db.exec('ALTER TABLE artifacts ADD COLUMN deleted_source_artifact_id TEXT;');
+    }
+    if (!artifactProvenanceCols.some((col) => col.name === 'deleted_source_base_revision')) {
+      this.db.exec('ALTER TABLE artifacts ADD COLUMN deleted_source_base_revision INTEGER;');
+    }
+
+    // Add sync_events.user_seq if absent and backfill monotonically per user
+    const syncCols = this.db.prepare('PRAGMA table_info(sync_events)').all() as Array<{ name: string }>;
+    if (!syncCols.some((col) => col.name === 'user_seq')) {
+      this.db.exec('ALTER TABLE sync_events ADD COLUMN user_seq INTEGER NOT NULL DEFAULT 0;');
+    }
+    const needsBackfill = this.db
+      .prepare('SELECT 1 FROM sync_events WHERE user_seq = 0 LIMIT 1')
+      .get() as Record<string, unknown> | undefined;
+    if (needsBackfill) {
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        const users = this.db
+          .prepare('SELECT DISTINCT user_id FROM sync_events WHERE user_seq = 0')
+          .all() as Array<{ user_id: string }>;
+        for (const { user_id: uid } of users) {
+          const rows = this.db
+            .prepare('SELECT seq FROM sync_events WHERE user_id = ? ORDER BY seq ASC')
+            .all(uid) as Array<{ seq: number }>;
+          let counter = 0;
+          const upd = this.db.prepare('UPDATE sync_events SET user_seq = ? WHERE seq = ?');
+          for (const row of rows) {
+            counter += 1;
+            upd.run(counter, row.seq);
+          }
+        }
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.exec('ROLLBACK;');
+        throw err;
+      }
+    }
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_events_user_user_seq
+        ON sync_events(user_id, user_seq) WHERE user_seq > 0;
+    `);
+
+    this.db.exec(`
+      CREATE TRIGGER IF NOT EXISTS preserve_artifact_source_before_delete
+      BEFORE DELETE ON artifacts
+      BEGIN
+        UPDATE artifacts
+        SET deleted_source_artifact_id = OLD.id,
+            deleted_source_base_revision = source_base_revision,
+            source_artifact_id = NULL,
+            source_base_revision = NULL
+        WHERE source_artifact_id = OLD.id AND user_id = OLD.user_id;
+      END;
+    `);
+  }
+
+  /** Commit before mutating the project mirror; only a successful refresh may clear it. */
+  markProjectContextPending(userId: string, chatId: string): void {
+    this.db.prepare(
+      'INSERT OR IGNORE INTO chat_project_context_pending (chat_id) SELECT id FROM chats WHERE id = ? AND user_id = ?'
+    ).run(chatId, userId);
+  }
+
+  isProjectContextPending(userId: string, chatId: string): boolean {
+    return Boolean(this.db.prepare(
+      'SELECT 1 FROM chat_project_context_pending p JOIN chats c ON c.id = p.chat_id WHERE c.id = ? AND c.user_id = ?'
+    ).get(chatId, userId));
+  }
+
+  /** Call in the transaction publishing the replacement native session and project version. */
+  clearProjectContextPending(userId: string, chatId: string): void {
+    this.db.prepare(
+      'DELETE FROM chat_project_context_pending WHERE chat_id IN (SELECT id FROM chats WHERE id = ? AND user_id = ?)'
+    ).run(chatId, userId);
+  }
+
+  /** Call in the same transaction as the assistant/run completion and durable event. */
+  insertWorkspaceHandoffInTx(handoff: WorkspaceHandoffRecord): void {
+    this.db.prepare(
+      `INSERT INTO workspace_handoffs (run_id, user_id, chat_id, assistant_message_id, before_snapshot_json, hint_paths_json)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(handoff.runId, handoff.userId, handoff.chatId, handoff.assistantMessageId,
+      handoff.beforeSnapshotJson, handoff.hintPathsJson);
+  }
+
+  listPendingWorkspaceHandoffs(): WorkspaceHandoffRecord[] {
+    return this.db.prepare(
+      `SELECT run_id AS runId, user_id AS userId, chat_id AS chatId, assistant_message_id AS assistantMessageId,
+              before_snapshot_json AS beforeSnapshotJson, hint_paths_json AS hintPathsJson
+       FROM workspace_handoffs ORDER BY rowid`
+    ).all() as unknown as WorkspaceHandoffRecord[];
+  }
+
+  hasPendingWorkspaceHandoff(userId: string, chatId: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM workspace_handoffs WHERE chat_id = ? AND user_id = ?').get(chatId, userId));
+  }
+
+  listWorkspaceHandoffArtifactIds(userId: string, chatId: string, runId: string, messageId: string): string[] {
+    const rows = this.db.prepare(
+      'SELECT id FROM artifacts WHERE user_id = ? AND chat_id = ? AND run_id = ? AND message_id = ?'
+    ).all(userId, chatId, runId, messageId) as Array<{ id: string }>;
+    return rows.map(({ id }) => id);
+  }
+
+  deleteWorkspaceHandoffInTx(userId: string, runId: string): void {
+    this.db.prepare('DELETE FROM workspace_handoffs WHERE run_id = ? AND user_id = ?').run(runId, userId);
   }
 
   recoverInterruptedRuns(): void {
@@ -499,43 +994,65 @@ export class AppDatabase {
     return Number(row.cnt);
   }
 
-  createUser(params: {
-    id: string;
-    username: string;
-    displayName: string;
-    passwordHash: string;
-    role: UserRole;
-    profileDir: string;
-  }): WebUser {
-    const now = Date.now();
+  createUser(params: NewUser): WebUser {
     this.db.exec('BEGIN;');
     try {
-      this.db
+      const user = this.insertUser(params);
+      this.db.exec('COMMIT;');
+      return user;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  registerUser(params: UserCredentials & { profileDir: string }, options: {
+    allowPublicSignup: boolean;
+    canInvite: () => boolean;
+  }): RegistrationResult {
+    // Serialize the eligibility check, bootstrap role choice, and insert across
+    // all connections. In particular, no password hashing takes place here.
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const first = this.countUsers() === 0;
+      let result: RegistrationResult;
+      if (!first && !options.allowPublicSignup && !options.canInvite()) {
+        result = { status: 'signup_disabled' };
+      } else if (this.findUserByUsername(params.username)) {
+        result = { status: 'username_taken' };
+      } else {
+        result = { status: 'created', user: this.insertUser({ ...params, role: first ? 'admin' : 'user' }) };
+      }
+      this.db.exec('COMMIT;');
+      return result;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  private insertUser(params: NewUser): WebUser {
+    const now = Date.now();
+    this.db
         .prepare(
           `INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`
         )
         .run(params.id, params.username, params.displayName, params.passwordHash, params.role, now, now);
 
-      this.db
+    this.db
         .prepare(
           `INSERT INTO agy_profiles (user_id, profile_dir, auth_status, updated_at)
            VALUES (?, ?, 'unauthenticated', ?)`
         )
         .run(params.id, params.profileDir, now);
 
-      this.db
+    this.db
         .prepare(
           `INSERT INTO user_preferences (user_id, theme, notify_on_response, updated_at)
            VALUES (?, 'system', 0, ?)`
         )
         .run(params.id, now);
-      this.db.exec('COMMIT;');
-    } catch (err) {
-      this.db.exec('ROLLBACK;');
-      throw err;
-    }
-
     return {
       id: params.id,
       username: params.username,
@@ -867,7 +1384,7 @@ export class AppDatabase {
   listProjectFiles(userId: string, projectId: string): ProjectFileRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT id, project_id, user_id, rel_path, filename, mime_type, size_bytes, sha256, created_at
+        `SELECT id, project_id, user_id, artifact_id, rel_path, filename, mime_type, size_bytes, sha256, created_at
          FROM project_files WHERE project_id = ? AND user_id = ? ORDER BY created_at ASC`
       )
       .all(projectId, userId) as Array<Record<string, unknown>>;
@@ -875,6 +1392,7 @@ export class AppDatabase {
       id: String(r.id),
       projectId: String(r.project_id),
       userId: String(r.user_id),
+      artifactId: r.artifact_id ? String(r.artifact_id) : null,
       relPath: String(r.rel_path),
       filename: String(r.filename),
       mimeType: String(r.mime_type),
@@ -884,34 +1402,63 @@ export class AppDatabase {
     }));
   }
 
+  getProjectFileById(userId: string, projectId: string, fileId: string): ProjectFileRecord | null {
+    const r = this.db
+      .prepare(
+        `SELECT id, project_id, user_id, artifact_id, rel_path, filename, mime_type, size_bytes, sha256, created_at
+         FROM project_files WHERE id = ? AND project_id = ? AND user_id = ?`
+      )
+      .get(fileId, projectId, userId) as Record<string, unknown> | undefined;
+    if (!r) return null;
+    return {
+      id: String(r.id),
+      projectId: String(r.project_id),
+      userId: String(r.user_id),
+      artifactId: r.artifact_id ? String(r.artifact_id) : null,
+      relPath: String(r.rel_path),
+      filename: String(r.filename),
+      mimeType: String(r.mime_type),
+      sizeBytes: Number(r.size_bytes),
+      sha256: String(r.sha256),
+      createdAt: Number(r.created_at),
+    };
+  }
+
+  upsertProjectFileInTx(file: ProjectFileRecord, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO project_files (id, project_id, user_id, artifact_id, rel_path, filename, mime_type, size_bytes, sha256, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(project_id, rel_path) DO UPDATE SET
+           artifact_id = COALESCE(excluded.artifact_id, project_files.artifact_id),
+           filename = excluded.filename,
+           mime_type = excluded.mime_type,
+           size_bytes = excluded.size_bytes,
+           sha256 = excluded.sha256,
+           created_at = excluded.created_at`
+      )
+      .run(
+        file.id,
+        file.projectId,
+        file.userId,
+        file.artifactId ?? null,
+        file.relPath,
+        file.filename,
+        file.mimeType,
+        file.sizeBytes,
+        file.sha256,
+        file.createdAt
+      );
+    this.db
+      .prepare('UPDATE projects SET context_version = context_version + 1, updated_at = ? WHERE id = ? AND user_id = ?')
+      .run(now, file.projectId, file.userId);
+  }
+
   upsertProjectFile(file: ProjectFileRecord): { file: ProjectFileRecord; contextVersion: number } {
     const now = Date.now();
-    this.db.exec('BEGIN;');
+    this.db.exec('BEGIN IMMEDIATE;');
     try {
-      this.db
-        .prepare(
-          `INSERT INTO project_files (id, project_id, user_id, rel_path, filename, mime_type, size_bytes, sha256, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(project_id, rel_path) DO UPDATE SET
-             mime_type = excluded.mime_type,
-             size_bytes = excluded.size_bytes,
-             sha256 = excluded.sha256,
-             created_at = excluded.created_at`
-        )
-        .run(
-          file.id,
-          file.projectId,
-          file.userId,
-          file.relPath,
-          file.filename,
-          file.mimeType,
-          file.sizeBytes,
-          file.sha256,
-          file.createdAt
-        );
-      this.db
-        .prepare('UPDATE projects SET context_version = context_version + 1, updated_at = ? WHERE id = ? AND user_id = ?')
-        .run(now, file.projectId, file.userId);
+      this.upsertProjectFileInTx(file, now);
       this.db.exec('COMMIT;');
     } catch (err) {
       this.db.exec('ROLLBACK;');
@@ -924,17 +1471,17 @@ export class AppDatabase {
   }
 
   deleteProjectFile(userId: string, projectId: string, fileId: string): { deleted: ProjectFileRecord | null; contextVersion: number | null } {
-    const row = this.db
-      .prepare(
-        `SELECT id, project_id, user_id, rel_path, filename, mime_type, size_bytes, sha256, created_at
-         FROM project_files WHERE id = ? AND project_id = ? AND user_id = ?`
-      )
-      .get(fileId, projectId, userId) as Record<string, unknown> | undefined;
-    if (!row) return { deleted: null, contextVersion: null };
+    const existing = this.getProjectFileById(userId, projectId, fileId);
+    if (!existing) return { deleted: null, contextVersion: null };
     const now = Date.now();
-    this.db.exec('BEGIN;');
+    this.db.exec('BEGIN IMMEDIATE;');
     try {
       this.db.prepare('DELETE FROM project_files WHERE id = ? AND user_id = ?').run(fileId, userId);
+      if (existing.artifactId) {
+        this.db
+          .prepare("UPDATE artifacts SET lifecycle_state = 'deleted', deleted_on_disk = 1, updated_at = ? WHERE id = ? AND user_id = ?")
+          .run(now, existing.artifactId, userId);
+      }
       this.db
         .prepare('UPDATE projects SET context_version = context_version + 1, updated_at = ? WHERE id = ? AND user_id = ?')
         .run(now, projectId, userId);
@@ -945,17 +1492,7 @@ export class AppDatabase {
     }
     const proj = this.getProject(userId, projectId);
     return {
-      deleted: {
-        id: String(row.id),
-        projectId: String(row.project_id),
-        userId: String(row.user_id),
-        relPath: String(row.rel_path),
-        filename: String(row.filename),
-        mimeType: String(row.mime_type),
-        sizeBytes: Number(row.size_bytes),
-        sha256: String(row.sha256),
-        createdAt: Number(row.created_at),
-      },
+      deleted: existing,
       contextVersion: proj?.contextVersion ?? null,
     };
   }
@@ -1230,6 +1767,45 @@ export class AppDatabase {
     return this.getMessage(userId, messageId);
   }
 
+  /** Must not change the native run/message status; caller may already hold a transaction. */
+  recordArtifactSyncWarnings(
+    userId: string,
+    messageId: string,
+    warnings: ReadonlyArray<{ relPath: string | null; kind?: 'unattributed' }>,
+  ): MessageRecord | null {
+    const message = this.getMessage(userId, messageId);
+    if (!message || message.role !== 'assistant' || warnings.length === 0) return null;
+    const paths = new Set(message.artifactSyncWarnings?.paths ?? []);
+    const unattributedPaths = new Set(message.artifactSyncWarnings?.unattributedPaths ?? []);
+    let hasOtherFailures = message.artifactSyncWarnings?.hasOtherFailures ?? false;
+    let hasOtherUnattributed = message.artifactSyncWarnings?.hasOtherUnattributed ?? false;
+    // Keep bounded safe workspace-relative names, never raw exception text.
+    for (const { relPath, kind } of warnings) {
+      const name = relPath?.replace(/\\/g, '/');
+      const visible = kind === 'unattributed' ? unattributedPaths : paths;
+      if (
+        !name || name.length > 256 || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(name) ||
+        /[\p{Cc}\p{Cf}]/u.test(name) ||
+        name.split('/').some((segment) => !segment || segment === '.' || segment === '..') ||
+        (!visible.has(name) && visible.size >= 12)
+      ) {
+        if (kind === 'unattributed') hasOtherUnattributed = true;
+        else hasOtherFailures = true;
+      } else {
+        visible.add(name);
+      }
+    }
+    const artifactSyncWarnings = {
+      paths: Array.from(paths), hasOtherFailures,
+      ...(unattributedPaths.size > 0 ? { unattributedPaths: Array.from(unattributedPaths) } : {}),
+      ...(hasOtherUnattributed ? { hasOtherUnattributed: true } : {}),
+    };
+    this.db.prepare(
+      'UPDATE messages SET artifact_sync_warnings_json = ? WHERE id = ? AND user_id = ?'
+    ).run(JSON.stringify(artifactSyncWarnings), messageId, userId);
+    return { ...message, artifactSyncWarnings };
+  }
+
   deleteMessagesFrom(userId: string, chatId: string, fromCreatedAt: number): void {
     this.db
       .prepare('DELETE FROM messages WHERE chat_id = ? AND user_id = ? AND created_at >= ?')
@@ -1251,6 +1827,9 @@ export class AppDatabase {
       sessionMessages: JSON.parse(rawSessionMessages) as SessionMessageItem[],
       attachments: JSON.parse(String(r.attachments_json)) as AttachmentRef[],
       artifactIds: JSON.parse(String(r.artifact_refs_json)) as string[],
+      ...(r.artifact_sync_warnings_json ? {
+        artifactSyncWarnings: JSON.parse(String(r.artifact_sync_warnings_json)) as MessageRecord['artifactSyncWarnings'],
+      } : {}),
       status: r.status as MessageRecord['status'],
       runId: r.run_id ? String(r.run_id) : null,
       errorMessage: r.error_message ? String(r.error_message) : null,
@@ -1307,7 +1886,7 @@ export class AppDatabase {
       .prepare(
         `SELECT * FROM runs
          WHERE chat_id = ? AND user_id = ? AND status IN ('queued', 'running', 'awaiting_permission')
-         ORDER BY CASE WHEN status IN ('running', 'awaiting_permission') THEN 0 ELSE 1 END ASC, created_at ASC LIMIT 1`
+         ORDER BY CASE WHEN status IN ('running', 'awaiting_permission') THEN 0 ELSE 1 END ASC, created_at ASC, id ASC LIMIT 1`
       )
       .get(chatId, userId) as Record<string, unknown> | undefined;
     return row ? this.mapRun(row) : null;
@@ -1590,7 +2169,9 @@ export class AppDatabase {
   upsertArtifact(params: {
     id: string;
     userId: string;
-    chatId: string;
+    scopeKind?: ArtifactScopeKind;
+    chatId: string | null;
+    projectId?: string | null;
     messageId: string | null;
     runId: string | null;
     relPath: string;
@@ -1598,34 +2179,85 @@ export class AppDatabase {
     mimeType: string;
     sizeBytes: number;
     sha256: string;
-    source: 'attachment' | 'generated' | 'project_copy';
+    source: ArtifactRecord['source'];
     previewKind: PreviewKind;
     diffPatch: string | null;
+    revision?: number;
+    dependencyManifestHash?: string | null;
+    sourceArtifactId?: string | null;
+    sourceBaseRevision?: number | null;
     minUpdatedAt?: number;
   }): ArtifactRecord {
+    const scopeKind: ArtifactScopeKind = params.scopeKind ?? (params.projectId ? 'project' : 'chat');
+    const chatId = scopeKind === 'chat' ? params.chatId : null;
+    const projectId = scopeKind === 'project' ? (params.projectId ?? null) : null;
     const now = Math.max(Date.now(), Math.ceil(params.minUpdatedAt ?? 0));
+
+    const existing =
+      scopeKind === 'chat' && chatId
+        ? this.findArtifactByRelPath(params.userId, chatId, params.relPath)
+        : scopeKind === 'project' && projectId
+          ? this.findProjectArtifactByRelPath(params.userId, projectId, params.relPath)
+          : null;
+
+    if (existing) {
+      this.db
+        .prepare(
+          `UPDATE artifacts
+           SET message_id = COALESCE(?, message_id),
+               run_id = COALESCE(?, run_id),
+               filename = ?,
+               mime_type = ?,
+               size_bytes = ?,
+               sha256 = ?,
+               source = ?,
+               preview_kind = ?,
+               diff_patch = COALESCE(?, diff_patch),
+               lifecycle_state = 'active',
+               deleted_on_disk = 0,
+               revision = COALESCE(?, revision),
+               dependency_manifest_hash = COALESCE(?, dependency_manifest_hash),
+               source_artifact_id = COALESCE(?, source_artifact_id),
+               source_base_revision = COALESCE(?, source_base_revision),
+               updated_at = ?
+           WHERE id = ? AND user_id = ?`
+        )
+        .run(
+          params.messageId,
+          params.runId,
+          params.filename,
+          params.mimeType,
+          params.sizeBytes,
+          params.sha256,
+          params.source,
+          params.previewKind,
+          params.diffPatch,
+          params.revision ?? null,
+          params.dependencyManifestHash ?? null,
+          params.sourceArtifactId ?? null,
+          params.sourceBaseRevision ?? null,
+          now,
+          existing.id,
+          params.userId
+        );
+      return this.getArtifact(params.userId, existing.id)!;
+    }
+
     this.db
       .prepare(
         `INSERT INTO artifacts (
-           id, user_id, chat_id, message_id, run_id, rel_path, filename, mime_type,
-           size_bytes, sha256, source, preview_kind, diff_patch, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(chat_id, rel_path) DO UPDATE SET
-           message_id = COALESCE(excluded.message_id, artifacts.message_id),
-           run_id = COALESCE(excluded.run_id, artifacts.run_id),
-           filename = excluded.filename,
-           mime_type = excluded.mime_type,
-           size_bytes = excluded.size_bytes,
-           sha256 = excluded.sha256,
-           source = excluded.source,
-           preview_kind = excluded.preview_kind,
-           diff_patch = COALESCE(excluded.diff_patch, artifacts.diff_patch),
-           updated_at = excluded.updated_at`
+           id, user_id, scope_kind, chat_id, project_id, message_id, run_id,
+           rel_path, filename, mime_type, size_bytes, sha256, source, preview_kind,
+           diff_patch, lifecycle_state, deleted_on_disk, revision, dependency_manifest_hash,
+           source_artifact_id, source_base_revision, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         params.id,
         params.userId,
-        params.chatId,
+        scopeKind,
+        chatId,
+        projectId,
         params.messageId,
         params.runId,
         params.relPath,
@@ -1636,41 +2268,79 @@ export class AppDatabase {
         params.source,
         params.previewKind,
         params.diffPatch,
+        params.revision ?? 1,
+        params.dependencyManifestHash ?? null,
+        params.sourceArtifactId ?? null,
+        params.sourceBaseRevision ?? null,
         now,
         now
       );
-    const row = this.db
-      .prepare('SELECT * FROM artifacts WHERE chat_id = ? AND rel_path = ? AND user_id = ?')
-      .get(params.chatId, params.relPath, params.userId) as Record<string, unknown>;
-    return this.mapArtifact(row);
+    return this.getArtifact(params.userId, params.id)!;
   }
 
+  /** Public lookup: strictly returns lifecycle_state = 'active' artifacts only. */
   getArtifact(userId: string, artifactId: string): ArtifactRecord | null {
     const row = this.db
-      .prepare('SELECT * FROM artifacts WHERE id = ? AND user_id = ?')
+      .prepare("SELECT * FROM artifacts WHERE id = ? AND user_id = ? AND lifecycle_state = 'active'")
       .get(artifactId, userId) as Record<string, unknown> | undefined;
+    return row ? this.mapArtifact(row) : null;
+  }
+
+  /** Internal lookup for commit/recovery paths that need to inspect pending_create or deleted rows. */
+  getArtifactInternal(artifactId: string): ArtifactRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM artifacts WHERE id = ?')
+      .get(artifactId) as Record<string, unknown> | undefined;
     return row ? this.mapArtifact(row) : null;
   }
 
   findArtifactByRelPath(userId: string, chatId: string, relPath: string): ArtifactRecord | null {
     const row = this.db
-      .prepare('SELECT * FROM artifacts WHERE chat_id = ? AND user_id = ? AND rel_path = ?')
+      .prepare(
+        "SELECT * FROM artifacts WHERE scope_kind = 'chat' AND chat_id = ? AND user_id = ? AND rel_path = ? AND lifecycle_state = 'active'"
+      )
       .get(chatId, userId, relPath) as Record<string, unknown> | undefined;
+    return row ? this.mapArtifact(row) : null;
+  }
+
+  findProjectArtifactByRelPath(userId: string, projectId: string, relPath: string): ArtifactRecord | null {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM artifacts WHERE scope_kind = 'project' AND project_id = ? AND user_id = ? AND rel_path = ? AND lifecycle_state = 'active'"
+      )
+      .get(projectId, userId, relPath) as Record<string, unknown> | undefined;
     return row ? this.mapArtifact(row) : null;
   }
 
   listArtifactsForChat(userId: string, chatId: string): ArtifactRecord[] {
     const rows = this.db
-      .prepare('SELECT * FROM artifacts WHERE chat_id = ? AND user_id = ? ORDER BY updated_at DESC, created_at DESC')
+      .prepare(
+        "SELECT * FROM artifacts WHERE scope_kind = 'chat' AND chat_id = ? AND user_id = ? AND lifecycle_state = 'active' ORDER BY updated_at DESC, created_at DESC"
+      )
       .all(chatId, userId) as Array<Record<string, unknown>>;
     return rows.map((r) => this.mapArtifact(r));
+  }
+
+  listArtifactsForProject(userId: string, projectId: string): ArtifactRecord[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM artifacts WHERE scope_kind = 'project' AND project_id = ? AND user_id = ? AND lifecycle_state = 'active' ORDER BY updated_at DESC, created_at DESC"
+      )
+      .all(projectId, userId) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapArtifact(r));
+  }
+
+  mapArtifactRow(r: Record<string, unknown>): ArtifactRecord {
+    return this.mapArtifact(r);
   }
 
   private mapArtifact(r: Record<string, unknown>): ArtifactRecord {
     return {
       id: String(r.id),
       userId: String(r.user_id),
-      chatId: String(r.chat_id),
+      scopeKind: (r.scope_kind === 'project' ? 'project' : 'chat') as ArtifactScopeKind,
+      chatId: r.chat_id ? String(r.chat_id) : null,
+      projectId: r.project_id ? String(r.project_id) : null,
       messageId: r.message_id ? String(r.message_id) : null,
       runId: r.run_id ? String(r.run_id) : null,
       relPath: String(r.rel_path),
@@ -1681,6 +2351,12 @@ export class AppDatabase {
       source: r.source as ArtifactRecord['source'],
       previewKind: r.preview_kind as PreviewKind,
       diffPatch: r.diff_patch ? String(r.diff_patch) : null,
+      lifecycleState: (r.lifecycle_state ? String(r.lifecycle_state) : 'active') as ArtifactLifecycleState,
+      deletedOnDisk: Boolean(r.deleted_on_disk),
+      revision: r.revision !== undefined && r.revision !== null ? Number(r.revision) : 1,
+      dependencyManifestHash: r.dependency_manifest_hash ? String(r.dependency_manifest_hash) : null,
+      sourceArtifactId: (r.source_artifact_id ?? r.deleted_source_artifact_id ?? null) as string | null,
+      sourceBaseRevision: (r.source_base_revision ?? r.deleted_source_base_revision ?? null) as number | null,
       createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
     };
@@ -1744,6 +2420,10 @@ export class AppDatabase {
            updated_at = excluded.updated_at`
       )
       .run(key, value, now);
+  }
+
+  deleteAppValue(key: string): void {
+    this.db.prepare('DELETE FROM app_kv WHERE key = ?').run(key);
   }
 
   // ---- Push Subscriptions ----
@@ -1841,7 +2521,7 @@ export class AppDatabase {
 
   // ---- Sync Events ----
 
-  appendSyncEvent(params: {
+  insertSyncEventInTx(params: {
     userId: string;
     eventId: string;
     type: string;
@@ -1849,15 +2529,22 @@ export class AppDatabase {
     projectId?: string | null;
     runId?: string | null;
     payload: unknown;
+    createdAt?: number;
   }): SyncEventEnvelope {
-    const now = Date.now();
+    const now = params.createdAt ?? Date.now();
+    const maxRow = this.db
+      .prepare('SELECT COALESCE(MAX(user_seq), 0) AS max_user_seq FROM sync_events WHERE user_id = ?')
+      .get(params.userId) as { max_user_seq: number };
+    const userSeq = Number(maxRow.max_user_seq) + 1;
+
     const res = this.db
       .prepare(
-        `INSERT INTO sync_events (user_id, event_id, event_type, chat_id, project_id, run_id, payload_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO sync_events (user_id, user_seq, event_id, event_type, chat_id, project_id, run_id, payload_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         params.userId,
+        userSeq,
         params.eventId,
         params.type,
         params.chatId ?? null,
@@ -1867,22 +2554,11 @@ export class AppDatabase {
         now
       );
 
-    // Prune older events for this user beyond the most recent 2000 rows to bound disk usage
     const seq = Number(res.lastInsertRowid);
-    if (seq % 100 === 0) {
-      this.db
-        .prepare(
-          `DELETE FROM sync_events
-           WHERE user_id = ? AND seq < COALESCE(
-             (SELECT seq FROM sync_events WHERE user_id = ? ORDER BY seq DESC LIMIT 1 OFFSET 2000),
-             0
-           )`
-        )
-        .run(params.userId, params.userId);
-    }
 
     return {
       seq,
+      userSeq,
       eventId: params.eventId,
       userId: params.userId,
       type: params.type,
@@ -1894,6 +2570,67 @@ export class AppDatabase {
     };
   }
 
+  pruneSyncEvents(userId: string): void {
+    const ownTransaction = !this.db.isTransaction;
+    if (ownTransaction) this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const cutoff = this.db.prepare(
+        'SELECT user_seq FROM sync_events WHERE user_id = ? ORDER BY user_seq DESC LIMIT 1 OFFSET 2000',
+      ).get(userId)?.user_seq;
+      if (typeof cutoff === 'number') {
+        // Old journals carry no event IDs, so their replay range stays retained
+        // until recovery can inspect it. New journals record exact expirations.
+        this.db.prepare(`
+          INSERT OR IGNORE INTO artifact_commit_outbox_expirations (commit_id, seq, event_id, expired_at)
+          SELECT journal.commit_id, event.seq, event.event_id, ?
+          FROM artifact_commit_journal journal
+          JOIN json_each(CASE WHEN json_valid(journal.audit_note) THEN journal.audit_note ELSE '{}' END, '$.syncEvents') ref
+          JOIN sync_events event
+            ON event.seq = json_extract(CASE WHEN ref.type = 'object' THEN ref.value END, '$.seq')
+           AND event.event_id = json_extract(CASE WHEN ref.type = 'object' THEN ref.value END, '$.eventId')
+           AND event.user_id = journal.user_id AND event.chat_id IS journal.chat_id AND event.project_id IS journal.project_id
+          WHERE journal.user_id = ? AND journal.state = 'db_committed' AND event.user_seq < ?
+        `).run(Date.now(), userId, cutoff);
+        this.db.prepare(`
+          DELETE FROM sync_events
+          WHERE user_id = ? AND user_seq < ? AND seq < COALESCE(
+            (SELECT MIN(sync_event_seq) FROM artifact_commit_journal
+             WHERE user_id = ? AND state = 'db_committed' AND
+               json_type(CASE WHEN json_valid(audit_note) THEN audit_note ELSE '{}' END, '$.syncEvents') IS NOT 'array'),
+            9223372036854775807
+          )
+        `).run(userId, cutoff, userId);
+      }
+      if (ownTransaction) this.db.exec('COMMIT;');
+    } catch (error) {
+      if (ownTransaction) this.db.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+
+  appendSyncEvent(params: {
+    userId: string;
+    eventId: string;
+    type: string;
+    chatId?: string | null;
+    projectId?: string | null;
+    runId?: string | null;
+    payload: unknown;
+  }): SyncEventEnvelope {
+    if (this.db.isTransaction) {
+      return this.insertSyncEventInTx(params);
+    }
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const envelope = this.insertSyncEventInTx(params);
+      this.db.exec('COMMIT;');
+      return envelope;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
   getLatestSyncSeq(userId: string): number {
     const row = this.db
       .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM sync_events WHERE user_id = ?')
@@ -1901,19 +2638,43 @@ export class AppDatabase {
     return Number(row.max_seq);
   }
 
+  getLatestUserSyncSeq(userId: string): number {
+    const row = this.db
+      .prepare('SELECT COALESCE(MAX(user_seq), 0) AS max_user_seq FROM sync_events WHERE user_id = ?')
+      .get(userId) as { max_user_seq: number };
+    return Number(row.max_user_seq);
+  }
+
+  private mapSyncEventRow(r: Record<string, unknown>): SyncEventEnvelope {
+    return {
+      seq: Number(r.seq),
+      userSeq: Number(r.user_seq ?? 0),
+      eventId: String(r.event_id),
+      userId: String(r.user_id),
+      type: String(r.event_type),
+      chatId: r.chat_id ? String(r.chat_id) : null,
+      projectId: r.project_id ? String(r.project_id) : null,
+      runId: r.run_id ? String(r.run_id) : null,
+      payload: JSON.parse(String(r.payload_json)),
+      createdAt: Number(r.created_at),
+    };
+  }
+
   getSyncEventsSince(userId: string, sinceSeq: number, limit = 500): {
     events: SyncEventEnvelope[];
     truncated: boolean;
     latestSeq: number;
+    latestUserSeq: number;
   } {
     const latestSeq = this.getLatestSyncSeq(userId);
+    const latestUserSeq = this.getLatestUserSyncSeq(userId);
     const minAvailableRow = this.db
       .prepare('SELECT MIN(seq) AS min_seq FROM sync_events WHERE user_id = ?')
       .get(userId) as { min_seq: number | null };
     const minSeq = minAvailableRow.min_seq !== null ? Number(minAvailableRow.min_seq) : 0;
 
     if (sinceSeq > 0 && minSeq > 0 && sinceSeq + 1 < minSeq) {
-      return { events: [], truncated: true, latestSeq };
+      return { events: [], truncated: true, latestSeq, latestUserSeq };
     }
 
     const rows = this.db
@@ -1923,20 +2684,94 @@ export class AppDatabase {
     const truncated = rows.length > limit;
     const slice = rows.slice(0, limit);
     return {
-      events: slice.map((r) => ({
-        seq: Number(r.seq),
-        eventId: String(r.event_id),
-        userId: String(r.user_id),
-        type: String(r.event_type),
-        chatId: r.chat_id ? String(r.chat_id) : null,
-        projectId: r.project_id ? String(r.project_id) : null,
-        runId: r.run_id ? String(r.run_id) : null,
-        payload: JSON.parse(String(r.payload_json)),
-        createdAt: Number(r.created_at),
-      })),
+      events: slice.map((r) => this.mapSyncEventRow(r)),
       truncated,
       latestSeq,
+      latestUserSeq,
     };
+  }
+
+  getSyncEventsSinceUserSeq(userId: string, sinceUserSeq: number, limit = 500): {
+    events: SyncEventEnvelope[];
+    truncated: boolean;
+    latestSeq: number;
+    latestUserSeq: number;
+  } {
+    const latestSeq = this.getLatestSyncSeq(userId);
+    const latestUserSeq = this.getLatestUserSyncSeq(userId);
+    const minAvailableRow = this.db
+      .prepare('SELECT MIN(user_seq) AS min_user_seq FROM sync_events WHERE user_id = ? AND user_seq > 0')
+      .get(userId) as { min_user_seq: number | null };
+    const minUserSeq = minAvailableRow.min_user_seq !== null ? Number(minAvailableRow.min_user_seq) : 0;
+
+    if (sinceUserSeq > 0 && minUserSeq > 0 && sinceUserSeq + 1 < minUserSeq) {
+      return { events: [], truncated: true, latestSeq, latestUserSeq };
+    }
+
+    const rows = this.db
+      .prepare('SELECT * FROM sync_events WHERE user_id = ? AND user_seq > ? ORDER BY user_seq ASC LIMIT ?')
+      .all(userId, sinceUserSeq, limit + 1) as Array<Record<string, unknown>>;
+
+    const truncated = rows.length > limit;
+    const slice = rows.slice(0, limit);
+    return {
+      events: slice.map((r) => this.mapSyncEventRow(r)),
+      truncated,
+      latestSeq,
+      latestUserSeq,
+    };
+  }
+
+  /**
+   * Single read transaction returning consistent snapshotUserSeq and entity state for full WS resync.
+   */
+  getSyncSnapshot(userId: string, activeChatId?: string) {
+    this.db.exec('BEGIN;');
+    try {
+      const snapshotUserSeq = this.getLatestUserSyncSeq(userId);
+      const latestSeq = this.getLatestSyncSeq(userId);
+      const projects = this.listProjects(userId).map((p) => ({
+        ...p,
+        files: this.listProjectFiles(userId, p.id),
+      }));
+      // Select one active run per chat in a single query. Keep the exact
+      // running/permission-before-queued ordering of getActiveRunForChat.
+      const activeRunRows = this.db.prepare(
+        `SELECT * FROM (
+           SELECT runs.*, ROW_NUMBER() OVER (
+             PARTITION BY chat_id ORDER BY
+             CASE WHEN status IN ('running', 'awaiting_permission') THEN 0 ELSE 1 END,
+             created_at, id
+           ) AS active_rank
+           FROM runs WHERE user_id = ? AND status IN ('queued', 'running', 'awaiting_permission')
+         ) WHERE active_rank = 1`
+      ).all(userId) as Array<Record<string, unknown>>;
+      const activeRuns = new Map(activeRunRows.map(row => [String(row.chat_id), this.mapRun(row)]));
+      const chats = this.listChats(userId).map(chat => ({
+        ...chat, activeRun: activeRuns.get(chat.id) ?? null,
+      }));
+      const activeChat = activeChatId ? this.getChat(userId, activeChatId) : null;
+      const activeChatDetail = activeChat ? {
+        chat: activeChat,
+        messages: this.listMessages(userId, activeChat.id),
+        artifacts: this.listArtifactsForChat(userId, activeChat.id),
+        pendingPermissions: this.listPendingPermissionsForChat(userId, activeChat.id),
+        pendingElicitations: this.listPendingElicitationsForChat(userId, activeChat.id),
+        activeRun: activeRuns.get(activeChat.id) ?? null,
+        project: activeChat.projectId ? this.getProject(userId, activeChat.projectId) : null,
+      } : null;
+      const agyProfile = this.getAgyProfile(userId);
+      const preferences = this.getPreferences(userId);
+      const artRows = this.db
+        .prepare("SELECT * FROM artifacts WHERE user_id = ? AND lifecycle_state = 'active' ORDER BY updated_at DESC")
+        .all(userId) as Array<Record<string, unknown>>;
+      const artifacts = artRows.map((r) => this.mapArtifact(r));
+      this.db.exec('COMMIT;');
+      return { snapshotUserSeq, latestSeq, projects, chats, artifacts, activeChatDetail, agyProfile, preferences };
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
   }
 
   // ---- MCP Servers ----
@@ -2037,6 +2872,27 @@ export class AppDatabase {
       )
       .all(adminUserId) as Array<Record<string, unknown>>;
     return rows.map((r) => this.mapMcpServerRow(r));
+  }
+
+  getBuiltinMcpSettings(scopeKey: string): { enabled: boolean | null; disabledTools: string[] | null } {
+    const row = this.db.prepare(
+      'SELECT enabled, disabled_tools_json FROM builtin_mcp_settings WHERE scope_key = ?'
+    ).get(scopeKey) as { enabled: number | null; disabled_tools_json: string | null } | undefined;
+    return {
+      enabled: row?.enabled == null ? null : Boolean(row.enabled),
+      disabledTools: row?.disabled_tools_json == null ? null : JSON.parse(row.disabled_tools_json),
+    };
+  }
+
+  setBuiltinMcpSettings(scopeKey: string, settings: { enabled: boolean | null; disabledTools: string[] | null }): void {
+    this.db.prepare(`
+      INSERT INTO builtin_mcp_settings (scope_key, enabled, disabled_tools_json) VALUES (?, ?, ?)
+      ON CONFLICT(scope_key) DO UPDATE SET enabled = excluded.enabled, disabled_tools_json = excluded.disabled_tools_json
+    `).run(
+      scopeKey,
+      settings.enabled === null ? null : Number(settings.enabled),
+      settings.disabledTools === null ? null : JSON.stringify(settings.disabledTools)
+    );
   }
 
   listEffectiveMcpServersForUser(
