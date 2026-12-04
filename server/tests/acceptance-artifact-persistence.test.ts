@@ -233,6 +233,9 @@ it('[U01] a released v1.11.0 user reopens original chat and project data, edits,
     const db = new DatabaseSync(path.join(dataRoot, 'antigravity-chat.db'));
     try {
       db.exec(fs.readFileSync(new URL('./fixtures/v1.11.0-artifact-schema.sql', import.meta.url), 'utf8'));
+      expect(db.prepare(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('artifact_commit_journal', 'ai_edit_requests')",
+      ).all()).toEqual([]);
       db.prepare("INSERT INTO users (id, username, display_name, password_hash, created_at, updated_at) VALUES (?, ?, 'Released user', ?, 1, 1)")
         .run(userId, 'releaseowner', hash);
       db.prepare("INSERT INTO projects (id, user_id, name, storage_dir, created_at, updated_at) VALUES (?, ?, 'Released project', ?, 1, 1)")
@@ -250,6 +253,17 @@ it('[U01] a released v1.11.0 user reopens original chat and project data, edits,
     }
 
     app = await startPersistentApp(dataRoot);
+    expect(app.ctx.db.db.prepare('PRAGMA table_info(artifact_commit_journal)').all())
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'batch_seq' }),
+        expect.objectContaining({ name: 'staging_isolation_mode' }),
+        expect.objectContaining({ name: 'finalization_json' }),
+      ]));
+    expect(app.ctx.db.db.prepare('PRAGMA table_info(ai_edit_requests)').all())
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'agent_base_revision' }),
+        expect.objectContaining({ name: 'sort_order' }),
+      ]));
     let client = await login(app.baseUrl, 'releaseowner');
     const opened = await client.request('GET', '/api/chats/' + chatId);
     expect(opened).toMatchObject({ status: 200, data: {

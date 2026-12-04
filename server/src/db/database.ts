@@ -398,7 +398,8 @@ export class AppDatabase {
         PRIMARY KEY (user_id, scope_key, idempotency_key)
       );
 
-      -- New table in this release (absent in main); no incremental ALTER TABLE migrations needed.
+      -- Released v1.11.0 has no artifact commit journal. Upgrades from that
+      -- baseline create the current schema here, not via development-only ALTERs.
       -- Intentionally NO foreign key CASCADE on artifact_id so audit/recovery survives pending_create cleanup
       CREATE TABLE IF NOT EXISTS artifact_commit_journal (
         commit_id TEXT PRIMARY KEY,
@@ -822,9 +823,9 @@ export class AppDatabase {
       }
     }
 
-    // Note: artifact_commit_journal and ai_edit_requests are newly introduced tables (not present in main),
-    // so all their columns are created directly by CREATE TABLE above without unreleased dev-branch ALTER migrations.
-    // The artifacts table existed in main; retain PRAGMA-guarded provenance column migrations for upgrades from main.
+    // The released v1.11.0 schema has artifacts, but no artifact_commit_journal
+    // or ai_edit_requests. The PR's unreleased PR3B base is not a migration
+    // baseline. Retain the guarded provenance migrations for released artifacts.
     const artifactProvenanceCols = this.db.prepare('PRAGMA table_info(artifacts)').all() as Array<{ name: string }>;
     if (!artifactProvenanceCols.some((col) => col.name === 'deleted_source_artifact_id')) {
       this.db.exec('ALTER TABLE artifacts ADD COLUMN deleted_source_artifact_id TEXT;');
