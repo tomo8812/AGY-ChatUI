@@ -44,6 +44,11 @@ for (const phase of ['initialize', 'session/new', 'session/load', 'session/resum
             error: { code: -32002, message: 'MCP session not found' } }) + '\\n');
           return;
         }
+        if (request.method + ':auth-required' === phase) {
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id,
+            error: { code: -32000, message: 'Authentication required' } }) + '\\n');
+          return;
+        }
         if (request.method === phase) {
           fs.writeFileSync(pausedFile, String(process.pid));
           return;
@@ -111,6 +116,21 @@ for (const phase of ['initialize', 'session/new', 'session/load', 'session/resum
       expect(retry.data.sessionOptions).toBeTruthy();
       if (restore) expect(retry.data.chat.acpSessionId).toBe(previousId);
       else expect(retry.data.chat.acpSessionId).toBeTruthy();
+      if (phase === 'session/load') {
+        await server.ctx.acp.stopChatWorker(userId, chatId);
+        fs.writeFileSync(phaseFile, phase + ':auth-required');
+        const expired = await client.request<ChatStart>('GET', url);
+        expect(expired.data).not.toHaveProperty('sessionRestoreError');
+        expect(expired.data.builtinReadinessError?.message).toContain('公式認証');
+        expect(server.ctx.db.getAgyProfile(userId)?.authStatus).toBe('unauthenticated');
+        expect(server.ctx.db.getChat(userId, chatId)?.acpSessionId).toBe(previousId);
+      } else if (phase === 'session/set_config_option') {
+        fs.writeFileSync(phaseFile, phase + ':auth-required');
+        const expired = await client.request<ChatStart>('POST', '/api/chats', { modelId: 'requested' });
+        expect(expired.data.chat.acpSessionId).toBeNull();
+        expect(expired.data.builtinReadinessError?.message).toContain('公式認証');
+        expect(server.ctx.db.getAgyProfile(userId)?.authStatus).toBe('unauthenticated');
+      }
     } finally {
       bindProbe.mockRestore();
       await server.cleanup();

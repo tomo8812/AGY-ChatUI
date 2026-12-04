@@ -95,8 +95,8 @@ readiness('[B01] failed built-in startup preserves draft through real-time recov
     expect(submission.status()).toBe(202);
     const attachmentIds = submission.request().postDataJSON().attachmentIds;
     expect(attachmentIds).toHaveLength(1);
-    const outcome = await failedRun;
-    expect((outcome.event as ReadinessEvent).payload.unsentInput).toMatchObject({
+    const outcome = (await failedRun).event as ReadinessEvent;
+    expect(outcome.payload.unsentInput).toMatchObject({
       text: original, attachments: [{ filename, artifactId: attachmentIds[0] }],
     });
     await expect(composer(page)).toHaveValue(original);
@@ -125,6 +125,13 @@ readiness('[B01] failed built-in startup preserves draft through real-time recov
       await secondTab.close();
     }
     await page.bringToFront();
+    // Before a confirmed resend, reloading the original actor must not consume
+    // the recovery event or drop either half of the submitted input.
+    await page.reload();
+    await assertRecoveryActions(page, 'BUILTIN_MCP_STARTUP_FAILED');
+    await expect(composer(page)).toHaveValue(original);
+    await expect(attached(page, filename)).toBeVisible();
+
     fail = false;
     const readyAgain = responseFor(page, `/api/chats/${chat.id}/session/retry`);
     await retry(page).click();
@@ -139,7 +146,38 @@ readiness('[B01] failed built-in startup preserves draft through real-time recov
     expect(accepted.request().postDataJSON()).toMatchObject({ text: original, attachmentIds });
     await expect.poll(() => world.ctx.db.listMessages(world.userId, chat.id)
       .filter((message) => message.role === 'assistant').at(-1)?.status).toBe('completed');
+    await expect(page.locator('.assistant-markdown').filter({ hasText: original })).toBeVisible();
     await expect(composer(page)).toHaveValue('');
+    const attemptedRows = page.locator('.msg-row.user').filter({ has: page.getByText(original, { exact: true }) });
+    const undelivered = attemptedRows.locator('[data-undelivered-message]');
+    await expect(undelivered).toHaveText(/未送信/);
+
+    // Inspect the real hello without changing it: a reload must exercise the
+    // same old failed event, not pass simply because the server omitted it.
+    let replayedEventIds: string[] = [];
+    await page.routeWebSocket((url) => url.pathname === '/api/ws', (browserSocket) => {
+      const serverSocket = browserSocket.connectToServer();
+      serverSocket.onMessage((wire) => {
+        const frame = JSON.parse(String(wire));
+        browserSocket.send(wire);
+        if (frame.kind === 'hello') replayedEventIds = (frame.events as ReadinessEvent[]).map((event) => event.eventId);
+      });
+    });
+    await page.reload();
+    await expect.poll(() => replayedEventIds).toContain(outcome.eventId);
+    await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBe(chat.id);
+    await expect(attemptedRows).toHaveCount(2);
+
+    // A real remote rename crosses the same ordered WebSocket stream after
+    // hello. Wait for it to render before asserting absence (no timing sleep).
+    const afterHello = 'Readiness chat after synchronized reload';
+    expect((await world.client.request('PATCH', `/api/chats/${chat.id}`, { title: afterHello })).status).toBe(200);
+    await expect(page.locator('.header-title-fallback')).toHaveText(afterHello);
+    await expect(undelivered).toHaveCount(1);
+    await expect(undelivered).toHaveText(/未送信/);
+    await expect(composer(page)).toHaveValue('');
+    await expect(attached(page, filename)).toHaveCount(0);
+    await expect(page.locator('[data-held-recovered-draft]')).toHaveCount(0);
     expect(resets).toEqual([]);
   } finally {
     world.client.ws?.close();

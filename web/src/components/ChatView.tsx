@@ -4,6 +4,7 @@ import React, { lazy, Suspense, useCallback, useEffect, useImperativeHandle, use
 import { createPortal } from 'react-dom';
 import { ApiError, api } from '../api/client';
 import { isBuiltinReadinessCode } from '../utils/builtinReadiness';
+import type { ComposerDraft } from '../utils/recoveredDraft';
 import { SendOutcomeUnknownError, type PendingPrompt } from '../utils/pendingPromptReceipt';
 import type {
   ArtifactRecord,
@@ -84,14 +85,10 @@ interface ChatViewProps {
   builtinReadinessError?: BuiltinReadinessErrorInfo | null;
   onRetryBuiltinReadiness?: () => Promise<void> | void;
   sessionRecoveryBusy?: boolean;
-  recoveredDrafts?: Array<{
-    chatId: string;
-    token: number;
-    text: string;
-    attachments: AttachmentRef[];
-  }>;
+  recoveredDrafts?: Array<ComposerDraft & { chatId: string; token: number }>;
   onConsumeRecoveredDraft?: (chatId: string, token: number) => void;
-  onQueueRecoveredDraft?: (chatId: string, draft: { text: string; attachments: AttachmentRef[] }) => void;
+  onDiscardRecoveredDraft?: (eventId: string) => void;
+  onQueueRecoveredDraft?: (chatId: string, draft: ComposerDraft) => void;
   actionError?: string | null;
   clientId: string;
   hapticEnabled?: boolean;
@@ -102,7 +99,7 @@ interface ChatViewProps {
   onRetrySessionRestore?: () => Promise<void> | void;
   onResetChatSession?: () => Promise<void> | void;
   onDismissActionError?: () => void;
-  onSendPrompt: (text: string, files: AttachmentRef[], retry?: PendingPrompt) => Promise<void>;
+  onSendPrompt: (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string) => Promise<void>;
   pendingPrompts?: PendingPrompt[];
   onOpenPendingPromptChat?: (chatId: string) => void;
   onDismissUnavailablePrompt?: (clientMessageId: string) => void;
@@ -1527,14 +1524,10 @@ interface ChatComposerProps {
   builtinReadinessError?: BuiltinReadinessErrorInfo | null;
   onRetryBuiltinReadiness?: () => Promise<void> | void;
   sessionRecoveryBusy?: boolean;
-  recoveredDrafts?: Array<{
-    chatId: string;
-    token: number;
-    text: string;
-    attachments: AttachmentRef[];
-  }>;
+  recoveredDrafts?: Array<ComposerDraft & { chatId: string; token: number }>;
   onConsumeRecoveredDraft?: (chatId: string, token: number) => void;
-  onQueueRecoveredDraft?: (chatId: string, draft: { text: string; attachments: AttachmentRef[] }) => void;
+  onDiscardRecoveredDraft?: (eventId: string) => void;
+  onQueueRecoveredDraft?: (chatId: string, draft: ComposerDraft) => void;
   availableCommands: AvailableCommandItem[];
   modelOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
   currentModelValue: string;
@@ -1553,7 +1546,7 @@ interface ChatComposerProps {
   onRetrySessionRestore?: () => Promise<void> | void;
   onResetChatSession?: () => Promise<void> | void;
   onDismissActionError?: () => void;
-  onSendPrompt: (text: string, files: AttachmentRef[], retry?: PendingPrompt) => Promise<void>;
+  onSendPrompt: (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string) => Promise<void>;
   pendingPrompts?: PendingPrompt[];
   onOpenPendingPromptChat?: (chatId: string) => void;
   onDismissUnavailablePrompt?: (clientMessageId: string) => void;
@@ -1576,6 +1569,7 @@ const ChatComposer = React.memo(
         sessionRecoveryBusy = false,
         recoveredDrafts = [],
         onConsumeRecoveredDraft,
+        onDiscardRecoveredDraft,
         onQueueRecoveredDraft,
         availableCommands,
         modelOptions,
@@ -1631,9 +1625,8 @@ const ChatComposer = React.memo(
       inputTextRef.current = inputText;
       const stagedAttachmentsRef = useRef(stagedAttachments);
       stagedAttachmentsRef.current = stagedAttachments;
-      const draftsByChatRef = useRef<Map<string, { text: string; attachments: AttachmentRef[] }>>(
-        new Map()
-      );
+      const recoveryEventIdRef = useRef<string | undefined>(undefined);
+      const draftsByChatRef = useRef(new Map<string, ComposerDraft>());
       useLayoutEffect(() => {
         const prevKey = prevDraftKeyRef.current;
         if (prevKey === draftKey) return;
@@ -1648,6 +1641,7 @@ const ChatComposer = React.memo(
             draftsByChatRef.current.set(draftKey, {
               text: inputTextRef.current,
               attachments: stagedAttachmentsRef.current,
+              recoveryEventId: recoveryEventIdRef.current,
             });
           }
           return;
@@ -1657,12 +1651,14 @@ const ChatComposer = React.memo(
           draftsByChatRef.current.set(prevKey, {
             text: inputTextRef.current,
             attachments: stagedAttachmentsRef.current,
+            recoveryEventId: recoveryEventIdRef.current,
           });
         } else {
           draftsByChatRef.current.delete(prevKey);
         }
 
         const restored = draftsByChatRef.current.get(draftKey) ?? { text: '', attachments: [] };
+        recoveryEventIdRef.current = restored.recoveryEventId;
         inputTextRef.current = restored.text;
         stagedAttachmentsRef.current = restored.attachments;
         setInputText(restored.text);
@@ -1674,6 +1670,7 @@ const ChatComposer = React.memo(
       useEffect(() => {
         if (!draftResetToken) return;
         draftsByChatRef.current.delete('__new__');
+        recoveryEventIdRef.current = undefined;
         setInputText('');
         setStagedAttachments([]);
         setUiNotice(null);
@@ -1699,6 +1696,7 @@ const ChatComposer = React.memo(
       const hasDraft = inputText.trim().length > 0 || stagedAttachments.length > 0;
       useLayoutEffect(() => {
         const activeDraft = inputTextRef.current.trim().length > 0 || stagedAttachmentsRef.current.length > 0;
+        if (!activeDraft) recoveryEventIdRef.current = undefined;
         for (const key of draftsByChatRef.current.keys()) {
           if (deletedDraftChats?.has(key)) draftsByChatRef.current.delete(key);
         }
@@ -1744,7 +1742,7 @@ const ChatComposer = React.memo(
             } else {
               const saved = draftsByChatRef.current.get(targetKey) ?? { text: '', attachments: [] };
               draftsByChatRef.current.set(targetKey, {
-                text: saved.text,
+                ...saved,
                 attachments: [...saved.attachments, ...uploaded],
               });
             }
@@ -1853,6 +1851,8 @@ const ChatComposer = React.memo(
         pendingDraftKeyRef.current = submitDraftKey;
         const toSendAttachments = stagedAttachments;
         const savedInput = inputText;
+        const recoveryEventId = recoveryEventIdRef.current;
+        recoveryEventIdRef.current = undefined;
         draftsByChatRef.current.delete(submitDraftKey);
         setSending(true);
         setUiNotice(null);
@@ -1862,16 +1862,17 @@ const ChatComposer = React.memo(
         setSlashDismissed(false);
 
         try {
-          await onSendPrompt(savedInput, toSendAttachments);
+          await onSendPrompt(savedInput, toSendAttachments, undefined, recoveryEventId);
         } catch (err) {
           if (err instanceof SendOutcomeUnknownError) return;
           const currentKey = currentDraftKeyRef.current;
-          const recovered = { text: savedInput, attachments: toSendAttachments };
+          const recovered: ComposerDraft = { text: savedInput, attachments: toSendAttachments, recoveryEventId };
           const failedKey = pendingDraftKeyRef.current ?? submitDraftKey;
           if (currentKey === failedKey) {
             if (inputTextRef.current.trim() || stagedAttachmentsRef.current.length > 0) {
               onQueueRecoveredDraft?.(currentKey, recovered);
             } else {
+              recoveryEventIdRef.current = recovered.recoveryEventId;
               setInputText(recovered.text);
               setStagedAttachments(recovered.attachments);
             }
@@ -1972,6 +1973,7 @@ const ChatComposer = React.memo(
           return;
         }
         lastAutoRecoveredTokenRef.current = nextRecoveredDraft.token;
+        recoveryEventIdRef.current = nextRecoveredDraft.recoveryEventId;
         inputTextRef.current = nextRecoveredDraft.text;
         stagedAttachmentsRef.current = nextRecoveredDraft.attachments;
         setInputText(nextRecoveredDraft.text);
@@ -1993,8 +1995,10 @@ const ChatComposer = React.memo(
         onQueueRecoveredDraft?.(draftKey, {
           text: inputTextRef.current,
           attachments: stagedAttachmentsRef.current,
+          recoveryEventId: recoveryEventIdRef.current,
         });
         lastAutoRecoveredTokenRef.current = heldRecoveredDraft.token;
+        recoveryEventIdRef.current = heldRecoveredDraft.recoveryEventId;
         inputTextRef.current = heldRecoveredDraft.text;
         stagedAttachmentsRef.current = heldRecoveredDraft.attachments;
         setInputText(heldRecoveredDraft.text);
@@ -2004,8 +2008,18 @@ const ChatComposer = React.memo(
 
       const handleDiscardHeldRecoveredDraft = () => {
         if (!heldRecoveredDraft) return;
+        if (heldRecoveredDraft.recoveryEventId) onDiscardRecoveredDraft?.(heldRecoveredDraft.recoveryEventId);
         lastAutoRecoveredTokenRef.current = heldRecoveredDraft.token;
         onConsumeRecoveredDraft?.(heldRecoveredDraft.chatId, heldRecoveredDraft.token);
+      };
+
+      const handleDiscardActiveRecovery = () => {
+        if (!recoveryEventIdRef.current) return;
+        onDiscardRecoveredDraft?.(recoveryEventIdRef.current);
+        recoveryEventIdRef.current = undefined;
+        draftsByChatRef.current.delete(draftKey);
+        setInputText('');
+        setStagedAttachments([]);
       };
 
       const activeNotice = uiNotice || actionError;
@@ -2056,6 +2070,16 @@ const ChatComposer = React.memo(
                 )}
               </div>
             ))}
+            {hasDraft && recoveryEventIdRef.current && (
+              <div className="composer-notice" data-active-recovered-draft="true">
+                <span>未送信の依頼を復元しました。</span>
+                <button type="button" className="btn btn-ghost btn-sm"
+                  disabled={sending || uploading}
+                  onClick={handleDiscardActiveRecovery}>
+                  復元した依頼を破棄
+                </button>
+              </div>
+            )}
             {heldRecoveredDraft && (
               <div
                 className="composer-notice"
@@ -2460,6 +2484,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   sessionRecoveryBusy = false,
   recoveredDrafts,
   onConsumeRecoveredDraft,
+  onDiscardRecoveredDraft,
   onQueueRecoveredDraft,
   actionError,
   clientId,
@@ -3046,6 +3071,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         sessionRecoveryBusy={sessionRecoveryBusy}
         recoveredDrafts={recoveredDrafts}
         onConsumeRecoveredDraft={onConsumeRecoveredDraft}
+        onDiscardRecoveredDraft={onDiscardRecoveredDraft}
         onQueueRecoveredDraft={onQueueRecoveredDraft}
         availableCommands={availableCommands}
         modelOptions={modelOptions}

@@ -41,6 +41,7 @@ import {
 } from './utils/viewerCache';
 import { newerMessage } from './utils/messageSnapshot';
 import { isBuiltinReadinessCode } from './utils/builtinReadiness';
+import { persistRecoveryAcknowledgement, wasRecoveryAcknowledged, type ComposerDraft } from './utils/recoveredDraft';
 import { readPendingPrompts, savePendingPrompts, SendOutcomeUnknownError, type PendingPrompt } from './utils/pendingPromptReceipt';
 import type {
   AgyLoginFlowState,
@@ -218,15 +219,7 @@ export const App: React.FC = () => {
   const [sessionRecoveryBusy, setSessionRecoveryBusy] = useState(false);
   const recoveredDraftSeqRef = useRef(0);
   const [recoveredDraftsByChat, setRecoveredDraftsByChat] = useState<
-    Record<
-      string,
-      Array<{
-        chatId: string;
-        token: number;
-        text: string;
-        attachments: AttachmentRef[];
-      }>
-    >
+    Record<string, Array<ComposerDraft & { chatId: string; token: number }>>
   >({});
   const deletedDraftChatsRef = useRef<ReadonlySet<string>>(new Set());
   const [deletedDraftChats, setDeletedDraftChats] = useState(deletedDraftChatsRef.current);
@@ -244,14 +237,15 @@ export const App: React.FC = () => {
   }, []);
   const queueRecoveredDraft = useCallback((
     targetChatId: string,
-    draft: { text: string; attachments: AttachmentRef[] }
+    draft: ComposerDraft
   ) => {
     if (deletedDraftChatsRef.current.has(targetChatId)) return;
     const item = { ...draft, chatId: targetChatId, token: ++recoveredDraftSeqRef.current };
-    setRecoveredDraftsByChat((prev) => ({
-      ...prev,
-      [targetChatId]: [...(prev[targetChatId] ?? []), item],
-    }));
+    setRecoveredDraftsByChat((prev) => {
+      const current = prev[targetChatId] ?? [];
+      if (draft.recoveryEventId && current.some((other) => other.recoveryEventId === draft.recoveryEventId)) return prev;
+      return { ...prev, [targetChatId]: [...current, item] };
+    });
   }, []);
   const consumeRecoveredDraft = useCallback((targetChatId: string, token: number) => {
     setRecoveredDraftsByChat((prev) => {
@@ -267,6 +261,18 @@ export const App: React.FC = () => {
       return next;
     });
   }, []);
+  const acknowledgedRecoveriesRef = useRef(new Map<string, Set<string>>());
+  const acknowledgeRecovery = useCallback((ownerId: string, eventId: string | undefined) => {
+    if (!eventId) return;
+    const ids = acknowledgedRecoveriesRef.current.get(ownerId) ?? new Set<string>();
+    if (ids.has(eventId)) return;
+    ids.add(eventId);
+    acknowledgedRecoveriesRef.current.set(ownerId, ids);
+    persistRecoveryAcknowledgement(ownerId, eventId);
+  }, []);
+  const discardRecoveredDraft = useCallback((eventId: string) => {
+    if (userIdRef.current) acknowledgeRecovery(userIdRef.current, eventId);
+  }, [acknowledgeRecovery]);
   const pendingSendStoreRef = useRef(new Map<string, PendingPrompt[]>());
   const sendingPromptIdsRef = useRef(new Set<string>());
   const unsavedPendingOwnersRef = useRef(new Set<string>());
@@ -301,9 +307,10 @@ export const App: React.FC = () => {
     const item = ownerId && pendingSendStoreRef.current.get(ownerId)?.find((prompt) =>
       prompt.clientMessageId === clientMessageId && prompt.chatUnavailable);
     if (!ownerId || !item) return;
+    acknowledgeRecovery(ownerId, item.recoveryEventId);
     recordPendingPrompt(ownerId, item, true);
     publishPendingPrompts(ownerId);
-  }, [publishPendingPrompts, recordPendingPrompt]);
+  }, [acknowledgeRecovery, publishPendingPrompts, recordPendingPrompt]);
   useEffect(() => {
     if (user?.id) publishPendingPrompts(user.id);
   }, [user?.id, publishPendingPrompts]);
@@ -316,9 +323,12 @@ export const App: React.FC = () => {
       message.userId === ownerId && message.chatId === pending.chatId && message.role === 'user' &&
       message.clientMessageId === pending.clientMessageId && !message.id.startsWith('optimistic-')));
     if (!observedReceipts.length) return;
-    for (const receipt of observedReceipts) recordPendingPrompt(ownerId, receipt, true);
+    for (const receipt of observedReceipts) {
+      acknowledgeRecovery(ownerId, receipt.recoveryEventId);
+      recordPendingPrompt(ownerId, receipt, true);
+    }
     publishPendingPrompts(ownerId);
-  }, [messages, pendingSendsByOwner, publishPendingPrompts, recordPendingPrompt, user?.id]);
+  }, [acknowledgeRecovery, messages, pendingSendsByOwner, publishPendingPrompts, recordPendingPrompt, user?.id]);
   useEffect(() => {
     const warnIfUnsaved = (event: BeforeUnloadEvent) => {
       if (!user?.id || !unsavedPendingOwnersRef.current.has(user.id)) return;
@@ -1450,10 +1460,18 @@ export const App: React.FC = () => {
           (errorCode === 'SESSION_RESTORE_FAILED' || errorCode === 'ATTACHMENT_PREPARE_FAILED' ||
             errorCode === 'WORKSPACE_RECOVERY_REQUIRED' || isBuiltinReadinessCode(errorCode))
         ) {
-          queueRecoveredDraft(evt.chatId, {
-            text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
-            attachments: Array.isArray(unsentInput.attachments) ? unsentInput.attachments : [],
-          });
+          const ownerId = evt.userId;
+          const recoveryEventId = evt.eventId;
+          const outstanding = pendingSendStoreRef.current.get(ownerId) ?? readPendingPrompts(ownerId);
+          if (!recoveryEventId || (!acknowledgedRecoveriesRef.current.get(ownerId)?.has(recoveryEventId) &&
+            !wasRecoveryAcknowledged(ownerId, recoveryEventId) &&
+            !outstanding.some((item) => item.recoveryEventId === recoveryEventId))) {
+            queueRecoveredDraft(evt.chatId, {
+              text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
+              attachments: Array.isArray(unsentInput.attachments) ? unsentInput.attachments : [],
+              recoveryEventId,
+            });
+          }
         }
 
         const hapticOn = Boolean(preferencesRef.current?.hapticFeedback ?? true);
@@ -2328,7 +2346,7 @@ export const App: React.FC = () => {
   );
 
   const handleSendPrompt = useCallback(
-    async (text: string, files: AttachmentRef[], retry?: PendingPrompt): Promise<void> => {
+    async (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string): Promise<void> => {
       const ownerId = userIdRef.current;
       if (!ownerId) throw new Error('ログインしてください。');
       const switchSeq = chatSwitchSeqRef.current;
@@ -2339,6 +2357,7 @@ export const App: React.FC = () => {
         if (!stored || stored.chatUnavailable) return;
         text = stored.text;
         files = stored.attachments;
+        recoveryEventId = stored.recoveryEventId;
       }
       const wasDraft = !existingId || draftCreatedChatRef.current?.id === existingId;
       const clientMessageId = retry?.clientMessageId ??
@@ -2386,7 +2405,7 @@ export const App: React.FC = () => {
           }
         }
         const targetChatId = chatId;
-        pending = { chatId, clientMessageId, text, attachments: files };
+        pending = { chatId, clientMessageId, text, attachments: files, recoveryEventId };
         // Persist before crossing HTTP so a navigation/crash during the request cannot
         // silently mint a new id for an already accepted turn.
         recordPendingPrompt(ownerId, pending);
@@ -2473,6 +2492,7 @@ export const App: React.FC = () => {
           }
         }
         if (currentPrompt()?.chatUnavailable) throw new SendOutcomeUnknownError();
+        acknowledgeRecovery(ownerId, pending.recoveryEventId);
         recordPendingPrompt(ownerId, pending, true);
         setSessionRestoreErrorForChat(chatId, null);
       } catch (err) {
@@ -2539,7 +2559,7 @@ export const App: React.FC = () => {
       }
       void triggerQuotaRefresh(true, 5_000);
     },
-    [createDraftBackedChat, publishPendingPrompts, recordPendingPrompt, triggerQuotaRefresh, setSessionRestoreErrorForChat, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat]
+    [acknowledgeRecovery, createDraftBackedChat, publishPendingPrompts, recordPendingPrompt, triggerQuotaRefresh, setSessionRestoreErrorForChat, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat]
   );
 
   const handleCancelRun = useCallback(async (runId: string) => {
@@ -2937,6 +2957,7 @@ export const App: React.FC = () => {
             recoveredDrafts={recoveredDraftsByChat[activeChatId ?? '__new__'] ?? []}
             onQueueRecoveredDraft={queueRecoveredDraft}
             onConsumeRecoveredDraft={consumeRecoveredDraft}
+            onDiscardRecoveredDraft={discardRecoveredDraft}
             actionError={actionError}
             clientId={wsClientId}
             hapticEnabled={preferences?.hapticFeedback ?? true}

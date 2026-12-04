@@ -5,6 +5,7 @@ export interface PendingPrompt {
   clientMessageId: string;
   text: string;
   attachments: AttachmentRef[];
+  recoveryEventId?: string;
   chatUnavailable?: boolean;
   retryFailureMessage?: string;
 }

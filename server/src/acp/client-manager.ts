@@ -1897,7 +1897,7 @@ export class AcpClientManager {
     const startMcpConfigEpoch = this.getExpectedMcpConfigEpoch(userId, chatId);
     const profile = this.db.getAgyProfile(userId);
     if (!profile || profile.authStatus !== 'authenticated') {
-      throw new Error('Antigravity認証が完了していません。設定から公式認証を完了してください。');
+      throw this.workerAuthenticationRequired();
     }
 
     const chat = this.db.getChat(userId, chatId);
@@ -2002,6 +2002,14 @@ export class AcpClientManager {
       if (error instanceof BuiltinReadinessError || error instanceof SessionRestoreError || error instanceof SessionResetConflictError) {
         throw error;
       }
+      if (error instanceof RequestError && error.code === -32000) {
+        const authError = this.workerAuthenticationRequired(error);
+        this.db.updateAgyProfile(userId, { authStatus: 'unauthenticated', lastError: authError.message });
+        this.hub.emitDurable({
+          userId, type: 'agy.auth_changed', payload: { profile: this.db.getAgyProfile(userId) },
+        });
+        throw authError;
+      }
       throw this.workerStartupError(error);
     } finally {
       clearTimeout(timer);
@@ -2038,9 +2046,10 @@ export class AcpClientManager {
   }): Promise<WorkerInstance> {
     const { child, chat, profile, spec, startMcpConfigEpoch, replaceSessionId, startup, withinStartup, resources } = params;
     const { id: chatId, userId } = chat;
-    const fallbackOptionalConfig = () => {
+    const fallbackOptionalConfig = (error: unknown) => {
       startup.signal.throwIfAborted();
-      return null; // A native rejection of an optional setting is not a startup timeout.
+      if (error instanceof RequestError && error.code === -32000) throw error;
+      return null; // Rejecting an optional setting is not a startup error.
     };
 
     const workerKey = `${userId}:${chatId}`;
@@ -2538,29 +2547,16 @@ export class AcpClientManager {
     }
 
     if (!acpSessionId) {
-      try {
-        const newRes = (await withinStartup(() => conn.agent.request(methods.agent.session.new, {
-          cwd: spec.sandboxWorkspaceRoot,
-          mcpServers,
-          ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
-        }))) as NewSessionResponse;
-        acpSessionId = newRes.sessionId;
-        parsedOptions = normalizeConfigOptions(
-          newRes.configOptions ?? earlyConfigOptions,
-          earlyAvailableCommands
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes('-32000') || /authentication required/i.test(msg)) {
-          this.db.updateAgyProfile(userId, { authStatus: 'unauthenticated', lastError: msg });
-          this.hub.emitDurable({
-            userId,
-            type: 'agy.auth_changed',
-            payload: { profile: this.db.getAgyProfile(userId) },
-          });
-        }
-        throw err;
-      }
+      const newRes = (await withinStartup(() => conn.agent.request(methods.agent.session.new, {
+        cwd: spec.sandboxWorkspaceRoot,
+        mcpServers,
+        ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
+      }))) as NewSessionResponse;
+      acpSessionId = newRes.sessionId;
+      parsedOptions = normalizeConfigOptions(
+        newRes.configOptions ?? earlyConfigOptions,
+        earlyAvailableCommands
+      );
     }
 
     if (!acpSessionId) throw new Error('ACP did not provide a session ID');
@@ -2681,6 +2677,14 @@ export class AcpClientManager {
       }
     }
     return workerRef;
+  }
+
+  private workerAuthenticationRequired(cause?: unknown): BuiltinReadinessError {
+    return new BuiltinReadinessError(
+      'ACP_STARTUP_UNAVAILABLE',
+      'Antigravity の認証が必要です。設定で公式認証を済ませてから、同じチャットで再試行してください。',
+      { cause },
+    );
   }
 
   private workerStartupError(cause?: unknown, timedOut = false): BuiltinReadinessError {
