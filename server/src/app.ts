@@ -82,6 +82,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   const builtinMcp = new BuiltinArtifactMcpServer(db, artifactService, editRequestService);
   const mcpService = new McpService(config, db, hub, builtinMcp);
   const acp = new AcpClientManager(config, db, hub, artifactService, skillService, pushService, mcpService);
+  await acp.recoverPendingWorkspaceHandoffs();
   const agyAuth = new AgyAuthManager(config, db, hub, acp);
   const scheduler = new ExecutionScheduler(config, db, hub, acp, pushService, quotaService);
 
@@ -280,8 +281,15 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     });
 
     app.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith('/api/')) {
+      const routePath = req.url.split('?')[0];
+      if (routePath.startsWith('/api/')) {
         return reply.code(404).send({ error: 'NOT_FOUND', message: 'APIルートが見つかりません。' });
+      }
+      // A tab opened on the previous release can still request an old chunk.
+      // Missing assets are not SPA routes; never return index.html as JavaScript.
+      if (routePath.startsWith('/assets/') || routePath === '/sw.js' ||
+          routePath === '/manifest.webmanifest' || routePath === '/icon.svg') {
+        return reply.code(404).header('Cache-Control', 'no-store').send({ error: 'ASSET_NOT_FOUND' });
       }
       const indexFile = path.join(config.webDistDir, 'index.html');
       if (fs.existsSync(indexFile)) {
@@ -299,6 +307,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   }
 
   const shutdown = async () => {
+    scheduler.stopScheduling();
     await quotaService.shutdown();
     await agyAuth.shutdown();
     await acp.shutdown();

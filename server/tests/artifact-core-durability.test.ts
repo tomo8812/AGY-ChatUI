@@ -2664,7 +2664,11 @@ describe('PR 1 Core Durability, Fault Injection (T1..T7), GC, Batch Restore, PIN
       expect(assistant!.errorMessage).toBeNull();
       expect(assistant!.contentText.length).toBeGreaterThan(0);
 
-      // Verify Artifact ingestion WAS attempted, failed, and was recorded separately as artifact.sync_error
+      // Workspace ingestion settles independently of native ACP completion.
+      await alice.waitForFrame((frame) => {
+        const event = frame.kind === 'event' ? frame.event as { type?: string; chatId?: string } : null;
+        return event?.type === 'artifact.sync_error' && event.chatId === chatId;
+      });
       expect(ingestAttempts).toBeGreaterThan(0);
       const syncErrEvents = srv.ctx.db.db
         .prepare("SELECT event_type, payload_json FROM sync_events WHERE user_id = ? AND chat_id = ? AND event_type = 'artifact.sync_error'")

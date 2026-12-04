@@ -1226,9 +1226,18 @@ main().catch((err) => {
     expect(governor.getUsedWeight()).toBe(0);
 
     // 2) L3 Real DocWorkerSandbox child process timeout + RSS SIGKILL + complete temp dir cleanup + server survival
+    // Scope cleanup checks to this test's workers even when a browser or another
+    // test process is concurrently rendering documents on the same host.
+    const workerTempRoot = path.join(tmp, 'worker-temp');
+    fs.mkdirSync(workerTempRoot);
+    const previousTemp = process.env.TMPDIR;
+    process.env.TMPDIR = workerTempRoot;
+    cleanups.push(async () => {
+      if (previousTemp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previousTemp;
+    });
     const listWorkerTempDirs = () =>
-      fs.readdirSync(os.tmpdir()).filter((entry) => entry.startsWith('agy-doc-worker-'));
-    const tempDirsBefore = new Set(listWorkerTempDirs());
+      fs.readdirSync(workerTempRoot).filter((entry) => entry.startsWith('agy-doc-worker-'));
 
     const findHostPidsByCmdlineToken = (token: string): number[] => {
       if (process.platform !== 'linux') return [];
@@ -1345,33 +1354,47 @@ main().catch((err) => {
       });
       const strictSandbox = new DocWorkerSandbox(strictCfg, governor);
       if (strictSandbox.getIsolationStatus() === 'bwrap') {
-        // Spawn a shell inside bwrap PID namespace that forks a grandchild sleeping 30s;
-        // verify host /proc observes the grandchild alive before timeout and dead immediately after SIGKILL.
-        await assertGrandchildKilledOnTimeout(strictSandbox);
-        // Verify --unshare-net blocks external network sockets inside bwrap
-        const netRes = await strictSandbox.run({
-          kind: 'python',
-          command: '/usr/bin/python3',
-          args: [
-            '-c',
-            'import socket; s=socket.socket(); s.settimeout(0.5)\ntry:\n s.connect(("1.1.1.1", 80)); print("NET_OPEN")\nexcept OSError as e:\n print("NET_BLOCKED:" + str(e.errno))',
-          ],
-          inputFiles: [],
-          timeoutMs: 3000,
+        // The generic bwrap probe may succeed in a nested runner even though
+        // the real document worker's network namespace cannot initialize.
+        const ready = await strictSandbox.run({
+          kind: 'python', command: '/usr/bin/true', args: [], inputFiles: [], timeoutMs: 3000,
         });
-        expect(netRes.exitCode).toBe(0);
-        expect(netRes.stdout).toContain('NET_BLOCKED');
-        expect(netRes.stdout).not.toContain('NET_OPEN');
-        expect(governor.getUsedWeight()).toBe(0);
+        const restrictedHost = ready.exitCode !== 0 &&
+          /bwrap: (?:loopback: Failed to create NETLINK_ROUTE socket: Operation not permitted|No permissions to create a new namespace)/i.test(ready.stderr);
+        if (restrictedHost && process.env.AGY_REQUIRE_STRICT_ARTIFACT_RUNTIME !== '1') {
+          console.info('[B01/C01-STRICT-BWRAP] UNVERIFIED: the runner rejected document-worker namespace creation; only the non-isolated checks above ran.');
+        } else {
+          expect(ready.exitCode, ready.stderr).toBe(0);
+          // Spawn a shell inside bwrap PID namespace that forks a grandchild sleeping 30s;
+          // verify host /proc observes the grandchild alive before timeout and dead immediately after SIGKILL.
+          await assertGrandchildKilledOnTimeout(strictSandbox);
+          // Verify --unshare-net blocks external network sockets inside bwrap
+          const netRes = await strictSandbox.run({
+            kind: 'python',
+            command: '/usr/bin/python3',
+            args: [
+              '-c',
+              'import socket; s=socket.socket(); s.settimeout(0.5)\ntry:\n s.connect(("1.1.1.1", 80)); print("NET_OPEN")\nexcept OSError as e:\n print("NET_BLOCKED:" + str(e.errno))',
+            ],
+            inputFiles: [],
+            timeoutMs: 3000,
+          });
+          expect(netRes.exitCode).toBe(0);
+          expect(netRes.stdout).toContain('NET_BLOCKED');
+          expect(netRes.stdout).not.toContain('NET_OPEN');
+          expect(governor.getUsedWeight()).toBe(0);
+        }
       } else {
+        if (process.env.AGY_REQUIRE_STRICT_ARTIFACT_RUNTIME === '1') {
+          throw new Error('Strict document-worker runtime required, but bwrap is unavailable.');
+        }
         console.info('[B01/C01-STRICT-BWRAP] UNVERIFIED: bwrap unavailable in current runner; non-isolated test does not substitute for PID-namespace kill or --unshare-net.');
       }
     } finally {
       fs.rmSync(bwrapTmpDir, { recursive: true, force: true });
     }
 
-    const leftoverTempDirs = listWorkerTempDirs().filter((entry) => !tempDirsBefore.has(entry));
-    expect(leftoverTempDirs).toEqual([]);
+    expect(listWorkerTempDirs()).toEqual([]);
   });
 
   it('PERF-03 (L3 Real Production Bundle Dependency Graph): initial static JS dependency graph excludes heavy format/viewer/editor modules regardless of chunk names (B10)', () => {

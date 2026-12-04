@@ -247,6 +247,11 @@ export type MessageActivity =
   | { kind: 'tool'; toolCallId: string }
   | { kind: 'answer_end' };
 
+export interface ArtifactSyncWarnings {
+  paths: string[];
+  hasOtherFailures: boolean;
+}
+
 export interface MessageRecord {
   id: string;
   chatId: string;
@@ -260,6 +265,7 @@ export interface MessageRecord {
   sessionMessages?: SessionMessageItem[];
   attachments: AttachmentRef[];
   artifactIds: string[];
+  artifactSyncWarnings?: ArtifactSyncWarnings;
   status: 'queued' | 'streaming' | 'completed' | 'cancelled' | 'error';
   runId: string | null;
   errorMessage: string | null;

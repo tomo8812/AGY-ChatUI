@@ -12,6 +12,7 @@ export interface ArtifactWorkspaceProps {
   activeChatId?: string | null;
   initialMode?: WorkspaceMode;
   onClose: () => void;
+  onUnsavedWorkChange?: (blocked: boolean) => void;
   onArtifactChanged?: (artifact: ArtifactRecord) => void;
   onOpenArtifact?: (artifact: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => void;
   onCopiedToProject?: (project: ProjectRecord, file: ProjectFileRecord) => void;

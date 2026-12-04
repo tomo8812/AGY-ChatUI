@@ -1,12 +1,13 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type { ArtifactRecord } from '../../types';
 import type { EditRequestRecord,WorkspaceTarget } from '../../api/workspace';
 import { newRequestId } from '../../utils/requestId';
 import { subscribeEditRequests, workspaceApi } from '../../api/workspace';
 
-export function EditRequestPanel({artifact,target,onClear,onJump,onCompare}:{
+export function EditRequestPanel({artifact,target,onClear,onJump,onCompare,onWorkChange}:{
   artifact:ArtifactRecord;target:WorkspaceTarget|null;onClear:()=>void;
   onJump:(request:EditRequestRecord)=>void;onCompare:(request:EditRequestRecord)=>void;
+  onWorkChange:(work:{dirty:boolean;busy:boolean})=>void;
 }){
   const [instruction,setInstruction]=useState('');
   const [requests,setRequests]=useState<EditRequestRecord[]>([]);
@@ -16,6 +17,10 @@ export function EditRequestPanel({artifact,target,onClear,onJump,onCompare}:{
   const [refresh,setRefresh]=useState(0);
   const [editing,setEditing]=useState<string|null>(null);
   const [editedInstruction,setEditedInstruction]=useState('');
+  const dirty = Boolean(instruction.trim() ||
+    editing && editedInstruction !== requests.find((request) => request.id === editing)?.instruction);
+  useLayoutEffect(()=>{onWorkChange({dirty,busy})},[dirty,busy,onWorkChange]);
+  useLayoutEffect(()=>()=>onWorkChange({dirty:false,busy:false}),[onWorkChange]);
   const alive=useRef(false),mutation=useRef(false);
   const sendAttempt=useRef<{ids:string;messageId:string}|null>(null);
   const listController=useRef<AbortController|null>(null);
@@ -101,7 +106,10 @@ export function EditRequestPanel({artifact,target,onClear,onJump,onCompare}:{
   const disabled=busy||loading;
   return <div className="workspace-edit-requests">
     <h3>編集依頼</h3>
-    {target?<><div className="workspace-selection">{target.label}<button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={onClear}>解除</button></div>
+    {target?<><div className="workspace-selection">{target.label}<button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={()=>{
+      if(instruction.trim()&&!window.confirm('入力中の編集依頼を破棄して対象を解除しますか？'))return;
+      setInstruction('');onClear();
+    }}>解除</button></div>
       {target.baseRevision!==artifact.revision?<p className="warn-banner">ファイルが更新されました。対象を選び直してください。</p>:<><label className="field">変更内容<textarea rows={4} maxLength={10000} value={instruction} readOnly={busy} onChange={e=>setInstruction(e.target.value)}/></label><button className="btn btn-primary btn-sm" type="button" disabled={disabled||!instruction.trim()} onClick={create}>依頼を追加</button></>}</>:<p className="muted-sm">変更したい範囲を選択してください。</p>}
     {error&&<div className="error-box" role="alert">{error}<button type="button" className="btn btn-secondary btn-xs" disabled={busy} onClick={()=>{setError(null);setRefresh(v=>v+1)}}>再読込</button></div>}
     {loading&&<p className="muted-xs">読み込み中…</p>}

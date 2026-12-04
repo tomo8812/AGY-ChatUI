@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { probeBwrapSandbox } from '../acp/env-isolation.js';
@@ -13,7 +14,7 @@ import {
   issueSessionCookies,
   verifyCsrfIfMutating,
 } from '../auth/session.js';
-import { ensureUserDirs } from '../files/workspace.js';
+import { discardProvisionalUserDirs, ensureUserDirs } from '../files/workspace.js';
 import { ArtifactError } from '../artifacts/errors.js';
 import type { ArtifactService } from '../artifacts/artifact-service.js';
 import type { EditRequestService } from '../edit-requests/edit-request-service.js';
@@ -141,9 +142,11 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
       return reply.code(400).send({ error: 'INVALID_INPUT', message: parsed.error.issues[0]?.message ?? 'Invalid input' });
     }
 
-    const userCount = db.countUsers();
     const existingSession = authenticateRequest(req, db);
-    if (userCount > 0 && !config.allowPublicSignup && existingSession?.user.role !== 'admin') {
+    if (existingSession && !verifyCsrfIfMutating(req)) {
+      return reply.code(403).send({ error: 'CSRF_INVALID', message: 'CSRFトークンが無効です。ページを再読込してください。' });
+    }
+    if (!config.allowPublicSignup && existingSession?.user.role !== 'admin' && db.countUsers() > 0) {
       return reply.code(403).send({ error: 'SIGNUP_DISABLED', message: '新規登録は無効化されています。' });
     }
 
@@ -153,25 +156,56 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
     }
 
     const userId = crypto.randomUUID();
-    const { profileDir } = ensureUserDirs({
+    const passwordHash = await hashPassword(parsed.data.password);
+    const roots = {
       profilesRoot: config.profilesRoot,
       workspacesRoot: config.workspacesRoot,
       projectsRoot: config.projectsRoot,
       userId,
-    });
-
-    const passwordHash = await hashPassword(parsed.data.password);
-    ensureAgyProfileSettings(profileDir);
-    skillService?.syncBuiltinSkillsToProfile(profileDir);
-    mcpService?.syncAllSharedMcpPermissionsToProfile(profileDir);
-    const user = db.createUser({
-      id: userId,
-      username: normalizedUsername,
-      displayName: parsed.data.displayName || parsed.data.username,
-      passwordHash,
-      role: userCount === 0 ? 'admin' : 'user',
-      profileDir,
-    });
+    };
+    const discardUnregisteredDirectories = () => {
+      discardProvisionalUserDirs(roots,
+        (err) => req.log.warn({ err }, 'Could not clean up a provisional registration directory'));
+      try {
+        mcpService?.discardProvisionalProfileSeed(path.join(config.profilesRoot, userId, 'agy-home'));
+      } catch (err) {
+        req.log.warn({ err }, 'Could not clean up provisional registration metadata');
+      }
+    };
+    let result: ReturnType<AppDatabase['registerUser']>;
+    try {
+      // These dirs belong to a fresh UUID, not an existing profile. File and
+      // shared-settings setup stays outside the short SQLite write transaction.
+      const { profileDir } = ensureUserDirs(roots);
+      ensureAgyProfileSettings(profileDir);
+      skillService?.syncBuiltinSkillsToProfile(profileDir);
+      mcpService?.syncAllSharedMcpPermissionsToProfile(profileDir);
+      result = db.registerUser({
+        id: userId,
+        username: normalizedUsername,
+        displayName: parsed.data.displayName || parsed.data.username,
+        passwordHash,
+        profileDir,
+      }, {
+        allowPublicSignup: config.allowPublicSignup,
+        canInvite: () => {
+          const currentSession = existingSession && authenticateRequest(req, db);
+          return Boolean(currentSession && currentSession.user.id === existingSession?.user.id && currentSession.user.role === 'admin');
+        },
+      });
+    } catch (err) {
+      // A failed/rolled-back registration must not leave a usable profile.
+      if (!db.findUserById(userId)) discardUnregisteredDirectories();
+      throw err;
+    }
+    if (result.status !== 'created') discardUnregisteredDirectories();
+    if (result.status === 'signup_disabled') {
+      return reply.code(403).send({ error: 'SIGNUP_DISABLED', message: '新規登録は無効化されています。' });
+    }
+    if (result.status !== 'created') {
+      return reply.code(409).send({ error: 'USERNAME_TAKEN', message: 'そのユーザー名は既に使用されています。' });
+    }
+    const { user } = result;
 
     // If not created while already signed in as admin creating a second account, sign in cleanly
     const signInCreatedUser = !existingSession;

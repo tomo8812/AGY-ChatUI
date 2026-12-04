@@ -1397,6 +1397,11 @@ export class McpService {
     }
   }
 
+  discardProvisionalProfileSeed(profileDir: string): void {
+    // A registration that never committed has no user-level marker.
+    this.db.deleteAppValue(`builtin_mcp_always_allow_seeded:dir:${path.resolve(profileDir)}`);
+  }
+
   syncAllSharedMcpPermissionsToProfile(profileDir: string): void {
     if (!profileDir) return;
     const matchedProfile = this.db.listAgyProfiles().find((p) => p.profileDir === profileDir);

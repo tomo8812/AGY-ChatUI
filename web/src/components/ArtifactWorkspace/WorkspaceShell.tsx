@@ -63,6 +63,7 @@ export interface WorkspaceShellProps {
   activeChatId?: string | null;
   initialMode?: WorkspaceMode;
   onClose: () => void;
+  onUnsavedWorkChange?: (blocked: boolean) => void;
   onArtifactChanged?: (artifact: ArtifactRecord) => void;
   onOpenArtifact?: (artifact: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => void;
   onCopiedToProject?: (project: ProjectRecord, file: ProjectFileRecord) => void;
@@ -103,6 +104,7 @@ function WorkspaceShellInner({
   activeChatId = null,
   initialMode = 'view',
   onClose,
+  onUnsavedWorkChange,
   onArtifactChanged,
   onOpenArtifact,
   onCopiedToProject,
@@ -212,6 +214,12 @@ function WorkspaceShellInner({
   const [verification, setVerification] = useState<Awaited<ReturnType<typeof workspaceApi.verify>> | null>(null);
   const [exported, setExported] = useState<ArtifactRecord | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [editRequestWork, setEditRequestWork] = useState({ dirty: false, busy: false });
+  const blocksReload = Boolean(draft || busy || exporting || conflictDialog || editRequestWork.dirty || editRequestWork.busy);
+  useLayoutEffect(() => {
+    onUnsavedWorkChange?.(blocksReload);
+  }, [blocksReload, onUnsavedWorkChange]);
+  useLayoutEffect(() => () => onUnsavedWorkChange?.(false), [onUnsavedWorkChange]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(projects[0]?.id ?? '');
   const exportAttempt = useRef<{ signature: string; key: string } | null>(null);
 
@@ -352,8 +360,8 @@ function WorkspaceShellInner({
   const changed = Boolean(draft && draft.baseRevision !== artifact.revision);
 
   const close = () => {
-    if (busy) return;
-    if (!draft || window.confirm('未保存の変更を破棄して閉じますか？')) onClose();
+    if (busy || editRequestWork.busy) return;
+    if ((!draft && !editRequestWork.dirty) || window.confirm('未保存の変更を破棄して閉じますか？')) onClose();
   };
 
   const onDraft = useCallback((baseRevision: number, entry: DraftEntry | null, key: string) => {
@@ -509,7 +517,10 @@ function WorkspaceShellInner({
     }
   };
 
+  const canLeaveEditRequestPanel = () =>
+    !editRequestWork.busy && (!editRequestWork.dirty || window.confirm('未保存の編集依頼を破棄しますか？'));
   const changeMode = (value: WorkspaceMode) => {
+    if (mode === 'pin' && value !== mode && !canLeaveEditRequestPanel()) return;
     if (value === 'pin' && draft && mode !== 'pin') {
       setChooseRequestVersion(true);
       return;
@@ -794,6 +805,7 @@ function WorkspaceShellInner({
                 <button
                   type="button"
                   onClick={() => {
+                    if (mode === 'pin' && !canLeaveEditRequestPanel()) return;
                     setInspector('history');
                     if (mode === 'pin') setMode('view');
                     setMenu(false);
@@ -805,6 +817,7 @@ function WorkspaceShellInner({
                   <button
                     type="button"
                     onClick={() => {
+                      if (mode === 'pin' && !canLeaveEditRequestPanel()) return;
                       setInspector('diff');
                       if (mode === 'pin') setMode('view');
                       setMenu(false);
@@ -817,6 +830,7 @@ function WorkspaceShellInner({
                   <button
                     type="button"
                     onClick={() => {
+                      if (mode === 'pin' && !canLeaveEditRequestPanel()) return;
                       setInspector('export');
                       if (mode === 'pin') setMode('view');
                       setMenu(false);
@@ -924,6 +938,7 @@ function WorkspaceShellInner({
                   onClear={clearTarget}
                   onJump={(request) => void jumpToRequest(request)}
                   onCompare={setComparison}
+                  onWorkChange={setEditRequestWork}
                 />
               ) : (
                 <>

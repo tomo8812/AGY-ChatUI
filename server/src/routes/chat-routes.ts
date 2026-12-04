@@ -8,10 +8,11 @@ import {
   BuiltinMcpStartupError,
   SessionResetConflictError,
   SessionRestoreError,
+  workspaceRecoveryError,
   type AcpClientManager,
   type FailedAttachmentDetail,
 } from '../acp/client-manager.js';
-import type { ExecutionScheduler } from '../acp/scheduler.js';
+import { projectContextRefreshError, type ExecutionScheduler } from '../acp/scheduler.js';
 import type { SkillService } from '../skills/skill-service.js';
 import { isArtifactError } from '../artifacts/errors.js';
 import { resolveArtifactFile } from '../files/link-resolver.js';
@@ -193,7 +194,7 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
 
     let sessionOptions = null;
     let sessionRestoreError: { sessionId: string; message: string } | null = null;
-    if (ensureAgyAuthenticated(session.user.id)) {
+    if (ensureAgyAuthenticated(session.user.id) && !scheduler.isChatDeleting(chatId) && !scheduler.isRefreshingProjectContext(chatId)) {
       try {
         sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
       } catch (err) {
@@ -229,6 +230,12 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const { chatId } = req.params as { chatId: string };
     const chat = db.getChat(session.user.id, chatId);
     if (!chat) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
+    if (scheduler.isChatDeleting(chatId)) {
+      return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
+    }
+    if (scheduler.isRefreshingProjectContext(chatId)) {
+      return reply.code(409).send({ error: 'PROJECT_CONTEXT_REFRESH_BUSY', message: 'このチャットのプロジェクト情報を更新中です。' });
+    }
     try {
       const sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
       return {
@@ -236,6 +243,7 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
         sessionOptions,
       };
     } catch (err) {
+      if (isArtifactError(err)) return reply.code(err.statusCode).send({ error: err.code, message: err.message });
       if (err instanceof SessionRestoreError) {
         return reply.code(502).send({
           error: err.code,
@@ -270,6 +278,12 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       });
     }
     const { chatId } = req.params as { chatId: string };
+    if (scheduler.isChatDeleting(chatId) && db.getChat(session.user.id, chatId)) {
+      return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
+    }
+    if (scheduler.isRefreshingProjectContext(chatId)) {
+      return reply.code(409).send({ error: 'PROJECT_CONTEXT_REFRESH_BUSY', message: 'このチャットのプロジェクト情報を更新中です。' });
+    }
     const parsedBody = resetSessionSchema.safeParse(req.body);
     if (!parsedBody.success) {
       return reply.code(400).send({
@@ -283,6 +297,7 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
         expectedSessionId: parsedBody.data.expectedSessionId,
       });
     } catch (err) {
+      if (isArtifactError(err)) return reply.code(err.statusCode).send({ error: err.code, message: err.message });
       if (err instanceof SessionResetConflictError) {
         return reply.code(409).send({
           error: err.code,
@@ -298,7 +313,9 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     if (!updated) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
     let sessionOptions = null;
     try {
-      sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
+      if (!scheduler.isRefreshingProjectContext(chatId) && !scheduler.isChatDeleting(chatId)) {
+        sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
+      }
     } catch (err) {
       const latestChat = db.getChat(session.user.id, chatId) ?? updated;
       if (err instanceof BuiltinMcpStartupError) {
@@ -338,12 +355,18 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const { chatId } = req.params as { chatId: string };
     const chat = db.getChat(session.user.id, chatId);
     if (!chat) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
+    if (scheduler.isChatDeleting(chatId)) {
+      return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
+    }
 
     const parsed = patchChatSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: '入力値が不正です。' });
     }
 
+    if ((parsed.data.modelId !== undefined || parsed.data.effortValue !== undefined) && scheduler.isRefreshingProjectContext(chatId)) {
+      return reply.code(409).send({ error: 'PROJECT_CONTEXT_REFRESH_BUSY', message: 'このチャットのプロジェクト情報を更新中です。' });
+    }
     let updated = chat;
     if (parsed.data.title !== undefined) {
       updated = db.updateChat(session.user.id, chatId, { title: parsed.data.title })!;
@@ -378,18 +401,21 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const { chatId } = req.params as { chatId: string };
     const chat = db.getChat(session.user.id, chatId);
     if (!chat) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
-
-    const active = db.getActiveRunForChat(session.user.id, chatId);
-    if (active) {
-      await scheduler.cancelRun(session.user.id, chatId, active.id);
+    if (scheduler.isRefreshingProjectContext(chatId)) {
+      return reply.code(409).send({ error: 'PROJECT_CONTEXT_REFRESH_BUSY', message: 'このチャットのプロジェクト情報を更新中です。' });
     }
-    await acp.stopChatWorker(session.user.id, chatId);
+
     try {
-      await artifactService.deleteChat({
-        userId: session.user.id,
-        chatId,
-        assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
-      });
+      const removed = await scheduler.withChatDeletion(session.user.id, chatId, () =>
+        artifactService.deleteChat({
+          userId: session.user.id,
+          chatId,
+          assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
+        })
+      );
+      if (!removed) {
+        return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
+      }
       return { ok: true };
     } catch (err) {
       if (isArtifactError(err)) {
@@ -412,38 +438,51 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       return reply.code(404).send({ error: 'PROJECT_NOT_FOUND', message: 'プロジェクトが存在しません。' });
     }
 
-    let syncedPaths: string[];
+    // A delayed second tab may request a version already applied. Do not
+    // touch the native session even if a new turn has since started.
+    if (chat.projectContextVersion === project.contextVersion) return { chat, syncedPaths: [] };
+
     try {
-      syncedPaths = await artifactService.syncProjectFilesToChat({
-        userId: session.user.id,
-        projectId: project.id,
-        chatId,
-        assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
+      const result = await scheduler.withIdleProjectContext(session.user.id, chatId, async () => {
+        const assertAuthorized = buildLiveSessionAuthVerifier(req, db, session.user.id);
+        assertAuthorized();
+        // Close the idle connection before the first asynchronous file copy.
+        // It cannot start a detached request during the snapshot replacement.
+        // Retain the old persisted session ID unless the snapshot succeeds.
+        await acp.stopChatWorker(session.user.id, chatId);
+        const syncedPaths = await artifactService.syncProjectFilesToChat({
+          userId: session.user.id,
+          projectId: project.id,
+          chatId,
+          assertAuthorized,
+        });
+        skillService?.syncProjectSkillsToChat(session.user.id, project.id, chat.workspaceDir);
+        assertAuthorized();
+        const updated = db.updateChat(session.user.id, chatId, {
+          projectContextVersion: project.contextVersion,
+          acpSessionId: null,
+        })!;
+        hub.emitDurable({
+          userId: session.user.id,
+          type: 'chat.updated',
+          chatId,
+          payload: { chat: updated },
+        });
+        return { chat: updated, syncedPaths };
       });
+      if (!result) {
+        return reply.code(409).send({
+          error: 'PROJECT_CONTEXT_REFRESH_BUSY',
+          message: '実行中または処理待ちのため、このチャットを更新できません。処理が終わってから再試行してください。',
+        });
+      }
+      return result;
     } catch (err) {
       if (isArtifactError(err)) {
         return reply.code(err.statusCode).send({ error: err.code, message: err.message, details: err.details });
       }
       throw err;
     }
-    skillService?.syncProjectSkillsToChat(session.user.id, project.id, chat.workspaceDir);
-
-    // Reset ACP worker so next turn loads refreshed project instructions & skills if changed
-    await acp.stopChatWorker(session.user.id, chatId);
-
-    const updated = db.updateChat(session.user.id, chatId, {
-      projectContextVersion: project.contextVersion,
-      acpSessionId: null,
-    })!;
-
-    hub.emitDurable({
-      userId: session.user.id,
-      type: 'chat.updated',
-      chatId,
-      payload: { chat: updated },
-    });
-
-    return { chat: updated, syncedPaths };
   });
 
   app.post('/api/chats/:chatId/attachments', async (req, reply) => {
@@ -490,6 +529,21 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     return reply.code(201).send({ attachments });
   });
 
+  // This receipt reads committed state only and must not start/restore ACP.
+  app.get('/api/chats/:chatId/messages/:clientMessageId/receipt', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { chatId, clientMessageId } = req.params as { chatId: string; clientMessageId: string };
+    reply.header('Cache-Control', 'no-store');
+    if (!db.getChat(session.user.id, chatId)) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
+    }
+    if (!clientMessageId || clientMessageId.length > 128) {
+      return reply.code(400).send({ error: 'INVALID_INPUT', message: 'メッセージIDを確認してください。' });
+    }
+    return { receipt: scheduler.findDeduplicatedTurn(session.user.id, chatId, clientMessageId) };
+  });
+
   app.post('/api/chats/:chatId/messages', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;
@@ -504,6 +558,9 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const { chatId } = req.params as { chatId: string };
     const chat = db.getChat(session.user.id, chatId);
     if (!chat) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
+    if (scheduler.isChatDeleting(chatId)) {
+      return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
+    }
 
     const parsed = sendMessageSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -515,6 +572,16 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       if (existing) {
         return reply.code(200).send(existing);
       }
+    }
+
+    if (scheduler.isRefreshingProjectContext(chatId)) {
+      const err = projectContextRefreshError();
+      return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+    }
+
+    if (acp.isWorkspaceRecoveryBlocked(session.user.id, chatId)) {
+      const err = workspaceRecoveryError();
+      return reply.code(err.statusCode).send({ error: err.code, message: err.message });
     }
 
     const attachmentRefs: AttachmentRef[] = [];
@@ -602,15 +669,29 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       }
     }
 
-    const result = scheduler.enqueueTurn({
-      userId: session.user.id,
-      chatId,
-      userText: parsed.data.text,
-      attachments: attachmentRefs,
-      clientMessageId: parsed.data.clientMessageId,
-    });
+    if (scheduler.isChatDeleting(chatId)) {
+      return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
+    }
+    if (acp.isWorkspaceRecoveryBlocked(session.user.id, chatId)) {
+      const err = workspaceRecoveryError();
+      return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+    }
 
-    return reply.code(result.deduplicated ? 200 : 202).send(result);
+    try {
+      // The scheduler rechecks the same fence synchronously before persisting
+      // the turn; project refresh could become active during the preflight await.
+      const result = scheduler.enqueueTurn({
+        userId: session.user.id,
+        chatId,
+        userText: parsed.data.text,
+        attachments: attachmentRefs,
+        clientMessageId: parsed.data.clientMessageId,
+      });
+      return reply.code(result.deduplicated ? 200 : 202).send(result);
+    } catch (err) {
+      if (isArtifactError(err)) return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+      throw err;
+    }
   });
 
   app.post('/api/chats/:chatId/runs/:runId/cancel', async (req, reply) => {

@@ -376,6 +376,8 @@ describe('Automatic SemVer Versioning, Build Stamping, and Runtime Version Expos
     const appDir = path.join(tmpRoot, 'app');
     const curlLogPath = path.join(tmpRoot, 'curl-requests.log');
     const applyLogPath = path.join(tmpRoot, 'apply-bundle.log');
+    const mockSystemctlPath = path.join(tmpRoot, 'mock-systemctl');
+    fs.writeFileSync(mockSystemctlPath, '#!/bin/sh\ntest "$1" = cat && test "$2" = fixture-versioning.service\n', { mode: 0o755 });
     const mockCurlPath = path.join(tmpRoot, 'mock-curl.sh');
     const fakeBundlePath = path.join(tmpRoot, 'bundle.tar.gz');
     const fakeShaPath = path.join(tmpRoot, 'bundle.tar.gz.sha256');
@@ -464,7 +466,7 @@ url=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
-    -H) shift 2 ;;
+    -H|-w) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
@@ -490,6 +492,7 @@ case "$url" in
     cp "${fakeBundlePath}" "$out"
     ;;
   *)
+    printf '404'
     exit 22
     ;;
 esac
@@ -507,6 +510,10 @@ esac
           LOCK_FILE: path.join(tmpRoot, 'lock'),
           GITHUB_REPO: 'testowner/testrepo',
           CURL_BIN: mockCurlPath,
+          SYSTEMCTL_BIN: mockSystemctlPath,
+          SERVICE_NAME: 'fixture-versioning.service',
+          AGY_AUTO_UPDATE: 'false',
+          GITHUB_READ_TOKEN: '',
           ...extraEnv,
         },
       });
@@ -519,6 +526,7 @@ esac
     const curlReqs1 = fs.readFileSync(curlLogPath, 'utf8');
     expect(curlReqs1).toContain('/releases/download/v1.10.0/BUILD_INFO.json');
     expect(curlReqs1).not.toContain('/releases/download/latest');
+    expect(fs.readFileSync(applyLogPath, 'utf8')).toContain('--require-service');
 
     // 2. Pinned version tag (RELEASE_TAG=v1.2.0) fetches exact tag
     fs.writeFileSync(curlLogPath, '');
@@ -530,7 +538,7 @@ esac
     fs.writeFileSync(curlLogPath, '');
     const outMissingPin = runAutoUpdate({ RELEASE_TAG: 'v9.9.9', GH_TOKEN: '', GITHUB_TOKEN: '' });
     expect(outMissingPin).toContain('pinned release tag v9.9.9 bundle is not available');
-    expect(outMissingPin).not.toContain('Git fallback update detected');
+    expect(outMissingPin).not.toContain('Git fallback candidate');
 
     // 4. Authenticated API path selects v1.10.0 while ignoring 'latest' and prerelease 'v2.0.0'
     fs.writeFileSync(curlLogPath, '');
@@ -803,10 +811,16 @@ echo "9.9.9"
     const bundlePath = path.join(tmpRoot, 'bundle.tar.gz');
     const unitPath = path.join(tmpRoot, 'antigravity-chat.service');
     const canonicalBin = path.join(tmpRoot, 'usr-local-bin-agy');
+    const fixtureBin = path.join(tmpRoot, 'bin');
+    fs.mkdirSync(fixtureBin);
+    fs.writeFileSync(path.join(fixtureBin, 'systemctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 
     fs.mkdirSync(appDir, { recursive: true });
     fs.mkdirSync(path.join(stageSrc, 'server', 'dist'), { recursive: true });
     fs.mkdirSync(path.join(stageSrc, 'web', 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(stageSrc, 'server', 'dist', 'index.js'), 'export {};\n');
+    fs.writeFileSync(path.join(stageSrc, 'server', 'dist', 'app.js'), 'export {};\n');
+    fs.writeFileSync(path.join(stageSrc, 'web', 'dist', 'index.html'), '<!doctype html><title>Fixture</title>\n');
     fs.writeFileSync(path.join(stageSrc, 'BUILD_INFO.json'), JSON.stringify({ version: '1.0.0' }));
     execFileSync('tar', ['-czf', bundlePath, '-C', stageSrc, '.']);
 
@@ -820,6 +834,7 @@ echo "9.9.9"
         encoding: 'utf8',
         env: {
           ...process.env,
+          PATH: fixtureBin + path.delimiter + process.env.PATH,
           APP_DIR: appDir,
           SYSTEMD_UNIT_FILE: unitPath,
           CANONICAL_AGY_BIN: canonicalBin,
@@ -838,6 +853,7 @@ echo "9.9.9"
         encoding: 'utf8',
         env: {
           ...process.env,
+          PATH: fixtureBin + path.delimiter + process.env.PATH,
           APP_DIR: appDir,
           SYSTEMD_UNIT_FILE: unitPath,
           CANONICAL_AGY_BIN: canonicalBin,

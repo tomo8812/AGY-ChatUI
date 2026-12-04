@@ -1,5 +1,5 @@
 import { ModalDialog } from './ModalDialog';
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type { ArtifactRecord, ProjectRecord } from '../types';
 import { CloseIcon, DownloadIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
@@ -13,6 +13,7 @@ interface ProjectModalProps {
   projects: ProjectRecord[];
   isAdmin: boolean;
   onClose: () => void;
+  onUnsavedWorkChange?: (blocked: boolean) => void;
   onSaved: (project: ProjectRecord) => void;
   onDeleted?: (projectId: string) => void;
   onStartChatInProject?: (projectId: string) => void;
@@ -30,6 +31,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   onStartChatInProject,
   onSkillsChanged,
   onOpenArtifact,
+  onUnsavedWorkChange,
 }) => {
   const [currentProject, setCurrentProject] = useState<ProjectRecord | null>(project);
   const [activeTab, setActiveTab] = useState<ProjectSettingsTab>('general');
@@ -41,12 +43,20 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const dirty =
+    name.trim() !== (currentProject?.name ?? '') ||
+    description.trim() !== (currentProject?.description ?? '') ||
+    instructions !== (currentProject?.instructions ?? '');
+  // The embedded configuration editors own their forms, so don't reload while
+  // an editor tab is open even when the base project fields are clean.
+  const blocksReload = busy || dirty || activeTab === 'skills' || activeTab === 'mcp';
+  useLayoutEffect(() => {
+    onUnsavedWorkChange?.(blocksReload);
+  }, [blocksReload, onUnsavedWorkChange]);
+  useLayoutEffect(() => () => onUnsavedWorkChange?.(false), [onUnsavedWorkChange]);
+
   const canClose = () => {
     if (busy) return false;
-    const dirty =
-      name.trim() !== (currentProject?.name ?? '') ||
-      description.trim() !== (currentProject?.description ?? '') ||
-      instructions !== (currentProject?.instructions ?? '');
     return !dirty || window.confirm('保存していない変更を破棄しますか？');
   };
   const requestClose = () => {

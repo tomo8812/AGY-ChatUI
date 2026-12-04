@@ -25,3 +25,6 @@ release_notes.md
 builtin-skills/
 playwright-report/
 test-results/
+.bundle-applied
+.bundle-apply.lock
+.bundle-staging.*/

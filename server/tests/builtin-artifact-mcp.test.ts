@@ -812,7 +812,7 @@ it('seeds all enabled built-in MCP tools into agy native permissions.allow on ne
 });
 
 it('registers built-in agy_artifact before external MCP servers in ACP session/new on both fresh and same-name existing profiles', async () => {
-  const srv = await createTestServer({ installDocRuntime: '0' });
+  const srv = await createTestServer({ installDocRuntime: '0', allowPrivateMcpUrls: true });
   try {
     const { client, userId } = await registerAndSeedAgy(srv, 'mcporder', 'user:mcporder');
 
@@ -822,7 +822,7 @@ it('registers built-in agy_artifact before external MCP servers in ACP session/n
       description: 'Alphabetically earlier external MCP',
       scope: 'profile',
       transport: 'http',
-      url: 'https://example.com/alpha-mcp',
+      url: 'http://127.0.0.1:4999/alpha-mcp',
       enabled: true,
     });
 
@@ -851,7 +851,7 @@ it('registers built-in agy_artifact before external MCP servers in ACP session/n
     const freshServers = await inspectAll(freshChat.id);
     expect(freshServers.map((s) => s.name)).toEqual([BUILTIN_ARTIFACT_MCP_NAME, 'alpha_external']);
     expect(freshServers[0]?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
-    expect(freshServers[1]?.url).toBe('https://example.com/alpha-mcp');
+    expect(freshServers[1]?.url).toBe('http://127.0.0.1:4999/alpha-mcp');
 
     // Now add an external MCP with the EXACT same name `agy_artifact` and verify existing environment order
     srv.ctx.mcpService.createServer(userId, {
@@ -859,7 +859,7 @@ it('registers built-in agy_artifact before external MCP servers in ACP session/n
       description: 'Same-name external MCP',
       scope: 'profile',
       transport: 'http',
-      url: 'https://example.com/custom-agy-artifact',
+      url: 'http://127.0.0.1:4999/custom-agy-artifact',
       enabled: true,
     });
 
@@ -874,8 +874,8 @@ it('registers built-in agy_artifact before external MCP servers in ACP session/n
       'alpha_external',
     ]);
     expect(colServers[0]?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
-    expect(colServers[1]?.url).toBe('https://example.com/custom-agy-artifact');
-    expect(colServers[2]?.url).toBe('https://example.com/alpha-mcp');
+    expect(colServers[1]?.url).toBe('http://127.0.0.1:4999/custom-agy-artifact');
+    expect(colServers[2]?.url).toBe('http://127.0.0.1:4999/alpha-mcp');
   } finally {
     await srv.cleanup();
   }

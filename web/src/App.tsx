@@ -1,5 +1,5 @@
 import { notifyEditRequestsChanged } from './api/workspace';
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api/client';
 import { SyncSocketClient, type WsConnectionStatus } from './api/ws';
 import { AgyOnboarding } from './components/AgyOnboarding';
@@ -11,6 +11,8 @@ const ArtifactWorkspace = React.lazy(() =>
   import('./components/ArtifactWorkspace').then((m) => ({ default: m.ArtifactWorkspace }))
 );
 import { ChatView } from './components/ChatView';
+import { ModalDialog } from './components/ModalDialog';
+import { RenderBoundary } from './components/RenderBoundary';
 import { HeaderBar } from './components/HeaderBar';
 import { ProjectModal } from './components/ProjectModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -38,6 +40,7 @@ import {
   setViewerCacheUser,
 } from './utils/viewerCache';
 import { newerMessage } from './utils/messageSnapshot';
+import { readPendingPrompts, savePendingPrompts, SendOutcomeUnknownError, type PendingPrompt } from './utils/pendingPromptReceipt';
 import type {
   AgyLoginFlowState,
   AgyProfile,
@@ -184,6 +187,31 @@ export const App: React.FC = () => {
       }>
     >
   >({});
+  const deletedDraftChatsRef = useRef<ReadonlySet<string>>(new Set());
+  const [deletedDraftChats, setDeletedDraftChats] = useState(deletedDraftChatsRef.current);
+  const forgetDeletedChatDrafts = useCallback((chatId: string) => {
+    if (deletedDraftChatsRef.current.has(chatId)) return;
+    const deleted = new Set(deletedDraftChatsRef.current).add(chatId);
+    deletedDraftChatsRef.current = deleted;
+    setDeletedDraftChats(deleted);
+    setRecoveredDraftsByChat((prev) => {
+      if (!prev[chatId]) return prev;
+      const next = { ...prev };
+      delete next[chatId];
+      return next;
+    });
+  }, []);
+  const queueRecoveredDraft = useCallback((
+    targetChatId: string,
+    draft: { text: string; attachments: AttachmentRef[] }
+  ) => {
+    if (deletedDraftChatsRef.current.has(targetChatId)) return;
+    const item = { ...draft, chatId: targetChatId, token: ++recoveredDraftSeqRef.current };
+    setRecoveredDraftsByChat((prev) => ({
+      ...prev,
+      [targetChatId]: [...(prev[targetChatId] ?? []), item],
+    }));
+  }, []);
   const consumeRecoveredDraft = useCallback((targetChatId: string, token: number) => {
     setRecoveredDraftsByChat((prev) => {
       const existing = prev[targetChatId];
@@ -198,6 +226,67 @@ export const App: React.FC = () => {
       return next;
     });
   }, []);
+  const pendingSendStoreRef = useRef(new Map<string, PendingPrompt[]>());
+  const sendingPromptIdsRef = useRef(new Set<string>());
+  const unsavedPendingOwnersRef = useRef(new Set<string>());
+  const [pendingSendsByOwner, setPendingSendsByOwner] = useState<Record<string, PendingPrompt[]>>({});
+  const [sendingPromptCount, setSendingPromptCount] = useState(0);
+  const publishPendingPrompts = useCallback((ownerId: string) => {
+    const stored = pendingSendStoreRef.current.get(ownerId) ?? readPendingPrompts(ownerId);
+    pendingSendStoreRef.current.set(ownerId, stored);
+    const visible = stored.filter((item) => !sendingPromptIdsRef.current.has(item.clientMessageId));
+    setPendingSendsByOwner((prev) => ({ ...prev, [ownerId]: visible }));
+  }, []);
+  const recordPendingPrompt = useCallback((ownerId: string, prompt: PendingPrompt, remove = false) => {
+    const current = pendingSendStoreRef.current.get(ownerId) ?? readPendingPrompts(ownerId);
+    const remaining = current.filter((item) => item.clientMessageId !== prompt.clientMessageId);
+    const next = remove ? remaining : [...remaining, prompt];
+    pendingSendStoreRef.current.set(ownerId, next);
+    if (savePendingPrompts(ownerId, next) || next.length === 0) {
+      unsavedPendingOwnersRef.current.delete(ownerId);
+    } else {
+      unsavedPendingOwnersRef.current.add(ownerId);
+    }
+  }, []);
+  const markPendingPromptChatUnavailable = useCallback((ownerId: string, chatId: string) => {
+    const existing = pendingSendStoreRef.current.get(ownerId) ?? readPendingPrompts(ownerId);
+    const affected = existing.filter((item) => item.chatId === chatId && !item.chatUnavailable);
+    if (!affected.length) return;
+    for (const prompt of affected) recordPendingPrompt(ownerId, { ...prompt, chatUnavailable: true });
+    publishPendingPrompts(ownerId);
+  }, [publishPendingPrompts, recordPendingPrompt]);
+  const dismissUnavailablePrompt = useCallback((clientMessageId: string) => {
+    const ownerId = userIdRef.current;
+    const item = ownerId && pendingSendStoreRef.current.get(ownerId)?.find((prompt) =>
+      prompt.clientMessageId === clientMessageId && prompt.chatUnavailable);
+    if (!ownerId || !item) return;
+    recordPendingPrompt(ownerId, item, true);
+    publishPendingPrompts(ownerId);
+  }, [publishPendingPrompts, recordPendingPrompt]);
+  useEffect(() => {
+    if (user?.id) publishPendingPrompts(user.id);
+  }, [user?.id, publishPendingPrompts]);
+  useEffect(() => {
+    if (!user?.id) return;
+    const ownerId = user.id;
+    const recorded = pendingSendsByOwner[ownerId];
+    if (!recorded?.length) return;
+    const observedReceipts = recorded.filter((pending) => !pending.chatUnavailable && messages.some((message) =>
+      message.userId === ownerId && message.chatId === pending.chatId && message.role === 'user' &&
+      message.clientMessageId === pending.clientMessageId && !message.id.startsWith('optimistic-')));
+    if (!observedReceipts.length) return;
+    for (const receipt of observedReceipts) recordPendingPrompt(ownerId, receipt, true);
+    publishPendingPrompts(ownerId);
+  }, [messages, pendingSendsByOwner, publishPendingPrompts, recordPendingPrompt, user?.id]);
+  useEffect(() => {
+    const warnIfUnsaved = (event: BeforeUnloadEvent) => {
+      if (!user?.id || !unsavedPendingOwnersRef.current.has(user.id)) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnIfUnsaved);
+    return () => window.removeEventListener('beforeunload', warnIfUnsaved);
+  }, [user?.id]);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [pendingUpdateBuild, setPendingUpdateBuild] = useState<string | null>(null);
@@ -215,6 +304,8 @@ export const App: React.FC = () => {
     builtAt: null,
   });
   const [hasComposerDraft, setHasComposerDraft] = useState(false);
+  const [hasProjectWork, setHasProjectWork] = useState(false);
+  const [hasWorkspaceWork, setHasWorkspaceWork] = useState(false);
 
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
   const [wsClientId, setWsClientId] = useState<string>('local');
@@ -374,6 +465,10 @@ export const App: React.FC = () => {
     if (!draftChat) return;
     draftCreatedChatRef.current = null;
     setDraftCreatedChat(null);
+    const ownerId = userIdRef.current;
+    if (ownerId && pendingSendStoreRef.current.get(ownerId)?.some((item) => item.chatId === draftChat.id)) {
+      return; // An unacknowledged turn still needs this exact owning chat for a safe replay.
+    }
     if (
       activeChatIdRef.current !== draftChat.id ||
       (messagesRef.current.length === 0 && !activeRunRef.current)
@@ -464,6 +559,7 @@ export const App: React.FC = () => {
   }, [triggerQuotaRefresh]);
 
   const loadChatDetail = useCallback(async (chatId: string) => {
+    const ownerId = userIdRef.current;
     const requestedAt = Date.now();
     if (activeChatIdRef.current === chatId) {
       setChatLoadError(null);
@@ -472,6 +568,9 @@ export const App: React.FC = () => {
     try {
       detail = await api.getChat(chatId);
     } catch (err) {
+      if (ownerId && err instanceof ApiError && err.status === 404 && err.code === 'NOT_FOUND') {
+        markPendingPromptChatUnavailable(ownerId, chatId);
+      }
       if (activeChatIdRef.current === chatId) {
         setChatLoadError(
           err instanceof ApiError
@@ -549,7 +648,7 @@ export const App: React.FC = () => {
     setChats((prev) =>
       prev.map((c) => (c.id === chatId ? { ...detail.chat, activeRun: detail.activeRun } : c))
     );
-  }, []);
+  }, [markPendingPromptChatUnavailable]);
 
   // Isolate viewer caches strictly per authenticated WebUser
   useEffect(() => {
@@ -772,12 +871,30 @@ export const App: React.FC = () => {
   }, [notifyDetectedBuild]);
 
   // Auto-reload safely when a new build is detected and no work is in progress
+  const hasRecoveredDrafts = Object.values(recoveredDraftsByChat).some((drafts) => drafts?.length);
+  const hasUnsettledPrompt = sendingPromptCount > 0 || Boolean(user && (
+    unsavedPendingOwnersRef.current.has(user.id) ||
+    pendingSendsByOwner[user.id]?.some((prompt) => !prompt.chatUnavailable)
+  ));
   const isSafeToReload =
+    Boolean(user) &&
     !hasComposerDraft &&
+    !hasRecoveredDrafts &&
+    !hasUnsettledPrompt &&
+    !hasProjectWork &&
+    !hasWorkspaceWork &&
+    !settingsOpen &&
+    !skillsModalScope &&
+    !mcpModalMode &&
     !activeRun &&
     loginFlow?.status !== 'awaiting_url' &&
     loginFlow?.status !== 'awaiting_code' &&
     loginFlow?.status !== 'verifying';
+
+  const canReloadNowRef = useRef(false);
+  useLayoutEffect(() => {
+    canReloadNowRef.current = isSafeToReload;
+  }, [isSafeToReload]);
 
   useEffect(() => {
     if (!pendingUpdateBuild || !isSafeToReload) return;
@@ -793,6 +910,7 @@ export const App: React.FC = () => {
     }
 
     const timer = window.setTimeout(() => {
+      if (!canReloadNowRef.current) return;
       try {
         if (pendingUpdateBuild === 'sw-update') {
           sessionStorage.setItem('agy_last_sw_reload_ts', String(Date.now()));
@@ -1132,6 +1250,9 @@ export const App: React.FC = () => {
       case 'chat.deleted': {
         const chatId = p.chatId as string | undefined;
         if (chatId) {
+          const ownerId = userIdRef.current;
+          if (ownerId === evt.userId) markPendingPromptChatUnavailable(ownerId, chatId);
+          forgetDeletedChatDrafts(chatId);
           invalidateChatViewerCache(chatId);
           setViewerArtifact((cur) => (cur?.chatId === chatId ? null : cur));
           setChats((prev) => prev.filter((c) => c.id !== chatId));
@@ -1240,22 +1361,12 @@ export const App: React.FC = () => {
         if (
           unsentInput &&
           evt.chatId &&
-          (errorCode === 'SESSION_RESTORE_FAILED' || errorCode === 'ATTACHMENT_PREPARE_FAILED')
+          (errorCode === 'SESSION_RESTORE_FAILED' || errorCode === 'ATTACHMENT_PREPARE_FAILED' || errorCode === 'WORKSPACE_RECOVERY_REQUIRED')
         ) {
-          const targetChatId = evt.chatId;
-          const nextToken = ++recoveredDraftSeqRef.current;
-          setRecoveredDraftsByChat((prev) => ({
-            ...prev,
-            [targetChatId]: [
-              ...(prev[targetChatId] ?? []),
-              {
-                chatId: targetChatId,
-                token: nextToken,
-                text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
-                attachments: Array.isArray(unsentInput.attachments) ? unsentInput.attachments : [],
-              },
-            ],
-          }));
+          queueRecoveredDraft(evt.chatId, {
+            text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
+            attachments: Array.isArray(unsentInput.attachments) ? unsentInput.attachments : [],
+          });
         }
 
         const hapticOn = Boolean(preferencesRef.current?.hapticFeedback ?? true);
@@ -1527,7 +1638,7 @@ export const App: React.FC = () => {
         break;
       }
     }
-  }, [triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback]);
+  }, [queueRecoveredDraft, forgetDeletedChatDrafts, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, markPendingPromptChatUnavailable]);
 
   const handleEphemeralEvent = useCallback(
     (evt: Extract<WsIncomingMessage, { kind: 'ephemeral' }>['event']) => {
@@ -1833,7 +1944,6 @@ export const App: React.FC = () => {
     setContextUsage(null);
     setChatLoadError(null);
     setActionError(null);
-    setHasComposerDraft(false);
     setDraftResetToken((t) => t + 1);
   }, [cleanupEmptyDraftChat]);
 
@@ -2065,9 +2175,9 @@ export const App: React.FC = () => {
   );
 
   const handleManualReloadUpdate = () => {
-    if (hasComposerDraft) {
+    if (!canReloadNowRef.current) {
       const confirmed = window.confirm(
-        '入力中の下書きや添付は再読み込み後に失われます。今すぐ更新しますか？'
+        '未保存の下書き・添付・編集や処理中の作業が失われる可能性があります。今すぐ更新しますか？'
       );
       if (!confirmed) return;
     }
@@ -2102,19 +2212,29 @@ export const App: React.FC = () => {
   );
 
   const handleSendPrompt = useCallback(
-    async (text: string, files: AttachmentRef[]): Promise<void> => {
+    async (text: string, files: AttachmentRef[], retry?: PendingPrompt): Promise<void> => {
+      const ownerId = userIdRef.current;
+      if (!ownerId) throw new Error('ログインしてください。');
       const switchSeq = chatSwitchSeqRef.current;
       const existingId = activeChatIdRef.current;
+      if (retry) {
+        const stored = pendingSendStoreRef.current.get(ownerId)?.find((item) =>
+          item.clientMessageId === retry.clientMessageId && item.chatId === existingId);
+        if (!stored || stored.chatUnavailable) return;
+        text = stored.text;
+        files = stored.attachments;
+      }
       const wasDraft = !existingId || draftCreatedChatRef.current?.id === existingId;
-      const clientMessageId =
-        typeof crypto !== 'undefined' && crypto.randomUUID
+      const clientMessageId = retry?.clientMessageId ??
+        (typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
-          : `cm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          : `cm-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      if (sendingPromptIdsRef.current.has(clientMessageId)) return;
       const now = Date.now();
       const optimisticUserMsg: LiveMessage = {
         id: `optimistic-${clientMessageId}`,
         chatId: existingId ?? 'draft',
-        userId: user?.id ?? '',
+        userId: ownerId,
         clientMessageId,
         role: 'user',
         contentText: text,
@@ -2130,20 +2250,107 @@ export const App: React.FC = () => {
         optimisticPop: true,
       };
 
-      setMessages((prev) => [...prev, optimisticUserMsg]);
+      setMessages((prev) => prev.some((message) => message.clientMessageId === clientMessageId)
+        ? prev
+        : [...prev, optimisticUserMsg]);
 
       let chatId: string | null = existingId || null;
+      let pending: PendingPrompt | undefined;
       let res: Awaited<ReturnType<typeof api.sendMessage>>;
+      sendingPromptIdsRef.current.add(clientMessageId);
+      setSendingPromptCount((count) => count + 1);
       try {
         chatId = chatId || (await createDraftBackedChat(switchSeq)).id;
-        res = await api.sendMessage(chatId, {
-          text,
-          attachmentIds: files.map((f) => f.artifactId),
-          clientMessageId,
-        });
+        const targetChatId = chatId;
+        pending = { chatId, clientMessageId, text, attachments: files };
+        // Persist before crossing HTTP so a navigation/crash during the request cannot
+        // silently mint a new id for an already accepted turn.
+        recordPendingPrompt(ownerId, pending);
+        const payload = { text, attachmentIds: files.map((file) => file.artifactId), clientMessageId };
+        const getReceipt = async () => {
+          if (userIdRef.current !== ownerId) return null;
+          try {
+            const result = await api.getPromptReceipt(targetChatId, clientMessageId);
+            return result?.receipt?.userMessage.clientMessageId === clientMessageId ? result.receipt : null;
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND') {
+              markPendingPromptChatUnavailable(ownerId, targetChatId);
+            }
+            return null;
+          }
+        };
+        const currentPrompt = () => pendingSendStoreRef.current.get(ownerId)?.find((item) =>
+          item.clientMessageId === clientMessageId);
+        const post = async () => {
+          if (currentPrompt()?.chatUnavailable) throw new SendOutcomeUnknownError();
+          if (userIdRef.current !== ownerId) throw new SendOutcomeUnknownError();
+          const result = await api.sendMessage(targetChatId, payload);
+          if (result?.userMessage?.clientMessageId !== clientMessageId || !result.assistantMessage || !result.run) {
+            throw new TypeError('Message acceptance response was missing or invalid');
+          }
+          return result;
+        };
+        const existingReceipt = retry ? await getReceipt() : null;
+        if (existingReceipt) {
+          res = existingReceipt;
+        } else {
+          try {
+            res = await post();
+          } catch (error) {
+            if (currentPrompt()?.chatUnavailable) throw new SendOutcomeUnknownError();
+            const knownPreflightError = error instanceof ApiError && [
+              'SESSION_RESTORE_FAILED', 'BUILTIN_MCP_STARTUP_FAILED',
+            ].includes(error.code);
+            const uncertain = !(error instanceof ApiError) || (error.status >= 500 && !knownPreflightError);
+            if (!retry && !uncertain) throw error;
+            let replay;
+            if (!retry) {
+              try {
+                replay = await post();
+              } catch (replayError) {
+                // A missing chat is authoritative about whether it can be replayed,
+                // not about whether the original attempt was accepted before deletion.
+                if (replayError instanceof ApiError && replayError.status === 404 && replayError.code === 'NOT_FOUND') {
+                  markPendingPromptChatUnavailable(ownerId, targetChatId);
+                }
+              }
+            }
+            const receipt = replay ?? await getReceipt();
+            if (!receipt) {
+              if (retry && error instanceof ApiError) {
+                if (error.status === 404 && error.code === 'NOT_FOUND') {
+                  markPendingPromptChatUnavailable(ownerId, targetChatId);
+                } else if ([
+                  'SESSION_RESTORE_FAILED', 'AGY_AUTH_REQUIRED', 'ATTACHMENT_PREPARE_FAILED',
+                ].includes(error.code)) {
+                  const current = currentPrompt();
+                  if (current && !current.chatUnavailable) {
+                    recordPendingPrompt(ownerId, { ...current, retryFailureMessage: error.message });
+                    if (error.code === 'SESSION_RESTORE_FAILED') {
+                      const data = error.data as { sessionId?: string } | undefined;
+                      const chat = chatsRef.current.find((item) => item.id === targetChatId);
+                      setSessionRestoreErrorForChat(targetChatId, {
+                        sessionId: data?.sessionId ?? chat?.acpSessionId ?? '',
+                        message: error.message,
+                      });
+                    }
+                  }
+                }
+              }
+              throw new SendOutcomeUnknownError();
+            }
+            res = receipt;
+          }
+        }
+        if (currentPrompt()?.chatUnavailable) throw new SendOutcomeUnknownError();
+        recordPendingPrompt(ownerId, pending, true);
         setSessionRestoreErrorForChat(chatId, null);
       } catch (err) {
-        setMessages((prev) => prev.filter((m) => m.clientMessageId !== clientMessageId));
+        if (pending && !(err instanceof SendOutcomeUnknownError)) {
+          recordPendingPrompt(ownerId, pending, true);
+        }
+        // Do not erase a committed row that may already have arrived over WebSocket.
+        setMessages((prev) => prev.filter((message) => message.id !== optimisticUserMsg.id));
         if (err instanceof ApiError && err.code === 'SESSION_RESTORE_FAILED' && chatId) {
           const data = err.data as { sessionId?: string } | undefined;
           const targetChat = chatsRef.current.find((c) => c.id === chatId);
@@ -2153,26 +2360,34 @@ export const App: React.FC = () => {
           });
         }
         throw err;
+      } finally {
+        sendingPromptIdsRef.current.delete(clientMessageId);
+        setSendingPromptCount((count) => count - 1);
+        publishPendingPrompts(ownerId);
       }
 
+      if (userIdRef.current !== ownerId) return;
       const draftSnap = draftCreatedChatRef.current;
       if (draftSnap?.id === chatId) {
         draftCreatedChatRef.current = null;
         setDraftCreatedChat(null);
       }
       const promotedChat = res.chat ?? (wasDraft && draftSnap?.id === chatId ? draftSnap : undefined);
+      const effectiveRun = (current: RunRecord | null | undefined): RunRecord | null => {
+        const incoming = res.run;
+        const alreadySettled = incoming.status === 'completed' || incoming.status === 'cancelled' || incoming.status === 'error' ||
+          messagesRef.current.some((message) => message.id === res.assistantMessage.id &&
+            (message.status === 'completed' || message.status === 'cancelled' || message.status === 'error'));
+        if (alreadySettled) return current?.id === incoming.id ? null : (current ?? null);
+        if (incoming.status === 'queued' &&
+            (current?.status === 'running' || current?.status === 'awaiting_permission')) return current;
+        return incoming;
+      };
       if (promotedChat) {
         setChats((prev) => {
           const existing = prev.find((c) => c.id === promotedChat.id);
-          const effectiveRun =
-            existing?.activeRun &&
-            (existing.activeRun.status === 'running' ||
-              existing.activeRun.status === 'awaiting_permission') &&
-            res.run.status === 'queued'
-              ? existing.activeRun
-              : res.run;
           return [
-            { ...promotedChat, activeRun: effectiveRun },
+            { ...promotedChat, activeRun: effectiveRun(existing?.activeRun) },
             ...prev.filter((c) => c.id !== promotedChat.id),
           ];
         });
@@ -2184,17 +2399,11 @@ export const App: React.FC = () => {
           next = upsertMessage(next, res.assistantMessage);
           return next;
         });
-        setActiveRun((cur) =>
-          cur &&
-          (cur.status === 'running' || cur.status === 'awaiting_permission') &&
-          res.run.status === 'queued'
-            ? cur
-            : res.run
-        );
+        setActiveRun(effectiveRun);
       }
       void triggerQuotaRefresh(true, 5_000);
     },
-    [user?.id, createDraftBackedChat, triggerQuotaRefresh, setSessionRestoreErrorForChat]
+    [createDraftBackedChat, publishPendingPrompts, recordPendingPrompt, triggerQuotaRefresh, setSessionRestoreErrorForChat, markPendingPromptChatUnavailable]
   );
 
   const handleCancelRun = useCallback(async (runId: string) => {
@@ -2305,7 +2514,10 @@ export const App: React.FC = () => {
   }, []);
 
   const handleDeleteChat = useCallback(async (chatId: string) => {
+    const ownerId = userIdRef.current;
     await api.deleteChat(chatId);
+    if (ownerId) markPendingPromptChatUnavailable(ownerId, chatId);
+    forgetDeletedChatDrafts(chatId);
     invalidateChatViewerCache(chatId);
     setViewerArtifact((cur) => (cur?.chatId === chatId ? null : cur));
     setChats((prev) => prev.filter((c) => c.id !== chatId));
@@ -2315,7 +2527,7 @@ export const App: React.FC = () => {
       activeChatIdRef.current = null;
       setActiveChatId(null);
     }
-  }, []);
+  }, [forgetDeletedChatDrafts]);
 
   const handleSyncProject = useCallback(async () => {
     const curChat = activeChatRef.current;
@@ -2495,7 +2707,7 @@ export const App: React.FC = () => {
             <span>
               {isSafeToReload
                 ? `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}を検知しました。自動的に最新画面へ更新します...`
-                : `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}が利用可能です（送信中・入力中の作業完了後に自動更新されます）`}
+                : `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}が利用可能です（未保存・処理中の作業がなくなるまで自動更新を待機します）`}
             </span>
             <button type="button" className="btn btn-secondary btn-xs" onClick={handleManualReloadUpdate}>
               今すぐ更新
@@ -2506,6 +2718,7 @@ export const App: React.FC = () => {
         <div className="content-stage">
           <ChatView
             chat={activeChat}
+            composerChatId={activeChatId}
             project={activeProject}
             messages={messages}
             artifacts={artifacts}
@@ -2518,11 +2731,13 @@ export const App: React.FC = () => {
             selectedEffortValue={selectedEffortValue}
             contextUsage={contextUsage}
             draftResetToken={draftResetToken}
+            deletedDraftChats={deletedDraftChats}
             isDraftChat={Boolean(draftCreatedChat && activeChat?.id === draftCreatedChat.id)}
             chatLoadError={chatLoadError}
             sessionRestoreError={activeChatId ? (sessionRestoreErrorsByChat[activeChatId] ?? null) : null}
             sessionRecoveryBusy={sessionRecoveryBusy}
-            recoveredDrafts={activeChatId ? (recoveredDraftsByChat[activeChatId] ?? []) : []}
+            recoveredDrafts={recoveredDraftsByChat[activeChatId ?? '__new__'] ?? []}
+            onQueueRecoveredDraft={queueRecoveredDraft}
             onConsumeRecoveredDraft={consumeRecoveredDraft}
             actionError={actionError}
             clientId={wsClientId}
@@ -2535,6 +2750,9 @@ export const App: React.FC = () => {
             onResetChatSession={activeChatId ? handleResetChatSession : undefined}
             onDismissActionError={() => setActionError(null)}
             onSendPrompt={handleSendPrompt}
+            pendingPrompts={user ? pendingSendsByOwner[user.id] : undefined}
+            onOpenPendingPromptChat={handleSelectChat}
+            onDismissUnavailablePrompt={dismissUnavailablePrompt}
             onUploadFiles={handleUploadFiles}
             onCancelRun={handleCancelRun}
             onSyncProject={handleSyncProject}
@@ -2597,6 +2815,7 @@ export const App: React.FC = () => {
       {projectModalTarget !== undefined && (
         <ProjectModal
           project={projectModalTarget}
+          onUnsavedWorkChange={setHasProjectWork}
           projects={projects}
           isAdmin={user.role === 'admin'}
           onClose={() => setProjectModalTarget(undefined)}
@@ -2625,26 +2844,41 @@ export const App: React.FC = () => {
       )}
 
       {viewerArtifact && (
-        <Suspense
+        <RenderBoundary
+          key={viewerArtifact.id}
           fallback={
-            <div className="modal-backdrop">
-              <div className="modal-card modal-md" style={{ padding: 24, textAlign: 'center' }}>
-                ビューアを読込中...
+            <ModalDialog label="ビューアを開けませんでした" size="modal-md" onClose={handleCloseViewer}>
+              <div className="modal-head"><h3>ビューアを開けませんでした</h3></div>
+              <p role="status">チャットはそのまま使えます。画面を更新してから、ビューアを開き直してください。</p>
+              <div className="row-actions">
+                <button type="button" className="btn btn-secondary" onClick={handleCloseViewer}>閉じる</button>
+                <button type="button" className="btn btn-primary" onClick={handleManualReloadUpdate}>今すぐ更新</button>
               </div>
-            </div>
+            </ModalDialog>
           }
         >
-          <ArtifactWorkspace
-            artifact={viewerArtifact}
-            projects={projects}
-            activeChatId={activeChatId}
-            initialMode={viewerInitialMode}
-            onClose={handleCloseViewer}
-            onArtifactChanged={(updated) => openAndTrackArtifact(updated, { initialMode: viewerInitialMode })}
-            onCopiedToProject={handleCopiedToProject}
-            onOpenArtifact={openAndTrackArtifact}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div className="modal-backdrop">
+                <div className="modal-card modal-md" style={{ padding: 24, textAlign: 'center' }}>
+                  ビューアを読込中...
+                </div>
+              </div>
+            }
+          >
+            <ArtifactWorkspace
+              artifact={viewerArtifact}
+              projects={projects}
+              activeChatId={activeChatId}
+              initialMode={viewerInitialMode}
+              onUnsavedWorkChange={setHasWorkspaceWork}
+              onClose={handleCloseViewer}
+              onArtifactChanged={(updated) => openAndTrackArtifact(updated, { initialMode: viewerInitialMode })}
+              onCopiedToProject={handleCopiedToProject}
+              onOpenArtifact={openAndTrackArtifact}
+            />
+          </Suspense>
+        </RenderBoundary>
       )}
     </div>
   );

@@ -1,8 +1,8 @@
 """Parallel runner for artifact_doc_worker_test.py using Python stdlib only.
 
-Each test method in DocumentWorkerTest is isolated in its own TemporaryDirectory,
-so running test methods concurrently across CPU cores preserves exact test semantics
-and failure diagnostics while cutting CI wall-clock time.
+Each test method in DocumentWorkerTest gets its own TemporaryDirectory.
+The native Calc conversion runs alone so it cannot contend with concurrent
+LibreOffice rendering processes outside the product's document-worker budget.
 """
 
 from __future__ import annotations
@@ -68,21 +68,29 @@ def main() -> int:
     skipped = 0
     failures: list[tuple[str, str]] = []
 
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
-        future_map = {pool.submit(_run_single, tid): tid for tid in test_ids}
-        for future in concurrent.futures.as_completed(future_map):
-            tid, ok, is_skip, elapsed, output = future.result()
-            short_name = tid.rsplit(".", 1)[-1]
-            if ok:
-                passed += 1
-                if is_skip:
-                    skipped += 1
-                    print(f"SKIP  {short_name} ({elapsed:.2f}s)")
-                else:
-                    print(f"PASS  {short_name} ({elapsed:.2f}s)")
-            else:
-                failures.append((tid, output))
-                print(f"FAIL  {short_name} ({elapsed:.2f}s)", file=sys.stderr)
+    def record(result: tuple[str, bool, bool, float, str]) -> None:
+        nonlocal passed, skipped
+        tid, ok, is_skip, elapsed, output = result
+        short_name = tid.rsplit(".", 1)[-1]
+        if is_skip:
+            skipped += 1
+            print(f"SKIP  {short_name} ({elapsed:.2f}s)")
+        elif ok:
+            passed += 1
+            print(f"PASS  {short_name} ({elapsed:.2f}s)")
+        else:
+            failures.append((tid, output))
+            print(f"FAIL  {short_name} ({elapsed:.2f}s)", file=sys.stderr)
+
+    exclusive = [tid for tid in test_ids if tid.endswith(".test_calc_evaluates_only_a_copy")]
+    for tid in exclusive:
+        record(_run_single(tid))
+    parallel = [tid for tid in test_ids if tid not in exclusive]
+    if parallel:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(_run_single, tid) for tid in parallel]
+            for future in concurrent.futures.as_completed(futures):
+                record(future.result())
 
     total_elapsed = time.monotonic() - t_start
     if failures:

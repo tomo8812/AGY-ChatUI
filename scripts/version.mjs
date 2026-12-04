@@ -202,6 +202,9 @@ export function resolveReleaseVersion(params) {
     resolved = overrideVer;
     bump = 'manual';
     alreadyTagged = headTags.some((t) => t.tag === resolved.tag);
+    if (allRepoTagSet.has(resolved.tag) && !alreadyTagged) {
+      throw new Error(`Release tag ${resolved.tag} already belongs to a different commit.`);
+    }
   } else if (headTags.length > 0 && (overrideBumpRaw === 'auto' || !overrideBumpRaw)) {
     resolved = pickLatestSemverTag(headTags.map((t) => t.tag)) ?? headTags[0];
     bump = 'existing';
@@ -429,6 +432,7 @@ export function writeBuildInfo({ outPath, version, tag, commitSha, files = [], b
     commitSha,
     shortSha: commitSha ? commitSha.slice(0, 8) : '',
     buildId,
+    healthBuildIdContract: 1,
     builtAt: builtAt || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
   };
   fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });

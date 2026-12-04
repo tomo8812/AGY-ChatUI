@@ -1,0 +1,85 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { expect, test as base } from '@playwright/test';
+import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
+
+type Account = Awaited<ReturnType<typeof createTestServer>> & Awaited<ReturnType<typeof registerAndSeedAgy>>;
+const test = base.extend<{ account: Account }>({
+  account: async ({ page }, use) => {
+    const server = await createTestServer({ installDocRuntime: 'off' });
+    try {
+      const username = 'actor_model_usage';
+      const account = await registerAndSeedAgy(server, username, 'user:actor-model-usage@gmail.com');
+      await page.goto(server.baseUrl);
+      await page.getByLabel('ユーザー名').fill(username);
+      await page.getByLabel('パスワード').fill('password123');
+      await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+      await expect(page.getByRole('textbox', { name: 'メッセージ', exact: true })).toBeVisible();
+      await use({ ...server, ...account });
+    } finally {
+      await server.cleanup();
+    }
+  },
+});
+
+test('[M02] select a model and compatible effort before the first send, then reopen that same chat', async ({ page, account }) => {
+  const selector = page.locator('.effort-trigger-btn');
+  await expect(selector).toContainText('Gemini 2.5 Pro');
+  await selector.click();
+  const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
+  await effort.locator('.effort-level-switch-btn').click();
+  const models = page.getByRole('listbox', { name: 'モデルを選択' });
+  await models.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
+  const slider = effort.getByRole('slider', { name: '推論レベル (Effort)' });
+  await expect(slider).toHaveAttribute('max', '1');
+  await slider.press('Home');
+  await expect(slider).toHaveValue('0');
+  await page.keyboard.press('Escape');
+  await expect(effort).toBeHidden();
+  await expect(selector).toContainText('Gemini 2.5 Flash');
+
+  const prompt = 'Use my chosen model for this conversation.';
+  await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill(prompt);
+  await page.getByRole('button', { name: '送信', exact: true }).click();
+  await expect(page.locator('.assistant-markdown').filter({ hasText: prompt })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeTruthy();
+  const chatId = new URL(page.url()).searchParams.get('chatId')!;
+  const { status, data } = await account.client.request<{
+    chat: { modelId: string; effortValue: string };
+    sessionOptions: { currentModelId: string; currentEffortValue: string };
+  }>('GET', '/api/chats/' + chatId);
+  expect(status).toBe(200);
+  expect(data.chat).toMatchObject({ modelId: 'gemini-2.5-flash', effortValue: 'low' });
+  expect(data.sessionOptions).toMatchObject({ currentModelId: 'gemini-2.5-flash', currentEffortValue: 'low' });
+  await page.reload();
+  await expect(selector).toContainText('Gemini 2.5 Flash');
+  await selector.click();
+  await expect(effort.getByRole('slider', { name: '推論レベル (Effort)' })).toHaveValue('0');
+});
+
+test('[M03] manually refresh displayed usage without modifying the native profile', async ({ page, account }) => {
+  const profile = account.ctx.db.getAgyProfile(account.userId);
+  expect(profile).toBeTruthy();
+  const settings = path.join(profile!.profileDir, '.gemini', 'antigravity-cli', 'settings.json');
+  const before = await fs.readFile(settings, 'utf8');
+  await page.getByTitle('アカウント別の利用枠を確認', { exact: true }).click();
+  const popover = page.getByRole('dialog', { name: '利用枠とアカウント状態' });
+  const refresh = popover.getByRole('button', { name: '利用枠を更新', exact: true });
+  await expect(refresh).toBeEnabled();
+  const manual = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/quota/refresh' &&
+    response.request().method() === 'POST' && response.request().postDataJSON()?.auto !== true);
+  await refresh.click();
+  const result = await manual;
+  expect(result.status()).toBe(200);
+  expect(await result.json()).toMatchObject({ quota: { status: 'ok' } });
+  await expect(popover.locator('.quota-group-card').first()).toBeVisible();
+  expect(await fs.readFile(settings, 'utf8')).toBe(before);
+
+  await popover.getByRole('button', { name: '閉じる', exact: true }).click();
+  await expect(popover).toBeHidden();
+  await page.reload();
+  await page.getByTitle('アカウント別の利用枠を確認', { exact: true }).click();
+  await expect(popover.locator('.quota-group-card').first()).toBeVisible();
+  expect(await fs.readFile(settings, 'utf8')).toBe(before);
+});

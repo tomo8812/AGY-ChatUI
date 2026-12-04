@@ -736,7 +736,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
   });
 
   it('supports interaction_* questions, ACP elicitation form/url modes, completion, cancel, and recovery', async () => {
-    const srv = await createTestServer();
+    const srv = await createTestServer({ allowPrivateMcpUrls: true });
     cleanups.push(srv.cleanup);
 
     const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
@@ -962,7 +962,8 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
       name: 'known_mcp',
       scope: 'profile',
       transport: 'http',
-      url: 'https://example.com/mcp',
+      // The mock ACP records registration but makes no MCP connection.
+      url: 'http://127.0.0.1:4999/mcp',
     });
     expect(rejectMcp.status).toBe(201);
     srv.ctx.db.updateMcpServer(rejectMcp.data.server.id, {

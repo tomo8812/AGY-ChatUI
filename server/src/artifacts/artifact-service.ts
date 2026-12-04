@@ -1978,7 +1978,8 @@ export class ArtifactService {
     suppressDependencyPropagation?: boolean;
     lockedArtifactId?: string | null;
     requireMatchingLockedArtifactId?: boolean;
-  }): { artifact: ArtifactRecord; created: boolean; changed: boolean } | { retryWithArtifactId: string } {
+    preserveUnchangedManagedOwner?: boolean;
+  }): { artifact: ArtifactRecord; created: boolean; changed: boolean; preservedManagedOwner?: true } | { retryWithArtifactId: string } {
     const existing =
       params.scopeKind === 'chat' && params.chatId
         ? this.db.findArtifactByRelPath(params.userId, params.chatId, params.relPath)
@@ -2024,15 +2025,29 @@ export class ArtifactService {
       existing.sha256 !== sha256 ||
       existing.dependencyManifestHash !== depScan.manifestHash ||
       existing.sizeBytes !== sizeBytes;
+    // The workspace snapshot only identifies candidates. Re-check stable bytes
+    // against the managed row *under the lock*, so a later user upload/edit
+    // cannot be relabelled as this ACP run's generated output. Dependencies
+    // may still require a new revision, but cannot change content ownership.
+    const preservedOwner =
+      params.preserveUnchangedManagedOwner && existing?.lifecycleState === 'active' &&
+      !existing.deletedOnDisk && existing.sha256 === sha256 && existing.sizeBytes === sizeBytes &&
+      Boolean(params.messageId || params.runId) &&
+      (existing.messageId !== (params.messageId ?? null) || existing.runId !== (params.runId ?? null));
     const metaChanged =
       !existing ||
-      existing.filename !== filename ||
-      existing.mimeType !== mimeType ||
-      existing.previewKind !== previewKind ||
-      (params.messageId && existing.messageId !== params.messageId);
+      (!preservedOwner && (
+        existing.filename !== filename ||
+        existing.mimeType !== mimeType ||
+        existing.previewKind !== previewKind ||
+        (params.messageId && existing.messageId !== params.messageId)
+      ));
 
     if (existing && !contentChanged && !metaChanged) {
-      return { artifact: existing, created: false, changed: false };
+      return {
+        artifact: existing, created: false, changed: false,
+        ...(preservedOwner ? { preservedManagedOwner: true as const } : {}),
+      };
     }
 
     const leases: BlobLease[] = [];
@@ -2046,7 +2061,7 @@ export class ArtifactService {
       const now = Math.max(Date.now(), Math.ceil(mtimeMs));
       const nextRev = existing ? (contentChanged ? existing.revision + 1 : existing.revision) : 1;
       const artifactId = existing?.id ?? params.artifactId ?? crypto.randomUUID();
-      const actorKind = params.actorKind ?? 'ai';
+      const actorKind = params.actorKind ?? (preservedOwner ? 'system' : 'ai');
       let envelope: SyncEventEnvelope | null = null;
       let projectEnvelope: SyncEventEnvelope | null = null;
 
@@ -2058,23 +2073,23 @@ export class ArtifactService {
           scopeKind: params.scopeKind,
           chatId: params.scopeKind === 'chat' ? params.chatId : null,
           projectId: params.scopeKind === 'project' ? params.projectId : null,
-          messageId: params.messageId ?? existing?.messageId ?? null,
-          runId: params.runId ?? existing?.runId ?? null,
+          messageId: preservedOwner ? existing!.messageId : params.messageId ?? existing?.messageId ?? null,
+          runId: preservedOwner ? existing!.runId : params.runId ?? existing?.runId ?? null,
           relPath: params.relPath,
-          filename,
-          mimeType,
+          filename: preservedOwner ? existing!.filename : filename,
+          mimeType: preservedOwner ? existing!.mimeType : mimeType,
           sizeBytes,
           sha256,
           source:
-            params.source ??
+            preservedOwner ? existing!.source : params.source ??
             existing?.source ??
             (params.scopeKind === 'project'
               ? 'project_upload'
               : params.relPath.startsWith('.project-context/')
                 ? 'project_copy'
                 : 'generated'),
-          previewKind,
-          diffPatch: params.diffPatch ?? null,
+          previewKind: preservedOwner ? existing!.previewKind : previewKind,
+          diffPatch: preservedOwner ? existing!.diffPatch : params.diffPatch ?? null,
           revision: nextRev,
           dependencyManifestHash: depScan.manifestHash,
           sourceArtifactId: params.sourceArtifactId ?? existing?.sourceArtifactId ?? null,
@@ -2181,7 +2196,10 @@ export class ArtifactService {
       if (contentChanged) {
         this.notifyUpdateListeners(finalArt);
       }
-      return { artifact: finalArt, created: !existing, changed: contentChanged };
+      return {
+        artifact: finalArt, created: !existing, changed: contentChanged,
+        ...(preservedOwner ? { preservedManagedOwner: true as const } : {}),
+      };
     } finally {
       for (const l of leases) l.release();
       if (contentChanged) {
@@ -2209,12 +2227,13 @@ export class ArtifactService {
     diffPatch?: string | null;
     sourceArtifactId?: string | null;
     sourceBaseRevision?: number | null;
-  }): Promise<{ artifact: ArtifactRecord; created: boolean; changed: boolean }> {
+    preserveUnchangedManagedOwner?: boolean;
+  }): Promise<{ artifact: ArtifactRecord; created: boolean; changed: boolean; preservedManagedOwner?: true }> {
     const pathLockKey = `path:${params.userId}:chat:${params.chatId}:${params.relPath}`;
 
     const initialExisting = this.db.findArtifactByRelPath(params.userId, params.chatId, params.relPath);
     let targetArtifactId = initialExisting?.id ?? null;
-    let outcome: { artifact: ArtifactRecord; created: boolean; changed: boolean } | null = null;
+    let outcome: { artifact: ArtifactRecord; created: boolean; changed: boolean; preservedManagedOwner?: true } | null = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       const lockKeys = targetArtifactId ? [`artifact:${targetArtifactId}`, pathLockKey] : [pathLockKey];
       const res = await this.lockManager.withLocks(lockKeys, async () =>
@@ -2237,6 +2256,7 @@ export class ArtifactService {
           sourceBaseRevision: params.sourceBaseRevision,
           lockedArtifactId: targetArtifactId,
           requireMatchingLockedArtifactId: true,
+          preserveUnchangedManagedOwner: params.preserveUnchangedManagedOwner,
         })
       );
       if ('retryWithArtifactId' in res) {

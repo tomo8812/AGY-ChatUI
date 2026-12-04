@@ -130,7 +130,7 @@ export async function syncWorkspaceChangesAsArtifacts(params: {
     // (whose logical filename differs from the hashed relPath basename) are never overwritten.
     // Isolate per-file ingestion failures so one file's error never aborts other files or corrupts ACP turn state.
     try {
-      const { artifact } = await params.artifactService.ingestWorkspaceFile({
+      const { artifact, preservedManagedOwner } = await params.artifactService.ingestWorkspaceFile({
         userId: params.userId,
         chatId: params.chatId,
         workspaceDir: rootReal,
@@ -139,8 +139,9 @@ export async function syncWorkspaceChangesAsArtifacts(params: {
         messageId: params.messageId,
         runId: params.runId,
         diffPatch,
+        preserveUnchangedManagedOwner: true,
       });
-      registered.push(artifact);
+      if (!preservedManagedOwner) registered.push(artifact);
     } catch (err) {
       params.onError?.(relPath, err);
     }

@@ -42,6 +42,12 @@ export interface StoredUserRow extends WebUser {
   passwordHash: string;
 }
 
+type UserCredentials = { id: string; username: string; displayName: string; passwordHash: string };
+type NewUser = UserCredentials & { role: UserRole; profileDir: string };
+type RegistrationResult =
+  | { status: 'created'; user: WebUser }
+  | { status: 'signup_disabled' | 'username_taken' };
+
 export interface StoredMcpServerRow {
   id: string;
   name: string;
@@ -71,6 +77,16 @@ export interface StoredMcpServerRow {
   createdBy: string;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Durable workspace adoption associated with an already completed native turn. */
+export interface WorkspaceHandoffRecord {
+  runId: string;
+  userId: string;
+  chatId: string;
+  assistantMessageId: string;
+  beforeSnapshotJson: string;
+  hintPathsJson: string;
 }
 
 export class AppDatabase {
@@ -210,6 +226,7 @@ export class AppDatabase {
         activity_json TEXT NOT NULL DEFAULT '[]',
         attachments_json TEXT NOT NULL DEFAULT '[]',
         artifact_refs_json TEXT NOT NULL DEFAULT '[]',
+        artifact_sync_warnings_json TEXT,
         status TEXT NOT NULL DEFAULT 'completed',
         run_id TEXT,
         error_message TEXT,
@@ -237,6 +254,15 @@ export class AppDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_runs_chat_created ON runs(chat_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_runs_active_user_chat ON runs(user_id, chat_id, created_at) WHERE status IN ('queued', 'running', 'awaiting_permission');
+
+      CREATE TABLE IF NOT EXISTS workspace_handoffs (
+        run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL UNIQUE REFERENCES chats(id) ON DELETE CASCADE,
+        assistant_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        before_snapshot_json TEXT NOT NULL,
+        hint_paths_json TEXT NOT NULL
+      );
 
       CREATE TABLE IF NOT EXISTS pending_permissions (
         id TEXT PRIMARY KEY,
@@ -581,6 +607,9 @@ export class AppDatabase {
     if (!msgCols.some((col) => col.name === 'session_messages_json')) {
       this.db.exec("ALTER TABLE messages ADD COLUMN session_messages_json TEXT NOT NULL DEFAULT '[]';");
     }
+    if (!msgCols.some((col) => col.name === 'artifact_sync_warnings_json')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN artifact_sync_warnings_json TEXT;');
+    }
     const permCols = this.db.prepare('PRAGMA table_info(pending_permissions)').all() as Array<{ name: string }>;
     if (!permCols.some((col) => col.name === 'always_allow_rule')) {
       this.db.exec('ALTER TABLE pending_permissions ADD COLUMN always_allow_rule TEXT;');
@@ -854,6 +883,38 @@ export class AppDatabase {
     `);
   }
 
+  /** Call in the same transaction as the assistant/run completion and durable event. */
+  insertWorkspaceHandoffInTx(handoff: WorkspaceHandoffRecord): void {
+    this.db.prepare(
+      `INSERT INTO workspace_handoffs (run_id, user_id, chat_id, assistant_message_id, before_snapshot_json, hint_paths_json)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(handoff.runId, handoff.userId, handoff.chatId, handoff.assistantMessageId,
+      handoff.beforeSnapshotJson, handoff.hintPathsJson);
+  }
+
+  listPendingWorkspaceHandoffs(): WorkspaceHandoffRecord[] {
+    return this.db.prepare(
+      `SELECT run_id AS runId, user_id AS userId, chat_id AS chatId, assistant_message_id AS assistantMessageId,
+              before_snapshot_json AS beforeSnapshotJson, hint_paths_json AS hintPathsJson
+       FROM workspace_handoffs ORDER BY rowid`
+    ).all() as unknown as WorkspaceHandoffRecord[];
+  }
+
+  hasPendingWorkspaceHandoff(userId: string, chatId: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM workspace_handoffs WHERE chat_id = ? AND user_id = ?').get(chatId, userId));
+  }
+
+  listWorkspaceHandoffArtifactIds(userId: string, chatId: string, runId: string, messageId: string): string[] {
+    const rows = this.db.prepare(
+      'SELECT id FROM artifacts WHERE user_id = ? AND chat_id = ? AND run_id = ? AND message_id = ?'
+    ).all(userId, chatId, runId, messageId) as Array<{ id: string }>;
+    return rows.map(({ id }) => id);
+  }
+
+  deleteWorkspaceHandoffInTx(userId: string, runId: string): void {
+    this.db.prepare('DELETE FROM workspace_handoffs WHERE run_id = ? AND user_id = ?').run(runId, userId);
+  }
+
   recoverInterruptedRuns(): void {
     const now = Date.now();
     this.db.exec('BEGIN;');
@@ -908,43 +969,65 @@ export class AppDatabase {
     return Number(row.cnt);
   }
 
-  createUser(params: {
-    id: string;
-    username: string;
-    displayName: string;
-    passwordHash: string;
-    role: UserRole;
-    profileDir: string;
-  }): WebUser {
-    const now = Date.now();
+  createUser(params: NewUser): WebUser {
     this.db.exec('BEGIN;');
     try {
-      this.db
+      const user = this.insertUser(params);
+      this.db.exec('COMMIT;');
+      return user;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  registerUser(params: UserCredentials & { profileDir: string }, options: {
+    allowPublicSignup: boolean;
+    canInvite: () => boolean;
+  }): RegistrationResult {
+    // Serialize the eligibility check, bootstrap role choice, and insert across
+    // all connections. In particular, no password hashing takes place here.
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const first = this.countUsers() === 0;
+      let result: RegistrationResult;
+      if (!first && !options.allowPublicSignup && !options.canInvite()) {
+        result = { status: 'signup_disabled' };
+      } else if (this.findUserByUsername(params.username)) {
+        result = { status: 'username_taken' };
+      } else {
+        result = { status: 'created', user: this.insertUser({ ...params, role: first ? 'admin' : 'user' }) };
+      }
+      this.db.exec('COMMIT;');
+      return result;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  private insertUser(params: NewUser): WebUser {
+    const now = Date.now();
+    this.db
         .prepare(
           `INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`
         )
         .run(params.id, params.username, params.displayName, params.passwordHash, params.role, now, now);
 
-      this.db
+    this.db
         .prepare(
           `INSERT INTO agy_profiles (user_id, profile_dir, auth_status, updated_at)
            VALUES (?, ?, 'unauthenticated', ?)`
         )
         .run(params.id, params.profileDir, now);
 
-      this.db
+    this.db
         .prepare(
           `INSERT INTO user_preferences (user_id, theme, notify_on_response, updated_at)
            VALUES (?, 'system', 0, ?)`
         )
         .run(params.id, now);
-      this.db.exec('COMMIT;');
-    } catch (err) {
-      this.db.exec('ROLLBACK;');
-      throw err;
-    }
-
     return {
       id: params.id,
       username: params.username,
@@ -1659,6 +1742,38 @@ export class AppDatabase {
     return this.getMessage(userId, messageId);
   }
 
+  /** Must not change the native run/message status; caller may already hold a transaction. */
+  recordArtifactSyncWarnings(
+    userId: string,
+    messageId: string,
+    warnings: ReadonlyArray<{ relPath: string | null }>,
+  ): MessageRecord | null {
+    const message = this.getMessage(userId, messageId);
+    if (!message || message.role !== 'assistant' || warnings.length === 0) return null;
+    const paths = new Set(message.artifactSyncWarnings?.paths ?? []);
+    let hasOtherFailures = message.artifactSyncWarnings?.hasOtherFailures ?? false;
+    // Keep a bounded set of safe workspace-relative names. Unknown or private
+    // paths are represented by a flag; raw exception text is not message metadata.
+    for (const { relPath } of warnings) {
+      const name = relPath?.replace(/\\/g, '/');
+      if (
+        !name || name.length > 256 || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(name) ||
+        /[\p{Cc}\p{Cf}]/u.test(name) ||
+        name.split('/').some((segment) => !segment || segment === '.' || segment === '..')
+      ) {
+        hasOtherFailures = true;
+      } else if (!paths.has(name)) {
+        if (paths.size >= 12) hasOtherFailures = true;
+        else paths.add(name);
+      }
+    }
+    const artifactSyncWarnings = { paths: Array.from(paths), hasOtherFailures };
+    this.db.prepare(
+      'UPDATE messages SET artifact_sync_warnings_json = ? WHERE id = ? AND user_id = ?'
+    ).run(JSON.stringify(artifactSyncWarnings), messageId, userId);
+    return { ...message, artifactSyncWarnings };
+  }
+
   deleteMessagesFrom(userId: string, chatId: string, fromCreatedAt: number): void {
     this.db
       .prepare('DELETE FROM messages WHERE chat_id = ? AND user_id = ? AND created_at >= ?')
@@ -1680,6 +1795,9 @@ export class AppDatabase {
       sessionMessages: JSON.parse(rawSessionMessages) as SessionMessageItem[],
       attachments: JSON.parse(String(r.attachments_json)) as AttachmentRef[],
       artifactIds: JSON.parse(String(r.artifact_refs_json)) as string[],
+      ...(r.artifact_sync_warnings_json ? {
+        artifactSyncWarnings: JSON.parse(String(r.artifact_sync_warnings_json)) as MessageRecord['artifactSyncWarnings'],
+      } : {}),
       status: r.status as MessageRecord['status'],
       runId: r.run_id ? String(r.run_id) : null,
       errorMessage: r.error_message ? String(r.error_message) : null,
@@ -2270,6 +2388,10 @@ export class AppDatabase {
            updated_at = excluded.updated_at`
       )
       .run(key, value, now);
+  }
+
+  deleteAppValue(key: string): void {
+    this.db.prepare('DELETE FROM app_kv WHERE key = ?').run(key);
   }
 
   // ---- Push Subscriptions ----

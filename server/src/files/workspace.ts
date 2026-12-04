@@ -750,6 +750,25 @@ export function ensureUserDirs(baseRoots: {
   return { profileDir, userWorkspaceRoot, userProjectsRoot };
 }
 
+/** Roll back directories allocated for a fresh, unregistered account UUID. */
+export function discardProvisionalUserDirs(baseRoots: {
+  profilesRoot: string;
+  workspacesRoot: string;
+  projectsRoot: string;
+  userId: string;
+}, onError: (error: unknown) => void): void {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(baseRoots.userId)) {
+    throw new Error('Invalid provisional account ID');
+  }
+  for (const root of new Set([baseRoots.profilesRoot, baseRoots.workspacesRoot, baseRoots.projectsRoot])) {
+    try {
+      fs.rmSync(path.join(root, baseRoots.userId), { recursive: true, force: true });
+    } catch (err) {
+      onError(err);
+    }
+  }
+}
+
 export function copyFileWithCowFallback(srcPath: string, destPath: string): void {
   fs.mkdirSync(path.dirname(destPath), { recursive: true, mode: 0o700 });
   try {

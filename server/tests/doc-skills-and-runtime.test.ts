@@ -10,7 +10,6 @@ const execFileAsync = promisify(execFile);
 import {
   applySandboxLayeredRuntime,
   buildAgyCommandSpec,
-  detectHostPythonVersionDir,
   ensurePerChatHomeDir,
   ensurePerChatRuntimeDir,
   probeBwrapSandbox,
@@ -515,7 +514,10 @@ describe('Anthropic doc skills and runtime isolation', () => {
 
   test('Sandbox bwrap mounts shared read-only base + persistent per-chat diff runtime with normal python/pip/node CJS+ESM and explicit non-isolated warnings', () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bwrap-mount-'));
-    const pyVerDir = detectHostPythonVersionDir();
+    // Match the fixture's actual interpreter below, not an unrelated python3 earlier on PATH.
+    const pyVerDir = execFileSync('/usr/bin/python3', [
+      '-c', 'import sys; print("python%d.%d" % sys.version_info[:2])',
+    ], { encoding: 'utf8' }).trim();
     const docRuntimeDir = path.join(tmpRoot, 'doc-runtime');
     try {
       const builtinSkillsDir = seedBuiltinCatalog(tmpRoot, 'v1');
@@ -971,6 +973,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
       fs.writeFileSync(path.join(nodeOverrideSrc, 'index.mjs'), 'export default { source: "chat-a-pptx-2.0-esm" };\n');
       const pptxOverrideTgz = execFileSync('npm', ['pack', '--silent', nodeOverrideSrc], {
         cwd: tmpRoot,
+        env: { ...process.env, npm_config_cache: path.join(tmpRoot, 'npm-pack-cache') },
         encoding: 'utf8',
       }).trim();
 
@@ -1183,6 +1186,10 @@ describe('Anthropic doc skills and runtime isolation', () => {
       fs.mkdirSync(path.join(bundleSrc, 'web', 'dist'), { recursive: true });
       fs.mkdirSync(path.join(bundleSrc, 'builtin-skills', 'docx'), { recursive: true });
       fs.mkdirSync(binDir, { recursive: true });
+      fs.writeFileSync(path.join(bundleSrc, 'server', 'dist', 'index.js'), 'export {};\n');
+      fs.writeFileSync(path.join(bundleSrc, 'server', 'dist', 'app.js'), 'export {};\n');
+      fs.writeFileSync(path.join(bundleSrc, 'web', 'dist', 'index.html'), '<!doctype html><title>Fixture</title>\n');
+      fs.writeFileSync(path.join(bundleSrc, 'BUILD_INFO.json'), JSON.stringify({ version: '1.2.3' }));
       fs.writeFileSync(path.join(bundleSrc, 'package.json'), '{"name":"agy-chatui"}\n');
       fs.writeFileSync(
         path.join(bundleSrc, 'builtin-skills', 'docx', 'SKILL.md'),
@@ -1205,7 +1212,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
         'utf8',
       );
 
-      const applyOut = execFileSync('bash', [path.join(repoRoot, 'deploy', 'apply-bundle.sh'), bundleTar], {
+      const applyOut = execFileSync('bash', [path.join(repoRoot, 'deploy', 'apply-bundle.sh'), bundleTar, '--no-restart'], {
         env: {
           ...process.env,
           PATH: `${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
@@ -1226,16 +1233,54 @@ describe('Anthropic doc skills and runtime isolation', () => {
       const gitRemoteDir = path.join(tmpRoot, 'remote.git');
       const gitSeedDir = path.join(tmpRoot, 'seed');
       const gitAppDir = path.join(tmpRoot, 'git-app');
+      const runningBuild = path.join(tmpRoot, 'running-build.json');
+      fs.writeFileSync(fakeSystemctl, `#!/bin/sh
+set -eu
+case "$1" in
+  cat) test "$2" = fixture-doc-runtime.service ;;
+  restart)
+    test "$2" = fixture-doc-runtime.service
+    cp "${gitAppDir}/BUILD_INFO.json" "${runningBuild}"
+    ;;
+  is-active) test "$2" = --quiet && test "$3" = fixture-doc-runtime.service && test -s "${runningBuild}" ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 });
       fs.mkdirSync(path.join(gitSeedDir, 'scripts'), { recursive: true });
-      fs.writeFileSync(path.join(gitSeedDir, '.gitignore'), 'node_modules/\nbuiltin-skills/\n');
-      fs.writeFileSync(
-        path.join(gitSeedDir, 'package.json'),
-        JSON.stringify({ name: 'agy-chatui-test', version: '1.2.3', scripts: { build: 'true' } }) + '\n',
-      );
-      fs.copyFileSync(
-        path.join(repoRoot, 'scripts', 'fetch-anthropic-skills.mjs'),
-        path.join(gitSeedDir, 'scripts', 'fetch-anthropic-skills.mjs'),
-      );
+      fs.writeFileSync(path.join(gitSeedDir, '.gitignore'), 'node_modules/\nbuiltin-skills/\nBUILD_INFO.json\n.bundle-*\nserver/dist/\nweb/dist/\n');
+      const rootPackage = { name: 'agy-chatui-test', version: '1.2.3', workspaces: ['server', 'web'] };
+      const serverPackage = { name: 'fixture-server', version: '1.2.3' };
+      const webPackage = { name: 'fixture-web', version: '1.2.3' };
+      for (const dir of ['server/scripts', 'web', 'deploy']) {
+        fs.mkdirSync(path.join(gitSeedDir, dir), { recursive: true });
+      }
+      const putJson = (rel: string, value: object) => fs.writeFileSync(path.join(gitSeedDir, rel), JSON.stringify(value));
+      putJson('package.json', { ...rootPackage, scripts: { build: 'node fixture-build.cjs' } });
+      putJson('server/package.json', serverPackage);
+      putJson('web/package.json', webPackage);
+      putJson('package-lock.json', {
+        name: rootPackage.name, version: rootPackage.version, lockfileVersion: 3,
+        packages: { '': rootPackage, server: serverPackage, web: webPackage,
+          'node_modules/fixture-server': { resolved: 'server', link: true },
+          'node_modules/fixture-web': { resolved: 'web', link: true } },
+      });
+      fs.writeFileSync(path.join(gitSeedDir, 'server/scripts/fixture'), 'test runtime fixture\n');
+      fs.writeFileSync(path.join(gitSeedDir, 'fixture-build.cjs'), `
+        const fs = require('node:fs');
+        fs.mkdirSync('server/dist', { recursive: true });
+        fs.mkdirSync('web/dist', { recursive: true });
+        fs.writeFileSync('server/dist/index.js', 'export {};');
+        fs.writeFileSync('server/dist/app.js', 'export {};');
+        fs.writeFileSync('web/dist/index.html', '<title>Fixture</title>');
+        fs.writeFileSync('web/dist/sw.js', 'const CACHE_NAME = "agy-chat-v1.2.3";');
+      `);
+      fs.writeFileSync(path.join(gitSeedDir, 'deploy/apply-bundle.sh'), `#!/bin/sh
+export PATH="${binDir}:$PATH"
+exec bash "${path.join(repoRoot, 'deploy', 'apply-bundle.sh')}" "$@"
+`, { mode: 0o755 });
+      for (const script of ['fetch-anthropic-skills.mjs', 'version.mjs', 'package-runtime-bundle.sh']) {
+        fs.copyFileSync(path.join(repoRoot, 'scripts', script), path.join(gitSeedDir, 'scripts', script));
+      }
       execFileSync('git', ['init', '--bare', gitRemoteDir]);
       execFileSync('git', ['init', '-b', 'main', gitSeedDir]);
       execFileSync('git', ['-C', gitSeedDir, 'config', 'user.email', 'test@example.com']);
@@ -1275,7 +1320,12 @@ describe('Anthropic doc skills and runtime isolation', () => {
       const skillsTarBytes = fs.readFileSync(skillsTarPath);
 
       let serveOk = true;
-      tarballServer = http.createServer((_req, res) => {
+      tarballServer = http.createServer((req, res) => {
+        if (req.url === '/api/health') {
+          const installed = JSON.parse(fs.readFileSync(runningBuild, 'utf8'));
+          res.end(JSON.stringify({ ...installed, ok: true }));
+          return;
+        }
         if (!serveOk) {
           res.writeHead(500);
           res.end('fail');
@@ -1302,23 +1352,30 @@ describe('Anthropic doc skills and runtime isolation', () => {
             ENV_FILE: emptyEnvFile,
             LOCK_FILE: path.join(tmpRoot, 'git-update.lock'),
             AGY_AUTO_UPDATE: 'false',
+            NPM_CONFIG_OFFLINE: 'true',
+            GIT_ALLOW_PROTOCOL: 'file',
+            SERVICE_NAME: 'fixture-doc-runtime.service',
+            SYSTEMD_UNIT_FILE: unitFile,
+            DEPLOY_HEALTH_URL: `http://127.0.0.1:${addr.port}/api/health`,
             SYSTEMCTL_BIN: fakeSystemctl,
             ANTHROPIC_SKILLS_TARBALL_URL: tarballUrl,
           },
           encoding: 'utf8',
         },
       );
-      expect(updateOkOut).toContain('Updated successfully');
+      expect(updateOkOut).toContain('Applied and activated Git fallback');
       expect(fs.readFileSync(path.join(gitAppDir, 'builtin-skills', 'docx', 'SKILL.md'), 'utf8')).toContain(
         'Updated v2 docx',
       );
       expect((fs.statSync(path.join(gitAppDir, 'builtin-skills', 'docx', 'SKILL.md')).mode & 0o022)).toBe(0);
+      expect(fs.readdirSync(gitAppDir).filter((file) => file.startsWith('.bundle-staging.'))).toEqual([]);
 
       // Failure case: push another commit while tarball endpoint returns 500 -> auto-update must fail (not mask error)
       fs.writeFileSync(path.join(gitSeedDir, 'CHANGELOG.md'), 'v3\n');
       execFileSync('git', ['-C', gitSeedDir, 'add', '.']);
       execFileSync('git', ['-C', gitSeedDir, 'commit', '-m', 'update3']);
       execFileSync('git', ['-C', gitSeedDir, 'push', 'origin', 'main']);
+      const activatedHead = execFileSync('git', ['-C', gitAppDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
       serveOk = false;
 
       let failedAsExpected = false;
@@ -1333,6 +1390,11 @@ describe('Anthropic doc skills and runtime isolation', () => {
             ENV_FILE: emptyEnvFile,
             LOCK_FILE: path.join(tmpRoot, 'git-update.lock'),
             AGY_AUTO_UPDATE: 'false',
+            NPM_CONFIG_OFFLINE: 'true',
+            GIT_ALLOW_PROTOCOL: 'file',
+            SERVICE_NAME: 'fixture-doc-runtime.service',
+            SYSTEMD_UNIT_FILE: unitFile,
+            DEPLOY_HEALTH_URL: `http://127.0.0.1:${addr.port}/api/health`,
             SYSTEMCTL_BIN: fakeSystemctl,
             ANTHROPIC_SKILLS_TARBALL_URL: tarballUrl,
           },
@@ -1342,10 +1404,11 @@ describe('Anthropic doc skills and runtime isolation', () => {
         failedAsExpected = true;
         const stderr = (err as { stderr?: string }).stderr ?? '';
         const stdout = (err as { stdout?: string }).stdout ?? '';
-        expect(stdout).not.toContain('Updated successfully');
-        expect(stderr).toContain('Failed to fetch Built-in Anthropic document skills');
+        expect(stdout).not.toContain('Applied and activated Git fallback');
+        expect(stderr).toContain(`[fetch-anthropic-skills] ERROR: HTTP 500 Internal Server Error fetching ${tarballUrl}`);
       }
       expect(failedAsExpected).toBe(true);
+      expect(execFileSync('git', ['-C', gitAppDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' })).toBe(activatedHead);
       // Existing v2 builtin-skills remains intact on failure
       expect(fs.readFileSync(path.join(gitAppDir, 'builtin-skills', 'docx', 'SKILL.md'), 'utf8')).toContain(
         'Updated v2 docx',
@@ -1354,15 +1417,16 @@ describe('Anthropic doc skills and runtime isolation', () => {
       if (tarballServer) {
         await new Promise<void>((resolve) => tarballServer!.close(() => resolve()));
       }
-      // Restore write bits so rmSync cleans up read-only test dirs smoothly
-      const oldDocx = path.join(tmpRoot, 'git-app', 'builtin-skills', 'docx');
-      if (fs.existsSync(oldDocx)) {
-        try {
-          fs.chmodSync(oldDocx, 0o755);
-        } catch {
-          // ignore
+      // The real installer protects every directory in the skills catalog.
+      // Restore owner writes only in these private fixture trees before cleanup.
+      const restoreFixtureWrites = (dir: string) => {
+        if (!fs.existsSync(dir)) return;
+        fs.chmodSync(dir, fs.statSync(dir).mode | 0o700);
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isDirectory()) restoreFixtureWrites(path.join(dir, entry.name));
         }
-      }
+      };
+      for (const name of ['app', 'git-app']) restoreFixtureWrites(path.join(tmpRoot, name, 'builtin-skills'));
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });

@@ -1,6 +1,6 @@
 import type { MessageRecord } from '../types';
 
-export function newerMessage(current: MessageRecord, incoming: MessageRecord): MessageRecord {
+function newerNativeMessage(current: MessageRecord, incoming: MessageRecord): MessageRecord {
   if (current.updatedAt !== incoming.updatedAt) {
     return current.updatedAt > incoming.updatedAt ? current : incoming;
   }
@@ -18,4 +18,17 @@ export function newerMessage(current: MessageRecord, incoming: MessageRecord): M
     return current;
   }
   return incoming;
+}
+
+// Artifact warnings only accrue for a message. Preserve them when a snapshot request
+// started before the warning, without letting it override newer native content/status.
+export function newerMessage(current: MessageRecord, incoming: MessageRecord): MessageRecord {
+  const selected = newerNativeMessage(current, incoming);
+  const a = current.artifactSyncWarnings;
+  const b = incoming.artifactSyncWarnings;
+  let artifactSyncWarnings = b ?? a;
+  if (a && b && (a.paths.length > b.paths.length || (a.paths.length === b.paths.length && a.hasOtherFailures))) {
+    artifactSyncWarnings = a;
+  }
+  return artifactSyncWarnings === selected.artifactSyncWarnings ? selected : { ...selected, artifactSyncWarnings };
 }

@@ -30,8 +30,9 @@ import {
   type ToolCall,
 } from '@agentclientprotocol/sdk';
 import type { ArtifactService } from '../artifacts/artifact-service.js';
+import { ArtifactError } from '../artifacts/errors.js';
 import type { AppConfig } from '../config.js';
-import type { AppDatabase } from '../db/database.js';
+import type { AppDatabase, WorkspaceHandoffRecord } from '../db/database.js';
 import { decryptSmallSecret } from '../auth/password.js';
 import {
   captureWorkspaceSnapshot,
@@ -69,10 +70,12 @@ import type {
   ElicitationContentValue,
   ElicitationFormSchema,
   MessageActivity,
+  MessageRecord,
   PendingElicitationRecord,
   PendingPermissionRecord,
   SessionMessageItem,
   SubagentActivityItem,
+  SyncEventEnvelope,
   ToolCallItem,
 } from '../types.js';
 import type { SkillService } from '../skills/skill-service.js';
@@ -91,6 +94,16 @@ import {
   getAgyAgentMode,
   isValidAgyPermissionRule,
 } from './profile-settings.js';
+
+export const WORKSPACE_RECOVERY_REQUIRED = 'WORKSPACE_RECOVERY_REQUIRED' as const;
+
+export function workspaceRecoveryError(): ArtifactError {
+  return new ArtifactError(
+    WORKSPACE_RECOVERY_REQUIRED,
+    '前の応答の成果物を復旧できていません。チャットは保持されています。サーバーの復旧状況を確認してから再試行してください。',
+    409,
+  );
+}
 
 export class SessionRestoreError extends Error {
   public readonly code = 'SESSION_RESTORE_FAILED' as const;
@@ -525,6 +538,8 @@ interface TrackedSubagentState {
   lastActivityAt: number;
 }
 
+type ArtifactSyncIssue = { relPath: string | null; message: string };
+
 interface ActiveTurnBridge {
   runId: string;
   userId: string;
@@ -593,6 +608,9 @@ export class AcpClientManager {
   private readonly userMcpConfigEpoch = new Map<string, number>();
   private readonly chatMcpConfigEpoch = new Map<string, number>();
   private readonly cleanupTimer: NodeJS.Timeout;
+  private readonly workspaceHandoffs = new Map<string, Promise<void>>();
+  private readonly backgroundProjectors = new Map<string, Set<Promise<void>>>();
+  private backgroundWorkspaceReady: (() => void) | undefined;
 
   constructor(
     private readonly config: AppConfig,
@@ -650,6 +668,20 @@ export class AcpClientManager {
     });
   }
 
+  private waitForBackgroundWorkspaceProjection(
+    projectors: Set<Promise<void>>, abortSignal: AbortSignal,
+  ): Promise<void> {
+    abortSignal.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => reject(abortSignal.reason);
+      abortSignal.addEventListener('abort', onAbort, { once: true });
+      void Promise.allSettled(projectors).then(() => {
+        abortSignal.removeEventListener('abort', onAbort);
+        resolve();
+      });
+    });
+  }
+
   private maybeReloadIdleFlaggedWorker(w: WorkerInstance): void {
     if (this.isWorkerBusy(w)) return;
     this.notifyWorkerIdleWaiters(w);
@@ -664,6 +696,8 @@ export class AcpClientManager {
   async shutdown(): Promise<void> {
     clearInterval(this.cleanupTimer);
     await Promise.allSettled([...this.workers.keys()].map((k) => this.stopWorkerByKey(k)));
+    await Promise.allSettled(this.workspaceHandoffs.values());
+    await Promise.allSettled([...this.backgroundProjectors.values()].flatMap((work) => [...work]));
   }
 
   invalidateUserOptionsCache(userId: string): void {
@@ -732,7 +766,32 @@ export class AcpClientManager {
   }
 
   async stopChatWorker(userId: string, chatId: string): Promise<void> {
-    await this.stopWorkerByKey(`${userId}:${chatId}`);
+    const key = `${userId}:${chatId}`;
+    const starting = this.connecting.get(key);
+    await this.stopWorkerByKey(key);
+    if (starting) {
+      await starting.catch(() => {});
+      await this.stopWorkerByKey(key);
+    }
+    // Explicit deletion/refresh must not remove a workspace while its
+    // already completed ACP turn is still publishing artifacts from it.
+    await this.workspaceHandoffs.get(key)?.catch(() => {});
+    await Promise.allSettled(this.backgroundProjectors.get(key) ?? []);
+  }
+
+  hasBackgroundWorkspaceProjection(userId: string, chatId: string): boolean {
+    return this.backgroundProjectors.has(`${userId}:${chatId}`);
+  }
+
+  onBackgroundWorkspaceReady(listener: () => void): void {
+    this.backgroundWorkspaceReady = listener;
+  }
+
+  hasChatWorkerActivity(userId: string, chatId: string): boolean {
+    const key = `${userId}:${chatId}`;
+    const worker = this.workers.get(key);
+    return this.connecting.has(key) || this.workspaceHandoffs.has(key) || this.backgroundProjectors.has(key) ||
+      this.db.hasPendingWorkspaceHandoff(userId, chatId) || Boolean(worker && this.isWorkerBusy(worker));
   }
 
   async stopChatWorkerIfIdle(userId: string, chatId: string): Promise<boolean> {
@@ -1076,7 +1135,9 @@ export class AcpClientManager {
       );
     }
 
-    if (this.db.getActiveRunForChat(userId, chatId) || this.connecting.has(key)) {
+    if (this.isWorkspaceRecoveryBlocked(userId, chatId)) throw workspaceRecoveryError();
+    if (this.db.getActiveRunForChat(userId, chatId) || this.connecting.has(key) ||
+        this.workspaceHandoffs.has(key) || this.backgroundProjectors.has(key)) {
       throw new SessionResetConflictError(
         'active_run',
         chat.acpSessionId,
@@ -1464,7 +1525,7 @@ export class AcpClientManager {
     attachments: AttachmentRef[];
     assistantMessageId: string;
     abortSignal: AbortSignal;
-  }): Promise<{ stopReason: PromptResponse['stopReason'] }> {
+  }): Promise<{ stopReason: PromptResponse['stopReason']; workspaceHandoff: Promise<void> }> {
     const chat = this.db.getChat(params.userId, params.chatId);
     if (!chat) throw new Error('Chat not found');
 
@@ -1472,21 +1533,34 @@ export class AcpClientManager {
       this.skillService.syncProjectSkillsToChat(params.userId, chat.projectId, chat.workspaceDir);
     }
 
-    const worker = await this.getOrStartWorker(params.userId, params.chatId, params.abortSignal);
-    if (worker.userId !== params.userId || !worker.acpSessionId) {
-      throw new Error('ACP session mismatch or unavailable');
-    }
+    const workerKey = `${params.userId}:${params.chatId}`;
+    let worker: WorkerInstance;
+    do {
+      worker = await this.getOrStartWorker(params.userId, params.chatId, params.abortSignal);
+      if (worker.userId !== params.userId || !worker.acpSessionId) {
+        throw new Error('ACP session mismatch or unavailable');
+      }
 
-    // Apply chat-scoped model/effort before prompting if out of sync
-    if (
-      (chat.modelId && worker.parsedOptions.currentModelId !== chat.modelId && worker.parsedOptions.modelOptionId) ||
-      (chat.effortValue && worker.parsedOptions.currentEffortValue !== chat.effortValue && worker.parsedOptions.effortOptionId)
-    ) {
-      await this.setChatConfig(params.userId, params.chatId, {
-        modelId: chat.modelId ?? undefined,
-        effortValue: chat.effortValue ?? undefined,
-      }).catch(() => {});
-    }
+      // Apply chat-scoped model/effort before prompting if out of sync
+      if (
+        (chat.modelId && worker.parsedOptions.currentModelId !== chat.modelId && worker.parsedOptions.modelOptionId) ||
+        (chat.effortValue && worker.parsedOptions.currentEffortValue !== chat.effortValue && worker.parsedOptions.effortOptionId)
+      ) {
+        await this.setChatConfig(params.userId, params.chatId, {
+          modelId: chat.modelId ?? undefined,
+          effortValue: chat.effortValue ?? undefined,
+        }).catch(() => {});
+      }
+
+      // An older child may admit a projector while worker/config preparation
+      // awaits. Only fence admitted projection, never a merely running child.
+      // Keep the final check and the snapshot/native dispatch in one JS turn.
+      let projectors: Set<Promise<void>> | undefined;
+      while ((projectors = this.backgroundProjectors.get(workerKey))) {
+        await this.waitForBackgroundWorkspaceProjection(projectors, params.abortSignal);
+      }
+      params.abortSignal.throwIfAborted();
+    } while (this.workers.get(workerKey) !== worker || worker.process.killed || worker.process.exitCode !== null);
 
     const beforeSkillsSig = captureWorkspaceSkillsSignature(chat.workspaceDir);
     const beforeSnap = captureWorkspaceSnapshot(chat.workspaceDir);
@@ -1605,110 +1679,108 @@ export class AcpClientManager {
       const hintPaths = bridge.toolCalls.flatMap(tool => (tool.locations ?? [])
         .map(location => toHostWorkspacePath(worker.workspaceDir, worker.sandboxWorkspaceRoot, location.path)));
 
-      // ACP transparency (`AGENTS.md`): Antigravity's native prompt response is already complete.
-      // Any ChatUI-side Artifact ingestion/dependency-propagation error MUST be handled strictly as
-      // an Artifact-layer error and NEVER alter the assistant message's ACP completion status or stopReason.
-      let newArtifacts: ArtifactRecord[] = [];
-      const artifactErrors: Array<{ relPath: string | null; message: string }> = [];
-      try {
-        await this.drainPendingArtifactOps(bridge);
-        newArtifacts = await syncWorkspaceChangesAsArtifacts({
-          artifactService: this.artifactService,
-          db: this.db,
-          userId: params.userId,
-          chatId: params.chatId,
-          workspaceDir: chat.workspaceDir,
-          messageId: params.assistantMessageId,
-          runId: params.runId,
-          before: beforeSnap,
-          hintPaths,
-          onError: (relPath, err) => {
-            artifactErrors.push({
-              relPath,
-              message: err instanceof Error ? err.message : String(err),
-            });
-          },
-        });
-      } catch (err) {
-        artifactErrors.push({
-          relPath: null,
-          message: err instanceof Error ? err.message : String(err),
-        });
-      }
-
+      // Commit the native result, replayable completion event and outstanding
+      // workspace ownership together. A completed run can never be recovered as
+      // interrupted, or allow a later prompt to overwrite unadopted files.
       if (bridge.activity.at(-1)?.kind === 'content') bridge.activity.push({ kind: 'answer_end' });
-
-      for (const art of newArtifacts) {
-        bridge.artifactIds.add(art.id);
-      }
-
-      const finalStatus = response.stopReason === 'cancelled' ? 'cancelled' : 'completed';
-      const updatedMsg = this.db.updateMessage(params.userId, params.assistantMessageId, {
-        contentText: bridge.contentText,
-        thoughtsText: bridge.thoughtsText,
-        toolCalls: bridge.toolCalls,
-        activity: bridge.activity,
-        sessionMessages: bridge.sessionMessages,
-        artifactIds: [...bridge.artifactIds],
-        status: finalStatus,
-      })!;
-
-      this.hub.emitDurable({
-        userId: params.userId,
-        type: 'message.updated',
-        chatId: params.chatId,
+      const handoff: WorkspaceHandoffRecord = {
         runId: params.runId,
-        payload: { message: updatedMsg },
-      });
-
-      if (artifactErrors.length > 0) {
-        this.hub.emitDurable({
-          userId: params.userId,
-          type: 'artifact.sync_error',
-          chatId: params.chatId,
-          runId: params.runId,
-          payload: {
-            chatId: params.chatId,
-            messageId: params.assistantMessageId,
-            errors: artifactErrors,
-          },
-        });
-      }
-
+        userId: params.userId,
+        chatId: params.chatId,
+        assistantMessageId: params.assistantMessageId,
+        beforeSnapshotJson: JSON.stringify([...beforeSnap]),
+        hintPathsJson: JSON.stringify(hintPaths),
+      };
+      const nativeEvents: SyncEventEnvelope[] = [];
+      const status = response.stopReason === 'cancelled' ? 'cancelled' : 'completed';
+      this.db.db.exec('BEGIN IMMEDIATE;');
       try {
-        const afterSkillsSig = captureWorkspaceSkillsSignature(chat.workspaceDir);
-        if (afterSkillsSig !== beforeSkillsSig && this.skillService) {
-          const refreshed = this.enrichParsedOptions(params.userId, worker.parsedOptions, {
-            projectId: chat.projectId,
-            chatId: params.chatId,
-          });
-          worker.parsedOptions = refreshed;
-          this.hub.emitDurable({
-            userId: params.userId,
-            type: 'skills.updated',
-            projectId: chat.projectId,
-            chatId: params.chatId,
-            payload: {
-              scope: 'workspace',
-              projectId: chat.projectId,
-              chatId: params.chatId,
-            },
-          });
-          this.hub.emitDurable({
-            userId: params.userId,
-            type: 'chat.commands_updated',
-            chatId: params.chatId,
-            payload: {
-              availableCommands: refreshed.availableCommands ?? [],
-              sessionOptions: refreshed,
-            },
-          });
+        const message = this.db.updateMessage(params.userId, params.assistantMessageId, {
+          contentText: bridge.contentText,
+          thoughtsText: bridge.thoughtsText,
+          toolCalls: bridge.toolCalls,
+          activity: bridge.activity,
+          sessionMessages: bridge.sessionMessages,
+          artifactIds: [...bridge.artifactIds],
+          status,
+        });
+        const run = this.db.updateRun(params.userId, params.runId, {
+          status, stopReason: response.stopReason, finishedAt: Date.now(),
+        });
+        if (!message || !run) throw new Error('Native completion target no longer exists');
+        this.db.insertWorkspaceHandoffInTx(handoff);
+        for (const [type, payload] of [
+          ['message.updated', { message }],
+          ['run.finished', { run, message, nextActiveRun: this.db.getActiveRunForChat(params.userId, params.chatId) }],
+        ] as const) {
+          nativeEvents.push(this.db.insertSyncEventInTx({
+            eventId: crypto.randomUUID(), userId: params.userId, chatId: params.chatId, runId: params.runId,
+            type, payload,
+          }));
         }
-      } catch {
-        // Non-fatal post-turn skills refresh error must not alter completed ACP response
+        this.db.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.db.exec('ROLLBACK;');
+        throw err;
       }
+      for (const envelope of nativeEvents) this.hub.broadcastPersistedEvent(envelope);
 
-      return { stopReason: response.stopReason };
+      // Adoption runs outside the ACP slot; the same-chat ownership fence is
+      // released only after this handoff has committed or reported its errors.
+      const workspaceHandoff = new Promise<void>((resolve) => setImmediate(resolve))
+        .then(async () => {
+          await this.drainPendingArtifactOps(bridge);
+          await this.adoptWorkspaceHandoff(handoff, beforeSnap, hintPaths, bridge.artifactIds);
+          if (!this.db.getChat(params.userId, params.chatId)) return;
+          try {
+            const afterSkillsSig = captureWorkspaceSkillsSignature(chat.workspaceDir);
+            if (afterSkillsSig !== beforeSkillsSig && this.skillService) {
+              const refreshed = this.enrichParsedOptions(params.userId, worker.parsedOptions, {
+                projectId: chat.projectId,
+                chatId: params.chatId,
+              });
+              worker.parsedOptions = refreshed;
+              this.hub.emitDurable({
+                userId: params.userId,
+                type: 'skills.updated',
+                projectId: chat.projectId,
+                chatId: params.chatId,
+                payload: {
+                  scope: 'workspace',
+                  projectId: chat.projectId,
+                  chatId: params.chatId,
+                },
+              });
+              this.hub.emitDurable({
+                userId: params.userId,
+                type: 'chat.commands_updated',
+                chatId: params.chatId,
+                payload: {
+                  availableCommands: refreshed.availableCommands ?? [],
+                  sessionOptions: refreshed,
+                },
+              });
+            }
+          } catch {
+            // Non-fatal post-turn skills refresh error must not alter completed ACP response
+          }
+        }).catch((err: unknown) => {
+          this.reportWorkspaceHandoffFailure(handoff, err);
+          throw err;
+        });
+      this.workspaceHandoffs.set(worker.key, workspaceHandoff);
+      // Late ACP wakeup updates can still stream; their workspace scans are
+      // serialized behind the original turn's adoption rather than racing it.
+      bridge.backgroundSyncChain = workspaceHandoff.catch(() => {});
+      void workspaceHandoff.finally(() => {
+        if (this.workspaceHandoffs.get(worker.key) === workspaceHandoff) {
+          this.workspaceHandoffs.delete(worker.key);
+        }
+        if (this.workers.get(worker.key) === worker) {
+          this.maybeReloadIdleFlaggedWorker(worker);
+        }
+      }).catch(() => { /* Scheduler reports handoff failures without rewriting ACP status. */ });
+      return { stopReason: response.stopReason, workspaceHandoff };
     } catch (err) {
       bridge.initialPromptDone = true;
       bridge.parentState = 'idle';
@@ -1740,6 +1812,7 @@ export class AcpClientManager {
   ): Promise<WorkerInstance> {
     const key = `${userId}:${chatId}`;
     while (true) {
+      if (this.isWorkspaceRecoveryBlocked(userId, chatId)) throw workspaceRecoveryError();
       const existing = this.workers.get(key);
       if (existing && !existing.process.killed && existing.process.exitCode === null) {
         const staleConfig =
@@ -3191,6 +3264,137 @@ export class AcpClientManager {
     return bridge;
   }
 
+  isWorkspaceRecoveryBlocked(userId: string, chatId: string): boolean {
+    return !this.workspaceHandoffs.has(`${userId}:${chatId}`) && this.db.hasPendingWorkspaceHandoff(userId, chatId);
+  }
+
+  /** Recover workspace effects before any HTTP request can start the next ACP turn. */
+  async recoverPendingWorkspaceHandoffs(): Promise<void> {
+    for (const handoff of this.db.listPendingWorkspaceHandoffs()) {
+      try {
+        const snapshot: unknown = JSON.parse(handoff.beforeSnapshotJson);
+        const hintPaths: unknown = JSON.parse(handoff.hintPathsJson);
+        if (!Array.isArray(snapshot) || !snapshot.every((entry: unknown) =>
+          Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' &&
+          entry[1] && typeof entry[1].sha256 === 'string' &&
+          (entry[1].textSample === null || typeof entry[1].textSample === 'string')
+        ) || !Array.isArray(hintPaths) || !hintPaths.every((p) => typeof p === 'string')) {
+          throw new Error('Invalid workspace handoff manifest');
+        }
+        await this.adoptWorkspaceHandoff(handoff, new Map(snapshot), hintPaths);
+      } catch (err) {
+        // Corrupt/unavailable persistence is different from ordinary per-file
+        // adoption errors. Keep this journal row (and chat fence) for recovery.
+        this.reportWorkspaceHandoffFailure(handoff, err);
+      }
+    }
+  }
+
+  private reportWorkspaceHandoffFailure(handoff: WorkspaceHandoffRecord, err: unknown): void {
+    console.error('[acp] Pending workspace handoff recovery failed:', handoff.runId, err);
+    try {
+      if (!this.db.getChat(handoff.userId, handoff.chatId)) return;
+      this.publishWorkspaceWarnings({
+        userId: handoff.userId, chatId: handoff.chatId, runId: handoff.runId,
+        messageId: handoff.assistantMessageId,
+      }, [{ relPath: null, message: err instanceof Error ? err.message : String(err) }]);
+    } catch (reportError) {
+      console.error('[acp] Could not publish workspace handoff failure:', handoff.runId, reportError);
+    }
+  }
+
+  private publishWorkspaceWarnings(
+    ids: { userId: string; chatId: string; runId: string | null; messageId: string },
+    errors: ArtifactSyncIssue[],
+    update?: () => MessageRecord | null,
+  ): void {
+    const { userId, chatId, runId, messageId } = ids;
+    const envelopes: SyncEventEnvelope[] = [];
+    this.db.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const warned = this.db.recordArtifactSyncWarnings(userId, messageId, errors);
+      const message = update ? update() : warned;
+      if (message) {
+        envelopes.push(this.db.insertSyncEventInTx({
+          eventId: crypto.randomUUID(), userId, chatId, runId, type: 'message.updated', payload: { message },
+        }));
+        envelopes.push(this.db.insertSyncEventInTx({
+          eventId: crypto.randomUUID(), userId, chatId, runId, type: 'artifact.sync_error',
+          payload: { chatId, messageId, errors },
+        }));
+      }
+      this.db.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.db.exec('ROLLBACK;');
+      throw err;
+    }
+    for (const envelope of envelopes) this.hub.broadcastPersistedEvent(envelope);
+  }
+
+  private async adoptWorkspaceHandoff(
+    handoff: WorkspaceHandoffRecord,
+    before: WorkspaceSnapshot,
+    hintPaths: string[],
+    liveIds?: Set<string>,
+  ): Promise<void> {
+    const { userId, chatId, runId, assistantMessageId: messageId } = handoff;
+    const chat = this.db.getChat(userId, chatId);
+    if (!chat) return;
+    if (!fs.existsSync(chat.workspaceDir)) throw new Error('Workspace handoff directory missing');
+    const artifactErrors: ArtifactSyncIssue[] = [];
+    let newArtifacts: ArtifactRecord[] = [];
+    const reportError = (relPath: string | null, err: unknown) => {
+      artifactErrors.push({ relPath, message: err instanceof Error ? err.message : String(err) });
+    };
+    try {
+      newArtifacts = await syncWorkspaceChangesAsArtifacts({
+        artifactService: this.artifactService, db: this.db, userId, chatId,
+        workspaceDir: chat.workspaceDir, messageId, runId, before, hintPaths, onError: reportError,
+      });
+    } catch (err) {
+      reportError(null, err);
+    }
+    for (const artifact of newArtifacts) liveIds?.add(artifact.id);
+    if (!this.db.getChat(userId, chatId)) return;
+
+    // An artifact's own transaction can have committed before a crash even
+    // when its message projection did not. Merge already-owned IDs; do not
+    // create a second revision or discard independently streamed IDs.
+    const envelopes: SyncEventEnvelope[] = [];
+    this.db.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const current = this.db.getMessage(userId, messageId);
+      if (!current) throw new Error('Workspace handoff message no longer exists');
+      const artifactIds = new Set([...current.artifactIds, ...(liveIds ?? []), ...newArtifacts.map(({ id }) => id)]);
+      for (const id of this.db.listWorkspaceHandoffArtifactIds(userId, chatId, runId, messageId)) {
+        artifactIds.add(id);
+      }
+      const warned = artifactErrors.length > 0
+        ? this.db.recordArtifactSyncWarnings(userId, messageId, artifactErrors)
+        : null;
+      const message = artifactIds.size !== current.artifactIds.length
+        ? this.db.updateMessage(userId, messageId, { artifactIds: [...artifactIds] })
+        : warned;
+      if (message) {
+        envelopes.push(this.db.insertSyncEventInTx({
+          eventId: crypto.randomUUID(), userId, chatId, runId, type: 'message.updated', payload: { message },
+        }));
+      }
+      if (artifactErrors.length > 0) {
+        envelopes.push(this.db.insertSyncEventInTx({
+          eventId: crypto.randomUUID(), userId, chatId, runId, type: 'artifact.sync_error',
+          payload: { chatId, messageId, errors: artifactErrors },
+        }));
+      }
+      this.db.deleteWorkspaceHandoffInTx(userId, runId);
+      this.db.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.db.exec('ROLLBACK;');
+      throw err;
+    }
+    for (const envelope of envelopes) this.hub.broadcastPersistedEvent(envelope);
+  }
+
   private async drainPendingArtifactOps(bridge: ActiveTurnBridge): Promise<void> {
     while (bridge.pendingArtifactOps.length > 0) {
       const batch = bridge.pendingArtifactOps.splice(0, bridge.pendingArtifactOps.length);
@@ -3201,14 +3405,17 @@ export class AcpClientManager {
   private async syncBackgroundWorkspaceArtifacts(
     worker: WorkerInstance,
     bridge: ActiveTurnBridge
-  ): Promise<void> {
+  ): Promise<ArtifactSyncIssue[]> {
     if (worker.activeTurn && worker.activeTurn !== bridge) {
-      return;
+      return [];
     }
-    const artifactErrors: Array<{ relPath: string | null; message: string }> = [];
+    const artifactErrors: ArtifactSyncIssue[] = [];
     let newArtifacts: ArtifactRecord[] = [];
     try {
       await this.drainPendingArtifactOps(bridge);
+      // A different native turn may have started before this projector was
+      // admitted. Do not scan that turn's now-active mutable workspace.
+      if (worker.activeTurn && worker.activeTurn !== bridge) return [];
       newArtifacts = await syncWorkspaceChangesAsArtifacts({
         artifactService: this.artifactService,
         db: this.db,
@@ -3235,23 +3442,13 @@ export class AcpClientManager {
     for (const art of newArtifacts) {
       bridge.artifactIds.add(art.id);
     }
-    if (artifactErrors.length > 0) {
-      this.hub.emitDurable({
-        userId: worker.userId,
-        type: 'artifact.sync_error',
-        chatId: worker.chatId,
-        runId: bridge.runId || null,
-        payload: {
-          chatId: worker.chatId,
-          messageId: bridge.assistantMessageId,
-          errors: artifactErrors,
-        },
-      });
-    }
+    return artifactErrors;
   }
 
-  private persistAndBroadcastBackgroundMessage(worker: WorkerInstance, bridge: ActiveTurnBridge): void {
-    const updated = this.db.updateMessage(worker.userId, bridge.assistantMessageId, {
+  private persistAndBroadcastBackgroundMessage(
+    worker: WorkerInstance, bridge: ActiveTurnBridge, errors: ArtifactSyncIssue[] = [],
+  ): void {
+    const update = () => this.db.updateMessage(worker.userId, bridge.assistantMessageId, {
       contentText: bridge.contentText,
       thoughtsText: bridge.thoughtsText,
       toolCalls: bridge.toolCalls,
@@ -3259,6 +3456,13 @@ export class AcpClientManager {
       sessionMessages: bridge.sessionMessages,
       artifactIds: [...bridge.artifactIds],
     });
+    if (errors.length > 0) {
+      this.publishWorkspaceWarnings({
+        userId: worker.userId, chatId: worker.chatId, runId: bridge.runId || null, messageId: bridge.assistantMessageId,
+      }, errors, update);
+      return;
+    }
+    const updated = update();
     if (updated) {
       this.hub.emitDurable({
         userId: worker.userId,
@@ -3279,14 +3483,32 @@ export class AcpClientManager {
       this.persistAndBroadcastBackgroundMessage(worker, bridge);
       return;
     }
-    bridge.backgroundSyncChain = bridge.backgroundSyncChain
+    const projector = bridge.backgroundSyncChain
       .then(async () => {
-        await this.syncBackgroundWorkspaceArtifacts(worker, bridge);
-        this.persistAndBroadcastBackgroundMessage(worker, bridge);
+        const errors = await this.syncBackgroundWorkspaceArtifacts(worker, bridge);
+        this.persistAndBroadcastBackgroundMessage(worker, bridge, errors);
       })
       .catch(() => {
         this.persistAndBroadcastBackgroundMessage(worker, bridge);
       });
+    bridge.backgroundSyncChain = projector;
+    // Reactive Wakeup can publish idle before its ChatUI file projection has
+    // settled. A refresh/reset/close must not treat that projection as idle.
+    let projectors = this.backgroundProjectors.get(worker.key);
+    if (!projectors) {
+      projectors = new Set();
+      this.backgroundProjectors.set(worker.key, projectors);
+    }
+    projectors.add(projector);
+    void projector.finally(() => {
+      projectors.delete(projector);
+      const idle = projectors.size === 0;
+      if (idle) this.backgroundProjectors.delete(worker.key);
+      if (this.workers.get(worker.key) === worker) this.maybeReloadIdleFlaggedWorker(worker);
+      if (idle) this.backgroundWorkspaceReady?.();
+    }).catch((err: unknown) => {
+      console.error('[acp] Background workspace projection failed:', bridge.runId, err);
+    });
   }
 
   private handleSessionNotification(worker: WorkerInstance, params: SessionNotification): void {
@@ -3785,7 +4007,7 @@ export class AcpClientManager {
   }
 
   private isWorkerBusy(w: WorkerInstance): boolean {
-    if (w.inFlight || w.activeTurn !== null) return true;
+    if (w.inFlight || w.activeTurn !== null || this.workspaceHandoffs.has(w.key) || this.backgroundProjectors.has(w.key)) return true;
     if (w.detachedElicitationResolvers.size > 0) return true;
     for (const b of w.turnBridges.values()) {
       if (this.isBridgeBusy(b)) return true;

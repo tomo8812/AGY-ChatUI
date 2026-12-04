@@ -294,6 +294,17 @@ export const api = {
       deduplicated: boolean;
     }>(`/api/chats/${chatId}/messages`, { method: 'POST', body: payload }),
 
+  getPromptReceipt: (chatId: string, clientMessageId: string) =>
+    apiFetch<{
+      receipt: {
+        userMessage: MessageRecord;
+        assistantMessage: MessageRecord;
+        run: RunRecord;
+        chat: ChatRecord;
+        deduplicated: true;
+      } | null;
+    }>(`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(clientMessageId)}/receipt`),
+
   cancelRun: (chatId: string, runId: string) =>
     apiFetch<{ run: RunRecord }>(`/api/chats/${chatId}/runs/${runId}/cancel`, { method: 'POST' }),
 
