@@ -213,6 +213,10 @@ export class AppDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_chats_user_msg ON chats(user_id, last_message_at DESC);
 
+      CREATE TABLE IF NOT EXISTS chat_project_context_pending (
+        chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS messages (
         id TEXT PRIMARY KEY,
         chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -882,6 +886,26 @@ export class AppDatabase {
         WHERE source_artifact_id = OLD.id AND user_id = OLD.user_id;
       END;
     `);
+  }
+
+  /** Commit before mutating the project mirror; only a successful refresh may clear it. */
+  markProjectContextPending(userId: string, chatId: string): void {
+    this.db.prepare(
+      'INSERT OR IGNORE INTO chat_project_context_pending (chat_id) SELECT id FROM chats WHERE id = ? AND user_id = ?'
+    ).run(chatId, userId);
+  }
+
+  isProjectContextPending(userId: string, chatId: string): boolean {
+    return Boolean(this.db.prepare(
+      'SELECT 1 FROM chat_project_context_pending p JOIN chats c ON c.id = p.chat_id WHERE c.id = ? AND c.user_id = ?'
+    ).get(chatId, userId));
+  }
+
+  /** Call in the transaction publishing the replacement native session and project version. */
+  clearProjectContextPending(userId: string, chatId: string): void {
+    this.db.prepare(
+      'DELETE FROM chat_project_context_pending WHERE chat_id IN (SELECT id FROM chats WHERE id = ? AND user_id = ?)'
+    ).run(chatId, userId);
   }
 
   /** Call in the same transaction as the assistant/run completion and durable event. */
@@ -1747,28 +1771,35 @@ export class AppDatabase {
   recordArtifactSyncWarnings(
     userId: string,
     messageId: string,
-    warnings: ReadonlyArray<{ relPath: string | null }>,
+    warnings: ReadonlyArray<{ relPath: string | null; kind?: 'unattributed' }>,
   ): MessageRecord | null {
     const message = this.getMessage(userId, messageId);
     if (!message || message.role !== 'assistant' || warnings.length === 0) return null;
     const paths = new Set(message.artifactSyncWarnings?.paths ?? []);
+    const unattributedPaths = new Set(message.artifactSyncWarnings?.unattributedPaths ?? []);
     let hasOtherFailures = message.artifactSyncWarnings?.hasOtherFailures ?? false;
-    // Keep a bounded set of safe workspace-relative names. Unknown or private
-    // paths are represented by a flag; raw exception text is not message metadata.
-    for (const { relPath } of warnings) {
+    let hasOtherUnattributed = message.artifactSyncWarnings?.hasOtherUnattributed ?? false;
+    // Keep bounded safe workspace-relative names, never raw exception text.
+    for (const { relPath, kind } of warnings) {
       const name = relPath?.replace(/\\/g, '/');
+      const visible = kind === 'unattributed' ? unattributedPaths : paths;
       if (
         !name || name.length > 256 || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(name) ||
         /[\p{Cc}\p{Cf}]/u.test(name) ||
-        name.split('/').some((segment) => !segment || segment === '.' || segment === '..')
+        name.split('/').some((segment) => !segment || segment === '.' || segment === '..') ||
+        (!visible.has(name) && visible.size >= 12)
       ) {
-        hasOtherFailures = true;
-      } else if (!paths.has(name)) {
-        if (paths.size >= 12) hasOtherFailures = true;
-        else paths.add(name);
+        if (kind === 'unattributed') hasOtherUnattributed = true;
+        else hasOtherFailures = true;
+      } else {
+        visible.add(name);
       }
     }
-    const artifactSyncWarnings = { paths: Array.from(paths), hasOtherFailures };
+    const artifactSyncWarnings = {
+      paths: Array.from(paths), hasOtherFailures,
+      ...(unattributedPaths.size > 0 ? { unattributedPaths: Array.from(unattributedPaths) } : {}),
+      ...(hasOtherUnattributed ? { hasOtherUnattributed: true } : {}),
+    };
     this.db.prepare(
       'UPDATE messages SET artifact_sync_warnings_json = ? WHERE id = ? AND user_id = ?'
     ).run(JSON.stringify(artifactSyncWarnings), messageId, userId);

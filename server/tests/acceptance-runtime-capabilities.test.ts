@@ -43,7 +43,7 @@ async function inspectMcp(client: TestApiClient, chatId: string) {
   return { sessionId: result.sessionId, servers };
 }
 
-it('[M01] applies shared MCP policy and fixed registration order to fresh and restored user sessions without replacing native rules', async () => {
+it('[M01] fresh and restored chats keep required MCP first despite legacy toggles and preserve native permission choices', async () => {
   const srv = await createTestServer({ installDocRuntime: '0' });
   const clients: TestApiClient[] = [];
   try {
@@ -52,66 +52,61 @@ it('[M01] applies shared MCP policy and fixed registration order to fresh and re
     clients.push(admin, user);
     await user.connectWs();
 
-    const externalUrl = 'https://93.184.216.34/fixture-mcp';
-    const external = { name: BUILTIN_ARTIFACT_MCP_NAME, url: externalUrl };
+    const external = { name: BUILTIN_ARTIFACT_MCP_NAME, url: 'https://93.184.216.34/fixture-mcp' };
     const registered = await admin.request('POST', '/api/mcp/servers', {
       ...external, scope: 'shared', transport: 'http', enabled: true,
     });
     expect(registered.status).toBe(201);
-    const updatePolicy = async (enabled: boolean) => {
-      const changed = await admin.request('PUT', '/api/mcp/builtin-artifact', {
-        scope: 'shared', enabled, disabledTools: [],
-      });
-      expect(changed.status).toBe(200);
-    };
-
-    await updatePolicy(true);
-    const restoredChat = await createChat(user, 'Restored MCP session');
-    const fresh = await inspectMcp(user, restoredChat);
-    expect(fresh.sessionId).toBeTruthy();
-    expect(fresh.servers).toHaveLength(2);
-    expect(fresh.servers[0]).toMatchObject({
-      name: BUILTIN_ARTIFACT_MCP_NAME,
-      url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/),
-    });
-    expect(fresh.servers[1]).toMatchObject(external);
-
-    // Fixture for native user policy; admin settings below exercise the product API.
     const profileDir = srv.ctx.db.getAgyProfile(userId)!.profileDir;
-    const removed = `mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`;
-    const ask = `mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_create)`;
-    const deny = `mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_restore_bundle)`;
-    const native = updateAgyPermissionRules(profileDir, (current) => ({
-      allow: current.allow.filter((rule) => ![removed, ask, deny].includes(rule)),
-      ask: [...current.ask, ask],
-      deny: [...current.deny, deny],
+    expect(getAgyPermissionRules(profileDir)).toEqual({ allow: [], ask: [], deny: [] });
+
+    const requireBoth = (result: Awaited<ReturnType<typeof inspectMcp>>) => {
+      expect(result.servers).toHaveLength(2);
+      expect(result.servers[0]).toMatchObject({
+        name: BUILTIN_ARTIFACT_MCP_NAME,
+        url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/),
+      });
+      expect(result.servers[1]).toMatchObject(external);
+    };
+    const existingChat = await createChat(user, 'Session to restore');
+    const initial = await inspectMcp(user, existingChat);
+    expect(initial.sessionId).toBeTruthy();
+    requireBoth(initial);
+
+    // Fixtures represent pre-upgrade state, including real native allow/ask/deny choices.
+    const native = updateAgyPermissionRules(profileDir, () => ({
+      allow: [`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_list)`],
+      ask: [`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_create)`],
+      deny: [`mcp(${BUILTIN_ARTIFACT_MCP_NAME}/artifact_restore_bundle)`],
     }));
+    const settings = path.join(profileDir, '.gemini', 'antigravity-cli', 'settings.json');
+    const original = fs.readFileSync(settings, 'utf8');
+    const stale = { enabled: false, disabledTools: ['artifact_list', 'artifact_restore_bundle'] };
+    srv.ctx.db.setBuiltinMcpSettings('shared', stale);
+    srv.ctx.db.setBuiltinMcpSettings(`profile:${userId}`, stale);
+    srv.ctx.db.setBuiltinMcpSettings(`chat:${existingChat}`, stale);
 
-    await updatePolicy(false);
-    const disabledRestored = await inspectMcp(user, restoredChat);
-    expect(disabledRestored.sessionId).toBe(fresh.sessionId);
-    expect(disabledRestored.servers).toMatchObject([external]);
-    const disabledChat = await createChat(user, 'Fresh without built-in MCP');
-    const disabledFresh = await inspectMcp(user, disabledChat);
-    expect(disabledFresh.sessionId).not.toBe(fresh.sessionId);
-    expect(disabledFresh.servers).toMatchObject([external]);
-    expect(getAgyPermissionRules(profileDir)).toEqual(native);
+    expect(await admin.request('PUT', '/api/mcp/builtin-artifact', { scope: 'shared', ...stale }))
+      .toMatchObject({ status: 405, data: { error: 'BUILTIN_MCP_READONLY', message: expect.stringContaining('Antigravity') } });
+    expect(await admin.request('GET', '/api/mcp/builtin-artifact'))
+      .toMatchObject({ status: 200, data: { required: true } });
 
-    await updatePolicy(true);
-    const enabledRestored = await inspectMcp(user, disabledChat);
-    expect(enabledRestored.sessionId).toBe(disabledFresh.sessionId);
-    expect(enabledRestored.servers).toHaveLength(2);
-    expect(enabledRestored.servers[0]).toMatchObject({
-      name: BUILTIN_ARTIFACT_MCP_NAME,
-      url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/),
-    });
-    expect(enabledRestored.servers[1]).toMatchObject(external);
+    await srv.ctx.acp.stopAllForUser(userId);
+    const restored = await inspectMcp(user, existingChat);
+    expect(restored.sessionId).toBe(initial.sessionId);
+    requireBoth(restored);
+
+    const freshChat = await createChat(user, 'Required tools in a fresh chat');
+    const fresh = await inspectMcp(user, freshChat);
+    expect(fresh.sessionId).not.toBe(initial.sessionId);
+    requireBoth(fresh);
+    expect(fs.readFileSync(settings, 'utf8')).toBe(original);
     expect(getAgyPermissionRules(profileDir)).toEqual(native);
   } finally {
     clients.forEach((client) => client.closeWs());
     await srv.cleanup();
   }
-}, 45_000);
+});
 
 it('[P01] rejects a document rendition at the HTTP boundary while chat and existing viewer reads remain available, then accepts retry', async () => {
   const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-p01-worker-'));

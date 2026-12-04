@@ -70,7 +70,7 @@ it('[S04] closed signup boots once; account creation then requires an authorized
   }
 });
 
-it('[S04] a refused registration discards provisional directories and seed metadata', async () => {
+it('[S04] a refused registration discards provisional directories without ever granting built-in permissions', async () => {
   const app = await createTestServer({ allowPublicSignup: false, installDocRuntime: 'off' });
   const client = new TestApiClient(app.baseUrl);
   const credentials = { username: 'clean_bootstrap', password: 'password123' };
@@ -79,7 +79,7 @@ it('[S04] a refused registration discards provisional directories and seed metad
     insertion.mockImplementationOnce(({ profileDir, id }) => {
       expect(fs.existsSync(profileDir)).toBe(true);
       const key = `builtin_mcp_always_allow_seeded:dir:${path.resolve(profileDir)}`;
-      expect(app.ctx.db.getAppValue(key)).toBe('1');
+      expect(app.ctx.db.getAppValue(key)).toBeNull();
       expect(fs.existsSync(path.join(app.ctx.config.workspacesRoot, id))).toBe(true);
       return { status: 'signup_disabled' };
     });

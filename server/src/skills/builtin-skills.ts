@@ -199,20 +199,7 @@ export function readBuiltinSkillsCatalog(builtinSkillsDir?: string | null): Map<
 /** The packaged inventory is independent of the directories that happen to exist. */
 const PACKAGED_SKILLS = ['docx', 'pdf', 'pptx', 'xlsx'];
 
-export function assertPackagedBuiltinSkills(profileDir: string, skillsDir: string, required: boolean): void {
-  const statePath = path.join(profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME);
-  try {
-    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-    if (!state || typeof state !== 'object' || Array.isArray(state) ||
-        (state.disabled !== undefined && (!Array.isArray(state.disabled) ||
-          state.disabled.some((slug: unknown) => typeof slug !== 'string' || !isValidSkillSlug(slug))))) {
-      throw new Error('Invalid profile skill state');
-    }
-  } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw skillsUnavailable('このアカウントの内蔵スキル設定を読み込めません。', cause);
-    }
-  }
+export function assertPackagedBuiltinSkills(_profileDir: string, skillsDir: string, required: boolean): void {
   const manifestPath = path.join(skillsDir, BUILTIN_MANIFEST_FILENAME);
   let contents: string;
   try {
@@ -235,14 +222,12 @@ export function assertPackagedBuiltinSkills(profileDir: string, skillsDir: strin
     throw skillsUnavailable('配布一覧が壊れています。', cause);
   }
 
-  const disabled = readProfileDisabledBuiltins(profileDir);
   const expected = new Set([...Object.keys(manifest), ...(required ? PACKAGED_SKILLS : [])]);
   const catalog = readBuiltinSkillsCatalog(skillsDir);
   if (required && [...catalog.keys()].some((slug) => !Object.hasOwn(manifest, slug))) {
     throw skillsUnavailable('配布一覧にないスキルが混在しています。');
   }
   for (const slug of expected) {
-    if (disabled.has(slug)) continue;
     const skill = catalog.get(slug);
     let readable = false;
     if (skill) {
@@ -456,28 +441,15 @@ export function migrateLegacySyncedBuiltins(profileDir: string): LegacyMigration
 }
 
 /**
- * Resolves the active Built-in skills to expose to Antigravity for a given profile:
- * includes all cataloged Built-in skills except those explicitly disabled by the user.
+ * The packaged catalog is part of the product, not a per-profile toggle.
+ * Old disabled/deleted markers are migration history only.
  */
 export function resolveActiveBuiltinSkillsForProfile(
-  profileDir: string,
+  _profileDir: string,
   builtinSkillsDir?: string | null
 ): {
   active: BuiltinSkillEntry[];
 } {
   const catalog = readBuiltinSkillsCatalog(builtinSkillsDir);
-  if (catalog.size === 0) {
-    return { active: [] };
-  }
-  const disabledSet = readProfileDisabledBuiltins(profileDir);
-
-  const active: BuiltinSkillEntry[] = [];
-  for (const [slug, entry] of catalog.entries()) {
-    if (disabledSet.has(slug)) {
-      continue;
-    }
-    active.push(entry);
-  }
-
-  return { active };
+  return { active: [...catalog.values()] };
 }

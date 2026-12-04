@@ -31,8 +31,8 @@ describe('Web Auth, Mandatory Agy Code-Paste Binding, and Strict Multi-User RBAC
     const bobDir = bobRegistration.data.agyProfile.profileDir;
     const settingsPath = (dir: string) => path.join(dir, '.gemini', 'antigravity-cli', 'settings.json');
     const readSettings = (dir: string) => JSON.parse(fs.readFileSync(settingsPath(dir), 'utf8'));
-    expect(readSettings(aliceDir)).toMatchObject({ agentMode: 'auto', permissions: { allow: expect.arrayContaining(['mcp(agy_artifact/artifact_list)']) } });
-    expect(readSettings(bobDir)).toMatchObject({ agentMode: 'auto', permissions: { allow: expect.arrayContaining(['mcp(agy_artifact/artifact_list)']) } });
+    expect(readSettings(aliceDir)).toEqual({ agentMode: 'auto' });
+    expect(readSettings(bobDir)).toEqual({ agentMode: 'auto' });
 
     const route = '/api/agy/agent-mode';
     const anonymous = new TestApiClient(srv.baseUrl);

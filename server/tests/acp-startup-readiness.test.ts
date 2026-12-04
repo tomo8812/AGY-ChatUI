@@ -35,10 +35,30 @@ for (const phase of ['initialize', 'session/new', 'session/load', 'session/resum
       const capabilities = { loadSession: ${phase !== 'session/resume'}, sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true } };
       const model = { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'original',
         options: [{ value: 'original', name: 'Original' }, { value: 'requested', name: 'Requested' }] };
+      let startingInteraction;
       rl.on('line', (line) => {
         const request = JSON.parse(line);
         if (request.id === undefined) return;
         const phase = fs.readFileSync(phaseFile, 'utf8');
+        if (request.id === 'early-human' && startingInteraction !== undefined) {
+          // Even a client that replies to the native human interaction must
+          // not let premature startup appear ready to its HTTP caller.
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: startingInteraction,
+            result: { configOptions: [model] } }) + '\\n');
+          return;
+        }
+        const humanKind = ['permission', 'elicitation'].find(kind => request.method + ':early-' + kind === phase);
+        if (humanKind) {
+          startingInteraction = request.id;
+          const sessionId = request.params.sessionId;
+          const params = humanKind === 'permission'
+            ? { sessionId, toolCall: { toolCallId: 'native-early', title: 'Native startup approval' },
+                options: [{ optionId: 'accept-native', name: 'Approve', kind: 'allow_once' }] }
+            : { sessionId, mode: 'form', message: 'Native startup question', requestedSchema: { type: 'object', properties: {} } };
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 'early-human',
+            method: humanKind === 'permission' ? 'session/request_permission' : 'elicitation/create', params }) + '\\n');
+          return;
+        }
         if (request.method + ':mcp-unavailable' === phase) {
           process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id,
             error: { code: -32002, message: 'MCP session not found' } }) + '\\n');
@@ -80,7 +100,7 @@ for (const phase of ['initialize', 'session/new', 'session/load', 'session/resum
       if (!restore) fs.writeFileSync(phaseFile, phase);
       const created = await client.request<ChatStart>('POST', '/api/chats', phase === 'session/set_config_option'
         ? { modelId: 'requested' } : {});
-      expect(created.status).toBe(201);
+      expect(created.status).toBe(restore ? 201 : 503);
       const chatId = created.data.chat.id;
       const url = `/api/chats/${chatId}`;
       const previousId = created.data.chat.acpSessionId;
@@ -109,6 +129,15 @@ for (const phase of ['initialize', 'session/new', 'session/load', 'session/resum
         expect(transient.data).not.toHaveProperty('sessionRestoreError');
         expect(transient.data.builtinReadinessError?.code).toBe('ACP_STARTUP_UNAVAILABLE');
         expect(server.ctx.db.getChat(userId, chatId)?.acpSessionId).toBe(previousId);
+        for (const kind of ['permission', 'elicitation']) {
+          fs.writeFileSync(phaseFile, phase + ':early-' + kind);
+          const early = await client.request<{ error: string; message: string }>('POST', url + '/session/retry', {});
+          expect(early.status, kind).toBe(503);
+          expect(early.data.message, kind).toContain('公式 Antigravity 側で確認');
+          expect(server.ctx.db.getChat(userId, chatId)?.acpSessionId).toBe(previousId);
+          expect(server.ctx.db.listPendingPermissionsForChat(userId, chatId)).toEqual([]);
+          expect(server.ctx.db.listPendingElicitationsForChat(userId, chatId)).toEqual([]);
+        }
       }
       fs.writeFileSync(phaseFile, '');
       const retry = await client.request<ChatStart>('POST', url + '/session/retry', {});

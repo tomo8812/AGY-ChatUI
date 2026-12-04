@@ -1979,6 +1979,8 @@ export class ArtifactService {
     lockedArtifactId?: string | null;
     requireMatchingLockedArtifactId?: boolean;
     preserveUnchangedManagedOwner?: boolean;
+    expectedWorkspaceSha256?: string;
+    unattributedWorkspaceChange?: boolean;
   }): { artifact: ArtifactRecord; created: boolean; changed: boolean; preservedManagedOwner?: true } | { retryWithArtifactId: string } {
     const existing =
       params.scopeKind === 'chat' && params.chatId
@@ -2010,6 +2012,9 @@ export class ArtifactService {
     const sha256 = read.sha256;
     const sizeBytes = read.sizeBytes;
     const mtimeMs = Number(read.fingerprint.mtimeNs / 1_000_000n);
+    if (params.expectedWorkspaceSha256 && params.expectedWorkspaceSha256 !== sha256) {
+      throw new ArtifactError('ARTIFACT_CONFLICT', '取り込み時に作業フォルダのファイルが変更されました。', 409);
+    }
 
     const depScan = !path.isAbsolute(params.relPath)
       ? scanArtifactDependencies({
@@ -2061,13 +2066,13 @@ export class ArtifactService {
       const now = Math.max(Date.now(), Math.ceil(mtimeMs));
       const nextRev = existing ? (contentChanged ? existing.revision + 1 : existing.revision) : 1;
       const artifactId = existing?.id ?? params.artifactId ?? crypto.randomUUID();
-      const actorKind = params.actorKind ?? (preservedOwner ? 'system' : 'ai');
+      const actorKind = params.actorKind ?? (preservedOwner || params.unattributedWorkspaceChange ? 'system' : 'ai');
       let envelope: SyncEventEnvelope | null = null;
       let projectEnvelope: SyncEventEnvelope | null = null;
 
       this.db.db.exec('BEGIN IMMEDIATE;');
       try {
-        const saved = this.db.upsertArtifact({
+        let saved = this.db.upsertArtifact({
           id: artifactId,
           userId: params.userId,
           scopeKind: params.scopeKind,
@@ -2097,6 +2102,12 @@ export class ArtifactService {
           minUpdatedAt: now,
         });
 
+        if (params.unattributedWorkspaceChange && contentChanged && (saved.messageId || saved.runId)) {
+          // A newer revision with unknown provenance cannot inherit an earlier turn's ownership.
+          this.db.db.prepare('UPDATE artifacts SET message_id = NULL, run_id = NULL WHERE id = ? AND user_id = ?')
+            .run(saved.id, params.userId);
+          saved = this.db.getArtifact(params.userId, saved.id)!;
+        }
         if (!existing || contentChanged) {
           this.db.db
             .prepare(
@@ -2120,7 +2131,9 @@ export class ArtifactService {
               mainLease.sha256,
               actorKind,
               existing ? 'workspace_sync' : 'create',
-              params.operationSummary ?? (existing ? `Workspace updated ${filename}` : `Generated ${filename}`),
+              params.operationSummary ?? (params.unattributedWorkspaceChange
+                ? `Unattributed workspace change: ${filename}`
+                : existing ? `Workspace updated ${filename}` : `Generated ${filename}`),
               params.diffPatch ?? null,
               now
             );
@@ -2228,6 +2241,8 @@ export class ArtifactService {
     sourceArtifactId?: string | null;
     sourceBaseRevision?: number | null;
     preserveUnchangedManagedOwner?: boolean;
+    expectedWorkspaceSha256?: string;
+    unattributedWorkspaceChange?: boolean;
   }): Promise<{ artifact: ArtifactRecord; created: boolean; changed: boolean; preservedManagedOwner?: true }> {
     const pathLockKey = `path:${params.userId}:chat:${params.chatId}:${params.relPath}`;
 
@@ -2257,6 +2272,8 @@ export class ArtifactService {
           lockedArtifactId: targetArtifactId,
           requireMatchingLockedArtifactId: true,
           preserveUnchangedManagedOwner: params.preserveUnchangedManagedOwner,
+          expectedWorkspaceSha256: params.expectedWorkspaceSha256,
+          unattributedWorkspaceChange: params.unattributedWorkspaceChange,
         })
       );
       if ('retryWithArtifactId' in res) {
@@ -4596,6 +4613,7 @@ export class ArtifactService {
         artifactId: `project:${params.projectId}`,
         relPath: safeSubtreeRel ?? params.projectId,
         operationSummary: `Delete project ${params.projectId}`,
+        assertAuthorized: params.assertAuthorized,
         payload: {
           kind: 'delete_project',
           projectId: params.projectId,

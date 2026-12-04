@@ -18,6 +18,7 @@ export const requiredSubcases = {
   browser: {
     B01: [
       'failed built-in startup preserves draft through real-time recovery and retries the same chat',
+      'an unsuccessful first send keeps the new chat and does not enqueue until ready',
       ...['BUILTIN_RULES_UNAVAILABLE', 'BUILTIN_SKILLS_UNAVAILABLE'].map((code) =>
         `${code} keeps an existing chat draft and retries without reset`),
     ],
@@ -27,8 +28,12 @@ export const requiredSubcases = {
       'rejected in-flight send preserves fresh draft and recovers the original with its attachment',
       'a lost accepted response is replayed with the same id and persists one turn',
     ],
-    C04: ['approve-first', 'cancel-first'].map((order) =>
-      `two tabs converge after ${order}, stale competing rejection and reconnect`),
+    C04: [
+      ...['approve-first', 'cancel-first'].map((order) =>
+        `two tabs converge after ${order}, stale competing rejection and reconnect`),
+      'legacy pending permission metadata cannot create a ChatUI-only always-allow choice',
+      'ACP-provided continuous permission and native cancellation forward only their own actions',
+    ],
     C13: [
       'two lost accepted responses reconcile through the authoritative committed receipt',
       'unavailable receipt keeps same id, original attachment, and new draft across chat switches',
@@ -55,7 +60,10 @@ export const requiredSubcases = {
       'does not launch with an invisible rule or overwrite neighboring rules; retry restores the same native session',
       'returns unsent input when the queued first turn cannot assemble the built-in MCP',
       'guards session reset against stale session IDs and retains the old ID on failed replacement',
-      'a second tab can read native approval while changed built-in settings wait for idle',
+      'a second tab can read native approval while changed external MCP settings wait for idle',
+      'refuses a chat without native HTTP MCP support until the runtime can supply all built-ins',
+      'rechecks the registration generation immediately before sending to native ACP',
+      'forwards only native permission choices without rewriting settings',
       ...['initialize', 'session/new', 'session/load', 'session/resume', 'session/set_config_option'].map((phase) =>
         `bounds a stalled ${phase}, releases the child, and allows retry without discarding the saved session`),
     ],
@@ -65,10 +73,14 @@ export const requiredSubcases = {
       'deletion fences a completed turn’s pending workspace and never starts queued prompts for the deleted chat',
       'late child workspace projection keeps same-chat overwrite queued and cancelable',
       'a projector admitted during worker preparation fences the next native prompt and cancellation',
+      'an older native child projects its own write while the new turn awaits approval; unproven files stay unowned',
+      'a delayed child projector never attaches bytes that the newer native turn overwrote',
+      'a location-only child completion cannot claim bytes the newer native turn already wrote',
     ],
     C12: [
       'a stranded journal fails closed and returns already queued input for recovery',
       'a paused ACP turn cannot claim another tab’s managed upload or edit as generated output',
+      'restart replays overlap ownership conservatively from the durable workspace handoff',
       ...[0, 1].map((count) =>
         `recovers a native-completed workspace after abrupt process death with ${count} adopted files`),
     ],
@@ -82,11 +94,15 @@ export const requiredSubcases = {
         `project refresh preserves a ${phase} native job and succeeds after it settles`),
       'a second tab cannot reopen the old ACP session during an in-flight project refresh',
       'project refresh awaits a late background workspace projector without stopping native ACP',
+      ...['invalid built-in skills', 'an Artifact MCP binding failure', 'native ACP replacement rejection'].map((cause) =>
+        `project refresh retains the old session and history after ${cause}`),
+      'a failed first project snapshot cannot become ready without completing the project refresh',
+      'a partially copied project mirror cannot reach the old native session before explicit refresh recovery',
     ],
     S04: [
       'two registration connections use the committed bootstrap state and only one account is the initial admin',
       'closed signup boots once; account creation then requires an authorized admin session',
-      'a refused registration discards provisional directories and seed metadata',
+      'a refused registration discards provisional directories without ever granting built-in permissions',
     ],
   },
 };

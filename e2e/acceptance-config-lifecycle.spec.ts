@@ -1,10 +1,15 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { BUILTIN_STATE_FILENAME, computeSkillDirectoryDigest } from '../server/src/skills/builtin-skills.js';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
 type SetupServer = Awaited<ReturnType<typeof createTestServer>>;
 
-async function setup(page: Page, server: SetupServer, username: string) {
+async function setup(page: Page, server: SetupServer, username: string, prepareProfile?: (userId: string) => void) {
   const { userId, client } = await registerAndSeedAgy(server, username, 'user:' + username);
+  prepareProfile?.(userId);
   const createChat = async (title: string) => {
     const response = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title });
     expect(response.status).toBe(201);
@@ -40,9 +45,22 @@ async function decide(page: Page, trigger: () => Promise<void>, accept: boolean)
 }
 
 test('[K01] scopes a skill to its chat, updates its definition, invokes the native slash command and deletes it explicitly', async ({ page }) => {
-  const server = await createTestServer();
+  const builtinSkillsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-config-required-skills-'));
+  let server: SetupServer | undefined;
   try {
-    const { userId, selected, other, openChat } = await setup(page, server, 'config_skill');
+    const skills: Record<string, { sha256: string | null }> = {};
+    for (const slug of ['docx', 'pdf', 'pptx', 'xlsx']) {
+      const dir = path.join(builtinSkillsDir, slug);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${slug}\ndescription: Test ${slug} handling\n---\nFixture instruction\n`);
+      skills[slug] = { sha256: computeSkillDirectoryDigest(dir) };
+    }
+    fs.writeFileSync(path.join(builtinSkillsDir, '.builtin-skills-manifest.json'), JSON.stringify({ skills }));
+    const app = server = await createTestServer({ builtinSkillsDir });
+    const { userId, selected, other, openChat } = await setup(page, app, 'config_skill', (id) => {
+      const profile = app.ctx.db.getAgyProfile(id)!;
+      fs.writeFileSync(path.join(profile.profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME), JSON.stringify({ disabled: ['docx'] }));
+    });
     const openSkills = async () => {
       await page.getByRole('button', { name: 'このチャットのスキル', exact: true }).click();
       const modal = page.getByRole('dialog', { name: 'このチャットのスキル', exact: true });
@@ -82,7 +100,7 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
     await expect(composer).toHaveValue('/' + slug + ' ');
     await composer.fill('/' + slug + ' Verify this proposal');
     await page.getByRole('button', { name: '送信', exact: true }).click();
-    const messages = () => server.ctx.db.listMessages(userId, selected);
+    const messages = () => app.ctx.db.listMessages(userId, selected);
     await expect.poll(() => messages().find((msg) => msg.role === 'assistant')?.status).toBe('completed');
     expect(messages().find((msg) => msg.role === 'assistant')?.thoughtsText).toContain('Updated acceptance instruction');
     expect(messages().find((msg) => msg.role === 'assistant')?.contentText).toContain('受信メッセージ: "/' + slug + ' Verify this proposal"');
@@ -97,8 +115,22 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
     await openChat(selected);
     modal = await openSkills();
     await expect(modal.getByText('このスコープにスキルはまだありません')).toBeVisible();
+    await modal.getByRole('button', { name: '閉じる', exact: true }).click();
+
+    if ((page.viewportSize()?.width ?? 1280) < 700 && !await page.locator('.sidebar.open').isVisible()) {
+      await page.getByRole('button', { name: 'メニューを開く' }).click();
+    }
+    await page.getByRole('button', { name: /^スキル管理/ }).click();
+    const global = page.getByRole('dialog', { name: 'スキル管理（グローバル）', exact: true });
+    const builtin = global.locator('.skill-list-card').filter({ has: page.getByText('/docx', { exact: true }) });
+    await expect(builtin).toBeVisible();
+    await expect(builtin.getByRole('switch')).toHaveCount(0);
+    await builtin.getByRole('button').click();
+    await expect(global.getByRole('note')).toContainText('常に利用でき');
+    await expect(global.getByRole('switch', { name: 'このスキルを有効にする' })).toHaveCount(0);
   } finally {
-    await server.cleanup();
+    try { await server?.cleanup(); }
+    finally { fs.rmSync(builtinSkillsDir, { recursive: true, force: true }); }
   }
 });
 
@@ -123,6 +155,8 @@ test('[K02] corrects invalid MCP import, discovers a real local tool, and persis
     };
     const name = 'proposal-local';
     let modal = await openMcp();
+    await expect(modal.getByText('内蔵の成果物ツールは常に提供されます。', { exact: false })).toBeVisible();
+    await expect(modal.getByLabel('操作ごとの許可を設定')).toHaveCount(0);
     await modal.getByRole('button', { name: 'JSON 取込', exact: true }).click();
     const config = modal.getByLabel('JSON 設定', { exact: true });
     await config.fill('{ invalid');

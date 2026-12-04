@@ -42,7 +42,7 @@ evidence for the checks below, not for real agy, real iPhone, or minimum RAM.
 | P01 | Reach a document budget limit while normal chat/viewing continue; retry after release | Chromium, WebKit, HTTP and deterministic worker |
 | U01 | Upgrade a released database, reopen its data and edit it without changing its IDs | HTTP, database and filesystem |
 | U02 | Detect an update with unsaved chat, project, Workspace or pin work; survive a missing chunk, and release only drafts for an explicitly deleted chat | Chromium and WebKit |
-| B01 | Open a chat when an enabled built-in cannot be prepared, read remediation, retain unsent input and native session identity, repair the cause, retry the same chat, and reload without restoring an already resubmitted draft | Chromium, WebKit, HTTP/WS, actual installed files and deterministic ACP |
+| B01 | Open a chat when a required built-in cannot be prepared, read remediation, retain unsent input and native session identity, repair the cause, retry the same chat, and reload without restoring an already resubmitted draft | Chromium, WebKit, HTTP/WS, actual installed files and deterministic ACP |
 
 Begin each test title with `[ID] `; for multi-case IDs, keep the exact subcase titles in the matching layer of `requiredSubcases` in `scripts/check-acceptance-report.mjs`. Every tagged result in a required layer must pass
 on the first attempt; a missing ID, skipped case, expected failure, or flaky
@@ -92,6 +92,16 @@ native completion. Late-child projection fences new same-chat native prompts
 once projection is admitted; this is not a guarantee against file changes
 before a late native notification arrives, or of recovery after abruptly
 stopping a detached worker during background-only projection.
+
+When native turns overlap, an Artifact is attributed to a turn only with
+native write evidence tied to that turn and matching the file bytes. Unattributed
+changes remain in the chat workspace with no response owner. Receiving
+a native permission request never causes ChatUI to synthesize another option
+or update the user's native policy. If the requested approval cannot be
+presented before startup, readiness fails with an explicit next action rather
+than sending a fabricated cancellation. An interrupted project mirror remains
+fenced after restart until an explicit refresh repairs it; the old native
+session is not silently replaced.
 
 ## Coverage boundaries
 

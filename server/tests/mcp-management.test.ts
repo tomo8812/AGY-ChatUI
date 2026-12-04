@@ -1584,7 +1584,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(getAgyPermissionRules(lateProfile.profileDir).allow).not.toContain('mcp(perm-sync-mcp/tool_alpha)');
   });
 
-  it('enforces disabledTools before tool discovery and prevents non-owners from mutating shared alwaysAllowTools from chat', async () => {
+  it('enforces external disabledTools before discovery and keeps native decisions out of shared and profile config rows', async () => {
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
@@ -1665,37 +1665,27 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const callDisabledJson = (await callDisabledResp.json()) as { error?: { code: number } };
     expect(callDisabledJson.error?.code).toBe(-32602);
 
-    // Profile server owned by admin gets updated only by admin, while shared server is untouched
     const profileCreate = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
-      name: 'admin-profile-mcp',
-      scope: 'profile',
-      transport: 'http',
-      url: upstreamUrl,
+      name: 'admin-profile-mcp', scope: 'profile', transport: 'http', url: upstreamUrl,
     });
     expect(profileCreate.status).toBe(201);
     const profileId = profileCreate.data.server.id;
 
-    srv.ctx.mcpService.recordToolAlwaysAllowFromChat(memberUserId, 'pre-discovery-shared', 'safe_tool');
-    srv.ctx.mcpService.recordToolAlwaysAllowFromChat(adminUserId, 'pre-discovery-shared', 'safe_tool');
-    expect(JSON.parse(srv.ctx.db.getMcpServerById(sharedId)!.alwaysAllowToolsJson)).toEqual([]);
-
-    srv.ctx.mcpService.recordToolAlwaysAllowFromChat(memberUserId, 'admin-profile-mcp', 'safe_tool');
-    expect(JSON.parse(srv.ctx.db.getMcpServerById(profileId)!.alwaysAllowToolsJson)).toEqual([]);
-
-    srv.ctx.mcpService.recordToolAlwaysAllowFromChat(adminUserId, 'admin-profile-mcp', 'safe_tool');
-    expect(JSON.parse(srv.ctx.db.getMcpServerById(profileId)!.alwaysAllowToolsJson)).toEqual(['safe_tool']);
-
-    // Personal chat allow rule on a shared server stays in member's settings.json without leaking into shared toPublicRecord
+    // Native decisions are fixture state on disk, not mutations of admin data.
     const { addAgyAllowPermissionRule } = await import('../src/acp/profile-settings.js');
     const memberProfile = srv.ctx.db.getAgyProfile(memberUserId)!;
+    const adminProfile = srv.ctx.db.getAgyProfile(adminUserId)!;
     addAgyAllowPermissionRule(memberProfile.profileDir, 'mcp(pre-discovery-shared/safe_tool)');
+    addAgyAllowPermissionRule(memberProfile.profileDir, 'mcp(admin-profile-mcp/member_only)');
+    addAgyAllowPermissionRule(adminProfile.profileDir, 'mcp(admin-profile-mcp/safe_tool)');
+    expect(JSON.parse(srv.ctx.db.getMcpServerById(sharedId)!.alwaysAllowToolsJson)).toEqual([]);
+    expect(JSON.parse(srv.ctx.db.getMcpServerById(profileId)!.alwaysAllowToolsJson)).toEqual([]);
 
     const adminList = await admin.request<{ servers: Array<{ id: string; alwaysAllowTools: string[] }> }>(
-      'GET',
-      '/api/mcp/servers'
+      'GET', '/api/mcp/servers',
     );
-    const sharedFromApi = adminList.data.servers.find((s) => s.id === sharedId);
-    expect(sharedFromApi?.alwaysAllowTools).toEqual([]);
+    expect(adminList.data.servers.find((s) => s.id === sharedId)?.alwaysAllowTools).toEqual([]);
+    expect(adminList.data.servers.find((s) => s.id === profileId)?.alwaysAllowTools).toEqual(['safe_tool']);
 
     // Admin PATCH or startup sync preserves member's personal chat allow rule on pre-discovery-shared
     const patchShared = await admin.request('PATCH', `/api/mcp/servers/${sharedId}`, {

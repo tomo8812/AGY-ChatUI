@@ -178,10 +178,10 @@ describe('Transparent Delivery & User Request Preservation', () => {
       expect(parsed.builtinReadOnly).toBe(true);
     }
 
-    // 3. Explicit user disablement hides built-in `xlsx` while keeping custom `xlsx` visible
+    // 3. A stale legacy disable flag cannot hide the managed built-in or the user's same-name skill.
     writeProfileDisabledBuiltins(profileDir, new Set(['xlsx']));
     const chatHomeDisabled = ensurePerChatHomeDir(profileDir, workspaceDir, builtinSkillsDir, projectSkillsDir);
-    expect(fs.existsSync(path.join(chatHomeDisabled, '.gemini', 'config', 'skills', 'xlsx'))).toBe(false);
+    expect(fs.readFileSync(path.join(chatHomeDisabled, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain('BUILTIN_XLSX_V2');
     expect(
       fs.readFileSync(path.join(chatHomeDisabled, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md'), 'utf8'),
     ).toContain('CUSTOM_GLOBAL_XLSX');
@@ -422,7 +422,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     );
   });
 
-  it('fails loudly when built-in MCP is enabled but ACP reports mcpCapabilities.http === false, and succeeds when user disables built-in MCP', async () => {
+  it('[B01] refuses a chat without native HTTP MCP support until the runtime can supply all built-ins', async () => {
     const prevEnv = process.env.MOCK_ACP_DISABLE_HTTP_MCP;
     process.env.MOCK_ACP_DISABLE_HTTP_MCP = '1';
     cleanups.push(() => {
@@ -446,8 +446,14 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(retryEnabled.status).toBe(503);
     expect(retryEnabled.data.error).toBe('BUILTIN_MCP_STARTUP_FAILED');
 
-    // Once user disables built-in MCP, session starts cleanly without sending unsupported HTTP MCP registration
-    srv.ctx.db.setBuiltinMcpSettings(`profile:${userId}`, { enabled: false, disabledTools: null });
+    // An older client's off switch must not convert missing support into readiness.
+    const cannotDisable = await alice.request('PUT', '/api/mcp/builtin-artifact', {
+      scope: 'chat', id: chatId, enabled: false, disabledTools: null,
+    });
+    expect(cannotDisable.status).toBeGreaterThanOrEqual(400);
+    const failedAgain = await alice.request('POST', `/api/chats/${chatId}/session/retry`, {});
+    expect(failedAgain.status).toBe(503);
+    delete process.env.MOCK_ACP_DISABLE_HTTP_MCP;
     const retryDisabled = await alice.request<{ chat: { acpSessionId: string | null } }>(
       'POST',
       `/api/chats/${chatId}/session/retry`,
@@ -474,7 +480,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     fs.unlinkSync(resource);
     type Startup = { chat: { id: string; acpSessionId: string | null }; builtinReadinessError: { code: string; message: string } | undefined };
     const created = await alice.request<Startup>('POST', '/api/chats', { title: 'Packaged skills' });
-    expect(created.status).toBe(201);
+    expect(created.status).toBe(503);
     expect(created.data.chat.acpSessionId).toBeNull();
     expect(created.data.builtinReadinessError).toMatchObject({ code: 'BUILTIN_SKILLS_UNAVAILABLE', message: expect.stringContaining('再試行') });
     const chatPath = `/api/chats/${created.data.chat.id}`;
@@ -549,7 +555,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(retried.status).toBe(200);
   });
 
-  it('[B01] a second tab can read native approval while changed built-in settings wait for idle', async () => {
+  it('[B01] a second tab can read native approval while changed external MCP settings wait for idle', async () => {
     const srv = await createTestServer();
     cleanups.push(() => srv.cleanup());
     const { client: alice, userId } = await registerAndSeedAgy(srv, 'builtin_hot', 'user:builtin-hot@gmail.com');
@@ -566,10 +572,10 @@ describe('Transparent Delivery & User Request Preservation', () => {
     let initialReload: Awaited<ReturnType<typeof other.request<{ pendingPermissions: Array<{ id: string }> }>>> | undefined;
     let pendingReload: Promise<unknown> | undefined;
     try {
-      const toggle = await alice.request('PUT', '/api/mcp/builtin-artifact', {
-        scope: 'chat', id, enabled: false, disabledTools: null,
+      const registered = await alice.request('POST', '/api/mcp/servers', {
+        scope: 'chat', chatId: id, name: 'external_pending', transport: 'stdio', command: 'node', args: [],
       });
-      expect(toggle.status).toBe(200);
+      expect(registered.status).toBe(201);
       pendingReload = other.request<{ pendingPermissions: Array<{ id: string }> }>('GET', url).then((res) => { initialReload = res; });
       // The UI must be able to obtain approval controls before the native run ends.
       await vi.waitFor(() => expect(initialReload?.data.pendingPermissions).toHaveLength(1));
@@ -585,6 +591,60 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(ready.status).toBe(200);
     expect(ready.data.chat.acpSessionId).toBe(acpSessionId);
     expect(ready.data.builtinReadinessError).toBeUndefined();
+  });
+
+  it('[B01] rechecks the registration generation immediately before sending to native ACP', async () => {
+    const srv = await createTestServer();
+    cleanups.push(() => srv.cleanup());
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'dispatch_generation');
+    await alice.connectWs();
+    const { data: { chat } } = await alice.request<{ chat: { id: string; workspaceDir: string; acpSessionId: string } }>(
+      'POST', '/api/chats', {},
+    );
+    const url = `/api/chats/${chat.id}`;
+    const first = await alice.request<{ run: { id: string } }>('POST', `${url}/messages`, {
+      text: 'Keep earlier native child active [MULTI_TURN_BG] [GATED_CHILD]',
+    });
+    const finished = (runId: string) => alice.waitForFrame((frame) => frame.kind === 'event' &&
+      frame.event?.type === 'run.finished' && frame.event?.runId === runId);
+    await finished(first.data.run.id);
+    expect(srv.ctx.acp.hasChatWorkerActivity(userId, chat.id)).toBe(true);
+
+    const selected = Promise.withResolvers<void>();
+    const dispatch = Promise.withResolvers<void>();
+    const manager = srv.ctx.acp as unknown as {
+      getOrStartWorker(user: string, id: string, signal?: AbortSignal): Promise<unknown>;
+    };
+    const getWorker = manager.getOrStartWorker.bind(manager);
+    vi.spyOn(manager, 'getOrStartWorker').mockImplementationOnce(async (...args) => {
+      const worker = await getWorker(...args);
+      selected.resolve();
+      await dispatch.promise;
+      return worker;
+    });
+
+    try {
+      const second = await alice.request<{ run: { id: string } }>('POST', `${url}/messages`, {
+        text: 'Inspect actual delivered registrations [MCP_INSPECT_ALL]',
+      });
+      expect(second.status).toBe(202);
+      await selected.promise;
+      const added = await alice.request('POST', '/api/mcp/servers', {
+        scope: 'chat', chatId: chat.id, name: 'external_current', transport: 'stdio', command: 'node', args: [],
+      });
+      expect(added.status).toBe(201);
+      expect(srv.ctx.acp.hasChatWorkerActivity(userId, chat.id)).toBe(true);
+      dispatch.resolve();
+      fs.writeFileSync(path.join(chat.workspaceDir, '.acceptance-child-release'), '');
+      const completion = (await finished(second.data.run.id)).event!.payload as { message: { contentText: string } };
+      const inventory = JSON.parse(completion.message.contentText.split('MCP_SERVERS_ALL:')[1]) as Array<{ name: string }>;
+      expect(inventory.map((entry) => entry.name)).toEqual(['agy_artifact', 'external_current']);
+      expect(srv.ctx.db.getChat(userId, chat.id)?.acpSessionId).toBe(chat.acpSessionId);
+    } finally {
+      dispatch.resolve();
+      fs.writeFileSync(path.join(chat.workspaceDir, '.acceptance-child-release'), '');
+      alice.closeWs();
+    }
   });
 
   it('does not evict valid HTML draft preview tokens on GET when preview cache is at exact capacity (64)', async () => {

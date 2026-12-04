@@ -167,6 +167,8 @@ export type MessageActivity =
 export interface ArtifactSyncWarnings {
   paths: string[];
   hasOtherFailures: boolean;
+  unattributedPaths?: string[];
+  hasOtherUnattributed?: boolean;
 }
 
 export interface MessageRecord {

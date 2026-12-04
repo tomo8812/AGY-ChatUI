@@ -10,7 +10,6 @@ import type { McpCapabilities, McpServer } from '@agentclientprotocol/sdk';
 import {
   BUILTIN_ARTIFACT_MCP_NAME,
   BUILTIN_ARTIFACT_TOOLS,
-  effectiveBuiltinMcpPolicy,
   type BuiltinArtifactMcpServer,
   type BuiltinMcpBinding,
 } from './builtin-artifact-mcp.js';
@@ -18,7 +17,6 @@ import { resolveHostExecutable } from '../acp/env-isolation.js';
 import {
   formatMcpPermissionRule,
   getAgyPermissionRules,
-  seedMcpServerDefaultAlwaysAllowRules,
   syncMcpServerAlwaysAllowRules,
 } from '../acp/profile-settings.js';
 import { decryptSmallSecret, encryptSmallSecret } from '../auth/password.js';
@@ -1062,12 +1060,9 @@ export class McpService {
     await this.builtin?.shutdown();
   }
 
-  isBuiltinArtifactServerEnabled(binding: BuiltinMcpBinding): boolean {
-    return this.builtin?.isEnabledForChat(binding) ?? false;
-  }
-
   async bindBuiltinArtifactServer(binding: BuiltinMcpBinding) {
-    return this.builtin?.bind(binding);
+    if (!this.builtin) throw new Error('内蔵 Artifact MCP を起動できません。管理者に再デプロイを依頼してください。');
+    return this.builtin.bind(binding);
   }
 
   private decryptRecord(encrypted: string | null): Record<string, string> {
@@ -1259,6 +1254,10 @@ export class McpService {
                   formatMcpPermissionRule(BUILTIN_ARTIFACT_MCP_NAME, tool)
                 )
               : undefined;
+          // A same-name external config still registers normally, but may not
+          // write native decisions for the fixed built-in tool names.
+          const externalTools = (tools: string[]) =>
+            preserveBuiltinRules ? tools.filter((tool) => !Object.hasOwn(BUILTIN_ARTIFACT_TOOLS, tool)) : tools;
           if (rows.length === 0) {
             syncMcpServerAlwaysAllowRules({
               profileDirs: [profile.profileDir],
@@ -1273,7 +1272,7 @@ export class McpService {
           // Never pick a winner by name when multiple same-name servers (e.g. shared + profile) are enabled:
           // only tools agreed upon by ALL enabled same-name servers are synced as always-allow so ChatUI never
           // implicitly broadens permissions across colliding registrations, and user-authored native rules are preserved.
-          const perRowAlwaysAllow = rows.map((row) => this.computeEffectiveAlwaysAllowTools(row));
+          const perRowAlwaysAllow = rows.map((row) => externalTools(this.computeEffectiveAlwaysAllowTools(row)));
           const perRowSets = perRowAlwaysAllow.map((list) => new Set(list));
           const desiredAlwaysAllow =
             rows.length === 1
@@ -1313,7 +1312,7 @@ export class McpService {
             serverName: name,
             alwaysAllowTools: desiredAlwaysAllow,
             explicitlyGrantedTools,
-            revokeTools: Array.from(revokeSet),
+            revokeTools: externalTools(Array.from(revokeSet)),
             preserveRules: preserveBuiltinRules,
             clearExistingForServer: false,
             removeAllForServer: false,
@@ -1349,59 +1348,6 @@ export class McpService {
     });
   }
 
-  private seedBuiltinMcpDefaultAlwaysAllow(
-    profileDir: string,
-    matchedProfile: { userId: string; profileDir: string } | undefined,
-    policyOverride?: { enabled: boolean; disabledTools: string[] }
-  ): void {
-    if (!this.builtin || !profileDir) return;
-    const dirSeedKey = `builtin_mcp_always_allow_seeded:dir:${path.resolve(profileDir)}`;
-    const userSeedKey = matchedProfile
-      ? `builtin_mcp_always_allow_seeded:user:${matchedProfile.userId}`
-      : null;
-
-    const prevUserVal = userSeedKey ? this.db.getAppValue(userSeedKey) : null;
-    const prevDirVal = this.db.getAppValue(dirSeedKey);
-    if (prevUserVal || prevDirVal) {
-      if (userSeedKey && !prevUserVal) {
-        this.db.setAppValue(userSeedKey, '1');
-      }
-      if (!prevDirVal) {
-        this.db.setAppValue(dirSeedKey, '1');
-      }
-      return;
-    }
-
-    const policy = policyOverride ?? effectiveBuiltinMcpPolicy(this.db, matchedProfile?.userId ?? '');
-    if (!policy.enabled) {
-      return;
-    }
-
-    const disabledSet = new Set(policy.disabledTools);
-    const toolsToSeed = Object.keys(BUILTIN_ARTIFACT_TOOLS).filter((tool) => !disabledSet.has(tool));
-    if (toolsToSeed.length === 0) {
-      return;
-    }
-
-    this.db.withAgyProfileSettingsWrite(() => {
-      seedMcpServerDefaultAlwaysAllowRules({
-        profileDir,
-        serverName: BUILTIN_ARTIFACT_MCP_NAME,
-        tools: toolsToSeed,
-      });
-    });
-
-    this.db.setAppValue(dirSeedKey, '1');
-    if (userSeedKey) {
-      this.db.setAppValue(userSeedKey, '1');
-    }
-  }
-
-  discardProvisionalProfileSeed(profileDir: string): void {
-    // A registration that never committed has no user-level marker.
-    this.db.deleteAppValue(`builtin_mcp_always_allow_seeded:dir:${path.resolve(profileDir)}`);
-  }
-
   syncAllSharedMcpPermissionsToProfile(profileDir: string): void {
     if (!profileDir) return;
     const matchedProfile = this.db.listAgyProfiles().find((p) => p.profileDir === profileDir);
@@ -1417,43 +1363,24 @@ export class McpService {
                   formatMcpPermissionRule(BUILTIN_ARTIFACT_MCP_NAME, tool)
                 )
               : undefined;
+          const externalTools = (tools: string[]) =>
+            preserveRules ? tools.filter((tool) => !Object.hasOwn(BUILTIN_ARTIFACT_TOOLS, tool)) : tools;
           syncMcpServerAlwaysAllowRules({
             profileDirs: [profileDir],
             serverName: row.name,
-            alwaysAllowTools: this.computeEffectiveAlwaysAllowTools(row),
-            revokeTools: parseArgsJson(row.disabledToolsJson),
+            alwaysAllowTools: externalTools(this.computeEffectiveAlwaysAllowTools(row)),
+            revokeTools: externalTools(parseArgsJson(row.disabledToolsJson)),
             preserveRules,
             removeAllForServer: !row.enabled,
           });
         }
       });
-      this.seedBuiltinMcpDefaultAlwaysAllow(profileDir, undefined);
       return;
     }
 
     const allRows = this.db.listMcpServersForAdmin(matchedProfile.userId);
     const serverNames = allRows.map((row) => row.name);
     this.syncEffectiveServerNamesForProfiles(serverNames, [matchedProfile]);
-    this.seedBuiltinMcpDefaultAlwaysAllow(profileDir, matchedProfile);
-  }
-
-  recordToolAlwaysAllowFromChat(userId: string, serverName: string, toolName: string): void {
-    const cleanServer = serverName.trim();
-    const cleanTool = toolName.trim();
-    if (!cleanServer || !cleanTool) return;
-    const rows = this.db
-      .listEffectiveMcpServersForUser(userId)
-      .filter((r) => r.name === cleanServer && r.scope === 'profile' && r.ownerUserId === userId);
-    for (const row of rows) {
-      const curAlways = parseArgsJson(row.alwaysAllowToolsJson);
-      if (!curAlways.includes(cleanTool)) {
-        const nextAlways = [...curAlways, cleanTool];
-        this.db.updateMcpServer(row.id, {
-          alwaysAllowToolsJson: JSON.stringify(nextAlways),
-        });
-        this.emitUpdated(row.scope, row.ownerUserId, row.id);
-      }
-    }
   }
 
   private toPublicRecord(row: StoredMcpServerRow): McpServerRecord {
@@ -1592,49 +1519,6 @@ export class McpService {
       throw new McpValidationError('CHAT_NOT_FOUND', '対象チャットが見つかりません。', 404);
     }
     return { ownerUserId: adminUserId, projectId: null, chatId: cid };
-  }
-
-  getBuiltinSettings(adminUserId: string, scope: McpScope, id?: string) {
-    const target = this.resolveScopeTarget(adminUserId, scope, scope === 'project' ? id : null, scope === 'chat' ? id : null);
-    const key = scope === 'shared' ? 'shared' : `${scope}:${target.projectId ?? target.chatId ?? adminUserId}`;
-    const chat = target.chatId ? this.db.getChat(adminUserId, target.chatId) : null;
-    const effective = effectiveBuiltinMcpPolicy(this.db, adminUserId, target.projectId ?? chat?.projectId, target.chatId);
-    return {
-      ...this.db.getBuiltinMcpSettings(key),
-      effective,
-      tools: Object.entries(BUILTIN_ARTIFACT_TOOLS).map(([name, label]) => ({ name, label })),
-    };
-  }
-
-  updateBuiltinSettings(
-    adminUserId: string, scope: McpScope, id: string | undefined,
-    settings: { enabled: boolean | null; disabledTools: string[] | null }
-  ) {
-    const target = this.resolveScopeTarget(adminUserId, scope, scope === 'project' ? id : null, scope === 'chat' ? id : null);
-    if (settings.disabledTools?.some((name) => !Object.hasOwn(BUILTIN_ARTIFACT_TOOLS, name))) {
-      throw new McpValidationError('INVALID_INPUT', '不明な操作が指定されました。');
-    }
-    const key = scope === 'shared' ? 'shared' : `${scope}:${target.projectId ?? target.chatId ?? adminUserId}`;
-    this.db.setBuiltinMcpSettings(key, settings);
-    const affectedProfiles =
-      scope === 'shared'
-        ? this.db.listAgyProfiles()
-        : this.db.listAgyProfiles().filter((p) => p.userId === target.ownerUserId);
-    for (const profile of affectedProfiles) {
-      if (!profile.profileDir) continue;
-      const chat = target.chatId ? this.db.getChat(profile.userId, target.chatId) : null;
-      const effective = effectiveBuiltinMcpPolicy(
-        this.db,
-        profile.userId,
-        target.projectId ?? chat?.projectId,
-        target.chatId
-      );
-      if (effective.enabled) {
-        this.seedBuiltinMcpDefaultAlwaysAllow(profile.profileDir, profile, effective);
-      }
-    }
-    this.emitUpdated(scope, target.ownerUserId, 'builtin-artifact');
-    return { scope, ...target };
   }
 
   listServersForAdmin(

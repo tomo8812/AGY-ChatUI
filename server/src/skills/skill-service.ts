@@ -22,9 +22,7 @@ import {
   LEGACY_BUILTIN_SYNC_MARKER,
   migrateLegacySyncedBuiltins,
   readBuiltinSkillsCatalog,
-  readProfileDisabledBuiltins,
   skillsUnavailable,
-  writeProfileDisabledBuiltins,
 } from './builtin-skills.js';
 
 const PROJECT_SYNC_MARKER = '.agy-project-skill';
@@ -375,10 +373,6 @@ export class SkillService {
     const seenCustom = new Set<string>();
     const builtinCatalog =
       scope === 'global' ? readBuiltinSkillsCatalog(this.config.builtinSkillsDir) : new Map();
-    const disabledBuiltins =
-      scope === 'global' && roots.profileDir
-        ? readProfileDisabledBuiltins(roots.profileDir)
-        : new Set<string>();
 
     // Always include cataloged Built-in skills first (never excluded by same-name Custom skills)
     if (scope === 'global' && builtinCatalog.size > 0) {
@@ -400,7 +394,7 @@ export class SkillService {
               origin: 'builtin',
               projectId: null,
               chatId: null,
-              enabled: !disabledBuiltins.has(slug),
+              enabled: true,
               disableModelInvocation: parsed.disableModelInvocation,
               resourceCount: resources.length,
               updatedAt: Math.floor(stat.mtimeMs),
@@ -518,15 +512,12 @@ export class SkillService {
     // Check Built-in first when origin is 'builtin' or unspecified
     if (params.origin !== 'custom' && params.scope === 'global' && builtinCatalog.has(slug)) {
       const builtin = builtinCatalog.get(slug)!;
-      const disabledBuiltins = roots.profileDir
-        ? readProfileDisabledBuiltins(roots.profileDir)
-        : new Set<string>();
       return {
         scope: 'global',
         slug,
         roots,
         skillDir: builtin.dir,
-        enabled: !disabledBuiltins.has(slug),
+        enabled: true,
         storageKind: 'builtin',
         origin: 'builtin',
       };
@@ -906,42 +897,11 @@ export class SkillService {
     const found = this.findSkillDir(userId, params);
 
     if (found.origin === 'builtin') {
-      if (!found.roots.profileDir) {
-        throw new SkillValidationError('PROFILE_NOT_FOUND', 'Antigravityプロファイルが見つかりません。', 404);
-      }
-      const disabledSet = readProfileDisabledBuiltins(found.roots.profileDir);
-      if (params.enabled) {
-        disabledSet.delete(found.slug);
-      } else {
-        disabledSet.add(found.slug);
-      }
-      writeProfileDisabledBuiltins(found.roots.profileDir, disabledSet);
-
-      const detail = this.buildDetailFromDir({
-        scope: params.scope,
-        slug: found.slug,
-        roots: found.roots,
-        skillDir: found.skillDir,
-        enabled: params.enabled,
-        storageKind: 'builtin',
-        origin: 'builtin',
-      });
-
-      this.hub.emitDurable({
-        userId,
-        type: 'skills.updated',
-        projectId: null,
-        chatId: null,
-        payload: {
-          scope: params.scope,
-          slug: found.slug,
-          enabled: params.enabled,
-          projectId: null,
-          chatId: null,
-        },
-      });
-
-      return { detail, affectedProjectChatIds: [] };
+      throw new SkillValidationError(
+        'BUILTIN_SKILL_READONLY',
+        '内蔵スキルは常に利用可能です。有効・無効の設定は変更できません。',
+        403
+      );
     }
 
     const dstDir = params.enabled

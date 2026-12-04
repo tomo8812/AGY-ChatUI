@@ -101,6 +101,102 @@ for (const order of ['approve-first', 'cancel-first'] as const) {
   });
 }
 
+const permissionCard = (page: Page) => page.getByRole('region', { name: 'ツール実行の承認待ち' });
+const permissionEndpoint = /\/permissions\/[^/]+$/;
+
+test('[C04] legacy pending permission metadata cannot create a ChatUI-only always-allow choice', async ({ page, context }) => {
+  const server = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const { client, userId } = await registerAndSeedAgy(server, 'acceptance_session', 'user:acceptance-session@gmail.com');
+    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Native options only' });
+    await openChat(page, server.baseUrl, chat.id);
+    await send(page, 'Wait for an ACP decision [PERMISSION]');
+    await expect(permissionCard(page)).toBeVisible();
+
+    const previousClient = await context.newPage();
+    try {
+      const legacyRule = 'legacy-mcp:safe-fetch';
+      const legacyPermission = (permission: Record<string, unknown>) => ({ ...permission, alwaysAllowRule: legacyRule });
+      const applyLegacyEvent = (event: { type: string; payload?: { permission?: Record<string, unknown> } }) => {
+        if (event.type !== 'permission.requested' || !event.payload?.permission) return event;
+        return { ...event, payload: { ...event.payload, permission: legacyPermission(event.payload.permission) } };
+      };
+      // Simulate pending JSON persisted/emitted by an old ChatUI while preserving
+      // the ACP options and real server effect for the actor's response.
+      await previousClient.routeWebSocket((url) => url.pathname === '/api/ws', (socket) => {
+        const upstream = socket.connectToServer();
+        upstream.onMessage((wire) => {
+          const frame = JSON.parse(String(wire));
+          if (frame.kind === 'event') frame.event = applyLegacyEvent(frame.event);
+          if (frame.kind === 'hello') frame.events = frame.events.map(applyLegacyEvent);
+          socket.send(JSON.stringify(frame));
+        });
+      });
+      await previousClient.route((url) => url.pathname === `/api/chats/${chat.id}`, async (route) => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const response = await route.fetch();
+        const detail = await response.json();
+        detail.pendingPermissions = detail.pendingPermissions?.map(legacyPermission);
+        await route.fulfill({ response, json: detail });
+      });
+      const loadedLegacy = previousClient.waitForResponse((response) => response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === `/api/chats/${chat.id}`);
+      await openChat(previousClient, server.baseUrl, chat.id);
+      expect((await (await loadedLegacy).json()).pendingPermissions).toEqual([
+        expect.objectContaining({ alwaysAllowRule: legacyRule }),
+      ]);
+      const card = permissionCard(previousClient);
+      await expect(card.getByRole('button')).toHaveText(['今回のみ許可', '拒否', 'キャンセル']);
+      await expect(card).not.toContainText(legacyRule);
+      const accepted = waitForPost(previousClient, permissionEndpoint);
+      await card.getByRole('button', { name: '今回のみ許可', exact: true }).click();
+      const response = await accepted;
+      expect(response.ok()).toBe(true);
+      expect(response.request().postDataJSON()).toEqual({ optionId: 'allow_once', clientId: expect.any(String) });
+      await expect(permissionCard(page)).toHaveCount(0);
+      await expect.poll(() => Boolean(server.ctx.db.findArtifactByRelPath(userId, chat.id, 'created-by-tool.md'))).toBe(true);
+    } finally {
+      await previousClient.close();
+    }
+  } finally {
+    await server.cleanup();
+  }
+});
+
+test('[C04] ACP-provided continuous permission and native cancellation forward only their own actions', async ({ page }) => {
+  const server = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const { client, userId } = await registerAndSeedAgy(server, 'acceptance_session', 'user:acceptance-session@gmail.com');
+    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'ACP-owned permission' });
+    await openChat(page, server.baseUrl, chat.id);
+    const card = permissionCard(page);
+    await send(page, 'Choose an option from ACP [NATIVE_ALWAYS] [MCP_PERMISSION]');
+    await expect(card.getByRole('button')).toHaveText(['今回のみ許可', 'ACP が提示した継続許可', '拒否', 'キャンセル']);
+
+    const accepted = waitForPost(page, permissionEndpoint);
+    await card.getByRole('button', { name: 'ACP が提示した継続許可', exact: true }).click();
+    const response = await accepted;
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toEqual({ optionId: 'allow_native_persist', clientId: expect.any(String) });
+    expect((await response.json()).permission.selectedOptionId).toBe('allow_native_persist');
+    await expect(page.locator('.assistant-markdown').getByText('MCP許可応答: optionId=allow_native_persist', { exact: true })).toBeVisible();
+    await expect.poll(() => server.ctx.db.listMessages(userId, chat.id).filter((m) => m.role === 'assistant').at(-1)?.status).toBe('completed');
+
+    await send(page, 'Cancel the pending native request [MCP_PERMISSION]');
+    await expect(card.getByRole('button')).toHaveText(['今回のみ許可', '拒否', 'キャンセル']);
+    const cancelled = waitForPost(page, permissionEndpoint);
+    await card.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    const cancelResponse = await cancelled;
+    expect(cancelResponse.ok()).toBe(true);
+    expect(cancelResponse.request().postDataJSON()).toEqual({ cancel: true, clientId: expect.any(String) });
+    expect((await cancelResponse.json()).permission.status).toBe('cancelled');
+    await expect(card).toHaveCount(0);
+    await expect(page.locator('.assistant-markdown').getByText('MCP許可キャンセル: cancelled', { exact: true })).toBeVisible();
+  } finally {
+    await server.cleanup();
+  }
+});
+
 test('[C05] failed restore retains history and old reset cannot replace another tab’s recovery', async ({ page, context }) => {
   const server = await createTestServer({ installDocRuntime: 'off' });
   try {

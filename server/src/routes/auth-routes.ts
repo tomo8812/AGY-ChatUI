@@ -166,11 +166,6 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
     const discardUnregisteredDirectories = () => {
       discardProvisionalUserDirs(roots,
         (err) => req.log.warn({ err }, 'Could not clean up a provisional registration directory'));
-      try {
-        mcpService?.discardProvisionalProfileSeed(path.join(config.profilesRoot, userId, 'agy-home'));
-      } catch (err) {
-        req.log.warn({ err }, 'Could not clean up provisional registration metadata');
-      }
     };
     let result: ReturnType<AppDatabase['registerUser']>;
     try {

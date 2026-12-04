@@ -473,26 +473,12 @@ const PermissionCard: React.FC<{
   const [notice, setNotice] = useState<string | null>(null);
 
   const isQuestion = perm.toolCall.toolCallId.startsWith('interaction_');
-  const allowOption = perm.options.find((o) => o.kind.startsWith('allow') && o.kind !== 'allow_always');
-  const hasNativeAlwaysOption = perm.options.some((o) => o.kind === 'allow_always');
-  const hasRejectOption = perm.options.some((o) => o.kind.startsWith('reject'));
-  const showAlwaysAllowButton =
-    !isQuestion &&
-    !hasNativeAlwaysOption &&
-    Boolean(allowOption) &&
-    hasRejectOption &&
-    Boolean(perm.alwaysAllowRule);
-
-  const handleAction = async (optionId?: string, cancel?: boolean, alwaysAllow?: boolean) => {
+  // The permission options and any persistence they imply belong to ACP.
+  const handleAction = async (action: { optionId: string } | { cancel: true }) => {
     setBusy(true);
     setNotice(null);
     try {
-      const res = await api.resolvePermission(perm.chatId, perm.id, {
-        optionId: optionId ?? null,
-        alwaysAllow: Boolean(alwaysAllow),
-        cancel: Boolean(cancel),
-        clientId,
-      });
+      const res = await api.resolvePermission(perm.chatId, perm.id, { ...action, clientId });
       onResolved(res.permission);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ALREADY_RESOLVED') {
@@ -531,7 +517,7 @@ const PermissionCard: React.FC<{
                 type="button"
                 disabled={busy}
                 className="btn btn-question-option"
-                onClick={() => void handleAction(opt.optionId, false, false)}
+                onClick={() => void handleAction({ optionId: opt.optionId })}
               >
                 {opt.name}
               </button>
@@ -545,7 +531,7 @@ const PermissionCard: React.FC<{
               type="button"
               disabled={busy}
               className="btn btn-secondary btn-sm"
-              onClick={() => void handleAction(opt.optionId, false, false)}
+              onClick={() => void handleAction({ optionId: opt.optionId })}
             >
               {opt.name}
             </button>
@@ -554,7 +540,7 @@ const PermissionCard: React.FC<{
             type="button"
             disabled={busy}
             className="btn btn-ghost btn-sm"
-            onClick={() => void handleAction(undefined, true, false)}
+            onClick={() => void handleAction({ cancel: true })}
           >
             キャンセル
           </button>
@@ -589,13 +575,6 @@ const PermissionCard: React.FC<{
         <pre className="tool-json">{JSON.stringify(perm.toolCall.rawInput, null, 2)}</pre>
       )}
 
-      {showAlwaysAllowButton && perm.alwaysAllowRule && (
-        <div className="permission-rule-preview muted-xs">
-          <span>常に許可の登録対象:</span>
-          <code className="inline-code">{perm.alwaysAllowRule}</code>
-        </div>
-      )}
-
       <div className="permission-actions">
         {perm.options.map((opt) => {
           const isReject = opt.kind.startsWith('reject');
@@ -605,28 +584,17 @@ const PermissionCard: React.FC<{
               type="button"
               disabled={busy}
               className={`btn btn-sm ${isReject ? 'btn-danger-outline' : 'btn-primary'}`}
-              onClick={() => void handleAction(opt.optionId, false, opt.kind === 'allow_always')}
+              onClick={() => void handleAction({ optionId: opt.optionId })}
             >
               {opt.name}
             </button>
           );
         })}
-        {showAlwaysAllowButton && allowOption && (
-          <button
-            type="button"
-            disabled={busy}
-            className="btn btn-secondary btn-sm"
-            title={perm.alwaysAllowRule ? `次回から確認せず許可 (${perm.alwaysAllowRule})` : undefined}
-            onClick={() => void handleAction(allowOption.optionId, false, true)}
-          >
-            常に許可
-          </button>
-        )}
         <button
           type="button"
           disabled={busy}
           className="btn btn-ghost btn-sm"
-          onClick={() => void handleAction(undefined, true, false)}
+          onClick={() => void handleAction({ cancel: true })}
         >
           キャンセル
         </button>
@@ -1463,14 +1431,27 @@ const MessageRow: React.FC<{
 
           {msg.artifactSyncWarnings && (
             <div className="error-box" role="status" aria-label="成果物の取り込みについて">
-              <div>一部の成果物を取り込めませんでした。</div>
-              {msg.artifactSyncWarnings.paths.length > 0 && (
-                <ul>{msg.artifactSyncWarnings.paths.map((name) => <li key={name}>{name}</li>)}</ul>
+              {(msg.artifactSyncWarnings.paths.length > 0 || msg.artifactSyncWarnings.hasOtherFailures) && (
+                <>
+                  <div>一部の成果物を取り込めませんでした。</div>
+                  {msg.artifactSyncWarnings.paths.length > 0 && (
+                    <ul>{msg.artifactSyncWarnings.paths.map((name) => <li key={name}>{name}</li>)}</ul>
+                  )}
+                  {msg.artifactSyncWarnings.hasOtherFailures && msg.artifactSyncWarnings.paths.length > 0 && (
+                    <div>名前が表示されていないファイルもあります。</div>
+                  )}
+                  <div>必要なファイルが見当たらない場合は、次のメッセージで再生成を依頼してください。</div>
+                </>
               )}
-              {msg.artifactSyncWarnings.hasOtherFailures && msg.artifactSyncWarnings.paths.length > 0 && (
-                <div>名前が表示されていないファイルもあります。</div>
+              {((msg.artifactSyncWarnings.unattributedPaths?.length ?? 0) > 0 || msg.artifactSyncWarnings.hasOtherUnattributed) && (
+                <>
+                  <div>並行作業中に変更元を特定できなかったファイルは、この回答に紐づけていません。作業フォルダで確認できます。</div>
+                  {(msg.artifactSyncWarnings.unattributedPaths?.length ?? 0) > 0 && (
+                    <ul>{msg.artifactSyncWarnings.unattributedPaths!.map((name) => <li key={name}>{name}</li>)}</ul>
+                  )}
+                  {msg.artifactSyncWarnings.hasOtherUnattributed && <div>名前が表示されていないファイルもあります。</div>}
+                </>
               )}
-              <div>必要なファイルが見当たらない場合は、次のメッセージで再生成を依頼してください。</div>
             </div>
           )}
 

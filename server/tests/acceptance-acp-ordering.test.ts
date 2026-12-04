@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { createApp, type AppContext } from '../src/app.js';
 import { createTestServer, registerAndSeedAgy, TestApiClient, type RecordedWsFrame } from './helpers/test-harness.js';
 
 type Event = {
@@ -473,7 +474,9 @@ it('[W04] project refresh awaits a late background workspace projector without s
     const refreshed = await client.request('POST', chatUrl + '/sync-project', {});
     expect(refreshed.status).toBe(200);
     expect(server.ctx.db.getArtifact(userId, late.id)?.runId).toBe(run.data.run.id);
-    expect(server.ctx.db.getChat(userId, chatId)?.acpSessionId).toBeNull();
+    const replacementSessionId = server.ctx.db.getChat(userId, chatId)?.acpSessionId;
+    expect(replacementSessionId).toBeTruthy();
+    expect(replacementSessionId).not.toBe(sessionId);
   } finally {
     release();
     probe.mockRestore();
@@ -643,6 +646,244 @@ it('[C07] a projector admitted during worker preparation fences the next native 
     getProbe.mockRestore();
     fenceProbe.mockRestore();
     ingestProbe.mockRestore();
+    client.closeWs();
+    await server.cleanup();
+  }
+});
+
+it('[C07] an older native child projects its own write while the new turn awaits approval; unproven files stay unowned', async () => {
+  const server = await createTestServer({ installDocRuntime: 'off', maxAcpPerUser: 1, maxConcurrentAcp: 1 });
+  const { client, userId } = await registerAndSeedAgy(server, 'overlap_owner', 'user:overlap@example.test');
+  try {
+    await client.connectWs({ clientId: 'overlap-primary' });
+    const created = await client.request<{ chat: { id: string; workspaceDir: string } }>('POST', '/api/chats', {});
+    expect(created.status).toBe(201);
+    const { chat } = created.data;
+    const chatUrl = '/api/chats/' + chat.id;
+    type Accepted = { run: { id: string }; assistantMessage: { id: string } };
+    const parentA = await client.request<Accepted>('POST', chatUrl + '/messages', {
+      text: 'Start older child [MULTI_TURN_BG] [GATED_CHILD] [ACCEPTANCE_OVERLAP_WORKSPACE]',
+    });
+    expect(parentA.status).toBe(202);
+    await waitRun(client, 'run.finished', parentA.data.run.id);
+    await vi.waitFor(() => expect(server.ctx.db.hasPendingWorkspaceHandoff(userId, chat.id)).toBe(false));
+
+    const parentB = await client.request<Accepted>('POST', chatUrl + '/messages', { text: 'Await approval [PERMISSION]' });
+    expect(parentB.status).toBe(202);
+    const approval = (await waitRun(client, 'permission.requested', parentB.data.run.id)).event as {
+      payload: { permission: { id: string } };
+    };
+    // Deliver A's native tool update after B entered its own session/prompt, not before B's admission fence.
+    fs.writeFileSync(path.join(chat.workspaceDir, '.acceptance-child-release'), '');
+    const ownedA = await vi.waitFor(() => {
+      const file = server.ctx.db.findArtifactByRelPath(userId, chat.id, 'older-child.md');
+      expect(file).toMatchObject({ runId: parentA.data.run.id, messageId: parentA.data.assistantMessage.id, revision: 1 });
+      expect(server.ctx.db.getMessage(userId, parentA.data.assistantMessage.id)?.artifactIds).toContain(file!.id);
+      return file!;
+    });
+    expect(server.ctx.db.getRun(userId, parentB.data.run.id)?.status).toBe('awaiting_permission');
+
+    const approved = await client.request('POST', chatUrl + '/permissions/' + approval.payload.permission.id, { optionId: 'allow_once' });
+    expect(approved.status).toBe(200);
+    const native = event(await waitRun(client, 'run.finished', parentB.data.run.id));
+    expect(native?.payload?.run?.stopReason).toBe('end_turn');
+    await vi.waitFor(() => expect(server.ctx.db.hasPendingWorkspaceHandoff(userId, chat.id)).toBe(false));
+    const ownedB = server.ctx.db.findArtifactByRelPath(userId, chat.id, 'created-by-tool.md');
+    expect(ownedB).toMatchObject({ runId: parentB.data.run.id, messageId: parentB.data.assistantMessage.id, revision: 1 });
+    expect(server.ctx.db.getMessage(userId, parentB.data.assistantMessage.id)?.artifactIds).toEqual([ownedB!.id]);
+    expect(server.ctx.db.getMessage(userId, parentA.data.assistantMessage.id)?.artifactIds).toEqual([ownedA.id]);
+
+    const ambiguous = server.ctx.db.findArtifactByRelPath(userId, chat.id, 'overlap-unattributed.md');
+    expect(ambiguous).toMatchObject({ runId: null, messageId: null, revision: 1 });
+    for (const [id, content] of [[ownedA.id, '# Child A identified output\n'], [ambiguous!.id, '# Shared origin is unavailable\n']]) {
+      const response = await client.request<string>('GET', '/api/files/' + id + '/revisions/1/content');
+      expect(response).toMatchObject({ status: 200, data: content });
+    }
+    const warning = event(await waitRun(client, 'artifact.sync_error', parentB.data.run.id));
+    expect(warning?.payload?.errors).toContainEqual(expect.objectContaining({
+      relPath: 'overlap-unattributed.md', kind: 'unattributed', message: expect.stringContaining('変更元を特定できません'),
+    }));
+    const reopened = await client.request('GET', chatUrl);
+    expect(reopened.data).toMatchObject({ messages: expect.arrayContaining([expect.objectContaining({
+      id: parentB.data.assistantMessage.id,
+      artifactSyncWarnings: { paths: [], hasOtherFailures: false, unattributedPaths: ['overlap-unattributed.md'] },
+    })]) });
+  } finally {
+    client.closeWs();
+    await server.cleanup();
+  }
+});
+
+it('[C07] a delayed child projector never attaches bytes that the newer native turn overwrote', async () => {
+  const server = await createTestServer({ installDocRuntime: 'off', maxAcpPerUser: 1, maxConcurrentAcp: 1 });
+  const { client, userId } = await registerAndSeedAgy(server, 'overlap_race', 'user:race@example.test');
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  let olderRunId: string | undefined;
+  const realIngest = server.ctx.artifactService.ingestWorkspaceFile.bind(server.ctx.artifactService);
+  const probe = vi.spyOn(server.ctx.artifactService, 'ingestWorkspaceFile').mockImplementation(async (args) => {
+    if (args.runId === olderRunId && args.relPath === 'older-child.md') {
+      entered();
+      await held;
+    }
+    return realIngest(args);
+  });
+  try {
+    await client.connectWs();
+    const { data: { chat } } = await client.request<{ chat: { id: string; workspaceDir: string } }>('POST', '/api/chats', {});
+    const chatUrl = '/api/chats/' + chat.id;
+    type Accepted = { run: { id: string }; assistantMessage: { id: string } };
+    const parentA = await client.request<Accepted>('POST', chatUrl + '/messages', {
+      text: 'Start older child [MULTI_TURN_BG] [GATED_CHILD] [ACCEPTANCE_OVERLAP_WORKSPACE]',
+    });
+    expect(parentA.status).toBe(202);
+    olderRunId = parentA.data.run.id;
+    await waitRun(client, 'run.finished', olderRunId);
+    await vi.waitFor(() => expect(server.ctx.db.hasPendingWorkspaceHandoff(userId, chat.id)).toBe(false));
+    const parentB = await client.request<Accepted>('POST', chatUrl + '/messages', {
+      text: 'Wait for approval then replace the path [PERMISSION] [ACCEPTANCE_OVERLAP_PARENT_REWRITES]',
+    });
+    expect(parentB.status).toBe(202);
+    const approval = (await waitRun(client, 'permission.requested', parentB.data.run.id)).event as {
+      payload: { permission: { id: string } };
+    };
+    fs.writeFileSync(path.join(chat.workspaceDir, '.acceptance-child-release'), '');
+    await started;
+    expect(fs.readFileSync(path.join(chat.workspaceDir, 'older-child.md'), 'utf8')).toBe('# Child A identified output\n');
+
+    expect((await client.request('POST', chatUrl + '/permissions/' + approval.payload.permission.id, { optionId: 'allow_once' })).status)
+      .toBe(200);
+    const native = event(await waitRun(client, 'run.finished', parentB.data.run.id));
+    expect(native?.payload?.run?.stopReason).toBe('end_turn');
+    expect(fs.readFileSync(path.join(chat.workspaceDir, 'older-child.md'), 'utf8')).toBe('# Parent B replaced the child path\n');
+    // B's ACP response was not held, although ChatUI's older file projector was.
+    release();
+    await vi.waitFor(() => expect(server.ctx.db.hasPendingWorkspaceHandoff(userId, chat.id)).toBe(false));
+
+    const current = server.ctx.db.findArtifactByRelPath(userId, chat.id, 'older-child.md');
+    expect(current).toMatchObject({ runId: parentB.data.run.id, messageId: parentB.data.assistantMessage.id, revision: 1 });
+    expect(server.ctx.db.getMessage(userId, parentA.data.assistantMessage.id)?.artifactIds).not.toContain(current!.id);
+    expect(server.ctx.db.getMessage(userId, parentB.data.assistantMessage.id)?.artifactIds).toContain(current!.id);
+    const saved = await client.request<string>('GET', '/api/files/' + current!.id + '/revisions/1/content');
+    expect(saved).toMatchObject({ status: 200, data: '# Parent B replaced the child path\n' });
+  } finally {
+    release();
+    probe.mockRestore();
+    client.closeWs();
+    await server.cleanup();
+  }
+});
+
+it('[C12] restart replays overlap ownership conservatively from the durable workspace handoff', async () => {
+  const server = await createTestServer({ installDocRuntime: 'off' });
+  const username = 'overlap_restart';
+  const { client, userId } = await registerAndSeedAgy(server, username, 'user:restart@example.test');
+  let restarted: AppContext | undefined;
+  let originalClosed = false;
+  const acp = server.ctx.acp as unknown as { adoptWorkspaceHandoff: (...args: unknown[]) => Promise<void> };
+  const persistenceBoundary = vi.spyOn(acp, 'adoptWorkspaceHandoff');
+  try {
+    await client.connectWs();
+    const { data: { chat } } = await client.request<{ chat: { id: string; workspaceDir: string } }>('POST', '/api/chats', {});
+    const chatUrl = '/api/chats/' + chat.id;
+    type Accepted = { run: { id: string }; assistantMessage: { id: string } };
+    const parentA = await client.request<Accepted>('POST', chatUrl + '/messages', {
+      text: 'Start child [MULTI_TURN_BG] [GATED_CHILD] [ACCEPTANCE_OVERLAP_WORKSPACE]',
+    });
+    expect(parentA.status).toBe(202);
+    await waitRun(client, 'run.finished', parentA.data.run.id);
+    await vi.waitFor(() => expect(server.ctx.db.hasPendingWorkspaceHandoff(userId, chat.id)).toBe(false));
+    const parentB = await client.request<Accepted>('POST', chatUrl + '/messages', { text: 'Await approval [PERMISSION]' });
+    expect(parentB.status).toBe(202);
+    const approval = (await waitRun(client, 'permission.requested', parentB.data.run.id)).event as {
+      payload: { permission: { id: string } };
+    };
+    fs.writeFileSync(path.join(chat.workspaceDir, '.acceptance-child-release'), '');
+    await vi.waitFor(() => {
+      expect(server.ctx.db.findArtifactByRelPath(userId, chat.id, 'older-child.md')?.runId).toBe(parentA.data.run.id);
+    });
+    persistenceBoundary.mockRejectedValueOnce(new Error('fixture: terminate after durable ACP completion, before adoption'));
+    expect((await client.request('POST', chatUrl + '/permissions/' + approval.payload.permission.id, { optionId: 'allow_once' })).status)
+      .toBe(200);
+    await waitRun(client, 'run.finished', parentB.data.run.id);
+    await waitRun(client, 'artifact.sync_error', parentB.data.run.id);
+    expect(server.ctx.db.hasPendingWorkspaceHandoff(userId, chat.id)).toBe(true);
+
+    client.closeWs();
+    await server.ctx.shutdown();
+    originalClosed = true;
+    restarted = await createApp(server.ctx.config);
+    const baseUrl = await restarted.app.listen({ host: '127.0.0.1', port: 0 });
+    const fresh = new TestApiClient(baseUrl);
+    expect((await fresh.request('POST', '/api/auth/login', { username, password: 'password123' })).status).toBe(200);
+    expect(restarted.db.hasPendingWorkspaceHandoff(userId, chat.id)).toBe(false);
+    expect(restarted.db.findArtifactByRelPath(userId, chat.id, 'older-child.md')).toMatchObject({ runId: parentA.data.run.id });
+    const explicit = restarted.db.findArtifactByRelPath(userId, chat.id, 'created-by-tool.md');
+    expect(explicit).toMatchObject({ runId: parentB.data.run.id, messageId: parentB.data.assistantMessage.id });
+    const ambiguous = restarted.db.findArtifactByRelPath(userId, chat.id, 'overlap-unattributed.md');
+    expect(ambiguous).toMatchObject({ runId: null, messageId: null });
+    expect(await fresh.request<string>('GET', '/api/files/' + ambiguous!.id + '/content')).toMatchObject({
+      status: 200, data: '# Shared origin is unavailable\n',
+    });
+    const reopened = await fresh.request('GET', chatUrl);
+    expect(reopened.data).toMatchObject({ messages: expect.arrayContaining([expect.objectContaining({
+      id: parentB.data.assistantMessage.id, status: 'completed', artifactIds: [explicit!.id],
+      artifactSyncWarnings: { paths: [], hasOtherFailures: true, unattributedPaths: ['overlap-unattributed.md'] },
+    })]) });
+  } finally {
+    persistenceBoundary.mockRestore();
+    client.closeWs();
+    await restarted?.shutdown();
+    if (!originalClosed) await server.cleanup();
+    else fs.rmSync(server.dataRoot, { recursive: true, force: true });
+  }
+});
+
+it('[C07] a location-only child completion cannot claim bytes the newer native turn already wrote', async () => {
+  const server = await createTestServer({ installDocRuntime: 'off' });
+  const { client, userId } = await registerAndSeedAgy(server, 'overlap_location', 'user:location@example.test');
+  try {
+    await client.connectWs();
+    const { data: { chat } } = await client.request<{ chat: { id: string; workspaceDir: string } }>('POST', '/api/chats', {});
+    const chatUrl = '/api/chats/' + chat.id;
+    type Accepted = { run: { id: string }; assistantMessage: { id: string } };
+    const older = await client.request<Accepted>('POST', chatUrl + '/messages', {
+      text: 'Older child [MULTI_TURN_BG] [GATED_CHILD] [ACCEPTANCE_OVERLAP_PATH_ONLY_CHILD]',
+    });
+    expect(older.status).toBe(202);
+    await waitRun(client, 'run.finished', older.data.run.id);
+    await vi.waitFor(() => expect(server.ctx.db.hasPendingWorkspaceHandoff(userId, chat.id)).toBe(false));
+    const newer = await client.request<Accepted>('POST', chatUrl + '/messages', {
+      text: 'Overwrite after older write then await approval [ACCEPTANCE_OVERLAP_PATH_ONLY_PARENT] [PERMISSION]',
+    });
+    expect(newer.status).toBe(202);
+    fs.writeFileSync(path.join(chat.workspaceDir, '.acceptance-child-release'), '');
+    const approval = (await waitRun(client, 'permission.requested', newer.data.run.id)).event as {
+      payload: { permission: { id: string } };
+    };
+    // The routed write request proves this file's contents. Its projection also proves
+    // the older child operation completed before approving the newer turn.
+    const childRequest = await vi.waitFor(() => {
+      const row = server.ctx.db.findArtifactByRelPath(userId, chat.id, 'child-write-request.md');
+      expect(row).toMatchObject({ runId: older.data.run.id, messageId: older.data.assistantMessage.id, revision: 1 });
+      return row!;
+    });
+    expect(server.ctx.db.getRun(userId, newer.data.run.id)?.status).toBe('awaiting_permission');
+    expect(server.ctx.db.findArtifactByRelPath(userId, chat.id, 'overlap-path-only.md')).toBeNull();
+    expect(fs.readFileSync(path.join(chat.workspaceDir, 'overlap-path-only.md'), 'utf8')).toBe('# Newer parent bytes\n');
+
+    expect((await client.request('POST', chatUrl + '/permissions/' + approval.payload.permission.id, { optionId: 'allow_once' })).status).toBe(200);
+    await waitRun(client, 'run.finished', newer.data.run.id);
+    await vi.waitFor(() => expect(server.ctx.db.hasPendingWorkspaceHandoff(userId, chat.id)).toBe(false));
+    const ambiguous = server.ctx.db.findArtifactByRelPath(userId, chat.id, 'overlap-path-only.md');
+    expect(ambiguous).toMatchObject({ runId: null, messageId: null, revision: 1 });
+    expect(server.ctx.db.getMessage(userId, older.data.assistantMessage.id)?.artifactIds).toEqual([childRequest.id]);
+    expect(server.ctx.db.getMessage(userId, newer.data.assistantMessage.id)?.artifactIds).not.toContain(ambiguous!.id);
+    expect(await client.request('GET', '/api/files/' + ambiguous!.id + '/revisions/1/content'))
+      .toMatchObject({ status: 200, data: '# Newer parent bytes\n' });
+  } finally {
     client.closeWs();
     await server.cleanup();
   }

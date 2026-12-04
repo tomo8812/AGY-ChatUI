@@ -4508,18 +4508,6 @@ html[data-layout-compact='true'] .mcp-kv-row {
   }
 
 /* File preview zoomed image, error states, and footer project select containment */
-/* ---- Chat Permission Always-Allow Rule Preview ---- */
-.permission-rule-preview {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 5px 9px;
-  border-radius: 7px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-}
-
 /* ---- MCP Stepper, Auth Card, Post-Connection Tool Policies ---- */
 .mcp-stepper {
   display: flex;

@@ -1,3 +1,4 @@
+import { isBuiltinReadinessCode } from '../utils/builtinReadiness';
 import type {
   AgyLoginFlowState,
   AgyProfile,
@@ -105,25 +106,13 @@ export async function apiFetch<T>(
   return data as T;
 }
 
-interface BuiltinMcpPolicy {
-  enabled: boolean | null;
-  disabledTools: string[] | null;
-}
-
-interface BuiltinMcpSettings extends BuiltinMcpPolicy {
-  effective: { enabled: boolean; disabledTools: string[] };
-  tools: Array<{ name: string; label: string }>;
+interface CreateChatResponse {
+  chat: ChatRecord;
+  sessionOptions: ParsedSessionOptions | null;
+  builtinReadinessError?: BuiltinReadinessErrorInfo | null;
 }
 
 export const api = {
-  getBuiltinMcpSettings: (scope: McpScope, id?: string) => {
-    const query = new URLSearchParams({ scope });
-    if (id) query.set('id', id);
-    return apiFetch<BuiltinMcpSettings>(`/api/mcp/builtin-artifact?${query}`);
-  },
-  putBuiltinMcpSettings: (scope: McpScope, id: string | undefined, settings: BuiltinMcpPolicy) =>
-    apiFetch<BuiltinMcpSettings>('/api/mcp/builtin-artifact', { method: 'PUT', body: { scope, id, ...settings } }),
-
   bootstrap: () => apiFetch<BootstrapResponse>('/api/auth/bootstrap'),
   getSyncSnapshot: (chatId: string | null, signal?: AbortSignal) => {
     const query = new URLSearchParams();
@@ -237,11 +226,27 @@ export const api = {
     return apiFetch<{ chats: ChatRecord[] }>(`/api/chats${suffix}`);
   },
 
-  createChat: (payload: { title?: string; projectId?: string | null; modelId?: string | null; effortValue?: string | null }) =>
-    apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null; builtinReadinessError?: BuiltinReadinessErrorInfo | null }>('/api/chats', {
-      method: 'POST',
-      body: payload,
-    }),
+  createChat: async (payload: { title?: string; projectId?: string | null; modelId?: string | null; effortValue?: string | null }): Promise<CreateChatResponse> => {
+    try {
+      return await apiFetch<CreateChatResponse>('/api/chats', { method: 'POST', body: payload });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 503 && isBuiltinReadinessCode(error.code)) {
+        const created = error.data as Partial<CreateChatResponse> | null | undefined;
+        if (created?.chat && typeof created.chat.id === 'string' && created.chat.id &&
+          created.sessionOptions === null && created.builtinReadinessError?.code === error.code &&
+          typeof created.builtinReadinessError.message === 'string') {
+          // The app chat exists, but no native session was started. Keep the ID
+          // for draft/attachment ownership and let the caller show the typed failure.
+          return {
+            chat: created.chat,
+            sessionOptions: null,
+            builtinReadinessError: created.builtinReadinessError,
+          };
+        }
+      }
+      throw error;
+    }
+  },
 
   getChat: (chatId: string) => apiFetch<ChatDetailResponse>(`/api/chats/${chatId}`),
 
@@ -312,7 +317,7 @@ export const api = {
   resolvePermission: (
     chatId: string,
     permissionId: string,
-    payload: { optionId?: string | null; alwaysAllow?: boolean; cancel?: boolean; clientId?: string }
+    payload: ({ optionId: string; cancel?: never } | { optionId?: never; cancel: true }) & { clientId: string }
   ) =>
     apiFetch<{ permission: PendingPermissionRecord }>(
       `/api/chats/${chatId}/permissions/${permissionId}`,

@@ -32,20 +32,6 @@ export const BUILTIN_ARTIFACT_TOOLS = {
   edit_request_mark_applied: '編集依頼への対応を記録',
 } as const;
 
-export function effectiveBuiltinMcpPolicy(db: AppDatabase, userId: string, projectId?: string | null, chatId?: string | null) {
-  let enabled = true;
-  let disabledTools: string[] = [];
-  const scopes = ['shared', `profile:${userId}`];
-  if (projectId) scopes.push(`project:${projectId}`);
-  if (chatId) scopes.push(`chat:${chatId}`);
-  for (const scope of scopes) {
-    const settings = db.getBuiltinMcpSettings(scope);
-    enabled = settings.enabled ?? enabled;
-    disabledTools = settings.disabledTools ?? disabledTools;
-  }
-  return { enabled, disabledTools };
-}
-
 export type BuiltinMcpBinding = {
   userId: string;
   chatId: string;
@@ -74,14 +60,10 @@ export class BuiltinArtifactMcpServer {
     private readonly editRequests: EditRequestService
   ) {}
 
-  isEnabledForChat(binding: BuiltinMcpBinding): boolean {
-    const chat = this.db.getChat(binding.userId, binding.chatId);
-    if (!chat) return false;
-    return effectiveBuiltinMcpPolicy(this.db, binding.userId, chat.projectId, chat.id).enabled;
-  }
-
   async bind(binding: BuiltinMcpBinding) {
-    if (!this.isEnabledForChat(binding)) return undefined;
+    if (!this.db.getChat(binding.userId, binding.chatId)) {
+      throw new Error('対象のチャットを確認できません。チャットを開き直してください。');
+    }
     const port = await (this.listening ??= this.listen());
     const token = crypto.randomBytes(32).toString('base64url');
     this.tokens.set(token, { ...binding });
@@ -92,17 +74,6 @@ export class BuiltinArtifactMcpServer {
         name,
         url: `http://127.0.0.1:${port}/mcp`,
         headers: [{ name: 'Authorization', value: `Bearer ${token}` }],
-      },
-      permissionTarget: () => {
-        const current = this.db.getChat(binding.userId, binding.chatId);
-        const policy = current && effectiveBuiltinMcpPolicy(this.db, binding.userId, current.projectId, current.id);
-        return {
-          name,
-          discoveredTools: this.tokens.has(token) && policy?.enabled
-            ? Object.keys(BUILTIN_ARTIFACT_TOOLS).filter((tool) => !policy.disabledTools.includes(tool))
-            : [],
-          strictTools: true,
-        };
       },
       isAvailable: () => Boolean(this.listener?.listening && this.tokens.has(token)),
       revoke: () => this.tokens.delete(token),
@@ -164,10 +135,6 @@ export class BuiltinArtifactMcpServer {
       res.writeHead(401).end();
       return;
     }
-    if (!effectiveBuiltinMcpPolicy(this.db, binding.userId, chat.projectId, chat.id).enabled) {
-      res.writeHead(403).end();
-      return;
-    }
     if (req.method !== 'POST') {
       res.writeHead(405, { Allow: 'POST' }).end();
       return;
@@ -187,14 +154,10 @@ export class BuiltinArtifactMcpServer {
       { name: BUILTIN_ARTIFACT_MCP_NAME, version: '1.0.0' },
       { instructions: BUILTIN_MCP_INSTRUCTIONS }
     );
-    const currentPolicy = () => {
-      const chat = this.db.getChat(userId, chatId);
-      return chat && effectiveBuiltinMcpPolicy(this.db, userId, chat.projectId, chatId);
-    };
-    const policy = currentPolicy();
-    const assertToolAuthorized = (name: string) => {
-      const latest = currentPolicy();
-      if (!this.tokens.has(token) || !latest?.enabled || latest.disabledTools.includes(name)) {
+    // User decisions about whether an operation may run belong to native ACP.
+    // Authorization here only protects the bound chat and its artifacts.
+    const assertToolAuthorized = () => {
+      if (!this.tokens.has(token) || !this.db.getChat(userId, chatId)) {
         throw new ArtifactError('FORBIDDEN', 'MCP session authorization expired.', 403);
       }
     };
@@ -211,7 +174,6 @@ export class BuiltinArtifactMcpServer {
       handler: (input: z.objectOutputType<T, z.ZodTypeAny>, authorize: () => void) => unknown,
       meta?: Record<string, unknown>
     ) => {
-      if (!policy?.enabled || policy.disabledTools.includes(name)) return;
       // Parse at the call boundary as well so handler types stay tied to the same schema.
       const schema = z.object(shape);
       server.registerTool(
@@ -219,7 +181,7 @@ export class BuiltinArtifactMcpServer {
         { description, inputSchema: shape as z.ZodRawShape, ...(meta ? { _meta: meta } : {}) },
         async (input): Promise<CallToolResult> => {
         try {
-          const authorize = () => assertToolAuthorized(name);
+          const authorize = assertToolAuthorized;
           authorize();
           const result = await handler(schema.parse(input), authorize);
           if (result instanceof ToolOutput) return { content: result.content };

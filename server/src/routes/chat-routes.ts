@@ -146,24 +146,49 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       workspaceDir,
       modelId: parsed.data.modelId ?? prefs.defaultModelId,
       effortValue: parsed.data.effortValue ?? prefs.defaultEffortValue,
-      projectContextVersion,
+      projectContextVersion: 0, // Project snapshot not yet applied.
     });
-
-    if (project) {
-      await artifactService.syncProjectFilesToChat({
-        userId: session.user.id,
-        projectId: project.id,
-        chatId: chat.id,
-        assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
-      });
-    }
 
     let sessionOptions = null;
     let builtinReadinessError: ReturnType<typeof builtinReadinessPayload> = null;
     try {
+      if (project) {
+        const assertProjectSnapshot = () => {
+          buildLiveSessionAuthVerifier(req, db, session.user.id)();
+          if (db.getProject(session.user.id, project.id)?.contextVersion !== projectContextVersion) {
+            throw projectContextRefreshError();
+          }
+        };
+        db.markProjectContextPending(session.user.id, chatId);
+        await artifactService.syncProjectFilesToChat({
+          userId: session.user.id,
+          projectId: project.id,
+          chatId: chat.id,
+          assertAuthorized: assertProjectSnapshot,
+        });
+        assertProjectSnapshot();
+        db.db.exec('BEGIN IMMEDIATE;');
+        try {
+          db.updateChat(session.user.id, chatId, { projectContextVersion });
+          db.clearProjectContextPending(session.user.id, chatId);
+          db.db.exec('COMMIT;');
+        } catch (error) {
+          db.db.exec('ROLLBACK;');
+          throw error;
+        }
+      }
       sessionOptions = await acp.ensureSessionOptions(session.user.id, chatId);
     } catch (err) {
       builtinReadinessError = builtinReadinessPayload(err);
+      if (!builtinReadinessError) {
+        req.log.warn({ err, chatId }, 'New chat environment did not become ready');
+        builtinReadinessError = {
+          code: 'ACP_STARTUP_UNAVAILABLE',
+          message: project && db.getChat(session.user.id, chatId)?.projectContextVersion === 0
+            ? 'プロジェクト情報を準備できません。「このチャットを最新化」から同じチャットで再試行してください。'
+            : 'チャット環境を準備できません。画面で状態を確認して、同じチャットで再試行してください。',
+        };
+      }
     }
 
     const refreshedChat = db.getChat(session.user.id, chatId)!;
@@ -174,11 +199,13 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       payload: { chat: refreshedChat, ...(builtinReadinessError ? { builtinReadinessError } : {}) },
     });
 
-    return reply.code(201).send({
-      chat: refreshedChat,
-      sessionOptions,
-      ...(builtinReadinessError ? { builtinReadinessError } : {}),
-    });
+    if (builtinReadinessError) {
+      return reply.code(503).send({
+        error: builtinReadinessError.code, message: builtinReadinessError.message,
+        chat: refreshedChat, sessionOptions: null, builtinReadinessError,
+      });
+    }
+    return reply.code(201).send({ chat: refreshedChat, sessionOptions });
   });
 
   app.get('/api/chats/:chatId', async (req, reply) => {
@@ -437,30 +464,32 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       return reply.code(404).send({ error: 'PROJECT_NOT_FOUND', message: 'プロジェクトが存在しません。' });
     }
 
-    // A delayed second tab may request a version already applied. Do not
-    // touch the native session even if a new turn has since started.
-    if (chat.projectContextVersion === project.contextVersion) return { chat, syncedPaths: [] };
-
     try {
       const result = await scheduler.withIdleProjectContext(session.user.id, chatId, async () => {
         const assertAuthorized = buildLiveSessionAuthVerifier(req, db, session.user.id);
         assertAuthorized();
-        // Close the idle connection before the first asynchronous file copy.
-        // It cannot start a detached request during the snapshot replacement.
-        // Retain the old persisted session ID unless the snapshot succeeds.
-        await acp.stopChatWorker(session.user.id, chatId);
-        const syncedPaths = await artifactService.syncProjectFilesToChat({
-          userId: session.user.id,
+        if (chat.projectContextVersion === project.contextVersion) {
+          // A duplicate refresh must not replace an already current session,
+          // but may not report success if its environment is not ready.
+          await acp.ensureSessionOptions(session.user.id, chatId);
+          return { chat: db.getChat(session.user.id, chatId)!, syncedPaths: [] };
+        }
+        const { chat: updated, syncedPaths } = await acp.replaceProjectContextSession(session.user.id, chatId, {
+          expectedSessionId: chat.acpSessionId,
           projectId: project.id,
-          chatId,
-          assertAuthorized,
-        });
-        skillService?.syncProjectSkillsToChat(session.user.id, project.id, chat.workspaceDir);
-        assertAuthorized();
-        const updated = db.updateChat(session.user.id, chatId, {
           projectContextVersion: project.contextVersion,
-          acpSessionId: null,
-        })!;
+          assertAuthorized,
+          prepareWorkspace: async () => {
+            const syncedPaths = await artifactService.syncProjectFilesToChat({
+              userId: session.user.id,
+              projectId: project.id,
+              chatId,
+              assertAuthorized,
+            });
+            skillService?.syncProjectSkillsToChat(session.user.id, project.id, chat.workspaceDir);
+            return syncedPaths;
+          },
+        });
         hub.emitDurable({
           userId: session.user.id,
           type: 'chat.updated',
@@ -479,6 +508,12 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     } catch (err) {
       const readiness = builtinReadinessPayload(err);
       if (readiness) return reply.code(503).send({ error: readiness.code, message: readiness.message });
+      if (err instanceof SessionResetConflictError) {
+        return reply.code(409).send({
+          error: err.code,
+          message: err.message,
+        });
+      }
       if (isArtifactError(err)) {
         return reply.code(err.statusCode).send({ error: err.code, message: err.message, details: err.details });
       }
@@ -722,12 +757,19 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       });
     }
 
+    if (parsed.data.alwaysAllow || (!parsed.data.cancel &&
+        !existing.options.some((option) => option.optionId === parsed.data.optionId))) {
+      return reply.code(400).send({
+        error: 'INVALID_PERMISSION_OPTION',
+        message: 'Antigravity が提示した選択肢から選び直してください。',
+      });
+    }
+
     const resolved = acp.resolvePendingPermission({
       userId: session.user.id,
       chatId,
       permissionId,
       selectedOptionId: parsed.data.optionId ?? null,
-      alwaysAllow: parsed.data.alwaysAllow ?? false,
       cancel: parsed.data.cancel ?? false,
       clientId: parsed.data.clientId,
     });

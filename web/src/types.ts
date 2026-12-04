@@ -250,6 +250,8 @@ export type MessageActivity =
 export interface ArtifactSyncWarnings {
   paths: string[];
   hasOtherFailures: boolean;
+  unattributedPaths?: string[];
+  hasOtherUnattributed?: boolean;
 }
 
 export interface MessageRecord {
@@ -286,7 +288,6 @@ export interface PendingPermissionRecord {
   userId: string;
   toolCall: ToolCallItem;
   options: PermissionOptionItem[];
-  alwaysAllowRule?: string | null;
   status: 'pending' | 'resolved' | 'cancelled';
   selectedOptionId: string | null;
   resolvedByClientId: string | null;

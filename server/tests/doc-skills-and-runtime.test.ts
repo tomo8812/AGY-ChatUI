@@ -115,7 +115,7 @@ type ApiSkillsList = {
 };
 
 describe('Anthropic doc skills and runtime isolation', () => {
-  test('Built-in vs Custom skills: read-only enforcement, per-user state across updates, and built-in-first coexistence without collision arbitration', async () => {
+  test('Built-in vs Custom skills: fixed availability across updates, read-only enforcement, and same-name coexistence', async () => {
     const builtinRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-builtin-catalog-'));
     const builtinSkillsDir = seedBuiltinCatalog(builtinRoot, 'v1');
     const srv = await createTestServer({ builtinSkillsDir });
@@ -245,53 +245,27 @@ describe('Anthropic doc skills and runtime isolation', () => {
         'docx-v1',
       );
 
-      // 4. Separate per-user enable/disable state survives Built-in updates
-      const disableDocx = await alice.client.request<{
-        skill: { origin?: string; enabled: boolean };
-      }>('PUT', '/api/skills/global/docx', { enabled: false });
-      expect(disableDocx.status).toBe(200);
-      expect(disableDocx.data.skill.origin).toBe('builtin');
-      expect(disableDocx.data.skill.enabled).toBe(false);
+      // Legacy disabled markers remain on disk, but cannot hide a packaged skill.
+      const stateFile = path.join(aliceProfile.profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME);
+      const legacyState = JSON.stringify({ disabled: ['docx'] });
+      fs.writeFileSync(stateFile, legacyState, 'utf8');
+      for (const enabled of [false, true]) {
+        expect(await alice.client.request('PUT', '/api/skills/global/docx', { enabled }))
+          .toMatchObject({ status: 403, data: { error: 'BUILTIN_SKILL_READONLY' } });
+      }
+      expect(fs.readFileSync(stateFile, 'utf8')).toBe(legacyState);
+      expect(fs.existsSync(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills-disabled', 'docx'))).toBe(false);
 
-      expect(
-        fs.existsSync(path.join(aliceProfile.profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME)),
-      ).toBe(true);
-      expect(
-        fs.existsSync(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills-disabled', 'docx')),
-      ).toBe(false);
+      const bobDocx = await bob.client.request<{ skill: { enabled: boolean; origin?: string } }>('GET', '/api/skills/global/docx');
+      expect(bobDocx).toMatchObject({ status: 200, data: { skill: { origin: 'builtin', enabled: true } } });
 
-      // Bob still has docx enabled
-      const bobDocx = await bob.client.request<{ skill: { enabled: boolean; origin?: string } }>(
-        'GET',
-        '/api/skills/global/docx',
-      );
-      expect(bobDocx.status).toBe(200);
-      expect(bobDocx.data.skill.origin).toBe('builtin');
-      expect(bobDocx.data.skill.enabled).toBe(true);
-
-      // Simulate Built-in bundle update v1 -> v2
+      // A later package version still presents the skill and its slash command.
       seedBuiltinCatalog(builtinRoot, 'v2');
-
-      // Alice keeps docx disabled across update, sees v2 content on pptx and docx
       const aliceList2 = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
-      expect(aliceList2.data.global.find((i) => i.slug === 'docx')?.enabled).toBe(false);
-      expect(aliceList2.data.global.find((i) => i.slug === 'pptx')?.enabled).toBe(true);
-      expect(aliceList2.data.commands.some((c) => c.name === 'docx')).toBe(false);
-
-      const alicePptxV2 = await alice.client.request<{ skill: { instructions: string } }>(
-        'GET',
-        '/api/skills/global/pptx',
-      );
-      expect(alicePptxV2.data.skill.instructions).toContain('v2');
-
-      // Re-enabling docx succeeds cleanly
-      const reenableDocx = await alice.client.request<{ skill: { enabled: boolean } }>(
-        'PUT',
-        '/api/skills/global/docx',
-        { enabled: true },
-      );
-      expect(reenableDocx.status).toBe(200);
-      expect(reenableDocx.data.skill.enabled).toBe(true);
+      expect(aliceList2.data.global.find((i) => i.slug === 'docx')?.enabled).toBe(true);
+      expect(aliceList2.data.commands.some((c) => c.name === 'docx')).toBe(true);
+      expect(await alice.client.request('GET', '/api/skills/global/docx'))
+        .toMatchObject({ status: 200, data: { skill: { enabled: true, instructions: expect.stringContaining('v2') } } });
 
       // 5. Same-name Custom skills across canonical and legacy paths coexist with Built-in (Built-in first, never excluded)
       writeSkillDir(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills'), 'xlsx', {
@@ -452,15 +426,15 @@ describe('Anthropic doc skills and runtime isolation', () => {
       const disabledSet = readProfileDisabledBuiltins(aliceProfile.profileDir);
       const resolvedState = resolveActiveBuiltinSkillsForProfile(aliceProfile.profileDir, builtinSkillsDir);
       expect(disabledSet.has('docx')).toBe(true);
-      // Same-name custom copies (pdf, xlsx) no longer exclude built-ins; only explicitly disabled docx is excluded
-      expect(resolvedState.active.map((entry) => entry.slug).sort()).toEqual(['pdf', 'pptx', 'xlsx']);
+      // Same-name custom copies and obsolete disabled markers do not exclude required built-ins.
+      expect(resolvedState.active.map((entry) => entry.slug).sort()).toEqual(['docx', 'pdf', 'pptx', 'xlsx']);
 
       // API reports BOTH Built-in (first) and preserved Custom for pdf & xlsx
       const apiList = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
       expect(apiList.data.global.filter((s) => s.slug === 'pdf').map((s) => s.origin)).toEqual(['builtin', 'custom']);
       expect(apiList.data.global.filter((s) => s.slug === 'xlsx').map((s) => s.origin)).toEqual(['builtin', 'custom']);
 
-      // Chat file link resolution resolves active Built-in files read-only (including pdf/pptx), and rejects disabled docx
+      // Packaged files remain readable, including a skill with an obsolete disabled marker.
       const projRes = await alice.client.request<{ project: { id: string } }>('POST', '/api/projects', {
         name: 'Link Proj',
       });
@@ -497,7 +471,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
       });
       expect(activeSameNameLink).toBeTruthy();
 
-      const disabledBuiltinLink = await resolveAuthorizedChatFileReference({
+      const legacyDocxLink = await resolveAuthorizedChatFileReference({
         artifactService: srv.ctx.artifactService,
         db: srv.ctx.db,
         userId: alice.userId,
@@ -505,7 +479,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
         reference: `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/docx/scripts/render.py`,
         builtinSkillsDir,
       });
-      expect(disabledBuiltinLink).toBeNull();
+      expect(legacyDocxLink).toBeTruthy();
     } finally {
       await srv.cleanup();
       fs.rmSync(builtinRoot, { recursive: true, force: true });
@@ -640,7 +614,8 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'my-custom'))).toBe(
         fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom')),
       );
-      expect(fs.existsSync(path.join(chatHome, '.gemini', 'config', 'skills', 'pdf'))).toBe(false);
+      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'pdf')))
+        .toBe(path.join(builtinSkillsDir, 'pdf'));
 
       const baseCfg: AppConfig = {
         nodeEnv: 'test',
@@ -707,7 +682,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
       // Built-in skills are mounted BEFORE custom skills in strict bwrap
       expect(argsStr.indexOf(roBindXlsx)).toBeLessThan(argsStr.indexOf(bindCustomXlsx));
       expect(argsStr.indexOf(roBindXlsx)).toBeLessThan(argsStr.indexOf(bindMyCustom));
-      expect(argsStr).not.toContain(`${SANDBOX_HOME_MOUNT}/.gemini/config/skills/pdf`);
+      expect(argsStr).toContain(`--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'pdf'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/pdf`);
 
       // Existing profile/chat update (v1 -> v2): updated built-in content is reflected under fixed name `xlsx`
       // in both per-chat HOME and strict bwrap without touching the same-name custom `xlsx` on disk

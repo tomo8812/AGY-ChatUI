@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { isArtifactError } from '../artifacts/errors.js';
+import { ArtifactError, isArtifactError } from '../artifacts/errors.js';
 import { sanitizeFileName } from '../files/workspace.js';
 import type { AcpClientManager } from '../acp/client-manager.js';
 import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
@@ -114,11 +114,23 @@ export async function registerProjectRoutes(app: FastifyInstance, deps: ProjectR
     const session = requireAuth(req, reply, db);
     if (!session) return;
     const { projectId } = req.params as { projectId: string };
+    const assertAuthorized = buildLiveSessionAuthVerifier(req, db, session.user.id);
+    const assertCanDelete = () => {
+      assertAuthorized();
+      if (db.listChats(session.user.id, { projectId }).some((chat) =>
+        db.isProjectContextPending(session.user.id, chat.id))) {
+        throw new ArtifactError(
+          'PROJECT_CONTEXT_REFRESH_REQUIRED',
+          '更新が途中で止まったチャットがあります。「このチャットを最新化」で復旧してからプロジェクトを削除してください。',
+          409,
+        );
+      }
+    };
     try {
       const { affectedChatIds } = await artifactService.deleteProject({
         userId: session.user.id,
         projectId,
-        assertAuthorized: buildLiveSessionAuthVerifier(req, db, session.user.id),
+        assertAuthorized: assertCanDelete,
       });
       if (affectedChatIds.length > 0) {
         await acp?.stopIdleWorkersForChats(session.user.id, affectedChatIds);

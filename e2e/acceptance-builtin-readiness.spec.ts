@@ -75,8 +75,10 @@ readiness('[B01] failed built-in startup preserves draft through real-time recov
     const createdResponse = responseFor(page, '/api/chats');
     await upload(page, filename);
     const created = await createdResponse;
-    expect(created.status()).toBe(201);
-    const { chat, builtinReadinessError } = await created.json();
+    expect(created.status()).toBe(503);
+    const { chat, error, builtinReadinessError, sessionOptions } = await created.json();
+    expect(error).toBe('BUILTIN_MCP_STARTUP_FAILED');
+    expect(sessionOptions).toBeNull();
     expect(builtinReadinessError.code).toBe('BUILTIN_MCP_STARTUP_FAILED');
     expect(chat.acpSessionId).toBeNull();
     await assertRecoveryActions(page, 'BUILTIN_MCP_STARTUP_FAILED');
@@ -181,6 +183,60 @@ readiness('[B01] failed built-in startup preserves draft through real-time recov
     expect(resets).toEqual([]);
   } finally {
     world.client.ws?.close();
+    service.bindBuiltinArtifactServer = bind;
+  }
+});
+
+readiness('[B01] an unsuccessful first send keeps the new chat and does not enqueue until ready', async ({ page, world }) => {
+  const service = world.ctx.mcpService;
+  const bind = service.bindBuiltinArtifactServer.bind(service);
+  let fail = true;
+  service.bindBuiltinArtifactServer = async (binding) => {
+    if (fail) throw new Error('readiness acceptance: cold chat binding unavailable');
+    return bind(binding);
+  };
+  let createRequests = 0;
+  const prompts: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'POST') return;
+    const suffix = new URL(request.url()).pathname;
+    if (suffix === '/api/chats') createRequests += 1;
+    if (/^\/api\/chats\/[^/]+\/messages$/.test(suffix)) prompts.push(suffix);
+  });
+  const original = 'Cold-chat input stays editable until ACP is ready';
+  try {
+    await composer(page).fill(original);
+    const creation = responseFor(page, '/api/chats');
+    await send(page).click();
+    const unavailable = await creation;
+    expect(unavailable.status()).toBe(503);
+    const rejected = await unavailable.json();
+    expect(rejected.error).toBe('BUILTIN_MCP_STARTUP_FAILED');
+    expect(rejected.sessionOptions).toBeNull();
+    const chatId: string = rejected.chat.id;
+    const endpoint = `/api/chats/${chatId}/messages`;
+    expect(chatId).toBeTruthy();
+
+    await assertRecoveryActions(page, rejected.error);
+    await expect(composer(page)).toHaveValue(original);
+    await expect(send(page)).toBeEnabled();
+    expect(prompts).toEqual([]);
+    expect(world.ctx.db.listMessages(world.userId, chatId)).toEqual([]);
+
+    fail = false;
+    const restored = responseFor(page, `/api/chats/${chatId}/session/retry`);
+    await retry(page).click();
+    expect((await restored).ok()).toBe(true);
+    await expect(readBanner(page, rejected.error)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue(original);
+    const resend = responseFor(page, endpoint);
+    await send(page).click();
+    expect((await resend).status()).toBe(202);
+    await expect(page.locator('.assistant-markdown').filter({ hasText: original })).toBeVisible();
+    expect(createRequests).toBe(1);
+    expect(prompts).toEqual([endpoint]);
+    await expect(page).toHaveURL(new RegExp('chatId=' + chatId));
+  } finally {
     service.bindBuiltinArtifactServer = bind;
   }
 });
