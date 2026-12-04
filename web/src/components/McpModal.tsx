@@ -1459,6 +1459,12 @@ export const McpModal: React.FC<McpModalProps> = ({
             {scopeHint}
           </div>
 
+          {canUseCurrentScope && (
+            <p className="muted-xs" style={{ margin: '0 12px 12px' }}>
+              内蔵の成果物ツールは常に提供されます。実行の許可・拒否は Antigravity の設定が適用されます。
+            </p>
+          )}
+
           {!canUseCurrentScope ? (
             <div className="empty-box muted-sm" style={{ margin: '0 12px 12px' }}>
               {mode === 'project'

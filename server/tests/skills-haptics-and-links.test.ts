@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AppDatabase } from '../src/db/database.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 function decryptAes128GcmPayload(params: {
   encryptedBody: Buffer;
@@ -55,13 +55,11 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId: aliceId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: alice, userId: aliceId } = await registerAndSeedAgy(srv,
       'alice',
       'user:alice@gmail.com'
     );
-    const { client: bob, userId: bobId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: bob, userId: bobId } = await registerAndSeedAgy(srv,
       'bob',
       'user:bob@gmail.com'
     );
@@ -215,7 +213,7 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
+    const { client: alice, userId } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
     await alice.connectWs({ clientId: 'alice-haptic' });
     cleanups.push(() => alice.closeWs());
 
@@ -303,8 +301,7 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: alice, userId } = await registerAndSeedAgy(srv,
       'alice',
       'user:alice@gmail.com'
     );
@@ -368,8 +365,7 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice, userId } = await registerAndBindAgy(
-      srv.baseUrl,
+    const { client: alice, userId } = await registerAndSeedAgy(srv,
       'alice',
       'user:alice@gmail.com'
     );
@@ -514,9 +510,13 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const chatId = chatRes.data.chat.id;
     const workspaceDir = chatRes.data.chat.workspaceDir;
 
-    // Project skill must be synced to chat workspace .agents/skills/proj-deploy with marker
-    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'proj-deploy', 'SKILL.md'))).toBe(true);
-    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'proj-deploy', '.agy-project-skill'))).toBe(true);
+    // Project skill must be exposed from its original folder via per-chat HOME .gemini/skills/proj-deploy
+    // without copying into or mutating the chat workspace .agents/skills directory
+    const chatHomeDir = path.join(aliceProfile.profileDir, '.chat-homes', path.basename(workspaceDir));
+    const exposedProjSkill = path.join(chatHomeDir, '.gemini', 'skills', 'proj-deploy');
+    expect(fs.existsSync(path.join(exposedProjSkill, 'SKILL.md'))).toBe(true);
+    expect(fs.lstatSync(exposedProjSkill).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'proj-deploy'))).toBe(false);
 
     // Add a workspace-only skill after chat creation
     const wsSkill = await alice.request('POST', '/api/skills', {

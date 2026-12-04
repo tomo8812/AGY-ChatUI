@@ -198,7 +198,8 @@ export async function auditPageLayout(page: Page, options: AuditOptions): Promis
       '.composer-toolbar-left',
       '.composer-toolbar-right',
       '.chat-zoom-pill',
-      '.viewer-footer-actions',
+      '.workspace-header',
+      '.workspace-command-bar',
     ];
 
     const strictSingleRowGroups = new Set([
@@ -275,7 +276,7 @@ export async function auditPageLayout(page: Page, options: AuditOptions): Promis
     // 5. Viewer area adequacy & auto-fit content sizing / margin check
     if (opts.viewerKind) {
       const isPdfLike = opts.viewerKind === 'pdf' || opts.viewerKind === 'pptx';
-      const scrollSel = isPdfLike ? '.pdf-canvas-scroll' : '.media-zoom-scroll';
+      const scrollSel = isPdfLike ? '.pdf-canvas-scroll' : '.viewer-zoom-scroll';
       const contentSel = isPdfLike ? '.pdf-page-slot[data-page-number="1"]' : '.media-zoom-img';
       const scrollEl = document.querySelector(scrollSel);
       const contentEl = document.querySelector(contentSel);
@@ -503,4 +504,125 @@ export async function dispatchCtrlWheel(page: Page, selector: string, deltaY: nu
     },
     { sel: selector, dy: deltaY }
   );
+}
+
+/**
+ * UX-03: Mechanically audits WCAG 2.1 AA text contrast ratio
+ * (>= 4.5:1 normal text, >= 3.0:1 large text >= 18pt or bold >= 14pt)
+ * across visible primary UI elements in the active light/dark theme.
+ */
+export async function auditContrastWcagAA(
+  page: Page,
+  options: { screen: string; viewport: string },
+): Promise<LayoutViolation[]> {
+  const raw = await page.evaluate(() => {
+    const violations: Array<{ rule: string; element: string; detail: string }> = [];
+
+    const parseRgba = (cssColor: string): [number, number, number, number] | null => {
+      const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)$/i.exec(cssColor.trim());
+      if (!m) return null;
+      return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1];
+    };
+
+    const blendOver = (
+      fg: [number, number, number, number],
+      bg: [number, number, number, number],
+    ): [number, number, number, number] => {
+      const a = fg[3];
+      return [
+        fg[0] * a + bg[0] * (1 - a),
+        fg[1] * a + bg[1] * (1 - a),
+        fg[2] * a + bg[2] * (1 - a),
+        1,
+      ];
+    };
+
+    const effectiveBg = (el: Element): [number, number, number, number] => {
+      const layers: Array<[number, number, number, number]> = [];
+      let cur: Element | null = el;
+      while (cur) {
+        const bg = parseRgba(window.getComputedStyle(cur).backgroundColor);
+        if (bg && bg[3] > 0) {
+          layers.push(bg);
+          if (bg[3] >= 0.999) break;
+        }
+        cur = cur.parentElement;
+      }
+      const isDark = document.documentElement.dataset.theme === 'dark';
+      let base: [number, number, number, number] = isDark ? [15, 17, 21, 1] : [255, 255, 255, 1];
+      for (let i = layers.length - 1; i >= 0; i -= 1) {
+        base = blendOver(layers[i], base);
+      }
+      return base;
+    };
+
+    const relLuminance = ([r, g, b]: [number, number, number, number]): number => {
+      const toLinear = (c: number) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+    };
+
+    const contrastRatio = (
+      fg: [number, number, number, number],
+      bg: [number, number, number, number],
+    ): number => {
+      const l1 = relLuminance(fg);
+      const l2 = relLuminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    const selectors = [
+      '.header-bar button',
+      '.workspace-header button',
+      '.workspace-header h2',
+      '.workspace-command-bar button',
+      '.rich-block-card button',
+      '.rich-block-card [role="tab"]',
+      '.rich-block-card .rich-kpi-value',
+      '.rich-block-card .rich-text',
+    ].join(', ');
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const nodes = Array.from(document.querySelectorAll(selectors));
+    for (const el of nodes) {
+      if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.9) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2 || rect.right < 0 || rect.left > vw || rect.bottom < 0 || rect.top > vh) continue;
+      const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+
+      const fgRaw = parseRgba(style.color);
+      if (!fgRaw) continue;
+      const bg = effectiveBg(el);
+      const fg = fgRaw[3] < 0.999 ? blendOver(fgRaw, bg) : fgRaw;
+      const ratio = contrastRatio(fg, bg);
+      const fontSizePx = parseFloat(style.fontSize) || 14;
+      const fontWeight = parseInt(style.fontWeight, 10) || 400;
+      const isLargeText = fontSizePx >= 24 || (fontSizePx >= 18.66 && fontWeight >= 700);
+      const minRatio = isLargeText ? 3.0 : 4.5;
+
+      if (ratio + 0.05 < minRatio) {
+        const cls = typeof el.className === 'string' && el.className.trim()
+          ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.')
+          : '';
+        violations.push({
+          rule: 'wcag-aa-contrast',
+          element: `${el.tagName.toLowerCase()}${cls}("${text.slice(0, 28)}")`,
+          detail: `contrast=${ratio.toFixed(2)}:1 < ${minRatio}:1 (fg=${style.color}, bg=rgb(${Math.round(bg[0])},${Math.round(bg[1])},${Math.round(bg[2])}))`,
+        });
+      }
+    }
+    return violations;
+  });
+
+  return raw.map((v) => ({
+    screen: options.screen,
+    viewport: options.viewport,
+    ...v,
+  }));
 }

@@ -1,10 +1,17 @@
 import crypto from 'node:crypto';
+import { ArtifactError } from '../artifacts/errors.js';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
 import type { PushNotificationService } from '../notifications/web-push.js';
 import type { SyncHub } from '../sync/hub.js';
-import type { AttachmentRef, ChatRecord, MessageRecord, RunRecord } from '../types.js';
-import type { AcpClientManager } from './client-manager.js';
+import type { AttachmentRef, ChatRecord, MessageRecord, RunRecord, SyncEventEnvelope } from '../types.js';
+import {
+  AttachmentPrepareError,
+  SessionRestoreError,
+  workspaceRecoveryError,
+  type AcpClientManager,
+} from './client-manager.js';
+import { BuiltinReadinessError } from './builtin-readiness.js';
 import type { QuotaService } from './quota-service.js';
 
 interface QueuedTurnJob {
@@ -19,12 +26,23 @@ interface QueuedTurnJob {
   enqueuedAt: number;
 }
 
+export function projectContextRefreshError(): ArtifactError {
+  return new ArtifactError(
+    'PROJECT_CONTEXT_REFRESH_BUSY',
+    'このチャットのプロジェクト情報を更新中です。処理が終わってから再試行してください。',
+    409
+  );
+}
+
 export class ExecutionScheduler {
   private readonly queue: QueuedTurnJob[] = [];
   private readonly activeJobs = new Map<string, QueuedTurnJob>(); // runId -> job
   private readonly activeChatIds = new Set<string>();
+  private readonly deletingChatIds = new Set<string>();
+  private readonly refreshingProjectChatIds = new Set<string>();
   private readonly activeByUser = new Map<string, number>();
   private lastScheduledUserIndex = 0;
+  private closing = false;
 
   constructor(
     private readonly config: AppConfig,
@@ -33,7 +51,40 @@ export class ExecutionScheduler {
     private readonly acp: AcpClientManager,
     private readonly pushService?: PushNotificationService,
     private readonly quotaService?: QuotaService
-  ) {}
+  ) {
+    this.acp.onBackgroundWorkspaceReady(() => this.pump());
+  }
+
+  stopScheduling(): void {
+    this.closing = true;
+  }
+
+  findDeduplicatedTurn(
+    userId: string,
+    chatId: string,
+    clientMessageId: string
+  ): {
+    userMessage: MessageRecord;
+    assistantMessage: MessageRecord;
+    run: RunRecord;
+    chat: ChatRecord;
+    deduplicated: true;
+  } | null {
+    const existingUserMsg = this.db.findMessageByClientId(userId, chatId, clientMessageId);
+    if (!existingUserMsg || !existingUserMsg.runId) return null;
+    const existingRun = this.db.getRun(userId, existingUserMsg.runId);
+    if (!existingRun) return null;
+    const existingAssistant = this.db.getMessage(userId, existingRun.assistantMessageId);
+    const existingChat = this.db.getChat(userId, chatId);
+    if (!existingAssistant || !existingChat) return null;
+    return {
+      userMessage: existingUserMsg,
+      assistantMessage: existingAssistant,
+      run: existingRun,
+      chat: existingChat,
+      deduplicated: true,
+    };
+  }
 
   enqueueTurn(params: {
     userId: string;
@@ -41,6 +92,7 @@ export class ExecutionScheduler {
     userText: string;
     attachments: AttachmentRef[];
     clientMessageId?: string | null;
+    persistWithMessage?: (messageId: string) => SyncEventEnvelope;
   }): {
     userMessage: MessageRecord;
     assistantMessage: MessageRecord;
@@ -50,27 +102,14 @@ export class ExecutionScheduler {
   } {
     // Idempotency across reconnects / dual device taps
     if (params.clientMessageId) {
-      const existingUserMsg = this.db.findMessageByClientId(params.userId, params.chatId, params.clientMessageId);
-      if (existingUserMsg && existingUserMsg.runId) {
-        const existingRun = this.db.getRun(params.userId, existingUserMsg.runId);
-        if (existingRun) {
-          const existingAssistant = this.db.getMessage(params.userId, existingRun.assistantMessageId);
-          const existingChat = this.db.getChat(params.userId, params.chatId);
-          if (existingAssistant && existingChat) {
-            return {
-              userMessage: existingUserMsg,
-              assistantMessage: existingAssistant,
-              run: existingRun,
-              chat: existingChat,
-              deduplicated: true,
-            };
-          }
-        }
-      }
+      const existing = this.findDeduplicatedTurn(params.userId, params.chatId, params.clientMessageId);
+      if (existing) return existing;
     }
 
     const chat = this.db.getChat(params.userId, params.chatId);
     if (!chat) throw new Error('Chat not found');
+    if (this.isRefreshingProjectContext(params.chatId)) throw projectContextRefreshError();
+    if (this.acp.isWorkspaceRecoveryBlocked(params.userId, params.chatId)) throw workspaceRecoveryError();
 
     const profile = this.db.getAgyProfile(params.userId);
     if (!profile || profile.authStatus !== 'authenticated') {
@@ -83,61 +122,77 @@ export class ExecutionScheduler {
     const assistantMessageId = crypto.randomUUID();
     const queuePosition = this.queue.length + 1;
 
-    const userMessage = this.db.createMessage({
-      id: userMessageId,
-      chatId: params.chatId,
-      userId: params.userId,
-      clientMessageId: params.clientMessageId,
-      role: 'user',
-      contentText: params.userText,
-      attachments: params.attachments,
-      status: 'completed',
-      runId,
-      createdAt: now,
-    });
+    let userMessage: MessageRecord;
+    let updatedChat: ChatRecord;
+    let messageEvent: SyncEventEnvelope;
+    let relatedEvent: SyncEventEnvelope | undefined;
+    this.db.db.exec('BEGIN IMMEDIATE;');
+    try {
+      userMessage = this.db.createMessage({
+        id: userMessageId,
+        chatId: params.chatId,
+        userId: params.userId,
+        clientMessageId: params.clientMessageId,
+        role: 'user',
+        contentText: params.userText,
+        attachments: params.attachments,
+        status: 'completed',
+        runId,
+        createdAt: now,
+      });
 
-    const assistantMessage = this.db.createMessage({
-      id: assistantMessageId,
-      chatId: params.chatId,
-      userId: params.userId,
-      role: 'assistant',
-      contentText: '',
-      status: 'queued',
-      runId,
-      createdAt: now + 1,
-    });
+      const assistantMessage = this.db.createMessage({
+        id: assistantMessageId,
+        chatId: params.chatId,
+        userId: params.userId,
+        role: 'assistant',
+        contentText: '',
+        status: 'queued',
+        runId,
+        createdAt: now + 1,
+      });
 
-    const run = this.db.createRun({
-      id: runId,
-      chatId: params.chatId,
-      userId: params.userId,
-      userMessageId,
-      assistantMessageId,
-      status: 'queued',
-      queuePosition,
-      modelId: chat.modelId,
-      effortValue: chat.effortValue,
-    });
+      const run = this.db.createRun({
+        id: runId,
+        chatId: params.chatId,
+        userId: params.userId,
+        userMessageId,
+        assistantMessageId,
+        status: 'queued',
+        queuePosition,
+        modelId: chat.modelId,
+        effortValue: chat.effortValue,
+      });
 
-    const updatedChat = this.db.updateChat(params.userId, params.chatId, {
-      lastMessageAt: now,
-      title:
-        chat.title === '新しいチャット' && params.userText.trim()
-          ? params.userText.trim().slice(0, 48)
-          : undefined,
-    })!;
+      updatedChat = this.db.updateChat(params.userId, params.chatId, {
+        lastMessageAt: now,
+        title:
+          chat.title === '新しいチャット' && params.userText.trim()
+            ? params.userText.trim().slice(0, 48)
+            : undefined,
+      })!;
 
-    this.hub.emitDurable({
-      userId: params.userId,
-      type: 'message.created',
-      chatId: params.chatId,
-      runId,
-      payload: {
-        messages: [userMessage, assistantMessage],
-        run,
-        chat: updatedChat,
-      },
-    });
+      messageEvent = this.db.insertSyncEventInTx({
+        eventId: crypto.randomUUID(),
+        userId: params.userId,
+        type: 'message.created',
+        chatId: params.chatId,
+        runId,
+        payload: {
+          messages: [userMessage, assistantMessage],
+          run,
+          chat: updatedChat,
+        },
+      });
+
+      relatedEvent = params.persistWithMessage?.(userMessageId);
+      this.db.db.exec('COMMIT;');
+    } catch (error) {
+      this.db.db.exec('ROLLBACK;');
+      throw error;
+    }
+    this.hub.broadcastPersistedEvent(messageEvent);
+    if (relatedEvent) this.hub.broadcastPersistedEvent(relatedEvent);
 
     const job: QueuedTurnJob = {
       runId,
@@ -205,6 +260,61 @@ export class ExecutionScheduler {
     return run;
   }
 
+  /** Fence a workspace deletion against queued prompts, including the handoff-release callback. */
+  async withChatDeletion(userId: string, chatId: string, remove: () => Promise<void>): Promise<boolean> {
+    if (this.deletingChatIds.has(chatId) || this.isRefreshingProjectContext(chatId)) return false;
+    this.deletingChatIds.add(chatId);
+    try {
+      const active = this.db.getActiveRunForChat(userId, chatId);
+      if (active && active.status !== 'queued') await this.cancelRun(userId, chatId, active.id);
+      await this.acp.stopChatWorker(userId, chatId);
+      await remove();
+      return true;
+    } finally {
+      if (!this.db.getChat(userId, chatId)) {
+        // The deletion transaction cascades persisted runs/messages. Remove their
+        // in-memory jobs without publishing events that would resurrect that chat.
+        for (let i = this.queue.length - 1; i >= 0; i -= 1) {
+          const job = this.queue[i];
+          if (job.userId === userId && job.chatId === chatId) {
+            job.abortController.abort();
+            this.queue.splice(i, 1);
+          }
+        }
+      }
+      this.deletingChatIds.delete(chatId);
+      this.pump();
+    }
+  }
+
+  isChatDeleting(chatId: string): boolean {
+    return this.deletingChatIds.has(chatId);
+  }
+
+  isRefreshingProjectContext(chatId: string): boolean {
+    return this.refreshingProjectChatIds.has(chatId);
+  }
+
+  /** Acquire before the first await so a prompt cannot start while project context is being replaced. */
+  async withIdleProjectContext<T>(userId: string, chatId: string, refresh: () => Promise<T>): Promise<T | null> {
+    if (
+      this.isChatDeleting(chatId) ||
+      this.isRefreshingProjectContext(chatId) ||
+      this.activeChatIds.has(chatId) ||
+      this.db.getActiveRunForChat(userId, chatId) ||
+      this.db.listPendingPermissionsForChat(userId, chatId).length ||
+      this.db.listPendingElicitationsForChat(userId, chatId).length ||
+      this.acp.hasChatWorkerActivity(userId, chatId)
+    ) return null;
+    this.refreshingProjectChatIds.add(chatId);
+    try {
+      return await refresh();
+    } finally {
+      this.refreshingProjectChatIds.delete(chatId);
+      this.pump();
+    }
+  }
+
   getQueueSnapshotForUser(userId: string): {
     runningCount: number;
     queuedCount: number;
@@ -215,6 +325,7 @@ export class ExecutionScheduler {
   }
 
   private pump(): void {
+    if (this.closing) return;
     while (this.activeJobs.size < this.config.maxConcurrentAcp && this.queue.length > 0) {
       const nextIndex = this.pickNextFairJobIndex();
       if (nextIndex < 0) break;
@@ -243,7 +354,9 @@ export class ExecutionScheduler {
       if (userRunning >= this.config.maxAcpPerUser) continue;
 
       const jobIdx = this.queue.findIndex(
-        (j) => j.userId === candidateUser && !this.activeChatIds.has(j.chatId)
+        (j) => j.userId === candidateUser && !this.activeChatIds.has(j.chatId) && !this.deletingChatIds.has(j.chatId) &&
+          !this.isRefreshingProjectContext(j.chatId) && !this.db.hasPendingWorkspaceHandoff(j.userId, j.chatId) &&
+          !this.acp.hasBackgroundWorkspaceProjection(j.userId, j.chatId)
       );
       if (jobIdx >= 0) {
         this.lastScheduledUserIndex = (userIndex + 1) % distinctUsers.length;
@@ -280,8 +393,9 @@ export class ExecutionScheduler {
   }
 
   private async runAsync(job: QueuedTurnJob): Promise<void> {
+    let workspaceHandoff: Promise<void> | undefined;
     try {
-      const { stopReason } = await this.acp.executeTurn({
+      const result = await this.acp.executeTurn({
         userId: job.userId,
         chatId: job.chatId,
         runId: job.runId,
@@ -290,24 +404,13 @@ export class ExecutionScheduler {
         assistantMessageId: job.assistantMessageId,
         abortSignal: job.abortController.signal,
       });
+      workspaceHandoff = result.workspaceHandoff;
 
-      const finishedAt = Date.now();
-      const status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
-      const finalRun = this.db.updateRun(job.userId, job.runId, {
-        status,
-        stopReason,
-        finishedAt,
-      })!;
-      const finalMsg = this.db.getMessage(job.userId, job.assistantMessageId)!;
-      const nextActiveRun = this.db.getActiveRunForChat(job.userId, job.chatId);
-
-      this.hub.emitDurable({
-        userId: job.userId,
-        type: 'run.finished',
-        chatId: job.chatId,
-        runId: job.runId,
-        payload: { run: finalRun, message: finalMsg, nextActiveRun },
-      });
+      // executeTurn committed and published the native result atomically with
+      // its workspace journal. This layer only releases slots and notifies.
+      const status = result.stopReason === 'cancelled' ? 'cancelled' : 'completed';
+      const finalMsg = this.db.getMessage(job.userId, job.assistantMessageId);
+      if (!finalMsg) return;
 
       if (status !== 'cancelled') {
         void this.pushService
@@ -324,6 +427,9 @@ export class ExecutionScheduler {
         void this.quotaService?.refreshOnDemand(job.userId, { auto: true, minAgeMs: 5_000 }).catch(() => {});
       }
     } catch (err) {
+      // Deletion can cascade the queued/running rows while a closed ACP
+      // connection is unwinding. Do not emit a completion for a missing chat.
+      if (!this.db.getChat(job.userId, job.chatId)) return;
       const finishedAt = Date.now();
       const errorMsg = err instanceof Error ? err.message : String(err);
       const isCancelled = job.abortController.signal.aborted;
@@ -339,12 +445,47 @@ export class ExecutionScheduler {
       })!;
       const nextActiveRun = this.db.getActiveRunForChat(job.userId, job.chatId);
 
+      const errorCode =
+        err instanceof SessionRestoreError
+          ? err.code
+          : err instanceof AttachmentPrepareError
+            ? err.code
+            : err instanceof BuiltinReadinessError
+              ? err.code
+              : undefined;
+      const preserveUnsent =
+        !isCancelled &&
+        (err instanceof SessionRestoreError || err instanceof AttachmentPrepareError || err instanceof BuiltinReadinessError);
+
+      if (!isCancelled && err instanceof BuiltinReadinessError) {
+        // The local queue receipt remains idempotent, but this is not a native
+        // user turn. Keep it visibly failed rather than a completed duplicate.
+        const unsentMessage = this.db.updateMessage(job.userId, job.userMessageId, {
+          status: 'error', errorMessage: errorMsg,
+        });
+        if (unsentMessage) {
+          this.hub.emitDurable({
+            userId: job.userId, type: 'message.updated', chatId: job.chatId, runId: job.runId,
+            payload: { message: unsentMessage },
+          });
+        }
+      }
       this.hub.emitDurable({
         userId: job.userId,
         type: 'run.finished',
         chatId: job.chatId,
         runId: job.runId,
-        payload: { run: finalRun, message: finalMsg, nextActiveRun },
+        payload: {
+          run: finalRun,
+          message: finalMsg,
+          nextActiveRun,
+          ...(errorCode ? { errorCode } : {}),
+          ...(err instanceof SessionRestoreError ? { failedSessionId: err.sessionId } : {}),
+          ...(err instanceof AttachmentPrepareError ? { failedAttachments: err.failedAttachments } : {}),
+          ...(preserveUnsent
+            ? { unsentInput: { text: job.userText, attachments: job.attachments } }
+            : {}),
+        },
       });
 
       if (!isCancelled) {
@@ -363,11 +504,50 @@ export class ExecutionScheduler {
       }
     } finally {
       this.activeJobs.delete(job.runId);
-      this.activeChatIds.delete(job.chatId);
+      if (workspaceHandoff) {
+        // ACP is done, but the previous turn still owns this mutable workspace.
+        // Do not keep a global/user slot occupied; only this chat remains queued.
+        void workspaceHandoff.catch((error: unknown) => {
+          console.warn('[scheduler] Workspace handoff failed after ACP completion:', error);
+        }).then(() => {
+          this.activeChatIds.delete(job.chatId);
+          try {
+            if (this.acp.isWorkspaceRecoveryBlocked(job.userId, job.chatId)) {
+              this.returnQueuedDraftsForWorkspaceRecovery(job.userId, job.chatId);
+            }
+          } finally {
+            this.pump();
+          }
+        }).catch((error: unknown) => {
+          console.error('[scheduler] Could not return queued drafts after workspace handoff failure:', error);
+        });
+      } else {
+        this.activeChatIds.delete(job.chatId);
+      }
       const nextCount = Math.max(0, (this.activeByUser.get(job.userId) ?? 1) - 1);
       if (nextCount === 0) this.activeByUser.delete(job.userId);
       else this.activeByUser.set(job.userId, nextCount);
       this.pump();
+    }
+  }
+
+  private returnQueuedDraftsForWorkspaceRecovery(userId: string, chatId: string): void {
+    const recovery = workspaceRecoveryError();
+    const blockedJobs = this.queue.filter((job) => job.userId === userId && job.chatId === chatId);
+    for (const queued of blockedJobs) {
+      this.queue.splice(this.queue.indexOf(queued), 1);
+      const run = this.db.updateRun(userId, queued.runId, {
+        status: 'error', stopReason: recovery.code, errorMessage: recovery.message, queuePosition: 0, finishedAt: Date.now(),
+      });
+      const message = this.db.updateMessage(userId, queued.assistantMessageId, { status: 'error', errorMessage: recovery.message });
+      if (!run || !message) continue;
+      this.hub.emitDurable({
+        userId, chatId, runId: queued.runId, type: 'run.finished',
+        payload: {
+          run, message, nextActiveRun: this.db.getActiveRunForChat(userId, chatId),
+          errorCode: recovery.code, unsentInput: { text: queued.userText, attachments: queued.attachments },
+        },
+      });
     }
   }
 

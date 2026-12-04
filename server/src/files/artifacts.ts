@@ -1,14 +1,11 @@
-import { execFile } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { createTwoFilesPatch } from 'diff';
+import type { ArtifactService } from '../artifacts/artifact-service.js';
 import type { AppDatabase } from '../db/database.js';
 import type { ArtifactRecord } from '../types.js';
-import { detectMimeAndPreviewKind, resolveContainedExistingPath, sha256File } from './workspace.js';
-
-const execFileAsync = promisify(execFile);
+import { readContainedRegularFileNoFollowStable, resolveContainedExistingPath, sha256File } from './workspace.js';
 
 export interface FileSnapshotItem {
   sizeBytes: number;
@@ -71,7 +68,36 @@ export function captureWorkspaceSnapshot(workspaceDir: string): WorkspaceSnapsho
   return snapshot;
 }
 
-export function syncWorkspaceChangesAsArtifacts(params: {
+export type WorkspaceWriteEvidence = Map<string, string>;
+
+export function recordWorkspaceWriteEvidence(
+  workspaceDir: string,
+  evidence: WorkspaceWriteEvidence,
+  candidatePath: string,
+  reportedText: string,
+): void {
+  try {
+    const { relPath } = resolveContainedExistingPath(workspaceDir, candidatePath);
+    if (!relPath) return;
+    // Locations identify a file, not who wrote the bytes currently on disk.
+    evidence.set(relPath, createHash('sha256').update(reportedText).digest('hex'));
+  } catch {
+    // A deleted or unavailable path does not prove ownership of any bytes.
+  }
+}
+
+export function workspaceEvidenceKey(relPath: string, sha256: string): string {
+  return JSON.stringify([relPath, sha256]);
+}
+
+export type WorkspaceAttribution = {
+  evidence: ReadonlyMap<string, string>;
+  competingEvidence: ReadonlySet<string>;
+  evidenceOnly?: boolean;
+};
+
+export async function syncWorkspaceChangesAsArtifacts(params: {
+  artifactService: ArtifactService;
   db: AppDatabase;
   userId: string;
   chatId: string;
@@ -81,7 +107,10 @@ export function syncWorkspaceChangesAsArtifacts(params: {
   before: WorkspaceSnapshot;
   hintPaths?: string[];
   skipIfAlreadyOwnedByOtherMessage?: boolean;
-}): ArtifactRecord[] {
+  attribution?: WorkspaceAttribution;
+  onUnattributed?: (relPath: string) => void;
+  onError?: (relPath: string, err: unknown) => void;
+}): Promise<ArtifactRecord[]> {
   const registered: ArtifactRecord[] = [];
   if (!fs.existsSync(params.workspaceDir)) return registered;
   const rootReal = fs.realpathSync(params.workspaceDir);
@@ -95,25 +124,43 @@ export function syncWorkspaceChangesAsArtifacts(params: {
     }
   }
 
-  const currentMap = captureWorkspaceSnapshot(rootReal);
+  const attribution = params.attribution;
+  const currentMap: WorkspaceSnapshot = attribution?.evidenceOnly
+    ? new Map()
+    : captureWorkspaceSnapshot(rootReal);
+  if (attribution?.evidenceOnly) {
+    // An older child must not enumerate or ingest the active parent's files.
+    for (const relPath of attribution.evidence.keys()) {
+      try {
+        const { buffer, sha256, sizeBytes, fingerprint } = readContainedRegularFileNoFollowStable(rootReal, relPath);
+        currentMap.set(relPath, {
+          sizeBytes, sha256, mtimeMs: Number(fingerprint.mtimeNs / 1_000_000n),
+          textSample: sizeBytes <= MAX_DIFF_TEXT_BYTES && !buffer.includes(0) ? buffer.toString('utf8') : null,
+        });
+      } catch { /* No current bytes to project. */ }
+    }
+  }
   for (const [relPath, after] of currentMap.entries()) {
     const prev = params.before.get(relPath);
     const changed = !prev || prev.sha256 !== after.sha256;
     const isInitialProjectCopy = relPath.startsWith('.project-context/');
-    if (!changed && !hintSet.has(relPath)) {
-      continue;
-    }
+    const claim = attribution?.evidence.get(relPath) === after.sha256;
+    const competing = attribution?.competingEvidence.has(workspaceEvidenceKey(relPath, after.sha256));
+    if (!changed && (attribution || !hintSet.has(relPath))) continue;
+    const neutral = attribution !== undefined && (!claim || Boolean(competing));
+    if (attribution?.evidenceOnly && neutral) continue;
     const existing = params.db.findArtifactByRelPath(params.userId, params.chatId, relPath);
     if (
-      params.skipIfAlreadyOwnedByOtherMessage && !hintSet.has(relPath) &&
-      existing?.messageId && existing.messageId !== params.messageId &&
+      (neutral || params.skipIfAlreadyOwnedByOtherMessage) &&
+      !claim &&
+      (!hintSet.has(relPath) || neutral) &&
+      existing &&
+      (neutral || existing.messageId !== params.messageId) &&
       existing.sha256 === after.sha256
     ) {
       continue;
     }
 
-    const filename = existing?.filename ?? path.basename(relPath);
-    const { mimeType, previewKind } = existing ?? detectMimeAndPreviewKind(filename);
     let diffPatch: string | null = null;
     if (changed && after.textSample !== null && (!prev || prev.textSample !== null)) {
       diffPatch = createTwoFilesPatch(
@@ -127,69 +174,49 @@ export function syncWorkspaceChangesAsArtifacts(params: {
       );
     }
 
-    const record = params.db.upsertArtifact({
-      id: existing?.id ?? crypto.randomUUID(),
-      userId: params.userId,
-      chatId: params.chatId,
-      messageId: params.messageId,
-      runId: params.runId,
-      relPath,
-      filename,
-      mimeType,
-      sizeBytes: after.sizeBytes,
-      sha256: after.sha256,
-      source: isInitialProjectCopy && !changed ? 'project_copy' : 'generated',
-      previewKind,
-      diffPatch,
-      minUpdatedAt: after.mtimeMs,
-    });
-    registered.push(record);
+    // Do NOT pass unlocked `filename`/`mimeType`/`previewKind` derived before acquiring ArtifactLockManager:
+    // `ingestWorkspaceFile` resolves them atomically inside the lock so concurrent inline generated assets
+    // (whose logical filename differs from the hashed relPath basename) are never overwritten.
+    // Isolate per-file ingestion failures so one file's error never aborts other files or corrupts ACP turn state.
+    try {
+      const { artifact, preservedManagedOwner, changed: ingestedChange } = await params.artifactService.ingestWorkspaceFile({
+        userId: params.userId,
+        chatId: params.chatId,
+        workspaceDir: rootReal,
+        relPath,
+        source: isInitialProjectCopy && !changed ? 'project_copy' : 'generated',
+        messageId: neutral ? null : params.messageId,
+        runId: neutral ? null : params.runId,
+        diffPatch,
+        preserveUnchangedManagedOwner: true,
+        ...(attribution ? { expectedWorkspaceSha256: after.sha256 } : {}),
+        ...(neutral ? { unattributedWorkspaceChange: true } : {}),
+      });
+      if (neutral) {
+        if (ingestedChange) params.onUnattributed?.(relPath);
+      } else if (!preservedManagedOwner) {
+        registered.push(artifact);
+      }
+    } catch (err) {
+      params.onError?.(relPath, err);
+    }
   }
+
+  if (attribution?.evidenceOnly) return registered;
+  for (const prevRelPath of params.before.keys()) {
+    if (currentMap.has(prevRelPath)) continue;
+    try {
+      await params.artifactService.syncExternalDeletionIfTracked({
+        userId: params.userId,
+        chatId: params.chatId,
+        workspaceDir: rootReal,
+        relPath: prevRelPath,
+      });
+    } catch (err) {
+      params.onError?.(prevRelPath, err);
+    }
+  }
+
   return registered;
 }
 
-export async function convertPresentationToPdfCached(params: {
-  libreOfficeBin: string;
-  cacheRoot: string;
-  sourceAbsPath: string;
-  sourceSha256: string;
-}): Promise<string | null> {
-  const outDir = path.join(params.cacheRoot, params.sourceSha256);
-  fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
-  const base = path.basename(params.sourceAbsPath, path.extname(params.sourceAbsPath));
-  const expectedPdf = path.join(outDir, `${base}.pdf`);
-  if (fs.existsSync(expectedPdf)) {
-    return expectedPdf;
-  }
-
-  const loProfileDir = path.join(outDir, `.lo-profile-${process.pid}-${Date.now()}`);
-  fs.mkdirSync(loProfileDir, { recursive: true, mode: 0o700 });
-  try {
-    await execFileAsync(
-      params.libreOfficeBin,
-      [
-        `-env:UserInstallation=file://${loProfileDir}`,
-        '--headless',
-        '--norestore',
-        '--convert-to',
-        'pdf',
-        '--outdir',
-        outDir,
-        params.sourceAbsPath,
-      ],
-      {
-        timeout: 30_000,
-        env: { ...process.env, SAL_USE_VCLPLUGIN: 'svp' },
-      }
-    );
-    if (fs.existsSync(expectedPdf)) {
-      return expectedPdf;
-    }
-    const found = fs.readdirSync(outDir).find((f) => f.toLowerCase().endsWith('.pdf'));
-    return found ? path.join(outDir, found) : null;
-  } catch {
-    return null;
-  } finally {
-    fs.rmSync(loProfileDir, { recursive: true, force: true });
-  }
-}

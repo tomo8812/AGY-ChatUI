@@ -1,13 +1,18 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { notifyEditRequestsChanged } from './api/workspace';
+import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api/client';
 import { SyncSocketClient, type WsConnectionStatus } from './api/ws';
 import { AgyOnboarding } from './components/AgyOnboarding';
 import { AuthScreen } from './components/AuthScreen';
 
-const ArtifactViewerModal = React.lazy(() =>
-  import('./components/ArtifactViewerModal').then((m) => ({ default: m.ArtifactViewerModal }))
+import type { WorkspaceMode } from './components/ArtifactWorkspace/types';
+
+const ArtifactWorkspace = React.lazy(() =>
+  import('./components/ArtifactWorkspace').then((m) => ({ default: m.ArtifactWorkspace }))
 );
 import { ChatView } from './components/ChatView';
+import { ModalDialog } from './components/ModalDialog';
+import { RenderBoundary } from './components/RenderBoundary';
 import { HeaderBar } from './components/HeaderBar';
 import { ProjectModal } from './components/ProjectModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -28,11 +33,16 @@ import {
 import {
   clearAllViewerCaches,
   invalidateChatViewerCache,
+  isStaleArtifactVersion,
+  artifactVersionKey,
   notifyArtifactUpdated,
   seedChatArtifacts,
   setViewerCacheUser,
 } from './utils/viewerCache';
 import { newerMessage } from './utils/messageSnapshot';
+import { isBuiltinReadinessCode } from './utils/builtinReadiness';
+import { persistRecoveryAcknowledgement, wasRecoveryAcknowledged, type ComposerDraft } from './utils/recoveredDraft';
+import { readPendingPrompts, savePendingPrompts, SendOutcomeUnknownError, type PendingPrompt } from './utils/pendingPromptReceipt';
 import type {
   AgyLoginFlowState,
   AgyProfile,
@@ -40,6 +50,7 @@ import type {
   AttachmentRef,
   AvailableCommandItem,
   BootstrapResponse,
+  BuiltinReadinessErrorInfo,
   ChatRecord,
   MessageActivity,
   MessageRecord,
@@ -50,6 +61,7 @@ import type {
   QuotaSnapshotRecord,
   RunRecord,
   SandboxStatus,
+  SessionRestoreErrorInfo,
   SkillsListResponse,
   SyncEventEnvelope,
   ToolCallItem,
@@ -57,6 +69,12 @@ import type {
   WebUser,
   WsIncomingMessage,
 } from './types';
+
+function builtinReadinessFrom(error: unknown): BuiltinReadinessErrorInfo | null {
+  return error instanceof ApiError && isBuiltinReadinessCode(error.code)
+    ? { code: error.code, message: error.message }
+    : null;
+}
 
 function applyThemeToDocument(theme: 'system' | 'light' | 'dark'): void {
   const prefersDark =
@@ -145,6 +163,181 @@ export const App: React.FC = () => {
   const [quotaRefreshing, setQuotaRefreshing] = useState(false);
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [chatLoadError, setChatLoadError] = useState<string | null>(null);
+  const [sessionRestoreErrorsByChat, setSessionRestoreErrorsByChat] = useState<
+    Record<string, SessionRestoreErrorInfo>
+  >({});
+  const sessionRestoreErrorsByChatRef = useRef<Record<string, SessionRestoreErrorInfo>>({});
+  sessionRestoreErrorsByChatRef.current = sessionRestoreErrorsByChat;
+  const setSessionRestoreErrorForChat = useCallback(
+    (targetChatId: string, info: SessionRestoreErrorInfo | null) => {
+      if (!targetChatId) return;
+      setSessionRestoreErrorsByChat((prev) => {
+        if (!info) {
+          if (!(targetChatId in prev)) return prev;
+          const next = { ...prev };
+          delete next[targetChatId];
+          return next;
+        }
+        return { ...prev, [targetChatId]: info };
+      });
+    },
+    []
+  );
+  const [builtinReadinessErrorsByChat, setBuiltinReadinessErrorsByChat] = useState<
+    Record<string, BuiltinReadinessErrorInfo>
+  >({});
+  const [userBuiltinReadinessError, setUserBuiltinReadinessError] = useState<BuiltinReadinessErrorInfo | null>(null);
+  // The GET detail check and durable events share the same user sequence.
+  // A new tab may replay historical failures after its live detail already
+  // proved readiness; do not let those events reverse the newer result.
+  const builtinReadinessUserSeqRef = useRef(new Map<string, number>());
+  const builtinReadinessDetailChecksRef = useRef(new Map<string, number>());
+  const builtinReadinessDetailOrdinalRef = useRef(0);
+  const observeBuiltinReadinessEvent = useCallback((chatId: string, userSeq: number): boolean => {
+    if (!Number.isSafeInteger(userSeq)) return true; // legacy sync transport
+    const seen = builtinReadinessUserSeqRef.current.get(chatId) ?? -1;
+    if (userSeq <= seen) return false;
+    builtinReadinessUserSeqRef.current.set(chatId, userSeq);
+    return true;
+  }, []);
+  const setBuiltinReadinessErrorForChat = useCallback(
+    (chatId: string, info: BuiltinReadinessErrorInfo | null) => {
+      if (info) setSessionRestoreErrorForChat(chatId, null);
+      setBuiltinReadinessErrorsByChat((prev) => {
+        if (!info) {
+          if (!(chatId in prev)) return prev;
+          const next = { ...prev };
+          delete next[chatId];
+          return next;
+        }
+        if (prev[chatId]?.code === info.code && prev[chatId]?.message === info.message) return prev;
+        return { ...prev, [chatId]: info };
+      });
+    },
+    [setSessionRestoreErrorForChat]
+  );
+  const [sessionRecoveryBusy, setSessionRecoveryBusy] = useState(false);
+  const recoveredDraftSeqRef = useRef(0);
+  const [recoveredDraftsByChat, setRecoveredDraftsByChat] = useState<
+    Record<string, Array<ComposerDraft & { chatId: string; token: number }>>
+  >({});
+  const deletedDraftChatsRef = useRef<ReadonlySet<string>>(new Set());
+  const [deletedDraftChats, setDeletedDraftChats] = useState(deletedDraftChatsRef.current);
+  const forgetDeletedChatDrafts = useCallback((chatId: string) => {
+    if (deletedDraftChatsRef.current.has(chatId)) return;
+    const deleted = new Set(deletedDraftChatsRef.current).add(chatId);
+    deletedDraftChatsRef.current = deleted;
+    setDeletedDraftChats(deleted);
+    setRecoveredDraftsByChat((prev) => {
+      if (!prev[chatId]) return prev;
+      const next = { ...prev };
+      delete next[chatId];
+      return next;
+    });
+  }, []);
+  const queueRecoveredDraft = useCallback((
+    targetChatId: string,
+    draft: ComposerDraft
+  ) => {
+    if (deletedDraftChatsRef.current.has(targetChatId)) return;
+    const item = { ...draft, chatId: targetChatId, token: ++recoveredDraftSeqRef.current };
+    setRecoveredDraftsByChat((prev) => {
+      const current = prev[targetChatId] ?? [];
+      if (draft.recoveryEventId && current.some((other) => other.recoveryEventId === draft.recoveryEventId)) return prev;
+      return { ...prev, [targetChatId]: [...current, item] };
+    });
+  }, []);
+  const consumeRecoveredDraft = useCallback((targetChatId: string, token: number) => {
+    setRecoveredDraftsByChat((prev) => {
+      const existing = prev[targetChatId];
+      if (!existing || !existing.some((item) => item.token === token)) return prev;
+      const remaining = existing.filter((item) => item.token !== token);
+      const next = { ...prev };
+      if (remaining.length === 0) {
+        delete next[targetChatId];
+      } else {
+        next[targetChatId] = remaining;
+      }
+      return next;
+    });
+  }, []);
+  const acknowledgedRecoveriesRef = useRef(new Map<string, Set<string>>());
+  const acknowledgeRecovery = useCallback((ownerId: string, eventId: string | undefined) => {
+    if (!eventId) return;
+    const ids = acknowledgedRecoveriesRef.current.get(ownerId) ?? new Set<string>();
+    if (ids.has(eventId)) return;
+    ids.add(eventId);
+    acknowledgedRecoveriesRef.current.set(ownerId, ids);
+    persistRecoveryAcknowledgement(ownerId, eventId);
+  }, []);
+  const discardRecoveredDraft = useCallback((eventId: string) => {
+    if (userIdRef.current) acknowledgeRecovery(userIdRef.current, eventId);
+  }, [acknowledgeRecovery]);
+  const pendingSendStoreRef = useRef(new Map<string, PendingPrompt[]>());
+  const sendingPromptIdsRef = useRef(new Set<string>());
+  const unsavedPendingOwnersRef = useRef(new Set<string>());
+  const [pendingSendsByOwner, setPendingSendsByOwner] = useState<Record<string, PendingPrompt[]>>({});
+  const [sendingPromptCount, setSendingPromptCount] = useState(0);
+  const publishPendingPrompts = useCallback((ownerId: string) => {
+    const stored = pendingSendStoreRef.current.get(ownerId) ?? readPendingPrompts(ownerId);
+    pendingSendStoreRef.current.set(ownerId, stored);
+    const visible = stored.filter((item) => !sendingPromptIdsRef.current.has(item.clientMessageId));
+    setPendingSendsByOwner((prev) => ({ ...prev, [ownerId]: visible }));
+  }, []);
+  const recordPendingPrompt = useCallback((ownerId: string, prompt: PendingPrompt, remove = false) => {
+    const current = pendingSendStoreRef.current.get(ownerId) ?? readPendingPrompts(ownerId);
+    const remaining = current.filter((item) => item.clientMessageId !== prompt.clientMessageId);
+    const next = remove ? remaining : [...remaining, prompt];
+    pendingSendStoreRef.current.set(ownerId, next);
+    if (savePendingPrompts(ownerId, next) || next.length === 0) {
+      unsavedPendingOwnersRef.current.delete(ownerId);
+    } else {
+      unsavedPendingOwnersRef.current.add(ownerId);
+    }
+  }, []);
+  const markPendingPromptChatUnavailable = useCallback((ownerId: string, chatId: string) => {
+    const existing = pendingSendStoreRef.current.get(ownerId) ?? readPendingPrompts(ownerId);
+    const affected = existing.filter((item) => item.chatId === chatId && !item.chatUnavailable);
+    if (!affected.length) return;
+    for (const prompt of affected) recordPendingPrompt(ownerId, { ...prompt, chatUnavailable: true });
+    publishPendingPrompts(ownerId);
+  }, [publishPendingPrompts, recordPendingPrompt]);
+  const dismissUnavailablePrompt = useCallback((clientMessageId: string) => {
+    const ownerId = userIdRef.current;
+    const item = ownerId && pendingSendStoreRef.current.get(ownerId)?.find((prompt) =>
+      prompt.clientMessageId === clientMessageId && prompt.chatUnavailable);
+    if (!ownerId || !item) return;
+    acknowledgeRecovery(ownerId, item.recoveryEventId);
+    recordPendingPrompt(ownerId, item, true);
+    publishPendingPrompts(ownerId);
+  }, [acknowledgeRecovery, publishPendingPrompts, recordPendingPrompt]);
+  useEffect(() => {
+    if (user?.id) publishPendingPrompts(user.id);
+  }, [user?.id, publishPendingPrompts]);
+  useEffect(() => {
+    if (!user?.id) return;
+    const ownerId = user.id;
+    const recorded = pendingSendsByOwner[ownerId];
+    if (!recorded?.length) return;
+    const observedReceipts = recorded.filter((pending) => !pending.chatUnavailable && messages.some((message) =>
+      message.userId === ownerId && message.chatId === pending.chatId && message.role === 'user' &&
+      message.clientMessageId === pending.clientMessageId && !message.id.startsWith('optimistic-')));
+    if (!observedReceipts.length) return;
+    for (const receipt of observedReceipts) {
+      acknowledgeRecovery(ownerId, receipt.recoveryEventId);
+      recordPendingPrompt(ownerId, receipt, true);
+    }
+    publishPendingPrompts(ownerId);
+  }, [acknowledgeRecovery, messages, pendingSendsByOwner, publishPendingPrompts, recordPendingPrompt, user?.id]);
+  useEffect(() => {
+    const warnIfUnsaved = (event: BeforeUnloadEvent) => {
+      if (!user?.id || !unsavedPendingOwnersRef.current.has(user.id)) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnIfUnsaved);
+    return () => window.removeEventListener('beforeunload', warnIfUnsaved);
+  }, [user?.id]);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [pendingUpdateBuild, setPendingUpdateBuild] = useState<string | null>(null);
@@ -162,6 +355,8 @@ export const App: React.FC = () => {
     builtAt: null,
   });
   const [hasComposerDraft, setHasComposerDraft] = useState(false);
+  const [hasProjectWork, setHasProjectWork] = useState(false);
+  const [hasWorkspaceWork, setHasWorkspaceWork] = useState(false);
 
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
   const [wsClientId, setWsClientId] = useState<string>('local');
@@ -177,6 +372,7 @@ export const App: React.FC = () => {
     undefined
   );
   const [viewerArtifact, setViewerArtifact] = useState<ArtifactRecord | null>(null);
+  const [viewerInitialMode, setViewerInitialMode] = useState<WorkspaceMode>('view');
 
   const activeChatIdRef = useRef<string | null>(null);
   activeChatIdRef.current = activeChatId;
@@ -320,6 +516,10 @@ export const App: React.FC = () => {
     if (!draftChat) return;
     draftCreatedChatRef.current = null;
     setDraftCreatedChat(null);
+    const ownerId = userIdRef.current;
+    if (ownerId && pendingSendStoreRef.current.get(ownerId)?.some((item) => item.chatId === draftChat.id)) {
+      return; // An unacknowledged turn still needs this exact owning chat for a safe replay.
+    }
     if (
       activeChatIdRef.current !== draftChat.id ||
       (messagesRef.current.length === 0 && !activeRunRef.current)
@@ -410,7 +610,10 @@ export const App: React.FC = () => {
   }, [triggerQuotaRefresh]);
 
   const loadChatDetail = useCallback(async (chatId: string) => {
+    const ownerId = userIdRef.current;
     const requestedAt = Date.now();
+    const readinessCheck = ++builtinReadinessDetailOrdinalRef.current;
+    builtinReadinessDetailChecksRef.current.set(chatId, readinessCheck);
     if (activeChatIdRef.current === chatId) {
       setChatLoadError(null);
     }
@@ -418,6 +621,10 @@ export const App: React.FC = () => {
     try {
       detail = await api.getChat(chatId);
     } catch (err) {
+      if (userIdRef.current !== ownerId) return;
+      if (ownerId && err instanceof ApiError && err.status === 404 && err.code === 'NOT_FOUND') {
+        markPendingPromptChatUnavailable(ownerId, chatId);
+      }
       if (activeChatIdRef.current === chatId) {
         setChatLoadError(
           err instanceof ApiError
@@ -426,6 +633,18 @@ export const App: React.FC = () => {
         );
       }
       return;
+    }
+    if (userIdRef.current !== ownerId) return;
+    const userSeq = detail.builtinReadinessUserSeq;
+    const seen = builtinReadinessUserSeqRef.current.get(chatId) ?? -1;
+    const checked = typeof userSeq === 'number' && Number.isSafeInteger(userSeq);
+    if (builtinReadinessDetailChecksRef.current.get(chatId) === readinessCheck &&
+      (checked ? userSeq >= seen : seen < 0)) {
+      if (checked) builtinReadinessUserSeqRef.current.set(chatId, userSeq);
+      setSessionRestoreErrorForChat(chatId, detail.sessionRestoreError ?? null);
+      if (checked || detail.builtinReadinessError || detail.sessionOptions || detail.sessionRestoreError) {
+        setBuiltinReadinessErrorForChat(chatId, detail.builtinReadinessError ?? null);
+      }
     }
     if (activeChatIdRef.current !== chatId) return;
     setChatLoadError(null);
@@ -446,12 +665,23 @@ export const App: React.FC = () => {
       }
       return merged.sort((a, b) => a.createdAt - b.createdAt);
     });
-    setArtifacts(detail.artifacts);
+    setArtifacts(prev => {
+      const byId = new Map(prev.map(item => [item.id, item]));
+      const incomingIds = new Set(detail.artifacts.map(item => item.id));
+      const result = detail.artifacts.map(item => {
+        const current = byId.get(item.id);
+        return current && isStaleArtifactVersion(current, item) ? current : item;
+      });
+      for (const item of prev) {
+        if (item.chatId === chatId && !incomingIds.has(item.id) && item.updatedAt >= requestedAt) result.push(item);
+      }
+      return result;
+    });
     setViewerArtifact((cur) => {
       if (!cur || cur.chatId !== chatId) return cur;
       const latest = detail.artifacts.find((a) => a.id === cur.id);
       if (!latest) return cur;
-      if (latest.sha256 === cur.sha256 && latest.updatedAt === cur.updatedAt) return cur;
+      if (isStaleArtifactVersion(cur, latest) || artifactVersionKey(latest) === artifactVersionKey(cur)) return cur;
       return latest;
     });
     setPendingPermissions(detail.pendingPermissions);
@@ -483,7 +713,7 @@ export const App: React.FC = () => {
     setChats((prev) =>
       prev.map((c) => (c.id === chatId ? { ...detail.chat, activeRun: detail.activeRun } : c))
     );
-  }, []);
+  }, [markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat]);
 
   // Isolate viewer caches strictly per authenticated WebUser
   useEffect(() => {
@@ -540,6 +770,10 @@ export const App: React.FC = () => {
       const heightDrop = Math.max(window.innerHeight - effectiveVh, baseHeight - effectiveVh);
       const isMobileLayout = document.documentElement.dataset.layoutMode === 'mobile';
       const keyboardOpen = isMobileLayout && isTextFocused && heightDrop > 120;
+      // Only the fixed chat shell owns its viewport and should suppress document
+      // scrolling. Auth is a normal scrolling page: resetting its scroll while a
+      // text input blurs can move the submit button between pointer down and up.
+      const hasFixedChatShell = document.querySelector('#root > .app-shell') !== null;
       const keyboardStateChanged = lastAppliedKeyboardOpen !== keyboardOpen;
       if (keyboardStateChanged) {
         lastAppliedKeyboardOpen = keyboardOpen;
@@ -549,10 +783,10 @@ export const App: React.FC = () => {
           delete document.documentElement.dataset.keyboardOpen;
         }
       }
-      if (
+      if (hasFixedChatShell && (
         (keyboardOpen && vv && vv.offsetTop > 0) ||
         (!isTextFocused && !isPinchZoomed && (window.scrollY > 0 || (vv && vv.offsetTop > 0)))
-      ) {
+      )) {
         window.scrollTo(0, 0);
       }
       if (
@@ -706,12 +940,30 @@ export const App: React.FC = () => {
   }, [notifyDetectedBuild]);
 
   // Auto-reload safely when a new build is detected and no work is in progress
+  const hasRecoveredDrafts = Object.values(recoveredDraftsByChat).some((drafts) => drafts?.length);
+  const hasUnsettledPrompt = sendingPromptCount > 0 || Boolean(user && (
+    unsavedPendingOwnersRef.current.has(user.id) ||
+    pendingSendsByOwner[user.id]?.some((prompt) => !prompt.chatUnavailable)
+  ));
   const isSafeToReload =
+    Boolean(user) &&
     !hasComposerDraft &&
+    !hasRecoveredDrafts &&
+    !hasUnsettledPrompt &&
+    !hasProjectWork &&
+    !hasWorkspaceWork &&
+    !settingsOpen &&
+    !skillsModalScope &&
+    !mcpModalMode &&
     !activeRun &&
     loginFlow?.status !== 'awaiting_url' &&
     loginFlow?.status !== 'awaiting_code' &&
     loginFlow?.status !== 'verifying';
+
+  const canReloadNowRef = useRef(false);
+  useLayoutEffect(() => {
+    canReloadNowRef.current = isSafeToReload;
+  }, [isSafeToReload]);
 
   useEffect(() => {
     if (!pendingUpdateBuild || !isSafeToReload) return;
@@ -727,6 +979,7 @@ export const App: React.FC = () => {
     }
 
     const timer = window.setTimeout(() => {
+      if (!canReloadNowRef.current) return;
       try {
         if (pendingUpdateBuild === 'sw-update') {
           sessionStorage.setItem('agy_last_sw_reload_ts', String(Date.now()));
@@ -884,6 +1137,7 @@ export const App: React.FC = () => {
 
     if (!user || !isAgyAuthenticated) {
       setUserOptions(null);
+      setUserBuiltinReadinessError(null);
       return;
     }
 
@@ -891,11 +1145,16 @@ export const App: React.FC = () => {
     void api
       .getAgyOptions(preferencesRef.current?.defaultModelId ?? null)
       .then((res) => {
-        if (active && res.sessionOptions) {
-          setUserOptions(res.sessionOptions);
+        if (!active) return;
+        if (res.builtinReadinessError || res.sessionOptions) {
+          setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
         }
+        if (res.sessionOptions) setUserOptions(res.sessionOptions);
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        const readiness = builtinReadinessFrom(error);
+        if (active && readiness) setUserBuiltinReadinessError(readiness);
+      });
 
     if (justAuthenticated) {
       void triggerQuotaRefresh(true, 10_000);
@@ -1008,7 +1267,12 @@ export const App: React.FC = () => {
         break;
       }
       case 'chat.created': {
-        // Un-sent 0-message chats stay out of sidebar history until the first message is sent
+        // Un-sent 0-message chats stay out of sidebar history until the first message is sent.
+        const readiness = p.builtinReadinessError as BuiltinReadinessErrorInfo | undefined;
+        if (evt.chatId && readiness && isBuiltinReadinessCode(readiness.code) &&
+          observeBuiltinReadinessEvent(evt.chatId, evt.userSeq)) {
+          setBuiltinReadinessErrorForChat(evt.chatId, readiness);
+        }
         break;
       }
       case 'chat.updated': {
@@ -1038,6 +1302,10 @@ export const App: React.FC = () => {
       }
       case 'chat.config_updated': {
         const opts = p.sessionOptions as ParsedSessionOptions | undefined;
+        if (p.builtinReady === true && opts && evt.chatId &&
+          observeBuiltinReadinessEvent(evt.chatId, evt.userSeq)) {
+          setBuiltinReadinessErrorForChat(evt.chatId, null);
+        }
         if (opts && evt.chatId === curChatId) {
           setSessionOptions(opts);
         }
@@ -1066,6 +1334,10 @@ export const App: React.FC = () => {
       case 'chat.deleted': {
         const chatId = p.chatId as string | undefined;
         if (chatId) {
+          const ownerId = userIdRef.current;
+          if (ownerId === evt.userId) markPendingPromptChatUnavailable(ownerId, chatId);
+          forgetDeletedChatDrafts(chatId);
+          setBuiltinReadinessErrorForChat(chatId, null);
           invalidateChatViewerCache(chatId);
           setViewerArtifact((cur) => (cur?.chatId === chatId ? null : cur));
           setChats((prev) => prev.filter((c) => c.id !== chatId));
@@ -1159,6 +1431,46 @@ export const App: React.FC = () => {
           }
           if (msg) {
             setMessages((prev) => upsertMessage(prev, msg));
+          }
+        }
+        const errorCode = typeof p.errorCode === 'string' ? p.errorCode : null;
+        if (evt.chatId && (isBuiltinReadinessCode(errorCode) || errorCode === 'SESSION_RESTORE_FAILED' || run?.status === 'completed') &&
+          observeBuiltinReadinessEvent(evt.chatId, evt.userSeq)) {
+          if (isBuiltinReadinessCode(errorCode)) {
+            setBuiltinReadinessErrorForChat(evt.chatId, {
+              code: errorCode,
+              message: run?.errorMessage || msg?.errorMessage || '内蔵機能を準備できませんでした。',
+            });
+          } else {
+            setBuiltinReadinessErrorForChat(evt.chatId, null);
+            if (errorCode === 'SESSION_RESTORE_FAILED') {
+              setSessionRestoreErrorForChat(evt.chatId, {
+                sessionId: typeof p.failedSessionId === 'string' ? p.failedSessionId : '',
+                message: run?.errorMessage || msg?.errorMessage || '既存セッションの復元に失敗しました。',
+              });
+            }
+          }
+        }
+        const unsentInput = p.unsentInput as
+          | { text?: string; attachments?: AttachmentRef[] }
+          | undefined;
+        if (
+          unsentInput &&
+          evt.chatId &&
+          (errorCode === 'SESSION_RESTORE_FAILED' || errorCode === 'ATTACHMENT_PREPARE_FAILED' ||
+            errorCode === 'WORKSPACE_RECOVERY_REQUIRED' || isBuiltinReadinessCode(errorCode))
+        ) {
+          const ownerId = evt.userId;
+          const recoveryEventId = evt.eventId;
+          const outstanding = pendingSendStoreRef.current.get(ownerId) ?? readPendingPrompts(ownerId);
+          if (!recoveryEventId || (!acknowledgedRecoveriesRef.current.get(ownerId)?.has(recoveryEventId) &&
+            !wasRecoveryAcknowledged(ownerId, recoveryEventId) &&
+            !outstanding.some((item) => item.recoveryEventId === recoveryEventId))) {
+            queueRecoveredDraft(evt.chatId, {
+              text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
+              attachments: Array.isArray(unsentInput.attachments) ? unsentInput.attachments : [],
+              recoveryEventId,
+            });
           }
         }
 
@@ -1402,27 +1714,36 @@ export const App: React.FC = () => {
         }
         break;
       }
-      case 'artifact.created': {
+      case 'edit_request.created':
+      case 'edit_request.updated':
+      case 'edit_request.deleted':
+      case 'edit_request.reordered':
+      case 'edit_request.batch_sent':
+        if (evt.chatId) notifyEditRequestsChanged(evt.chatId);
+        break;
+      case 'artifact.created':
+      case 'artifact.updated': {
         const art = p.artifact as ArtifactRecord | undefined;
         if (art) {
           notifyArtifactUpdated(art);
+          setViewerArtifact((cur) => (cur?.id === art.id && !isStaleArtifactVersion(cur, art) ? art : cur));
         }
-        if (art && evt.chatId === curChatId) {
+        if (art && art.scopeKind !== 'project' && evt.chatId === curChatId) {
           setArtifacts((prev) => {
             const idx = prev.findIndex((x) => x.id === art.id);
             if (idx >= 0) {
+              if (isStaleArtifactVersion(prev[idx], art)) return prev;
               const copy = [...prev];
               copy[idx] = art;
               return copy;
             }
             return [art, ...prev];
           });
-          setViewerArtifact((cur) => (cur?.id === art.id ? art : cur));
         }
         break;
       }
     }
-  }, [triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback]);
+  }, [queueRecoveredDraft, forgetDeletedChatDrafts, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, observeBuiltinReadinessEvent]);
 
   const handleEphemeralEvent = useCallback(
     (evt: Extract<WsIncomingMessage, { kind: 'ephemeral' }>['event']) => {
@@ -1498,33 +1819,82 @@ export const App: React.FC = () => {
       onHello: (msg) => {
         notifyDetectedBuild(msg.buildId, msg.version);
         void syncPushSubscription(true);
-        if (msg.resyncRequired) {
-          void loadWorkspaceLists();
-          if (activeChatIdRef.current) {
-            void loadChatDetail(activeChatIdRef.current);
-          }
-        } else {
-          isReplayingHelloRef.current = true;
-          try {
-            for (const evt of msg.events) {
-              handleDurableEvent(evt);
-            }
-          } finally {
-            isReplayingHelloRef.current = false;
-          }
-          // If an active chat exists, verify it caught up cleanly across background wake
-          if (activeChatIdRef.current && msg.events.length === 0) {
-            // noop when cleanly synchronized
-          }
-        }
       },
-      onDurableEvent: handleDurableEvent,
+      onResync: async (signal) => {
+        let chatId = activeChatIdRef.current;
+        let snapshot = await api.getSyncSnapshot(chatId, signal);
+        // A chat switch during the request requires a snapshot of the newly selected chat.
+        while (!signal.aborted && chatId !== activeChatIdRef.current) {
+          chatId = activeChatIdRef.current;
+          snapshot = await api.getSyncSnapshot(chatId, signal);
+        }
+        if (signal.aborted) throw new Error('SYNC_ABORTED');
+        setChats(snapshot.chats);
+        setProjects(snapshot.projects);
+        setAgyProfile(snapshot.agyProfile);
+        setPreferences(snapshot.preferences);
+        setLoginFlow(snapshot.loginFlow);
+        quotaRef.current = snapshot.quota;
+        setQuota(snapshot.quota);
+        const byChat = new Map<string, ArtifactRecord[]>();
+        for (const artifact of snapshot.artifacts) {
+          if (!artifact.chatId) continue;
+          const group = byChat.get(artifact.chatId) ?? [];
+          group.push(artifact);
+          byChat.set(artifact.chatId, group);
+        }
+        for (const chat of snapshot.chats) {
+          invalidateChatViewerCache(chat.id);
+          seedChatArtifacts(chat.id, byChat.get(chat.id) ?? []);
+        }
+        setViewerArtifact((cur) =>
+          cur ? (snapshot.artifacts.find((item) => item.id === cur.id) ?? (cur.scopeKind === 'project' ? cur : null)) : cur
+        );
+        if (chatId) {
+          notifyEditRequestsChanged(chatId);
+        }
+        const detail = snapshot.activeChatDetail;
+        if (detail && chatId === detail.chat.id) {
+          if (detail.builtinReadinessError !== undefined) {
+            setBuiltinReadinessErrorForChat(chatId, detail.builtinReadinessError ?? null);
+          }
+          setChatLoadError(null);
+          setMessages(detail.messages);
+          setArtifacts(detail.artifacts);
+          setPendingPermissions(detail.pendingPermissions);
+          setPendingElicitations(detail.pendingElicitations);
+          setActiveRun(detail.activeRun);
+          setSessionOptions(snapshot.sessionOptions);
+          const { contextUsed, contextSize } = detail.chat;
+          setContextUsage(contextUsed != null && contextSize != null && contextSize > 0
+            ? { used: contextUsed, size: contextSize } : null);
+        } else if (chatId) {
+          setActiveChatId(null);
+          setMessages([]);
+          setArtifacts([]);
+          setPendingPermissions([]);
+          setPendingElicitations([]);
+          setActiveRun(null);
+          setSessionOptions(null);
+          setContextUsage(null);
+        }
+        void loadSkillsList(effectiveProjectIdRef.current, chatId);
+        return snapshot;
+      },
+      onDurableEvent: (event, replay) => {
+        isReplayingHelloRef.current = replay;
+        try { handleDurableEvent(event); } finally { isReplayingHelloRef.current = false; }
+      },
       onEphemeralEvent: handleEphemeralEvent,
       onAuthLost: () => {
         clearAllViewerCaches();
         setViewerArtifact(null);
         setWsClientId('local');
         setUser(null);
+        builtinReadinessUserSeqRef.current.clear();
+        builtinReadinessDetailChecksRef.current.clear();
+        setBuiltinReadinessErrorsByChat({});
+        setUserBuiltinReadinessError(null);
         setAgyProfile(null);
         setSandboxStatus(null);
         setUserOptions(null);
@@ -1561,7 +1931,7 @@ export const App: React.FC = () => {
       client.stop();
       if (wsRef.current === client) wsRef.current = null;
     };
-  }, [user?.id, loadWorkspaceLists, loadChatDetail, handleDurableEvent, handleEphemeralEvent, notifyDetectedBuild]);
+  }, [user?.id, loadSkillsList, handleDurableEvent, handleEphemeralEvent, notifyDetectedBuild, setBuiltinReadinessErrorForChat]);
 
   const activeChat = useMemo(
     () =>
@@ -1593,26 +1963,37 @@ export const App: React.FC = () => {
       ? skillsState.commands
       : rawSessionCmds.filter((c) => c.source === 'skill');
 
-    const byName = new Map<string, AvailableCommandItem>();
+    const acpByExactName = new Map<string, AvailableCommandItem>();
+    const acpLowerNames = new Set<string>();
     for (const cmd of acpCmds) {
-      byName.set(cmd.name.toLowerCase(), cmd);
+      if (!acpByExactName.has(cmd.name)) {
+        acpByExactName.set(cmd.name, cmd);
+      }
+      acpLowerNames.add(cmd.name.toLowerCase());
     }
+    const result: AvailableCommandItem[] = [...acpByExactName.values()];
+    const addedSkillLowerNames = new Set<string>();
     for (const cmd of liveSkillCmds) {
       const key = cmd.name.toLowerCase();
-      if (!byName.has(key)) {
-        byName.set(key, cmd);
+      if (!acpLowerNames.has(key) && !addedSkillLowerNames.has(key)) {
+        addedSkillLowerNames.add(key);
+        result.push(cmd);
       }
     }
-    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return result.sort((a, b) => a.name.localeCompare(b.name));
   }, [effectiveSessionOptions?.availableCommands, skillsState]);
 
-  const openAndTrackArtifact = useCallback((art: ArtifactRecord) => {
+  const openAndTrackArtifact = useCallback((art: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => {
     notifyArtifactUpdated(art);
+    setViewerInitialMode(options?.initialMode ?? 'view');
     setViewerArtifact(art);
+    if (art.scopeKind === 'project' || (art.chatId && art.chatId !== activeChatIdRef.current)) {
+      return;
+    }
     setArtifacts((prev) => {
       const idx = prev.findIndex((x) => x.id === art.id);
       if (idx >= 0) {
-        if (prev[idx].sha256 === art.sha256 && prev[idx].updatedAt === art.updatedAt) {
+        if (prev[idx].sha256 === art.sha256 && prev[idx].updatedAt === art.updatedAt && prev[idx].revision === art.revision) {
           return prev;
         }
         const copy = [...prev];
@@ -1622,6 +2003,21 @@ export const App: React.FC = () => {
       return [art, ...prev];
     });
   }, []);
+
+  const handleSaveUiAsArtifact = useCallback(
+    async ({ format, filename, content }: { format: string; filename: string; content: string }) => {
+      const chatId = activeChatIdRef.current;
+      if (!chatId) return;
+      const res = await api.createChatArtifact(chatId, {
+        relPath: filename,
+        content,
+        declaredFormat: format as 'svg' | 'md' | 'txt' | 'csv' | 'json' | 'code',
+        operationSummary: `Save interactive UI output as ${filename}`,
+      });
+      openAndTrackArtifact(res.artifact);
+    },
+    [openAndTrackArtifact]
+  );
 
   const activeModelOption = effectiveSessionOptions?.configOptions.find(
     (o) => o.id === effectiveSessionOptions.modelOptionId || o.category === 'model'
@@ -1660,16 +2056,22 @@ export const App: React.FC = () => {
     setContextUsage(null);
     setChatLoadError(null);
     setActionError(null);
-    setHasComposerDraft(false);
     setDraftResetToken((t) => t + 1);
   }, [cleanupEmptyDraftChat]);
 
-  const createDraftBackedChat = useCallback(async (expectedSwitchSeq?: number): Promise<ChatRecord> => {
+  const createDraftBackedChat = useCallback(async (expectedSwitchSeq?: number) => {
+    const ownerId = userIdRef.current;
     const res = await api.createChat({
       projectId: draftProjectIdRef.current,
       modelId: selectedModelIdRef.current || null,
       effortValue: selectedEffortValueRef.current || null,
     });
+    if (userIdRef.current !== ownerId) return res;
+    if (res.builtinReadinessError) {
+      setBuiltinReadinessErrorForChat(res.chat.id, res.builtinReadinessError);
+    } else if (res.sessionOptions) {
+      setUserBuiltinReadinessError(null);
+    }
     if (expectedSwitchSeq === undefined || chatSwitchSeqRef.current === expectedSwitchSeq) {
       draftCreatedChatRef.current = res.chat;
       setDraftCreatedChat(res.chat);
@@ -1679,8 +2081,8 @@ export const App: React.FC = () => {
       activeChatIdRef.current = res.chat.id;
       setActiveChatId(res.chat.id);
     }
-    return res.chat;
-  }, []);
+    return res;
+  }, [setBuiltinReadinessErrorForChat]);
 
   const optionsByModelRef = useRef<Map<string, ParsedSessionOptions>>(new Map());
 
@@ -1724,6 +2126,7 @@ export const App: React.FC = () => {
           prev && prev.id === curChat.id ? { ...prev, ...res.chat } : prev
         );
         if (res.sessionOptions) {
+          setBuiltinReadinessErrorForChat(curChat.id, null);
           optionsByModelRef.current.set(modelId, res.sessionOptions);
           if (activeChatIdRef.current === curChat.id) {
             setSessionOptions(res.sessionOptions);
@@ -1737,9 +2140,11 @@ export const App: React.FC = () => {
         if (activeChatIdRef.current === curChat.id) {
           setSessionOptions(prevSessionOpts);
         }
-        setActionError(
-          err instanceof ApiError ? err.message : 'モデルの変更を保存できませんでした。'
-        );
+        const readiness = builtinReadinessFrom(err);
+        if (readiness) setBuiltinReadinessErrorForChat(curChat.id, readiness);
+        else if (activeChatIdRef.current === curChat.id) {
+          setActionError(err instanceof ApiError ? err.message : 'モデルの変更を保存できませんでした。');
+        }
       }
       return;
     }
@@ -1764,9 +2169,18 @@ export const App: React.FC = () => {
     try {
       const [prefRes, optRes] = await Promise.all([
         api.updatePreferences({ defaultModelId: modelId }),
-        api.getAgyOptions(modelId),
+        api.getAgyOptions(modelId).catch((error: unknown) => {
+          const readiness = builtinReadinessFrom(error);
+          if (!readiness) throw error;
+          // The preference update is separate and may succeed. Report ACP
+          // readiness without claiming the saved preference was rolled back.
+          return { sessionOptions: null, builtinReadinessError: readiness };
+        }),
       ]);
       let nextPrefs = prefRes.preferences;
+      if (optRes.builtinReadinessError || optRes.sessionOptions) {
+        setUserBuiltinReadinessError(optRes.builtinReadinessError ?? null);
+      }
       if (optRes.sessionOptions) {
         optionsByModelRef.current.set(modelId, optRes.sessionOptions);
         setUserOptions(optRes.sessionOptions);
@@ -1801,7 +2215,7 @@ export const App: React.FC = () => {
         err instanceof ApiError ? err.message : 'モデルの変更を保存できませんでした。'
       );
     }
-  }, []);
+  }, [setBuiltinReadinessErrorForChat]);
 
   const handleChangeEffort = useCallback(async (effortValue: string) => {
     const curChat = activeChatRef.current;
@@ -1832,8 +2246,9 @@ export const App: React.FC = () => {
         setDraftCreatedChat((prev) =>
           prev && prev.id === curChat.id ? { ...prev, ...res.chat } : prev
         );
-        if (res.sessionOptions && activeChatIdRef.current === curChat.id) {
-          setSessionOptions(res.sessionOptions);
+        if (res.sessionOptions) {
+          setBuiltinReadinessErrorForChat(curChat.id, null);
+          if (activeChatIdRef.current === curChat.id) setSessionOptions(res.sessionOptions);
         }
       } catch (err) {
         setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, effortValue: prevEffortValue } : c)));
@@ -1843,9 +2258,11 @@ export const App: React.FC = () => {
         if (activeChatIdRef.current === curChat.id) {
           setSessionOptions(prevSessionOpts);
         }
-        setActionError(
-          err instanceof ApiError ? err.message : '推論レベルの変更を保存できませんでした。'
-        );
+        const readiness = builtinReadinessFrom(err);
+        if (readiness) setBuiltinReadinessErrorForChat(curChat.id, readiness);
+        else if (activeChatIdRef.current === curChat.id) {
+          setActionError(err instanceof ApiError ? err.message : '推論レベルの変更を保存できませんでした。');
+        }
       }
       return;
     }
@@ -1875,7 +2292,7 @@ export const App: React.FC = () => {
         err instanceof ApiError ? err.message : '推論レベルの変更を保存できませんでした。'
       );
     }
-  }, []);
+  }, [setBuiltinReadinessErrorForChat]);
 
   const handleChangeModelCb = useCallback(
     (modelId: string) => {
@@ -1892,9 +2309,9 @@ export const App: React.FC = () => {
   );
 
   const handleManualReloadUpdate = () => {
-    if (hasComposerDraft) {
+    if (!canReloadNowRef.current) {
       const confirmed = window.confirm(
-        '入力中の下書きや添付は再読み込み後に失われます。今すぐ更新しますか？'
+        '未保存の下書き・添付・編集や処理中の作業が失われる可能性があります。今すぐ更新しますか？'
       );
       if (!confirmed) return;
     }
@@ -1916,7 +2333,7 @@ export const App: React.FC = () => {
     if (activeChatIdRef.current) return activeChatIdRef.current;
     const switchSeq = chatSwitchSeqRef.current;
     const created = await createDraftBackedChat(switchSeq);
-    return created.id;
+    return created.chat.id;
   }, [createDraftBackedChat]);
 
   const handleUploadFiles = useCallback(
@@ -1929,19 +2346,30 @@ export const App: React.FC = () => {
   );
 
   const handleSendPrompt = useCallback(
-    async (text: string, files: AttachmentRef[]): Promise<void> => {
+    async (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string): Promise<void> => {
+      const ownerId = userIdRef.current;
+      if (!ownerId) throw new Error('ログインしてください。');
       const switchSeq = chatSwitchSeqRef.current;
       const existingId = activeChatIdRef.current;
+      if (retry) {
+        const stored = pendingSendStoreRef.current.get(ownerId)?.find((item) =>
+          item.clientMessageId === retry.clientMessageId && item.chatId === existingId);
+        if (!stored || stored.chatUnavailable) return;
+        text = stored.text;
+        files = stored.attachments;
+        recoveryEventId = stored.recoveryEventId;
+      }
       const wasDraft = !existingId || draftCreatedChatRef.current?.id === existingId;
-      const clientMessageId =
-        typeof crypto !== 'undefined' && crypto.randomUUID
+      const clientMessageId = retry?.clientMessageId ??
+        (typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
-          : `cm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          : `cm-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      if (sendingPromptIdsRef.current.has(clientMessageId)) return;
       const now = Date.now();
       const optimisticUserMsg: LiveMessage = {
         id: `optimistic-${clientMessageId}`,
         chatId: existingId ?? 'draft',
-        userId: user?.id ?? '',
+        userId: ownerId,
         clientMessageId,
         role: 'user',
         contentText: text,
@@ -1957,40 +2385,165 @@ export const App: React.FC = () => {
         optimisticPop: true,
       };
 
-      setMessages((prev) => [...prev, optimisticUserMsg]);
+      setMessages((prev) => prev.some((message) => message.clientMessageId === clientMessageId)
+        ? prev
+        : [...prev, optimisticUserMsg]);
 
-      let chatId: string;
+      let chatId: string | null = existingId || null;
+      let pending: PendingPrompt | undefined;
       let res: Awaited<ReturnType<typeof api.sendMessage>>;
+      sendingPromptIdsRef.current.add(clientMessageId);
+      setSendingPromptCount((count) => count + 1);
       try {
-        chatId = existingId || (await createDraftBackedChat(switchSeq)).id;
-        res = await api.sendMessage(chatId, {
-          text,
-          attachmentIds: files.map((f) => f.artifactId),
-          clientMessageId,
-        });
+        if (!chatId) {
+          const created = await createDraftBackedChat(switchSeq);
+          chatId = created.chat.id;
+          // Keep the created ChatUI chat for drafting but do not enqueue a turn
+          // after this same request has established ACP cannot start.
+          if (created.builtinReadinessError) {
+            throw new ApiError(503, created.builtinReadinessError.code, created.builtinReadinessError.message);
+          }
+        }
+        const targetChatId = chatId;
+        pending = { chatId, clientMessageId, text, attachments: files, recoveryEventId };
+        // Persist before crossing HTTP so a navigation/crash during the request cannot
+        // silently mint a new id for an already accepted turn.
+        recordPendingPrompt(ownerId, pending);
+        const payload = { text, attachmentIds: files.map((file) => file.artifactId), clientMessageId };
+        const getReceipt = async () => {
+          if (userIdRef.current !== ownerId) return null;
+          try {
+            const result = await api.getPromptReceipt(targetChatId, clientMessageId);
+            return result?.receipt?.userMessage.clientMessageId === clientMessageId ? result.receipt : null;
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND') {
+              markPendingPromptChatUnavailable(ownerId, targetChatId);
+            }
+            return null;
+          }
+        };
+        const currentPrompt = () => pendingSendStoreRef.current.get(ownerId)?.find((item) =>
+          item.clientMessageId === clientMessageId);
+        const post = async () => {
+          if (currentPrompt()?.chatUnavailable) throw new SendOutcomeUnknownError();
+          if (userIdRef.current !== ownerId) throw new SendOutcomeUnknownError();
+          const result = await api.sendMessage(targetChatId, payload);
+          if (result?.userMessage?.clientMessageId !== clientMessageId || !result.assistantMessage || !result.run) {
+            throw new TypeError('Message acceptance response was missing or invalid');
+          }
+          return result;
+        };
+        const existingReceipt = retry ? await getReceipt() : null;
+        if (existingReceipt) {
+          res = existingReceipt;
+        } else {
+          try {
+            res = await post();
+          } catch (error) {
+            if (currentPrompt()?.chatUnavailable) throw new SendOutcomeUnknownError();
+            const knownPreflightError = error instanceof ApiError &&
+              (error.code === 'SESSION_RESTORE_FAILED' || isBuiltinReadinessCode(error.code));
+            const uncertain = !(error instanceof ApiError) || (error.status >= 500 && !knownPreflightError);
+            if (!retry && !uncertain) throw error;
+            let replay;
+            // Preserve the receipt key and surface the specific readiness issue
+            // even when only a subsequent replay reveals it.
+            let readiness = builtinReadinessFrom(error);
+            if (!retry) {
+              try {
+                replay = await post();
+              } catch (replayError) {
+                readiness ??= builtinReadinessFrom(replayError);
+                // A missing chat is authoritative about whether it can be replayed,
+                // not about whether the original attempt was accepted before deletion.
+                if (replayError instanceof ApiError && replayError.status === 404 && replayError.code === 'NOT_FOUND') {
+                  markPendingPromptChatUnavailable(ownerId, targetChatId);
+                }
+              }
+            }
+            const receipt = replay ?? await getReceipt();
+            if (!receipt) {
+              if (readiness && userIdRef.current === ownerId && !currentPrompt()?.chatUnavailable) {
+                setBuiltinReadinessErrorForChat(targetChatId, readiness);
+              }
+              if (retry && error instanceof ApiError) {
+                if (error.status === 404 && error.code === 'NOT_FOUND') {
+                  markPendingPromptChatUnavailable(ownerId, targetChatId);
+                } else if ([
+                  'SESSION_RESTORE_FAILED', 'AGY_AUTH_REQUIRED', 'ATTACHMENT_PREPARE_FAILED',
+                ].includes(error.code)) {
+                  const current = currentPrompt();
+                  if (current && !current.chatUnavailable) {
+                    recordPendingPrompt(ownerId, { ...current, retryFailureMessage: error.message });
+                    if (error.code === 'SESSION_RESTORE_FAILED') {
+                      const data = error.data as { sessionId?: string } | undefined;
+                      const chat = chatsRef.current.find((item) => item.id === targetChatId);
+                      setSessionRestoreErrorForChat(targetChatId, {
+                        sessionId: data?.sessionId ?? chat?.acpSessionId ?? '',
+                        message: error.message,
+                      });
+                    }
+                  }
+                }
+              }
+              throw new SendOutcomeUnknownError();
+            }
+            res = receipt;
+          }
+        }
+        if (currentPrompt()?.chatUnavailable) throw new SendOutcomeUnknownError();
+        acknowledgeRecovery(ownerId, pending.recoveryEventId);
+        recordPendingPrompt(ownerId, pending, true);
+        setSessionRestoreErrorForChat(chatId, null);
       } catch (err) {
-        setMessages((prev) => prev.filter((m) => m.clientMessageId !== clientMessageId));
+        if (pending && !(err instanceof SendOutcomeUnknownError)) {
+          recordPendingPrompt(ownerId, pending, true);
+        }
+        // Do not erase a committed row that may already have arrived over WebSocket.
+        setMessages((prev) => prev.filter((message) => message.id !== optimisticUserMsg.id));
+        const readiness = builtinReadinessFrom(err);
+        if (readiness && userIdRef.current === ownerId) {
+          if (chatId) setBuiltinReadinessErrorForChat(chatId, readiness);
+          else setUserBuiltinReadinessError(readiness);
+        }
+        if (err instanceof ApiError && err.code === 'SESSION_RESTORE_FAILED' && chatId) {
+          setBuiltinReadinessErrorForChat(chatId, null);
+          const data = err.data as { sessionId?: string } | undefined;
+          const targetChat = chatsRef.current.find((c) => c.id === chatId);
+          setSessionRestoreErrorForChat(chatId, {
+            sessionId: data?.sessionId ?? targetChat?.acpSessionId ?? '',
+            message: err.message,
+          });
+        }
         throw err;
+      } finally {
+        sendingPromptIdsRef.current.delete(clientMessageId);
+        setSendingPromptCount((count) => count - 1);
+        publishPendingPrompts(ownerId);
       }
 
+      if (userIdRef.current !== ownerId) return;
       const draftSnap = draftCreatedChatRef.current;
       if (draftSnap?.id === chatId) {
         draftCreatedChatRef.current = null;
         setDraftCreatedChat(null);
       }
       const promotedChat = res.chat ?? (wasDraft && draftSnap?.id === chatId ? draftSnap : undefined);
+      const effectiveRun = (current: RunRecord | null | undefined): RunRecord | null => {
+        const incoming = res.run;
+        const alreadySettled = incoming.status === 'completed' || incoming.status === 'cancelled' || incoming.status === 'error' ||
+          messagesRef.current.some((message) => message.id === res.assistantMessage.id &&
+            (message.status === 'completed' || message.status === 'cancelled' || message.status === 'error'));
+        if (alreadySettled) return current?.id === incoming.id ? null : (current ?? null);
+        if (incoming.status === 'queued' &&
+            (current?.status === 'running' || current?.status === 'awaiting_permission')) return current;
+        return incoming;
+      };
       if (promotedChat) {
         setChats((prev) => {
           const existing = prev.find((c) => c.id === promotedChat.id);
-          const effectiveRun =
-            existing?.activeRun &&
-            (existing.activeRun.status === 'running' ||
-              existing.activeRun.status === 'awaiting_permission') &&
-            res.run.status === 'queued'
-              ? existing.activeRun
-              : res.run;
           return [
-            { ...promotedChat, activeRun: effectiveRun },
+            { ...promotedChat, activeRun: effectiveRun(existing?.activeRun) },
             ...prev.filter((c) => c.id !== promotedChat.id),
           ];
         });
@@ -2002,17 +2555,11 @@ export const App: React.FC = () => {
           next = upsertMessage(next, res.assistantMessage);
           return next;
         });
-        setActiveRun((cur) =>
-          cur &&
-          (cur.status === 'running' || cur.status === 'awaiting_permission') &&
-          res.run.status === 'queued'
-            ? cur
-            : res.run
-        );
+        setActiveRun(effectiveRun);
       }
       void triggerQuotaRefresh(true, 5_000);
     },
-    [user?.id, createDraftBackedChat, triggerQuotaRefresh]
+    [acknowledgeRecovery, createDraftBackedChat, publishPendingPrompts, recordPendingPrompt, triggerQuotaRefresh, setSessionRestoreErrorForChat, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat]
   );
 
   const handleCancelRun = useCallback(async (runId: string) => {
@@ -2024,6 +2571,132 @@ export const App: React.FC = () => {
     locallyCancelledRunIdsRef.current.add(runId);
     await api.cancelRun(chatId, runId);
   }, []);
+
+  const handleRetrySessionRestore = useCallback(async () => {
+    const chatId = activeChatIdRef.current;
+    const ownerId = userIdRef.current;
+    if (!chatId || !ownerId) return;
+    setSessionRecoveryBusy(true);
+    try {
+      const res = await api.retryChatSession(chatId);
+      if (userIdRef.current !== ownerId) return;
+      setBuiltinReadinessErrorForChat(chatId, null);
+      setSessionRestoreErrorForChat(chatId, null);
+      setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.chat } : c)));
+      setDraftCreatedChat((current) => current?.id === chatId ? { ...current, ...res.chat } : current);
+      if (activeChatIdRef.current === chatId) {
+        setActionError(null);
+        setSessionOptions(res.sessionOptions);
+      }
+    } catch (err) {
+      if (userIdRef.current !== ownerId) return;
+      const readiness = builtinReadinessFrom(err);
+      if (readiness) {
+        setBuiltinReadinessErrorForChat(chatId, readiness);
+        if (activeChatIdRef.current === chatId) setActionError(null);
+      } else if (err instanceof ApiError && err.code === 'SESSION_RESTORE_FAILED') {
+        setBuiltinReadinessErrorForChat(chatId, null);
+        const data = err.data as { sessionId?: string } | undefined;
+        const targetChat = chatsRef.current.find((c) => c.id === chatId);
+        setSessionRestoreErrorForChat(chatId, {
+          sessionId: data?.sessionId ?? targetChat?.acpSessionId ?? '',
+          message: err.message,
+        });
+      } else {
+        // Auth expiry, built-in MCP failure, or network errors are NOT evidence of session loss;
+        // do not offer history reset for them.
+        setSessionRestoreErrorForChat(chatId, null);
+        if (activeChatIdRef.current === chatId) {
+          setActionError(
+            err instanceof ApiError
+              ? err.message
+              : 'セッションの復元に失敗しました。通信状態を確認して再試行してください。'
+          );
+        }
+      }
+    } finally {
+      setSessionRecoveryBusy(false);
+    }
+  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat]);
+
+  const handleRetryBuiltinReadiness = useCallback(async () => {
+    if (activeChatIdRef.current) {
+      await handleRetrySessionRestore();
+      return;
+    }
+    const ownerId = userIdRef.current;
+    setSessionRecoveryBusy(true);
+    try {
+      const res = await api.getAgyOptions(preferencesRef.current?.defaultModelId ?? null);
+      if (userIdRef.current !== ownerId) return;
+      if (res.builtinReadinessError || res.sessionOptions) {
+        setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
+      }
+      if (res.sessionOptions) {
+        setUserOptions(res.sessionOptions);
+        if (!activeChatIdRef.current) setActionError(null);
+      }
+    } catch (err) {
+      if (userIdRef.current !== ownerId) return;
+      const readiness = builtinReadinessFrom(err);
+      if (readiness) setUserBuiltinReadinessError(readiness);
+      if (!readiness && !activeChatIdRef.current) {
+        setActionError(err instanceof ApiError ? err.message : '準備状況を確認できませんでした。');
+      }
+    } finally {
+      setSessionRecoveryBusy(false);
+    }
+  }, [handleRetrySessionRestore]);
+
+  const handleResetChatSession = useCallback(async () => {
+    const chatId = activeChatIdRef.current;
+    const ownerId = userIdRef.current;
+    if (!chatId || !ownerId) return;
+    const expectedSessionId = (
+      sessionRestoreErrorsByChatRef.current[chatId]?.sessionId ||
+      chatsRef.current.find((c) => c.id === chatId)?.acpSessionId ||
+      ''
+    ).trim();
+    if (!expectedSessionId) {
+      setActionError('リセット対象のセッションIDが特定できません。画面を更新して最新の状態を確認してください。');
+      return;
+    }
+    setSessionRecoveryBusy(true);
+    try {
+      const res = await api.resetChatSession(chatId, expectedSessionId);
+      if (userIdRef.current !== ownerId) return;
+      setBuiltinReadinessErrorForChat(chatId, null);
+      setSessionRestoreErrorForChat(chatId, null);
+      setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.chat } : c)));
+      if (activeChatIdRef.current === chatId) {
+        setActionError(null);
+        setSessionOptions(res.sessionOptions);
+      }
+    } catch (err) {
+      if (userIdRef.current !== ownerId) return;
+      const data =
+        err instanceof ApiError
+          ? (err.data as { sessionReset?: boolean; chat?: ChatRecord } | undefined)
+          : undefined;
+      if (data?.chat) {
+        setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...data.chat } : c)));
+      }
+      const readiness = builtinReadinessFrom(err);
+      if (readiness) {
+        setBuiltinReadinessErrorForChat(chatId, readiness);
+        if (activeChatIdRef.current === chatId) setActionError(null);
+        return;
+      }
+      if (err instanceof ApiError && (err.status === 409 || data?.sessionReset)) {
+        setSessionRestoreErrorForChat(chatId, null);
+      }
+      if (activeChatIdRef.current === chatId) {
+        setActionError(err instanceof ApiError ? err.message : '新しい会話への切り替えに失敗しました。');
+      }
+    } finally {
+      setSessionRecoveryBusy(false);
+    }
+  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat]);
 
   const handleSelectChat = useCallback(
     (id: string) => {
@@ -2046,7 +2719,10 @@ export const App: React.FC = () => {
   }, []);
 
   const handleDeleteChat = useCallback(async (chatId: string) => {
+    const ownerId = userIdRef.current;
     await api.deleteChat(chatId);
+    if (ownerId) markPendingPromptChatUnavailable(ownerId, chatId);
+    forgetDeletedChatDrafts(chatId);
     invalidateChatViewerCache(chatId);
     setViewerArtifact((cur) => (cur?.chatId === chatId ? null : cur));
     setChats((prev) => prev.filter((c) => c.id !== chatId));
@@ -2056,18 +2732,25 @@ export const App: React.FC = () => {
       activeChatIdRef.current = null;
       setActiveChatId(null);
     }
-  }, []);
+  }, [forgetDeletedChatDrafts]);
 
   const handleSyncProject = useCallback(async () => {
     const curChat = activeChatRef.current;
     if (!curChat) return;
-    const res = await api.syncChatProject(curChat.id);
+    let res: Awaited<ReturnType<typeof api.syncChatProject>>;
+    try {
+      res = await api.syncChatProject(curChat.id);
+    } catch (err) {
+      const readiness = builtinReadinessFrom(err);
+      if (readiness) setBuiltinReadinessErrorForChat(curChat.id, readiness);
+      throw err;
+    }
     setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, ...res.chat } : c)));
     setDraftCreatedChat((prev) =>
       prev && prev.id === curChat.id ? { ...prev, ...res.chat } : prev
     );
     await loadChatDetail(curChat.id);
-  }, [loadChatDetail]);
+  }, [loadChatDetail, setBuiltinReadinessErrorForChat]);
 
   const handlePermissionUpdated = useCallback((perm: PendingPermissionRecord) => {
     setPendingPermissions((prev) => prev.filter((x) => x.id !== perm.id));
@@ -2120,6 +2803,10 @@ export const App: React.FC = () => {
     setViewerArtifact(null);
     setWsClientId('local');
     setUser(null);
+    builtinReadinessUserSeqRef.current.clear();
+    builtinReadinessDetailChecksRef.current.clear();
+    setBuiltinReadinessErrorsByChat({});
+    setUserBuiltinReadinessError(null);
     setAgyProfile(null);
     setSandboxStatus(null);
     setUserOptions(null);
@@ -2236,7 +2923,7 @@ export const App: React.FC = () => {
             <span>
               {isSafeToReload
                 ? `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}を検知しました。自動的に最新画面へ更新します...`
-                : `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}が利用可能です（送信中・入力中の作業完了後に自動更新されます）`}
+                : `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}が利用可能です（未保存・処理中の作業がなくなるまで自動更新を待機します）`}
             </span>
             <button type="button" className="btn btn-secondary btn-xs" onClick={handleManualReloadUpdate}>
               今すぐ更新
@@ -2247,6 +2934,7 @@ export const App: React.FC = () => {
         <div className="content-stage">
           <ChatView
             chat={activeChat}
+            composerChatId={activeChatId}
             project={activeProject}
             messages={messages}
             artifacts={artifacts}
@@ -2259,8 +2947,17 @@ export const App: React.FC = () => {
             selectedEffortValue={selectedEffortValue}
             contextUsage={contextUsage}
             draftResetToken={draftResetToken}
+            deletedDraftChats={deletedDraftChats}
             isDraftChat={Boolean(draftCreatedChat && activeChat?.id === draftCreatedChat.id)}
             chatLoadError={chatLoadError}
+            sessionRestoreError={activeChatId ? (sessionRestoreErrorsByChat[activeChatId] ?? null) : null}
+            builtinReadinessError={activeChatId ? (builtinReadinessErrorsByChat[activeChatId] ?? null) : userBuiltinReadinessError}
+            onRetryBuiltinReadiness={handleRetryBuiltinReadiness}
+            sessionRecoveryBusy={sessionRecoveryBusy}
+            recoveredDrafts={recoveredDraftsByChat[activeChatId ?? '__new__'] ?? []}
+            onQueueRecoveredDraft={queueRecoveredDraft}
+            onConsumeRecoveredDraft={consumeRecoveredDraft}
+            onDiscardRecoveredDraft={discardRecoveredDraft}
             actionError={actionError}
             clientId={wsClientId}
             hapticEnabled={preferences?.hapticFeedback ?? true}
@@ -2268,8 +2965,13 @@ export const App: React.FC = () => {
             onChangeEffort={handleChangeEffortCb}
             onDraftChange={setHasComposerDraft}
             onRetryLoadChat={activeChatId ? () => void loadChatDetail(activeChatId) : undefined}
+            onRetrySessionRestore={activeChatId ? handleRetrySessionRestore : undefined}
+            onResetChatSession={activeChatId ? handleResetChatSession : undefined}
             onDismissActionError={() => setActionError(null)}
             onSendPrompt={handleSendPrompt}
+            pendingPrompts={user ? pendingSendsByOwner[user.id] : undefined}
+            onOpenPendingPromptChat={handleSelectChat}
+            onDismissUnavailablePrompt={dismissUnavailablePrompt}
             onUploadFiles={handleUploadFiles}
             onCancelRun={handleCancelRun}
             onSyncProject={handleSyncProject}
@@ -2278,6 +2980,8 @@ export const App: React.FC = () => {
             onElicitationUpdated={handleElicitationUpdated}
             onOpenSkills={handleOpenSkills}
             externalDraftCommand={externalDraftCommand}
+            userId={user.id}
+            onSaveUiAsArtifact={handleSaveUiAsArtifact}
           />
 
         </div>
@@ -2330,6 +3034,7 @@ export const App: React.FC = () => {
       {projectModalTarget !== undefined && (
         <ProjectModal
           project={projectModalTarget}
+          onUnsavedWorkChange={setHasProjectWork}
           projects={projects}
           isAdmin={user.role === 'admin'}
           onClose={() => setProjectModalTarget(undefined)}
@@ -2353,27 +3058,46 @@ export const App: React.FC = () => {
           onSkillsChanged={() => {
             void loadSkillsList(effectiveProjectIdRef.current, activeChatIdRef.current);
           }}
+          onOpenArtifact={openAndTrackArtifact}
         />
       )}
 
       {viewerArtifact && (
-        <Suspense
+        <RenderBoundary
+          key={viewerArtifact.id}
           fallback={
-            <div className="modal-backdrop">
-              <div className="modal-card modal-md" style={{ padding: 24, textAlign: 'center' }}>
-                ビューアを読込中...
+            <ModalDialog label="ビューアを開けませんでした" size="modal-md" onClose={handleCloseViewer}>
+              <div className="modal-head"><h3>ビューアを開けませんでした</h3></div>
+              <p role="status">チャットはそのまま使えます。画面を更新してから、ビューアを開き直してください。</p>
+              <div className="row-actions">
+                <button type="button" className="btn btn-secondary" onClick={handleCloseViewer}>閉じる</button>
+                <button type="button" className="btn btn-primary" onClick={handleManualReloadUpdate}>今すぐ更新</button>
               </div>
-            </div>
+            </ModalDialog>
           }
         >
-          <ArtifactViewerModal
-            artifact={viewerArtifact}
-            projects={projects}
-            onClose={handleCloseViewer}
-            onCopiedToProject={handleCopiedToProject}
-            onOpenArtifact={openAndTrackArtifact}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div className="modal-backdrop">
+                <div className="modal-card modal-md" style={{ padding: 24, textAlign: 'center' }}>
+                  ビューアを読込中...
+                </div>
+              </div>
+            }
+          >
+            <ArtifactWorkspace
+              artifact={viewerArtifact}
+              projects={projects}
+              activeChatId={activeChatId}
+              initialMode={viewerInitialMode}
+              onUnsavedWorkChange={setHasWorkspaceWork}
+              onClose={handleCloseViewer}
+              onArtifactChanged={(updated) => openAndTrackArtifact(updated, { initialMode: viewerInitialMode })}
+              onCopiedToProject={handleCopiedToProject}
+              onOpenArtifact={openAndTrackArtifact}
+            />
+          </Suspense>
+        </RenderBoundary>
       )}
     </div>
   );

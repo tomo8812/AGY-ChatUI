@@ -9,6 +9,8 @@
  *            tool calls, `session/request_permission`, `session/cancel`, and file creation inside `cwd`.
  */
 
+import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,6 +33,18 @@ import {
 const args = process.argv.slice(2);
 const homeDir = process.env.HOME || process.cwd();
 const authMarkerFile = path.join(homeDir, '.mock-agy-auth.json');
+
+// Test-only native session data used when a new mock process restores a session.
+const mockSessionPromptDir = path.join(homeDir, '.mock-agy-session-prompts');
+function restoreMockNativePrompt(sessionId: string): string | null {
+  if (!/^mock-sess-\d+-\d+$/.test(sessionId)) return null;
+  try {
+    return fs.readFileSync(path.join(mockSessionPromptDir, sessionId), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    return null;
+  }
+}
 
 function readMockAuth(): { authenticated: boolean; label: string; method: string } | null {
   if (process.env.GEMINI_API_KEY) {
@@ -137,6 +151,8 @@ interface SessionState {
   mcpServers: unknown[];
   history: string[];
   cancelled: boolean;
+  restoreMethod?: 'load' | 'resume';
+  pendingMcpReceipt?: { toolCallId: string; name: string; rawOutput: unknown };
 }
 
 function buildConfigOptions({ modelId, effortValue, mode }: SessionState): SessionConfigOption[] {
@@ -296,9 +312,9 @@ function runAcpServer(): void {
       return {
         protocolVersion: Math.min(params.protocolVersion, PROTOCOL_VERSION),
         agentCapabilities: {
-          loadSession: true,
+          loadSession: process.env.MOCK_ACP_RESTORE_METHOD !== 'resume',
           mcpCapabilities: {
-            http: true,
+            http: process.env.MOCK_ACP_DISABLE_HTTP_MCP !== '1',
             sse: true,
           },
           promptCapabilities: {
@@ -333,6 +349,9 @@ function runAcpServer(): void {
     })
     .onRequest(methods.agent.session.new, async ({ params, client }) => {
       requireAuthenticated();
+      if (fs.existsSync(path.join(params.cwd, '.acceptance-reject-session-new'))) {
+        throw new RequestError(-32002, 'Mock ACP refused project context replacement');
+      }
       seqCounter += 1;
       const id = `mock-sess-${seqCounter}-${Date.now()}`;
       const sysText =
@@ -341,6 +360,10 @@ function runAcpServer(): void {
           .map((b) => b.text)
           .join('\n') ?? null;
 
+      if (sysText !== null) {
+        fs.mkdirSync(mockSessionPromptDir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(mockSessionPromptDir, id), sysText, { mode: 0o600 });
+      }
       const state: SessionState = {
         id,
         cwd: params.cwd,
@@ -379,7 +402,7 @@ function runAcpServer(): void {
           modelId: 'gemini-2.5-pro',
           effortValue: 'medium',
           mode: 'default',
-          systemPromptText: null,
+          systemPromptText: restoreMockNativePrompt(params.sessionId),
           mcpServers: Array.isArray(params.mcpServers) ? params.mcpServers : [],
           history: [],
           cancelled: false,
@@ -388,6 +411,7 @@ function runAcpServer(): void {
       } else {
         state.mcpServers = Array.isArray(params.mcpServers) ? params.mcpServers : [];
       }
+      state.restoreMethod = 'load';
       await client.notify(methods.client.session.update, {
         sessionId: state.id,
         update: {
@@ -412,7 +436,7 @@ function runAcpServer(): void {
           modelId: 'gemini-2.5-pro',
           effortValue: 'medium',
           mode: 'default',
-          systemPromptText: null,
+          systemPromptText: restoreMockNativePrompt(params.sessionId),
           mcpServers: Array.isArray(params.mcpServers) ? params.mcpServers : [],
           history: [],
           cancelled: false,
@@ -421,6 +445,7 @@ function runAcpServer(): void {
       } else {
         state.mcpServers = Array.isArray(params.mcpServers) ? params.mcpServers : [];
       }
+      state.restoreMethod = 'resume';
       await client.notify(methods.client.session.update, {
         sessionId: state.id,
         update: {
@@ -521,6 +546,97 @@ function runAcpServer(): void {
         return { stopReason: 'cancelled' as const };
       }
 
+      // R01: ordinary ACP response chunks. Per-chat test gates let Playwright
+      // verify the incomplete and rendered streaming states deterministically.
+      if (promptText === '[ACCEPTANCE_RICH_STREAM]') {
+        const sendText = (text: string) => sendUpdate({
+          sessionId: state.id,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+        });
+        const waitForGate = async (name: string) => {
+          const file = path.join(state.cwd, name);
+          for (let i = 0; i < 750 && !state.cancelled; i++) {
+            if (fs.existsSync(file)) {
+              fs.rmSync(file);
+              return true;
+            }
+            await delay(20);
+          }
+          return false;
+        };
+        await sendText('Review the proposed note.\n\n<ui state={{"draft":"Initial proposal"}}>\n<ui:stack id="r01-root" direction="col">\n');
+        if (!await waitForGate('.r01-continue')) return { stopReason: 'cancelled' as const };
+        await sendText([
+          '<ui:text_input id="r01-draft" bind="draft" label="Proposal" />',
+          '<ui:button id="r01-send" label="Send proposal" onClick={[{"type":"submit_to_chat","textExpr":"$state.draft"}]} />',
+          '<ui:button id="r01-save" label="Save proposal" onClick={[{"type":"save_to_artifact","filenameExpr":"\\"proposal.md\\"","format":"md","contentExpr":"$state.draft"}]} />',
+          '</ui:stack>',
+          '</ui>',
+          '',
+          '\\<ui:button label="Escaped example" />',
+          '',
+          '```text',
+          '<ui:button label="Fenced example" />',
+          '```',
+          '',
+        ].join('\n'));
+        if (!await waitForGate('.r01-finish')) return { stopReason: 'cancelled' as const };
+        await sendText('End of proposal.');
+        return { stopReason: 'end_turn' as const };
+      }
+
+      if (promptText.includes('[MCP_ARTIFACT_CREATE]')) {
+        const servers = state.mcpServers as Array<{
+          name?: string; url?: string; headers?: Array<{ name: string; value: string }>;
+        }>;
+        const server = servers.find((entry) => entry.name === 'agy_artifact');
+        if (!server?.url) throw new Error('Built-in Artifact MCP was not provided');
+        const mcp = new McpClient({ name: 'mock-agy', version: '1.0.0' });
+        await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url), {
+          requestInit: { headers: Object.fromEntries((server.headers ?? []).map(({ name, value }) => [name, value])) },
+        }));
+        try {
+          const { tools } = await mcp.listTools();
+          if (tools.length !== 16) throw new Error(`Expected 16 built-in tools, got ${tools.length}`);
+          const toolCallId = randomUUID();
+          const name = 'mcp(agy_artifact/artifact_create)';
+          await sendUpdate({
+            sessionId: state.id,
+            update: { sessionUpdate: 'tool_call', toolCallId, name, title: 'Create artifact', status: 'in_progress' },
+          });
+          const result = await mcp.callTool({
+            name: 'artifact_create',
+            arguments: {
+              relPath: 'mcp-fixture.md',
+              content: '# Created via Built-in MCP\n',
+              idempotencyKey: `mcp-fixture-${state.id}`,
+            },
+          });
+          if (result.isError) throw new Error(JSON.stringify(result.content));
+          await sendUpdate({
+            sessionId: state.id,
+            update: { sessionUpdate: 'tool_call_update', status: 'completed', toolCallId, name, rawOutput: result },
+          });
+        } finally {
+          await mcp.close();
+        }
+        return { stopReason: 'end_turn' as const };
+      }
+
+      if (promptText.includes('[MCP_INSPECT_ALL]')) {
+        await sendUpdate({
+          sessionId: state.id,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: {
+              type: 'text',
+              text: `MCP_SERVERS_ALL:${JSON.stringify(state.mcpServers)}`,
+            },
+          },
+        });
+        return { stopReason: 'end_turn' as const };
+      }
+
       if (promptText.includes('[MCP_INSPECT]')) {
         await sendUpdate({
           sessionId: state.id,
@@ -528,7 +644,11 @@ function runAcpServer(): void {
             sessionUpdate: 'agent_message_chunk',
             content: {
               type: 'text',
-              text: `MCP_SERVERS:${JSON.stringify(state.mcpServers)}`,
+              text: `MCP_SERVERS:${JSON.stringify(state.mcpServers.filter((server) => {
+                const entry = server as { url?: string; name?: string };
+                return entry.name !== 'agy_artifact' ||
+                  !/^http:\/\/127\.0\.0\.1:[0-9]+\/mcp$/.test(entry.url ?? '');
+              }))}`,
             },
           },
         });
@@ -1098,8 +1218,64 @@ function runAcpServer(): void {
         });
 
         void (async () => {
-          await delay(150);
+          if (promptText.includes('[GATED_CHILD]')) {
+            const deadline = Date.now() + 12_000;
+            const releaseFile = path.join(state.cwd, '.acceptance-child-release');
+            while (!fs.existsSync(releaseFile) && Date.now() < deadline) await delay(10);
+            if (!fs.existsSync(releaseFile)) return;
+            fs.rmSync(releaseFile);
+          } else {
+            await delay(150);
+          }
           if (state.cancelled) return;
+          if (promptText.includes('[ACCEPTANCE_WORKSPACE_A]')) {
+            fs.writeFileSync(path.join(state.cwd, 'summary.md'), '# Workspace A\n');
+          } else if (promptText.includes('[ACCEPTANCE_LATE_PROJECT_ARTIFACT]')) {
+            fs.writeFileSync(path.join(state.cwd, 'late-background-output.md'), 'Late output\n');
+          } else if (promptText.includes('[ACCEPTANCE_OVERLAP_PATH_ONLY_CHILD]')) {
+            const target = path.join(state.cwd, 'overlap-path-only.md');
+            const written = path.join(state.cwd, '.acceptance-child-path-written');
+            const overwritten = path.join(state.cwd, '.acceptance-parent-overwrote-path');
+            fs.writeFileSync(target, '# Earlier child bytes\n');
+            fs.writeFileSync(written, '');
+            const deadline = Date.now() + 8_000;
+            while (!fs.existsSync(overwritten) && Date.now() < deadline) await delay(10);
+            if (!fs.existsSync(overwritten)) return;
+            fs.rmSync(overwritten);
+            await ctx.client.request(methods.client.fs.writeTextFile, {
+              sessionId: childSessionId,
+              path: path.join(state.cwd, 'child-write-request.md'),
+              content: '# Native child write request\n',
+            });
+            await sendUpdate({
+              sessionId: childSessionId,
+              update: {
+                sessionUpdate: 'tool_call_update',
+                toolCallId: `child-location-${childSessionId}`,
+                title: 'Edit by older child (location only)',
+                kind: 'edit',
+                status: 'completed',
+                locations: [{ path: target }],
+              },
+            });
+          } else if (promptText.includes('[ACCEPTANCE_OVERLAP_WORKSPACE]')) {
+            const childFile = path.join(state.cwd, 'older-child.md');
+            const newText = '# Child A identified output\n';
+            fs.writeFileSync(childFile, newText);
+            fs.writeFileSync(path.join(state.cwd, 'overlap-unattributed.md'), '# Shared origin is unavailable\n');
+            await sendUpdate({
+              sessionId: childSessionId,
+              update: {
+                sessionUpdate: 'tool_call_update',
+                toolCallId: `child-edit-${childSessionId}`,
+                title: 'Edit older-child.md',
+                kind: 'edit',
+                status: 'completed',
+                locations: [{ path: childFile }],
+                content: [{ type: 'diff', path: childFile, newText }],
+              },
+            });
+          }
           await sendUpdate({
             sessionId: childSessionId,
             update: {
@@ -1278,7 +1454,24 @@ function runAcpServer(): void {
         });
       }
 
-      // Known MCP tool interactive permission check (for testing verified MCP alwaysAllowRule)
+      if (promptText.includes('[UNTRACKED_CHILD_APPROVAL]')) {
+        let received = 'protocol error';
+        try {
+          const result = await ctx.client.request(methods.client.session.requestPermission, {
+            sessionId: 'untracked-native-child',
+            toolCall: { toolCallId: 'child-first-notice', title: 'Untracked approval', status: 'pending' },
+            options: [{ optionId: 'native-allow', name: '許可', kind: 'allow_once' }],
+          });
+          received = result.outcome.outcome;
+        } catch { /* The client cannot bind this approval to a known native turn. */ }
+        await sendUpdate({
+          sessionId: state.id,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Untracked approval: ${received}` } },
+        });
+        return { stopReason: 'end_turn' as const };
+      }
+
+      // Native MCP permission choices; the client must relay exactly one supplied ID.
       if (promptText.includes('[MCP_PERMISSION]')) {
         const toolCallId = `tc-mcp-${Date.now()}`;
         const permRes = await ctx.client.request(methods.client.session.requestPermission, {
@@ -1292,6 +1485,9 @@ function runAcpServer(): void {
           } as never,
           options: [
             { optionId: 'allow_once', name: '今回のみ許可', kind: 'allow_once' },
+            ...(promptText.includes('[NATIVE_ALWAYS]') ? [{
+              optionId: 'allow_native_persist', name: 'ACP が提示した継続許可', kind: 'allow_always' as const,
+            }] : []),
             { optionId: 'reject_once', name: '拒否', kind: 'reject_once' },
           ],
         });
@@ -1312,6 +1508,16 @@ function runAcpServer(): void {
       }
 
       // Tool call & interactive permission check
+      if (promptText.includes('[ACCEPTANCE_OVERLAP_PATH_ONLY_PARENT]')) {
+        const written = path.join(state.cwd, '.acceptance-child-path-written');
+        const deadline = Date.now() + 8_000;
+        while (!fs.existsSync(written) && Date.now() < deadline) await delay(10);
+        if (!fs.existsSync(written)) throw new Error('Child did not write the path before parent overwrite');
+        fs.rmSync(written);
+        fs.writeFileSync(path.join(state.cwd, 'overlap-path-only.md'), '# Newer parent bytes\n');
+        fs.writeFileSync(path.join(state.cwd, '.acceptance-parent-overwrote-path'), '');
+      }
+
       if (promptText.includes('[PERMISSION]')) {
         const toolCallId = `tc-${Date.now()}`;
         await sendUpdate({
@@ -1337,6 +1543,9 @@ function runAcpServer(): void {
           },
           options: [
             { optionId: 'allow_once', name: '今回のみ許可', kind: 'allow_once' },
+            ...(promptText.includes('[NATIVE_ALWAYS]') ? [{
+              optionId: 'allow_native_persist', name: 'ACP が提示した継続許可', kind: 'allow_always' as const,
+            }] : []),
             { optionId: 'reject_once', name: '拒否', kind: 'reject_once' },
           ],
         });
@@ -1384,11 +1593,33 @@ function runAcpServer(): void {
         }
       }
 
+      if (promptText.includes('[ACCEPTANCE_OVERLAP_PARENT_REWRITES]')) {
+        const targetPath = path.join(state.cwd, 'older-child.md');
+        const newText = '# Parent B replaced the child path\n';
+        fs.writeFileSync(targetPath, newText);
+        await sendUpdate({
+          sessionId: state.id,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: `parent-overlap-edit-${state.id}`,
+            title: 'Edit older-child.md',
+            kind: 'edit',
+            status: 'completed',
+            locations: [{ path: targetPath }],
+            content: [{ type: 'diff', path: targetPath, newText }],
+          },
+        });
+      }
+
       // Generate sample artifacts inside workspace if requested
       if (promptText.includes('[ARTIFACT]')) {
         fs.writeFileSync(
           path.join(state.cwd, 'summary.md'),
-          `# Summary Report\n\nGenerated by ${auth?.label ?? 'mock'} using \`${state.modelId}\`.\n`,
+          promptText.includes('[ACCEPTANCE_WORKSPACE_A]')
+            ? '# Workspace A\n'
+            : promptText.includes('[ACCEPTANCE_WORKSPACE_B]')
+              ? '# Workspace B\n'
+              : `# Summary Report\n\nGenerated by ${auth?.label ?? 'mock'} using \`${state.modelId}\`.\n`,
           'utf8'
         );
         fs.writeFileSync(
@@ -1484,6 +1715,17 @@ function runAcpServer(): void {
             content: { type: 'text', text: reply.slice(i, i + chunkSize) },
           },
         });
+        if (i === 0 && promptText.includes('[ACCEPTANCE_CHAT_STREAM]')) {
+          // Keep the mock ACP stream open until a second product tab has joined.
+          const releaseFile = path.join(state.cwd, '.acceptance-chat-stream-release');
+          const deadline = Date.now() + 15_000;
+          while (!fs.existsSync(releaseFile)) {
+            if (state.cancelled) return { stopReason: 'cancelled' as const };
+            if (Date.now() >= deadline) throw new Error('C01 mock ACP stream was not released');
+            await delay(20);
+          }
+          fs.rmSync(releaseFile, { force: true });
+        }
         await delay(15);
       }
 

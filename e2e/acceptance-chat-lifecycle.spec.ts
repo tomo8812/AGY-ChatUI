@@ -1,0 +1,257 @@
+import { expect, test, type Page } from '@playwright/test';
+import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
+
+const username = 'acceptance_lifecycle';
+const input = (page: Page) => page.getByRole('textbox', { name: 'メッセージ', exact: true });
+const history = (page: Page) => page.locator('.sidebar');
+const chatRow = (page: Page, title: string) => history(page).locator('.chat-item')
+  .filter({ has: page.getByRole('button', { name: title, exact: true }) });
+const toggleSidebar = (page: Page) => page.getByRole('button', { name: 'メニューを開く' });
+const messageRow = (page: Page, text: string) =>
+  page.locator('.msg-row.user').filter({ has: page.getByText(text, { exact: true }) });
+const sendButton = (page: Page) => page.getByRole('button', { name: '送信', exact: true });
+const stagedAttachment = (page: Page, filename: string) =>
+  page.getByRole('button', { name: `${filename} を添付から除外`, exact: true });
+
+type World = Awaited<ReturnType<typeof createTestServer>> & Awaited<ReturnType<typeof registerAndSeedAgy>>;
+const lifecycle = test.extend<{ world: World }>({
+  world: async ({ page }, use) => {
+    const server = await createTestServer({ installDocRuntime: 'off' });
+    try {
+      const user = await registerAndSeedAgy(server, username);
+      await page.goto(server.baseUrl);
+      await page.getByLabel('ユーザー名').fill(username);
+      await page.getByLabel('パスワード').fill('password123');
+      await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+      await expect(input(page)).toBeVisible();
+      await expect(page.locator('.sync-badge.warn')).toHaveCount(0);
+      await use({ ...server, ...user });
+    } finally {
+      await server.cleanup();
+    }
+  },
+});
+
+async function showHistory(page: Page) {
+  if (await toggleSidebar(page).isVisible() &&
+      !(await history(page).evaluate((element) => element.classList.contains('open')))) {
+    await toggleSidebar(page).click();
+  }
+  await expect(history(page).getByRole('button', { name: '履歴を検索', exact: true })).toBeVisible();
+}
+
+async function hideHistory(page: Page) {
+  const dismiss = page.locator('.sidebar-backdrop');
+  if (await dismiss.isVisible()) {
+    const bounds = await dismiss.boundingBox();
+    if (!bounds) throw new Error('The open history drawer has no backdrop');
+    await dismiss.click({ position: { x: bounds.width - 8, y: 12 } });
+  }
+}
+
+async function selectChat(page: Page, title: string) {
+  await showHistory(page);
+  await chatRow(page, title).getByRole('button', { name: title, exact: true }).click();
+  await expect(input(page)).toBeVisible();
+}
+
+async function rename(page: Page, title: string, next: string, key: 'Enter' | 'Escape' = 'Enter') {
+  await showHistory(page);
+  const row = chatRow(page, title);
+  // The touch drawer shows row actions persistently; pointer layouts also reveal them on hover.
+  if (!(await toggleSidebar(page).isVisible())) await row.hover();
+  await row.getByRole('button', { name: `「${title}」の名前を変更`, exact: true }).click();
+  const editor = history(page).locator('.chat-rename-input');
+  await editor.fill(next);
+  await editor.press(key);
+  await expect(chatRow(page, key === 'Enter' ? next : title)).toBeVisible();
+}
+
+function selectedId(page: Page) {
+  const id = new URL(page.url()).searchParams.get('chatId');
+  if (!id) throw new Error('Expected selected chat in the product URL');
+  return id;
+}
+
+async function sendFresh(page: Page, body: string) {
+  await hideHistory(page);
+  await page.getByRole('button', { name: '新しいチャット', exact: true }).click();
+  await input(page).fill(body);
+  await sendButton(page).click();
+  await expect(messageRow(page, body)).toHaveCount(1);
+  await expect(page.locator('.assistant-markdown').filter({ hasText: body })).toBeVisible();
+  await expect(sendButton(page)).toBeVisible();
+  await expect(page).toHaveURL(/\?chatId=/);
+  return selectedId(page);
+}
+
+async function stageFile(page: Page, filename: string) {
+  await page.locator('.composer-box input[type=file]').setInputFiles({
+    name: filename,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(`Body of ${filename}`),
+  });
+  await expect(stagedAttachment(page, filename)).toBeVisible();
+}
+
+lifecycle('[C08] create first message, cancel and save a rename, then find it in refreshed history', async ({ page, world }) => {
+  const first = 'Lifecycle original chat';
+  const title = 'Renamed acceptance archive';
+  const chatId = await sendFresh(page, first);
+  const originalTitle = world.ctx.db.getChat(world.userId, chatId)!.title;
+  await rename(page, originalTitle, 'This rename is cancelled', 'Escape');
+  expect(world.ctx.db.getChat(world.userId, chatId)?.title).toBe(originalTitle);
+  await rename(page, originalTitle, title);
+  await expect.poll(() => world.ctx.db.getChat(world.userId, chatId)?.title).toBe(title);
+
+  await page.reload();
+  await expect(messageRow(page, first)).toHaveCount(1);
+  await sendFresh(page, 'Lifecycle search decoy');
+  await showHistory(page);
+  await expect(chatRow(page, 'Lifecycle search decoy')).toBeVisible();
+  await history(page).getByRole('button', { name: '履歴を検索' }).click();
+  const search = history(page).getByRole('searchbox', { name: 'チャット履歴を検索' });
+  await search.fill('No matching acceptance archive');
+  await expect(history(page).getByText('一致するチャットがありません', { exact: true })).toBeVisible();
+  await search.fill('Renamed acceptance');
+  await expect(chatRow(page, title)).toBeVisible();
+  await expect(history(page).getByRole('button', { name: 'Lifecycle search decoy', exact: true })).toHaveCount(0);
+  await selectChat(page, title);
+  expect(selectedId(page)).toBe(chatId);
+  await expect(messageRow(page, first)).toHaveCount(1);
+  await expect(messageRow(page, 'Lifecycle search decoy')).toHaveCount(0);
+});
+
+lifecycle('[C09] switch two product chats without merging their drafts and send only attached files', async ({ page, world }) => {
+  const titleA = 'Draft isolation chat A';
+  const titleB = 'Draft isolation chat B';
+  const a = await sendFresh(page, titleA);
+  const b = await sendFresh(page, titleB);
+  await input(page).fill('Unsent B');
+  await stageFile(page, 'keep-b.txt');
+  await stageFile(page, 'remove-b.txt');
+
+  await selectChat(page, titleA);
+  await expect(input(page)).toHaveValue('');
+  await expect(stagedAttachment(page, 'keep-b.txt')).toHaveCount(0);
+  await input(page).fill('Unsent A');
+  await stageFile(page, 'keep-a.txt');
+
+  await selectChat(page, titleB);
+  await expect(input(page)).toHaveValue('Unsent B');
+  await expect(stagedAttachment(page, 'keep-b.txt')).toBeVisible();
+  await expect(stagedAttachment(page, 'remove-b.txt')).toBeVisible();
+  await expect(stagedAttachment(page, 'keep-a.txt')).toHaveCount(0);
+  await stagedAttachment(page, 'remove-b.txt').click();
+  await sendButton(page).click();
+  await expect(messageRow(page, 'Unsent B').getByRole('button', { name: 'keep-b.txt', exact: true })).toBeVisible();
+  await expect(messageRow(page, 'Unsent B').getByRole('button', { name: 'remove-b.txt', exact: true })).toHaveCount(0);
+
+  await selectChat(page, titleA);
+  await expect(input(page)).toHaveValue('Unsent A');
+  await expect(stagedAttachment(page, 'keep-a.txt')).toBeVisible();
+  await expect(stagedAttachment(page, 'keep-b.txt')).toHaveCount(0);
+  expect(world.ctx.db.listMessages(world.userId, a).filter((message) => message.role === 'user')
+    .map((message) => message.contentText)).toEqual([titleA]);
+  expect(world.ctx.db.listMessages(world.userId, b).find((message) => message.contentText === 'Unsent B')
+    ?.attachments.map((file) => file.filename)).toEqual(['keep-b.txt']);
+});
+
+lifecycle('[C10] composer presents slash commands, respects multiline entry, stops active output and sends again', async ({ page, world }, info) => {
+  const chatId = await sendFresh(page, 'Keyboard lifecycle chat');
+  await input(page).fill('/comp');
+  await expect(page.getByText('/compact', { exact: true })).toBeVisible();
+  await input(page).press('Tab');
+  await expect(input(page)).toHaveValue('/compact ');
+  await expect.poll(() => world.ctx.db.listMessages(world.userId, chatId).length).toBe(2);
+  await input(page).clear();
+
+  await input(page).fill('[ACCEPTANCE_CHAT_STREAM] First line');
+  await input(page).press('End');
+  await input(page).press('Shift+Enter');
+  await input(page).pressSequentially('Second line');
+  const body = '[ACCEPTANCE_CHAT_STREAM] First line\nSecond line';
+  await expect(input(page)).toHaveValue(body);
+  expect(world.ctx.db.listMessages(world.userId, chatId)).toHaveLength(2);
+  if (info.project.name === 'iphone-webkit') {
+    // Enter is a keyboard newline in the touch composer; the button is the send control.
+    await input(page).press('Enter');
+    await expect(input(page)).toHaveValue(`${body}\n`);
+    expect(world.ctx.db.listMessages(world.userId, chatId)).toHaveLength(2);
+    await sendButton(page).click();
+  } else {
+    await input(page).press('Enter');
+  }
+
+  const stop = page.getByRole('button', { name: '生成・キューを停止', exact: true });
+  const tactileStop = page.locator('input[switch][aria-label="生成・キューを停止"]');
+  await expect.poll(async () => (await tactileStop.isVisible()) || (await stop.isVisible())).toBe(true);
+  await expect(page.locator('.assistant-markdown .stream-cursor')).toHaveCount(1);
+  await expect.poll(() => world.ctx.db.listMessages(world.userId, chatId).find(
+    (message) => message.role === 'user' && message.contentText.startsWith('[ACCEPTANCE_CHAT_STREAM]')
+  )?.contentText.trimEnd()).toBe(body);
+  if (await tactileStop.isVisible()) await tactileStop.click();
+  else await stop.click();
+  await expect.poll(() => world.ctx.db.listMessages(world.userId, chatId).filter(
+    (message) => message.role === 'assistant'
+  ).map(({ status }) => status)).toEqual(['completed', 'cancelled']);
+
+  const next = 'Next message after stop';
+  await input(page).fill(next);
+  await sendButton(page).click();
+  await expect(page.locator('.assistant-markdown').filter({ hasText: next })).toBeVisible();
+  await expect.poll(() => world.ctx.db.listMessages(world.userId, chatId).filter(
+    (message) => message.role === 'assistant'
+  ).map(({ status }) => status)).toEqual(['completed', 'cancelled', 'completed']);
+});
+
+async function deleteFromHistory(page: Page, title: string, confirm: boolean) {
+  await showHistory(page);
+  const row = chatRow(page, title);
+  if (!(await toggleSidebar(page).isVisible())) await row.hover();
+  const dialog = page.waitForEvent('dialog');
+  await Promise.all([
+    dialog.then(async (prompt) => {
+      expect(prompt.type()).toBe('confirm');
+      expect(prompt.message()).toContain(title);
+      if (confirm) await prompt.accept();
+      else await prompt.dismiss();
+    }),
+    row.getByRole('button', { name: `「${title}」を削除`, exact: true }).click(),
+  ]);
+}
+
+lifecycle('[C11] cancel deletion, then confirm in one tab and re-open the unaffected chat in another', async ({ page, world }) => {
+  const titleA = 'Delete target acceptance';
+  const titleB = 'Keep unrelated acceptance';
+  const target = await sendFresh(page, titleA);
+  const keep = await sendFresh(page, titleB);
+  const anotherTab = await page.context().newPage();
+  try {
+    await anotherTab.goto(new URL(`/?chatId=${target}`, world.baseUrl).href);
+    await expect(messageRow(anotherTab, titleA)).toHaveCount(1);
+    await page.bringToFront();
+
+    await deleteFromHistory(page, titleA, false);
+    await expect(chatRow(page, titleA)).toBeVisible();
+    await expect(messageRow(anotherTab, titleA)).toHaveCount(1);
+    expect(world.ctx.db.getChat(world.userId, target)?.title).toBe(titleA);
+
+    await deleteFromHistory(page, titleA, true);
+    await expect(chatRow(page, titleA)).toHaveCount(0);
+    await expect(messageRow(anotherTab, titleA)).toHaveCount(0);
+    await expect.poll(() => world.ctx.db.getChat(world.userId, target) ?? null).toBeNull();
+    expect((await world.client.request('GET', `/api/chats/${target}`)).status).toBe(404);
+
+    await anotherTab.reload();
+    await showHistory(anotherTab);
+    await expect(chatRow(anotherTab, titleA)).toHaveCount(0);
+    await selectChat(anotherTab, titleB);
+    expect(selectedId(anotherTab)).toBe(keep);
+    await expect(messageRow(anotherTab, titleB)).toHaveCount(1);
+    expect(world.ctx.db.listMessages(world.userId, keep).filter((message) => message.role === 'user')
+      .map((message) => message.contentText)).toEqual([titleB]);
+  } finally {
+    await anotherTab.close();
+  }
+});

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensurePerChatHomeDir } from '../src/acp/env-isolation.js';
 import { createApp } from '../src/app.js';
-import { createTestServer, registerAndBindAgy, TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
 describe('Web Auth, Mandatory Agy Code-Paste Binding, and Strict Multi-User RBAC', () => {
   const cleanups: Array<() => Promise<void>> = [];
@@ -175,8 +175,8 @@ describe('Web Auth, Mandatory Agy Code-Paste Binding, and Strict Multi-User RBAC
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
-    const { client: alice } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
-    const { client: bob } = await registerAndBindAgy(srv.baseUrl, 'bob', 'user:bob@gmail.com');
+    const { client: alice } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com');
+    const { client: bob } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
 
     await alice.connectWs({ clientId: 'alice-ws' });
     await bob.connectWs({ clientId: 'bob-ws' });
@@ -238,7 +238,22 @@ describe('Web Auth, Mandatory Agy Code-Paste Binding, and Strict Multi-User RBAC
     expect(qA.data.quota.buckets[0].remainingPercent).toBe(84);
     expect(qB.data.quota.buckets[0].remainingPercent).toBe(42);
 
+    // Non-admin user (bob) must be blocked from admin-only endpoints with 403
+    expect((await bob.request('GET', '/api/mcp/builtin-artifact?scope=shared')).status).toBe(403);
+    expect((await alice.request('GET', '/api/mcp/builtin-artifact?scope=shared')).status).toBe(200);
+
+    // Wrong password login must fail with 401
+    const wrongPw = new TestApiClient(srv.baseUrl);
+    expect(
+      (await wrongPw.request('POST', '/api/auth/login', { username: 'bob', password: 'wrong-password' })).status
+    ).toBe(401);
+
+    // Logout must invalidate the session cookie so subsequent authenticated calls fail with 401
+    expect((await bob.request('POST', '/api/auth/logout')).status).toBe(200);
+    expect((await bob.request('GET', '/api/chats')).status).toBe(401);
+
     alice.closeWs();
     bob.closeWs();
   });
 });
+

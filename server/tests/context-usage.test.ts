@@ -1,12 +1,12 @@
 import { expect, it } from 'vitest';
 import type { ChatRecord, RunRecord } from '../src/types.js';
-import { createTestServer, registerAndBindAgy, type TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, type TestApiClient } from './helpers/test-harness.js';
 
 it('persists usage updates from Antigravity in the chat record', async () => {
   const srv = await createTestServer();
   let client: TestApiClient | undefined;
   try {
-    ({ client } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com'));
+    ({ client } = await registerAndSeedAgy(srv, 'alice', 'user:alice@gmail.com'));
     await client.connectWs({ clientId: 'alice-context' });
 
     const created = await client.request<{ chat: ChatRecord }>('POST', '/api/chats', {});

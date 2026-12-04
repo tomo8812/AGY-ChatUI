@@ -120,6 +120,20 @@ for _, name in sorted(tags, key=lambda x: x[0], reverse=True):
 ' <<< "${raw_tags}"
 }
 
+# Connectivity, authorization, and throttling errors are not release absence.
+lookup_release_file() {
+  local http_status curl_status
+  if http_status="$("${CURL_BIN}" -fsSL -w '%{http_code}' "$@" 2>/dev/null)"; then
+    return 0
+  else
+    curl_status=$?
+  fi
+  if [[ "${curl_status}" -eq 22 && "${http_status}" == "404" ]]; then return 1; fi
+  return 2
+}
+
+# 0: handled (including current/dirty checkout); 1: no complete release was found;
+# 2: lookup or activation failed. Only absence permits the Git fallback.
 try_prebuilt_release_update() {
   local gh_repo token tmp_dir
   gh_repo="$(infer_github_repo || true)"
@@ -129,130 +143,106 @@ try_prebuilt_release_update() {
     return 1
   fi
 
-  tmp_dir="$(mktemp -d /tmp/acy-release-XXXXXX)"
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/acy-release-XXXXXX")" || return 2
   trap 'rm -rf "${tmp_dir:-}"; trap - RETURN' RETURN
 
-  local selected_tag="" info_url="" bundle_url="" sha_url=""
+  local selected_tag="" info_url="" bundle_url="" sha_url="" lookup_status
+  local -a release_fields=()
   if [[ -n "${token}" ]]; then
     local release_json="${tmp_dir}/release.json"
-    local parsed_release=""
-
-    if [[ "${RELEASE_TAG}" == "auto" ]]; then
-      if ! "${CURL_BIN}" -fsSL \
-        -H "Authorization: Bearer ${token}" \
-        -H "Accept: application/vnd.github+json" \
-        -H "X-GitHub-Api-Version: 2022-11-28" \
-        "https://api.github.com/repos/${gh_repo}/releases?per_page=30" \
-        -o "${release_json}" 2>/dev/null; then
-        echo "[auto-update] Authenticated release list lookup failed."
+    local parsed_release="" api_url="https://api.github.com/repos/${gh_repo}/releases"
+    if [[ "${RELEASE_TAG}" == "auto" ]]; then api_url+="?per_page=30"; else api_url+="/tags/${RELEASE_TAG}"; fi
+    if lookup_release_file -H "Authorization: Bearer ${token}" \
+      -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+      "${api_url}" -o "${release_json}"; then
+      :
+    else
+      lookup_status=$?
+      if [[ "${lookup_status}" -eq 1 && "${RELEASE_TAG}" != "auto" ]]; then
         return 1
       fi
-      parsed_release="$(python3 -c '
+      echo "[auto-update] ERROR: Authenticated release lookup failed." >&2
+      return 2
+    fi
+
+    parsed_release="$(python3 -c '
 import json, re, sys
-releases = json.load(open(sys.argv[1]))
-if not isinstance(releases, list):
-    sys.exit(0)
+data = json.load(open(sys.argv[1]))
+pinned = sys.argv[2] != "auto"
+if (pinned and not isinstance(data, dict)) or (not pinned and not isinstance(data, list)):
+    raise ValueError("Unexpected release metadata")
 req = ("BUILD_INFO.json", "antigravity-chat-bundle.tar.gz", "antigravity-chat-bundle.tar.gz.sha256")
 candidates = []
-for rel in releases:
+for rel in ([data] if pinned else data):
     if rel.get("draft") or rel.get("prerelease"):
         continue
     tag = str(rel.get("tag_name") or "")
-    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", tag)
+    m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
     if not m:
         continue
     assets = {a["name"]: a["url"] for a in rel.get("assets", [])}
     if all(assets.get(k) for k in req):
-        ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-        candidates.append((ver, tag, assets[req[0]], assets[req[1]], assets[req[2]]))
-if not candidates:
-    sys.exit(0)
-candidates.sort(key=lambda x: x[0], reverse=True)
-_, tag, u0, u1, u2 = candidates[0]
-print(tag)
-print(u0)
-print(u1)
-print(u2)
-' "${release_json}")"
-    else
-      if ! "${CURL_BIN}" -fsSL \
-        -H "Authorization: Bearer ${token}" \
-        -H "Accept: application/vnd.github+json" \
-        -H "X-GitHub-Api-Version: 2022-11-28" \
-        "https://api.github.com/repos/${gh_repo}/releases/tags/${RELEASE_TAG}" \
-        -o "${release_json}" 2>/dev/null; then
-        echo "[auto-update] Release tag ${RELEASE_TAG} lookup failed."
-        return 1
-      fi
-      parsed_release="$(python3 -c '
-import json, sys
-data = json.load(open(sys.argv[1]))
-assets = {a["name"]: a["url"] for a in data.get("assets", [])}
-print(str(data.get("tag_name") or sys.argv[2]))
-for name in ("BUILD_INFO.json", "antigravity-chat-bundle.tar.gz", "antigravity-chat-bundle.tar.gz.sha256"):
-    print(assets.get(name, ""))
-' "${release_json}" "${RELEASE_TAG}")"
-    fi
-
-    selected_tag="$(printf '%s\n' "${parsed_release}" | sed -n '1p')"
-    info_url="$(printf '%s\n' "${parsed_release}" | sed -n '2p')"
-    bundle_url="$(printf '%s\n' "${parsed_release}" | sed -n '3p')"
-    sha_url="$(printf '%s\n' "${parsed_release}" | sed -n '4p')"
-
-    if [[ -z "${selected_tag}" ]] || [[ -z "${info_url}" ]] || [[ -z "${bundle_url}" ]] || [[ -z "${sha_url}" ]]; then
+        candidates.append((tuple(map(int, m.groups())), tag, *(assets[k] for k in req)))
+if candidates:
+    _, tag, u0, u1, u2 = max(candidates)
+    print(tag, u0, u1, u2, sep="\n")
+' "${release_json}" "${RELEASE_TAG}")" || return 2
+    mapfile -t release_fields <<< "${parsed_release}"
+    selected_tag="${release_fields[0]:-}"
+    info_url="${release_fields[1]:-}"
+    bundle_url="${release_fields[2]:-}"
+    sha_url="${release_fields[3]:-}"
+    if [[ -z "${selected_tag}" ]]; then
       echo "[auto-update] No complete SemVer release bundle found."
       return 1
     fi
+    if [[ "${RELEASE_TAG}" != "auto" && "${selected_tag}" != "${RELEASE_TAG}" ]]; then
+      echo "[auto-update] ERROR: Pin lookup returned a different release tag." >&2
+      return 2
+    fi
 
-    "${CURL_BIN}" -fsSL \
-      -H "Authorization: Bearer ${token}" \
-      -H "Accept: application/octet-stream" \
-      "${info_url}" -o "${tmp_dir}/BUILD_INFO.json" || return 1
+    "${CURL_BIN}" -fsSL -H "Authorization: Bearer ${token}" -H "Accept: application/octet-stream" \
+      "${info_url}" -o "${tmp_dir}/BUILD_INFO.json" || {
+        echo "[auto-update] ERROR: Could not download metadata for ${selected_tag}." >&2
+        return 2
+      }
   else
-    # Public repo fast path: resolve SemVer version tags (vX.Y.Z) directly
-    local matched_base=""
+    local base="https://github.com/${gh_repo}/releases"
+    local candidate_tag
+    local -a tags=()
     if [[ "${RELEASE_TAG}" == "auto" ]]; then
-      local tag_list
-      tag_list="$(list_remote_semver_tags "${gh_repo}")"
-      local tried=0
-      while IFS= read -r candidate_tag; do
-        [[ -z "${candidate_tag}" ]] && continue
-        local candidate_base="https://github.com/${gh_repo}/releases/download/${candidate_tag}"
-        if "${CURL_BIN}" -fsSL "${candidate_base}/BUILD_INFO.json" -o "${tmp_dir}/BUILD_INFO.json" 2>/dev/null; then
-          selected_tag="${candidate_tag}"
-          matched_base="${candidate_base}"
-          break
-        fi
-        tried=$((tried + 1))
-        [[ "${tried}" -ge 3 ]] && break
-      done <<< "${tag_list}"
-
-      # Fallback if git ls-remote could not enumerate tags, accepting only SemVer-tagged releases
-      if [[ -z "${matched_base}" ]]; then
-        if "${CURL_BIN}" -fsSL "https://github.com/${gh_repo}/releases/latest/download/BUILD_INFO.json" -o "${tmp_dir}/BUILD_INFO.json" 2>/dev/null; then
-          local latest_meta_tag
-          latest_meta_tag="$(python3 -c 'import json,re,sys; t=str(json.load(open(sys.argv[1])).get("tag","")); print(t if re.match(r"^v\d+\.\d+\.\d+$", t) else "")' "${tmp_dir}/BUILD_INFO.json" 2>/dev/null || true)"
-          if [[ -n "${latest_meta_tag}" ]]; then
-            selected_tag="${latest_meta_tag}"
-            matched_base="https://github.com/${gh_repo}/releases/download/${selected_tag}"
-          fi
-        fi
-      fi
+      mapfile -t tags < <(list_remote_semver_tags "${gh_repo}")
+      tags=("${tags[@]:0:3}")
     else
-      local pinned_base="https://github.com/${gh_repo}/releases/download/${RELEASE_TAG}"
-      if "${CURL_BIN}" -fsSL "${pinned_base}/BUILD_INFO.json" -o "${tmp_dir}/BUILD_INFO.json" 2>/dev/null; then
-        selected_tag="${RELEASE_TAG}"
-        matched_base="${pinned_base}"
+      tags=("${RELEASE_TAG}")
+    fi
+    for candidate_tag in "${tags[@]}"; do
+      [[ -n "${candidate_tag}" ]] || continue
+      if lookup_release_file "${base}/download/${candidate_tag}/BUILD_INFO.json" -o "${tmp_dir}/BUILD_INFO.json"; then
+        selected_tag="${candidate_tag}"
+        break
+      else
+        lookup_status=$?
+        if [[ "${lookup_status}" -ne 1 ]]; then
+          echo "[auto-update] ERROR: Metadata lookup for ${candidate_tag} failed." >&2
+          return 2
+        fi
+      fi
+    done
+    if [[ -z "${selected_tag}" && "${RELEASE_TAG}" == "auto" ]]; then
+      if lookup_release_file "${base}/latest/download/BUILD_INFO.json" -o "${tmp_dir}/BUILD_INFO.json"; then
+        selected_tag="$(python3 -c 'import json,re,sys; t=json.load(open(sys.argv[1]))["tag"]; print(t if re.fullmatch(r"v\d+\.\d+\.\d+", t) else "")' "${tmp_dir}/BUILD_INFO.json")" || return 2
+      else
+        lookup_status=$?
+        if [[ "${lookup_status}" -ne 1 ]]; then
+          echo "[auto-update] ERROR: Latest release metadata lookup failed." >&2
+          return 2
+        fi
       fi
     fi
-
-    if [[ -z "${matched_base}" ]]; then
-      return 1
-    fi
-
-    info_url="${matched_base}/BUILD_INFO.json"
-    bundle_url="${matched_base}/antigravity-chat-bundle.tar.gz"
-    sha_url="${matched_base}/antigravity-chat-bundle.tar.gz.sha256"
+    [[ -n "${selected_tag}" ]] || return 1
+    bundle_url="${base}/download/${selected_tag}/antigravity-chat-bundle.tar.gz"
+    sha_url="${bundle_url}.sha256"
   fi
 
   local remote_meta remote_sha remote_version remote_tag local_sha="" local_version=""
@@ -263,8 +253,8 @@ for name in ("BUILD_INFO.json", "antigravity-chat-bundle.tar.gz", "antigravity-c
   remote_tag="${remote_tag:-${selected_tag}}"
 
   if [[ "${RELEASE_TAG}" == "auto" ]] && [[ ! "${remote_tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "[auto-update] Ignoring non-SemVer release tag '${remote_tag}'."
-    return 1
+    echo "[auto-update] ERROR: Selected release has a non-SemVer tag '${remote_tag}'." >&2
+    return 2
   fi
 
   if [[ -f "${APP_DIR}/BUILD_INFO.json" ]]; then
@@ -276,13 +266,21 @@ for name in ("BUILD_INFO.json", "antigravity-chat-bundle.tar.gz", "antigravity-c
     local_sha="$(git_repo rev-parse HEAD 2>/dev/null || true)"
   fi
 
-  if [[ -z "${remote_sha}" ]]; then
-    return 1
+  if [[ ! "${remote_sha}" =~ ^[0-9a-fA-F]{40}$ || -z "${remote_version}" || "${remote_tag}" != "${selected_tag}" ]] ||
+     ! node -e '
+       const d = require(process.argv[1]);
+       if (Object.hasOwn(d, "healthBuildIdContract") &&
+           (d.healthBuildIdContract !== 1 || typeof d.buildId !== "string" || !d.buildId.trim())) process.exit(1);
+     ' "${tmp_dir}/BUILD_INFO.json"; then
+    echo "[auto-update] ERROR: Invalid metadata for selected release ${selected_tag}." >&2
+    return 2
   fi
-  if [[ "${remote_sha}" == "${local_sha}" ]]; then
-    if [[ -z "${remote_version}" ]] || [[ -z "${local_version}" ]] || [[ "${remote_version}" == "${local_version}" ]]; then
-      return 0
-    fi
+  require_update_service || return 2
+
+  # A matching disk manifest is not proof that this release is serving traffic.
+  if [[ "${remote_sha}" == "${local_sha}" && "${remote_version}" == "${local_version}" ]] &&
+     installed_release_ready "${tmp_dir}/BUILD_INFO.json" "${remote_sha}"; then
+    return 0
   fi
 
   local local_desc remote_desc
@@ -290,37 +288,92 @@ for name in ("BUILD_INFO.json", "antigravity-chat-bundle.tar.gz", "antigravity-c
   remote_desc="${remote_tag:-${remote_version:+v${remote_version}}} (${remote_sha:0:8})"
   echo "[auto-update] Release update detected [${selected_tag}]: ${local_desc} -> ${remote_desc}"
 
+  local -a asset_headers=()
   if [[ -n "${token}" ]]; then
-    "${CURL_BIN}" -fsSL \
-      -H "Authorization: Bearer ${token}" \
-      -H "Accept: application/octet-stream" \
-      "${sha_url}" -o "${tmp_dir}/antigravity-chat-bundle.tar.gz.sha256" || return 1
-    "${CURL_BIN}" -fsSL \
-      -H "Authorization: Bearer ${token}" \
-      -H "Accept: application/octet-stream" \
-      "${bundle_url}" -o "${tmp_dir}/antigravity-chat-bundle.tar.gz" || return 1
-  else
-    "${CURL_BIN}" -fsSL "${sha_url}" -o "${tmp_dir}/antigravity-chat-bundle.tar.gz.sha256" || return 1
-    "${CURL_BIN}" -fsSL "${bundle_url}" -o "${tmp_dir}/antigravity-chat-bundle.tar.gz" || return 1
+    asset_headers=(-H "Authorization: Bearer ${token}" -H "Accept: application/octet-stream")
+  fi
+  if ! "${CURL_BIN}" -fsSL "${asset_headers[@]}" "${sha_url}" -o "${tmp_dir}/antigravity-chat-bundle.tar.gz.sha256"; then
+    echo "[auto-update] ERROR: Could not download checksum for ${selected_tag}." >&2
+    return 2
+  fi
+  if ! "${CURL_BIN}" -fsSL "${asset_headers[@]}" "${bundle_url}" -o "${tmp_dir}/antigravity-chat-bundle.tar.gz"; then
+    echo "[auto-update] ERROR: Could not download bundle for ${selected_tag}." >&2
+    return 2
   fi
 
-  local apply_flags=()
+  # Bind the metadata used for Git checkout and logging to the actual payload
+  # before the installer can touch live files. It independently rechecks SHA.
+  local expected_sha actual_sha archive="${tmp_dir}/antigravity-chat-bundle.tar.gz"
+  expected_sha="$(awk 'NR == 1 {print $1}' "${archive}.sha256")"
+  actual_sha="$(sha256sum "${archive}" | awk '{print $1}')"
+  if [[ ! "${expected_sha}" =~ ^[0-9a-f]{64}$ || "${expected_sha}" != "${actual_sha}" ]]; then
+    echo "[auto-update] ERROR: Checksum mismatch for ${selected_tag}." >&2
+    return 2
+  fi
+  if ! tar -xOzf "${archive}" BUILD_INFO.json >"${tmp_dir}/embedded-build-info.json" 2>/dev/null &&
+     ! tar -xOzf "${archive}" ./BUILD_INFO.json >"${tmp_dir}/embedded-build-info.json" 2>/dev/null; then
+    echo "[auto-update] ERROR: Bundle metadata is missing for ${selected_tag}." >&2
+    return 2
+  fi
+  if ! node -e '
+    const fs = require("node:fs");
+    function identity(file) {
+      const d = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (!d || typeof d.version !== "string" || !d.version.trim() || !/^[0-9a-fA-F]{40}$/.test(d.commitSha)) {
+        throw new Error("Invalid bundle identity");
+      }
+      const sha = d.commitSha.slice(0, 8);
+      if ((d.shortSha != null && d.shortSha !== sha) ||
+          (d.buildId != null && (typeof d.buildId !== "string" || !d.buildId.trim())) ||
+          (Object.hasOwn(d, "healthBuildIdContract") && (d.healthBuildIdContract !== 1 || !d.buildId))) {
+        throw new Error("Invalid bundle identity");
+      }
+      return JSON.stringify([d.commitSha, sha, d.version, d.tag ?? ("v" + d.version.replace(/^v/, "")),
+        d.buildId ?? null, d.healthBuildIdContract ?? null]);
+    }
+    if (identity(process.argv[1]) !== identity(process.argv[2])) process.exit(1);
+  ' "${tmp_dir}/BUILD_INFO.json" "${tmp_dir}/embedded-build-info.json" 2>/dev/null; then
+    echo "[auto-update] ERROR: Downloaded and embedded bundle metadata do not match for ${selected_tag}." >&2
+    return 2
+  fi
+
+  local -a apply_flags=(--require-service)
+  local status="" advance_checkout=0
   if [[ -d "${APP_DIR}/.git" ]]; then
-    if [[ -n "$(git_repo status --porcelain)" ]]; then
+    if ! status="$(git_repo status --porcelain)"; then
+      echo "[auto-update] ERROR: Could not check the worktree before applying ${selected_tag}." >&2
+      return 2
+    fi
+    if [[ -n "${status}" ]]; then
       echo "[auto-update] Working tree in ${APP_DIR} has uncommitted changes; skipping."
       return 0
     fi
-    if git_repo fetch --quiet --force --tags "${REMOTE_NAME}" "${BRANCH}" && git_repo merge --ff-only "${remote_sha}" >/dev/null 2>&1; then
-      apply_flags+=(--runtime-only)
+    if git_repo fetch --quiet --force --tags "${REMOTE_NAME}" "${BRANCH}"; then
+      if git_repo merge-base --is-ancestor "${remote_sha}" HEAD; then
+        # Includes an explicit pin to an already-known older ancestor.
+        apply_flags+=(--runtime-only)
+      elif git_repo merge-base --is-ancestor HEAD "${remote_sha}"; then
+        apply_flags+=(--runtime-only)
+        advance_checkout=1
+      fi
     fi
   fi
 
-  bash "${APP_DIR}/deploy/apply-bundle.sh" \
+  if ! bash "${APP_DIR}/deploy/apply-bundle.sh" \
     "${tmp_dir}/antigravity-chat-bundle.tar.gz" \
     --sha256 "${tmp_dir}/antigravity-chat-bundle.tar.gz.sha256" \
-    "${apply_flags[@]}" || return 1
+    "${apply_flags[@]}"; then
+    echo "[auto-update] ERROR: Bundle verification or activation failed for ${selected_tag}." >&2
+    return 2
+  fi
 
   APP_RESTARTED=1
+  # Do not change the checked-out release before its runtime has been accepted.
+  if [[ "${advance_checkout}" -eq 1 ]] && ! git_repo merge --ff-only "${remote_sha}"; then
+    echo "[auto-update] ERROR: The bundle is active, but the Git checkout could not be advanced." >&2
+    return 2
+  fi
+
   echo "[auto-update] Applied release bundle ${remote_desc}."
   return 0
 }
@@ -625,10 +678,48 @@ update_agy_cli() {
   return 0
 }
 
+require_update_service() {
+  if ! command -v "${SYSTEMCTL_BIN}" >/dev/null 2>&1 ||
+     ! "${SYSTEMCTL_BIN}" cat "${SERVICE_NAME}" >/dev/null 2>&1; then
+    echo "[auto-update] ERROR: Required service ${SERVICE_NAME} is unavailable." >&2
+    return 1
+  fi
+}
+
+installed_release_ready() {
+  [[ -s "${APP_DIR}/server/dist/index.js" && -s "${APP_DIR}/server/dist/app.js" &&
+     -s "${APP_DIR}/web/dist/index.html" ]] &&
+     "${SYSTEMCTL_BIN}" is-active --quiet "${SERVICE_NAME}" >/dev/null 2>&1 &&
+     "${CURL_BIN}" --noproxy '*' -fsS --max-time 2 "${DEPLOY_HEALTH_URL:-http://127.0.0.1:${PORT:-3000}/api/health}" |
+       node -e '
+         const fs = require("node:fs");
+         const remote = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+         const local = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+         const health = JSON.parse(fs.readFileSync(0, "utf8"));
+         if (remote.commitSha !== process.argv[3] || local.commitSha !== remote.commitSha ||
+             typeof local.version !== "string" || !local.version.trim() || local.version !== remote.version ||
+             (Object.hasOwn(local, "healthBuildIdContract") &&
+             (local.healthBuildIdContract !== 1 || typeof local.buildId !== "string" || !local.buildId.trim())) ||
+             health.ok !== true || health.shortSha !== remote.commitSha.slice(0, 8) ||
+             local.healthBuildIdContract !== remote.healthBuildIdContract ||
+             (remote.healthBuildIdContract === 1 &&
+              (local.buildId !== remote.buildId || health.buildId !== remote.buildId))) process.exit(1);
+       ' "$1" "${APP_DIR}/BUILD_INFO.json" "$2" >/dev/null 2>&1
+}
+
 run_app_update() {
   # 1. Try fast prebuilt Actions Release bundle first
-  if [[ "${DEPLOY_MODE:-auto}" != "git" ]] && try_prebuilt_release_update; then
-    return 0
+  if [[ "${DEPLOY_MODE:-auto}" != "git" ]]; then
+    local release_result
+    if try_prebuilt_release_update; then
+      return 0
+    else
+      release_result=$?
+    fi
+    if [[ "${release_result}" -ne 1 ]]; then
+      echo "[auto-update] ERROR: Prebuilt release lookup or activation failed; not falling back to a Git build." >&2
+      return 1
+    fi
   fi
 
   # Do not bypass a pinned RELEASE_TAG by falling back to main branch HEAD
@@ -637,140 +728,77 @@ run_app_update() {
     return 0
   fi
 
-  # 2. Fallback: git pull + local build (when prebuilt SemVer releases are not yet available)
+  # Build only in an owner-controlled temporary checkout, not on the live tree.
   if [[ ! -d "${APP_DIR}/.git" ]]; then
     echo "[auto-update] Skip: neither prebuilt SemVer release nor .git checkout is available in ${APP_DIR}."
     return 0
   fi
-
-  if [[ -n "$(git_repo status --porcelain)" ]]; then
-    echo "[auto-update] Working tree in ${APP_DIR} has uncommitted changes; skipping automatic pull."
+  local worktree_status LOCAL_SHA REMOTE_SHA INSTALLED_SHA=""
+  worktree_status="$(git_repo status --porcelain)"
+  if [[ -n "${worktree_status}" ]]; then
+    echo "[auto-update] Working tree in ${APP_DIR} has uncommitted changes; skipping."
     return 0
   fi
-
   git_repo fetch --quiet --force --tags "${REMOTE_NAME}" "${BRANCH}"
-
-  local LOCAL_SHA REMOTE_SHA
   LOCAL_SHA="$(git_repo rev-parse HEAD)"
-  REMOTE_SHA="$(git_repo rev-parse "${REMOTE_NAME}/${BRANCH}")"
-
-  if [[ "${LOCAL_SHA}" == "${REMOTE_SHA}" ]]; then
+  REMOTE_SHA="$(git_repo rev-parse "refs/remotes/${REMOTE_NAME}/${BRANCH}^{commit}")"
+  if [[ -f "${APP_DIR}/BUILD_INFO.json" ]]; then
+    INSTALLED_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commitSha",""))' "${APP_DIR}/BUILD_INFO.json" 2>/dev/null || true)"
+  fi
+  require_update_service || return 1
+  if [[ "${LOCAL_SHA}" == "${REMOTE_SHA}" && "${INSTALLED_SHA}" == "${REMOTE_SHA}" ]] &&
+     installed_release_ready "${APP_DIR}/BUILD_INFO.json" "${REMOTE_SHA}"; then
     return 0
   fi
-
   if ! git_repo merge-base --is-ancestor "${LOCAL_SHA}" "${REMOTE_SHA}"; then
-    echo "[auto-update] ERROR: ${LOCAL_SHA:0:8} is not an ancestor of ${REMOTE_NAME}/${BRANCH} (${REMOTE_SHA:0:8})."
+    echo "[auto-update] ERROR: ${LOCAL_SHA:0:8} is not an ancestor of ${REMOTE_NAME}/${BRANCH} (${REMOTE_SHA:0:8})." >&2
     return 1
   fi
 
-  echo "[auto-update] Git fallback update detected: ${LOCAL_SHA:0:8} -> ${REMOTE_SHA:0:8}"
-
-  local DEPS_CHANGED
-  DEPS_CHANGED="$(git_repo diff --name-only "${LOCAL_SHA}" "${REMOTE_SHA}" -- package.json package-lock.json server/package.json web/package.json || true)"
-
-  git_repo pull --ff-only "${REMOTE_NAME}" "${BRANCH}"
-
-  if [[ -n "${DEPS_CHANGED}" ]] || [[ ! -d "${APP_DIR}/node_modules" ]]; then
-    echo "[auto-update] Installing dependencies via npm ci..."
-    run_as_owner npm --prefix "${APP_DIR}" ci --no-audit --no-fund
+  echo "[auto-update] Git fallback candidate: ${LOCAL_SHA:0:8} -> ${REMOTE_SHA:0:8}"
+  build_and_activate_git_candidate "${REMOTE_SHA}"
+  APP_RESTARTED=1
+  if ! git_repo merge --ff-only "${REMOTE_SHA}"; then
+    echo "[auto-update] ERROR: The staged runtime is active, but the Git checkout could not be advanced." >&2
+    return 1
   fi
-
-  local FALLBACK_VERSION="" FALLBACK_TAG="" VER_JSON=""
-  if [[ -f "${APP_DIR}/scripts/version.mjs" ]]; then
-    VER_JSON="$(run_as_owner node "${APP_DIR}/scripts/version.mjs" resolve --cwd "${APP_DIR}" --sha "${REMOTE_SHA}" 2>/dev/null || true)"
-    if [[ -n "${VER_JSON}" ]]; then
-      FALLBACK_VERSION="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("version",""))' "${VER_JSON}" 2>/dev/null || true)"
-      FALLBACK_TAG="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("releaseTag",""))' "${VER_JSON}" 2>/dev/null || true)"
-    fi
-  fi
-  if [[ -z "${FALLBACK_VERSION}" ]]; then
-    FALLBACK_VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version","1.0.0"))' "${APP_DIR}/package.json" 2>/dev/null || echo "1.0.0")"
-    FALLBACK_TAG="v${FALLBACK_VERSION}"
-  fi
-
-  echo "[auto-update] Building web and server bundles locally (v${FALLBACK_VERSION})..."
-  run_as_owner env VITE_APP_VERSION="${FALLBACK_VERSION}" VITE_APP_COMMIT_SHA="${REMOTE_SHA:0:8}" npm --prefix "${APP_DIR}" run build
-
-  if [[ -f "${APP_DIR}/scripts/fetch-anthropic-skills.mjs" ]]; then
-    echo "[auto-update] Fetching latest Anthropic document skills into ${APP_DIR}/builtin-skills..."
-    local SKILLS_STAGE_ROOT SKILLS_STAGE_DIR SKILLS_NEW_DIR SKILLS_OLD_DIR
-    SKILLS_STAGE_ROOT="$(run_as_owner mktemp -d)"
-    SKILLS_STAGE_DIR="${SKILLS_STAGE_ROOT}/builtin-skills"
-    local -a FETCH_ENV_ARGS=()
-    for var_name in ANTHROPIC_SKILLS_REPO ANTHROPIC_SKILLS_REF ANTHROPIC_SKILLS_TARBALL_URL; do
-      if [[ -n "${!var_name:-}" ]]; then
-        FETCH_ENV_ARGS+=("${var_name}=${!var_name}")
-      fi
-    done
-
-    if ! run_as_owner env ${FETCH_ENV_ARGS[@]+"${FETCH_ENV_ARGS[@]}"} \
-      node "${APP_DIR}/scripts/fetch-anthropic-skills.mjs" --out "${SKILLS_STAGE_DIR}"; then
-      rm -rf "${SKILLS_STAGE_ROOT}" 2>/dev/null || true
-      echo "[auto-update] ERROR: Failed to fetch Built-in Anthropic document skills." >&2
-      return 1
-    fi
-    if [[ ! -f "${SKILLS_STAGE_DIR}/.builtin-skills-manifest.json" ]]; then
-      rm -rf "${SKILLS_STAGE_ROOT}" 2>/dev/null || true
-      echo "[auto-update] ERROR: Staged Built-in skills are missing manifest." >&2
-      return 1
-    fi
-
-    SKILLS_NEW_DIR="${APP_DIR}/.builtin-skills.new.$$"
-    SKILLS_OLD_DIR="${APP_DIR}/.builtin-skills.old.$$"
-    rm -rf "${SKILLS_NEW_DIR}" "${SKILLS_OLD_DIR}"
-    mv "${SKILLS_STAGE_DIR}" "${SKILLS_NEW_DIR}"
-    rm -rf "${SKILLS_STAGE_ROOT}"
-    if [[ "$(id -u)" -eq 0 ]]; then
-      chown -R root:root "${SKILLS_NEW_DIR}"
-    fi
-    chmod -R u+rwX,go+rX,go-w "${SKILLS_NEW_DIR}"
-
-    if [[ -e "${APP_DIR}/builtin-skills" ]]; then
-      mv "${APP_DIR}/builtin-skills" "${SKILLS_OLD_DIR}"
-    fi
-    if ! mv "${SKILLS_NEW_DIR}" "${APP_DIR}/builtin-skills"; then
-      if [[ -e "${SKILLS_OLD_DIR}" ]] && [[ ! -e "${APP_DIR}/builtin-skills" ]]; then
-        mv "${SKILLS_OLD_DIR}" "${APP_DIR}/builtin-skills" || true
-      fi
-      rm -rf "${SKILLS_NEW_DIR}" 2>/dev/null || true
-      echo "[auto-update] ERROR: Failed to swap Built-in skills into ${APP_DIR}/builtin-skills." >&2
-      return 1
-    fi
-    if [[ -e "${SKILLS_OLD_DIR}" ]]; then
-      chmod -R u+rwX "${SKILLS_OLD_DIR}" 2>/dev/null || true
-      rm -rf "${SKILLS_OLD_DIR}"
-    fi
-  fi
-
-  if [[ "$(id -u)" -eq 0 ]] && [[ -f "${APP_DIR}/deploy/setup-doc-runtime.sh" ]]; then
-    bash "${APP_DIR}/deploy/setup-doc-runtime.sh" || echo "[auto-update] WARNING: isolated doc-runtime provisioning failed; continuing." >&2
-  fi
-
-  if [[ -f "${APP_DIR}/scripts/version.mjs" ]]; then
-    if [[ -f "${APP_DIR}/web/dist/sw.js" ]]; then
-      run_as_owner node "${APP_DIR}/scripts/version.mjs" stamp-sw \
-        --file "${APP_DIR}/web/dist/sw.js" \
-        --version "${FALLBACK_VERSION}" \
-        --sha "${REMOTE_SHA:0:8}" >/dev/null || true
-    fi
-    run_as_owner node "${APP_DIR}/scripts/version.mjs" write-build-info \
-      --out "${APP_DIR}/BUILD_INFO.json" \
-      --version "${FALLBACK_VERSION}" \
-      --tag "${FALLBACK_TAG}" \
-      --sha "${REMOTE_SHA}" \
-      --files "${APP_DIR}/web/dist/index.html,${APP_DIR}/web/dist/sw.js,${APP_DIR}/server/dist/app.js" >/dev/null || true
-  fi
-
-  if command -v "${SYSTEMCTL_BIN}" >/dev/null 2>&1; then
-    if "${SYSTEMCTL_BIN}" cat "${SERVICE_NAME}" >/dev/null 2>&1; then
-      echo "[auto-update] Restarting ${SERVICE_NAME}..."
-      "${SYSTEMCTL_BIN}" restart "${SERVICE_NAME}"
-      APP_RESTARTED=1
-    fi
-  fi
-
-  echo "[auto-update] Updated successfully to v${FALLBACK_VERSION} (${REMOTE_SHA:0:8})."
+  echo "[auto-update] Applied and activated Git fallback ${REMOTE_SHA:0:8}."
 }
+
+build_and_activate_git_candidate() (
+  set -euo pipefail
+  local sha="$1" stage checkout skills assets ver_json version tag
+  stage="$(run_as_owner mktemp -d "${TMPDIR:-/tmp}/acy-git-update.XXXXXXXX")"
+  trap 'rm -rf -- "${stage}"' EXIT
+  checkout="${stage}/checkout"
+  skills="${stage}/skills"
+  assets="${stage}/assets"
+
+  # Clone the already-fetched local repository. Build/install hooks have no
+  # access through their working directory to live package and runtime files.
+  run_as_owner git -c "safe.directory=${APP_DIR}" clone --quiet --local --no-hardlinks --no-checkout "${APP_DIR}" "${checkout}"
+  run_as_owner git -C "${checkout}" fetch --quiet "${APP_DIR}" "refs/remotes/${REMOTE_NAME}/${BRANCH}"
+  run_as_owner git -C "${checkout}" -c advice.detachedHead=false checkout --quiet --detach "${sha}"
+  run_as_owner npm --prefix "${checkout}" ci --include=dev --no-audit --no-fund
+  ver_json="$(run_as_owner node "${checkout}/scripts/version.mjs" resolve --cwd "${checkout}" --sha "${sha}")"
+  version="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' <<< "${ver_json}")"
+  tag="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["releaseTag"])' <<< "${ver_json}")"
+  run_as_owner env VITE_APP_VERSION="${version}" VITE_APP_COMMIT_SHA="${sha:0:8}" npm --prefix "${checkout}" run build
+
+  local -a fetch_env_args=()
+  local name
+  for name in ANTHROPIC_SKILLS_REPO ANTHROPIC_SKILLS_REF ANTHROPIC_SKILLS_TARBALL_URL; do
+    if [[ -n "${!name:-}" ]]; then fetch_env_args+=("${name}=${!name}"); fi
+  done
+  run_as_owner env "${fetch_env_args[@]}" node "${checkout}/scripts/fetch-anthropic-skills.mjs" --out "${skills}"
+  if [[ ! -s "${skills}/.builtin-skills-manifest.json" ]]; then
+    echo "[auto-update] ERROR: Staged built-in skills are missing their manifest." >&2
+    exit 1
+  fi
+  run_as_owner bash "${checkout}/scripts/package-runtime-bundle.sh" "${assets}" "${skills}" "${version}" "${tag}" "${sha}"
+  bash "${APP_DIR}/deploy/apply-bundle.sh" "${assets}/antigravity-chat-bundle.tar.gz" \
+    --sha256 "${assets}/antigravity-chat-bundle.tar.gz.sha256" --require-service --runtime-only
+)
 
 restart_service_if_cli_updated() {
   local exit_code=$?

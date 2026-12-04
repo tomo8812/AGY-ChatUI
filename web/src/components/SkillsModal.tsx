@@ -239,6 +239,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setMobileShowEditor(true);
     try {
       const res = await api.getSkill(item.scope, item.slug, {
+        origin: item.origin,
         projectId: item.projectId ?? effectiveProjectId,
         chatId: item.chatId ?? activeChatId,
       });
@@ -298,6 +299,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
         const targetScope = selectedDetail?.scope ?? scope;
         const targetSlug = selectedDetail?.slug ?? slug.trim();
         const res = await api.saveSkill(targetScope, targetSlug, {
+          origin: selectedDetail?.origin,
           projectId: targetScope === 'project' ? (selectedDetail?.projectId ?? effectiveProjectId) : null,
           chatId: targetScope === 'workspace' ? (selectedDetail?.chatId ?? activeChatId) : null,
           name: rawMode ? undefined : name.trim() || undefined,
@@ -313,7 +315,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
 
       invalidateSkillFileCache({
         scope: saved.scope,
-        slug: saved.slug,
+        slug: `${saved.origin ?? 'custom'}:${saved.slug}`,
         projectId: saved.projectId ?? (saved.scope === 'project' ? effectiveProjectId : null),
         chatId: saved.chatId ?? (saved.scope === 'workspace' ? activeChatId : null),
       });
@@ -340,10 +342,16 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setStatusNote(null);
     try {
       const res = await api.toggleSkill(item.scope, item.slug, nextEnabled, {
+        origin: item.origin,
         projectId: item.projectId ?? effectiveProjectId,
         chatId: item.chatId ?? activeChatId,
       });
-      if (selectedDetail && selectedDetail.slug === item.slug && selectedDetail.scope === item.scope) {
+      if (
+        selectedDetail &&
+        selectedDetail.slug === item.slug &&
+        selectedDetail.scope === item.scope &&
+        selectedDetail.origin === item.origin
+      ) {
         setSelectedDetail(res.skill);
         setEnabled(res.skill.enabled);
       }
@@ -363,12 +371,13 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setError(null);
     try {
       await api.deleteSkill(selectedDetail.scope, selectedDetail.slug, {
+        origin: selectedDetail.origin,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
       });
       invalidateSkillFileCache({
         scope: selectedDetail.scope,
-        slug: selectedDetail.slug,
+        slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
       });
@@ -394,13 +403,14 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setError(null);
     try {
       const res = await api.uploadSkillFiles(selectedDetail.scope, selectedDetail.slug, fileList, {
+        origin: selectedDetail.origin,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
         folder: uploadFolder,
       });
       invalidateSkillFileCache({
         scope: selectedDetail.scope,
-        slug: selectedDetail.slug,
+        slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
       });
@@ -424,19 +434,20 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
       const res = await api.saveSkillTextFile(selectedDetail.scope, selectedDetail.slug, {
         relPath: targetRelPath,
         content: newFileContent,
+        origin: selectedDetail.origin,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
       });
       const cacheKey = makeSkillFileCacheKey({
         scope: selectedDetail.scope,
-        slug: selectedDetail.slug,
+        slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
         relPath: targetRelPath,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
       });
       invalidateSkillFileCache({
         scope: selectedDetail.scope,
-        slug: selectedDetail.slug,
+        slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
         relPath: targetRelPath,
@@ -461,7 +472,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setError(null);
     const cacheKey = makeSkillFileCacheKey({
       scope: selectedDetail.scope,
-      slug: selectedDetail.slug,
+      slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
       relPath,
       projectId: selectedDetail.projectId ?? effectiveProjectId,
       chatId: selectedDetail.chatId ?? activeChatId,
@@ -473,6 +484,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     }
     try {
       const res = await api.readSkillFile(selectedDetail.scope, selectedDetail.slug, relPath, {
+        origin: selectedDetail.origin,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
       });
@@ -490,12 +502,13 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setError(null);
     try {
       const res = await api.deleteSkillFile(selectedDetail.scope, selectedDetail.slug, relPath, {
+        origin: selectedDetail.origin,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
       });
       invalidateSkillFileCache({
         scope: selectedDetail.scope,
-        slug: selectedDetail.slug,
+        slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
         projectId: selectedDetail.projectId ?? effectiveProjectId,
         chatId: selectedDetail.chatId ?? activeChatId,
         relPath,
@@ -527,11 +540,12 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     const isSelected =
       editorMode === 'edit' &&
       selectedDetail?.slug === item.slug &&
-      selectedDetail?.scope === item.scope;
+      selectedDetail?.scope === item.scope &&
+      selectedDetail?.origin === item.origin;
     const skillLabel = item.name || item.slug;
     return (
       <div
-        key={`${item.scope}:${item.slug}`}
+        key={`${item.scope}:${item.origin ?? 'custom'}:${item.slug}`}
         className={`skill-list-card ${isSelected ? 'active' : ''} ${!item.enabled ? 'is-disabled' : ''}`}
       >
         <div className="skill-list-card-top">
@@ -546,9 +560,6 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
               <span className={`skill-tag ${item.origin === 'builtin' ? 'builtin' : 'custom'}`}>
                 {item.origin === 'builtin' ? 'Built-in' : 'Custom'}
               </span>
-              {item.hasBuiltinConflict && (
-                <span className="skill-tag conflict">Built-in と同名</span>
-              )}
               {item.storageKind === 'legacy' && (
                 <span className="skill-tag legacy">legacy</span>
               )}
@@ -564,14 +575,16 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
               <div className="muted-xs">同梱ファイル {item.resourceCount}件</div>
             )}
           </button>
-          <div className="skill-list-card-toggle">
-            <ToggleSwitch
-              checked={item.enabled}
-              label=""
-              ariaLabel={`スキル「${skillLabel}」を有効にする`}
-              onChange={(next) => void handleToggleItem(item, next)}
-            />
-          </div>
+          {item.origin !== 'builtin' && (
+            <div className="skill-list-card-toggle">
+              <ToggleSwitch
+                checked={item.enabled}
+                label=""
+                ariaLabel={`スキル「${skillLabel}」を有効にする`}
+                onChange={(next) => void handleToggleItem(item, next)}
+              />
+            </div>
+          )}
         </div>
       </div>
     );
@@ -780,9 +793,6 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
                         {selectedDetail.origin === 'builtin' ? 'Built-in' : 'Custom'}
                       </span>
                     )}
-                    {editorMode === 'edit' && selectedDetail?.hasBuiltinConflict && (
-                      <span className="skill-tag conflict">Built-in と同名</span>
-                    )}
                     {editorMode === 'edit' && enabled && onInsertSlashCommand && (
                       <button
                         type="button"
@@ -837,13 +847,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
 
                 {isBuiltinReadOnly && (
                   <div className="skill-readonly-notice" role="note">
-                    このスキルは Built-in（読み取り専用）です。内容・同梱ファイルの編集や削除はできませんが、有効 / 無効の切り替えと内容の閲覧は行えます。
-                  </div>
-                )}
-
-                {editorMode === 'edit' && selectedDetail?.hasBuiltinConflict && (
-                  <div className="skill-conflict-notice" role="note">
-                    同名の Built-in スキルが存在しますが、この Custom スキルが優先されています。この Custom スキルを削除すると Built-in スキルが再び利用できるようになります。
+                    このスキルは内蔵です。常に利用でき、定義と同梱ファイルを閲覧できます。編集・削除・無効化はできません。
                   </div>
                 )}
 
@@ -920,18 +924,14 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
                   </>
                 )}
 
-                <ToggleSwitch
-                  checked={enabled}
-                  disabled={busy}
-                  label="このスキルを有効にする"
-                  onChange={(next) => {
-                    if (isBuiltinReadOnly && selectedDetail) {
-                      void handleToggleItem(selectedDetail, next);
-                    } else {
-                      setEnabled(next);
-                    }
-                  }}
-                />
+                {!isBuiltinReadOnly && (
+                  <ToggleSwitch
+                    checked={enabled}
+                    disabled={busy}
+                    label="このスキルを有効にする"
+                    onChange={setEnabled}
+                  />
+                )}
 
                 {!isBuiltinReadOnly && (
                   <div className="row-between">

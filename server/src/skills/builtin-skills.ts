@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { BuiltinReadinessError } from '../acp/builtin-readiness.js';
 
 export const BUILTIN_STATE_FILENAME = '.builtin-skills-state.json';
 export const LEGACY_BUILTIN_SYNC_MARKER = '.agy-builtin-skill';
@@ -31,16 +32,6 @@ export interface LegacyMigrationResult {
 export function isValidSkillSlug(rawSlug: string): boolean {
   const normalized = rawSlug.trim().toLowerCase();
   return Boolean(normalized && normalized === rawSlug && VALID_SKILL_SLUG_RE.test(normalized));
-}
-
-export function getProfileCustomSkillScanDirs(profileDir: string): string[] {
-  const profileAbs = path.resolve(profileDir);
-  return [
-    path.join(profileAbs, '.gemini', 'config', 'skills'),
-    path.join(profileAbs, '.gemini', 'config', 'skills-disabled'),
-    path.join(profileAbs, '.gemini', 'skills'),
-    path.join(profileAbs, '.gemini', 'antigravity', 'skills'),
-  ];
 }
 
 /**
@@ -203,6 +194,64 @@ export function readBuiltinSkillsCatalog(builtinSkillsDir?: string | null): Map<
   }
 
   return catalog;
+}
+
+/** The packaged inventory is independent of the directories that happen to exist. */
+const PACKAGED_SKILLS = ['docx', 'pdf', 'pptx', 'xlsx'];
+
+export function assertPackagedBuiltinSkills(_profileDir: string, skillsDir: string, required: boolean): void {
+  const manifestPath = path.join(skillsDir, BUILTIN_MANIFEST_FILENAME);
+  let contents: string;
+  try {
+    contents = fs.readFileSync(manifestPath, 'utf8');
+  } catch (cause) {
+    // Unpackaged mock/unit fixtures may declare their small catalog directly.
+    if (!required && (cause as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw skillsUnavailable('配布一覧を読み込めません。', cause);
+  }
+
+  let manifest: Record<string, { sha256?: unknown }>;
+  try {
+    const value = JSON.parse(contents)?.skills;
+    if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length ||
+        Object.entries(value).some(([slug, item]) =>
+          !isValidSkillSlug(slug) || !item || typeof (item as { sha256?: unknown }).sha256 !== 'string' ||
+          !/^[0-9a-f]{64}$/.test((item as { sha256: string }).sha256))) throw new Error('Invalid skill manifest');
+    manifest = value;
+  } catch (cause) {
+    throw skillsUnavailable('配布一覧が壊れています。', cause);
+  }
+
+  const expected = new Set([...Object.keys(manifest), ...(required ? PACKAGED_SKILLS : [])]);
+  const catalog = readBuiltinSkillsCatalog(skillsDir);
+  if (required && [...catalog.keys()].some((slug) => !Object.hasOwn(manifest, slug))) {
+    throw skillsUnavailable('配布一覧にないスキルが混在しています。');
+  }
+  for (const slug of expected) {
+    const skill = catalog.get(slug);
+    let readable = false;
+    if (skill) {
+      try {
+        const entry = path.join(skill.dir, 'SKILL.md');
+        readable = fs.lstatSync(entry).isFile() && fs.statSync(entry).size > 0;
+        if (readable) fs.accessSync(entry, fs.constants.R_OK);
+      } catch {
+        readable = false;
+      }
+    }
+    if (!skill || !readable || !Object.hasOwn(manifest, slug) ||
+        computeSkillDirectoryDigest(skill.dir) !== manifest[slug]?.sha256) {
+      throw skillsUnavailable(`「${slug}」が見つからないか、配布内容と一致しません。`);
+    }
+  }
+}
+
+export function skillsUnavailable(reason: string, cause?: unknown): BuiltinReadinessError {
+  return new BuiltinReadinessError(
+    'BUILTIN_SKILLS_UNAVAILABLE',
+    `内蔵スキルを準備できません。${reason} 管理者に配布パッケージの修復を依頼し、同じチャットで再試行してください。`,
+    { cause },
+  );
 }
 
 function readExistingProfileStateRaw(configDir: string): {
@@ -392,65 +441,15 @@ export function migrateLegacySyncedBuiltins(profileDir: string): LegacyMigration
 }
 
 /**
- * Lists all Custom global skill slugs across canonical, disabled, and legacy paths
- * so Built-in skills never overwrite or hide an existing user-authored skill.
- */
-export function listCustomGlobalSkillSlugs(profileDir: string): Set<string> {
-  const slugs = new Set<string>();
-  for (const baseDir of getProfileCustomSkillScanDirs(profileDir)) {
-    if (!fs.existsSync(baseDir)) continue;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(baseDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      const slug = entry.name.trim().toLowerCase();
-      if (!isValidSkillSlug(slug) || slug !== entry.name) continue;
-      const skillDir = path.join(baseDir, entry.name);
-      if (fs.existsSync(path.join(skillDir, LEGACY_BUILTIN_SYNC_MARKER))) continue;
-      if (fs.existsSync(path.join(skillDir, 'SKILL.md'))) {
-        slugs.add(slug);
-      }
-    }
-  }
-  return slugs;
-}
-
-/**
- * Resolves the active Built-in skills to expose to Antigravity for a given profile:
- * excludes user-disabled Built-in skills and any Built-in skill colliding with a
- * Custom global skill (including legacy paths).
+ * The packaged catalog is part of the product, not a per-profile toggle.
+ * Old disabled/deleted markers are migration history only.
  */
 export function resolveActiveBuiltinSkillsForProfile(
-  profileDir: string,
+  _profileDir: string,
   builtinSkillsDir?: string | null
 ): {
   active: BuiltinSkillEntry[];
-  conflicts: string[];
 } {
   const catalog = readBuiltinSkillsCatalog(builtinSkillsDir);
-  if (catalog.size === 0) {
-    return { active: [], conflicts: [] };
-  }
-  const disabledSet = readProfileDisabledBuiltins(profileDir);
-  const customSlugs = listCustomGlobalSkillSlugs(profileDir);
-
-  const active: BuiltinSkillEntry[] = [];
-  const conflicts: string[] = [];
-
-  for (const [slug, entry] of catalog.entries()) {
-    if (customSlugs.has(slug)) {
-      conflicts.push(slug);
-      continue;
-    }
-    if (disabledSet.has(slug)) {
-      continue;
-    }
-    active.push(entry);
-  }
-
-  return { active, conflicts };
+  return { active: [...catalog.values()] };
 }

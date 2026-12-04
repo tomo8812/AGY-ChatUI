@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import YAML from 'yaml';
+import {
+  BUILTIN_SKILLS_MANIFEST_FILE, fetchAnthropicSkills, DEFAULT_DOCUMENT_SKILLS,
+} from './fetch-anthropic-skills.mjs';
+import { verifyInstalledSkillCatalog } from './verify-runtime-bundle.mjs';
+
+// Operate on the actual workflow, not a parallel copy of the deployment logic.
+const { jobs } = YAML.parse(readFileSync(new URL('../.github/workflows/ci-deploy.yml', import.meta.url), 'utf8'));
+function mainTrigger(job) {
+  assert.match(job.if, /github\.ref\s*==\s*'refs\/heads\/main'/);
+  assert.match(job.if, /github\.event_name\s*==\s*'push'/);
+  assert.match(job.if, /github\.event_name\s*==\s*'workflow_dispatch'/);
+  assert.doesNotMatch(job.if, /\b(always|failure|cancelled)\s*\(/);
+  assert.notEqual(job['continue-on-error'], true);
+}
+test('[D02] a release and deployment cannot precede the build, archive smoke and both browsers', () => {
+  const build = jobs.ci;
+  const browser = jobs['ui-layout-test'];
+  const publish = jobs['publish-release'];
+  const deploy = jobs['deploy-tailscale'];
+  const packageAt = build.steps.findIndex(({ run }) => run?.includes('scripts/package-runtime-bundle.sh'));
+  const smokeAt = build.steps.findIndex(({ run }) => run?.includes('scripts/verify-runtime-bundle.mjs'));
+  const uploadAt = build.steps.findIndex(({ uses }) => uses?.startsWith('actions/upload-artifact@'));
+  assert.ok(packageAt >= 0 && packageAt < smokeAt && smokeAt < uploadAt);
+  assert.equal(build.steps[smokeAt]['continue-on-error'], undefined);
+  const selectedAt = publish.steps.findIndex(({ run }) => run?.includes('scripts/publish-runtime-release.sh'));
+  const verifiedAt = publish.steps.findIndex(({ run }) => run?.includes('scripts/verify-runtime-bundle.mjs canonical-bundle'));
+  const canonicalUploadAt = publish.steps.findIndex(({ uses }) => uses?.startsWith('actions/upload-artifact@'));
+  assert.ok(selectedAt >= 0 && selectedAt < verifiedAt && verifiedAt < canonicalUploadAt);
+  assert.equal(publish.steps[verifiedAt]['continue-on-error'], undefined);
+  assert.deepEqual(browser.strategy.matrix.include.map((entry) => entry.project).sort(), ['iphone-webkit', 'pc-chromium']);
+  assert.deepEqual([...publish.needs].sort(), ['ci', 'ui-layout-test']);
+  assert.deepEqual(deploy.needs, ['publish-release']);
+  mainTrigger(publish);
+  mainTrigger(deploy);
+  assert.match(deploy.if, /vars\.ENABLE_TAILSCALE_DEPLOY\s*==\s*'true'/);
+  assert.ok(deploy.steps.some(({ run }) => run?.includes('apply-bundle.sh') && run.includes('--require-service')));
+  assert.equal(build.permissions.contents, 'read');
+  assert.equal(publish.permissions.contents, 'write');
+  assert.equal(deploy.permissions.contents, 'read');
+});
+
+test('[D01] the installed skill catalog rejects missing/corrupt resource files and incomplete manifests', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'agy-package-catalog-test-'));
+  const source = join(temp, 'source');
+  const installed = join(temp, 'installed', 'builtin-skills');
+  try {
+    for (const slug of DEFAULT_DOCUMENT_SKILLS) {
+      await mkdir(join(source, slug, 'references'), { recursive: true });
+      await writeFile(join(source, slug, 'SKILL.md'), `# ${slug}\nFixture skill\n`);
+      await writeFile(join(source, slug, 'references', 'usage.md'), `How to use ${slug}\n`);
+    }
+    await fetchAnthropicSkills({ fromDir: source, outDir: installed });
+    await verifyInstalledSkillCatalog(installed);
+
+    const reference = join(installed, 'docx', 'references', 'usage.md');
+    const original = await readFile(reference);
+    await writeFile(reference, Buffer.alloc(original.length, 'x'));
+    await assert.rejects(verifyInstalledSkillCatalog(installed), /files do not match the manifest: docx/);
+    await rm(reference);
+    await assert.rejects(verifyInstalledSkillCatalog(installed), /files do not match the manifest: docx/);
+    await writeFile(reference, original);
+
+    const manifestPath = join(installed, BUILTIN_SKILLS_MANIFEST_FILE);
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    delete manifest.skills.pdf;
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    await assert.rejects(verifyInstalledSkillCatalog(installed), /manifest does not match the release inventory/);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});

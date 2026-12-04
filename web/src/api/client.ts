@@ -1,9 +1,11 @@
+import { isBuiltinReadinessCode } from '../utils/builtinReadiness';
 import type {
   AgyLoginFlowState,
   AgyProfile,
   ArtifactRecord,
   AttachmentRef,
   BootstrapResponse,
+  BuiltinReadinessErrorInfo,
   ChatDetailResponse,
   ChatRecord,
   McpAuthType,
@@ -19,7 +21,9 @@ import type {
   QuotaSnapshotRecord,
   RunRecord,
   SandboxStatus,
+  SyncSnapshotResponse,
   SkillDetail,
+  SkillOrigin,
   SkillScope,
   SkillsListResponse,
   UserPreferences,
@@ -51,12 +55,14 @@ export function getCsrfToken(): string {
   return '';
 }
 
-async function apiFetch<T>(
+export async function apiFetch<T>(
   url: string,
   options: {
     method?: string;
     body?: unknown;
+    textBody?: string;
     formData?: FormData;
+    signal?: AbortSignal;
   } = {}
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
@@ -72,6 +78,9 @@ async function apiFetch<T>(
   let fetchBody: BodyInit | undefined;
   if (options.formData) {
     fetchBody = options.formData;
+  } else if (options.textBody !== undefined) {
+    headers['Content-Type'] = 'text/plain; charset=utf-8';
+    fetchBody = options.textBody;
   } else if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
     fetchBody = JSON.stringify(options.body);
@@ -82,6 +91,7 @@ async function apiFetch<T>(
     headers,
     body: fetchBody,
     credentials: 'include',
+    signal: options.signal,
   });
 
   const contentType = res.headers.get('content-type') || '';
@@ -96,8 +106,19 @@ async function apiFetch<T>(
   return data as T;
 }
 
+interface CreateChatResponse {
+  chat: ChatRecord;
+  sessionOptions: ParsedSessionOptions | null;
+  builtinReadinessError?: BuiltinReadinessErrorInfo | null;
+}
+
 export const api = {
   bootstrap: () => apiFetch<BootstrapResponse>('/api/auth/bootstrap'),
+  getSyncSnapshot: (chatId: string | null, signal?: AbortSignal) => {
+    const query = new URLSearchParams();
+    if (chatId) query.set('chatId', chatId);
+    return apiFetch<SyncSnapshotResponse>(`/api/sync/snapshot?${query}`, { signal });
+  },
 
   register: (payload: { username: string; displayName?: string; password: string }) =>
     apiFetch<{
@@ -205,11 +226,27 @@ export const api = {
     return apiFetch<{ chats: ChatRecord[] }>(`/api/chats${suffix}`);
   },
 
-  createChat: (payload: { title?: string; projectId?: string | null; modelId?: string | null; effortValue?: string | null }) =>
-    apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>('/api/chats', {
-      method: 'POST',
-      body: payload,
-    }),
+  createChat: async (payload: { title?: string; projectId?: string | null; modelId?: string | null; effortValue?: string | null }): Promise<CreateChatResponse> => {
+    try {
+      return await apiFetch<CreateChatResponse>('/api/chats', { method: 'POST', body: payload });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 503 && isBuiltinReadinessCode(error.code)) {
+        const created = error.data as Partial<CreateChatResponse> | null | undefined;
+        if (created?.chat && typeof created.chat.id === 'string' && created.chat.id &&
+          created.sessionOptions === null && created.builtinReadinessError?.code === error.code &&
+          typeof created.builtinReadinessError.message === 'string') {
+          // The app chat exists, but no native session was started. Keep the ID
+          // for draft/attachment ownership and let the caller show the typed failure.
+          return {
+            chat: created.chat,
+            sessionOptions: null,
+            builtinReadinessError: created.builtinReadinessError,
+          };
+        }
+      }
+      throw error;
+    }
+  },
 
   getChat: (chatId: string) => apiFetch<ChatDetailResponse>(`/api/chats/${chatId}`),
 
@@ -226,6 +263,21 @@ export const api = {
     apiFetch<{ chat: ChatRecord; syncedPaths: string[] }>(`/api/chats/${chatId}/sync-project`, {
       method: 'POST',
     }),
+
+  retryChatSession: (chatId: string) =>
+    apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>(
+      `/api/chats/${chatId}/session/retry`,
+      { method: 'POST' }
+    ),
+
+  resetChatSession: (chatId: string, expectedSessionId: string) =>
+    apiFetch<{ sessionReset: boolean; chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>(
+      `/api/chats/${chatId}/session/reset`,
+      {
+        method: 'POST',
+        body: { expectedSessionId },
+      }
+    ),
 
   uploadChatAttachments: (chatId: string, files: File[]) => {
     const fd = new FormData();
@@ -248,13 +300,24 @@ export const api = {
       deduplicated: boolean;
     }>(`/api/chats/${chatId}/messages`, { method: 'POST', body: payload }),
 
+  getPromptReceipt: (chatId: string, clientMessageId: string) =>
+    apiFetch<{
+      receipt: {
+        userMessage: MessageRecord;
+        assistantMessage: MessageRecord;
+        run: RunRecord;
+        chat: ChatRecord;
+        deduplicated: true;
+      } | null;
+    }>(`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(clientMessageId)}/receipt`),
+
   cancelRun: (chatId: string, runId: string) =>
     apiFetch<{ run: RunRecord }>(`/api/chats/${chatId}/runs/${runId}/cancel`, { method: 'POST' }),
 
   resolvePermission: (
     chatId: string,
     permissionId: string,
-    payload: { optionId?: string | null; alwaysAllow?: boolean; cancel?: boolean; clientId?: string }
+    payload: ({ optionId: string; cancel?: never } | { optionId?: never; cancel: true }) & { clientId: string }
   ) =>
     apiFetch<{ permission: PendingPermissionRecord }>(
       `/api/chats/${chatId}/permissions/${permissionId}`,
@@ -285,10 +348,32 @@ export const api = {
   getArtifact: (artifactId: string) =>
     apiFetch<{ artifact: ArtifactRecord }>(`/api/files/${artifactId}`),
 
-  copyArtifactToProject: (artifactId: string, projectId: string) =>
+  copyArtifactToProject: (artifactId: string, projectId: string, filename?: string) =>
     apiFetch<{ project: ProjectRecord; file: ProjectFileRecord }>(
       `/api/files/${artifactId}/copy-to-project`,
-      { method: 'POST', body: { projectId } }
+      { method: 'POST', body: { projectId, ...(filename ? { filename } : {}) } }
+    ),
+
+  createProjectWorkingCopy: (projectId: string, fileId: string, chatId: string) =>
+    apiFetch<{ artifact: ArtifactRecord; created: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/working-copy`,
+      { method: 'POST', body: { chatId } }
+    ),
+
+  createChatArtifact: (
+    chatId: string,
+    payload: {
+      relPath: string;
+      content: string;
+      declaredFormat?: 'svg' | 'md' | 'txt' | 'csv' | 'json' | 'code';
+      mimeType?: string;
+      idempotencyKey?: string;
+      operationSummary?: string;
+    }
+  ) =>
+    apiFetch<{ artifact: ArtifactRecord; noOp?: boolean }>(
+      `/api/chats/${encodeURIComponent(chatId)}/artifacts`,
+      { method: 'POST', body: payload }
     ),
 
   // Agent Skills
@@ -300,8 +385,13 @@ export const api = {
     return apiFetch<SkillsListResponse>(`/api/skills${suffix}`);
   },
 
-  getSkill: (scope: SkillScope, slug: string, params?: { projectId?: string | null; chatId?: string | null }) => {
+  getSkill: (
+    scope: SkillScope,
+    slug: string,
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+  ) => {
     const qs = new URLSearchParams();
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
@@ -328,6 +418,7 @@ export const api = {
     scope: SkillScope,
     slug: string,
     payload: {
+      origin?: SkillOrigin;
       projectId?: string | null;
       chatId?: string | null;
       name?: string;
@@ -347,7 +438,7 @@ export const api = {
     scope: SkillScope,
     slug: string,
     enabled: boolean,
-    params?: { projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
   ) =>
     apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}`,
@@ -355,14 +446,20 @@ export const api = {
         method: 'PUT',
         body: {
           enabled,
+          origin: params?.origin,
           projectId: params?.projectId ?? null,
           chatId: params?.chatId ?? null,
         },
       }
     ),
 
-  deleteSkill: (scope: SkillScope, slug: string, params?: { projectId?: string | null; chatId?: string | null }) => {
+  deleteSkill: (
+    scope: SkillScope,
+    slug: string,
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+  ) => {
     const qs = new URLSearchParams();
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
@@ -376,11 +473,12 @@ export const api = {
     scope: SkillScope,
     slug: string,
     files: File[],
-    params?: { projectId?: string | null; chatId?: string | null; folder?: string }
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null; folder?: string }
   ) => {
     const fd = new FormData();
     for (const f of files) fd.append('files', f, f.name);
     const qs = new URLSearchParams();
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     if (params?.folder) qs.set('folder', params.folder);
@@ -394,7 +492,7 @@ export const api = {
   saveSkillTextFile: (
     scope: SkillScope,
     slug: string,
-    payload: { relPath: string; content: string; projectId?: string | null; chatId?: string | null }
+    payload: { relPath: string; content: string; origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
   ) =>
     apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}/files`,
@@ -405,9 +503,10 @@ export const api = {
     scope: SkillScope,
     slug: string,
     filePath: string,
-    params?: { projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
   ) => {
     const qs = new URLSearchParams({ path: filePath });
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     return apiFetch<{ relPath: string; content: string }>(
@@ -419,9 +518,10 @@ export const api = {
     scope: SkillScope,
     slug: string,
     filePath: string,
-    params?: { projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
   ) => {
     const qs = new URLSearchParams({ path: filePath });
+    if (params?.origin) qs.set('origin', params.origin);
     if (params?.projectId) qs.set('projectId', params.projectId);
     if (params?.chatId) qs.set('chatId', params.chatId);
     return apiFetch<{ skill: SkillDetail }>(
@@ -446,7 +546,7 @@ export const api = {
   // Pre-chat model & effort options
   getAgyOptions: (modelId?: string | null) => {
     const qs = modelId ? `?modelId=${encodeURIComponent(modelId)}` : '';
-    return apiFetch<{ sessionOptions: ParsedSessionOptions | null }>(`/api/agy/options${qs}`);
+    return apiFetch<{ sessionOptions: ParsedSessionOptions | null; builtinReadinessError?: BuiltinReadinessErrorInfo | null }>(`/api/agy/options${qs}`);
   },
 
   // Quota

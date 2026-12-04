@@ -5,13 +5,6 @@ export const VIEWER_AUTO_FIT_MIN_SCALE = 0.05;
 export const VIEWER_AUTO_FIT_MAX_SCALE = 3.0;
 export const VIEWER_ZOOM_STEP_FACTOR = 1.25;
 
-// Legacy aliases kept for minimal churn in helper imports
-export const MEDIA_MIN_SCALE = VIEWER_MIN_SCALE;
-export const MEDIA_MAX_SCALE = VIEWER_MAX_SCALE;
-export const MEDIA_AUTO_FIT_MIN_SCALE = VIEWER_AUTO_FIT_MIN_SCALE;
-export const MEDIA_AUTO_FIT_MAX_SCALE = VIEWER_AUTO_FIT_MAX_SCALE;
-export const MEDIA_ZOOM_STEP_FACTOR = VIEWER_ZOOM_STEP_FACTOR;
-
 export interface Point2D {
   x: number;
   y: number;

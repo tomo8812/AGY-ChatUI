@@ -1,7 +1,7 @@
 import { ModalDialog } from './ModalDialog';
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
-import type { ProjectRecord } from '../types';
+import type { ArtifactRecord, ProjectRecord } from '../types';
 import { CloseIcon, DownloadIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
 import { McpModal } from './McpModal';
 import { SkillsModal } from './SkillsModal';
@@ -13,10 +13,12 @@ interface ProjectModalProps {
   projects: ProjectRecord[];
   isAdmin: boolean;
   onClose: () => void;
+  onUnsavedWorkChange?: (blocked: boolean) => void;
   onSaved: (project: ProjectRecord) => void;
   onDeleted?: (projectId: string) => void;
   onStartChatInProject?: (projectId: string) => void;
   onSkillsChanged?: () => void;
+  onOpenArtifact?: (artifact: ArtifactRecord) => void;
 }
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({
@@ -28,6 +30,8 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   onDeleted,
   onStartChatInProject,
   onSkillsChanged,
+  onOpenArtifact,
+  onUnsavedWorkChange,
 }) => {
   const [currentProject, setCurrentProject] = useState<ProjectRecord | null>(project);
   const [activeTab, setActiveTab] = useState<ProjectSettingsTab>('general');
@@ -39,12 +43,20 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const dirty =
+    name.trim() !== (currentProject?.name ?? '') ||
+    description.trim() !== (currentProject?.description ?? '') ||
+    instructions !== (currentProject?.instructions ?? '');
+  // The embedded configuration editors own their forms, so don't reload while
+  // an editor tab is open even when the base project fields are clean.
+  const blocksReload = busy || dirty || activeTab === 'skills' || activeTab === 'mcp';
+  useLayoutEffect(() => {
+    onUnsavedWorkChange?.(blocksReload);
+  }, [blocksReload, onUnsavedWorkChange]);
+  useLayoutEffect(() => () => onUnsavedWorkChange?.(false), [onUnsavedWorkChange]);
+
   const canClose = () => {
     if (busy) return false;
-    const dirty =
-      name.trim() !== (currentProject?.name ?? '') ||
-      description.trim() !== (currentProject?.description ?? '') ||
-      instructions !== (currentProject?.instructions ?? '');
     return !dirty || window.confirm('保存していない変更を破棄しますか？');
   };
   const requestClose = () => {
@@ -335,9 +347,29 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                     <div key={f.id} className="project-file-row">
                       <div className="project-file-main">
                         <FileIcon size={15} />
-                        <span className="truncate" title={f.filename}>
-                          {f.filename}
-                        </span>
+                        {onOpenArtifact && f.artifactId ? (
+                          <button
+                            type="button"
+                            className="btn-link truncate"
+                            title={`${f.filename} を開く`}
+                            disabled={busy}
+                            onClick={async () => {
+                              setError(null);
+                              try {
+                                const { artifact } = await api.getArtifact(f.artifactId!);
+                                onOpenArtifact(artifact);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'ファイルを開けませんでした。');
+                              }
+                            }}
+                          >
+                            {f.filename}
+                          </button>
+                        ) : (
+                          <span className="truncate" title={f.filename}>
+                            {f.filename}
+                          </span>
+                        )}
                         <span className="muted-xs project-file-size">
                           ({Math.max(1, Math.round(f.sizeBytes / 1024))} KB)
                         </span>

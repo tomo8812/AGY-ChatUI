@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { ensurePerChatHomeDir } from '../acp/env-isolation.js';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
 import {
-  copyFileWithCowFallback,
   PathContainmentError,
   resolveContainedExistingPath,
   resolveContainedWriteTarget,
@@ -22,8 +22,7 @@ import {
   LEGACY_BUILTIN_SYNC_MARKER,
   migrateLegacySyncedBuiltins,
   readBuiltinSkillsCatalog,
-  readProfileDisabledBuiltins,
-  writeProfileDisabledBuiltins,
+  skillsUnavailable,
 } from './builtin-skills.js';
 
 const PROJECT_SYNC_MARKER = '.agy-project-skill';
@@ -289,44 +288,6 @@ function listSkillResourceFiles(skillDir: string): SkillResourceFile[] {
   return out;
 }
 
-function copyDirectoryRecursive(srcDir: string, dstDir: string): void {
-  fs.mkdirSync(dstDir, { recursive: true, mode: 0o700 });
-  const rootReal = fs.realpathSync(srcDir);
-  const walk = (dir: string, relBase = '') => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (
-        entry.name === PROJECT_SYNC_MARKER ||
-        entry.name === BUILTIN_SYNC_MARKER ||
-        entry.name === '.git' ||
-        entry.name === '__pycache__' ||
-        entry.name === 'node_modules'
-      ) {
-        continue;
-      }
-      if (entry.isSymbolicLink()) continue;
-      const full = path.join(dir, entry.name);
-      const real = fs.realpathSync(full);
-      if (!real.startsWith(rootReal + path.sep)) continue;
-      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
-      const target = path.join(dstDir, rel);
-      if (entry.isDirectory()) {
-        fs.mkdirSync(target, { recursive: true, mode: 0o700 });
-        walk(real, rel);
-      } else if (entry.isFile()) {
-        copyFileWithCowFallback(real, target);
-        try {
-          const st = fs.statSync(real);
-          if ((st.mode & 0o111) !== 0 || rel.startsWith('scripts/')) {
-            fs.chmodSync(target, 0o700);
-          }
-        } catch {
-          // ignore chmod errors
-        }
-      }
-    }
-  };
-  walk(rootReal);
-}
 
 interface ResolvedScopeRoots {
   enabledDir: string;
@@ -409,13 +370,42 @@ export class SkillService {
     dir: string;
   }> {
     const items: Array<{ summary: SkillSummary; dir: string }> = [];
-    const seen = new Set<string>();
+    const seenCustom = new Set<string>();
     const builtinCatalog =
       scope === 'global' ? readBuiltinSkillsCatalog(this.config.builtinSkillsDir) : new Map();
-    const disabledBuiltins =
-      scope === 'global' && roots.profileDir
-        ? readProfileDisabledBuiltins(roots.profileDir)
-        : new Set<string>();
+
+    // Always include cataloged Built-in skills first (never excluded by same-name Custom skills)
+    if (scope === 'global' && builtinCatalog.size > 0) {
+      for (const [slug, builtin] of builtinCatalog.entries()) {
+        const skillMdPath = path.join(builtin.dir, 'SKILL.md');
+        if (!fs.existsSync(skillMdPath)) continue;
+        try {
+          const stat = fs.statSync(skillMdPath);
+          const raw = fs.readFileSync(skillMdPath, 'utf8');
+          const parsed = parseSkillMarkdown(raw, slug);
+          const resources = listSkillResourceFiles(builtin.dir);
+          items.push({
+            dir: builtin.dir,
+            summary: {
+              slug,
+              name: parsed.name || slug,
+              description: parsed.description,
+              scope: 'global',
+              origin: 'builtin',
+              projectId: null,
+              chatId: null,
+              enabled: true,
+              disableModelInvocation: parsed.disableModelInvocation,
+              resourceCount: resources.length,
+              updatedAt: Math.floor(stat.mtimeMs),
+              storageKind: 'builtin',
+            },
+          });
+        } catch {
+          // ignore unreadable entry
+        }
+      }
+    }
 
     const scanDir = (
       baseDir: string,
@@ -438,7 +428,7 @@ export class SkillService {
         } catch {
           continue;
         }
-        if (seen.has(slug)) continue;
+        if (seenCustom.has(slug)) continue;
 
         const skillDir = path.join(baseDir, entry.name);
         // For workspace scope, skip project-synced skills (they belong to scope='project')
@@ -458,7 +448,7 @@ export class SkillService {
           const raw = fs.readFileSync(skillMdPath, 'utf8');
           const parsed = parseSkillMarkdown(raw, slug);
           const resources = listSkillResourceFiles(skillDir);
-          seen.add(slug);
+          seenCustom.add(slug);
           items.push({
             dir: skillDir,
             summary: {
@@ -467,7 +457,6 @@ export class SkillService {
               description: parsed.description,
               scope,
               origin: 'custom',
-              ...(scope === 'global' && builtinCatalog.has(slug) ? { hasBuiltinConflict: true } : {}),
               projectId: roots.projectId,
               chatId: roots.chatId,
               enabled,
@@ -489,48 +478,23 @@ export class SkillService {
     }
     scanDir(roots.disabledDir, false, 'canonical');
 
-    // Add Built-in skills that do not collide with any existing Custom skill (canonical or legacy)
-    if (scope === 'global' && builtinCatalog.size > 0) {
-      for (const [slug, builtin] of builtinCatalog.entries()) {
-        if (seen.has(slug)) continue;
-        const skillMdPath = path.join(builtin.dir, 'SKILL.md');
-        if (!fs.existsSync(skillMdPath)) continue;
-        try {
-          const stat = fs.statSync(skillMdPath);
-          const raw = fs.readFileSync(skillMdPath, 'utf8');
-          const parsed = parseSkillMarkdown(raw, slug);
-          const resources = listSkillResourceFiles(builtin.dir);
-          seen.add(slug);
-          items.push({
-            dir: builtin.dir,
-            summary: {
-              slug,
-              name: parsed.name || slug,
-              description: parsed.description,
-              scope: 'global',
-              origin: 'builtin',
-              projectId: null,
-              chatId: null,
-              enabled: !disabledBuiltins.has(slug),
-              disableModelInvocation: parsed.disableModelInvocation,
-              resourceCount: resources.length,
-              updatedAt: Math.floor(stat.mtimeMs),
-              storageKind: 'builtin',
-            },
-          });
-        } catch {
-          // ignore unreadable entry
-        }
-      }
-    }
-
-    items.sort((a, b) => a.summary.slug.localeCompare(b.summary.slug));
+    items.sort(
+      (a, b) =>
+        a.summary.slug.localeCompare(b.summary.slug) ||
+        (a.summary.origin === b.summary.origin ? 0 : a.summary.origin === 'builtin' ? -1 : 1)
+    );
     return items;
   }
 
   private findSkillDir(
     userId: string,
-    params: { scope: SkillScope; slug: string; projectId?: string | null; chatId?: string | null }
+    params: {
+      scope: SkillScope;
+      slug: string;
+      origin?: SkillOrigin;
+      projectId?: string | null;
+      chatId?: string | null;
+    }
   ): {
     scope: SkillScope;
     slug: string;
@@ -539,13 +503,29 @@ export class SkillService {
     enabled: boolean;
     storageKind: 'canonical' | 'legacy' | 'builtin';
     origin: SkillOrigin;
-    hasBuiltinConflict?: boolean;
   } {
     const slug = validateSkillSlug(params.slug);
     const roots = this.resolveScopeRoots(userId, params.scope, params.projectId, params.chatId);
     const builtinCatalog =
       params.scope === 'global' ? readBuiltinSkillsCatalog(this.config.builtinSkillsDir) : new Map();
-    const conflictFlag = params.scope === 'global' && builtinCatalog.has(slug) ? true : undefined;
+
+    // Check Built-in first when origin is 'builtin' or unspecified
+    if (params.origin !== 'custom' && params.scope === 'global' && builtinCatalog.has(slug)) {
+      const builtin = builtinCatalog.get(slug)!;
+      return {
+        scope: 'global',
+        slug,
+        roots,
+        skillDir: builtin.dir,
+        enabled: true,
+        storageKind: 'builtin',
+        origin: 'builtin',
+      };
+    }
+
+    if (params.origin === 'builtin') {
+      throw new SkillValidationError('SKILL_NOT_FOUND', `スキル "/${slug}" が見つかりません。`, 404);
+    }
 
     const canonicalEnabled = path.join(roots.enabledDir, slug);
     if (
@@ -560,7 +540,6 @@ export class SkillService {
         enabled: true,
         storageKind: 'canonical',
         origin: 'custom',
-        ...(conflictFlag ? { hasBuiltinConflict: true } : {}),
       };
     }
 
@@ -578,7 +557,6 @@ export class SkillService {
           enabled: true,
           storageKind: 'legacy',
           origin: 'custom',
-          ...(conflictFlag ? { hasBuiltinConflict: true } : {}),
         };
       }
     }
@@ -596,23 +574,6 @@ export class SkillService {
         enabled: false,
         storageKind: 'canonical',
         origin: 'custom',
-        ...(conflictFlag ? { hasBuiltinConflict: true } : {}),
-      };
-    }
-
-    if (params.scope === 'global' && builtinCatalog.has(slug)) {
-      const builtin = builtinCatalog.get(slug)!;
-      const disabledBuiltins = roots.profileDir
-        ? readProfileDisabledBuiltins(roots.profileDir)
-        : new Set<string>();
-      return {
-        scope: 'global',
-        slug,
-        roots,
-        skillDir: builtin.dir,
-        enabled: !disabledBuiltins.has(slug),
-        storageKind: 'builtin',
-        origin: 'builtin',
       };
     }
 
@@ -627,7 +588,6 @@ export class SkillService {
     enabled: boolean;
     storageKind: 'canonical' | 'legacy' | 'builtin';
     origin: SkillOrigin;
-    hasBuiltinConflict?: boolean;
   }): SkillDetail {
     const skillMdPath = path.join(params.skillDir, 'SKILL.md');
     const stat = fs.statSync(skillMdPath);
@@ -641,7 +601,6 @@ export class SkillService {
       description: parsed.description,
       scope: params.scope,
       origin: params.origin,
-      ...(params.hasBuiltinConflict ? { hasBuiltinConflict: true } : {}),
       projectId: params.roots.projectId,
       chatId: params.roots.chatId,
       enabled: params.enabled,
@@ -712,9 +671,10 @@ export class SkillService {
     const { global, project, workspace } = this.listSkills(userId, opts);
     const byName = new Map<string, AvailableCommandItem>();
 
-    // Higher-precedence scopes override lower scopes (global < project < workspace)
+    // Higher-precedence scopes override lower scopes (global < project < workspace);
+    // within global, built-in entries appear first and are preserved when enabled.
     for (const s of global) {
-      if (!s.enabled) continue;
+      if (!s.enabled || byName.has(s.slug)) continue;
       byName.set(s.slug, {
         name: s.slug,
         description: s.description || s.name,
@@ -746,7 +706,13 @@ export class SkillService {
 
   getSkillDetail(
     userId: string,
-    params: { scope: SkillScope; slug: string; projectId?: string | null; chatId?: string | null }
+    params: {
+      scope: SkillScope;
+      slug: string;
+      origin?: SkillOrigin;
+      projectId?: string | null;
+      chatId?: string | null;
+    }
   ): SkillDetail {
     const found = this.findSkillDir(userId, params);
     return this.buildDetailFromDir(found);
@@ -758,37 +724,14 @@ export class SkillService {
     const roots = this.resolveScopeRoots(userId, 'project', projectId);
     const enabledSkills = this.readSkillsFromRoots('project', roots).filter((s) => s.summary.enabled);
 
-    const targetBase = path.join(workspaceDir, '.agents', 'skills');
-    const enabledSlugs = new Set(enabledSkills.map((s) => s.summary.slug));
-
-    // Remove previously synced project skills that were disabled/deleted without deleting unrelated workspace skills
-    if (fs.existsSync(targetBase)) {
-      for (const entry of fs.readdirSync(targetBase, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        const dirPath = path.join(targetBase, entry.name);
-        if (fs.existsSync(path.join(dirPath, PROJECT_SYNC_MARKER)) && !enabledSlugs.has(entry.name)) {
-          fs.rmSync(dirPath, { recursive: true, force: true });
-        }
-      }
+    // Expose original project skills directory via per-chat HOME (.gemini/skills/<slug>)
+    // without copying into or deleting/overwriting anything in the user's workspace (.agents/skills).
+    const profile = this.db.getAgyProfile(userId);
+    if (profile && fs.existsSync(workspaceDir)) {
+      ensurePerChatHomeDir(profile.profileDir, workspaceDir, this.config.builtinSkillsDir, roots.enabledDir);
     }
 
-    if (enabledSkills.length === 0) {
-      return [];
-    }
-
-    fs.mkdirSync(targetBase, { recursive: true, mode: 0o700 });
-    const syncedPaths: string[] = [];
-    for (const item of enabledSkills) {
-      const dstSkillDir = path.join(targetBase, item.summary.slug);
-      // Clean existing files inside synced folder so deleted resource files don't linger
-      if (fs.existsSync(dstSkillDir)) {
-        fs.rmSync(dstSkillDir, { recursive: true, force: true });
-      }
-      copyDirectoryRecursive(item.dir, dstSkillDir);
-      fs.writeFileSync(path.join(dstSkillDir, PROJECT_SYNC_MARKER), `${projectId}\n`, 'utf8');
-      syncedPaths.push(`.agents/skills/${item.summary.slug}/SKILL.md`);
-    }
-    return syncedPaths;
+    return enabledSkills.map((item) => `.gemini/skills/${item.summary.slug}/SKILL.md`);
   }
 
   syncProjectSkillsToAllProjectChats(userId: string, projectId: string): string[] {
@@ -804,7 +747,11 @@ export class SkillService {
   }
 
   syncBuiltinSkillsToProfile(profileDir: string): import('./builtin-skills.js').LegacyMigrationResult {
-    return migrateLegacySyncedBuiltins(profileDir);
+    try {
+      return migrateLegacySyncedBuiltins(profileDir);
+    } catch (cause) {
+      throw skillsUnavailable('以前の構成から内蔵スキルを移行できません。', cause);
+    }
   }
 
   saveSkill(
@@ -814,6 +761,7 @@ export class SkillService {
       projectId?: string | null;
       chatId?: string | null;
       slug: string;
+      origin?: SkillOrigin;
       name?: string;
       description?: string;
       instructions?: string;
@@ -842,14 +790,12 @@ export class SkillService {
         .find((d) => isCustomDir(d)) ?? null;
     const hasExistingCustom = existsEnabled || existsDisabled || Boolean(existingLegacyDir);
 
-    if (input.scope === 'global' && !hasExistingCustom && builtinCatalog.has(slug)) {
-      if (input.createOnly) {
-        throw new SkillValidationError(
-          'BUILTIN_SKILL_CONFLICT',
-          `Built-in スキル "/${slug}" と同名のグローバルスキルは作成・差し替えできません。`,
-          409
-        );
-      }
+    if (
+      !input.createOnly &&
+      input.scope === 'global' &&
+      builtinCatalog.has(slug) &&
+      (input.origin === 'builtin' || !hasExistingCustom)
+    ) {
       throw new SkillValidationError(
         'BUILTIN_SKILL_READONLY',
         `Built-in スキル "/${slug}" は編集・差し替えできません。`,
@@ -924,7 +870,6 @@ export class SkillService {
       enabled: wantEnabled,
       storageKind: 'canonical',
       origin: 'custom',
-      hasBuiltinConflict: input.scope === 'global' && builtinCatalog.has(slug),
     });
 
     this.hub.emitDurable({
@@ -940,47 +885,23 @@ export class SkillService {
 
   setSkillEnabled(
     userId: string,
-    params: { scope: SkillScope; slug: string; projectId?: string | null; chatId?: string | null; enabled: boolean }
+    params: {
+      scope: SkillScope;
+      slug: string;
+      origin?: SkillOrigin;
+      projectId?: string | null;
+      chatId?: string | null;
+      enabled: boolean;
+    }
   ): { detail: SkillDetail; affectedProjectChatIds: string[] } {
     const found = this.findSkillDir(userId, params);
 
     if (found.origin === 'builtin') {
-      if (!found.roots.profileDir) {
-        throw new SkillValidationError('PROFILE_NOT_FOUND', 'Antigravityプロファイルが見つかりません。', 404);
-      }
-      const disabledSet = readProfileDisabledBuiltins(found.roots.profileDir);
-      if (params.enabled) {
-        disabledSet.delete(found.slug);
-      } else {
-        disabledSet.add(found.slug);
-      }
-      writeProfileDisabledBuiltins(found.roots.profileDir, disabledSet);
-
-      const detail = this.buildDetailFromDir({
-        scope: params.scope,
-        slug: found.slug,
-        roots: found.roots,
-        skillDir: found.skillDir,
-        enabled: params.enabled,
-        storageKind: 'builtin',
-        origin: 'builtin',
-      });
-
-      this.hub.emitDurable({
-        userId,
-        type: 'skills.updated',
-        projectId: null,
-        chatId: null,
-        payload: {
-          scope: params.scope,
-          slug: found.slug,
-          enabled: params.enabled,
-          projectId: null,
-          chatId: null,
-        },
-      });
-
-      return { detail, affectedProjectChatIds: [] };
+      throw new SkillValidationError(
+        'BUILTIN_SKILL_READONLY',
+        '内蔵スキルは常に利用可能です。有効・無効の設定は変更できません。',
+        403
+      );
     }
 
     const dstDir = params.enabled
@@ -1008,7 +929,6 @@ export class SkillService {
       enabled: params.enabled,
       storageKind: 'canonical',
       origin: 'custom',
-      hasBuiltinConflict: found.hasBuiltinConflict,
     });
 
     this.hub.emitDurable({
@@ -1030,7 +950,13 @@ export class SkillService {
 
   deleteSkill(
     userId: string,
-    params: { scope: SkillScope; slug: string; projectId?: string | null; chatId?: string | null }
+    params: {
+      scope: SkillScope;
+      slug: string;
+      origin?: SkillOrigin;
+      projectId?: string | null;
+      chatId?: string | null;
+    }
   ): { affectedProjectChatIds: string[] } {
     const found = this.findSkillDir(userId, params);
     if (found.origin === 'builtin') {
@@ -1069,6 +995,7 @@ export class SkillService {
     params: {
       scope: SkillScope;
       slug: string;
+      origin?: SkillOrigin;
       projectId?: string | null;
       chatId?: string | null;
       relPath: string;
@@ -1126,7 +1053,14 @@ export class SkillService {
 
   readResourceFile(
     userId: string,
-    params: { scope: SkillScope; slug: string; projectId?: string | null; chatId?: string | null; relPath: string }
+    params: {
+      scope: SkillScope;
+      slug: string;
+      origin?: SkillOrigin;
+      projectId?: string | null;
+      chatId?: string | null;
+      relPath: string;
+    }
   ): { absPath: string; relPath: string } {
     const found = this.findSkillDir(userId, params);
     return resolveContainedExistingPath(found.skillDir, params.relPath);
@@ -1134,7 +1068,14 @@ export class SkillService {
 
   deleteResourceFile(
     userId: string,
-    params: { scope: SkillScope; slug: string; projectId?: string | null; chatId?: string | null; relPath: string }
+    params: {
+      scope: SkillScope;
+      slug: string;
+      origin?: SkillOrigin;
+      projectId?: string | null;
+      chatId?: string | null;
+      relPath: string;
+    }
   ): { detail: SkillDetail; affectedProjectChatIds: string[] } {
     const found = this.findSkillDir(userId, params);
     if (found.origin === 'builtin') {

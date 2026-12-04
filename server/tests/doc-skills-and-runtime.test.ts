@@ -10,7 +10,6 @@ const execFileAsync = promisify(execFile);
 import {
   applySandboxLayeredRuntime,
   buildAgyCommandSpec,
-  detectHostPythonVersionDir,
   ensurePerChatHomeDir,
   ensurePerChatRuntimeDir,
   probeBwrapSandbox,
@@ -20,17 +19,16 @@ import {
   SANDBOX_HOME_MOUNT,
 } from '../src/acp/env-isolation.js';
 import type { AppConfig } from '../src/config.js';
-import { resolveAuthorizedChatFileReference } from '../src/files/link-resolver.js';
+import { resolveAuthorizedChatFileReference, resolveChatFileForReference } from '../src/files/link-resolver.js';
 import {
   BUILTIN_STATE_FILENAME,
   computeSkillDirectoryDigest,
   LEGACY_BUILTIN_SYNC_MARKER,
-  listCustomGlobalSkillSlugs,
   migrateLegacySyncedBuiltins,
   readProfileDisabledBuiltins,
   resolveActiveBuiltinSkillsForProfile,
 } from '../src/skills/builtin-skills.js';
-import { createTestServer, registerAndBindAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 function writeSkillDir(
   parentDir: string,
@@ -110,7 +108,6 @@ type ApiSkillsList = {
   global: Array<{
     slug: string;
     origin?: string;
-    hasBuiltinConflict?: boolean;
     storageKind?: string;
     enabled: boolean;
   }>;
@@ -118,14 +115,14 @@ type ApiSkillsList = {
 };
 
 describe('Anthropic doc skills and runtime isolation', () => {
-  test('Built-in vs Custom skills: read-only enforcement, per-user state across updates, and collision protection', async () => {
+  test('Built-in vs Custom skills: fixed availability across updates, read-only enforcement, and same-name coexistence', async () => {
     const builtinRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-builtin-catalog-'));
     const builtinSkillsDir = seedBuiltinCatalog(builtinRoot, 'v1');
     const srv = await createTestServer({ builtinSkillsDir });
 
     try {
-      const alice = await registerAndBindAgy(srv.baseUrl, 'alice_doc', 'alice-doc');
-      const bob = await registerAndBindAgy(srv.baseUrl, 'bob_doc', 'bob-doc');
+      const alice = await registerAndSeedAgy(srv, 'alice_doc', 'alice-doc');
+      const bob = await registerAndSeedAgy(srv, 'bob_doc', 'bob-doc');
 
       // 1. Both users see Built-in skills with origin='builtin', zero files copied to profileDir
       const aliceList1 = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
@@ -134,7 +131,6 @@ describe('Anthropic doc skills and runtime isolation', () => {
         const found = aliceList1.data.global.find((i) => i.slug === slug);
         expect(found, `Expected built-in skill ${slug}`).toBeTruthy();
         expect(found?.origin).toBe('builtin');
-        expect(Boolean(found?.hasBuiltinConflict)).toBe(false);
         expect(found?.storageKind).toBe('builtin');
         expect(found?.enabled).toBe(true);
       }
@@ -148,7 +144,6 @@ describe('Anthropic doc skills and runtime isolation', () => {
       const docxDetail = await alice.client.request<{
         skill: {
           origin?: string;
-          hasBuiltinConflict?: boolean;
           resources: Array<{ relPath: string }>;
           instructions: string;
         };
@@ -164,7 +159,8 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(resRead.status).toBe(200);
       expect(resRead.data.content).toContain('docx-v1');
 
-      // 3. Built-in edits, deletes, resource writes/deletes, and duplicate creation are rejected
+      // 3. Built-in edits, deletes, and resource writes/deletes are rejected (read-only),
+      //    while creating a same-name Custom skill via POST is allowed (no collision rejection)
       const putEdit = await alice.client.request<{ error: string }>('PUT', '/api/skills/global/docx', {
         description: 'Tampered description',
         instructions: 'Tampered instructions',
@@ -201,69 +197,77 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(deleteResource.status).toBe(403);
       expect(deleteResource.data.error).toBe('BUILTIN_SKILL_READONLY');
 
-      const createCollision = await alice.client.request<{ error: string }>('POST', '/api/skills', {
+      const createSameNameCustom = await alice.client.request<{
+        skill: { slug: string; origin?: string; instructions: string };
+      }>('POST', '/api/skills', {
         scope: 'global',
         slug: 'docx',
-        description: 'Trying to shadow built-in via POST',
-        instructions: 'Blocked',
+        description: 'Custom docx coexisting with built-in',
+        instructions: 'Custom docx body',
       });
-      expect(createCollision.status).toBe(409);
-      expect(createCollision.data.error).toBe('BUILTIN_SKILL_CONFLICT');
+      expect(createSameNameCustom.status).toBe(201);
+      expect(createSameNameCustom.data.skill.origin).toBe('custom');
+      expect(createSameNameCustom.data.skill.instructions).toContain('Custom docx body');
+
+      // Duplicate custom creation with same slug is still rejected as SKILL_EXISTS
+      const dupCustom = await alice.client.request<{ error: string }>('POST', '/api/skills', {
+        scope: 'global',
+        slug: 'docx',
+        description: 'Duplicate custom docx',
+        instructions: 'Duplicate',
+      });
+      expect(dupCustom.status).toBe(409);
+      expect(dupCustom.data.error).toBe('SKILL_EXISTS');
+
+      // Both built-in (first) and custom appear in listing; default GET returns built-in, origin=custom returns custom
+      const listWithCoexistingDocx = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
+      const docxEntries = listWithCoexistingDocx.data.global.filter((i) => i.slug === 'docx');
+      expect(docxEntries.map((i) => i.origin)).toEqual(['builtin', 'custom']);
+
+      const getDefaultDocx = await alice.client.request<{ skill: { origin?: string } }>('GET', '/api/skills/global/docx');
+      expect(getDefaultDocx.status).toBe(200);
+      expect(getDefaultDocx.data.skill.origin).toBe('builtin');
+
+      const getCustomDocx = await alice.client.request<{ skill: { origin?: string; instructions: string } }>(
+        'GET',
+        '/api/skills/global/docx?origin=custom',
+      );
+      expect(getCustomDocx.status).toBe(200);
+      expect(getCustomDocx.data.skill.origin).toBe('custom');
+      expect(getCustomDocx.data.skill.instructions).toContain('Custom docx body');
+
+      // Built-in delete still rejected even when same-name custom exists; deleting custom with origin=custom succeeds
+      expect((await alice.client.request<{ error: string }>('DELETE', '/api/skills/global/docx')).status).toBe(403);
+      expect((await alice.client.request('DELETE', '/api/skills/global/docx?origin=custom')).status).toBe(200);
 
       // Verify Built-in files on disk stayed completely untouched
       expect(fs.readFileSync(path.join(builtinSkillsDir, 'docx', 'scripts', 'render.py'), 'utf8')).toContain(
         'docx-v1',
       );
 
-      // 4. Separate per-user enable/disable state survives Built-in updates
-      const disableDocx = await alice.client.request<{
-        skill: { origin?: string; enabled: boolean };
-      }>('PUT', '/api/skills/global/docx', { enabled: false });
-      expect(disableDocx.status).toBe(200);
-      expect(disableDocx.data.skill.origin).toBe('builtin');
-      expect(disableDocx.data.skill.enabled).toBe(false);
+      // Legacy disabled markers remain on disk, but cannot hide a packaged skill.
+      const stateFile = path.join(aliceProfile.profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME);
+      const legacyState = JSON.stringify({ disabled: ['docx'] });
+      fs.writeFileSync(stateFile, legacyState, 'utf8');
+      for (const enabled of [false, true]) {
+        expect(await alice.client.request('PUT', '/api/skills/global/docx', { enabled }))
+          .toMatchObject({ status: 403, data: { error: 'BUILTIN_SKILL_READONLY' } });
+      }
+      expect(fs.readFileSync(stateFile, 'utf8')).toBe(legacyState);
+      expect(fs.existsSync(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills-disabled', 'docx'))).toBe(false);
 
-      expect(
-        fs.existsSync(path.join(aliceProfile.profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME)),
-      ).toBe(true);
-      expect(
-        fs.existsSync(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills-disabled', 'docx')),
-      ).toBe(false);
+      const bobDocx = await bob.client.request<{ skill: { enabled: boolean; origin?: string } }>('GET', '/api/skills/global/docx');
+      expect(bobDocx).toMatchObject({ status: 200, data: { skill: { origin: 'builtin', enabled: true } } });
 
-      // Bob still has docx enabled
-      const bobDocx = await bob.client.request<{ skill: { enabled: boolean; origin?: string } }>(
-        'GET',
-        '/api/skills/global/docx',
-      );
-      expect(bobDocx.status).toBe(200);
-      expect(bobDocx.data.skill.origin).toBe('builtin');
-      expect(bobDocx.data.skill.enabled).toBe(true);
-
-      // Simulate Built-in bundle update v1 -> v2
+      // A later package version still presents the skill and its slash command.
       seedBuiltinCatalog(builtinRoot, 'v2');
-
-      // Alice keeps docx disabled across update, sees v2 content on pptx and docx
       const aliceList2 = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
-      expect(aliceList2.data.global.find((i) => i.slug === 'docx')?.enabled).toBe(false);
-      expect(aliceList2.data.global.find((i) => i.slug === 'pptx')?.enabled).toBe(true);
-      expect(aliceList2.data.commands.some((c) => c.name === 'docx')).toBe(false);
+      expect(aliceList2.data.global.find((i) => i.slug === 'docx')?.enabled).toBe(true);
+      expect(aliceList2.data.commands.some((c) => c.name === 'docx')).toBe(true);
+      expect(await alice.client.request('GET', '/api/skills/global/docx'))
+        .toMatchObject({ status: 200, data: { skill: { enabled: true, instructions: expect.stringContaining('v2') } } });
 
-      const alicePptxV2 = await alice.client.request<{ skill: { instructions: string } }>(
-        'GET',
-        '/api/skills/global/pptx',
-      );
-      expect(alicePptxV2.data.skill.instructions).toContain('v2');
-
-      // Re-enabling docx succeeds cleanly
-      const reenableDocx = await alice.client.request<{ skill: { enabled: boolean } }>(
-        'PUT',
-        '/api/skills/global/docx',
-        { enabled: true },
-      );
-      expect(reenableDocx.status).toBe(200);
-      expect(reenableDocx.data.skill.enabled).toBe(true);
-
-      // 5. Custom skill collision across canonical and legacy paths is detected & preserved
+      // 5. Same-name Custom skills across canonical and legacy paths coexist with Built-in (Built-in first, never excluded)
       writeSkillDir(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills'), 'xlsx', {
         name: 'Alice Custom XLSX',
         description: 'Custom xlsx skill',
@@ -282,47 +286,53 @@ describe('Anthropic doc skills and runtime isolation', () => {
 
       const aliceListCollision = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
 
-      const aliceXlsx = aliceListCollision.data.global.find((i) => i.slug === 'xlsx');
-      expect(aliceXlsx?.origin).toBe('custom');
-      expect(aliceXlsx?.hasBuiltinConflict).toBe(true);
-      expect(aliceXlsx?.storageKind).toBe('canonical');
+      const aliceXlsxItems = aliceListCollision.data.global.filter((i) => i.slug === 'xlsx');
+      expect(aliceXlsxItems.map((i) => i.origin)).toEqual(['builtin', 'custom']);
+      expect(aliceXlsxItems[1]?.storageKind).toBe('canonical');
 
-      const alicePdf = aliceListCollision.data.global.find((i) => i.slug === 'pdf');
-      expect(alicePdf?.origin).toBe('custom');
-      expect(alicePdf?.hasBuiltinConflict).toBe(true);
-      expect(alicePdf?.storageKind).toBe('legacy');
+      const alicePdfItems = aliceListCollision.data.global.filter((i) => i.slug === 'pdf');
+      expect(alicePdfItems.map((i) => i.origin)).toEqual(['builtin', 'custom']);
+      expect(alicePdfItems[1]?.storageKind).toBe('legacy');
 
-      const alicePptx = aliceListCollision.data.global.find((i) => i.slug === 'pptx');
-      expect(alicePptx?.origin).toBe('custom');
-      expect(alicePptx?.hasBuiltinConflict).toBe(true);
-      expect(alicePptx?.storageKind).toBe('legacy');
+      const alicePptxItems = aliceListCollision.data.global.filter((i) => i.slug === 'pptx');
+      expect(alicePptxItems.map((i) => i.origin)).toEqual(['builtin', 'custom']);
+      expect(alicePptxItems[1]?.storageKind).toBe('legacy');
 
-      // Alice can still edit and delete her colliding Custom skill
+      // Built-in remains read-only even when same-name Custom exists
+      const editBuiltinXlsx = await alice.client.request<{ error: string }>(
+        'PUT',
+        '/api/skills/global/xlsx',
+        {
+          origin: 'builtin',
+          description: 'Cannot edit builtin',
+          instructions: 'Blocked',
+        },
+      );
+      expect(editBuiltinXlsx.status).toBe(403);
+      expect(editBuiltinXlsx.data.error).toBe('BUILTIN_SKILL_READONLY');
+
+      // Alice can still edit and delete her same-name Custom skill (preserving custom content)
       const editCustomXlsx = await alice.client.request<{
-        skill: { origin?: string; hasBuiltinConflict?: boolean; instructions: string };
+        skill: { origin?: string; instructions: string };
       }>('PUT', '/api/skills/global/xlsx', {
+        origin: 'custom',
         description: 'Updated custom xlsx',
         instructions: 'Updated custom xlsx body',
       });
       expect(editCustomXlsx.status).toBe(200);
       expect(editCustomXlsx.data.skill.origin).toBe('custom');
-      expect(editCustomXlsx.data.skill.hasBuiltinConflict).toBe(true);
       expect(editCustomXlsx.data.skill.instructions).toContain('Updated custom xlsx body');
 
-      // Bob is completely unaffected by Alice's colliding skills
+      // Bob is completely unaffected by Alice's custom skills
       const bobList = await bob.client.request<ApiSkillsList>('GET', '/api/skills');
-      const bobXlsx = bobList.data.global.find((i) => i.slug === 'xlsx');
-      expect(bobXlsx?.origin).toBe('builtin');
-      expect(Boolean(bobXlsx?.hasBuiltinConflict)).toBe(false);
+      expect(bobList.data.global.filter((i) => i.slug === 'xlsx').map((i) => i.origin)).toEqual(['builtin']);
 
-      // Deleting Alice's colliding Custom xlsx immediately reveals Built-in xlsx
-      const deleteCustomXlsx = await alice.client.request('DELETE', '/api/skills/global/xlsx');
+      // Deleting Alice's same-name Custom xlsx leaves Built-in xlsx intact
+      const deleteCustomXlsx = await alice.client.request('DELETE', '/api/skills/global/xlsx?origin=custom');
       expect(deleteCustomXlsx.status).toBe(200);
 
       const aliceAfterDelete = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
-      const restoredBuiltinXlsx = aliceAfterDelete.data.global.find((i) => i.slug === 'xlsx');
-      expect(restoredBuiltinXlsx?.origin).toBe('builtin');
-      expect(Boolean(restoredBuiltinXlsx?.hasBuiltinConflict)).toBe(false);
+      expect(aliceAfterDelete.data.global.filter((i) => i.slug === 'xlsx').map((i) => i.origin)).toEqual(['builtin']);
 
       // 6. Regular custom skills remain editable and deletable
       const createCustom = await alice.client.request<{ skill: { slug: string; origin?: string } }>(
@@ -350,7 +360,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
     const srv = await createTestServer({ builtinSkillsDir });
 
     try {
-      const alice = await registerAndBindAgy(srv.baseUrl, 'alice_migrate', 'alice-mig');
+      const alice = await registerAndSeedAgy(srv, 'alice_migrate', 'alice-mig');
       const aliceProfile = srv.ctx.db.getAgyProfile(alice.userId)!;
       const enabledDir = path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills');
       const disabledDir = path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills-disabled');
@@ -414,21 +424,17 @@ describe('Anthropic doc skills and runtime isolation', () => {
       ]);
 
       const disabledSet = readProfileDisabledBuiltins(aliceProfile.profileDir);
-      const customSlugs = listCustomGlobalSkillSlugs(aliceProfile.profileDir);
       const resolvedState = resolveActiveBuiltinSkillsForProfile(aliceProfile.profileDir, builtinSkillsDir);
       expect(disabledSet.has('docx')).toBe(true);
-      expect(customSlugs.has('xlsx')).toBe(true);
-      expect(customSlugs.has('pdf')).toBe(true);
-      expect(resolvedState.conflicts.sort()).toEqual(['pdf', 'xlsx']);
-      expect(resolvedState.active.map((entry) => entry.slug)).toEqual(['pptx']);
+      // Same-name custom copies and obsolete disabled markers do not exclude required built-ins.
+      expect(resolvedState.active.map((entry) => entry.slug).sort()).toEqual(['docx', 'pdf', 'pptx', 'xlsx']);
 
-      // API reports preserved xlsx & pdf as editable Custom skills with conflict badge
+      // API reports BOTH Built-in (first) and preserved Custom for pdf & xlsx
       const apiList = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
-      const apiPdf = apiList.data.global.find((s) => s.slug === 'pdf');
-      expect(apiPdf?.origin).toBe('custom');
-      expect(apiPdf?.hasBuiltinConflict).toBe(true);
+      expect(apiList.data.global.filter((s) => s.slug === 'pdf').map((s) => s.origin)).toEqual(['builtin', 'custom']);
+      expect(apiList.data.global.filter((s) => s.slug === 'xlsx').map((s) => s.origin)).toEqual(['builtin', 'custom']);
 
-      // Chat file link resolution resolves active Built-in files read-only (but not disabled/custom-shadowed ones)
+      // Packaged files remain readable, including a skill with an obsolete disabled marker.
       const projRes = await alice.client.request<{ project: { id: string } }>('POST', '/api/projects', {
         name: 'Link Proj',
       });
@@ -437,7 +443,8 @@ describe('Anthropic doc skills and runtime isolation', () => {
         projectId: projRes.data.project.id,
       });
 
-      const activeBuiltinLink = resolveAuthorizedChatFileReference({
+      const activeBuiltinLink = await resolveAuthorizedChatFileReference({
+        artifactService: srv.ctx.artifactService,
         db: srv.ctx.db,
         userId: alice.userId,
         chatId: chatRes.data.chat.id,
@@ -446,14 +453,33 @@ describe('Anthropic doc skills and runtime isolation', () => {
       });
       expect(activeBuiltinLink).toBeTruthy();
 
-      const disabledBuiltinLink = resolveAuthorizedChatFileReference({
+      const activeSameNameFile = resolveChatFileForReference({
+        db: srv.ctx.db,
+        userId: alice.userId,
+        chatId: chatRes.data.chat.id,
+        reference: `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/pdf/SKILL.md`,
+        builtinSkillsDir,
+      });
+      expect(activeSameNameFile?.absPath).toBe(fs.realpathSync(path.join(builtinSkillsDir, 'pdf', 'SKILL.md')));
+      const activeSameNameLink = await resolveAuthorizedChatFileReference({
+        artifactService: srv.ctx.artifactService,
+        db: srv.ctx.db,
+        userId: alice.userId,
+        chatId: chatRes.data.chat.id,
+        reference: `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/pdf/SKILL.md`,
+        builtinSkillsDir,
+      });
+      expect(activeSameNameLink).toBeTruthy();
+
+      const legacyDocxLink = await resolveAuthorizedChatFileReference({
+        artifactService: srv.ctx.artifactService,
         db: srv.ctx.db,
         userId: alice.userId,
         chatId: chatRes.data.chat.id,
         reference: `${SANDBOX_HOME_MOUNT}/.gemini/config/skills/docx/scripts/render.py`,
         builtinSkillsDir,
       });
-      expect(disabledBuiltinLink).toBeNull();
+      expect(legacyDocxLink).toBeTruthy();
     } finally {
       await srv.cleanup();
       fs.rmSync(builtinRoot, { recursive: true, force: true });
@@ -462,7 +488,10 @@ describe('Anthropic doc skills and runtime isolation', () => {
 
   test('Sandbox bwrap mounts shared read-only base + persistent per-chat diff runtime with normal python/pip/node CJS+ESM and explicit non-isolated warnings', () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bwrap-mount-'));
-    const pyVerDir = detectHostPythonVersionDir();
+    // Match the fixture's actual interpreter below, not an unrelated python3 earlier on PATH.
+    const pyVerDir = execFileSync('/usr/bin/python3', [
+      '-c', 'import sys; print("python%d.%d" % sys.version_info[:2])',
+    ], { encoding: 'utf8' }).trim();
     const docRuntimeDir = path.join(tmpRoot, 'doc-runtime');
     try {
       const builtinSkillsDir = seedBuiltinCatalog(tmpRoot, 'v1');
@@ -565,10 +594,28 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'docx'))).toBe(
         path.join(builtinSkillsDir, 'docx'),
       );
-      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'my-custom'))).toBe(
-        path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom'),
+      // Same-name custom `xlsx` and built-in `xlsx` are BOTH exposed in separate native discovery roots:
+      // built-in at `.gemini/config/skills/xlsx` and custom original at `.gemini/antigravity/skills/xlsx`
+      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'xlsx'))).toBe(
+        path.join(builtinSkillsDir, 'xlsx'),
       );
-      expect(fs.existsSync(path.join(chatHome, '.gemini', 'config', 'skills', 'pdf'))).toBe(false);
+      expect(fs.readFileSync(path.join(chatHome, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
+        'v1',
+      );
+      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'xlsx'))).toBe(
+        fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx')),
+      );
+      expect(fs.readFileSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
+        'User Custom XLSX',
+      );
+      expect(fs.readFileSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
+        'User Custom XLSX',
+      );
+      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'my-custom'))).toBe(
+        fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom')),
+      );
+      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'pdf')))
+        .toBe(path.join(builtinSkillsDir, 'pdf'));
 
       const baseCfg: AppConfig = {
         nodeEnv: 'test',
@@ -607,6 +654,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(argsStr).toContain(`--bind\n${chatHomeA}\n${SANDBOX_HOME_MOUNT}`);
       expect(argsStr).not.toContain(`--bind\n${profileDir}\n${SANDBOX_HOME_MOUNT}`);
       expect(argsStr).toContain(`--tmpfs\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills`);
+      expect(argsStr).toContain(`--tmpfs\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills`);
       expect(argsStr).not.toContain(`.chat-runtime\n${SANDBOX_HOME_MOUNT}`);
       expect(argsStr).toContain('--tmpfs\n/usr/local');
       expect(argsStr).toContain(`--ro-bind\n${fs.realpathSync(docRuntimeDir)}\n${SANDBOX_DOC_RUNTIME_MOUNT}`);
@@ -623,14 +671,41 @@ describe('Anthropic doc skills and runtime isolation', () => {
         `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'antigravity-cli', 'settings.json'))}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity-cli/settings.json`,
       );
       expect(argsStr).not.toContain('profile-only-xdg.txt');
-      expect(argsStr).toContain(
-        `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/my-custom`,
+      const roBindDocx = `--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'docx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/docx`;
+      const roBindXlsx = `--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'xlsx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/xlsx`;
+      const bindCustomXlsx = `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/xlsx`;
+      const bindMyCustom = `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom'))}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/my-custom`;
+      expect(argsStr).toContain(roBindDocx);
+      expect(argsStr).toContain(roBindXlsx);
+      expect(argsStr).toContain(bindCustomXlsx);
+      expect(argsStr).toContain(bindMyCustom);
+      // Built-in skills are mounted BEFORE custom skills in strict bwrap
+      expect(argsStr.indexOf(roBindXlsx)).toBeLessThan(argsStr.indexOf(bindCustomXlsx));
+      expect(argsStr.indexOf(roBindXlsx)).toBeLessThan(argsStr.indexOf(bindMyCustom));
+      expect(argsStr).toContain(`--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'pdf'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/pdf`);
+
+      // Existing profile/chat update (v1 -> v2): updated built-in content is reflected under fixed name `xlsx`
+      // in both per-chat HOME and strict bwrap without touching the same-name custom `xlsx` on disk
+      seedBuiltinCatalog(tmpRoot, 'v2');
+      const chatHomeV2 = ensurePerChatHomeDir(profileDir, workspaceA, builtinSkillsDir);
+      expect(fs.readFileSync(path.join(chatHomeV2, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
+        'v2',
       );
-      expect(argsStr).toContain(
-        `--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'docx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/docx`,
+      expect(fs.readFileSync(path.join(chatHomeV2, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
+        'User Custom XLSX',
       );
-      expect(argsStr).not.toContain(`${SANDBOX_HOME_MOUNT}/.gemini/config/skills/pdf`);
-      expect(argsStr).not.toContain(`--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'xlsx'))}`);
+      expect(fs.readFileSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
+        'User Custom XLSX',
+      );
+      const specV2 = buildAgyCommandSpec({
+        config: baseCfg,
+        subcommandArgs: ['acp'],
+        profileDir,
+        workspaceDir: workspaceA,
+        enableSandboxBwrap: true,
+      });
+      expect(specV2.args.join('\n')).toContain(roBindXlsx);
+      expect(fs.readFileSync(path.join(builtinSkillsDir, 'xlsx', 'SKILL.md'), 'utf8')).toContain('v2');
 
       // Inside sandbox, zero custom NODE_OPTIONS hooks; standard env resolves ~/.cache runtime -> /usr/local doc runtime
       expect(spec.env.VIRTUAL_ENV).toBe(`${SANDBOX_CHAT_RUNTIME_MOUNT}/venv`);
@@ -873,6 +948,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
       fs.writeFileSync(path.join(nodeOverrideSrc, 'index.mjs'), 'export default { source: "chat-a-pptx-2.0-esm" };\n');
       const pptxOverrideTgz = execFileSync('npm', ['pack', '--silent', nodeOverrideSrc], {
         cwd: tmpRoot,
+        env: { ...process.env, npm_config_cache: path.join(tmpRoot, 'npm-pack-cache') },
         encoding: 'utf8',
       }).trim();
 
@@ -1085,6 +1161,10 @@ describe('Anthropic doc skills and runtime isolation', () => {
       fs.mkdirSync(path.join(bundleSrc, 'web', 'dist'), { recursive: true });
       fs.mkdirSync(path.join(bundleSrc, 'builtin-skills', 'docx'), { recursive: true });
       fs.mkdirSync(binDir, { recursive: true });
+      fs.writeFileSync(path.join(bundleSrc, 'server', 'dist', 'index.js'), 'export {};\n');
+      fs.writeFileSync(path.join(bundleSrc, 'server', 'dist', 'app.js'), 'export {};\n');
+      fs.writeFileSync(path.join(bundleSrc, 'web', 'dist', 'index.html'), '<!doctype html><title>Fixture</title>\n');
+      fs.writeFileSync(path.join(bundleSrc, 'BUILD_INFO.json'), JSON.stringify({ version: '1.2.3' }));
       fs.writeFileSync(path.join(bundleSrc, 'package.json'), '{"name":"agy-chatui"}\n');
       fs.writeFileSync(
         path.join(bundleSrc, 'builtin-skills', 'docx', 'SKILL.md'),
@@ -1107,7 +1187,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
         'utf8',
       );
 
-      const applyOut = execFileSync('bash', [path.join(repoRoot, 'deploy', 'apply-bundle.sh'), bundleTar], {
+      const applyOut = execFileSync('bash', [path.join(repoRoot, 'deploy', 'apply-bundle.sh'), bundleTar, '--no-restart'], {
         env: {
           ...process.env,
           PATH: `${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
@@ -1128,16 +1208,54 @@ describe('Anthropic doc skills and runtime isolation', () => {
       const gitRemoteDir = path.join(tmpRoot, 'remote.git');
       const gitSeedDir = path.join(tmpRoot, 'seed');
       const gitAppDir = path.join(tmpRoot, 'git-app');
+      const runningBuild = path.join(tmpRoot, 'running-build.json');
+      fs.writeFileSync(fakeSystemctl, `#!/bin/sh
+set -eu
+case "$1" in
+  cat) test "$2" = fixture-doc-runtime.service ;;
+  restart)
+    test "$2" = fixture-doc-runtime.service
+    cp "${gitAppDir}/BUILD_INFO.json" "${runningBuild}"
+    ;;
+  is-active) test "$2" = --quiet && test "$3" = fixture-doc-runtime.service && test -s "${runningBuild}" ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 });
       fs.mkdirSync(path.join(gitSeedDir, 'scripts'), { recursive: true });
-      fs.writeFileSync(path.join(gitSeedDir, '.gitignore'), 'node_modules/\nbuiltin-skills/\n');
-      fs.writeFileSync(
-        path.join(gitSeedDir, 'package.json'),
-        JSON.stringify({ name: 'agy-chatui-test', version: '1.2.3', scripts: { build: 'true' } }) + '\n',
-      );
-      fs.copyFileSync(
-        path.join(repoRoot, 'scripts', 'fetch-anthropic-skills.mjs'),
-        path.join(gitSeedDir, 'scripts', 'fetch-anthropic-skills.mjs'),
-      );
+      fs.writeFileSync(path.join(gitSeedDir, '.gitignore'), 'node_modules/\nbuiltin-skills/\nBUILD_INFO.json\n.bundle-*\nserver/dist/\nweb/dist/\n');
+      const rootPackage = { name: 'agy-chatui-test', version: '1.2.3', workspaces: ['server', 'web'] };
+      const serverPackage = { name: 'fixture-server', version: '1.2.3' };
+      const webPackage = { name: 'fixture-web', version: '1.2.3' };
+      for (const dir of ['server/scripts', 'web', 'deploy']) {
+        fs.mkdirSync(path.join(gitSeedDir, dir), { recursive: true });
+      }
+      const putJson = (rel: string, value: object) => fs.writeFileSync(path.join(gitSeedDir, rel), JSON.stringify(value));
+      putJson('package.json', { ...rootPackage, scripts: { build: 'node fixture-build.cjs' } });
+      putJson('server/package.json', serverPackage);
+      putJson('web/package.json', webPackage);
+      putJson('package-lock.json', {
+        name: rootPackage.name, version: rootPackage.version, lockfileVersion: 3,
+        packages: { '': rootPackage, server: serverPackage, web: webPackage,
+          'node_modules/fixture-server': { resolved: 'server', link: true },
+          'node_modules/fixture-web': { resolved: 'web', link: true } },
+      });
+      fs.writeFileSync(path.join(gitSeedDir, 'server/scripts/fixture'), 'test runtime fixture\n');
+      fs.writeFileSync(path.join(gitSeedDir, 'fixture-build.cjs'), `
+        const fs = require('node:fs');
+        fs.mkdirSync('server/dist', { recursive: true });
+        fs.mkdirSync('web/dist', { recursive: true });
+        fs.writeFileSync('server/dist/index.js', 'export {};');
+        fs.writeFileSync('server/dist/app.js', 'export {};');
+        fs.writeFileSync('web/dist/index.html', '<title>Fixture</title>');
+        fs.writeFileSync('web/dist/sw.js', 'const CACHE_NAME = "agy-chat-v1.2.3";');
+      `);
+      fs.writeFileSync(path.join(gitSeedDir, 'deploy/apply-bundle.sh'), `#!/bin/sh
+export PATH="${binDir}:$PATH"
+exec bash "${path.join(repoRoot, 'deploy', 'apply-bundle.sh')}" "$@"
+`, { mode: 0o755 });
+      for (const script of ['fetch-anthropic-skills.mjs', 'version.mjs', 'package-runtime-bundle.sh']) {
+        fs.copyFileSync(path.join(repoRoot, 'scripts', script), path.join(gitSeedDir, 'scripts', script));
+      }
       execFileSync('git', ['init', '--bare', gitRemoteDir]);
       execFileSync('git', ['init', '-b', 'main', gitSeedDir]);
       execFileSync('git', ['-C', gitSeedDir, 'config', 'user.email', 'test@example.com']);
@@ -1177,7 +1295,12 @@ describe('Anthropic doc skills and runtime isolation', () => {
       const skillsTarBytes = fs.readFileSync(skillsTarPath);
 
       let serveOk = true;
-      tarballServer = http.createServer((_req, res) => {
+      tarballServer = http.createServer((req, res) => {
+        if (req.url === '/api/health') {
+          const installed = JSON.parse(fs.readFileSync(runningBuild, 'utf8'));
+          res.end(JSON.stringify({ ...installed, ok: true }));
+          return;
+        }
         if (!serveOk) {
           res.writeHead(500);
           res.end('fail');
@@ -1204,23 +1327,30 @@ describe('Anthropic doc skills and runtime isolation', () => {
             ENV_FILE: emptyEnvFile,
             LOCK_FILE: path.join(tmpRoot, 'git-update.lock'),
             AGY_AUTO_UPDATE: 'false',
+            NPM_CONFIG_OFFLINE: 'true',
+            GIT_ALLOW_PROTOCOL: 'file',
+            SERVICE_NAME: 'fixture-doc-runtime.service',
+            SYSTEMD_UNIT_FILE: unitFile,
+            DEPLOY_HEALTH_URL: `http://127.0.0.1:${addr.port}/api/health`,
             SYSTEMCTL_BIN: fakeSystemctl,
             ANTHROPIC_SKILLS_TARBALL_URL: tarballUrl,
           },
           encoding: 'utf8',
         },
       );
-      expect(updateOkOut).toContain('Updated successfully');
+      expect(updateOkOut).toContain('Applied and activated Git fallback');
       expect(fs.readFileSync(path.join(gitAppDir, 'builtin-skills', 'docx', 'SKILL.md'), 'utf8')).toContain(
         'Updated v2 docx',
       );
       expect((fs.statSync(path.join(gitAppDir, 'builtin-skills', 'docx', 'SKILL.md')).mode & 0o022)).toBe(0);
+      expect(fs.readdirSync(gitAppDir).filter((file) => file.startsWith('.bundle-staging.'))).toEqual([]);
 
       // Failure case: push another commit while tarball endpoint returns 500 -> auto-update must fail (not mask error)
       fs.writeFileSync(path.join(gitSeedDir, 'CHANGELOG.md'), 'v3\n');
       execFileSync('git', ['-C', gitSeedDir, 'add', '.']);
       execFileSync('git', ['-C', gitSeedDir, 'commit', '-m', 'update3']);
       execFileSync('git', ['-C', gitSeedDir, 'push', 'origin', 'main']);
+      const activatedHead = execFileSync('git', ['-C', gitAppDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
       serveOk = false;
 
       let failedAsExpected = false;
@@ -1235,6 +1365,11 @@ describe('Anthropic doc skills and runtime isolation', () => {
             ENV_FILE: emptyEnvFile,
             LOCK_FILE: path.join(tmpRoot, 'git-update.lock'),
             AGY_AUTO_UPDATE: 'false',
+            NPM_CONFIG_OFFLINE: 'true',
+            GIT_ALLOW_PROTOCOL: 'file',
+            SERVICE_NAME: 'fixture-doc-runtime.service',
+            SYSTEMD_UNIT_FILE: unitFile,
+            DEPLOY_HEALTH_URL: `http://127.0.0.1:${addr.port}/api/health`,
             SYSTEMCTL_BIN: fakeSystemctl,
             ANTHROPIC_SKILLS_TARBALL_URL: tarballUrl,
           },
@@ -1244,10 +1379,11 @@ describe('Anthropic doc skills and runtime isolation', () => {
         failedAsExpected = true;
         const stderr = (err as { stderr?: string }).stderr ?? '';
         const stdout = (err as { stdout?: string }).stdout ?? '';
-        expect(stdout).not.toContain('Updated successfully');
-        expect(stderr).toContain('Failed to fetch Built-in Anthropic document skills');
+        expect(stdout).not.toContain('Applied and activated Git fallback');
+        expect(stderr).toContain(`[fetch-anthropic-skills] ERROR: HTTP 500 Internal Server Error fetching ${tarballUrl}`);
       }
       expect(failedAsExpected).toBe(true);
+      expect(execFileSync('git', ['-C', gitAppDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' })).toBe(activatedHead);
       // Existing v2 builtin-skills remains intact on failure
       expect(fs.readFileSync(path.join(gitAppDir, 'builtin-skills', 'docx', 'SKILL.md'), 'utf8')).toContain(
         'Updated v2 docx',
@@ -1256,15 +1392,16 @@ describe('Anthropic doc skills and runtime isolation', () => {
       if (tarballServer) {
         await new Promise<void>((resolve) => tarballServer!.close(() => resolve()));
       }
-      // Restore write bits so rmSync cleans up read-only test dirs smoothly
-      const oldDocx = path.join(tmpRoot, 'git-app', 'builtin-skills', 'docx');
-      if (fs.existsSync(oldDocx)) {
-        try {
-          fs.chmodSync(oldDocx, 0o755);
-        } catch {
-          // ignore
+      // The real installer protects every directory in the skills catalog.
+      // Restore owner writes only in these private fixture trees before cleanup.
+      const restoreFixtureWrites = (dir: string) => {
+        if (!fs.existsSync(dir)) return;
+        fs.chmodSync(dir, fs.statSync(dir).mode | 0o700);
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isDirectory()) restoreFixtureWrites(path.join(dir, entry.name));
         }
-      }
+      };
+      for (const name of ['app', 'git-app']) restoreFixtureWrites(path.join(tmpRoot, name, 'builtin-skills'));
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
