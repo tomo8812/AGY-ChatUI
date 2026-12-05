@@ -1,5 +1,5 @@
 import { ModalDialog } from './ModalDialog';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, api, type AgyAgentMode } from '../api/client';
 import type {
   AgyLoginFlowState,
@@ -29,6 +29,7 @@ import {
 import { AgyOnboarding } from './AgyOnboarding';
 import { CloseIcon } from './Icons';
 import { ToggleSwitch } from './ToggleSwitch';
+import './account-controls.css';
 
 const AGENT_MODE_OPTIONS: { value: AgyAgentMode; label: string }[] = [
   { value: 'auto', label: 'Auto' },
@@ -55,7 +56,7 @@ interface SettingsModalProps {
   onClose: () => void;
   onUpdatePreferences: (prefs: UserPreferences) => void;
   onUpdateAgy: (payload: { profile: AgyProfile; loginFlow?: AgyLoginFlowState | null }) => void;
-  onLogout: (allDevices: boolean) => void;
+  onLogout: (allDevices: boolean) => Promise<void> | void;
   onOpenMcp?: () => void;
 }
 
@@ -75,6 +76,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [showReauth, setShowReauth] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [logoutMode, setLogoutMode] = useState<'current' | 'all' | null>(null);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const logoutScope = useRef<WebUser['id'] | null>(null);
+  useEffect(() => {
+    logoutScope.current = user.id;
+    return () => { logoutScope.current = null; };
+  }, [user.id]);
   const [notifBusy, setNotifBusy] = useState(false);
   const [deviceSubscribed, setDeviceSubscribed] = useState<boolean>(false);
   const [subCount, setSubCount] = useState<number>(0);
@@ -373,6 +381,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleLogout = async (allDevices: boolean) => {
+    if (logoutMode) return;
+    setLogoutError(null);
+    setLogoutMode(allDevices ? 'all' : 'current');
+    try {
+      await onLogout(allDevices);
+      if (logoutScope.current === user.id) onClose();
+    } catch (err) {
+      if (logoutScope.current !== user.id) return;
+      const details = err instanceof Error ? ` ${err.message}` : '';
+      setLogoutError((allDevices
+        ? '全端末のログアウトを確認できませんでした。'
+        : 'この端末からログアウトできませんでした。') + details);
+    } finally {
+      if (logoutScope.current === user.id) setLogoutMode(null);
+    }
+  };
+
   const handleAdminCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdminMsg(null);
@@ -397,15 +423,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const selectedAgentMode = AGENT_MODE_OPTIONS.find((option) => option.value === agentMode)?.value;
 
   return (
-    <ModalDialog label="設定" size="modal-md" onClose={onClose}>
+    <ModalDialog label="設定" size="modal-md" onClose={() => { if (!logoutMode) onClose(); }}>
         <div className="modal-head">
           <h3>設定</h3>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="閉じる">
+          <button type="button" className="icon-btn" onClick={onClose} disabled={Boolean(logoutMode)} aria-label="閉じる">
             <CloseIcon size={18} />
           </button>
         </div>
 
-        <div className="modal-body stack-gap">
+        <div className="modal-body account-settings">
+          <div className="account-settings-overview">
+            <div><span>Webアカウント</span><strong>{user.displayName}</strong></div>
+            <div><span>Antigravity</span><strong>{agyProfile?.accountLabel || (agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証')}</strong></div>
+          </div>
+          <section className="account-settings-group" aria-labelledby="account-settings-appearance">
+            <h4 id="account-settings-appearance">表示と通知</h4>
           <section className="settings-section">
             <h4>外観テーマ</h4>
             <div className="segmented-tabs">
@@ -422,75 +454,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ))}
             </div>
             {themeError && <div className="error-box" role="alert" style={{ marginTop: 8 }}>{themeError}</div>}
-          </section>
-
-          <details className="settings-section">
-            <summary>Antigravity アカウント連携</summary>
-            <div className="settings-kv">
-              <div>
-                <div className="kv-label">接続ステータス</div>
-                <div className="kv-value">
-                  <span
-                    className={`status-dot ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`}
-                  />
-                  <span>
-                    {agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証'}
-                    {agyProfile?.accountLabel ? ` — ${agyProfile.accountLabel}` : ''}
-                  </span>
-                </div>
-                {agyProfile?.authMethod && (
-                  <div className="muted-xs">方式: {agyProfile.authMethod}</div>
-                )}
-              </div>
-              <div className="row-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setShowReauth(true)}
-                  disabled={busy}
-                >
-                  アカウント切替 / 再認証
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger-outline btn-sm"
-                  onClick={handleDisconnect}
-                  disabled={busy}
-                >
-                  連携解除
-                </button>
-              </div>
-            </div>
-          </details>
-
-          <section className="settings-section">
-            <h4><label htmlFor="agy-agent-mode">Antigravity エージェントモード</label></h4>
-            <select
-              id="agy-agent-mode"
-              className="compact-select"
-              value={selectedAgentMode ?? 'current'}
-              disabled={agentModeLoading || agentModeSaving}
-              aria-describedby="agy-agent-mode-hint"
-              onChange={(e) => void handleAgentModeChange(e.target.value)}
-            >
-              {selectedAgentMode === undefined && (
-                <option value="current" disabled>
-                  {agentMode === undefined
-                    ? (agentModeLoading ? '読み込み中…' : '現在の値を取得できませんでした')
-                    : (agentMode === null ? 'CLI の既定モード' : agentMode)}
-                </option>
-              )}
-              {AGENT_MODE_OPTIONS.map(({ value, label }) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
-            <div id="agy-agent-mode-hint" className="muted-xs">
-              {agentMode === null && (
-                <div>プロファイルに明示指定がないため、Antigravity が実行モードを決めます。</div>
-              )}
-              <div>Antigravity が対応するモードは、新しい ACP セッションに反映されます。</div>
-            </div>
-            {agentModeError && <div className="error-box" role="alert">{agentModeError}</div>}
           </section>
 
           <section className="settings-section">
@@ -572,6 +535,152 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </details>
 
+          </section>
+          <section className="account-settings-group" aria-labelledby="account-settings-connect">
+            <h4 id="account-settings-connect">Antigravity 連携</h4>
+          <details className="settings-section">
+            <summary>Antigravity アカウント連携</summary>
+            <div className="settings-kv">
+              <div>
+                <div className="kv-label">Antigravity の認証</div>
+                <div className="kv-value">
+                  <span
+                    className={`status-dot ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`}
+                  />
+                  <span>
+                    {agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証'}
+                    {agyProfile?.accountLabel ? ` — ${agyProfile.accountLabel}` : ''}
+                  </span>
+                </div>
+                {agyProfile?.authMethod && (
+                  <div className="muted-xs">方式: {agyProfile.authMethod === 'oauth-personal' ? 'Google アカウント'
+                    : agyProfile.authMethod === 'gemini-api-key' ? 'Gemini API キー' : agyProfile.authMethod}</div>
+                )}
+              </div>
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowReauth(true)}
+                  disabled={busy}
+                >
+                  アカウント切替 / 再認証
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger-outline btn-sm"
+                  onClick={handleDisconnect}
+                  disabled={busy}
+                >
+                  連携解除
+                </button>
+              </div>
+            </div>
+          </details>
+
+          <section className="settings-section">
+            <h4><label htmlFor="agy-agent-mode">Antigravity エージェントモード</label></h4>
+            <select
+              id="agy-agent-mode"
+              className="compact-select"
+              value={selectedAgentMode ?? 'current'}
+              disabled={agentModeLoading || agentModeSaving}
+              aria-describedby="agy-agent-mode-hint"
+              onChange={(e) => void handleAgentModeChange(e.target.value)}
+            >
+              {selectedAgentMode === undefined && (
+                <option value="current" disabled>
+                  {agentMode === undefined
+                    ? (agentModeLoading ? '読み込み中…' : '現在の値を取得できませんでした')
+                    : (agentMode === null ? 'CLI の既定モード' : agentMode)}
+                </option>
+              )}
+              {AGENT_MODE_OPTIONS.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+            <div id="agy-agent-mode-hint" className="muted-xs">
+              {agentMode === null && (
+                <div>プロファイルに明示指定がないため、Antigravity が実行モードを決めます。</div>
+              )}
+              <div>Antigravity が対応するモードは、新しい ACP セッションに反映されます。</div>
+            </div>
+            {agentModeError && <div className="error-box" role="alert">{agentModeError}</div>}
+          </section>
+
+            {user.role === 'admin' && onOpenMcp && (
+                <section className="settings-section">
+                  <h4>MCP サーバー</h4>
+                  <p className="muted-xs" style={{ marginBottom: 10 }}>
+                    チャットで利用する外部ツールやサーバーを接続・管理します。
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      onClose();
+                      onOpenMcp();
+                    }}
+                  >
+                    MCP 設定を開く
+                  </button>
+                </section>
+              )}
+
+          </section>
+          <section className="account-settings-group" aria-labelledby="account-settings-sessions">
+            <h4 id="account-settings-sessions">Webアカウントと端末</h4>
+          <details className="settings-section">
+            <summary>Web セッション ({user.username})</summary>
+            <p className="account-settings-hint">
+              「ログアウト」はこの端末だけです。「全端末からログアウト」はこの端末と別の端末のWebセッションを終了します。Antigravity の連携やチャット履歴は解除しません。
+            </p>
+            <div className="row-actions">
+              <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(logoutMode)}
+                onClick={() => void handleLogout(false)}>ログアウト</button>
+              <button type="button" className="btn btn-danger-outline btn-sm" disabled={Boolean(logoutMode)}
+                onClick={() => void handleLogout(true)}>全端末からログアウト</button>
+            </div>
+            {logoutMode && <p role="status">{logoutMode === 'all' ? '全端末のログアウトを確認しています…' : 'この端末からログアウトしています…'}</p>}
+            {logoutError && <div className="error-box" role="alert">{logoutError}</div>}
+          </details>
+
+          {user.role === 'admin' && (
+            <>
+
+              <details className="settings-section">
+                <summary>ユーザー追加（管理者機能）</summary>
+                <form onSubmit={handleAdminCreateUser} className="inline-admin-form">
+                  <input
+                    type="text"
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(e.target.value)}
+                    aria-label="新規ユーザー名"
+                    placeholder="新規ユーザー名"
+                    minLength={2}
+                    required
+                  />
+                  <input
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    aria-label="新規ユーザーのパスワード"
+                    placeholder="パスワード (6文字+)"
+                    minLength={6}
+                    required
+                  />
+                  <button type="submit" className="btn btn-secondary btn-sm" disabled={busy}>
+                    追加
+                  </button>
+                </form>
+                {adminMsg && <div className="success-box">{adminMsg}</div>}
+              </details>
+            </>
+          )}
+
+          </section>
+          <section className="account-settings-group" aria-labelledby="account-settings-about">
+            <h4 id="account-settings-about">診断・バージョン</h4>
           {sandbox && (
             <details className="settings-section">
               <summary>実行環境サンドボックス</summary>
@@ -607,69 +716,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </details>
           )}
 
-          {user.role === 'admin' && (
-            <>
-              {onOpenMcp && (
-                <section className="settings-section">
-                  <h4>MCP サーバー</h4>
-                  <p className="muted-xs" style={{ marginBottom: 10 }}>
-                    チャットで利用する外部ツールやサーバーを接続・管理します。
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      onClose();
-                      onOpenMcp();
-                    }}
-                  >
-                    MCP 設定を開く
-                  </button>
-                </section>
-              )}
-
-              <details className="settings-section">
-                <summary>ユーザー追加（管理者機能）</summary>
-                <form onSubmit={handleAdminCreateUser} className="inline-admin-form">
-                  <input
-                    type="text"
-                    value={newUsername}
-                    onChange={(e) => setNewUsername(e.target.value)}
-                    aria-label="新規ユーザー名"
-                    placeholder="新規ユーザー名"
-                    minLength={2}
-                    required
-                  />
-                  <input
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    aria-label="新規ユーザーのパスワード"
-                    placeholder="パスワード (6文字+)"
-                    minLength={6}
-                    required
-                  />
-                  <button type="submit" className="btn btn-secondary btn-sm" disabled={busy}>
-                    追加
-                  </button>
-                </form>
-                {adminMsg && <div className="success-box">{adminMsg}</div>}
-              </details>
-            </>
-          )}
-
-          <details className="settings-section">
-            <summary>Web セッション ({user.username})</summary>
-            <div className="row-actions">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onLogout(false)}>
-                ログアウト
-              </button>
-              <button type="button" className="btn btn-danger-outline btn-sm" onClick={() => onLogout(true)}>
-                全端末からログアウト
-              </button>
-            </div>
-          </details>
-
           <details className="settings-section">
             <summary>バージョン情報</summary>
             <div className="settings-kv">
@@ -697,6 +743,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </details>
 
+          </section>
           {error && <div className="error-box" role="alert">{error}</div>}
         </div>
       {showReauth && (

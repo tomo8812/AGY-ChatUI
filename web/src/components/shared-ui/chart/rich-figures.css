@@ -1,0 +1,290 @@
+/* Center the drawn surface inside its allotted answer column, not the
+   surrounding titles, readouts, controls or source text. */
+.rich-chart > svg,
+.rich-svg-scene,
+.rich-media > :is(img, video) {
+  display: block;
+  margin-inline: auto;
+}
+
+/* A figure's metadata and inspection area belong to the answer flow, not a panel. */
+.rich-chart.rich-chart-polished {
+  container: answer-chart / inline-size;
+}
+
+.rich-chart-polished .rich-chart-axis-info {
+  margin-block: 0 8px;
+  padding-inline: 0;
+  color: var(--text-primary);
+  gap: 2px 16px;
+}
+
+.rich-chart-polished > svg + .rich-chart-legend {
+  margin-block-start: 6px;
+}
+
+.rich-chart-polished .rich-chart-axis-info li span {
+  margin-inline-end: 2px;
+  font-size: 0.92em;
+  font-weight: 500;
+}
+
+.rich-chart-polished .rich-chart-readout {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-block-size: 34px;
+  min-height: 34px;
+  padding: 7px 2px;
+  margin-block: 2px 6px;
+  border: 0;
+  border-block-end: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  line-height: 1;
+  font-size: 12px;
+}
+
+.rich-chart-polished .rich-chart-readout-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rich-chart-polished .rich-chart-readout-label {
+  flex: 0 1 auto;
+  max-inline-size: 68%;
+  color: var(--text-secondary);
+}
+
+.rich-chart-polished .rich-chart-readout strong {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+  max-inline-size: calc(100% - 24px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  line-height: 1.28;
+  font-weight: 600;
+}
+
+.rich-chart-readout-dot {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+}
+
+.rich-chart-polished .rich-chart-tick {
+  fill: var(--text-secondary);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+@container answer-chart (max-width: 540px) {
+  .rich-chart-polished .rich-chart-tick { font-size: 19px; }
+}
+
+@container answer-chart (max-width: 400px) {
+  .rich-chart-polished .rich-chart-tick { font-size: 22px; }
+  .rich-chart-polished [data-chart-tick-alternate='true'] { display: none; }
+}
+
+/* Only diagram viewers in an answer, never the file or PDF viewer. */
+.rich-diagram-zoom .viewer-zoom-wrap {
+  gap: 4px;
+}
+
+.rich-diagram-zoom .viewer-zoom-toolbar {
+  justify-content: flex-end;
+  padding: 0 4px;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.rich-diagram-zoom .viewer-zoom-toolbar .pdf-zoom-group {
+  gap: 2px;
+}
+
+.rich-diagram-zoom .viewer-zoom-toolbar .btn {
+  min-block-size: 28px;
+  padding: 2px 7px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-weight: 500;
+}
+
+.rich-diagram-zoom .viewer-zoom-toolbar .btn:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+}
+
+.rich-diagram-zoom .viewer-zoom-toolbar .pdf-zoom-step-btn {
+  min-inline-size: 30px;
+}
+
+.rich-diagram-zoom .viewer-zoom-toolbar .pdf-scale-indicator {
+  min-inline-size: 4ch;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (pointer: coarse) {
+  .rich-diagram-zoom .viewer-zoom-toolbar .btn {
+    min-block-size: 44px;
+  }
+  .rich-diagram-zoom .viewer-zoom-toolbar .pdf-zoom-step-btn {
+    min-inline-size: 44px;
+  }
+}
+
+
+/* Mermaid merges its author and zoom controls into one caption row. */
+.mermaid-card .mermaid-toolbar {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 7px 5px;
+  background: transparent;
+  border: 0;
+  border-block-end: 1px solid var(--border);
+  box-shadow: none;
+}
+.mermaid-card .viewer-zoom-wrap { gap: 0; }
+.mermaid-card .viewer-controls-top { display: contents; }
+
+.mermaid-toolbar-author,
+.mermaid-author-tools,
+.mermaid-zoom-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.mermaid-toolbar-author {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  justify-content: space-between;
+}
+
+.mermaid-author-tools,
+.mermaid-zoom-tools { flex: none; }
+
+.mermaid-toolbar-title {
+  min-inline-size: 0;
+  padding-inline: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mermaid-toolbar .mermaid-tool {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 32px;
+  block-size: 32px;
+  border: 1px solid transparent;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.mermaid-toolbar .mermaid-tool:is(:hover, [aria-expanded="true"]) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.mermaid-toolbar .mermaid-tool:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: -2px;
+}
+
+.mermaid-toolbar .mermaid-tool > span {
+  display: grid;
+  place-items: center;
+}
+
+.mermaid-toolbar .mermaid-tool svg {
+  display: block;
+  inline-size: 16px;
+  block-size: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mermaid-toolbar .mermaid-zoom-level {
+  min-inline-size: 4ch;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.mermaid-card :is(.mermaid-zoom-tools, .mermaid-zoom-scroll)[hidden] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .mermaid-toolbar .mermaid-tool {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+}
+
+/* Declarative columns can make a diagram much narrower than its viewport. */
+.mermaid-card {
+  container: mermaid-figure / inline-size;
+  /* Give auto-sized flex rows a useful width without forcing narrow columns
+     to exceed the width assigned by the authored layout. */
+  contain-intrinsic-inline-size: 300px;
+  max-inline-size: 100%;
+}
+
+@container mermaid-figure (max-width: 280px) {
+  .mermaid-card .mermaid-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .mermaid-toolbar-author {
+    flex-basis: 100%;
+  }
+
+  .mermaid-toolbar .mermaid-zoom-tools {
+    margin-inline-start: auto;
+  }
+}
+
+@container mermaid-figure (max-width: 175px) {
+  .mermaid-toolbar :is(.mermaid-author-tools, .mermaid-zoom-tools) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}
+
+/* Clip only the exposed end. The inset leaves room for the current mark's
+   two-unit selection stroke, while the actual SVG rect stays the same. */
+.rich-chart-polished rect[data-chart-bar-cap='top'] {
+  clip-path: inset(-1px round 14px 14px 0 0) fill-box;
+}
+
+.rich-chart-polished rect[data-chart-bar-cap='bottom'] {
+  clip-path: inset(-1px round 0 0 14px 14px) fill-box;
+}

@@ -405,6 +405,8 @@ export type RichChartNode = RichNodeBase & {
     | 'stacked_area'
     | 'combo';
   title?: RichValue<string>;
+  /** Author-supplied summary of this chart snapshot. */
+  summary?: RichValue<string>;
   heightPx?: number;
   legend?: 'top' | 'bottom' | 'none';
   connectNulls?: boolean;
@@ -447,8 +449,7 @@ export type RichControlNode =
       maxLength?: number;
       onChange?: RichStateAction[];
     })
-  | (RichNodeBase & {
-      type: 'number_input' | 'slider';
+  | (RichNodeBase & ({ type: 'number_input' } | { type: 'slider'; exactInput?: boolean }) & {
       bind: string;
       label?: RichValue<string>;
       min: RichValue<number>;

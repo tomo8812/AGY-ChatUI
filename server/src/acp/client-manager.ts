@@ -374,6 +374,31 @@ function workspaceFilePath(worker: WorkerInstance, acpPath: string): string {
   return normalizeRelPath(relative);
 }
 
+function isUserVisibleContent(block: ContentBlock): boolean {
+  const audience = block.annotations?.audience;
+  return audience == null || (Array.isArray(audience) && audience.includes('user'));
+}
+
+function projectApprovalPreview(content: ToolCall['content'] | null): ToolCallItem['approvalContent'] {
+  if (!content?.length) return undefined;
+  const preview: NonNullable<ToolCallItem['approvalContent']> = [];
+  for (const item of content) {
+    if (item.type === 'diff') {
+      const { path, oldText, newText } = item;
+      preview.push({ type: 'diff', path, ...(oldText === undefined ? {} : { oldText }), newText });
+    } else if (item.type === 'content') {
+      if (!isUserVisibleContent(item.content)) continue;
+      preview.push(item.content.type === 'text'
+        ? { type: 'text', text: item.content.text }
+        : { type: 'unavailable' });
+    } else {
+      // Don't persist opaque metadata, terminal IDs, or media bytes in user-visible approvals.
+      preview.push({ type: 'unavailable' });
+    }
+  }
+  return preview.length ? preview : undefined;
+}
+
 function summarizeToolDiff(content: ToolCall['content'] | null): ToolCallItem['diffStats'] {
   const diffs = content?.filter((item) => item.type === 'diff');
   if (!diffs?.length) return undefined;
@@ -470,6 +495,14 @@ interface TrackedSubagentState {
 }
 
 type ArtifactSyncIssue = { relPath: string | null; message: string; kind?: 'unattributed' };
+type ToolApprovalSnapshot = Partial<Pick<ToolCallItem,
+  'title' | 'name' | 'kind' | 'rawInput' | 'locations' | 'approvalContent'
+>>;
+
+interface NativeInteractionResolver<Response> {
+  nativeSessionId: string | null;
+  resolve: (response: Response) => void;
+}
 
 interface ActiveTurnBridge {
   runId: string;
@@ -482,8 +515,9 @@ interface ActiveTurnBridge {
   activity: MessageActivity[];
   sessionMessages: SessionMessageItem[];
   lastDbFlushAt: number;
-  pendingResolvers: Map<string, (outcome: RequestPermissionResponse) => void>;
-  pendingElicitationResolvers: Map<string, (resp: CreateElicitationResponse) => void>;
+  cancellation?: Promise<void>;
+  pendingResolvers: Map<string, NativeInteractionResolver<RequestPermissionResponse>>;
+  pendingElicitationResolvers: Map<string, NativeInteractionResolver<CreateElicitationResponse>>;
   beforeWorkspaceSnap: WorkspaceSnapshot;
   /** Shared disk deltas are not a source-of-truth for native origin during overlap. */
   workspaceOverlapWith: Set<string>;
@@ -528,13 +562,16 @@ interface WorkerInstance {
   needsConfigReload: boolean;
   mcpConfigEpoch: number;
   builtinMcp?: Awaited<ReturnType<McpService['bindBuiltinArtifactServer']>>;
-  detachedElicitationResolvers: Map<string, (resp: CreateElicitationResponse) => void>;
+  detachedElicitationResolvers: Map<string, NativeInteractionResolver<CreateElicitationResponse>>;
   idleWaiters: Set<() => void>;
 }
 
 export class AcpClientManager {
   private readonly workers = new Map<string, WorkerInstance>();
   private readonly connecting = new Map<string, Promise<WorkerInstance>>();
+  // Live notification snapshots are scoped to the owning bridge and exact native session.
+  // Do not rebuild approval data from persisted transcript rows or another native session.
+  private readonly toolApprovalSnapshots = new WeakMap<ActiveTurnBridge, Map<string, Map<string, ToolApprovalSnapshot>>>();
   private readonly userOptionsCache = new Map<string, { options: ParsedSessionOptions; cachedAt: number }>();
   private readonly userOptionProbes = new Map<string, Promise<ParsedSessionOptions | null>>();
   private globalMcpConfigEpoch = 0;
@@ -1247,6 +1284,7 @@ export class AcpClientManager {
     selectedOptionId: string | null;
     cancel?: boolean;
     clientId?: string | null;
+    resumeRun?: boolean;
   }): PendingPermissionRecord | null {
     const existing = this.db.getPermission(params.userId, params.permissionId);
     if (!existing || existing.chatId !== params.chatId || existing.status !== 'pending') {
@@ -1291,9 +1329,9 @@ export class AcpClientManager {
     if (resolver && targetBridge) {
       targetBridge.pendingResolvers.delete(params.permissionId);
       if (params.cancel || !effectiveOptionId) {
-        resolver({ outcome: { outcome: 'cancelled' } });
+        resolver.resolve({ outcome: { outcome: 'cancelled' } });
       } else {
-        resolver({ outcome: { outcome: 'selected', optionId: effectiveOptionId } });
+        resolver.resolve({ outcome: { outcome: 'selected', optionId: effectiveOptionId } });
       }
     }
 
@@ -1309,7 +1347,8 @@ export class AcpClientManager {
         .some((e) => e.runId === updated.runId);
 
     const run = this.db.getRun(params.userId, updated.runId);
-    if (run && run.status === 'awaiting_permission' && !hasPendingForRun) {
+    const resumeRun = params.resumeRun !== false && !targetBridge?.cancellation;
+    if (run && run.status === 'awaiting_permission' && !hasPendingForRun && resumeRun) {
       this.db.updateRun(params.userId, run.id, { status: 'running' });
     }
 
@@ -1318,7 +1357,7 @@ export class AcpClientManager {
       type: 'permission.resolved',
       chatId: params.chatId,
       runId: updated.runId,
-      payload: { permission: updated, hasPendingForRun },
+      payload: { permission: updated, hasPendingForRun, resumeRun },
     });
     if (worker) {
       this.maybeReloadIdleFlaggedWorker(worker);
@@ -1333,6 +1372,7 @@ export class AcpClientManager {
     action: 'accept' | 'decline' | 'cancel';
     content?: Record<string, ElicitationContentValue> | null;
     clientId?: string | null;
+    resumeRun?: boolean;
   }): PendingElicitationRecord | null {
     const existing = this.db.getElicitation(params.userId, params.elicitationId);
     if (!existing || existing.chatId !== params.chatId || existing.status !== 'pending') {
@@ -1382,12 +1422,12 @@ export class AcpClientManager {
     }
     if (resolver) {
       if (params.action === 'accept') {
-        resolver({
+        resolver.resolve({
           action: 'accept',
           ...(responseContent !== null ? { content: responseContent } : {}),
         });
       } else {
-        resolver({ action: params.action });
+        resolver.resolve({ action: params.action });
       }
     }
 
@@ -1404,7 +1444,8 @@ export class AcpClientManager {
       : false;
 
     const run = updated.runId ? this.db.getRun(params.userId, updated.runId) : null;
-    if (run && run.status === 'awaiting_permission' && !hasPendingForRun) {
+    const resumeRun = params.resumeRun !== false && !targetBridge?.cancellation;
+    if (run && run.status === 'awaiting_permission' && !hasPendingForRun && resumeRun) {
       this.db.updateRun(params.userId, run.id, { status: 'running' });
     }
 
@@ -1413,7 +1454,7 @@ export class AcpClientManager {
       type: 'elicitation.resolved',
       chatId: params.chatId,
       runId: updated.runId,
-      payload: { elicitation: updated, hasPendingForRun },
+      payload: { elicitation: updated, hasPendingForRun, resumeRun },
     });
     if (worker) {
       this.maybeReloadIdleFlaggedWorker(worker);
@@ -1423,46 +1464,59 @@ export class AcpClientManager {
 
   async cancelTurn(userId: string, chatId: string, runId: string): Promise<void> {
     const worker = this.workers.get(`${userId}:${chatId}`);
-    if (!worker || !worker.activeTurn || worker.activeTurn.runId !== runId) {
-      return;
-    }
-    // Reject any awaiting permissions and elicitations for this run first so prompt returns immediately
-    for (const [permId, resolver] of worker.activeTurn.pendingResolvers.entries()) {
-      this.db.resolvePermissionAtomically({
-        userId,
-        permissionId: permId,
-        selectedOptionId: null,
-        status: 'cancelled',
-      });
-      resolver({ outcome: { outcome: 'cancelled' } });
-    }
-    worker.activeTurn.pendingResolvers.clear();
+    const turn = worker?.activeTurn;
+    if (!worker || !turn || turn.runId !== runId) return;
 
-    for (const [elicitId, resolver] of worker.activeTurn.pendingElicitationResolvers.entries()) {
-      const updated = this.db.resolveElicitationAtomically({
-        userId,
-        elicitationId: elicitId,
-        selectedAction: 'cancel',
-        status: 'cancelled',
+    // The abort listener and the API caller may both reach here for one run.
+    // Share the operation, including cleanup, rather than cancelling the native session twice.
+    turn.cancellation ??= Promise.resolve().then(() => {
+      if (this.workers.get(worker.key) !== worker || worker.activeTurn !== turn) return;
+      return this.cancelActiveTurn(worker, turn);
+    });
+    return turn.cancellation;
+  }
+
+  private async cancelActiveTurn(worker: WorkerInstance, turn: ActiveTurnBridge): Promise<void> {
+    const sessionId = worker.acpSessionId;
+    if (!sessionId) return;
+    // A root stop only settles root requests. AGY may leave descendants running
+    // and decides when/if to withdraw each child's requests.
+    this.cancelNativeSessionInteractions(worker, turn, sessionId, false);
+    await worker.conn.agent
+      .notify(methods.agent.session.cancel, { sessionId })
+      .catch(() => {});
+  }
+
+  private cancelNativeSessionInteractions(
+    worker: WorkerInstance,
+    turn: ActiveTurnBridge,
+    nativeSessionId: string,
+    resumeRun: boolean,
+  ): void {
+    for (const [permissionId, pending] of turn.pendingResolvers) {
+      if (pending.nativeSessionId !== nativeSessionId) continue;
+      const updated = this.resolvePendingPermission({
+        userId: turn.userId, chatId: turn.chatId, permissionId,
+        selectedOptionId: null, cancel: true, resumeRun,
       });
-      if (updated) {
-        this.hub.emitDurable({
-          userId,
-          type: 'elicitation.resolved',
-          chatId,
-          runId,
-          payload: { elicitation: updated },
-        });
+      if (!updated && turn.pendingResolvers.delete(permissionId)) {
+        pending.resolve({ outcome: { outcome: 'cancelled' } });
       }
-      resolver({ action: 'cancel' });
     }
-    worker.activeTurn.pendingElicitationResolvers.clear();
-
-    if (worker.acpSessionId) {
-      await worker.conn.agent
-        .notify(methods.agent.session.cancel, { sessionId: worker.acpSessionId })
-        .catch(() => {});
-    }
+    const settleElicitations = (entries: ActiveTurnBridge['pendingElicitationResolvers']) => {
+      for (const [elicitationId, pending] of entries) {
+        if (pending.nativeSessionId !== nativeSessionId) continue;
+        const updated = this.resolvePendingElicitation({
+          userId: turn.userId, chatId: turn.chatId, elicitationId,
+          action: 'cancel', resumeRun,
+        });
+        if (!updated && entries.delete(elicitationId)) pending.resolve({ action: 'cancel' });
+      }
+    };
+    settleElicitations(turn.pendingElicitationResolvers);
+    // A native child state is an exact lifecycle receipt even for a detached
+    // elicitation. A local root stop is scoped to the selected foreground turn.
+    if (nativeSessionId !== worker.acpSessionId) settleElicitations(worker.detachedElicitationResolvers);
   }
 
   async executeTurn(params: {
@@ -2057,7 +2111,27 @@ export class AcpClientManager {
       );
     }
 
+    // The SDK dispatches messages concurrently across registered handlers. A
+    // synchronous session/update handler must be first so an approval RPC can't
+    // overtake a tool notification that already arrived on the wire.
     acpClientApp
+      .onNotification(
+        methods.client.session.update as unknown as `_${string}`,
+        (rawParams: unknown) => rawParams as SessionNotification,
+        async ({ params }) => {
+          if (!workerRef) {
+            if (params.update?.sessionUpdate === 'available_commands_update') {
+              earlyAvailableCommands = mapAcpAvailableCommands(params.update.availableCommands);
+            } else if (params.update?.sessionUpdate === 'config_option_update') {
+              earlyConfigOptions = params.update.configOptions;
+            } else if (!isRestoringSession) {
+              earlyNotifications.push(params);
+            }
+            return;
+          }
+          this.handleSessionNotification(workerRef, params);
+        }
+      )
       .onRequest(methods.client.fs.readTextFile, async ({ params }) => {
         if (!workerRef) throw new RequestError(-32603, 'Worker uninitialized');
         try {
@@ -2096,12 +2170,18 @@ export class AcpClientManager {
         }
       })
       .onRequest(methods.client.session.requestPermission, async ({ params, signal }) => {
+        if (signal.aborted) return { outcome: { outcome: 'cancelled' } };
         if (!workerRef) return failUnroutableStartupInteraction();
-        const turn = this.resolveBridgeForPermission(
-          workerRef, params.toolCall.toolCallId, (params as { sessionId?: string }).sessionId,
-        );
+        const nativeSessionId = (params as { sessionId?: string }).sessionId;
+        const turn = this.resolveBridgeForPermission(workerRef, params.toolCall.toolCallId, nativeSessionId);
         if (!turn) {
           throw new RequestError(-32603, 'The client could not associate this approval with a native turn.');
+        }
+        const interactionSessionId = nativeSessionId ?? workerRef.acpSessionId;
+        // An in-transit root request may still belong to the foreground turn
+        // the user stopped. Do not apply that stop to a descendant's request.
+        if (workerRef.activeTurn === turn && turn.cancellation && interactionSessionId === workerRef.acpSessionId) {
+          return { outcome: { outcome: 'cancelled' } };
         }
         workerRef.lastUsedAt = Date.now();
         workerRef.lastBackgroundActivityAt = Date.now();
@@ -2115,7 +2195,7 @@ export class AcpClientManager {
           kind: params.toolCall.kind ?? undefined,
           rawInput: params.toolCall.rawInput,
         });
-        const toolCall: ToolCallItem = {
+        const requestToolCall: ToolCallItem = {
           toolCallId: params.toolCall.toolCallId,
           title:
             params.toolCall.title ??
@@ -2131,6 +2211,7 @@ export class AcpClientManager {
             ? { isSubagent: true, subagentLabel: subagentMeta.subagentLabel }
             : {}),
           rawInput: params.toolCall.rawInput,
+          approvalContent: projectApprovalPreview(params.toolCall.content),
           locations: (params.toolCall.locations ?? []).map((l) => ({ path: l.path, line: l.line })),
         };
         const options = params.options.map((o) => ({
@@ -2141,11 +2222,25 @@ export class AcpClientManager {
         // Temporary ACP compatibility only; never update settings or pending approval state here.
         if (!signal.aborted) {
           const response = temporaryMcpPermissionResponse(
-            workerRef.profileDir, toolCall, options, mcpServers.map(({ name }) => name)
+            workerRef.profileDir, requestToolCall, options, mcpServers.map(({ name }) => name)
           );
           if (response) return response;
         }
 
+        const prior = nativeSessionId
+          ? this.toolApprovalSnapshots.get(turn)?.get(nativeSessionId)?.get(requestToolCall.toolCallId)
+          : undefined;
+        // ACP v1 sends a sparse ToolCallUpdate here. This projection is for review only;
+        // the compatibility exception above must see just the original request fields.
+        const toolCall: ToolCallItem = prior ? {
+          ...requestToolCall,
+          title: params.toolCall.title ?? prior.title ?? requestToolCall.title,
+          name: params.toolCall.name ?? prior.name,
+          kind: requestToolCall.kind ?? prior.kind,
+          rawInput: requestToolCall.rawInput ?? prior.rawInput,
+          locations: params.toolCall.locations == null ? prior.locations ?? requestToolCall.locations : requestToolCall.locations,
+          approvalContent: params.toolCall.content == null ? prior.approvalContent : requestToolCall.approvalContent,
+        } : requestToolCall;
         const isQuestion = toolCall.toolCallId.startsWith('interaction_');
         const record = this.db.createPendingPermission({
           id: permId,
@@ -2184,24 +2279,34 @@ export class AcpClientManager {
           });
 
         return new Promise<RequestPermissionResponse>((resolve) => {
-          turn.pendingResolvers.set(permId, resolve);
+          const finish = (response: RequestPermissionResponse) => {
+            signal.removeEventListener('abort', onCancelSignal);
+            resolve(response);
+          };
           const onCancelSignal = () => {
-            if (turn.pendingResolvers.delete(permId)) {
-              this.db.resolvePermissionAtomically({
-                userId: turn.userId,
-                permissionId: permId,
-                selectedOptionId: null,
-                status: 'cancelled',
-              });
-              resolve({ outcome: { outcome: 'cancelled' } });
+            if (!turn.pendingResolvers.has(permId)) return;
+            // AGY withdrew this request, not the entire turn. Publish the
+            // same settled interaction to every connected chat client.
+            const updated = this.resolvePendingPermission({
+              userId: turn.userId,
+              chatId: turn.chatId,
+              permissionId: permId,
+              selectedOptionId: null,
+              cancel: true,
+            });
+            if (!updated && turn.pendingResolvers.delete(permId)) {
+              finish({ outcome: { outcome: 'cancelled' } });
             }
           };
+          turn.pendingResolvers.set(permId, { nativeSessionId: interactionSessionId, resolve: finish });
           signal.addEventListener('abort', onCancelSignal, { once: true });
+          if (signal.aborted) onCancelSignal();
         });
       })
       .onRequest(
         methods.client.elicitation.create,
         async ({ params, signal }): Promise<CreateElicitationResponse> => {
+          if (signal.aborted) return { action: 'cancel' };
           if (!workerRef) return failUnroutableStartupInteraction();
           const activeWorker = workerRef;
           const req = params as CreateElicitationRequest;
@@ -2210,6 +2315,10 @@ export class AcpClientManager {
           const toolCallId =
             'toolCallId' in req && typeof req.toolCallId === 'string' ? req.toolCallId : undefined;
           const turn = this.resolveBridgeForElicitation(activeWorker, toolCallId, sessionId);
+          const interactionSessionId = sessionId ?? (turn ? activeWorker.acpSessionId : null);
+          if (turn && activeWorker.activeTurn === turn && turn.cancellation && interactionSessionId === activeWorker.acpSessionId) {
+            return { action: 'cancel' };
+          }
           activeWorker.lastUsedAt = Date.now();
           activeWorker.lastBackgroundActivityAt = Date.now();
 
@@ -2275,29 +2384,25 @@ export class AcpClientManager {
             const resolverMap = turn
               ? turn.pendingElicitationResolvers
               : activeWorker.detachedElicitationResolvers;
-            resolverMap.set(elicitId, resolve);
-            const onCancelSignal = () => {
-              if (resolverMap.delete(elicitId)) {
-                const updated = this.db.resolveElicitationAtomically({
-                  userId: targetUserId,
-                  elicitationId: elicitId,
-                  selectedAction: 'cancel',
-                  status: 'cancelled',
-                });
-                if (updated) {
-                  this.hub.emitDurable({
-                    userId: targetUserId,
-                    type: 'elicitation.resolved',
-                    chatId: targetChatId,
-                    runId: updated.runId,
-                    payload: { elicitation: updated },
-                  });
-                }
-                this.maybeReloadIdleFlaggedWorker(activeWorker);
-                resolve({ action: 'cancel' });
-              }
+            const finish = (response: CreateElicitationResponse) => {
+              signal.removeEventListener('abort', onCancelSignal);
+              resolve(response);
             };
+            const onCancelSignal = () => {
+              if (!resolverMap.has(elicitId)) return;
+              // Only this question is withdrawn. Use the normal settlement
+              // path so any other outstanding interaction still gates the run.
+              const updated = this.resolvePendingElicitation({
+                userId: targetUserId,
+                chatId: targetChatId,
+                elicitationId: elicitId,
+                action: 'cancel',
+              });
+              if (!updated && resolverMap.delete(elicitId)) finish({ action: 'cancel' });
+            };
+            resolverMap.set(elicitId, { nativeSessionId: interactionSessionId, resolve: finish });
             signal.addEventListener('abort', onCancelSignal, { once: true });
+            if (signal.aborted) onCancelSignal();
           });
         }
       )
@@ -2317,24 +2422,7 @@ export class AcpClientManager {
             payload: { elicitation: updated },
           });
         }
-      })
-      .onNotification(
-        methods.client.session.update as unknown as `_${string}`,
-        (rawParams: unknown) => rawParams as SessionNotification,
-        async ({ params }) => {
-          if (!workerRef) {
-            if (params.update?.sessionUpdate === 'available_commands_update') {
-              earlyAvailableCommands = mapAcpAvailableCommands(params.update.availableCommands);
-            } else if (params.update?.sessionUpdate === 'config_option_update') {
-              earlyConfigOptions = params.update.configOptions;
-            } else if (!isRestoringSession) {
-              earlyNotifications.push(params);
-            }
-            return;
-          }
-          this.handleSessionNotification(workerRef, params);
-        }
-      );
+      });
 
     const stream = ndJsonStream(
       Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
@@ -2761,6 +2849,7 @@ export class AcpClientManager {
 
   /** Use the supplied file reference when present and persist inline-only bytes. */
   private renderContentBlock(worker: WorkerInstance, turn: ActiveTurnBridge, block: ContentBlock): string {
+    if (!isUserVisibleContent(block)) return '';
     if (block.type === 'text') return block.text;
     if (block.type === 'resource_link') {
       const reference = block.uri;
@@ -2844,7 +2933,8 @@ export class AcpClientManager {
       if (!item || typeof item !== 'object') continue;
       const entry = item as Record<string, unknown>;
       if (entry.type === 'content' && entry.content && typeof entry.content === 'object') {
-        textParts.push(this.renderContentBlock(worker, turn, entry.content as ContentBlock));
+        const rendered = this.renderContentBlock(worker, turn, entry.content as ContentBlock);
+        if (rendered) textParts.push(rendered);
       } else if (entry.type === 'diff' && typeof entry.path === 'string') {
         textParts.push(`Diff: ${entry.path}`);
       }
@@ -3099,7 +3189,7 @@ export class AcpClientManager {
     const idx = turn.toolCalls.findIndex((t) => t.toolCallId === targetToolCallId);
     if (idx >= 0) {
       const prev = turn.toolCalls[idx];
-      const isSynthetic = prev.toolCallId.startsWith('subagent:');
+      const isSynthetic = prev.toolCallId.startsWith('subagent:') || prev.toolCallId.startsWith('nested-subagent:');
       // Preserve native ACP tool_call status; synthetic subagent fallback items follow child lifecycle
       turn.toolCalls[idx] = {
         ...prev,
@@ -3154,6 +3244,9 @@ export class AcpClientManager {
         state: resolvedState,
         stopReason: stateObj.stopReason,
       });
+      if (resolvedState === 'idle' && stateObj.stopReason === 'cancelled') {
+        this.cancelNativeSessionInteractions(worker, turn, childSessionId, true);
+      }
       return;
     }
 
@@ -3296,9 +3389,7 @@ export class AcpClientManager {
     } else {
       // session_message_chunk
       const chunkBlock = rawUpdate.content as ContentBlock | undefined;
-      const rawChunk = chunkBlock?.type === 'text'
-        ? chunkBlock.text
-        : chunkBlock ? this.extractContentBlocksText(worker, turn, [chunkBlock]) : '';
+      const rawChunk = chunkBlock ? this.renderContentBlock(worker, turn, chunkBlock) : '';
       const item: SessionMessageItem = {
         messageId,
         senderSessionId: existing?.senderSessionId ?? (typeof rawUpdate.senderSessionId === 'string' ? rawUpdate.senderSessionId : undefined),
@@ -3660,6 +3751,33 @@ export class AcpClientManager {
     });
   }
 
+  private rememberToolApprovalSnapshot(
+    turn: ActiveTurnBridge,
+    sessionId: string,
+    update: Extract<SessionUpdate, { sessionUpdate: 'tool_call' | 'tool_call_update' }>
+  ): void {
+    let sessions = this.toolApprovalSnapshots.get(turn);
+    if (!sessions) {
+      sessions = new Map();
+      this.toolApprovalSnapshots.set(turn, sessions);
+    }
+    let calls = sessions.get(sessionId);
+    if (!calls) {
+      calls = new Map();
+      sessions.set(sessionId, calls);
+    }
+    const prior = update.sessionUpdate === 'tool_call_update' ? calls.get(update.toolCallId) : undefined;
+    calls.set(update.toolCallId, {
+      title: update.title ?? prior?.title,
+      name: (update as { name?: string | null }).name ?? prior?.name,
+      kind: update.kind ?? prior?.kind,
+      rawInput: update.rawInput ?? prior?.rawInput,
+      locations: update.locations?.map(({ path, line }) => ({ path, line })) ?? prior?.locations,
+      // A present collection replaces the old preview even when empty or assistant-only.
+      approvalContent: update.content == null ? prior?.approvalContent : projectApprovalPreview(update.content),
+    });
+  }
+
   private handleSessionNotification(worker: WorkerInstance, params: SessionNotification): void {
     const update: SessionUpdate = params.update;
 
@@ -3763,23 +3881,21 @@ export class AcpClientManager {
       this.maybeReloadIdleFlaggedWorker(worker);
     };
 
-    // Route child subagent session notifications cleanly without mixing child scratch output into parent text
-    if (params.sessionId && worker.acpSessionId && params.sessionId !== worker.acpSessionId) {
-      this.handleChildSessionNotification(worker, turn, params.sessionId, update);
-      const childRawType = String((update as unknown as Record<string, unknown>).sessionUpdate || '');
-      const shouldSyncChildArtifacts =
-        childRawType === 'state_update' ||
-        (update.sessionUpdate === 'tool_call_update' &&
-          (update.status === 'completed' || update.status === 'failed')) ||
-        (update.sessionUpdate === 'agent_message_chunk' && update.content.type !== 'text');
-      finalizeIfBackground(shouldSyncChildArtifacts);
-      return;
+    if (params.sessionId && (params.sessionId === worker.acpSessionId || turn.subagents.has(params.sessionId))
+      && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')) {
+      this.rememberToolApprovalSnapshot(turn, params.sessionId, update);
     }
 
     const rawUpdate = update as unknown as Record<string, unknown>;
     const rawUpdateType = String(rawUpdate.sessionUpdate || '');
 
+    const isChildSession = Boolean(params.sessionId && worker.acpSessionId && params.sessionId !== worker.acpSessionId);
+
     if (rawUpdateType === 'subagent_update') {
+      const announcingChild = isChildSession ? turn.subagents.get(params.sessionId) : undefined;
+      // A nested announcement belongs to the immediately enclosing native session,
+      // not to whichever foreground prompt happens to be active.
+      if (isChildSession && !announcingChild) return;
       // In ACP v1/v2 (`SubagentUpdate.state`), `state: null` clears the current activity of the subagent.
       const hasExplicitNullState = 'state' in rawUpdate && rawUpdate.state === null;
       const subStateObj = rawUpdate.state as
@@ -3790,16 +3906,38 @@ export class AcpClientManager {
         ? 'idle'
         : subStateObj?.state ?? (subStateObj?.stopReason ? 'idle' : undefined);
       const nativeToolId = typeof rawUpdate.toolCallId === 'string' ? rawUpdate.toolCallId : null;
+      const subSessionId = typeof rawUpdate.sessionId === 'string' ? rawUpdate.sessionId : null;
+      if (!subSessionId) return;
+      const nestedLaunch = announcingChild?.toolCalls.find(tool => tool.toolCallId === nativeToolId);
       this.upsertSubagentToolCall(worker, turn, {
-        subSessionId: typeof rawUpdate.sessionId === 'string' ? rawUpdate.sessionId : 'subagent',
-        toolCallId: nativeToolId,
-        nativeOriginKnown: Boolean(nativeToolId && turn.asyncSubagentToolIds.has(nativeToolId)),
+        subSessionId,
+        // Child tool IDs are only unique within that child. Do not use them as
+        // top-level display IDs, where they could replace a parent tool row.
+        toolCallId: announcingChild ? `nested-subagent:${subSessionId}` : nativeToolId,
+        nativeOriginKnown: announcingChild
+          ? Boolean(announcingChild.nativeOriginKnown && nestedLaunch && classifySubagentToolCall(nestedLaunch).isAsyncSubagentLaunch)
+          : Boolean(nativeToolId && turn.asyncSubagentToolIds.has(nativeToolId)),
         title: typeof rawUpdate.title === 'string' ? rawUpdate.title : null,
         description: typeof rawUpdate.description === 'string' ? rawUpdate.description : null,
         state: resolvedSubState,
         stopReason: subStateObj?.stopReason,
       });
+      if (resolvedSubState === 'idle' && subStateObj?.stopReason === 'cancelled') {
+        this.cancelNativeSessionInteractions(worker, turn, subSessionId, true);
+      }
       finalizeIfBackground(resolvedSubState === 'idle');
+      return;
+    }
+
+    // Route child subagent session notifications cleanly without mixing child scratch output into parent text
+    if (isChildSession) {
+      this.handleChildSessionNotification(worker, turn, params.sessionId, update);
+      const shouldSyncChildArtifacts =
+        rawUpdateType === 'state_update' ||
+        (update.sessionUpdate === 'tool_call_update' &&
+          (update.status === 'completed' || update.status === 'failed')) ||
+        (update.sessionUpdate === 'agent_message_chunk' && update.content.type !== 'text');
+      finalizeIfBackground(shouldSyncChildArtifacts);
       return;
     }
 

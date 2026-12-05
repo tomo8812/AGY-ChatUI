@@ -1,12 +1,14 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import type { RichDocumentV1 } from '../../../../shared/rich-schema';
 import type { ArtifactRecord } from '../../types';
 import { validateRichDocument } from './RichExprEvaluator';
+import { useRichTheme } from './useRichTheme';
 import { RichRenderer } from './RichRenderer';
 import type { RichActionHost } from './RichActionRunner';
 
 export interface RichInlineBlockProps {
   document: RichDocumentV1;
+  chartRevisions?: readonly RichDocumentV1[];
   userId: string;
   chatId: string;
   artifacts?: readonly ArtifactRecord[];
@@ -29,6 +31,7 @@ export interface RichInlineBlockProps {
 export const RichInlineBlock: React.FC<RichInlineBlockProps> = React.memo(
   ({
     document,
+    chartRevisions,
     userId,
     chatId,
     artifacts = [],
@@ -41,10 +44,22 @@ export const RichInlineBlock: React.FC<RichInlineBlockProps> = React.memo(
       [artifacts, userId, chatId]
     );
 
-    const validation = useMemo(
-      () => validateRichDocument(document, { authorizedArtifactIds }),
-      [document, authorizedArtifactIds]
-    );
+    const theme = useRichTheme();
+    const [failedRevisions, setFailedRevisions] = useState<ReadonlySet<string>>(() => new Set());
+    const rememberChartError = useCallback((revision: string) => {
+      setFailedRevisions(current => current.has(revision) ? current : new Set([...current, revision]));
+    }, []);
+    const chosen = useMemo(() => {
+      const candidates = chartRevisions ?? [document];
+      for (let index = candidates.length - 1; index >= 0; index--) {
+        const candidate = candidates[index];
+        if (chartRevisions && failedRevisions.has(theme + ':' + JSON.stringify(candidate))) continue;
+        if (validateRichDocument(candidate, { authorizedArtifactIds, theme }).valid) {
+          return { document: candidate, stale: index !== candidates.length - 1 };
+        }
+      }
+      return null;
+    }, [document, chartRevisions, authorizedArtifactIds, failedRevisions, theme]);
 
     const actions = useMemo<Omit<RichActionHost, 'authorizeArtifact'>>(
       () => ({
@@ -59,7 +74,7 @@ export const RichInlineBlock: React.FC<RichInlineBlockProps> = React.memo(
       [onOpenArtifact, onSaveAsArtifact, onSendChatMessage]
     );
 
-    if (!validation.valid) {
+    if (!chosen) {
       return (
         <div className="rich-inline-fallback" role="note" data-rich-fallback="validation">
           <span className="rich-inline-fallback-label">
@@ -71,8 +86,13 @@ export const RichInlineBlock: React.FC<RichInlineBlockProps> = React.memo(
 
     return (
       <div className="rich-inline-block" data-rich-inline="true">
+        {chosen.stale && <div className="rich-inline-fallback" role="note">
+          グラフを更新できなかったため、直前の表示を残しています。
+        </div>}
         <RichRenderer
-          document={document}
+          document={chosen.document}
+          preserveChartInstance={chartRevisions !== undefined}
+          onChartRenderError={rememberChartError}
           userId={userId}
           chatId={chatId}
           artifacts={artifacts}

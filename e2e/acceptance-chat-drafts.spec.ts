@@ -24,6 +24,14 @@ async function openChat(page: Page, url: string) {
   await expect(page.locator('.sync-badge.warn')).toHaveCount(0);
 }
 
+async function startOrdinaryChat(page: Page) {
+  const header = page.locator('.header-bar').getByRole('button', { name: '新しいチャット', exact: true });
+  if (await header.isVisible()) return header.click();
+  const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true });
+  if (await toggle.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await toggle.click();
+  await page.locator('.sidebar').getByRole('button', { name: /^(新規チャット|新しいチャット)$/ }).click();
+}
+
 type ChatFixture = Awaited<ReturnType<typeof createTestServer>> &
   Awaited<ReturnType<typeof registerAndSeedAgy>> & { chatId: string; url: string };
 
@@ -388,7 +396,7 @@ scenario('[C13] unavailable receipt keeps same id, original attachment, and new 
     if (route.request().method() === 'GET') await route.abort('failed');
     else await route.continue();
   });
-  await page.getByRole('button', { name: '新しいチャット', exact: true }).click();
+  await startOrdinaryChat(page);
   await expect(composer(page)).toHaveValue('');
   await expect(retrySamePrompt(page)).toHaveCount(0);
   await page.getByRole('button', { name: '送信結果を確認できないチャットを開く', exact: true }).click();
@@ -553,3 +561,387 @@ for (const failure of retryFailures) {
     await expect(composer(page)).toHaveValue('An independent new draft');
   });
 }
+
+scenario('[C14] unsent text and attachment survive reload, and confirmed send clears only that chat draft', async ({ page, chat }) => {
+  const original = 'Draft typed by the actor before reloading';
+  const filename = 'reload-attachment.txt';
+  const second = await chat.client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Unrelated draft' });
+  const secondUrl = `${chat.baseUrl}/?chatId=${second.data.chat.id}`;
+  await openChat(page, secondUrl);
+  await composer(page).fill('Text in the unrelated chat');
+  await upload(page, 'keep-in-other-chat.txt');
+
+  await openChat(page, chat.url);
+  await composer(page).fill(original);
+  await upload(page, filename);
+  await page.reload();
+  await expect(page).toHaveURL(chat.url);
+  await expect(composer(page)).toHaveValue(original);
+  await expect(attachment(page, filename)).toBeVisible();
+  await expect(attachment(page, 'keep-in-other-chat.txt')).toHaveCount(0);
+  expect(chat.ctx.db.listMessages(chat.userId, chat.chatId)).toHaveLength(0);
+
+  await send(page).click();
+  await expect(page.locator('.assistant-markdown').filter({ hasText: original })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.msg-row.user .user-text').filter({ hasText: original })).toHaveCount(1);
+  await expect(composer(page)).toHaveValue('');
+  await expect(attachment(page, filename)).toHaveCount(0);
+  await openChat(page, secondUrl);
+  await expect(composer(page)).toHaveValue('Text in the unrelated chat');
+  await expect(attachment(page, 'keep-in-other-chat.txt')).toBeVisible();
+
+  // Another tab deletes the original chat after it acquires a new unsent draft.
+  // Deletion must invalidate only that draft, not its off-chat sibling.
+  await openChat(page, chat.url);
+  await composer(page).fill('Delete together with the owning chat');
+  const otherTab = await page.context().newPage();
+  try {
+    await openChat(otherTab, chat.url);
+    const sidebar = otherTab.locator('.sidebar');
+    const toggle = otherTab.getByRole('button', { name: 'メニューを開く', exact: true });
+    if (await toggle.isVisible() && !(await sidebar.evaluate((element) => element.classList.contains('open')))) {
+      await toggle.click();
+    }
+    const title = chat.ctx.db.getChat(chat.userId, chat.chatId)!.title;
+    const row = sidebar.locator('.chat-item').filter({ has: otherTab.getByRole('button', { name: title, exact: true }) });
+    if (!(await toggle.isVisible())) await row.hover();
+    await Promise.all([
+      otherTab.waitForEvent('dialog').then((dialog) => dialog.accept()),
+      row.getByRole('button', { name: `「${title}」を削除`, exact: true }).click(),
+    ]);
+    await page.bringToFront();
+    await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeNull();
+    await expect(composer(page)).toHaveValue('');
+    await openChat(page, secondUrl);
+    await expect(composer(page)).toHaveValue('Text in the unrelated chat');
+    await expect(attachment(page, 'keep-in-other-chat.txt')).toBeVisible();
+    expect(chat.ctx.db.getChat(chat.userId, chat.chatId)).toBeNull();
+  } finally {
+    await otherTab.close();
+  }
+});
+
+async function signOut(page: Page) {
+  const sidebar = page.getByRole('button', { name: 'メニューを開く', exact: true });
+  if (await sidebar.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await sidebar.click();
+  await page.getByRole('button', { name: '設定を開く', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: '設定', exact: true });
+  await settings.getByText(/^Web セッション \(/).click();
+  await settings.getByRole('button', { name: 'ログアウト', exact: true }).click();
+  await expect(page.getByLabel('ユーザー名')).toBeVisible();
+}
+async function signIn(page: Page, name: string) {
+  await page.getByLabel('ユーザー名').fill(name);
+  await page.getByLabel('パスワード').fill('password123');
+  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await expect(composer(page)).toBeVisible();
+}
+
+scenario('[C14] a first attachment keeps the unsent chat reachable after reload without mixing account drafts', async ({ page, chat }) => {
+  const filename = 'new-chat-preserved.txt';
+  const original = 'First draft before a chat exists';
+  await startOrdinaryChat(page);
+  await composer(page).fill(original);
+  await upload(page, filename);
+  await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).not.toBeNull();
+  const materializedUrl = page.url();
+  expect(materializedUrl).not.toBe(chat.url);
+  await page.reload();
+  await expect(page).toHaveURL(materializedUrl);
+  await expect(composer(page)).toHaveValue(original);
+  await expect(attachment(page, filename)).toBeVisible();
+
+  await registerAndSeedAgy(chat, 'other_draft_actor', 'user:other-draft-actor');
+  await signOut(page);
+  await signIn(page, 'other_draft_actor');
+  await expect(composer(page)).toHaveValue('');
+  await expect(attachment(page, filename)).toHaveCount(0);
+  await composer(page).fill('Draft for the second Web user');
+  await signOut(page);
+  await signIn(page, 'acceptance_drafts');
+  await openChat(page, materializedUrl);
+  await expect(composer(page)).toHaveValue(original);
+  await expect(attachment(page, filename)).toBeVisible();
+});
+
+scenario('[C14] blocked draft storage requests a leave warning while preserving live input', async ({ page, chat }) => {
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith('agy-chat:composer-draft:')) throw new DOMException('Test storage refusal', 'QuotaExceededError');
+      return save.call(this, key, value);
+    };
+  });
+  await page.reload();
+  await expect(page).toHaveURL(chat.url);
+  await composer(page).fill('Draft cannot be written to storage');
+  await expect.poll(() => page.evaluate(() => {
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    return unload.defaultPrevented;
+  })).toBe(true);
+  await expect(composer(page)).toHaveValue('Draft cannot be written to storage');
+});
+
+scenario('[C14] cancelling a partial streamed answer keeps its content and cancellation status after reload', async ({ page, chat }) => {
+  await composer(page).fill('[ACCEPTANCE_CHAT_STREAM] Keep this interrupted answer');
+  await send(page).click();
+  const response = page.locator('.msg-row.assistant').filter({ has: page.locator('.assistant-markdown') });
+  await expect(response.locator('.stream-cursor')).toBeVisible();
+  const partial = (await response.locator('.assistant-markdown').innerText()).trim();
+  expect(partial).not.toBe('');
+  const toggle = page.locator('input[switch][aria-label="生成・キューを停止"]');
+  const stop = page.getByRole('button', { name: /^(生成を停止|待機を取り消す)$/ });
+  if (await toggle.isVisible()) await toggle.click();
+  else await stop.click();
+  await expect(response.getByText('（生成がキャンセルされました）', { exact: true })).toBeVisible();
+  await expect(response.locator('.assistant-markdown')).toHaveText(partial);
+  await expect.poll(() => chat.ctx.db.listMessages(chat.userId, chat.chatId)
+    .find((message) => message.role === 'assistant')?.status).toBe('cancelled');
+  await page.reload();
+  await expect(response.locator('.assistant-markdown')).toHaveText(partial);
+  await expect(response.getByText('（生成がキャンセルされました）', { exact: true })).toBeVisible();
+});
+
+for (const phase of ['chat creation', 'attachment upload'] as const) {
+  scenario(`[C14] switching drafts during ${phase} keeps the first attachment with its original chat`, async ({ page, chat }) => {
+    const original = `Original draft during ${phase}`;
+    const replacement = `Separate draft during ${phase}`;
+    const filename = 'stay-with-original.txt';
+    const gate = deferred();
+    const release = deferred();
+    const originalChatCreated = page.waitForResponse((response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/chats');
+    const attachmentDelivered = page.waitForResponse((response) =>
+      response.request().method() === 'POST' && /\/api\/chats\/[^/]+\/attachments$/.test(new URL(response.url()).pathname));
+    const pattern = phase === 'chat creation' ? '**/api/chats' : '**/api/chats/*/attachments';
+    await page.route(pattern, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      gate.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    await startOrdinaryChat(page);
+    await composer(page).fill(original);
+    try {
+      await page.locator('.composer-box input[type=file]').setInputFiles({
+        name: filename, mimeType: 'text/plain', buffer: Buffer.from('Attachment ownership\n'),
+      });
+      await gate.promise;
+      await startOrdinaryChat(page);
+      await expect(composer(page)).toBeEditable();
+    } finally {
+      release.resolve();
+    }
+    const created = await originalChatCreated;
+    expect(created.status()).toBe(201);
+    const originalId = (await created.json()).chat.id;
+    expect(originalId).toBeTruthy();
+    const storedFile = await attachmentDelivered;
+    expect(storedFile.status()).toBe(201);
+    expect(new URL(storedFile.url()).pathname).toBe(`/api/chats/${originalId}/attachments`);
+    await expect(composer(page)).toHaveValue('');
+    await composer(page).fill(replacement);
+    await expect(composer(page)).toHaveValue(replacement);
+    await expect(attachment(page, filename)).toHaveCount(0);
+    // The only attachment request is complete; wait for browser persistence
+    // before navigating, rather than racing the attachment response handler.
+    await expect.poll(() => page.evaluate((chatId) =>
+      Object.keys(sessionStorage).some((key) => key.startsWith('agy-chat:composer-draft:') && key.endsWith(':' + chatId) &&
+        !!JSON.parse(sessionStorage.getItem(key) ?? 'null')?.attachments?.length), originalId)).toBe(true);
+    await openChat(page, `${chat.baseUrl}/?chatId=${originalId}`);
+    await expect(composer(page)).toHaveValue(original);
+    await expect(attachment(page, filename)).toBeVisible();
+    await send(page).click();
+    await expect(page.locator('.assistant-markdown').filter({ hasText: original })).toBeVisible();
+    expect(chat.ctx.db.listMessages(chat.userId, originalId).find((message) => message.role === 'user')
+      ?.attachments.map((file) => file.filename)).toEqual([filename]);
+  });
+}
+
+scenario('[C14] a new project draft keeps its project on reload and never silently sends into a deleted project', async ({ page, chat }) => {
+  const first = await chat.client.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'Draft project preserved' });
+  const second = await chat.client.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'Draft project removed' });
+  expect(first.status).toBe(201);
+  expect(second.status).toBe(201);
+  const startInProject = async (name: string) => {
+    const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true });
+    if (await toggle.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await toggle.click();
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeNull();
+  };
+
+  await startInProject('Draft project preserved');
+  const original = 'Text-only draft routed into its original project';
+  await composer(page).fill(original);
+  await page.reload();
+  await expect(composer(page)).toHaveValue(original);
+  const createdResponse = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/chats');
+  await send(page).click();
+  const created = await createdResponse;
+  expect(created.status()).toBe(201);
+  expect(created.request().postDataJSON()).toMatchObject({ projectId: first.data.project.id });
+  const createdId = (await created.json()).chat.id;
+  await expect(page.locator('.assistant-markdown').filter({ hasText: original })).toBeVisible();
+  expect(chat.ctx.db.getChat(chat.userId, createdId)?.projectId).toBe(first.data.project.id);
+
+  await startInProject('Draft project removed');
+  const missing = 'Do not send this project draft in an ordinary chat';
+  await composer(page).fill(missing);
+  expect((await chat.client.request('DELETE', `/api/projects/${second.data.project.id}`)).status).toBe(200);
+  await expect(page.getByText(/下書きのプロジェクトは削除/)).toBeVisible();
+  await page.reload();
+  await expect(composer(page)).toHaveValue(missing);
+  const rejectedResponse = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/chats');
+  await send(page).click();
+  const rejected = await rejectedResponse;
+  expect(rejected.status()).toBe(404);
+  expect(rejected.request().postDataJSON()).toMatchObject({ projectId: second.data.project.id });
+  expect((await rejected.json()).error).toBe('PROJECT_NOT_FOUND');
+  await expect(composer(page)).toHaveValue(missing);
+  expect(chat.ctx.db.listChats(chat.userId).map((item) => item.id)).toEqual([createdId]);
+});
+
+for (const destination of ['a created chat', 'no created chat'] as const) {
+  scenario(`[C14] failed first send with ${destination} recovers the original project without replacing the new draft`, async ({ page, chat }) => {
+    const alice = await chat.client.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'First prompt project A' });
+    const bob = await chat.client.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'New draft project B' });
+    const startInProject = async (name: string) => {
+      const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true });
+      if (await toggle.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await toggle.click();
+      await page.getByRole('button', { name, exact: true }).click();
+    };
+    const first = 'Original first prompt from project A';
+    const fresh = 'A separate project B draft';
+    await startInProject('First prompt project A');
+    await composer(page).fill(first);
+    const queued = deferred();
+    const release = deferred();
+    let shellId: string | undefined;
+    const failure = { code: 'BUILTIN_MCP_STARTUP_FAILED', message: '内蔵MCPを準備できませんでした。' };
+    const intercept = async (route: import('@playwright/test').Route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      if (destination === 'a created chat') {
+        const result = await route.fetch();
+        expect(result.status()).toBe(201);
+        const created = await result.json();
+        shellId = created.chat.id;
+        queued.resolve();
+        await release.promise;
+        await route.fulfill({ response: result, json: { ...created, builtinReadinessError: failure } });
+      } else {
+        queued.resolve();
+        await release.promise;
+        await route.fulfill({ status: 503, json: { error: failure.code, message: failure.message } });
+      }
+    };
+    await page.route('**/api/chats', intercept);
+    const rejected = page.waitForResponse((response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/chats');
+    try {
+      await send(page).click();
+      await queued.promise;
+      await startInProject('New draft project B');
+      await composer(page).fill(fresh);
+    } finally {
+      release.resolve();
+    }
+    const response = await rejected;
+    expect(response.request().postDataJSON()).toMatchObject({ projectId: alice.data.project.id });
+    await page.unroute('**/api/chats', intercept);
+    await expect(composer(page)).toHaveValue(fresh);
+    if (destination === 'a created chat') {
+      expect(shellId).toBeTruthy();
+      await expect.poll(() => page.evaluate((needle) =>
+        Object.keys(sessionStorage).some((key) => key.startsWith('agy-chat:composer-draft:') &&
+          key.endsWith(':' + needle.id) && JSON.parse(sessionStorage.getItem(key) ?? 'null')?.text === needle.body),
+        { id: shellId, body: first })).toBe(true);
+      expect(chat.ctx.db.listMessages(chat.userId, shellId!)).toHaveLength(0);
+      expect(chat.ctx.db.getChat(chat.userId, shellId!)?.projectId).toBe(alice.data.project.id);
+      await openChat(page, `${chat.baseUrl}/?chatId=${shellId}`);
+      await expect(composer(page)).toHaveValue(first);
+      await send(page).click();
+      await expect(page.locator('.assistant-markdown').filter({ hasText: first })).toBeVisible();
+    } else {
+      const restore = page.getByRole('button', { name: '前回の依頼を復元' });
+      await expect(restore).toBeVisible();
+      await page.reload();
+      await expect(composer(page)).toHaveValue(fresh);
+      await registerAndSeedAgy(chat, 'other_recovery_actor', 'user:other-recovery-actor');
+      await signOut(page);
+      await signIn(page, 'other_recovery_actor');
+      await expect(composer(page)).toHaveValue('');
+      await expect(restore).toHaveCount(0);
+      await signOut(page);
+      await signIn(page, 'acceptance_drafts');
+      // Settings opened through the mobile history drawer can leave it open
+      // after login. Reload also confirms both owner-scoped drafts still exist.
+      await page.reload();
+      await expect(composer(page)).toHaveValue(fresh);
+      await restore.click();
+      await expect(composer(page)).toHaveValue(first);
+      const recreated = page.waitForResponse((result) =>
+        result.request().method() === 'POST' && new URL(result.url()).pathname === '/api/chats');
+      await send(page).click();
+      expect((await recreated).request().postDataJSON()).toMatchObject({ projectId: alice.data.project.id });
+      await expect(page.locator('.assistant-markdown').filter({ hasText: first })).toBeVisible();
+    }
+    expect(bob.data.project.id).not.toBe(alice.data.project.id);
+  });
+}
+
+scenario('[C14] recovery swap retains both text and attachments across reload and refuses a denied write', async ({ page, chat }) => {
+  const prior = 'Failed recovery candidate with first attachment';
+  const fresh = 'Independently edited next draft with second attachment';
+  await composer(page).fill(prior);
+  await upload(page, 'recovery-first.txt');
+  const entered = deferred();
+  const release = deferred();
+  const endpoint = `**/api/chats/${chat.chatId}/messages`;
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    entered.resolve();
+    await release.promise;
+    await route.fulfill({ status: 422, json: { error: 'ATTACHMENT_PREPARE_FAILED', message: '添付の準備に失敗しました' } });
+  }, { times: 1 });
+  try {
+    await send(page).click();
+    await entered.promise;
+    await composer(page).fill(fresh);
+    await upload(page, 'recovery-second.txt');
+  } finally {
+    release.resolve();
+  }
+  const restore = page.getByRole('button', { name: '前回の依頼を復元' });
+  await expect(restore).toBeVisible();
+  await page.evaluate(() => {
+    const saved = Storage.prototype.setItem;
+    (window as Window & { restoreDraftWrites?: () => void }).restoreDraftWrites = () => {
+      Storage.prototype.setItem = saved;
+    };
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('agy-chat:composer-draft:')) throw new DOMException('Denied swap', 'QuotaExceededError');
+      return saved.call(this, key, value);
+    };
+  });
+  await restore.click();
+  await expect(page.getByText(/下書きを保存できないため、入れ替えませんでした/)).toBeVisible();
+  await expect(composer(page)).toHaveValue(fresh);
+  await expect(attachment(page, 'recovery-second.txt')).toBeVisible();
+  await expect(restore).toBeVisible();
+  await page.evaluate(() => (window as Window & { restoreDraftWrites?: () => void }).restoreDraftWrites?.());
+  await restore.click();
+  await expect(composer(page)).toHaveValue(prior);
+  await expect(attachment(page, 'recovery-first.txt')).toBeVisible();
+  await page.reload();
+  await expect(composer(page)).toHaveValue(prior);
+  await expect(attachment(page, 'recovery-first.txt')).toBeVisible();
+  await expect(attachment(page, 'recovery-second.txt')).toHaveCount(0);
+  await restore.click();
+  await expect(composer(page)).toHaveValue(fresh);
+  await expect(attachment(page, 'recovery-second.txt')).toBeVisible();
+  await expect(attachment(page, 'recovery-first.txt')).toHaveCount(0);
+});

@@ -1,3 +1,4 @@
+import { useRichTheme } from './useRichTheme';
 import React, { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import DOMPurify from 'dompurify';
 import katex from 'katex';
@@ -7,16 +8,29 @@ import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
 import { MarkdownContent, MermaidBlock, CodeBlock } from '../MarkdownContent';
 import { UnifiedViewerZoomShell } from '../UnifiedViewerZoomShell';
-import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, SearchIcon, SettingsIcon, PlusIcon, CloseIcon, FolderIcon, GaugeIcon, ShieldIcon } from '../Icons';
+import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, SearchIcon, SettingsIcon, PlusIcon, CloseIcon, FolderIcon, GaugeIcon, ShieldIcon, ChevronIcon } from '../Icons';
 import { createRichEvalBudget, evaluateRichExpr, isValidHttpUrl, validateRichMarkdownContent, parseRichExpr, type ExprAst, type RichEvalContext } from './RichExprEvaluator';
 import { RichStateStore, type RichStateSnapshot } from './RichStateStore';
 import { runExplicitRichActions, type RichActionHost } from './RichActionRunner';
 import { BlockRenderAccounting, addNode, addSvgElements, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
 import { RichPopover, RichTooltip, originatesInControl, type RichPopoverTrigger } from './display/RichOverlays';
 import { RichBadge, toneClass } from './display/RichBadge';
+import { RichNumberInput } from './display/RichNumberInput';
+import { RichSlider } from './display/RichSlider';
+import { RichAudioPlayer } from './display/RichAudioPlayer';
 import './rich-ui.css';
+import './chart/rich-figures.css';
+import './rich-controls.css';
 
 const RichFormNestingContext = createContext(false);
+
+function richFormActionLabel(actions: readonly RichAction[]): string {
+  const explicit = actions.filter(action =>
+    action.type !== 'set_state' && action.type !== 'toggle_state' &&
+    action.type !== 'increment_state' && action.type !== 'reset_state');
+  if (explicit.length === 0) return '適用';
+  return explicit.every(action => action.type === 'submit_to_chat') ? 'チャットへ送信' : '実行';
+}
 
 const SUBMITTABLE_INPUT_TYPES = new Set(['', 'text', 'number', 'date', 'search', 'email', 'url', 'tel', 'password']);
 
@@ -24,6 +38,14 @@ function isSubmittableInput(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement) || target.tagName !== 'INPUT') return false;
   const inputType = (target.getAttribute('type') ?? '').toLowerCase();
   return SUBMITTABLE_INPUT_TYPES.has(inputType);
+}
+
+// Nested rich forms use a div, since browsers do not support actual nested
+// forms. Validate the inputs that belong to the form the user activated,
+// regardless of which HTML form happens to be their native owner.
+function validateRichFormFields(form: HTMLElement): boolean {
+  return Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input,select,textarea'))
+    .filter(input=>input.willValidate&&input.closest('form.rich-form,.rich-form-nested')===form).every(input=>input.reportValidity());
 }
 
 const FORBIDDEN_MATH_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'foreignobject', 'image', 'use']);
@@ -198,6 +220,8 @@ const RichDataTable=lazy(()=>import('./display/RichDataTable').then(m=>({default
 type ArtifactHost = Omit<RichActionHost,'authorizeArtifact'>;
 export interface RichRendererProps {
   document: RichDocumentV1;
+  preserveChartInstance?: boolean;
+  onChartRenderError?: (revision: string) => void;
   userId: string;
   chatId: string;
   artifacts?: readonly ArtifactRecord[];
@@ -241,19 +265,36 @@ function responsiveLayout(layout:RichLayoutProps|undefined, pc:RichLayoutProps|u
 }
 function RichCarousel({width,indicators,children}:{width:number;indicators?:boolean;children:ReactNode}){
   const track=useRef<HTMLDivElement>(null);
-  const [state,setState]=useState({count:0,active:0});
-  const items=()=>Array.from(track.current?.children??[]).filter((el):el is HTMLElement=>el instanceof HTMLElement&&el.getClientRects().length>0);
+  const [state,setState]=useState<{stops:number[];active:number}>({stops:[],active:0});
+  const getStops=()=>{
+    const el=track.current;
+    if(!el)return [];
+    const max=Math.max(0,el.scrollWidth-el.clientWidth);
+    if(max<=1)return [];
+    const origin=el.getBoundingClientRect().left;
+    const items=Array.from(el.children).filter(item=>item.getBoundingClientRect().width>0);
+    const stops:Array<{index:number;left:number}>=[];
+    items.forEach((item,index)=>{
+      const last=index===items.length-1;
+      const left=last?max:Math.min(max,Math.max(0,el.scrollLeft+item.getBoundingClientRect().left-origin));
+      if(stops.length&&Math.abs(stops[stops.length-1].left-left)<=1){
+        if(last)stops[stops.length-1]={index,left};
+      }else stops.push({index,left});
+    });
+    return stops;
+  };
   const update=()=>{
     const el=track.current;
     if(!el)return;
-    const visible=items();
-    const left=el.getBoundingClientRect().left;
-    const distances=visible.map(item=>Math.abs(item.getBoundingClientRect().left-left));
-    const active=Math.max(0,distances.indexOf(Math.min(...distances)));
-    setState(previous=>previous.count===visible.length&&previous.active===active?previous:{count:visible.length,active});
+    const stops=getStops();
+    const active=stops.reduce<{index:number;left:number}|undefined>((closest,next)=>
+      !closest||Math.abs(next.left-el.scrollLeft)<Math.abs(closest.left-el.scrollLeft)?next:closest,undefined)?.index??0;
+    const indices=stops.map(stop=>stop.index);
+    setState(previous=>previous.active===active&&previous.stops.length===indices.length&&
+      previous.stops.every((index,i)=>index===indices[i])?previous:{stops:indices,active});
   };
   useEffect(()=>{
-    if(!indicators||!track.current)return;
+    if(!track.current)return;
     const el=track.current;
     const resize=new ResizeObserver(update);
     const observeItems=()=>{resize.disconnect();resize.observe(el);for(const child of el.children)resize.observe(child);update()};
@@ -261,11 +302,35 @@ function RichCarousel({width,indicators,children}:{width:number;indicators?:bool
     changes.observe(el,{childList:true});
     observeItems();
     return()=>{resize.disconnect();changes.disconnect()};
-  },[indicators]);
-  return <div><div ref={track} className={'rich-carousel'+(indicators&&state.count>1?' rich-carousel-track':'')} style={{'--rich-carousel-width':width+'px'} as CSSProperties} onScroll={indicators?update:undefined}>{children}</div>
-    {indicators&&state.count>1&&<div className="rich-carousel-indicators" aria-label="カルーセルの項目">{Array.from({length:state.count},(_,index)=><button
-      key={index} type="button" aria-label={`項目 ${index+1}`} data-index={index} aria-current={state.active===index?'true':undefined}
-      onClick={()=>{const el=track.current,item=items()[index];if(el&&item)el.scrollTo({left:el.scrollLeft+item.getBoundingClientRect().left-el.getBoundingClientRect().left})}}/>)}</div>}
+  },[]);
+  const overflow=state.stops.length>1;
+  const activePosition=Math.max(0,state.stops.indexOf(state.active));
+  const lastPosition=state.stops.length-1;
+  const goTo=(position:number)=>{
+    const index=state.stops[position];
+    if(index===undefined)return;
+    const stop=getStops().find(item=>item.index===index);
+    if(stop)track.current?.scrollTo({left:stop.left});
+  };
+  return <div>
+    <div ref={track} className="rich-carousel" style={{'--rich-carousel-width':width+'px'} as CSSProperties}
+      role={overflow?"group":undefined} aria-label={overflow?"横に移動できる項目":undefined} tabIndex={overflow?0:undefined} onScroll={update}
+      onKeyDown={event=>{
+        if(!overflow||event.target!==event.currentTarget||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+        const next=event.key==='ArrowLeft'?activePosition-1:event.key==='ArrowRight'?activePosition+1:
+          event.key==='Home'?0:event.key==='End'?lastPosition:undefined;
+        if(next===undefined)return;
+        event.preventDefault();
+        goTo(next);
+      }}>{children}</div>
+    {indicators!==false&&overflow&&<div className="rich-carousel-navigation">
+      <button type="button" className="btn btn-secondary btn-xs" aria-label="前の項目" aria-disabled={activePosition===0} onClick={()=>goTo(activePosition-1)}>‹</button>
+      <div className="rich-carousel-indicators" role="group" aria-label="カルーセルの項目">{state.stops.map((index,position)=><button
+        key={index} type="button" aria-label={`項目 ${index+1}`} data-index={index} aria-current={state.active===index?'true':undefined}
+        onClick={()=>goTo(position)}/>)}</div>
+      <span className="rich-carousel-count" role="status" aria-label="表示位置">{activePosition+1} / {state.stops.length}</span>
+      <button type="button" className="btn btn-secondary btn-xs" aria-label="次の項目" aria-disabled={activePosition===lastPosition} onClick={()=>goTo(activePosition+1)}>›</button>
+    </div>}
   </div>;
 }
 function SourceAttribution({sources,compact}:{sources:RichSourceEntry[];compact?:boolean}){
@@ -276,25 +341,48 @@ function SourceAttribution({sources,compact}:{sources:RichSourceEntry[];compact?
 function DiagramZoom({enabled,id,children}:{enabled?:boolean;id:string;children:ReactNode}){
   return enabled?<div className="rich-diagram-zoom"><UnifiedViewerZoomShell resetKey={id} scrollClassName="rich-diagram-scroll">{children}</UnifiedViewerZoomShell></div>:<>{children}</>;
 }
-function Tabs({items,value,onChange}:{items:Array<{id:string;label:string;badge:string;content:ReactNode}>;value?:string;onChange?:(id:string)=>void}){
+function Tabs({items,value,onChange,accessibleName}:{accessibleName?:string;items:Array<{id:string;label:string;badge:string;content:ReactNode}>;value?:string;onChange?:(id:string)=>void}){
   const [local,setLocal]=useState(items[0]?.id??'');
   const active=items.some(i=>i.id===(value??local))?(value??local):items[0]?.id;
   const id=useId();
+  const strip=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const list=strip.current,selected=list?.querySelector('[aria-selected="true"]');
+    if(!list||!selected)return;
+    const frame=list.getBoundingClientRect(),tab=selected.getBoundingClientRect();
+    if(tab.left<frame.left)list.scrollLeft+=tab.left-frame.left;
+    else if(tab.right>frame.right)list.scrollLeft+=Math.min(tab.right-frame.right,tab.left-frame.left);
+  },[active]);
   const choose=(next:string)=>{if(onChange)onChange(next);else setLocal(next)};
-  return <div><div className="rich-tabs" role="tablist">{items.map((i,n)=><button key={i.id} type="button" role="tab" id={id+'-tab-'+n} aria-controls={id+'-panel-'+n} aria-selected={active===i.id} tabIndex={active===i.id?0:-1}
-    onClick={()=>choose(i.id)} onKeyDown={e=>{let next=n;if(e.key==='ArrowRight')next=(n+1)%items.length;else if(e.key==='ArrowLeft')next=(n+items.length-1)%items.length;else if(e.key==='Home')next=0;else if(e.key==='End')next=items.length-1;else return;e.preventDefault();choose(items[next].id);document.getElementById(id+'-tab-'+next)?.focus()}}>{i.label}{i.badge&&<small>{i.badge}</small>}</button>)}</div>
-    {items.map((i,n)=><div key={i.id} hidden={active!==i.id} role="tabpanel" id={id+'-panel-'+n} aria-labelledby={id+'-tab-'+n}>{i.content}</div>)}
+  return <div><div ref={strip} className="rich-tabs" role="tablist" aria-label={accessibleName||"回答の表示切り替え"}>{items.map((i,n)=><button key={i.id} type="button" role="tab" id={id+'-tab-'+n} aria-controls={id+'-panel-'+n} aria-selected={active===i.id} tabIndex={active===i.id?0:-1}
+    onClick={()=>choose(i.id)} onKeyDown={e=>{let next=n;if(e.key==='ArrowRight')next=(n+1)%items.length;else if(e.key==='ArrowLeft')next=(n+items.length-1)%items.length;else if(e.key==='Home')next=0;else if(e.key==='End')next=items.length-1;else return;e.preventDefault();choose(items[next].id);document.getElementById(id+'-tab-'+next)?.focus({preventScroll:true})}}><span className="rich-tab-label" title={i.label}>{i.label}</span>{i.badge&&<small>{i.badge}</small>}</button>)}</div>
+    {items.map((i,n)=><div key={i.id} hidden={active!==i.id} role="tabpanel" tabIndex={active===i.id?0:undefined} id={id+'-panel-'+n} aria-labelledby={id+'-tab-'+n}><fieldset className="rich-visibility-scope" disabled={active!==i.id}>{i.content}</fieldset></div>)}
   </div>;
 }
 function Collapsible({title,open,defaultOpen,onChange,children}:{title:string;open?:boolean;defaultOpen?:boolean;onChange?:(open:boolean)=>void;children:ReactNode}){
   const [local,setLocal]=useState(Boolean(defaultOpen));const expanded=open??local;const id=useId();
-  return <div className="rich-collapsible"><button type="button" className="btn btn-ghost" aria-expanded={expanded} aria-controls={id} onClick={()=>onChange?onChange(!expanded):setLocal(!expanded)}>{expanded?'▾':'▸'} {title}</button><div id={id} hidden={!expanded}>{children}</div></div>;
+  return <div className="rich-collapsible"><button type="button" className="btn btn-ghost rich-disclosure-toggle" aria-expanded={expanded} aria-controls={id} onClick={()=>onChange?onChange(!expanded):setLocal(!expanded)}><span>{title}</span><ChevronIcon dir={expanded?'down':'right'} size={15}/></button><div id={id} hidden={!expanded}><fieldset className="rich-visibility-scope" disabled={!expanded}>{children}</fieldset></div></div>;
 }
-function useTheme(){const read=()=>typeof document!=='undefined'&&document.documentElement.dataset.theme==='dark'?'dark' as const:'light' as const;return useSyncExternalStore(callback=>{const observer=new MutationObserver(callback);observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});return()=>observer.disconnect()},read,()=> 'light' as const)}
-export class BlockErrorBoundary extends React.Component<{children:ReactNode},{failed:boolean}>{
-  state={failed:false};
-  static getDerivedStateFromError(){return {failed:true}}
-  render(){return this.state.failed?<div className="error-box" role="alert">このコンテンツを表示できません。</div>:this.props.children}
+export class BlockErrorBoundary extends React.Component<{
+  children: ReactNode;
+  revision?: string;
+  onChartRenderError?: (revision: string) => void;
+}, { failed: boolean; revision?: string }> {
+  state = { failed: false, revision: this.props.revision };
+  static getDerivedStateFromProps(
+    props: { revision?: string }, state: { failed: boolean; revision?: string }
+  ) {
+    return props.revision === state.revision ? null : { failed: false, revision: props.revision };
+  }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch() {
+    if (this.props.revision !== undefined) this.props.onChartRenderError?.(this.props.revision);
+  }
+  render() {
+    return this.state.failed
+      ? <div className="error-box" role="alert">このコンテンツを表示できません。</div>
+      : this.props.children;
+  }
 }
 type LocalContext=Pick<RichEvalContext,'item'|'index'|'aliases'>;
 const emptyLocal:LocalContext={};
@@ -372,8 +460,7 @@ function RichTitle({value,store,accounting}:{value:RichDocumentV1['title'];store
   const cycle=accounting.beginScope('title',keys);
   return value?<div className="rich-document-title">{text(evaluate(value,store.context(),cycle))}</div>:null;
 }
-function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,actions=noActions}:RichRendererProps){
-  const theme=useTheme();
+function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,actions=noActions,theme}:RichRendererProps & {theme:'dark'|'light'}){
   const authorized=useMemo(()=>new Map(artifacts.filter(a=>a.userId===userId&&a.chatId===chatId).map(a=>[a.id,a])),[artifacts,userId,chatId]);
   const docKey=useMemo(()=>JSON.stringify(doc),[doc]);
   const store=useMemo(()=>new RichStateStore(JSON.parse(docKey) as RichDocumentV1,[...authorized.keys()],theme),[docKey,userId,chatId]);
@@ -565,26 +652,57 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
         body=<div className={'rich-kpi'+(node.type==='stat'?' plain':'')}><span className="muted-sm">{label(v(node.label))}</span><div className="rich-kpi-value">{value==null?node.missingLabel??'—':label(value)}{value!=null&&node.unit&&<small> {label(v(node.unit))}</small>}</div>{value==null&&node.missingReason&&<small>{label(v(node.missingReason))}</small>}{deltaVal!==undefined&&deltaVal!==null&&<span className={deltaToneVal==='positive'?'rich-tone-success':deltaToneVal==='negative'?'rich-tone-danger':''}>{label(deltaVal)}</span>}<small className="rich-cell-meta">{source(node.sourceId,label(v(node.asOf))||undefined,label(v(node.fetchedAt))||undefined)}</small>{children(node.children)}</div>;
         break;
       }
-      case 'progress':{const max=Math.max(0.00001,num(v(node.max),100)),value=Math.min(max,Math.max(0,num(v(node.value),0)));body=<label className={'rich-progress'+toneClass(node.tone)}><span>{label(v(node.label))}{node.showPercent&&' '+Math.round(value/max*100)+'%'}</span><progress max={max} value={value}/></label>;break}
+      case 'progress':{const max=Math.max(0.00001,num(v(node.max),100)),value=Math.min(max,Math.max(0,num(v(node.value),0)));body=<label className={'rich-progress'+toneClass(node.tone)}><span className="rich-progress-label"><span>{label(v(node.label))}</span>{node.showPercent&&<strong aria-hidden="true">{Math.round(value/max*100)}%</strong>}</span><progress max={max} value={value}/></label>;break}
       case 'list':case 'checklist':case 'steps':case 'timeline':{
         const items=safeArray<{id?:string;title:string;description?:string;meta?:string;checked?:boolean;status?:string;sourceId?:string;asOf?:string}>(v(node.items),cycle);
-        const selected=node.bindKey&&Array.isArray(read(node.bindKey))?read(node.bindKey) as unknown[]:undefined;
+        const saved=node.bindKey?read(node.bindKey):undefined;
+        const checkedIds=new Set(Array.isArray(saved)?saved:items.flatMap((item,i)=>item.checked?[item.id??String(i)]:[]));
+        const checklist=node.type==='checklist';
+        const editable=checklist&&Boolean(node.bindKey);
         const Tag=node.type==='steps'?'ol':'ul';
-        body=<Tag className={'rich-list rich-list-'+node.type}>{items.map((item,i)=>{const itemId=item.id??String(i);const checked=selected?selected.includes(itemId):Boolean(item.checked);return <li key={itemId}><div className="rich-list-row">{node.type==='checklist'&&(node.bindKey?<input type="checkbox" aria-label={item.title} checked={checked} onChange={e=>{const current=(selected??items.map((x,j)=>x.checked?x.id??String(j):null).filter(x=>x!==null));change(node.bindKey!,e.target.checked?[...current,itemId]:current.filter(x=>x!==itemId))}}/>:<span aria-hidden="true">{checked?'✓':'○'}</span>)}<div><strong>{item.title}</strong>{item.description&&<div>{item.description}</div>}<small className="rich-cell-meta">{[item.meta,item.status,source(item.sourceId,item.asOf)].filter(Boolean).join(' · ')}</small></div></div></li>})}{children(node.children)}</Tag>;break;
+        const done=items.reduce((total,item,i)=>total+Number(checkedIds.has(item.id??String(i))),0);
+        body=<>
+          {editable&&items.length>0&&<p className="rich-checklist-summary" role="status">{items.length}件中 {done}件完了</p>}
+          <Tag role="list" className={'rich-list rich-list-'+node.type}>{items.map((item,i)=>{
+            const itemId=item.id??String(i);
+            const checked=checkedIds.has(itemId);
+            const titleId=unique+'-item-'+i;
+            const descriptionId=titleId+'-description';
+            const metadata=[item.meta,item.status,source(item.sourceId,item.asOf)].filter(Boolean).join(' · ');
+            const copy=<span className="rich-list-copy"><strong id={titleId}>{item.title}</strong>
+              {item.description&&<span id={descriptionId} className="rich-list-description">{item.description}</span>}
+              {metadata&&<small className="rich-cell-meta">{metadata}</small>}</span>;
+            return <li key={itemId}>{editable?
+              <label className="rich-list-row rich-checklist-action" data-checked={checked} onClick={event=>event.stopPropagation()}>
+                <input type="checkbox" aria-labelledby={titleId} aria-describedby={item.description?descriptionId:undefined} checked={checked} onChange={e=>{
+                  const next=new Set(checkedIds);
+                  if(e.target.checked)next.add(itemId);else next.delete(itemId);
+                  change(node.bindKey!,[...next]);
+                }}/>{copy}
+              </label>:<div className="rich-list-row" data-checked={checklist ? checked : undefined}>{checklist&&<span className="rich-checklist-mark"><span className="rich-visually-hidden">{checked?'完了':'未完了'}</span>{checked&&<CheckIcon size={12} aria-hidden="true"/>}</span>}{copy}</div>}</li>;
+          })}{children(node.children)}</Tag>
+        </>;break;
       }
-      case 'data_table':{const rows=safeArray<Record<string,RichPrimitive|RichCellObject>>(v(node.rows),cycle,Math.max(1,node.columns?.length??1));body=<RichDataTable node={node} rows={rows} sources={doc.sources} onSelect={node.selectedRowBind||node.onRowSelect?.length?(row,index)=>select(node.selectedRowBind,index,node.onRowSelect,{...c,item:row,index}):undefined}/>;break}
+      case 'data_table':{
+        const rows=safeArray<Record<string,RichPrimitive|RichCellObject>>(v(node.rows),cycle,Math.max(1,node.columns?.length??1));
+        const value=node.selectedRowBind?read(node.selectedRowBind):undefined;
+        const selectedRowIndex=typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<rows.length?value:undefined;
+        body=<RichDataTable node={node} rows={rows} sources={doc.sources} selectedRowIndex={selectedRowIndex}
+          onSelect={node.selectedRowBind||node.onRowSelect?.length?(row,index)=>select(node.selectedRowBind,index,node.onRowSelect,{...c,item:row,index}):undefined}/>;
+        break;
+      }
       case 'source_attribution':body=<SourceAttribution compact={node.compact} sources={(doc.sources??[]).filter(s=>!node.sourceIds||node.sourceIds.includes(s.id))}/>;break;
-      case 'mermaid':body=<MermaidBlock code={label(v(node.code))} strictRich richSvgAccounting={{accounting,scopePath:path+':lazy',deps:keys}}/>;break;
+      case 'mermaid':body=<MermaidBlock code={label(v(node.code))} zoomable={node.zoomable} strictRich richSvgAccounting={{accounting,scopePath:path+':lazy',deps:keys}}/>;break;
       case 'svg_scene':body=<SvgScene args={[node,c,cycle,unique,dispatch]} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
       case 'node_edge_diagram':body=<NodeEdgeDiagram args={[node,c,cycle,select,unique]} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
       case 'chart':body=<RichChart node={node} sources={doc.sources} context={c} cycle={cycle} select={select} clipId={unique+'-clip'} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
       case 'button':{
         const Icon=richIcon(node.icon);
         body=<button type="button" ref={popoverTrigger?.ref} aria-expanded={popoverTrigger?.expanded} aria-controls={popoverTrigger?.controls}
-          className={'btn btn-'+(node.variant==='danger'?'danger-outline':node.variant??'secondary')}
+          className={'btn rich-widget-action btn-'+(node.variant==='danger'?'danger-outline':node.variant??'secondary')}
           disabled={Boolean(node.disabledWhen&&expression(node.disabledWhen,c,cycle))}
           onClick={()=>{popoverTrigger?.toggle();explicit(node.onClick,c)}}>
-          {Icon&&<span aria-hidden="true" className="rich-button-icon"><Icon size={16}/></span>}{label(v(node.label))}
+          {Icon&&<span aria-hidden="true" className="rich-button-icon"><Icon size={16}/></span>}<span className="rich-action-text">{label(v(node.label))}</span>
         </button>;
         break;
       }
@@ -607,15 +725,23 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
       }
       case 'text_input':case 'textarea':case 'date_input':{const val=label(read(node.bind));const common={value:val,onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>change(node.bind,e.target.value,node.onChange)};body=<label className="field">{label(v(node.label))}{node.type==='textarea'?<textarea rows={4} maxLength={node.maxLength??50000} placeholder={node.placeholder} {...common}/>:node.type==='date_input'?<input type="date" min={node.min} max={node.max} {...common}/>:<input type="text" maxLength={node.maxLength??50000} placeholder={node.placeholder} {...common}/>}</label>;break}
       case 'number_input':case 'slider':{
-        const min=num(v(node.min),0),max=Math.max(min,num(v(node.max),100)),step=Math.max(0.000001,num(v(node.step),1));
+        const min=num(v(node.min),0),max=Math.max(min,num(v(node.max),100)),authoredStep=num(v(node.step),1);
+        const step=Math.max(0.000001,authoredStep);
         const value=num(read(node.bind),min);
-        const inputEl=<input type={node.type==='slider'?'range':'number'} value={value} min={min} max={max} step={step} onChange={e=>{const next=e.target.valueAsNumber;if(Number.isFinite(next))change(node.bind,Math.min(max,Math.max(min,next)),node.onChange)}}/>;
-        body=<label className="field"><span>{label(v(node.label))}{node.type==='slider'&&<output> {value}{node.unit??''}</output>}</span>{node.type==='number_input'&&node.unit?<span className="rich-number-unit-row">{inputEl}<span className="rich-input-unit">{node.unit}</span></span>:inputEl}</label>;
+        const fieldLabel=label(v(node.label));
+        if(node.type==='slider'){
+          body=<RichSlider id={unique+'-range'} name={fieldLabel} value={value} min={min} max={max}
+            step={node.exactInput?(authoredStep>0?authoredStep:1):step} unit={node.unit} exactInput={node.exactInput}
+            onChange={next=>change(node.bind,next,node.onChange)}/>;
+          break;
+        }
+        body=<RichNumberInput label={fieldLabel} value={value} min={min} max={max} step={step} unit={node.unit}
+          onChange={next=>change(node.bind,next,node.onChange)}/>;
         break;
       }
-      case 'checkbox':case 'toggle':body=<label className="rich-checkbox"><input type="checkbox" role={node.type==='toggle'?'switch':undefined} checked={Boolean(read(node.bind))} onChange={e=>change(node.bind,e.target.checked,node.onChange)}/>{label(v(node.label))}</label>;break;
-      case 'radio_group':case 'select':case 'segmented':{const options=safeArray<{value:string|number;label:string;disabled?:boolean}>(v(node.options),cycle);const index=options.findIndex(o=>Object.is(o.value,read(node.bind)));body=node.type==='select'?<label className="field">{label(v(node.label))}<select className="compact-select" value={String(index)} onChange={e=>{const o=options[Number(e.target.value)];if(o&&!o.disabled)change(node.bind,o.value,node.onChange)}}>{index<0&&<option value="-1" disabled>選択してください</option>}{options.map((o,i)=><option key={i} value={i} disabled={o.disabled}>{o.label}</option>)}</select></label>:<fieldset className={'rich-options '+node.type}><legend>{label(v(node.label))}</legend>{options.map((o,i)=><label key={i} className={index===i?'selected':''}><input name={unique} type="radio" checked={i===index} disabled={o.disabled} onChange={()=>change(node.bind,o.value,node.onChange)}/>{o.label}</label>)}</fieldset>;break}
-      case 'tabs':body=<Tabs items={node.items.map((item,i)=>({id:item.id,label:label(v(item.label)),badge:label(v(item.badge)),content:children(item.content,'tab-'+i)}))} value={node.bind?label(read(node.bind)):undefined} onChange={node.bind?id=>change(node.bind!,id):undefined}/>;break;
+      case 'checkbox':case 'toggle':body=<label className={node.type==='toggle' ? 'rich-checkbox rich-toggle' : 'rich-checkbox'}><input type="checkbox" role={node.type==='toggle'?'switch':undefined} checked={Boolean(read(node.bind))} onChange={e=>change(node.bind,e.target.checked,node.onChange)}/><span>{label(v(node.label))}</span></label>;break;
+      case 'radio_group':case 'select':case 'segmented':{const options=safeArray<{value:string|number;label:string;disabled?:boolean}>(v(node.options),cycle);const index=options.findIndex(o=>Object.is(o.value,read(node.bind)));body=node.type==='select'?<label className="field">{label(v(node.label))}<select className="compact-select" value={String(index)} onChange={e=>{const o=options[Number(e.target.value)];if(o&&!o.disabled)change(node.bind,o.value,node.onChange)}}>{index<0&&<option value="-1" disabled>選択してください</option>}{options.map((o,i)=><option key={i} value={i} disabled={o.disabled}>{o.label}</option>)}</select></label>:<fieldset className={'rich-options '+node.type}><legend>{label(v(node.label))}</legend><div className="rich-option-list">{options.map((o,i)=><label key={i} className={index===i?'selected':''}><input name={unique} type="radio" checked={i===index} disabled={o.disabled} onChange={()=>change(node.bind,o.value,node.onChange)}/><span>{o.label}</span></label>)}</div></fieldset>;break}
+      case 'tabs':body=<Tabs accessibleName={node.ariaLabel?label(v(node.ariaLabel)):undefined} items={node.items.map((item,i)=>({id:item.id,label:label(v(item.label)),badge:label(v(item.badge)),content:children(item.content,'tab-'+i)}))} value={node.bind?label(read(node.bind)):undefined} onChange={node.bind?id=>change(node.bind!,id):undefined}/>;break;
       case 'collapsible':body=<Collapsible title={label(v(node.title))} open={node.bind?Boolean(read(node.bind)):undefined} defaultOpen={node.defaultOpen} onChange={node.bind?open=>change(node.bind!,open):undefined}>{children(node.children)}</Collapsible>;break;
       case 'popover':case 'tooltip':{
         const triggerPath=path+'-trigger';
@@ -630,10 +756,22 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
         break;
       }
       case 'form':{
+        const submitLabel = richFormActionLabel(node.onSubmit);
         if(inForm){
-          body=<div role="form" className="rich-form rich-form-nested" onKeyDown={e=>{if(e.key==='Enter'&&(e.target as HTMLElement)?.tagName==='INPUT'){e.preventDefault();e.stopPropagation();if(isSubmittableInput(e.target))explicit(node.onSubmit,c)}}}>{children(node.children)}<button className="btn btn-primary" type="button" onClick={e=>{e.preventDefault();e.stopPropagation();explicit(node.onSubmit,c)}}>送信</button></div>;
+          const submitNested=(section:HTMLElement)=>{
+            if(validateRichFormFields(section)) explicit(node.onSubmit,c);
+          };
+          body=<div role="form" className="rich-form rich-form-nested" onKeyDown={e=>{
+            if(e.key!=='Enter'||(e.target as HTMLElement)?.tagName!=='INPUT'||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return;
+            e.preventDefault();e.stopPropagation();if(isSubmittableInput(e.target))submitNested(e.currentTarget);
+          }}>{children(node.children)}<button className="btn btn-primary rich-submit-action" type="button" onClick={e=>{
+            e.preventDefault();e.stopPropagation();const section=e.currentTarget.closest<HTMLElement>('.rich-form-nested');if(section)submitNested(section);
+          }}>{submitLabel}</button></div>;
         }else{
-          body=<form className="rich-form" onKeyDown={e=>{if(e.key==='Enter'&&(e.target as HTMLElement)?.tagName==='INPUT'&&!isSubmittableInput(e.target)){e.preventDefault()}}} onSubmit={e=>{e.preventDefault();e.stopPropagation();explicit(node.onSubmit,c)}}><RichFormNestingContext.Provider value={true}>{children(node.children)}</RichFormNestingContext.Provider><button className="btn btn-primary" type="submit">送信</button></form>;
+          body=<form className="rich-form" noValidate onKeyDown={e=>{if(e.key==='Enter'&&(e.target as HTMLElement)?.tagName==='INPUT'&&!isSubmittableInput(e.target)){e.preventDefault()}}} onSubmit={e=>{
+            e.preventDefault();e.stopPropagation();
+            if(validateRichFormFields(e.currentTarget))explicit(node.onSubmit,c);
+          }}><RichFormNestingContext.Provider value={true}>{children(node.children)}</RichFormNestingContext.Provider><button className="btn btn-primary rich-submit-action" type="submit">{submitLabel}</button></form>;
         }
         break;
       }
@@ -643,10 +781,10 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
       case 'code_block':body=<CodeBlock code={label(v(node.code))} language={node.language??''} copyable={node.copyable}/>;break;
       case 'diff_block':body=<div className="rich-diff"><div><span className="muted-sm">変更前</span><CodeBlock code={label(v(node.oldText))} language={node.language??''}/></div><div><span className="muted-sm">変更後</span><CodeBlock code={label(v(node.newText))} language={node.language??''}/></div></div>;break;
       case 'math_block':{const tex=label(v(node.tex));body=<RichMathBlock tex={tex} displayMode={node.displayMode!==false} accounting={accounting} scopePath={path+':math'} deps={keys}/>;break}
-      case 'media_asset':{const alt=label(v(node.alt));let media:ReactNode;if(node.sourceKind==='inline_svg'&&node.svgScene)media=<RichNodeView node={node.svgScene} local={local} path={path+':svgScene'} environment={environment}/>;else{const artifact=authorized.get(label(v(node.artifactId)));if(!artifact)throw Error('ファイルを表示できません。');const src=buildArtifactContentUrl(artifact);media=artifact.previewKind==='image'||artifact.previewKind==='svg'?<img alt={alt} src={src} loading="lazy"/>:artifact.previewKind==='video'?<video controls playsInline preload="metadata" src={src} aria-label={alt}/>:artifact.previewKind==='audio'?<audio controls preload="metadata" src={src} aria-label={alt}/>:<button type="button" className="btn btn-secondary" disabled={!host.openArtifact} onClick={()=>{void Promise.resolve(host.openArtifact?.(artifact.id)).catch(fail)}}>{artifact.filename}</button>}body=<figure className="rich-media">{media}{node.caption&&<figcaption>{label(v(node.caption))}</figcaption>}</figure>;break}
+      case 'media_asset':{const alt=label(v(node.alt));let media:ReactNode;if(node.sourceKind==='inline_svg'&&node.svgScene)media=<RichNodeView node={node.svgScene} local={local} path={path+':svgScene'} environment={environment}/>;else{const artifact=authorized.get(label(v(node.artifactId)));if(!artifact)throw Error('ファイルを表示できません。');const src=buildArtifactContentUrl(artifact);media=artifact.previewKind==='image'||artifact.previewKind==='svg'?<img alt={alt} src={src} loading="lazy"/>:artifact.previewKind==='video'?<video controls playsInline preload="metadata" src={src} aria-label={alt}/>:artifact.previewKind==='audio'?<RichAudioPlayer src={src} label={alt}/>:<button type="button" className="btn btn-secondary rich-artifact-open" aria-label={artifact.filename} disabled={!host.openArtifact} onClick={()=>{void Promise.resolve(host.openArtifact?.(artifact.id)).catch(fail)}}><span className="rich-artifact-icon" aria-hidden="true"><FileIcon size={17}/></span><span className="rich-artifact-name">{artifact.filename}</span><span className="rich-artifact-action">開く</span></button>}body=<figure className="rich-media">{media}{node.caption&&<figcaption>{label(v(node.caption))}</figcaption>}</figure>;break}
       default:body=<div className="error-box">この項目は表示できません。</div>;
     }
-    if(node.type==='mermaid'||node.type==='svg_scene'||node.type==='node_edge_diagram'){
+    if(node.type==='svg_scene'||node.type==='node_edge_diagram'){
       body=<DiagramZoom enabled={node.zoomable} id={unique}>{body}</DiagramZoom>;
     }
     const responsive=node.type==='responsive_box';
@@ -661,5 +799,14 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
 });
 
 export function RichRenderer(props:RichRendererProps){
-  return <BlockErrorBoundary key={props.userId+':'+props.chatId+':'+JSON.stringify(props.document)}><RichRendererInner {...props}/></BlockErrorBoundary>;
+  const root = props.document.root;
+  const docKey = useMemo(() => JSON.stringify(props.document), [props.document]);
+  const theme = useRichTheme();
+  const isChartStream = props.preserveChartInstance && root.type === 'chart';
+  const revisionIdentity = isChartStream ? root.chartType : docKey;
+  return <BlockErrorBoundary
+    key={JSON.stringify([props.userId, props.chatId, revisionIdentity])}
+    revision={isChartStream ? theme + ':' + docKey : undefined}
+    onChartRenderError={isChartStream ? props.onChartRenderError : undefined}
+  ><RichRendererInner {...props} theme={theme}/></BlockErrorBoundary>;
 }

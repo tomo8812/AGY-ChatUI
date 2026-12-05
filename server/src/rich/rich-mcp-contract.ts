@@ -201,7 +201,7 @@ export const RICH_NODE_SPECS = {
   chart: {
     category: 'chart',
     props: {
-      chartType: enumUnion(RICH_ENUMS.chartType), title: 'RV<str>?', heightPx: 'num?',
+      chartType: enumUnion(RICH_ENUMS.chartType), title: 'RV<str>?', summary: 'RV<str>?', heightPx: 'num?',
       legend: `${enumUnion(RICH_ENUMS.chartLegend)}?`, connectNulls: 'bool?',
       xAxis: 'RichAxisXConfig?', yAxis: 'RichAxisYConfig?', yAxisRight: 'RichAxisYConfig?',
       categories: 'RV<(str|num)[]>?', series: 'RichChartSeries[]', referenceLines: 'RichReferenceLine[]?',
@@ -222,7 +222,7 @@ export const RICH_NODE_SPECS = {
   text_input: { category: 'control', props: { bind: 'str', label: 'RV<str>?', placeholder: 'str?', maxLength: 'num?', onChange: 'StateAct[]?' } },
   textarea: { category: 'control', props: { bind: 'str', label: 'RV<str>?', placeholder: 'str?', maxLength: 'num?', onChange: 'StateAct[]?' } },
   number_input: { category: 'control', props: { bind: 'str', label: 'RV<str>?', min: 'RV<num>', max: 'RV<num>', step: 'RV<num>?', unit: 'str?', onChange: 'StateAct[]?' } },
-  slider: { category: 'control', props: { bind: 'str', label: 'RV<str>?', min: 'RV<num>', max: 'RV<num>', step: 'RV<num>?', unit: 'str?', onChange: 'StateAct[]?' } },
+  slider: { category: 'control', props: { bind: 'str', label: 'RV<str>?', min: 'RV<num>', max: 'RV<num>', step: 'RV<num>?', unit: 'str?', exactInput: 'bool?', onChange: 'StateAct[]?' } },
   checkbox: { category: 'control', props: { bind: 'str', label: 'RV<str>', onChange: 'StateAct[]?' } },
   toggle: { category: 'control', props: { bind: 'str', label: 'RV<str>', onChange: 'StateAct[]?' } },
   radio_group: { category: 'control', props: OPTION_CONTROL_PROPS },

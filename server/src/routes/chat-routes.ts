@@ -736,6 +736,17 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     }
   });
 
+  app.get('/api/chats/:chatId/runs/:runId', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { chatId, runId } = req.params as { chatId: string; runId: string };
+    const run = db.getRun(session.user.id, runId);
+    if (!run || run.chatId !== chatId) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: '実行が見つかりません。' });
+    }
+    return { run };
+  });
+
   app.post('/api/chats/:chatId/runs/:runId/cancel', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;

@@ -305,6 +305,9 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
       'alice',
       'user:alice@gmail.com'
     );
+    // Model an existing login. The deliberately aged samples below must still
+    // belong to this verification, not to a previous set of credentials.
+    srv.ctx.db.updateAgyProfile(userId, { lastVerifiedAt: Date.now() - 60_000 });
     await alice.connectWs({ clientId: 'alice-quota' });
     cleanups.push(() => alice.closeWs());
 

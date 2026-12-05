@@ -4,6 +4,13 @@ export interface ComposerDraft {
   text: string;
   attachments: AttachmentRef[];
   recoveryEventId?: string;
+  projectId?: string;
+  requiresManualRestore?: boolean;
+}
+
+export interface RecoveredComposerDraft extends ComposerDraft {
+  chatId: string;
+  token: number;
 }
 
 const storageKey = (ownerId: string) => `agy-chat:acknowledged-recovery:${ownerId}`;

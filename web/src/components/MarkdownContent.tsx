@@ -18,6 +18,10 @@ import {
   subscribeArtifactUpdates,
 } from '../utils/viewerCache';
 import { CheckIcon, CopyIcon, DownloadIcon } from './Icons';
+import { UnifiedViewerZoomShell } from './UnifiedViewerZoomShell';
+import './shared-ui/chart/rich-figures.css';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { deferStreamingTableTail } from '../utils/streamingMarkdown';
 import { isValidHttpUrl, validateRichMermaidCode } from './shared-ui/RichExprEvaluator';
 import { countHastSvgElements, countSanitizedSvgMarkupElements } from '../../../shared/rich-svg-accounting';
 import { addSvgElements, type BlockRenderAccounting } from './shared-ui/runtime';
@@ -150,17 +154,49 @@ function extractReactText(node: React.ReactNode): string {
   return '';
 }
 
+function useMarkdownCopy<T extends string>() {
+  const [copied, setCopied] = useState<T | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyAttempt = useRef(0);
+  const resetTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    copyAttempt.current += 1;
+    window.clearTimeout(resetTimer.current);
+  }, []);
+  const copy = useCallback(async (text: string, action: T) => {
+    const attempt = ++copyAttempt.current;
+    window.clearTimeout(resetTimer.current);
+    setCopied(null);
+    setCopyFailed(false);
+    const ok = await copyTextToClipboard(text);
+    if (attempt !== copyAttempt.current) return;
+    if (!ok) {
+      setCopyFailed(true);
+      return;
+    }
+    setCopied(action);
+    resetTimer.current = window.setTimeout(() => setCopied(null), 1600);
+  }, []);
+  return { copy, copied, copyFailed };
+}
+
+function MarkdownCopyFailure({ failed }: { failed: boolean }) {
+  return failed ? <div role="alert" className="muted-xs">クリップボードにコピーできませんでした。ブラウザの許可を確認するか、画面の本文を選択してコピーしてください。</div> : null;
+}
+
 export const MermaidBlock: React.FC<{
   code: string;
   streaming?: boolean;
+  zoomable?: boolean;
+  awaitingFence?: boolean;
   strictRich?: boolean;
   richSvgAccounting?: RichSvgAccountingHook;
 }> = React.memo(
-  ({ code, streaming = false, strictRich = false, richSvgAccounting }) => {
+  ({ code, streaming = false, zoomable = false, awaitingFence = false, strictRich = false, richSvgAccounting }) => {
     const uid = useId().replace(/:/g, '_');
     const trimmed = code.trim();
     const theme = useSyncExternalStore(subscribeTheme, getEffectiveTheme);
-    const cacheKey = `${strictRich ? 'strict-rich' : 'normal'}:${theme}:${fastTextHash(trimmed)}`;
+    const cacheKey = `diagram-v3:${strictRich ? 'strict-rich' : 'normal'}:${theme}:${fastTextHash(trimmed)}`;
     const accountingScopePath = richSvgAccounting?.scopePath;
     const accountingInstance = richSvgAccounting?.accounting;
     const accountingRef = useRef(richSvgAccounting);
@@ -179,14 +215,14 @@ export const MermaidBlock: React.FC<{
 
     // When strictRich is active, never bypass accounting via initial cache state.
     const [svgHtml, setSvgHtml] = useState<string | null>(() =>
-      strictRich ? null : (mermaidSvgCache.get(cacheKey) ?? null)
+      strictRich || awaitingFence ? null : (mermaidSvgCache.get(cacheKey) ?? null)
     );
     const renderedCacheKeyRef = useRef<string | null>(
-      strictRich ? null : (mermaidSvgCache.has(cacheKey) ? cacheKey : null)
+      strictRich || awaitingFence ? null : (mermaidSvgCache.has(cacheKey) ? cacheKey : null)
     );
     const [showSource, setShowSource] = useState(false);
     const [renderError, setRenderError] = useState<string | null>(null);
-    const [copied, setCopied] = useState(false);
+    const { copied, copy, copyFailed } = useMarkdownCopy<'source'>();
 
     useEffect(() => {
       return () => {
@@ -223,6 +259,8 @@ export const MermaidBlock: React.FC<{
     }, [strictRich, accountingScopePath, cacheKey, svgHtml, accountingVersion]);
 
     useEffect(() => {
+      if (awaitingFence) return;
+      setRenderError(null);
       const commitSvgWithAccounting = (safeSvg: string): boolean => {
         const hook = accountingRef.current;
         if (!strictRich) {
@@ -280,11 +318,18 @@ export const MermaidBlock: React.FC<{
               }
               const mermaid = (await import('mermaid')).default;
               if (!active) return null;
+              // Mermaid measures the labels before the strict SVG sanitizer
+              // removes its generated stylesheet. Use the same font metrics
+              // as the app-owned strict SVG styles at that earlier stage.
+              const fontFamily = getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() || 'sans-serif';
               mermaid.initialize({
                 startOnLoad: false,
                 securityLevel: 'strict',
                 theme: theme === 'dark' ? 'dark' : 'default',
-                ...(strictRich ? { htmlLabels: false, flowchart: { htmlLabels: false } } : {}),
+                fontFamily,
+                themeVariables: { fontFamily, fontSize: '16px' },
+                htmlLabels: false,
+                flowchart: { htmlLabels: false },
               });
               mermaidRenderSeq += 1;
               return mermaid.render(`mmd_${uid}_${mermaidRenderSeq}`, trimmed);
@@ -317,48 +362,67 @@ export const MermaidBlock: React.FC<{
         active = false;
         window.clearTimeout(timer);
       };
-    }, [trimmed, cacheKey, theme, streaming, uid, strictRich, accountingScopePath]);
+    }, [trimmed, cacheKey, theme, streaming, awaitingFence, uid, strictRich, accountingScopePath]);
 
-    const handleCopy = useCallback(async () => {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    }, [code]);
+    const handleCopy = useCallback(() => copy(code, 'source'), [code, copy]);
 
-    return (
-      <div className="rich-block mermaid-card">
-        <div className="rich-block-head">
-          <span className="lang-pill">Mermaid 図</span>
-          <div className="row-actions">
-            <button type="button" className="chip-btn" onClick={() => setShowSource((v) => !v)}>
-              {showSource ? '図を表示' : 'ソース'}
-            </button>
-            <button type="button" className="chip-btn" onClick={handleCopy}>
-              {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-              <span>{copied ? 'コピー済' : 'コピー'}</span>
-            </button>
-          </div>
-        </div>
-        {showSource || (renderError && !streaming) ? (
-          <div>
-            {renderError && !streaming && <div className="muted-xs mermaid-warn">図の構文エラー: {renderError}</div>}
-            <pre className="code-pre">
-              <code>{code}</code>
-            </pre>
-          </div>
-        ) : svgHtml ? (
-          <div className="mermaid-svg-wrap" dangerouslySetInnerHTML={{ __html: svgHtml }} />
-        ) : (
-          <div className="mermaid-loading muted-sm">図を描画中...</div>
-        )}
+    const failed = Boolean(renderError && !streaming && !awaitingFence);
+    const updatePending = Boolean(svgHtml && renderedCacheKeyRef.current !== cacheKey && !renderError);
+    const diagram = svgHtml
+      ? <div className="mermaid-svg-wrap" dangerouslySetInnerHTML={{ __html: svgHtml }} />
+      : null;
+    const sourceVisible = !awaitingFence && (failed || showSource);
+    const diagramVisible = Boolean(diagram) && !sourceVisible;
+    const switchName = sourceVisible ? '図を表示' : 'ソース';
+    const copyName = copied ? 'コピー済' : 'コピー';
+    const toolbar = <div className="mermaid-toolbar-author">
+      <span className="mermaid-toolbar-title">Mermaid 図</span>
+      {!awaitingFence && <div className="mermaid-author-tools">
+        {!failed && diagram && <button type="button" className="mermaid-tool" aria-expanded={sourceVisible}
+          aria-controls={uid + '-mermaid-source'} aria-label={switchName} title={switchName}
+          onClick={() => setShowSource(value => !value)}>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24">
+            <path d={sourceVisible ? 'M5 6h5v5H5zm9 7h5v5h-5zm-4-4h3v6h1' : 'm9 6-6 6 6 6m6-12 6 6-6 6'} />
+          </svg>
+        </button>}
+        <button type="button" className="mermaid-tool" aria-label={copyName} title={copyName} onClick={handleCopy}>
+          <span aria-hidden="true">{copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />}</span>
+        </button>
+      </div>}
+    </div>;
+    const notices = <>
+      <MarkdownCopyFailure failed={copyFailed} />
+      {failed && <div className="mermaid-warn" role="status">
+        {renderError === 'SVG要素数の上限を超過したため図を表示できません。'
+          ? renderError : '図を表示できません。ソースで内容を確認できます。'}
+      </div>}
+      <div id={uid + '-mermaid-source'} hidden={!sourceVisible}>
+        {!awaitingFence && <pre className="code-pre"><code>{code}</code></pre>}
       </div>
-    );
+      {!diagram && !sourceVisible && !renderError && <div className="mermaid-loading muted-sm" role="status">
+        {awaitingFence ? '図の内容を生成中…' : '図を描画中…'}
+      </div>}
+      {diagramVisible && updatePending && <div className="mermaid-loading muted-sm" role="status">図を更新中…</div>}
+    </>;
+    return <div className={'rich-block mermaid-card' + (strictRich ? ' mermaid-card-strict' : '')}>
+      {zoomable
+        ? <UnifiedViewerZoomShell resetKey={uid} contentKey={renderedCacheKeyRef.current ?? ''}
+          scrollClassName="mermaid-zoom-scroll" fitLabel="幅に合わせる" dragPanMode="direct"
+          mermaidToolbar={{ surfaceHidden: !diagramVisible }} toolbarLeft={toolbar} controlsTop={notices}>
+          {diagram}
+        </UnifiedViewerZoomShell>
+        : <>
+          <div className="mermaid-toolbar" role="group" aria-label="図の操作">{toolbar}</div>
+          {notices}
+          {diagram && <div hidden={!diagramVisible} aria-label="Mermaid の図" role="group">{diagram}</div>}
+        </>}
+    </div>;
   }
 );
 
 export const CodeBlock: React.FC<{ language: string; code: string; streaming?: boolean; copyable?: boolean }> = React.memo(
   ({ language, code, streaming = false, copyable = true }) => {
-    const [copied, setCopied] = useState(false);
+    const { copied, copy, copyFailed } = useMarkdownCopy<'source'>();
     const [wrapped, setWrapped] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
 
@@ -390,11 +454,7 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
       return '';
     }, [language, normalized, streaming]);
 
-    const handleCopy = useCallback(async () => {
-      await navigator.clipboard.writeText(normalized);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    }, [normalized]);
+    const handleCopy = useCallback(() => copy(normalized, 'source'), [normalized, copy]);
 
     const handleDownload = useCallback(() => {
       const ext = extForLang(language);
@@ -413,16 +473,16 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
           <span className="lang-pill">
             {language || 'text'} ({lineCount}行)
           </span>
-          <div className="row-actions">
-            <button type="button" className="chip-btn" onClick={() => setWrapped((w) => !w)}>
-              {wrapped ? '折返し解除' : '折返し'}
+          <div className="row-actions code-card-actions">
+            <button type="button" className="chip-btn" aria-pressed={wrapped} onClick={() => setWrapped((w) => !w)}>
+              折り返し
             </button>
             {lineCount > 14 && (
-              <button type="button" className="chip-btn" onClick={() => setCollapsed((c) => !c)}>
+              <button type="button" className="chip-btn" aria-expanded={!collapsed} onClick={() => setCollapsed((c) => !c)}>
                 {collapsed ? '展開' : '畳む'}
               </button>
             )}
-            <button type="button" className="chip-btn" onClick={handleDownload} title="ファイルとして保存">
+            <button type="button" className="chip-btn" onClick={handleDownload} title="ファイルとして保存" aria-label="コードをファイルとして保存">
               <DownloadIcon size={13} />
             </button>
             {copyable && <button type="button" className="chip-btn" onClick={handleCopy}>
@@ -431,6 +491,7 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
             </button>}
           </div>
         </div>
+        <MarkdownCopyFailure failed={copyFailed} />
         {!collapsed && (
           <pre className={`code-pre hljs ${wrapped ? 'wrapped' : ''}`}>
             {highlightedHtml ? <code dangerouslySetInnerHTML={{ __html: highlightedHtml }} /> : <code>{normalized}</code>}
@@ -441,36 +502,50 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
   }
 );
 
+function tableCellText(cell: Element, format: 'md' | 'csv'): string {
+  const read = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
+    if (!(node instanceof Element)) return '';
+    if (node.matches('.katex, .katex-display')) {
+      const source = node.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+      if (source != null) {
+        if (format === 'csv') return source;
+        const delimiter = node.matches('.katex-display') ? '$$' : '$';
+        return delimiter + source + delimiter;
+      }
+    }
+    if (node.matches('br')) return ' ';
+    return Array.from(node.childNodes, read).join('');
+  };
+  return read(cell).replace(/\s+/g, ' ').trim();
+}
+
 const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => {
   const tableRef = useRef<HTMLTableElement>(null);
-  const [copiedMode, setCopiedMode] = useState<'md' | 'csv' | null>(null);
+  const { copied: copiedMode, copy, copyFailed } = useMarkdownCopy<'md' | 'csv'>();
 
-  const extractRows = (): string[][] => {
+  const extractRows = (format: 'md' | 'csv'): string[][] => {
     const table = tableRef.current;
     if (!table) return [];
     const rows: string[][] = [];
     for (const tr of Array.from(table.querySelectorAll('tr'))) {
-      const cells = Array.from(tr.querySelectorAll('th, td')).map((c) =>
-        (c.textContent ?? '').replace(/\s+/g, ' ').trim()
-      );
+      const cells = Array.from(tr.cells, (cell) => tableCellText(cell, format));
       if (cells.length > 0) rows.push(cells);
     }
     return rows;
   };
 
   const handleCopyMarkdown = async () => {
-    const rows = extractRows();
+    const rows = extractRows('md');
     if (rows.length === 0) return;
     const header = `| ${rows[0].map((c) => c.replace(/\|/g, '\\|')).join(' | ')} |`;
     const sep = `| ${rows[0].map(() => '---').join(' | ')} |`;
     const body = rows.slice(1).map((r) => `| ${r.map((c) => c.replace(/\|/g, '\\|')).join(' | ')} |`);
-    await navigator.clipboard.writeText([header, sep, ...body].join('\n'));
-    setCopiedMode('md');
-    setTimeout(() => setCopiedMode(null), 1600);
+    await copy([header, sep, ...body].join('\n'), 'md');
   };
 
   const handleCopyCsv = async () => {
-    const rows = extractRows();
+    const rows = extractRows('csv');
     if (rows.length === 0) return;
     const csv = rows
       .map((r) =>
@@ -479,9 +554,7 @@ const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ chi
           .join(',')
       )
       .join('\n');
-    await navigator.clipboard.writeText(csv);
-    setCopiedMode('csv');
-    setTimeout(() => setCopiedMode(null), 1600);
+    await copy(csv, 'csv');
   };
 
   return (
@@ -499,6 +572,7 @@ const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ chi
           </button>
         </div>
       </div>
+      <MarkdownCopyFailure failed={copyFailed} />
       <div className="md-table-scroll">
         <table ref={tableRef}>{children}</table>
       </div>
@@ -508,22 +582,20 @@ const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ chi
 
 const CopyableBlockquote: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => {
   const quoteRef = useRef<HTMLQuoteElement>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy, copyFailed } = useMarkdownCopy<'quote'>();
 
   const handleCopy = async () => {
     const txt = quoteRef.current?.innerText?.trim() ?? '';
-    if (!txt) return;
-    await navigator.clipboard.writeText(txt);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    if (txt) await copy(txt, 'quote');
   };
 
   return (
     <div className="quote-wrap">
       <blockquote ref={quoteRef}>{children}</blockquote>
-      <button type="button" className="quote-copy-btn" onClick={handleCopy} title="引用文をコピー">
+      <button type="button" className="quote-copy-btn" onClick={handleCopy} title={copied ? '引用文をコピー済' : '引用文をコピー'}>
         {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
       </button>
+      <MarkdownCopyFailure failed={copyFailed} />
     </div>
   );
 });
@@ -575,6 +647,7 @@ const WorkspaceImage: React.FC<{
   src: string;
   alt?: string;
   messageStatus?: MessageRecord['status'];
+  markdownSource?: string;
   artifactContext?: MarkdownArtifactContext;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
 }> = React.memo(({ chatId, src, alt, messageStatus, artifactContext, onOpenArtifact }) => {
@@ -739,22 +812,36 @@ const WorkspaceImage: React.FC<{
     <img
       src={resolved.url}
       alt={alt ?? resolved.artifact.filename}
-      className="md-inline-img clickable"
+      className={onOpenArtifact ? 'md-inline-img clickable' : 'md-inline-img'}
       loading="lazy"
       decoding="async"
-      onClick={() => onOpenArtifact?.(resolved.artifact)}
+      role={onOpenArtifact ? 'button' : undefined}
+      tabIndex={onOpenArtifact ? 0 : undefined}
+      aria-label={onOpenArtifact ? `画像をプレビュー: ${alt || resolved.artifact.filename}` : undefined}
+      onClick={onOpenArtifact ? (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenArtifact(resolved.artifact);
+      } : undefined}
+      onKeyDown={onOpenArtifact ? (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenArtifact(resolved.artifact);
+      } : undefined}
     />
   );
 });
 
 export interface InteractiveUiContext {
-  renderDocument: (document: RichDocumentV1) => React.ReactNode;
+  renderDocument: (document: RichDocumentV1, chartRevisions?: readonly RichDocumentV1[]) => React.ReactNode;
 }
 
 interface MarkdownRenderContextValue {
   strictRich?: boolean;
   chatId?: string;
   messageStatus?: MessageRecord['status'];
+  markdownSource?: string;
   artifactContext?: MarkdownArtifactContext;
   richSvgAccounting?: RichSvgAccountingHook;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
@@ -765,8 +852,10 @@ const MarkdownRenderContext = React.createContext<MarkdownRenderContextValue>({
   onWorkspaceHref: () => {},
 });
 
-const MarkdownPre: React.FC<{ children?: React.ReactNode }> = React.memo(({ children }) => {
-  const { messageStatus, strictRich, richSvgAccounting } = useContext(MarkdownRenderContext);
+const MarkdownPre: React.FC<{ children?: React.ReactNode; node?: { position?: {
+  start: { offset?: number }; end: { offset?: number };
+}} }> = React.memo(({ children, node }) => {
+  const { messageStatus, markdownSource, strictRich, richSvgAccounting } = useContext(MarkdownRenderContext);
   const preId = useId();
   const first = Array.isArray(children) ? children[0] : children;
   if (React.isValidElement<{ className?: string; children?: React.ReactNode }>(first)) {
@@ -779,7 +868,17 @@ const MarkdownPre: React.FC<{ children?: React.ReactNode }> = React.memo(({ chil
       const scopedAccounting = richSvgAccounting
         ? { ...richSvgAccounting, scopePath: `${richSvgAccounting.scopePath}:mmd:${preId}` }
         : undefined;
-      return <MermaidBlock code={rawCode} streaming={isStreaming} strictRich={strictRich} richSvgAccounting={scopedAccounting} />;
+      const { start, end } = node?.position ?? {};
+      const fragment=typeof start?.offset==='number'&&typeof end?.offset==='number'
+        ? markdownSource?.slice(start.offset,end.offset) : undefined;
+      const lines=fragment?.split(/\r?\n/);
+      const fence=lines?.[0]?.trimStart().match(/^(`{3,}|~{3,})/);
+      const trailing=lines?.at(-1)?.replace(/^[\s>]+/, '').trimEnd() ?? '';
+      const closed=Boolean(fence&&lines!.length>1&&trailing.length>=fence[1].length&&
+        Array.from(trailing).every(ch=>ch===fence[1][0]));
+      const awaitingFence=isStreaming&&Boolean(fence)&&!closed;
+      return <MermaidBlock code={rawCode} streaming={awaitingFence} awaitingFence={awaitingFence}
+        zoomable={!strictRich} strictRich={strictRich} richSvgAccounting={scopedAccounting} />;
     }
     return <CodeBlock language={lang} code={rawCode} streaming={isStreaming} />;
   }
@@ -838,9 +937,7 @@ const MarkdownLink: React.FC<{ href?: string; children?: React.ReactNode }> = Re
                 el.id === decodedTarget ||
                 el.id === rawTarget ||
                 (normalizedTarget && el.id === normalizedTarget)
-            ) ??
-            document.getElementById(decodedTarget) ??
-            (normalizedTarget ? document.getElementById(normalizedTarget) : null);
+            );
           if (hit) {
             hit.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }
@@ -896,6 +993,7 @@ export interface MarkdownContentProps {
   content: string;
   chatId?: string;
   messageStatus?: MessageRecord['status'];
+  markdownSource?: string;
   artifactContext?: MarkdownArtifactContext;
   richSvgAccounting?: RichSvgAccountingHook;
   interactiveUi?: InteractiveUiContext;
@@ -1030,40 +1128,27 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
       ? (url: string, key: string) => (key === 'href' && isValidHttpUrl(url) ? url : '')
       : markdownUrlTransform;
 
-    if (!segments || (segments.length === 1 && segments[0].kind === 'markdown')) {
-      return (
-        <div className="md-body">
-          <MarkdownRenderContext.Provider value={contextValue}>
-            <ReactMarkdown
-              skipHtml={strictRich}
-              urlTransform={urlTransform}
-              remarkPlugins={REMARK_PLUGINS}
-              rehypePlugins={rehypePlugins}
-              components={MARKDOWN_COMPONENTS}
-            >
-              {content}
-            </ReactMarkdown>
-          </MarkdownRenderContext.Provider>
-        </div>
-      );
-    }
+    // Keep the same first Markdown subtree when the first declarative
+    // block arrives; a visible diagram's focus and zoom must not reset.
+    const renderSegments = segments ?? [{ kind: 'markdown' as const, text: content }];
 
     return (
       <div className="md-body">
         <MarkdownRenderContext.Provider value={contextValue}>
-          {segments.map((seg, idx) => {
+          {renderSegments.map((seg, idx) => {
             if (seg.kind === 'markdown') {
               return (
-                <ReactMarkdown
-                  key={`md_${idx}`}
-                  skipHtml={false}
-                  urlTransform={urlTransform}
-                  remarkPlugins={REMARK_PLUGINS}
-                  rehypePlugins={rehypePlugins}
-                  components={MARKDOWN_COMPONENTS}
-                >
-                  {seg.text}
-                </ReactMarkdown>
+                <MarkdownRenderContext.Provider key={`md_${idx}`} value={{...contextValue,markdownSource:seg.text}}>
+                  <ReactMarkdown
+                    skipHtml={strictRich}
+                    urlTransform={urlTransform}
+                    remarkPlugins={REMARK_PLUGINS}
+                    rehypePlugins={rehypePlugins}
+                    components={MARKDOWN_COMPONENTS}
+                  >
+                    {isStreaming && idx === renderSegments.length - 1 ? deferStreamingTableTail(seg.text) : seg.text}
+                  </ReactMarkdown>
+                </MarkdownRenderContext.Provider>
               );
             }
             if (seg.kind === 'ui_pending') {
@@ -1084,7 +1169,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
             }
             return (
               <React.Fragment key={seg.key}>
-                {interactiveUi!.renderDocument(seg.document)}
+                {interactiveUi!.renderDocument(seg.document, seg.chartRevisions)}
               </React.Fragment>
             );
           })}

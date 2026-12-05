@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   clampZoomScale,
   computeStepZoomScale,
@@ -16,8 +16,12 @@ export interface UnifiedViewerZoomShellProps {
   scrollClassName?: string;
   /** Whether the child fills the viewport height (e.g. HTML sandbox iframe) */
   fillViewportHeight?: boolean;
+  /** Optional more precise reset label for width-fit content. */
+  fitLabel?: string;
   /** Optional left-side toolbar controls rendered inside the zoom toolbar (never zoomed) */
   toolbarLeft?: React.ReactNode;
+  /** Opt-in Mermaid chrome: merge author controls with compact icon zoom controls. */
+  mermaidToolbar?: { surfaceHidden: boolean };
   /** Optional app controls/banners rendered ABOVE the zoomable content surface (never zoomed) */
   controlsTop?: React.ReactNode;
   /** Optional app controls/pagination rendered BELOW the zoomable content surface (never zoomed) */
@@ -43,7 +47,9 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
   contentKey,
   scrollClassName,
   fillViewportHeight = false,
+  fitLabel,
   toolbarLeft,
+  mermaidToolbar,
   controlsTop,
   controlsBottom,
   dragPanMode = 'modifier-or-surface',
@@ -53,6 +59,9 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const iframeGestureBasisRef = useRef<IframeGestureBasis | null>(null);
+  const mermaidScrollPosition = useRef({ left: 0, top: 0 });
+  const surfaceHidden = mermaidToolbar?.surfaceHidden ?? false;
+  const compactMermaid = Boolean(mermaidToolbar);
 
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
@@ -77,13 +86,20 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
 
   useEffect(() => {
     iframeGestureBasisRef.current = null;
+    mermaidScrollPosition.current = { left: 0, top: 0 };
     setScale(VIEWER_DEFAULT_SCALE);
     scrollRef.current?.scrollTo({ top: 0, left: 0 });
   }, [resetKey]);
 
+  // The source view hides only the diagram surface, never the shell. Restore
+  // its viewport once visible again; zero-sized hidden nodes are not measured.
+  useLayoutEffect(() => {
+    if (compactMermaid && !surfaceHidden) scrollRef.current?.scrollTo(mermaidScrollPosition.current);
+  }, [compactMermaid, surfaceHidden]);
+
   // Observe scroll viewport dimensions
   useEffect(() => {
-    if (!scrollEl) return;
+    if (!scrollEl || surfaceHidden) return;
     const measure = () => {
       const nextW = Math.max(0, Math.floor(scrollEl.clientWidth));
       const nextH = Math.max(0, Math.floor(scrollEl.clientHeight));
@@ -99,12 +115,12 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
     }
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, [scrollEl]);
+  }, [scrollEl, surfaceHidden]);
 
   // Observe unscaled inner content layout dimensions (offsetWidth/offsetHeight ignore CSS transform)
   useEffect(() => {
     const inner = innerRef.current;
-    if (!inner) return;
+    if (!inner || surfaceHidden) return;
     const measure = () => {
       const nextW = Math.max(0, Math.ceil(inner.offsetWidth));
       const nextH = Math.max(0, Math.ceil(inner.offsetHeight));
@@ -125,7 +141,7 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
       ro.observe(inner);
       return () => ro.disconnect();
     }
-  }, [resetKey, contentKey]);
+  }, [resetKey, contentKey, surfaceHidden]);
 
   const handleCommitScale = useCallback((nextScale: number) => {
     iframeGestureBasisRef.current = null;
@@ -283,41 +299,53 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
 
   return (
     <div className="viewer-zoom-wrap">
-      <div className="viewer-toolbar pdf-viewer-toolbar viewer-zoom-toolbar">
+      <div className={compactMermaid ? 'mermaid-toolbar viewer-zoom-toolbar' : 'viewer-toolbar pdf-viewer-toolbar viewer-zoom-toolbar'}
+        role={compactMermaid ? 'group' : undefined} aria-label={compactMermaid ? '図の操作' : undefined}>
         {toolbarLeft}
-        <div className="pdf-toolbar-group pdf-zoom-group">
+        <div className={compactMermaid ? 'mermaid-zoom-tools' : 'pdf-toolbar-group pdf-zoom-group'} hidden={surfaceHidden}>
           <button
             type="button"
-            className={`btn btn-secondary btn-xs ${isDefault ? 'active' : ''}`}
+            className={compactMermaid ? 'mermaid-tool' : `btn btn-secondary btn-xs ${isDefault ? 'active' : ''}`}
             onClick={handleResetFit}
-            title="画面サイズに合わせて表示"
+            title={fitLabel ?? "画面サイズに合わせて表示"}
+            aria-label={compactMermaid ? (fitLabel ?? '画面に合わせる') : undefined}
+            aria-pressed={compactMermaid ? isDefault : undefined}
           >
-            画面に合わせる
+            {compactMermaid ? <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 5v14m16-14v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3" /></svg> : (fitLabel ?? "画面に合わせる")}
           </button>
           <button
             type="button"
-            className="btn btn-secondary btn-xs pdf-zoom-step-btn"
-            aria-label="縮小"
+            className={compactMermaid ? "mermaid-tool" : "btn btn-secondary btn-xs pdf-zoom-step-btn"}
+            aria-label="縮小" title={compactMermaid ? '縮小' : undefined}
             onClick={() => applyStepZoom('out')}
           >
-            −
+            {compactMermaid ? <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 12h12" /></svg> : '−'}
           </button>
-          <span ref={setScaleBadgeEl} className="muted-xs pdf-scale-indicator">
+          <span ref={setScaleBadgeEl} className={compactMermaid ? 'mermaid-zoom-level' : 'muted-xs pdf-scale-indicator'}>
             {Math.round(scale * 100)}%
           </span>
           <button
             type="button"
-            className="btn btn-secondary btn-xs pdf-zoom-step-btn"
-            aria-label="拡大"
+            className={compactMermaid ? "mermaid-tool" : "btn btn-secondary btn-xs pdf-zoom-step-btn"}
+            aria-label="拡大" title={compactMermaid ? '拡大' : undefined}
             onClick={() => applyStepZoom('in')}
           >
-            ＋
+            {compactMermaid ? <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 12h12m-6-6v12" /></svg> : '＋'}
           </button>
         </div>
       </div>
       {controlsTop && <div className="viewer-controls-top">{controlsTop}</div>}
       <div
         ref={setScrollContainerRef}
+        hidden={surfaceHidden}
+        aria-label={compactMermaid ? 'Mermaid の図' : undefined}
+        role={compactMermaid ? 'group' : undefined}
+        onScroll={compactMermaid ? event => {
+          if (!surfaceHidden) {
+            const { scrollLeft: left, scrollTop: top } = event.currentTarget;
+            mermaidScrollPosition.current = { left, top };
+          }
+        } : undefined}
         style={containerSize.height > 0 ? ({ '--viewer-viewport-height': `${containerSize.height}px` } as React.CSSProperties) : undefined}
         className={`viewer-zoom-scroll content-zoom-surface${scrollClassName ? ` ${scrollClassName}` : ''}${showGrabCursor ? ' is-pannable' : ''}${isPanning ? ' is-panning' : ''}`}
         data-viewer-zoom-surface="true"

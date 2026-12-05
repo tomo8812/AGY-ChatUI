@@ -4,6 +4,8 @@ import { ApiError, api } from './api/client';
 import { SyncSocketClient, type WsConnectionStatus } from './api/ws';
 import { AgyOnboarding } from './components/AgyOnboarding';
 import { AuthScreen } from './components/AuthScreen';
+import { useVisualViewport } from './hooks/useVisualViewport';
+import { useStopRequests } from './hooks/useStopRequests';
 
 import type { WorkspaceMode } from './components/ArtifactWorkspace/types';
 
@@ -39,9 +41,10 @@ import {
   seedChatArtifacts,
   setViewerCacheUser,
 } from './utils/viewerCache';
+import { hasComposerDraft as hasDraftContent, readComposerDraft, readComposerRecoveries, writeComposerRecord, writeComposerRecoveries } from './utils/composerDraftStorage';
 import { newerMessage } from './utils/messageSnapshot';
 import { isBuiltinReadinessCode } from './utils/builtinReadiness';
-import { persistRecoveryAcknowledgement, wasRecoveryAcknowledged, type ComposerDraft } from './utils/recoveredDraft';
+import { persistRecoveryAcknowledgement, wasRecoveryAcknowledged, type ComposerDraft, type RecoveredComposerDraft } from './utils/recoveredDraft';
 import { readPendingPrompts, savePendingPrompts, SendOutcomeUnknownError, type PendingPrompt } from './utils/pendingPromptReceipt';
 import type {
   AgyLoginFlowState,
@@ -83,7 +86,8 @@ function applyThemeToDocument(theme: 'system' | 'light' | 'dark'): void {
   document.documentElement.dataset.theme = effective;
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', effective === 'dark' ? '#000000' : '#ffffff');
+    const canvas = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
+    if (canvas) metaTheme.setAttribute('content', canvas);
   }
 }
 
@@ -128,6 +132,8 @@ function upsertMessage(messages: LiveMessage[], incoming: MessageRecord): LiveMe
 
 export const App: React.FC = () => {
   const [bootstrapping, setBootstrapping] = useState(true);
+  const [bootstrapFailed, setBootstrapFailed] = useState(false);
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
   const [bootstrapMeta, setBootstrapMeta] = useState<Pick<
     BootstrapResponse,
     'userCount' | 'allowPublicSignup' | 'agyMode'
@@ -217,50 +223,78 @@ export const App: React.FC = () => {
     [setSessionRestoreErrorForChat]
   );
   const [sessionRecoveryBusy, setSessionRecoveryBusy] = useState(false);
+  type RecoveryQueues = Record<string, RecoveredComposerDraft[]>;
   const recoveredDraftSeqRef = useRef(0);
-  const [recoveredDraftsByChat, setRecoveredDraftsByChat] = useState<
-    Record<string, Array<ComposerDraft & { chatId: string; token: number }>>
-  >({});
-  const deletedDraftChatsRef = useRef<ReadonlySet<string>>(new Set());
-  const [deletedDraftChats, setDeletedDraftChats] = useState(deletedDraftChatsRef.current);
-  const forgetDeletedChatDrafts = useCallback((chatId: string) => {
-    if (deletedDraftChatsRef.current.has(chatId)) return;
-    const deleted = new Set(deletedDraftChatsRef.current).add(chatId);
+  const recoveryQueueStoreRef = useRef(new Map<string, RecoveryQueues>());
+  const unsavedRecoveryChatsRef = useRef(new Map<string, Set<string>>());
+  const [recoveredDraftsByOwner, setRecoveredDraftsByOwner] = useState<Record<string, RecoveryQueues>>({});
+  const recoveredDraftsByChat = user ? recoveredDraftsByOwner[user.id] : undefined;
+  const getRecoveryQueues = useCallback((ownerId: string) => {
+    const current = recoveryQueueStoreRef.current.get(ownerId);
+    if (current) return current;
+    const loaded = readComposerRecoveries(ownerId);
+    for (const items of Object.values(loaded)) {
+      for (const item of items) recoveredDraftSeqRef.current = Math.max(recoveredDraftSeqRef.current, item.token);
+    }
+    recoveryQueueStoreRef.current.set(ownerId, loaded);
+    return loaded;
+  }, []);
+  const publishRecoveryQueue = useCallback((ownerId: string, chatId: string, items: RecoveredComposerDraft[], saved: boolean) => {
+    const unsaved = unsavedRecoveryChatsRef.current.get(ownerId) ?? new Set<string>();
+    if (saved) unsaved.delete(chatId);
+    else unsaved.add(chatId);
+    if (unsaved.size) unsavedRecoveryChatsRef.current.set(ownerId, unsaved);
+    else unsavedRecoveryChatsRef.current.delete(ownerId);
+    const next = { ...getRecoveryQueues(ownerId) };
+    if (items.length) next[chatId] = items;
+    else delete next[chatId];
+    recoveryQueueStoreRef.current.set(ownerId, next);
+    setRecoveredDraftsByOwner((previous) => ({ ...previous, [ownerId]: next }));
+  }, [getRecoveryQueues]);
+  useEffect(() => {
+    if (!user?.id) return;
+    const ownerId = user.id;
+    const queues = getRecoveryQueues(ownerId);
+    setRecoveredDraftsByOwner((previous) => ({ ...previous, [ownerId]: queues }));
+  }, [getRecoveryQueues, user?.id]);
+  const deletedDraftChatsRef = useRef(new Map<string, ReadonlySet<string>>());
+  const [deletedDraftChatsByOwner, setDeletedDraftChatsByOwner] = useState(deletedDraftChatsRef.current);
+  const deletedDraftChats = user ? deletedDraftChatsByOwner.get(user.id) : undefined;
+  const forgetDeletedChatDrafts = useCallback((chatId: string, ownerId = userIdRef.current) => {
+    if (!ownerId) return;
+    const saved = writeComposerRecord(ownerId, chatId, undefined, []);
+    publishRecoveryQueue(ownerId, chatId, [], saved);
+    const previous = deletedDraftChatsRef.current.get(ownerId);
+    if (previous?.has(chatId)) return;
+    const deleted = new Map(deletedDraftChatsRef.current).set(ownerId, new Set(previous).add(chatId));
     deletedDraftChatsRef.current = deleted;
-    setDeletedDraftChats(deleted);
-    setRecoveredDraftsByChat((prev) => {
-      if (!prev[chatId]) return prev;
-      const next = { ...prev };
-      delete next[chatId];
-      return next;
-    });
-  }, []);
-  const queueRecoveredDraft = useCallback((
-    targetChatId: string,
-    draft: ComposerDraft
-  ) => {
-    if (deletedDraftChatsRef.current.has(targetChatId)) return;
-    const item = { ...draft, chatId: targetChatId, token: ++recoveredDraftSeqRef.current };
-    setRecoveredDraftsByChat((prev) => {
-      const current = prev[targetChatId] ?? [];
-      if (draft.recoveryEventId && current.some((other) => other.recoveryEventId === draft.recoveryEventId)) return prev;
-      return { ...prev, [targetChatId]: [...current, item] };
-    });
-  }, []);
-  const consumeRecoveredDraft = useCallback((targetChatId: string, token: number) => {
-    setRecoveredDraftsByChat((prev) => {
-      const existing = prev[targetChatId];
-      if (!existing || !existing.some((item) => item.token === token)) return prev;
-      const remaining = existing.filter((item) => item.token !== token);
-      const next = { ...prev };
-      if (remaining.length === 0) {
-        delete next[targetChatId];
-      } else {
-        next[targetChatId] = remaining;
-      }
-      return next;
-    });
-  }, []);
+    setDeletedDraftChatsByOwner(deleted);
+  }, [publishRecoveryQueue]);
+  const queueRecoveredDraft = useCallback((ownerId: string, chatId: string, draft: ComposerDraft) => {
+    if (deletedDraftChatsRef.current.get(ownerId)?.has(chatId) || !hasDraftContent(draft)) return;
+    const waiting = getRecoveryQueues(ownerId)[chatId] ?? [];
+    if (draft.recoveryEventId && waiting.some((item) => item.recoveryEventId === draft.recoveryEventId)) return;
+    const next = [...waiting, { ...draft, chatId, token: ++recoveredDraftSeqRef.current }];
+    publishRecoveryQueue(ownerId, chatId, next, writeComposerRecoveries(ownerId, chatId, next));
+  }, [getRecoveryQueues, publishRecoveryQueue]);
+  const consumeRecoveredDraft = useCallback((ownerId: string, chatId: string, token: number) => {
+    const waiting = getRecoveryQueues(ownerId)[chatId];
+    if (!waiting?.some((item) => item.token === token)) return;
+    const next = waiting.filter((item) => item.token !== token);
+    publishRecoveryQueue(ownerId, chatId, next, writeComposerRecoveries(ownerId, chatId, next));
+  }, [getRecoveryQueues, publishRecoveryQueue]);
+  const swapRecoveredDraft = useCallback((ownerId: string, chatId: string, token: number, draft: ComposerDraft): boolean => {
+    const waiting = getRecoveryQueues(ownerId)[chatId] ?? [];
+    const selected = waiting.find((item) => item.token === token);
+    if (!selected || deletedDraftChatsRef.current.get(ownerId)?.has(chatId)) return false;
+    const remaining = waiting.filter((item) => item.token !== token);
+    if (hasDraftContent(draft)) remaining.push({ ...draft, chatId, token: ++recoveredDraftSeqRef.current });
+    const adopted = { text: selected.text, attachments: selected.attachments, recoveryEventId: selected.recoveryEventId, projectId: selected.projectId };
+    if (!writeComposerRecord(ownerId, chatId, adopted, remaining)) return false;
+    publishRecoveryQueue(ownerId, chatId, remaining, true);
+    if (chatId === '__new__' && userIdRef.current === ownerId) setDraftProjectId(adopted.projectId ?? null);
+    return true;
+  }, [getRecoveryQueues, publishRecoveryQueue]);
   const acknowledgedRecoveriesRef = useRef(new Map<string, Set<string>>());
   const acknowledgeRecovery = useCallback((ownerId: string, eventId: string | undefined) => {
     if (!eventId) return;
@@ -270,9 +304,7 @@ export const App: React.FC = () => {
     acknowledgedRecoveriesRef.current.set(ownerId, ids);
     persistRecoveryAcknowledgement(ownerId, eventId);
   }, []);
-  const discardRecoveredDraft = useCallback((eventId: string) => {
-    if (userIdRef.current) acknowledgeRecovery(userIdRef.current, eventId);
-  }, [acknowledgeRecovery]);
+
   const pendingSendStoreRef = useRef(new Map<string, PendingPrompt[]>());
   const sendingPromptIdsRef = useRef(new Set<string>());
   const unsavedPendingOwnersRef = useRef(new Set<string>());
@@ -331,7 +363,7 @@ export const App: React.FC = () => {
   }, [acknowledgeRecovery, messages, pendingSendsByOwner, publishPendingPrompts, recordPendingPrompt, user?.id]);
   useEffect(() => {
     const warnIfUnsaved = (event: BeforeUnloadEvent) => {
-      if (!user?.id || !unsavedPendingOwnersRef.current.has(user.id)) return;
+      if (!user?.id || (!unsavedPendingOwnersRef.current.has(user.id) && !unsavedRecoveryChatsRef.current.has(user.id))) return;
       event.preventDefault();
       event.returnValue = '';
     };
@@ -391,10 +423,6 @@ export const App: React.FC = () => {
   pendingElicitationsRef.current = pendingElicitations;
   const draftCreatedChatRef = useRef<ChatRecord | null>(null);
   draftCreatedChatRef.current = draftCreatedChat;
-  const sessionOptionsRef = useRef<ParsedSessionOptions | null>(null);
-  sessionOptionsRef.current = sessionOptions;
-  const userOptionsRef = useRef<ParsedSessionOptions | null>(null);
-  userOptionsRef.current = userOptions;
   const chatSwitchSeqRef = useRef<number>(0);
   const urlHydratedUserIdRef = useRef<string | null>(null);
   const effectiveProjectIdRef = useRef<string | null>(null);
@@ -402,7 +430,6 @@ export const App: React.FC = () => {
   const selectedEffortValueRef = useRef<string>('');
   const skipNextLoadChatIdRef = useRef<string | null>(null);
   const localNotifiedRunsRef = useRef<Set<string>>(new Set());
-  const locallyCancelledRunIdsRef = useRef<Set<string>>(new Set());
   const receivedPushTagsRef = useRef<Set<string>>(new Set());
   const pushServerSyncedRef = useRef<boolean>(false);
   const pushFallbackTimersRef = useRef<Map<string, number>>(new Map());
@@ -412,14 +439,31 @@ export const App: React.FC = () => {
   const lastHealthCheckRef = useRef<number>(0);
   const quotaRef = useRef<QuotaSnapshotRecord | null>(null);
   quotaRef.current = quota;
-  const quotaRefreshingRef = useRef(false);
+  const quotaRefreshingRef = useRef<object | null>(null);
+  const quotaScopeRef = useRef({ key: '' });
+  const profileRevisionRef = useRef<{ ownerId: string; updatedAt: number } | null>(null);
+  const localSavedModelRef = useRef<{ ownerId: string; modelId: string } | null>(null);
   const agyAuthRef = useRef(false);
   agyAuthRef.current = agyProfile?.authStatus === 'authenticated';
   const prevAgyAuthRef = useRef(false);
   const preferencesRef = useRef<UserPreferences | null>(null);
   preferencesRef.current = preferences;
+  const lastObservedChatRevision = useRef(new Map<string, number>());
+  const acceptPreferences = useCallback((next: UserPreferences) => {
+    if (preferencesRef.current?.userId === next.userId && preferencesRef.current.updatedAt > next.updatedAt) return false;
+    preferencesRef.current = next;
+    setPreferences(next);
+    return true;
+  }, []);
+
   const userIdRef = useRef<string | null>(null);
   userIdRef.current = user?.id ?? null;
+  const getCurrentOwner = useCallback(() => userIdRef.current, []);
+  const stopRequests = useStopRequests(getCurrentOwner);
+  const clearStopRequests = stopRequests.clear;
+  const confirmStoppedRun = stopRequests.finish;
+  const reconcileStoppedRun = stopRequests.reconcile;
+
 
   const wsRef = useRef<SyncSocketClient | null>(null);
   const isReplayingHelloRef = useRef(false);
@@ -511,12 +555,19 @@ export const App: React.FC = () => {
     []
   );
 
+  const uploadingChatIdsRef = useRef(new Set<string>());
   const cleanupEmptyDraftChat = useCallback(() => {
     const draftChat = draftCreatedChatRef.current;
     if (!draftChat) return;
     draftCreatedChatRef.current = null;
     setDraftCreatedChat(null);
     const ownerId = userIdRef.current;
+    if (uploadingChatIdsRef.current.has(draftChat.id) || (ownerId && readComposerDraft(ownerId, draftChat.id))) {
+      // An attachment can materialize a chat before its first sent message.
+      // Retain the server-side files and keep this draft reachable this session.
+      setChats((prev) => prev.some((item) => item.id === draftChat.id) ? prev : [draftChat, ...prev]);
+      return;
+    }
     if (ownerId && pendingSendStoreRef.current.get(ownerId)?.some((item) => item.chatId === draftChat.id)) {
       return; // An unacknowledged turn still needs this exact owning chat for a safe replay.
     }
@@ -547,37 +598,56 @@ export const App: React.FC = () => {
     []
   );
 
-  const triggerQuotaRefresh = useCallback(async (auto: boolean, minAgeMs = 5 * 60 * 1000) => {
-    if (quotaRefreshingRef.current) return;
-    if (auto) {
-      const cur = quotaRef.current;
-      if (cur && cur.fetchedAt > 0 && cur.status === 'ok' && Date.now() - cur.fetchedAt < minAgeMs) {
-        return;
-      }
-    }
-    quotaRefreshingRef.current = true;
-    setQuotaRefreshing(true);
-    if (!auto) {
+  const applyAgyProfile = useCallback((profile: AgyProfile | null) => {
+    const prior = profileRevisionRef.current;
+    if (profile && prior?.ownerId === profile.userId && profile.updatedAt < prior.updatedAt) return;
+    profileRevisionRef.current = profile ? { ownerId: profile.userId, updatedAt: profile.updatedAt } : null;
+    const key = profile ? JSON.stringify([profile.userId, profile.authStatus, profile.authMethod, profile.accountLabel, profile.updatedAt]) : '';
+    if (key !== quotaScopeRef.current.key) {
+      quotaScopeRef.current = { key };
+      quotaRefreshingRef.current = null;
+      quotaRef.current = null;
+      setQuota(null);
       setQuotaError(null);
-    }
-    try {
-      const res = await api.refreshQuota(auto, auto ? minAgeMs : undefined);
-      quotaRef.current = res.quota;
-      setQuota(res.quota);
-      setQuotaError(null);
-    } catch (err) {
-      if (!auto) {
-        setQuotaError(
-          err instanceof ApiError
-            ? err.message
-            : '利用枠の更新に失敗しました。通信状態を確認して再試行してください。'
-        );
-      }
-    } finally {
-      quotaRefreshingRef.current = false;
       setQuotaRefreshing(false);
     }
+    setAgyProfile(profile);
   }, []);
+
+  const showQuota = useCallback((snapshot: QuotaSnapshotRecord | null) => {
+    if (snapshot && (snapshot.userId !== userIdRef.current ||
+      (quotaRef.current?.fetchedAt ?? 0) > snapshot.fetchedAt)) return;
+    quotaRef.current = snapshot;
+    setQuota(snapshot);
+  }, []);
+
+  const triggerQuotaRefresh = useCallback(async (auto: boolean, minAgeMs = 5 * 60 * 1000) => {
+    const ownerId = userIdRef.current;
+    if (!ownerId || !agyAuthRef.current || quotaRefreshingRef.current) return;
+    const cur = quotaRef.current;
+    if (auto && cur && cur.fetchedAt > 0 && cur.status === 'ok' && Date.now() - cur.fetchedAt < minAgeMs) return;
+    const request = {};
+    const scope = quotaScopeRef.current;
+    const isCurrent = () => quotaRefreshingRef.current === request && quotaScopeRef.current === scope && userIdRef.current === ownerId;
+    quotaRefreshingRef.current = request;
+    setQuotaRefreshing(true);
+    if (!auto) setQuotaError(null);
+    try {
+      const res = await api.refreshQuota(auto, auto ? minAgeMs : undefined);
+      if (!isCurrent()) return;
+      showQuota(res.quota);
+      setQuotaError(res.quota.status === 'ok' ? null : res.quota.errorMessage ?? '利用枠を確認できませんでした。');
+    } catch {
+      if (isCurrent()) {
+        setQuotaError('利用枠を更新できませんでした。通信を確認して再試行してください。');
+      }
+    } finally {
+      if (quotaRefreshingRef.current === request) {
+        quotaRefreshingRef.current = null;
+        setQuotaRefreshing(false);
+      }
+    }
+  }, [showQuota]);
 
   const loadSkillsList = useCallback(async (projectId?: string | null, chatId?: string | null) => {
     try {
@@ -592,22 +662,25 @@ export const App: React.FC = () => {
   }, []);
 
   const loadWorkspaceLists = useCallback(async () => {
+    const ownerId = userIdRef.current;
+    const scope = quotaScopeRef.current;
     const [chatsRes, projRes, quotaRes] = await Promise.all([
       api.listChats(),
       api.listProjects(),
       api.getQuota(),
     ]);
+    if (userIdRef.current !== ownerId || quotaRes.quota.userId !== ownerId ||
+      chatsRes.chats.some(chat => chat.userId !== ownerId)) return;
     setChats(chatsRes.chats);
     setProjects(projRes.projects);
-    quotaRef.current = quotaRes.quota;
-    setQuota(quotaRes.quota);
+    if (scope === quotaScopeRef.current) showQuota(quotaRes.quota);
     if (
       agyAuthRef.current &&
       (!quotaRes.quota.fetchedAt || Date.now() - quotaRes.quota.fetchedAt >= 10_000)
     ) {
       void triggerQuotaRefresh(true, 10_000);
     }
-  }, [triggerQuotaRefresh]);
+  }, [triggerQuotaRefresh, showQuota]);
 
   const loadChatDetail = useCallback(async (chatId: string) => {
     const ownerId = userIdRef.current;
@@ -624,6 +697,7 @@ export const App: React.FC = () => {
       if (userIdRef.current !== ownerId) return;
       if (ownerId && err instanceof ApiError && err.status === 404 && err.code === 'NOT_FOUND') {
         markPendingPromptChatUnavailable(ownerId, chatId);
+        forgetDeletedChatDrafts(chatId, ownerId);
       }
       if (activeChatIdRef.current === chatId) {
         setChatLoadError(
@@ -634,7 +708,7 @@ export const App: React.FC = () => {
       }
       return;
     }
-    if (userIdRef.current !== ownerId) return;
+    if (userIdRef.current !== ownerId || detail.chat.userId !== ownerId) return;
     const userSeq = detail.builtinReadinessUserSeq;
     const seen = builtinReadinessUserSeqRef.current.get(chatId) ?? -1;
     const checked = typeof userSeq === 'number' && Number.isSafeInteger(userSeq);
@@ -649,6 +723,9 @@ export const App: React.FC = () => {
     if (activeChatIdRef.current !== chatId) return;
     setChatLoadError(null);
     seedChatArtifacts(chatId, detail.artifacts);
+    if (ownerId && detail.messages.length === 0 && readComposerDraft(ownerId, chatId)) {
+      setChats((prev) => prev.some((item) => item.id === chatId) ? prev : [detail.chat, ...prev]);
+    }
     setMessages((prev) => {
       if (prev.length === 0) return detail.messages;
       const prevById = new Map(prev.map((m) => [m.id, m]));
@@ -713,144 +790,14 @@ export const App: React.FC = () => {
     setChats((prev) =>
       prev.map((c) => (c.id === chatId ? { ...detail.chat, activeRun: detail.activeRun } : c))
     );
-  }, [markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat]);
+  }, [markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, forgetDeletedChatDrafts]);
 
   // Isolate viewer caches strictly per authenticated WebUser
   useEffect(() => {
     setViewerCacheUser(user?.id ?? null);
   }, [user?.id]);
 
-  // Sync CSS --app-vh & data-keyboard-open with iPhone visualViewport
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    let baseHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
-    let blurTimer: number | undefined;
-    let resumeTimer1: number | undefined;
-    let resumeTimer2: number | undefined;
-    let rafId: number | undefined;
-    let lastAppliedVh: number | null = null;
-    let lastAppliedVvTop: number | null = null;
-    let lastAppliedKeyboardOpen: boolean | null = null;
-
-    const applyViewport = () => {
-      rafId = undefined;
-      const vv = window.visualViewport;
-      const vvHeight = vv ? Math.round(vv.height) : window.innerHeight;
-      const vvTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-      const isPinchZoomed = Boolean(vv && vv.scale > 1.02);
-      const activeEl = document.activeElement;
-      const isTextFocused =
-        activeEl instanceof HTMLElement &&
-        (activeEl.tagName === 'TEXTAREA' ||
-          activeEl.isContentEditable ||
-          (activeEl.tagName === 'INPUT' &&
-            !['checkbox', 'radio', 'file', 'button', 'submit', 'reset'].includes(
-              (activeEl as HTMLInputElement).type
-            )));
-
-      // On iOS Safari/PWA, returning from another app where the keyboard was open can leave
-      // visualViewport.height stuck at the keyboard-shrunk height even though no input is focused.
-      // When no text input is focused (and not pinch-zoomed), trust full window.innerHeight.
-      const effectiveVh =
-        !isTextFocused && !isPinchZoomed ? Math.max(window.innerHeight, vvHeight) : vvHeight;
-      const effectiveVvTop = !isTextFocused && !isPinchZoomed ? 0 : vvTop;
-
-      if (!isTextFocused) {
-        baseHeight = effectiveVh;
-      }
-      const vhChanged = lastAppliedVh !== effectiveVh;
-      if (vhChanged) {
-        lastAppliedVh = effectiveVh;
-        document.documentElement.style.setProperty('--app-vh', `${effectiveVh}px`);
-      }
-      if (lastAppliedVvTop !== effectiveVvTop) {
-        lastAppliedVvTop = effectiveVvTop;
-        document.documentElement.style.setProperty('--app-vv-top', `${effectiveVvTop}px`);
-      }
-      const heightDrop = Math.max(window.innerHeight - effectiveVh, baseHeight - effectiveVh);
-      const isMobileLayout = document.documentElement.dataset.layoutMode === 'mobile';
-      const keyboardOpen = isMobileLayout && isTextFocused && heightDrop > 120;
-      // Only the fixed chat shell owns its viewport and should suppress document
-      // scrolling. Auth is a normal scrolling page: resetting its scroll while a
-      // text input blurs can move the submit button between pointer down and up.
-      const hasFixedChatShell = document.querySelector('#root > .app-shell') !== null;
-      const keyboardStateChanged = lastAppliedKeyboardOpen !== keyboardOpen;
-      if (keyboardStateChanged) {
-        lastAppliedKeyboardOpen = keyboardOpen;
-        if (keyboardOpen) {
-          document.documentElement.dataset.keyboardOpen = 'true';
-        } else {
-          delete document.documentElement.dataset.keyboardOpen;
-        }
-      }
-      if (hasFixedChatShell && (
-        (keyboardOpen && vv && vv.offsetTop > 0) ||
-        (!isTextFocused && !isPinchZoomed && (window.scrollY > 0 || (vv && vv.offsetTop > 0)))
-      )) {
-        window.scrollTo(0, 0);
-      }
-      if (
-        keyboardOpen &&
-        (vhChanged || keyboardStateChanged) &&
-        activeEl instanceof HTMLElement &&
-        activeEl.closest('.modal-card')
-      ) {
-        window.requestAnimationFrame(() => {
-          if (document.activeElement === activeEl) {
-            activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          }
-        });
-      }
-    };
-
-    const scheduleViewportUpdate = () => {
-      if (rafId !== undefined) return;
-      rafId = window.requestAnimationFrame(applyViewport);
-    };
-
-    const onFocusOut = () => {
-      if (blurTimer !== undefined) window.clearTimeout(blurTimer);
-      blurTimer = window.setTimeout(scheduleViewportUpdate, 60);
-    };
-
-    const onAppResume = () => {
-      if (document.visibilityState === 'hidden') return;
-      scheduleViewportUpdate();
-      if (resumeTimer1 !== undefined) window.clearTimeout(resumeTimer1);
-      if (resumeTimer2 !== undefined) window.clearTimeout(resumeTimer2);
-      resumeTimer1 = window.setTimeout(scheduleViewportUpdate, 120);
-      resumeTimer2 = window.setTimeout(scheduleViewportUpdate, 350);
-    };
-
-    applyViewport();
-    const vv = window.visualViewport;
-    vv?.addEventListener('resize', scheduleViewportUpdate);
-    vv?.addEventListener('scroll', scheduleViewportUpdate);
-    window.addEventListener('resize', scheduleViewportUpdate);
-    window.addEventListener('focusin', scheduleViewportUpdate);
-    window.addEventListener('focusout', onFocusOut);
-    window.addEventListener('pageshow', onAppResume);
-    window.addEventListener('focus', onAppResume);
-    document.addEventListener('visibilitychange', onAppResume);
-
-    return () => {
-      if (blurTimer !== undefined) window.clearTimeout(blurTimer);
-      if (resumeTimer1 !== undefined) window.clearTimeout(resumeTimer1);
-      if (resumeTimer2 !== undefined) window.clearTimeout(resumeTimer2);
-      if (rafId !== undefined) window.cancelAnimationFrame(rafId);
-      vv?.removeEventListener('resize', scheduleViewportUpdate);
-      vv?.removeEventListener('scroll', scheduleViewportUpdate);
-      window.removeEventListener('resize', scheduleViewportUpdate);
-      window.removeEventListener('focusin', scheduleViewportUpdate);
-      window.removeEventListener('focusout', onFocusOut);
-      window.removeEventListener('pageshow', onAppResume);
-      window.removeEventListener('focus', onAppResume);
-      document.removeEventListener('visibilitychange', onAppResume);
-      document.documentElement.style.removeProperty('--app-vh');
-      document.documentElement.style.removeProperty('--app-vv-top');
-      delete document.documentElement.dataset.keyboardOpen;
-    };
-  }, []);
+  useVisualViewport();
 
   // Theme sync
   useEffect(() => {
@@ -872,6 +819,7 @@ export const App: React.FC = () => {
       try {
         const res = await api.bootstrap();
         if (!active) return;
+        if (!Number.isSafeInteger(res.userCount) || res.userCount < 0) throw new Error('INVALID_BOOTSTRAP');
         if (res.buildId) {
           initialBuildIdRef.current = res.buildId;
         }
@@ -890,14 +838,17 @@ export const App: React.FC = () => {
           agyMode: res.agyMode,
         });
         if (res.authenticated && res.user) {
+          setDraftProjectId(readComposerDraft(res.user.id, '__new__')?.projectId ?? null);
           setUser(res.user);
-          setAgyProfile(res.agyProfile);
+          applyAgyProfile(res.agyProfile);
           setPreferences(res.preferences);
           setLoginFlow(res.loginFlow);
           setSandboxStatus(res.sandbox ?? null);
         } else {
           setSandboxStatus(null);
         }
+      } catch {
+        if (active) setBootstrapFailed(true);
       } finally {
         if (active) setBootstrapping(false);
       }
@@ -906,7 +857,7 @@ export const App: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [bootstrapAttempt, applyAgyProfile]);
 
   // Periodic + focus-based backend build check & PWA Service Worker update notification
   useEffect(() => {
@@ -940,11 +891,18 @@ export const App: React.FC = () => {
   }, [notifyDetectedBuild]);
 
   // Auto-reload safely when a new build is detected and no work is in progress
-  const hasRecoveredDrafts = Object.values(recoveredDraftsByChat).some((drafts) => drafts?.length);
+  const hasRecoveredDrafts = Object.values(recoveredDraftsByChat ?? {}).some((drafts) => drafts?.length);
   const hasUnsettledPrompt = sendingPromptCount > 0 || Boolean(user && (
     unsavedPendingOwnersRef.current.has(user.id) ||
     pendingSendsByOwner[user.id]?.some((prompt) => !prompt.chatUnavailable)
   ));
+  const updateWaitReasons = [
+    (hasComposerDraft || hasRecoveredDrafts) && '未送信の下書き',
+    hasUnsettledPrompt && '送信結果の確認',
+    (hasProjectWork || hasWorkspaceWork) && '編集中のファイルやプロジェクト',
+    activeRun && '処理中の回答',
+    (settingsOpen || skillsModalScope || mcpModalMode) && '開いている設定',
+  ].filter(Boolean).join('、');
   const isSafeToReload =
     Boolean(user) &&
     !hasComposerDraft &&
@@ -1023,19 +981,18 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!user || urlHydratedUserIdRef.current !== user.id) return;
     const url = new URL(window.location.href);
-    const isEphemeralDraft = Boolean(activeChatId && draftCreatedChat?.id === activeChatId);
-    const desiredChatId = activeChatId && !isEphemeralDraft ? activeChatId : null;
+    const desiredChatId = activeChatId;
     const currentParam = url.searchParams.get('chatId');
     if (desiredChatId) {
       if (currentParam !== desiredChatId) {
         url.searchParams.set('chatId', desiredChatId);
         window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       }
-    } else if (currentParam !== null && !isEphemeralDraft) {
+    } else if (currentParam !== null) {
       url.searchParams.delete('chatId');
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
     }
-  }, [user?.id, activeChatId, draftCreatedChat?.id]);
+  }, [user?.id, activeChatId]);
 
   useEffect(() => {
     const onOpenChat = (e: Event) => {
@@ -1142,19 +1099,31 @@ export const App: React.FC = () => {
     }
 
     let active = true;
-    void api
-      .getAgyOptions(preferencesRef.current?.defaultModelId ?? null)
-      .then((res) => {
-        if (!active) return;
-        if (res.builtinReadinessError || res.sessionOptions) {
-          setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
-        }
-        if (res.sessionOptions) setUserOptions(res.sessionOptions);
-      })
-      .catch((error: unknown) => {
-        const readiness = builtinReadinessFrom(error);
-        if (active && readiness) setUserBuiltinReadinessError(readiness);
-      });
+    const ownerId = user.id;
+    const scope = quotaScopeRef.current;
+    const modelId = preferences?.defaultModelId ?? null;
+    const isCurrent = () => active && userIdRef.current === ownerId &&
+      quotaScopeRef.current === scope && (preferencesRef.current?.defaultModelId ?? null) === modelId;
+    const reportUnverified = () => {
+      const saved = localSavedModelRef.current;
+      if (saved?.ownerId === ownerId && saved.modelId === modelId && !activeChatIdRef.current) {
+        setActionError('既定のモデルを保存しました。利用できるか確認できませんでした。');
+      }
+    };
+    void api.getAgyOptions(modelId).then((res) => {
+      if (!isCurrent()) return;
+      setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
+      if (res.sessionOptions) setUserOptions(res.sessionOptions);
+      else if (!res.builtinReadinessError) reportUnverified();
+    }).catch((error: unknown) => {
+      if (!isCurrent()) return;
+      const readiness = builtinReadinessFrom(error);
+      if (readiness) setUserBuiltinReadinessError(readiness);
+      else reportUnverified();
+    }).finally(() => {
+      const saved = localSavedModelRef.current;
+      if (isCurrent() && saved?.ownerId === ownerId && saved.modelId === modelId) localSavedModelRef.current = null;
+    });
 
     if (justAuthenticated) {
       void triggerQuotaRefresh(true, 10_000);
@@ -1178,7 +1147,7 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
       window.removeEventListener('focus', onVisibilityOrFocus);
     };
-  }, [user?.id, isAgyAuthenticated, triggerQuotaRefresh]);
+  }, [user?.id, isAgyAuthenticated, agyProfile?.updatedAt, preferences?.defaultModelId, triggerQuotaRefresh]);
 
   // Load detail when switching active chat
   useEffect(() => {
@@ -1215,6 +1184,7 @@ export const App: React.FC = () => {
   }, [hasDeltaGap, activeChatId, loadChatDetail]);
 
   const handleDurableEvent = useCallback((evt: SyncEventEnvelope) => {
+    if (evt.userId !== userIdRef.current) return;
     const p = evt.payload;
     const curChatId = activeChatIdRef.current;
 
@@ -1226,17 +1196,17 @@ export const App: React.FC = () => {
       }
       case 'agy.auth_changed': {
         const prof = p.profile as AgyProfile | undefined;
-        if (prof) setAgyProfile(prof);
+        if (prof) applyAgyProfile(prof);
         break;
       }
       case 'preferences.updated': {
         const prefs = p.preferences as UserPreferences | undefined;
-        if (prefs) setPreferences(prefs);
+        if (prefs?.userId === evt.userId) acceptPreferences(prefs);
         break;
       }
       case 'quota.updated': {
         const q = p.quota as QuotaSnapshotRecord | undefined;
-        if (q) setQuota(q);
+        if (q) showQuota(q);
         break;
       }
       case 'project.created':
@@ -1262,7 +1232,11 @@ export const App: React.FC = () => {
           setChats((prev) =>
             prev.map((c) => (c.projectId === projectId ? { ...c, projectId: null } : c))
           );
-          setDraftProjectId((prev) => (prev === projectId ? null : prev));
+          if (draftProjectIdRef.current === projectId) {
+            // Keep the original scope. POST /chats also rejects a stale project
+            // so this draft can never be sent silently to an ordinary chat.
+            setActionError('下書きのプロジェクトは削除されました。本文をコピーしてから別のチャットを開いてください。');
+          }
         }
         break;
       }
@@ -1277,6 +1251,13 @@ export const App: React.FC = () => {
       }
       case 'chat.updated': {
         const chat = p.chat as ChatRecord | undefined;
+        if (chat) {
+          lastObservedChatRevision.current.set(chat.id, Math.max(lastObservedChatRevision.current.get(chat.id) ?? 0, chat.updatedAt));
+          if (lastObservedChatRevision.current.size > 200) {
+            lastObservedChatRevision.current.delete(lastObservedChatRevision.current.keys().next().value!);
+          }
+        }
+
         const opts = p.sessionOptions as ParsedSessionOptions | undefined;
         if (chat) {
           setChats((prev) => prev.map((c) => (c.id === chat.id ? { ...c, ...chat } : c)));
@@ -1336,7 +1317,7 @@ export const App: React.FC = () => {
         if (chatId) {
           const ownerId = userIdRef.current;
           if (ownerId === evt.userId) markPendingPromptChatUnavailable(ownerId, chatId);
-          forgetDeletedChatDrafts(chatId);
+          forgetDeletedChatDrafts(chatId, evt.userId);
           setBuiltinReadinessErrorForChat(chatId, null);
           invalidateChatViewerCache(chatId);
           setViewerArtifact((cur) => (cur?.chatId === chatId ? null : cur));
@@ -1465,8 +1446,9 @@ export const App: React.FC = () => {
           const outstanding = pendingSendStoreRef.current.get(ownerId) ?? readPendingPrompts(ownerId);
           if (!recoveryEventId || (!acknowledgedRecoveriesRef.current.get(ownerId)?.has(recoveryEventId) &&
             !wasRecoveryAcknowledged(ownerId, recoveryEventId) &&
+            readComposerDraft(ownerId, evt.chatId)?.recoveryEventId !== recoveryEventId &&
             !outstanding.some((item) => item.recoveryEventId === recoveryEventId))) {
-            queueRecoveredDraft(evt.chatId, {
+            queueRecoveredDraft(ownerId, evt.chatId, {
               text: typeof unsentInput.text === 'string' ? unsentInput.text : '',
               attachments: Array.isArray(unsentInput.attachments) ? unsentInput.attachments : [],
               recoveryEventId,
@@ -1481,12 +1463,8 @@ export const App: React.FC = () => {
           Math.abs(Date.now() - evt.createdAt) < 60_000;
 
         if (run) {
-          if (isForegroundLive && run.status === 'cancelled') {
-            if (!locallyCancelledRunIdsRef.current.has(run.id)) {
-              triggerHaptic('stop', hapticOn);
-            }
-          }
-          locallyCancelledRunIdsRef.current.delete(run.id);
+          confirmStoppedRun(run);
+          if (isForegroundLive && run.status === 'cancelled') triggerHaptic('stop', hapticOn);
         }
 
         if (run && run.status !== 'cancelled') {
@@ -1602,7 +1580,7 @@ export const App: React.FC = () => {
             (evt.chatId === curChatId &&
               (pendingPermissionsRef.current.some((x) => x.runId === perm.runId) ||
                 pendingElicitationsRef.current.some((x) => x.runId === perm.runId)));
-          if (!stillPendingForRun) {
+          if (p.resumeRun !== false && !stillPendingForRun) {
             setChats((prev) =>
               prev.map((c) =>
                 c.id === perm.chatId &&
@@ -1693,7 +1671,7 @@ export const App: React.FC = () => {
               evt.chatId === curChatId &&
               (pendingPermissionsRef.current.some((x) => x.runId === elicit.runId) ||
                 pendingElicitationsRef.current.some((x) => x.runId === elicit.runId)));
-          if (elicit.runId && !stillPendingForRun) {
+          if (p.resumeRun !== false && elicit.runId && !stillPendingForRun) {
             setChats((prev) =>
               prev.map((c) =>
                 c.id === elicit.chatId &&
@@ -1743,7 +1721,7 @@ export const App: React.FC = () => {
         break;
       }
     }
-  }, [queueRecoveredDraft, forgetDeletedChatDrafts, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, observeBuiltinReadinessEvent]);
+  }, [queueRecoveredDraft, forgetDeletedChatDrafts, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, observeBuiltinReadinessEvent, confirmStoppedRun, showQuota, applyAgyProfile, acceptPreferences]);
 
   const handleEphemeralEvent = useCallback(
     (evt: Extract<WsIncomingMessage, { kind: 'ephemeral' }>['event']) => {
@@ -1814,9 +1792,51 @@ export const App: React.FC = () => {
       return;
     }
 
+    const expectedOwnerId = user.id;
+    const onAuthLost = () => {
+      if (userIdRef.current !== expectedOwnerId) return;
+      userIdRef.current = null;
+      wsRef.current?.stop();
+      setPreferences(null);
+      setPendingElicitations([]);
+      setSettingsOpen(false);
+      clearStopRequests();
+      clearAllViewerCaches();
+      setViewerArtifact(null);
+      setWsClientId('local');
+      setUser(null);
+      builtinReadinessUserSeqRef.current.clear();
+      builtinReadinessDetailChecksRef.current.clear();
+      setBuiltinReadinessErrorsByChat({});
+      setUserBuiltinReadinessError(null);
+      applyAgyProfile(null);
+      setSandboxStatus(null);
+      setUserOptions(null);
+      setSessionOptions(null);
+      setQuota(null);
+      setSkillsState(null);
+      setSkillsModalScope(null);
+      setMcpModalMode(null);
+      draftCreatedChatRef.current = null;
+      setDraftCreatedChat(null);
+      setDraftProjectId(null);
+      setActiveChatId(null);
+      setMessages([]);
+      setArtifacts([]);
+      setPendingPermissions([]);
+      setActiveRun(null);
+      setContextUsage(null);
+      setChats([]);
+      setProjects([]);
+    };
     const client = new SyncSocketClient({
       onStatusChange: setWsStatus,
       onHello: (msg) => {
+        if (msg.userId !== expectedOwnerId || userIdRef.current !== expectedOwnerId) {
+          client.stop();
+          onAuthLost();
+          return;
+        }
         notifyDetectedBuild(msg.buildId, msg.version);
         void syncPushSubscription(true);
       },
@@ -1828,14 +1848,18 @@ export const App: React.FC = () => {
           chatId = activeChatIdRef.current;
           snapshot = await api.getSyncSnapshot(chatId, signal);
         }
-        if (signal.aborted) throw new Error('SYNC_ABORTED');
+        if (signal.aborted || userIdRef.current !== expectedOwnerId) throw new Error('SYNC_ABORTED');
+        if (snapshot.preferences.userId !== expectedOwnerId ||
+          (snapshot.agyProfile && snapshot.agyProfile.userId !== expectedOwnerId)) {
+          onAuthLost();
+          throw new Error('SYNC_OWNER_CHANGED');
+        }
         setChats(snapshot.chats);
         setProjects(snapshot.projects);
-        setAgyProfile(snapshot.agyProfile);
-        setPreferences(snapshot.preferences);
+        applyAgyProfile(snapshot.agyProfile);
+        acceptPreferences(snapshot.preferences);
         setLoginFlow(snapshot.loginFlow);
-        quotaRef.current = snapshot.quota;
-        setQuota(snapshot.quota);
+        showQuota(snapshot.quota);
         const byChat = new Map<string, ArtifactRecord[]>();
         for (const artifact of snapshot.artifacts) {
           if (!artifact.chatId) continue;
@@ -1864,6 +1888,7 @@ export const App: React.FC = () => {
           setPendingPermissions(detail.pendingPermissions);
           setPendingElicitations(detail.pendingElicitations);
           setActiveRun(detail.activeRun);
+          void reconcileStoppedRun(chatId);
           setSessionOptions(snapshot.sessionOptions);
           const { contextUsed, contextSize } = detail.chat;
           setContextUsage(contextUsed != null && contextSize != null && contextSize > 0
@@ -1885,36 +1910,10 @@ export const App: React.FC = () => {
         isReplayingHelloRef.current = replay;
         try { handleDurableEvent(event); } finally { isReplayingHelloRef.current = false; }
       },
-      onEphemeralEvent: handleEphemeralEvent,
-      onAuthLost: () => {
-        clearAllViewerCaches();
-        setViewerArtifact(null);
-        setWsClientId('local');
-        setUser(null);
-        builtinReadinessUserSeqRef.current.clear();
-        builtinReadinessDetailChecksRef.current.clear();
-        setBuiltinReadinessErrorsByChat({});
-        setUserBuiltinReadinessError(null);
-        setAgyProfile(null);
-        setSandboxStatus(null);
-        setUserOptions(null);
-        setSessionOptions(null);
-        setQuota(null);
-        setSkillsState(null);
-        setSkillsModalScope(null);
-        setMcpModalMode(null);
-        draftCreatedChatRef.current = null;
-        setDraftCreatedChat(null);
-        setDraftProjectId(null);
-        setActiveChatId(null);
-        setMessages([]);
-        setArtifacts([]);
-        setPendingPermissions([]);
-        setActiveRun(null);
-        setContextUsage(null);
-        setChats([]);
-        setProjects([]);
+      onEphemeralEvent: (event) => {
+        if (userIdRef.current === expectedOwnerId) handleEphemeralEvent(event);
       },
+      onAuthLost,
     });
     wsRef.current = client;
     setWsClientId(client.getClientId());
@@ -1931,7 +1930,19 @@ export const App: React.FC = () => {
       client.stop();
       if (wsRef.current === client) wsRef.current = null;
     };
-  }, [user?.id, loadSkillsList, handleDurableEvent, handleEphemeralEvent, notifyDetectedBuild, setBuiltinReadinessErrorForChat]);
+  }, [user?.id, loadSkillsList, handleDurableEvent, handleEphemeralEvent, notifyDetectedBuild, setBuiltinReadinessErrorForChat, clearStopRequests, showQuota, applyAgyProfile, reconcileStoppedRun, acceptPreferences]);
+
+  const recentStop = activeChatId ? stopRequests.notices.get(activeChatId) : undefined;
+  const stopSettled = recentStop &&
+    (recentStop.phase === 'cancelled' || recentStop.phase === 'completed' || recentStop.phase === 'ended');
+  const hasLaterReply = stopSettled && messages.some((message) =>
+    message.chatId === activeChatId && message.role === 'assistant' && message.runId &&
+    message.runId !== recentStop.runId && message.createdAt > recentStop.runCreatedAt
+  );
+  // Keep uncertain outcomes actionable, but do not put a confirmed stop
+  // notice below a later response (even if an older response arrives late).
+  const visibleStopNotice = recentStop && (!activeRun || activeRun.id === recentStop.runId) && !hasLaterReply
+    ? recentStop : undefined;
 
   const activeChat = useMemo(
     () =>
@@ -1955,7 +1966,14 @@ export const App: React.FC = () => {
     void loadSkillsList(effectiveProjectId, activeChatId);
   }, [user?.id, effectiveProjectId, activeChatId, loadSkillsList]);
 
-  const effectiveSessionOptions = activeChat ? (sessionOptions ?? userOptions) : userOptions;
+  const rawSessionOptions = activeChat ? (sessionOptions ?? userOptions) : userOptions;
+  const configuredModel = activeChat ? activeChat.modelId : preferences?.defaultModelId;
+  // The old probe can still describe the model picker, but its effort
+  // choices belong only to the model it actually verified.
+  const effectiveSessionOptions = rawSessionOptions && configuredModel && configuredModel !== rawSessionOptions.currentModelId
+    ? { ...rawSessionOptions, configOptions: rawSessionOptions.configOptions.filter(
+      option => option.id !== rawSessionOptions.effortOptionId && option.category !== 'thought_level') }
+    : rawSessionOptions;
   const mergedAvailableCommands = React.useMemo<AvailableCommandItem[]>(() => {
     const rawSessionCmds = effectiveSessionOptions?.availableCommands ?? [];
     const acpCmds = rawSessionCmds.filter((c) => c.source !== 'skill');
@@ -2036,7 +2054,7 @@ export const App: React.FC = () => {
     activeEffortOption?.options[0]?.value ||
     '';
   const selectedEffortValue =
-    activeEffortOption?.options.some((o) => o.value === rawEffortValue)
+    !activeEffortOption ? '' : activeEffortOption.options.some((o) => o.value === rawEffortValue)
       ? rawEffortValue
       : activeEffortOption?.currentValue || activeEffortOption?.options[0]?.value || rawEffortValue;
   selectedModelIdRef.current = selectedModelId;
@@ -2059,7 +2077,7 @@ export const App: React.FC = () => {
     setDraftResetToken((t) => t + 1);
   }, [cleanupEmptyDraftChat]);
 
-  const createDraftBackedChat = useCallback(async (expectedSwitchSeq?: number) => {
+  const createDraftBackedChat = useCallback(async (expectedSwitchSeq?: number, onCreated?: (chatId: string) => void) => {
     const ownerId = userIdRef.current;
     const res = await api.createChat({
       projectId: draftProjectIdRef.current,
@@ -2067,6 +2085,7 @@ export const App: React.FC = () => {
       effortValue: selectedEffortValueRef.current || null,
     });
     if (userIdRef.current !== ownerId) return res;
+    onCreated?.(res.chat.id);
     if (res.builtinReadinessError) {
       setBuiltinReadinessErrorForChat(res.chat.id, res.builtinReadinessError);
     } else if (res.sessionOptions) {
@@ -2084,229 +2103,51 @@ export const App: React.FC = () => {
     return res;
   }, [setBuiltinReadinessErrorForChat]);
 
-  const optionsByModelRef = useRef<Map<string, ParsedSessionOptions>>(new Map());
-
-  useEffect(() => {
-    const activeOpts = activeChat ? sessionOptions : userOptions;
-    if (activeOpts?.currentModelId) {
-      optionsByModelRef.current.set(activeOpts.currentModelId, activeOpts);
-    }
-  }, [activeChat, sessionOptions, userOptions]);
-
-  const handleChangeModel = useCallback(async (modelId: string) => {
-    const curChat = activeChatRef.current;
-    const cachedOpts = optionsByModelRef.current.get(modelId);
+  // Don't present a requested change as the applied model/effort. The
+  // native response and saved preference own those two different scopes.
+  const optionChangeRef = useRef<{ ownerId: string } | null>(null);
+  const changeOption = useCallback(async (change: { modelId: string } | { effortValue: string }) => {
+    const ownerId = userIdRef.current;
+    if (!ownerId || optionChangeRef.current?.ownerId === ownerId) return;
+    const token = { ownerId };
+    optionChangeRef.current = token;
+    const chat = activeChatRef.current;
+    const stillOwner = () => userIdRef.current === ownerId && optionChangeRef.current === token;
+    const stillInContext = () => activeChatRef.current?.id === chat?.id;
     setActionError(null);
-
-    if (curChat) {
-      const prevModelId = curChat.modelId;
-      const prevSessionOpts = sessionOptionsRef.current;
-      setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, modelId } : c)));
-      setDraftCreatedChat((prev) =>
-        prev && prev.id === curChat.id ? { ...prev, modelId } : prev
-      );
-      setSessionOptions((prev) => {
-        if (cachedOpts) return cachedOpts;
-        if (!prev) return prev;
-        return {
-          ...prev,
-          currentModelId: modelId,
-          configOptions: prev.configOptions.map((o) =>
-            o.id === prev.modelOptionId || o.category === 'model'
-              ? { ...o, currentValue: modelId }
-              : o
-          ),
-        };
-      });
-
-      try {
-        const res = await api.patchChat(curChat.id, { modelId });
-        setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, ...res.chat } : c)));
-        setDraftCreatedChat((prev) =>
-          prev && prev.id === curChat.id ? { ...prev, ...res.chat } : prev
-        );
-        if (res.sessionOptions) {
-          setBuiltinReadinessErrorForChat(curChat.id, null);
-          optionsByModelRef.current.set(modelId, res.sessionOptions);
-          if (activeChatIdRef.current === curChat.id) {
-            setSessionOptions(res.sessionOptions);
-          }
-        }
-      } catch (err) {
-        setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, modelId: prevModelId } : c)));
-        setDraftCreatedChat((prev) =>
-          prev && prev.id === curChat.id ? { ...prev, modelId: prevModelId } : prev
-        );
-        if (activeChatIdRef.current === curChat.id) {
-          setSessionOptions(prevSessionOpts);
-        }
-        const readiness = builtinReadinessFrom(err);
-        if (readiness) setBuiltinReadinessErrorForChat(curChat.id, readiness);
-        else if (activeChatIdRef.current === curChat.id) {
-          setActionError(err instanceof ApiError ? err.message : 'モデルの変更を保存できませんでした。');
-        }
-      }
-      return;
-    }
-
-    const prevPrefs = preferencesRef.current;
-    const prevUserOpts = userOptionsRef.current;
-    setPreferences((prev) => (prev ? { ...prev, defaultModelId: modelId } : prev));
-    setUserOptions((prev) => {
-      if (cachedOpts) return cachedOpts;
-      if (!prev) return prev;
-      return {
-        ...prev,
-        currentModelId: modelId,
-        configOptions: prev.configOptions.map((o) =>
-          o.id === prev.modelOptionId || o.category === 'model'
-            ? { ...o, currentValue: modelId }
-            : o
-        ),
-      };
-    });
-
     try {
-      const [prefRes, optRes] = await Promise.all([
-        api.updatePreferences({ defaultModelId: modelId }),
-        api.getAgyOptions(modelId).catch((error: unknown) => {
-          const readiness = builtinReadinessFrom(error);
-          if (!readiness) throw error;
-          // The preference update is separate and may succeed. Report ACP
-          // readiness without claiming the saved preference was rolled back.
-          return { sessionOptions: null, builtinReadinessError: readiness };
-        }),
-      ]);
-      let nextPrefs = prefRes.preferences;
-      if (optRes.builtinReadinessError || optRes.sessionOptions) {
-        setUserBuiltinReadinessError(optRes.builtinReadinessError ?? null);
-      }
-      if (optRes.sessionOptions) {
-        optionsByModelRef.current.set(modelId, optRes.sessionOptions);
-        setUserOptions(optRes.sessionOptions);
-        const nextEffortOpt = optRes.sessionOptions.configOptions.find(
-          (o) => o.id === optRes.sessionOptions?.effortOptionId || o.category === 'thought_level'
-        );
-        if (
-          nextEffortOpt &&
-          nextPrefs.defaultEffortValue &&
-          !nextEffortOpt.options.some((o) => o.value === nextPrefs.defaultEffortValue)
-        ) {
-          const fallbackEffort =
-            nextEffortOpt.currentValue || nextEffortOpt.options[0]?.value || null;
-          if (fallbackEffort) {
-            nextPrefs = { ...nextPrefs, defaultEffortValue: fallbackEffort };
-            setPreferences(nextPrefs);
-            void api
-              .updatePreferences({ defaultEffortValue: fallbackEffort })
-              .then((synced) => {
-                setPreferences(synced.preferences);
-              })
-              .catch(() => {});
-            return;
-          }
-        }
-      }
-      setPreferences(nextPrefs);
-    } catch (err) {
-      if (prevPrefs) setPreferences(prevPrefs);
-      setUserOptions(prevUserOpts);
-      setActionError(
-        err instanceof ApiError ? err.message : 'モデルの変更を保存できませんでした。'
-      );
-    }
-  }, [setBuiltinReadinessErrorForChat]);
-
-  const handleChangeEffort = useCallback(async (effortValue: string) => {
-    const curChat = activeChatRef.current;
-    setActionError(null);
-    if (curChat) {
-      const prevEffortValue = curChat.effortValue;
-      const prevSessionOpts = sessionOptionsRef.current;
-      setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, effortValue } : c)));
-      setDraftCreatedChat((prev) =>
-        prev && prev.id === curChat.id ? { ...prev, effortValue } : prev
-      );
-      setSessionOptions((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          currentEffortValue: effortValue,
-          configOptions: prev.configOptions.map((o) =>
-            o.id === prev.effortOptionId || o.category === 'thought_level'
-              ? { ...o, currentValue: effortValue }
-              : o
-          ),
-        };
-      });
-
-      try {
-        const res = await api.patchChat(curChat.id, { effortValue });
-        setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, ...res.chat } : c)));
-        setDraftCreatedChat((prev) =>
-          prev && prev.id === curChat.id ? { ...prev, ...res.chat } : prev
-        );
+      if (chat) {
+        const res = await api.patchChat(chat.id, change);
+        if (!stillOwner() || res.chat.userId !== ownerId ||
+          res.chat.updatedAt < (lastObservedChatRevision.current.get(chat.id) ?? 0)) return;
+        setChats((prev) => prev.map((c) => c.id === chat.id && c.updatedAt <= res.chat.updatedAt ? { ...c, ...res.chat } : c));
+        setDraftCreatedChat((prev) => prev?.id === chat.id ? { ...prev, ...res.chat } : prev);
         if (res.sessionOptions) {
-          setBuiltinReadinessErrorForChat(curChat.id, null);
-          if (activeChatIdRef.current === curChat.id) setSessionOptions(res.sessionOptions);
+          setBuiltinReadinessErrorForChat(chat.id, null);
+          if (stillInContext()) setSessionOptions(res.sessionOptions);
         }
-      } catch (err) {
-        setChats((prev) => prev.map((c) => (c.id === curChat.id ? { ...c, effortValue: prevEffortValue } : c)));
-        setDraftCreatedChat((prev) =>
-          prev && prev.id === curChat.id ? { ...prev, effortValue: prevEffortValue } : prev
-        );
-        if (activeChatIdRef.current === curChat.id) {
-          setSessionOptions(prevSessionOpts);
-        }
-        const readiness = builtinReadinessFrom(err);
-        if (readiness) setBuiltinReadinessErrorForChat(curChat.id, readiness);
-        else if (activeChatIdRef.current === curChat.id) {
-          setActionError(err instanceof ApiError ? err.message : '推論レベルの変更を保存できませんでした。');
-        }
+        return;
       }
-      return;
+      const saved = await api.updatePreferences('modelId' in change
+        ? { defaultModelId: change.modelId }
+        : { defaultEffortValue: change.effortValue });
+      if (!stillOwner() || saved.preferences.userId !== ownerId || !acceptPreferences(saved.preferences)) return;
+      if ('modelId' in change && saved.preferences.defaultModelId) {
+        localSavedModelRef.current = { ownerId, modelId: saved.preferences.defaultModelId };
+      }
+    } catch (error) {
+      if (!stillOwner()) return;
+      const readiness = builtinReadinessFrom(error);
+      if (chat && readiness) setBuiltinReadinessErrorForChat(chat.id, readiness);
+      else if (stillInContext()) setActionError(error instanceof ApiError
+        ? error.message
+        : ('modelId' in change ? 'モデルの変更を保存できませんでした。' : '推論レベルの変更を保存できませんでした。'));
+    } finally {
+      if (optionChangeRef.current === token) optionChangeRef.current = null;
     }
-
-    const prevPrefs = preferencesRef.current;
-    const prevUserOpts = userOptionsRef.current;
-    setPreferences((prev) => (prev ? { ...prev, defaultEffortValue: effortValue } : prev));
-    setUserOptions((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        currentEffortValue: effortValue,
-        configOptions: prev.configOptions.map((o) =>
-          o.id === prev.effortOptionId || o.category === 'thought_level'
-            ? { ...o, currentValue: effortValue }
-            : o
-        ),
-      };
-    });
-    try {
-      const res = await api.updatePreferences({ defaultEffortValue: effortValue });
-      setPreferences(res.preferences);
-    } catch (err) {
-      if (prevPrefs) setPreferences(prevPrefs);
-      setUserOptions(prevUserOpts);
-      setActionError(
-        err instanceof ApiError ? err.message : '推論レベルの変更を保存できませんでした。'
-      );
-    }
-  }, [setBuiltinReadinessErrorForChat]);
-
-  const handleChangeModelCb = useCallback(
-    (modelId: string) => {
-      void handleChangeModel(modelId);
-    },
-    [handleChangeModel]
-  );
-
-  const handleChangeEffortCb = useCallback(
-    (effortValue: string) => {
-      void handleChangeEffort(effortValue);
-    },
-    [handleChangeEffort]
-  );
+  }, [setBuiltinReadinessErrorForChat, acceptPreferences]);
+  const handleChangeModelCb = useCallback((modelId: string) => changeOption({ modelId }), [changeOption]);
+  const handleChangeEffortCb = useCallback((effortValue: string) => changeOption({ effortValue }), [changeOption]);
 
   const handleManualReloadUpdate = () => {
     if (!canReloadNowRef.current) {
@@ -2329,24 +2170,43 @@ export const App: React.FC = () => {
     window.location.reload();
   };
 
-  const ensureActiveChatForAction = useCallback(async (): Promise<string> => {
-    if (activeChatIdRef.current) return activeChatIdRef.current;
-    const switchSeq = chatSwitchSeqRef.current;
-    const created = await createDraftBackedChat(switchSeq);
-    return created.chat.id;
-  }, [createDraftBackedChat]);
-
   const handleUploadFiles = useCallback(
-    async (files: File[]): Promise<AttachmentRef[]> => {
-      const chatId = await ensureActiveChatForAction();
-      const res = await api.uploadChatAttachments(chatId, files);
-      return res.attachments;
+    async (files: File[], onTarget: (chatId: string) => void): Promise<{ chatId: string; attachments: AttachmentRef[] }> => {
+      const ownerId = userIdRef.current;
+      if (!ownerId) throw new Error('ログインしてください。');
+      let chatId = activeChatIdRef.current;
+      let createdChat: ChatRecord | undefined;
+      const bindUpload = (targetId: string) => {
+        uploadingChatIdsRef.current.add(targetId);
+        onTarget(targetId);
+      };
+      try {
+        if (chatId) {
+          bindUpload(chatId);
+        } else {
+          const switchSeq = chatSwitchSeqRef.current;
+          const created = await createDraftBackedChat(switchSeq, bindUpload);
+          createdChat = created.chat;
+          chatId = created.chat.id;
+        }
+        if (userIdRef.current !== ownerId) throw new Error('ログイン状態が変更されました。');
+        const { attachments } = await api.uploadChatAttachments(chatId, files);
+        if (userIdRef.current !== ownerId) throw new Error('ログイン状態が変更されました。');
+        return { chatId, attachments };
+      } finally {
+        if (chatId) uploadingChatIdsRef.current.delete(chatId);
+        if (createdChat && userIdRef.current === ownerId && activeChatIdRef.current !== createdChat.id &&
+          !deletedDraftChatsRef.current.get(ownerId)?.has(createdChat.id)) {
+          const chat = createdChat;
+          setChats((prev) => prev.some((item) => item.id === chat.id) ? prev : [chat, ...prev]);
+        }
+      }
     },
-    [ensureActiveChatForAction]
+    [createDraftBackedChat]
   );
 
   const handleSendPrompt = useCallback(
-    async (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string): Promise<void> => {
+    async (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string, onTarget?: (chatId: string) => void): Promise<void> => {
       const ownerId = userIdRef.current;
       if (!ownerId) throw new Error('ログインしてください。');
       const switchSeq = chatSwitchSeqRef.current;
@@ -2390,13 +2250,15 @@ export const App: React.FC = () => {
         : [...prev, optimisticUserMsg]);
 
       let chatId: string | null = existingId || null;
+      let createdDestination: ChatRecord | undefined;
       let pending: PendingPrompt | undefined;
       let res: Awaited<ReturnType<typeof api.sendMessage>>;
       sendingPromptIdsRef.current.add(clientMessageId);
       setSendingPromptCount((count) => count + 1);
       try {
         if (!chatId) {
-          const created = await createDraftBackedChat(switchSeq);
+          const created = await createDraftBackedChat(switchSeq, onTarget);
+          createdDestination = created.chat;
           chatId = created.chat.id;
           // Keep the created ChatUI chat for drafting but do not enqueue a turn
           // after this same request has established ACP cannot start.
@@ -2496,6 +2358,16 @@ export const App: React.FC = () => {
         recordPendingPrompt(ownerId, pending, true);
         setSessionRestoreErrorForChat(chatId, null);
       } catch (err) {
+        const errorChat = err instanceof ApiError ? (err.data as { chat?: ChatRecord } | undefined)?.chat : undefined;
+        if (!chatId && errorChat?.id && errorChat.userId === ownerId && userIdRef.current === ownerId) {
+          chatId = errorChat.id;
+          createdDestination = errorChat;
+          onTarget?.(chatId);
+        }
+        if (createdDestination && userIdRef.current === ownerId && activeChatIdRef.current !== createdDestination.id) {
+          const chat = createdDestination;
+          setChats((prev) => prev.some((item) => item.id === chat.id) ? prev : [chat, ...prev]);
+        }
         if (pending && !(err instanceof SendOutcomeUnknownError)) {
           recordPendingPrompt(ownerId, pending, true);
         }
@@ -2562,15 +2434,16 @@ export const App: React.FC = () => {
     [acknowledgeRecovery, createDraftBackedChat, publishPendingPrompts, recordPendingPrompt, triggerQuotaRefresh, setSessionRestoreErrorForChat, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat]
   );
 
+  const requestStop = stopRequests.request;
+  const checkStop = stopRequests.check;
   const handleCancelRun = useCallback(async (runId: string) => {
+    const run = activeRunRef.current;
+    if (run && run.id === runId && run.chatId === activeChatIdRef.current) await requestStop(run);
+  }, [requestStop]);
+  const handleCheckStopStatus = useCallback((runId: string) => {
     const chatId = activeChatIdRef.current;
-    if (!chatId) return;
-    if (locallyCancelledRunIdsRef.current.size > 200) {
-      locallyCancelledRunIdsRef.current.clear();
-    }
-    locallyCancelledRunIdsRef.current.add(runId);
-    await api.cancelRun(chatId, runId);
-  }, []);
+    if (chatId) void checkStop(chatId, runId);
+  }, [checkStop]);
 
   const handleRetrySessionRestore = useCallback(async () => {
     const chatId = activeChatIdRef.current;
@@ -2722,7 +2595,8 @@ export const App: React.FC = () => {
     const ownerId = userIdRef.current;
     await api.deleteChat(chatId);
     if (ownerId) markPendingPromptChatUnavailable(ownerId, chatId);
-    forgetDeletedChatDrafts(chatId);
+    forgetDeletedChatDrafts(chatId, ownerId);
+    if (userIdRef.current !== ownerId) return;
     invalidateChatViewerCache(chatId);
     setViewerArtifact((cur) => (cur?.chatId === chatId ? null : cur));
     setChats((prev) => prev.filter((c) => c.id !== chatId));
@@ -2791,13 +2665,24 @@ export const App: React.FC = () => {
   }, []);
 
   const handleLogout = async (allDevices = false) => {
+    const ownerId = userIdRef.current;
+    await unsubscribePushOnDevice().catch(() => {});
+    if (userIdRef.current !== ownerId) return;
     try {
-      await unsubscribePushOnDevice().catch(() => {});
       if (allDevices) await api.logoutAll();
       else await api.logout();
-    } catch {
-      // clear UI even if already expired
+    } catch (error) {
+      // A known expired session can leave this screen, but does not prove
+      // revocation of every other device.
+      if (!(error instanceof ApiError) || error.status !== 401 || allDevices) {
+        if (userIdRef.current === ownerId) void syncPushSubscription(true);
+        throw error;
+      }
     }
+    // A socket revocation may already have returned to the login screen.
+    // Never clear a different account that signed in while this request finished.
+    if (userIdRef.current && userIdRef.current !== ownerId) return;
+    clearStopRequests();
     wsRef.current?.stop();
     clearAllViewerCaches();
     setViewerArtifact(null);
@@ -2807,7 +2692,7 @@ export const App: React.FC = () => {
     builtinReadinessDetailChecksRef.current.clear();
     setBuiltinReadinessErrorsByChat({});
     setUserBuiltinReadinessError(null);
-    setAgyProfile(null);
+    applyAgyProfile(null);
     setSandboxStatus(null);
     setUserOptions(null);
     setSessionOptions(null);
@@ -2830,7 +2715,7 @@ export const App: React.FC = () => {
     setProjects([]);
     setSettingsOpen(false);
     const refreshed = await api.bootstrap().catch(() => null);
-    if (refreshed) {
+    if (refreshed && (!userIdRef.current || userIdRef.current === ownerId)) {
       setBootstrapMeta({
         userCount: refreshed.userCount,
         allowPublicSignup: refreshed.allowPublicSignup,
@@ -2847,14 +2732,31 @@ export const App: React.FC = () => {
     );
   }
 
+  if (bootstrapFailed && !user) {
+    return (
+      <div className="auth-shell">
+        <section className="auth-card" aria-labelledby="bootstrap-error-title">
+          <div className="auth-brand"><h1 id="bootstrap-error-title">サーバーの状態を確認できません</h1></div>
+          <p className="muted-sm" role="status">通信を確認して、再試行してください。</p>
+          <button type="button" className="btn btn-primary" onClick={() => {
+            setBootstrapFailed(false);
+            setBootstrapping(true);
+            setBootstrapAttempt((attempt) => attempt + 1);
+          }}>再試行</button>
+        </section>
+      </div>
+    );
+  }
+
   if (!user) {
     return (
       <AuthScreen
         userCount={bootstrapMeta.userCount}
         allowPublicSignup={bootstrapMeta.allowPublicSignup}
         onAuthenticated={(payload) => {
+          setDraftProjectId(readComposerDraft(payload.user.id, '__new__')?.projectId ?? null);
           setUser(payload.user);
-          setAgyProfile(payload.agyProfile);
+          applyAgyProfile(payload.agyProfile);
           setPreferences(payload.preferences);
           setLoginFlow(payload.loginFlow);
           setSandboxStatus(payload.sandbox ?? null);
@@ -2872,10 +2774,11 @@ export const App: React.FC = () => {
         loginFlow={loginFlow}
         agyMode={bootstrapMeta.agyMode}
         onUpdated={({ profile, loginFlow: nextFlow }) => {
-          setAgyProfile(profile);
+          if (profile.userId !== userIdRef.current) return;
+          applyAgyProfile(profile);
           if (nextFlow !== undefined) setLoginFlow(nextFlow);
         }}
-        onLogout={() => void handleLogout(false)}
+        onLogout={() => handleLogout(false)}
       />
     );
   }
@@ -2923,7 +2826,7 @@ export const App: React.FC = () => {
             <span>
               {isSafeToReload
                 ? `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}を検知しました。自動的に最新画面へ更新します...`
-                : `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}が利用可能です（未保存・処理中の作業がなくなるまで自動更新を待機します）`}
+                : `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}が利用可能です。${updateWaitReasons ? '「' + updateWaitReasons + '」が終わるまで自動更新を待機します。' : '作業が終わるまで自動更新を待機します。'}`}
             </span>
             <button type="button" className="btn btn-secondary btn-xs" onClick={handleManualReloadUpdate}>
               今すぐ更新
@@ -2935,6 +2838,8 @@ export const App: React.FC = () => {
           <ChatView
             chat={activeChat}
             composerChatId={activeChatId}
+            draftOwnerId={user?.id}
+            draftProjectId={draftProjectId}
             project={activeProject}
             messages={messages}
             artifacts={artifacts}
@@ -2954,10 +2859,11 @@ export const App: React.FC = () => {
             builtinReadinessError={activeChatId ? (builtinReadinessErrorsByChat[activeChatId] ?? null) : userBuiltinReadinessError}
             onRetryBuiltinReadiness={handleRetryBuiltinReadiness}
             sessionRecoveryBusy={sessionRecoveryBusy}
-            recoveredDrafts={recoveredDraftsByChat[activeChatId ?? '__new__'] ?? []}
-            onQueueRecoveredDraft={queueRecoveredDraft}
-            onConsumeRecoveredDraft={consumeRecoveredDraft}
-            onDiscardRecoveredDraft={discardRecoveredDraft}
+            recoveredDrafts={recoveredDraftsByChat?.[activeChatId ?? '__new__'] ?? []}
+            onQueueRecoveredDraft={(chatId, draft) => queueRecoveredDraft(user.id, chatId, draft)}
+            onConsumeRecoveredDraft={(chatId, token) => consumeRecoveredDraft(user.id, chatId, token)}
+            onSwapRecoveredDraft={(chatId, token, draft) => swapRecoveredDraft(user.id, chatId, token, draft)}
+            onDiscardRecoveredDraft={(eventId) => acknowledgeRecovery(user.id, eventId)}
             actionError={actionError}
             clientId={wsClientId}
             hapticEnabled={preferences?.hapticFeedback ?? true}
@@ -2974,6 +2880,9 @@ export const App: React.FC = () => {
             onDismissUnavailablePrompt={dismissUnavailablePrompt}
             onUploadFiles={handleUploadFiles}
             onCancelRun={handleCancelRun}
+            wsStatus={wsStatus}
+            stopNotice={visibleStopNotice}
+            onCheckStopStatus={handleCheckStopStatus}
             onSyncProject={handleSyncProject}
             onOpenArtifact={openAndTrackArtifact}
             onPermissionUpdated={handlePermissionUpdated}
@@ -2997,12 +2906,13 @@ export const App: React.FC = () => {
           sandbox={sandboxStatus}
           appInfo={appBuildInfo}
           onClose={() => setSettingsOpen(false)}
-          onUpdatePreferences={(next) => setPreferences(next)}
+          onUpdatePreferences={(next) => { if (next.userId === userIdRef.current) acceptPreferences(next); }}
           onUpdateAgy={({ profile, loginFlow: nextFlow }) => {
-            setAgyProfile(profile);
+            if (profile.userId !== userIdRef.current) return;
+            applyAgyProfile(profile);
             if (nextFlow !== undefined) setLoginFlow(nextFlow);
           }}
-          onLogout={(all) => void handleLogout(all)}
+          onLogout={handleLogout}
           onOpenMcp={user.role === 'admin' ? handleOpenMcp : undefined}
         />
       )}

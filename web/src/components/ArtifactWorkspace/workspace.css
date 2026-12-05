@@ -12,7 +12,17 @@
 .workspace-inspector{flex:0 0 min(300px,35%);min-width:0;overflow:auto;background:var(--bg-surface);border-inline-start:1px solid var(--border);padding:12px}
 .workspace-inspector h3{font-size:15px;margin:0 0 8px}
 .workspace-inspector dl{font-size:13px;overflow-wrap:anywhere}.workspace-inspector dd{margin:0 0 10px}.workspace-inspector dt{color:var(--text-secondary)}
-.workspace-status{display:flex;align-items:center;gap:10px;justify-content:flex-end;border-top:1px solid var(--border);padding:6px 12px;flex:none;white-space:nowrap}.workspace-status>span:first-child{margin-right:auto}
+.workspace-status{display:flex;align-items:center;gap:10px;justify-content:flex-end;border-top:1px solid var(--border);padding:6px 12px;flex:none}
+.workspace-status-identity{flex:1 1 auto;min-width:0;font-size:12px;color:var(--text-secondary)}
+.workspace-status-version{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px}
+.workspace-status-version>span,.workspace-status-source,.workspace-status-state{white-space:nowrap}
+.workspace-status-scope{color:var(--text-primary);font-weight:600}
+.workspace-status-source{font-size:11px}
+.workspace-status-state{flex:0 0 auto;color:var(--text-secondary);font-size:12px}
+.workspace-status-state[data-unsaved]{padding:2px 5px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:5px;color:var(--text-primary);font-weight:600}
+.workspace-status>.btn{flex:none;white-space:nowrap}
+.workspace-menu-note{display:block;margin-top:2px;color:var(--text-secondary);font-size:11px}
+
 .workspace-selection{display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px;overflow-wrap:anywhere}
 .workspace-request-item,.workspace-check{border-top:1px solid var(--border);padding:8px 0;font-size:13px;overflow-wrap:anywhere}.workspace-request-item small{color:var(--text-muted)}
 .workspace-conflict-dialog{position:absolute;inset:0;display:grid;place-items:center;background:#0005;padding:12px;z-index:20}.workspace-conflict-dialog>div{background:var(--bg-surface);border-radius:12px;max-width:500px;max-height:90%;overflow:auto;padding:20px;box-shadow:var(--shadow-lg)}

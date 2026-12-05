@@ -218,12 +218,12 @@ export const api = {
     }),
 
   // Chats
-  listChats: (params?: { search?: string; projectId?: string }) => {
+  listChats: (params?: { search?: string; projectId?: string }, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (params?.search) qs.set('search', params.search);
     if (params?.projectId) qs.set('projectId', params.projectId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<{ chats: ChatRecord[] }>(`/api/chats${suffix}`);
+    return apiFetch<{ chats: ChatRecord[] }>(`/api/chats${suffix}`, { signal });
   },
 
   createChat: async (payload: { title?: string; projectId?: string | null; modelId?: string | null; effortValue?: string | null }): Promise<CreateChatResponse> => {
@@ -310,6 +310,9 @@ export const api = {
         deduplicated: true;
       } | null;
     }>(`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(clientMessageId)}/receipt`),
+
+  getRun: (chatId: string, runId: string) =>
+    apiFetch<{ run: RunRecord }>(`/api/chats/${encodeURIComponent(chatId)}/runs/${encodeURIComponent(runId)}`),
 
   cancelRun: (chatId: string, runId: string) =>
     apiFetch<{ run: RunRecord }>(`/api/chats/${chatId}/runs/${runId}/cancel`, { method: 'POST' }),

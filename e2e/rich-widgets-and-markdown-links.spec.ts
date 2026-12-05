@@ -56,7 +56,7 @@ test('nested form renders without nested HTML <form> and submitting inner form d
   await expect(page.locator('form [role="form"]')).toHaveCount(1);
 
   // Submit inner form via button click -> ONLY innerCount increments
-  await page.locator('[role="form"] button', { hasText: '送信' }).click();
+  await page.locator('[role="form"] button', { hasText: '適用' }).click();
   await expect(page.locator('[data-rich-node-id="outer-status"]')).toHaveText('outer:0,inner:1');
 
   // Submit inner form via Enter key in inner input -> ONLY innerCount increments
@@ -135,7 +135,7 @@ test('KPI delta=0 renders identically for literal/expr, number_input renders uni
   // C08: number_input displays unit 'kg' and keeps numeric binding working
   const unitSpan = page.locator('[data-rich-node-id="weight-input"] .rich-input-unit');
   await expect(unitSpan).toHaveText('kg');
-  const numInput = page.locator('[data-rich-node-id="weight-input"] input[type="number"]');
+  const numInput = page.locator('[data-rich-node-id="weight-input"]').getByRole('spinbutton', { name: 'Weight' });
   await expect(numInput).toHaveValue('42');
 
   // C09: pie/donut slices and legend swatches apply explicit colorTokens

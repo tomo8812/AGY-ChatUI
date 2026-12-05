@@ -1,0 +1,143 @@
+.sidebar .sidebar-history-trigger {
+  flex: none;
+  align-self: stretch;
+  width: auto;
+  margin: 0 10px 8px;
+  min-block-size: 38px;
+}
+
+.history-search-dialog {
+  position: fixed;
+  inset: calc(var(--app-vv-top, 0px) + 10vh) 0 auto;
+  width: min(580px, calc(100% - 24px));
+  max-height: min(520px, calc(var(--app-vh, 100dvh) - 12vh));
+  margin: 0 auto;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+}
+
+.history-search-dialog::backdrop { background: rgb(0 0 0 / 40%); }
+
+.history-search-content {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  padding: 14px 14px 8px;
+}
+
+.history-search-content h2 {
+  margin: 0 0 0 2px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.history-search-heading,
+.history-search-field { display: flex; align-items: center; gap: 8px; flex: none; }
+.history-search-heading { justify-content: space-between; margin-bottom: 8px; }
+.history-search-close { min-height: 34px; }
+.history-search-field {
+  min-width: 0;
+  padding-inline: 10px 4px;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  color: var(--text-secondary);
+}
+.history-search-field:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.history-search-field svg { flex: none; }
+.history-search-field input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  outline: none;
+}
+.history-search-field input::placeholder { color: var(--text-muted); opacity: 1; }
+
+.history-search-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 8px;
+}
+
+.history-search-results {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  margin-top: 8px;
+}
+.history-search-message {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  padding: 6px 6px 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.history-search-message:empty { padding: 0; }
+.history-search-list { list-style: none; margin: 0; padding: 0; }
+
+.history-search-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+.history-search-result[aria-current='page'] { background: var(--accent-soft); }
+.history-search-icon:hover,
+.history-search-result:hover { background: var(--bg-hover); color: var(--text-primary); }
+.history-search-icon:focus-visible,
+.history-search-result:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.history-search-result-content { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.history-search-result-title { display: block; font-size: 14px; font-weight: 600; line-height: 1.45; }
+.history-search-snippet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.history-search-result time { flex: none; color: var(--text-muted); font-size: 12px; white-space: nowrap; padding-top: 2px; }
+.history-search-result mark { background: var(--accent-soft); color: var(--text-primary); font-weight: 700; }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .sidebar .sidebar-history-trigger { min-block-size: 44px; }
+  .history-search-dialog {
+    inset-block-start: calc(var(--app-vv-top, 0px) + max(8px, env(safe-area-inset-top)));
+    max-height: calc(var(--app-vh, 100dvh) - max(8px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom)));
+  }
+  .history-search-close, .history-search-icon { min-width: 44px; min-height: 44px; }
+}
+
+.sidebar .sidebar-recent-chats { margin-top: 0; }
+.sidebar-recent-chats > .chat-group-label { margin: 0; }

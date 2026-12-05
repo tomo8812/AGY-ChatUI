@@ -110,13 +110,16 @@ lifecycle('[C08] create first message, cancel and save a rename, then find it in
   await showHistory(page);
   await expect(chatRow(page, 'Lifecycle search decoy')).toBeVisible();
   await history(page).getByRole('button', { name: '履歴を検索' }).click();
-  const search = history(page).getByRole('searchbox', { name: 'チャット履歴を検索' });
+  const searchDialog = page.getByRole('dialog', { name: 'チャット履歴を検索', exact: true });
+  const search = searchDialog.getByRole('searchbox', { name: 'タイトルやメッセージを検索' });
   await search.fill('No matching acceptance archive');
-  await expect(history(page).getByText('一致するチャットがありません', { exact: true })).toBeVisible();
+  await expect(searchDialog.getByText('一致するチャットがありません', { exact: true })).toBeVisible();
   await search.fill('Renamed acceptance');
-  await expect(chatRow(page, title)).toBeVisible();
-  await expect(history(page).getByRole('button', { name: 'Lifecycle search decoy', exact: true })).toHaveCount(0);
-  await selectChat(page, title);
+  const result = searchDialog.getByRole('button', { name: new RegExp(title) });
+  await expect(result).toBeVisible();
+  await expect(searchDialog.getByRole('button', { name: /Lifecycle search decoy/ })).toHaveCount(0);
+  await result.click();
+  await expect(searchDialog).toHaveCount(0);
   expect(selectedId(page)).toBe(chatId);
   await expect(messageRow(page, first)).toHaveCount(1);
   await expect(messageRow(page, 'Lifecycle search decoy')).toHaveCount(0);
@@ -183,7 +186,7 @@ lifecycle('[C10] composer presents slash commands, respects multiline entry, sto
     await input(page).press('Enter');
   }
 
-  const stop = page.getByRole('button', { name: '生成・キューを停止', exact: true });
+  const stop = page.getByRole('button', { name: /^(生成を停止|待機を取り消す)$/ });
   const tactileStop = page.locator('input[switch][aria-label="生成・キューを停止"]');
   await expect.poll(async () => (await tactileStop.isVisible()) || (await stop.isVisible())).toBe(true);
   await expect(page.locator('.assistant-markdown .stream-cursor')).toHaveCount(1);

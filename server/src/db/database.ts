@@ -1209,11 +1209,18 @@ export class AppDatabase {
       lastError?: string | null;
     }
   ): AgyProfile {
-    const now = Date.now();
     const existing = this.getAgyProfile(userId);
     if (!existing) throw new Error(`Agy profile not found for user ${userId}`);
-    const nextEncryptedKey =
-      patch.encryptedApiKey !== undefined ? patch.encryptedApiKey : this.getAgyEncryptedApiKey(userId);
+    const now = Math.max(Date.now(), existing.updatedAt + 1);
+    const previousKey = this.getAgyEncryptedApiKey(userId);
+    const nextEncryptedKey = patch.encryptedApiKey !== undefined ? patch.encryptedApiKey : previousKey;
+    const identityChanged =
+      (patch.authStatus !== undefined && patch.authStatus !== existing.authStatus) ||
+      (patch.authMethod !== undefined && patch.authMethod !== existing.authMethod) ||
+      (patch.accountLabel !== undefined && patch.accountLabel !== existing.accountLabel) ||
+      (patch.lastVerifiedAt !== undefined && patch.lastVerifiedAt !== existing.lastVerifiedAt) ||
+      nextEncryptedKey !== previousKey;
+    if (identityChanged) this.db.prepare('DELETE FROM quota_snapshots WHERE user_id = ?').run(userId);
 
     this.db
       .prepare(
@@ -1514,18 +1521,34 @@ export class AppDatabase {
   // ---- Chats ----
 
   listChats(userId: string, opts: { search?: string; projectId?: string | null } = {}): ChatRecord[] {
-    if (opts.search && opts.search.trim()) {
-      const q = `%${opts.search.trim()}%`;
+    const search = opts.search?.trim();
+    if (search) {
+      // SQLite's lower() folds ASCII like the existing LIKE search, while
+      // instr() treats %, _, and backslashes as ordinary query characters.
       const rows = this.db
         .prepare(
-          `SELECT DISTINCT c.*
-           FROM chats c
-           INNER JOIN messages m ON m.chat_id = c.id AND m.user_id = c.user_id
-           WHERE c.user_id = ? AND (c.title LIKE ? OR m.content_text LIKE ?)
-           ORDER BY c.last_message_at DESC, c.created_at DESC`
+          `SELECT *
+           FROM (
+             SELECT c.*,
+               (SELECT substr(m.content_text, max(1, instr(lower(m.content_text), lower(:search)) - 44), 120)
+                FROM messages m
+                WHERE m.chat_id = c.id AND m.user_id = c.user_id
+                  AND m.role IN ('user', 'assistant')
+                  AND instr(lower(m.content_text), lower(:search)) > 0
+                ORDER BY m.created_at DESC, m.id DESC
+                LIMIT 1) AS search_snippet
+             FROM chats c
+             WHERE c.user_id = :userId
+               AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.user_id = c.user_id)
+           )
+           WHERE instr(lower(title), lower(:search)) > 0 OR search_snippet IS NOT NULL
+           ORDER BY last_message_at DESC, created_at DESC`
         )
-        .all(userId, q, q) as Array<Record<string, unknown>>;
-      return rows.map((r) => this.mapChat(r));
+        .all({ userId, search }) as Array<Record<string, unknown>>;
+      return rows.map((row) => ({
+        ...this.mapChat(row),
+        ...(typeof row.search_snippet === 'string' ? { searchSnippet: row.search_snippet } : {}),
+      }));
     }
     if (opts.projectId) {
       const rows = this.db

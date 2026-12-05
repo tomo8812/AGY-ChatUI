@@ -1,0 +1,53 @@
+.rich-number-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.rich-number-unit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rich-number-unit-row input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.rich-number-input .rich-number-step {
+  min-inline-size: 40px;
+  padding: 0 8px;
+  font-size: 17px;
+}
+.rich-input-unit {
+  color: var(--text-secondary);
+}
+.rich-number-input input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.rich-number-error {
+  color: var(--danger);
+}
+.rich-number-error[data-visible='false'] {
+  visibility: hidden;
+}
+@media (pointer: coarse) {
+  .rich-number-input .rich-number-step {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+  .rich-number-input input {
+    min-block-size: 44px;
+    font-size: 16px;
+  }
+}
+
+.rich-number-hint {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

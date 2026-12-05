@@ -794,13 +794,11 @@ describe('Workspace viewer module and zoom-shell contracts', () => {
     expect(fs.existsSync(legacyModalPath)).toBe(false);
   });
 
-  it('UnifiedViewerZoomShell separates resetKey from contentKey and DocxModule HTML fallback preserves zoom/scroll across revisions', () => {
-    const zoomShell = readWeb('components/UnifiedViewerZoomShell.tsx');
-    expect(zoomShell).toContain('contentKey?: string;');
-    expect(zoomShell).toContain('}, [resetKey, contentKey]);');
-
+  it('DocxModule passes separate document and revision identities to its HTML zoom shell', () => {
+    // Stable identity and revision wiring only. The actual zoom/scroll
+    // behavior is covered by e2e/docx-revision-zoom.spec.ts.
     const docx = readWeb('components/ArtifactWorkspace/modules/DocxModule.tsx');
-    expect(docx).toContain("<UnifiedViewerZoomShell resetKey={artifact.id+':docx-html'} contentKey={revisionKey}>");
+    expect(docx).toContain("<UnifiedViewerZoomShell resetKey={artifact.id+':docx-html'} contentKey={revisionKey}");
   });
 
   it('DocxModule tracks revision-scoped subsequent chunk errors and renders TargetInspectionErrorBanner with retry', () => {
