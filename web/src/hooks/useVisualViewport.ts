@@ -21,10 +21,9 @@ function inlineAnswerScrollHost(input: HTMLElement | null): HTMLElement | null {
   return input.closest<HTMLElement>('.messages-scroll');
 }
 
-/** Automatic chat-tail following should not move an active mobile answer field away. */
+/** Automatic chat-tail following must not move an active answer field away. */
 export function hasFocusedInlineAnswerInput(scroller: HTMLElement): boolean {
-  return document.documentElement.dataset.deviceClass === 'mobile-touch'
-    && inlineAnswerScrollHost(focusedTextInput()) === scroller;
+  return inlineAnswerScrollHost(focusedTextInput()) === scroller;
 }
 
 function revealInlineAnswerInput(input: HTMLElement, viewportTop: number, viewportHeight: number): void {

@@ -79,9 +79,9 @@ html[data-device-class='mobile-touch'] .composer-dock .composer-toolbar-right {
   min-width: 0;
 }
 html[data-device-class='mobile-touch'] .composer-dock .effort-trigger-btn {
-  overflow: hidden;
+  min-height: 44px;
+  padding-inline: 4px;
 }
-html[data-device-class='mobile-touch'] .composer-dock .effort-trigger-label { min-width: 0; }
 html[data-device-class='mobile-touch'] .composer-dock .effort-dial-fixed { margin-inline-start: auto; }
 
 /* A jump control must not cover the field the reader is editing. */

@@ -80,7 +80,7 @@
 .rich-audio-player input[type='range'] {
   --rich-audio-fill-end: calc(6px + (100% - 12px) * var(--rich-audio-progress, 0));
   --rich-audio-track: linear-gradient(to right,
-    var(--accent) 0 var(--rich-audio-fill-end), var(--border-strong) var(--rich-audio-fill-end) 100%);
+    var(--control-active-edge) 0 var(--rich-audio-fill-end), var(--border-strong) var(--rich-audio-fill-end) 100%);
   appearance: none;
   -webkit-appearance: none;
   display: block;
@@ -107,7 +107,7 @@
   block-size: 12px;
   margin-block-start: -3.5px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--control-active-edge);
 }
 .rich-audio-player input[type='range']::-moz-range-track {
   block-size: 5px;
@@ -119,7 +119,7 @@
   block-size: 12px;
   border: 0;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--control-active-edge);
 }
 .rich-audio-player input[type='range']:disabled { opacity: .55; cursor: default; }
 .rich-audio-player :is(button, input):focus-visible {

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy, TestApiClient } from '../server/tests/helpers/test-harness.js';
-import type { AgyLoginFlowState, QuotaBucket } from '../web/src/types.js';
+import type { AgyLoginFlowState, ParsedSessionOptions, QuotaBucket } from '../web/src/types.js';
 
 const username = 'qa_account_controls';
 
@@ -190,18 +190,615 @@ test('model picker labels a new-chat default and keeps the acknowledged choice o
       return route.fulfill({ status: 503, json: { error: 'TEMPORARY', message: 'モデル変更を確認できません' } });
     });
     await page.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
+    const modelList = page.getByRole('dialog', { name: 'モデル選択' });
     try {
-      await expect(effort.getByRole('status')).toContainText('モデルを確認中');
+      await expect(modelList.getByRole('status')).toHaveText('モデルを変更中');
       await expect(model).toContainText('Gemini 2.5 Pro');
-      await expect(effort.getByRole('slider')).toBeDisabled();
+      await expect(model).not.toContainText('確認中');
+      await expect(modelList.getByRole('option', { name: 'Gemini 2.5 Pro' })).toHaveAttribute('aria-selected', 'true');
+      await expect(modelList.getByRole('option', { name: 'Gemini 2.5 Flash' })).toHaveAttribute('aria-selected', 'false');
     } finally {
       release();
     }
-    await expect(effort.getByRole('status')).toHaveCount(0);
+    await expect(modelList.getByRole('status')).toHaveCount(0);
+    await expect(modelList.getByRole('alert')).toHaveText('モデル変更を確認できません');
+    await expect(page.getByText('モデル変更を確認できません', { exact: true })).toHaveCount(1);
     await expect(model).toContainText('Gemini 2.5 Pro');
+    await page.keyboard.press('Escape');
+    await expect(modelList).toBeHidden();
     await page.keyboard.press('Escape');
     await expect(effort).toBeHidden();
     await expect(page.getByText('モデル変更を確認できません', { exact: true })).toBeVisible();
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test('a project deletion notice does not appear in a model picker used earlier', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const { client } = await registerAndSeedAgy(app, username);
+    const project = await client.request<{ project: { id: string } }>('POST', '/api/projects', { name: '削除されるプロジェクト' });
+    expect(project.status).toBe(201);
+    await signIn(page, app.baseUrl);
+    if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
+    await page.getByRole('button', { name: '削除されるプロジェクト', exact: true }).click();
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toContainText('Gemini 2.5 Pro');
+    await trigger.click();
+    const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
+    await effort.locator('.effort-level-switch-btn').click();
+    const models = page.getByRole('dialog', { name: 'モデル選択' });
+    await models.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
+    await expect(trigger).toContainText('Gemini 2.5 Flash');
+
+    // Delete from a separate client while the model picker is closed.
+    await page.keyboard.press('Escape');
+    if (await effort.isVisible()) await page.keyboard.press('Escape');
+    await expect(models).toBeHidden();
+    await expect(effort).toBeHidden();
+    const deletion = await client.request('DELETE', '/api/projects/' + project.data.project.id);
+    expect(deletion.status).toBe(200);
+    const notice = /下書きのプロジェクトは削除されました/;
+    await expect(page.locator('.composer-dock').getByRole('alert').getByText(notice)).toBeVisible();
+
+    await trigger.click();
+    await expect(effort).toBeVisible();
+    await expect(effort.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByText(notice)).toHaveCount(1);
+
+    // Closing before the configuration response must not hide the failure
+    // behind the unrelated notice already shown by the composer.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const failure = 'モデルの設定を変更できませんでした';
+    await page.route('**/api/preferences', async route => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      await gate;
+      return route.fulfill({ status: 503, json: { error: 'TEMPORARY', message: failure } });
+    });
+    await effort.locator('.effort-level-switch-btn').click();
+    await models.getByRole('option', { name: 'Gemini 2.5 Pro' }).click();
+    try {
+      await expect(models.getByRole('status')).toHaveText('モデルを変更中');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(models).toBeHidden();
+      await expect(effort).toBeHidden();
+    } finally {
+      release();
+    }
+    const composer = page.locator('.composer-dock');
+    await expect(composer.getByRole('alert').getByText(failure, { exact: true })).toBeVisible();
+    await expect(composer.getByRole('alert').getByText(notice)).toBeVisible();
+    await expect(page.getByText(failure, { exact: true })).toHaveCount(1);
+    await composer.getByRole('button', { name: 'モデル・思考レベルの通知を閉じる' }).click();
+    await expect(page.getByText(failure, { exact: true })).toHaveCount(0);
+    await expect(composer.getByRole('alert').getByText(notice)).toBeVisible();
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test('a delayed default-model verification failure stays with the new-chat picker', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  let finishProbe = () => {};
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: '既存のチャット' });
+    app.ctx.db.createMessage({
+      id: 'default-model-verification',
+      userId,
+      chatId: chat.id,
+      role: 'assistant',
+      status: 'completed',
+      contentText: '会話内のメッセージ',
+    });
+    await signIn(page, app.baseUrl);
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toContainText('Gemini 2.5 Pro');
+    const modelProbe = new Promise<void>(resolve => { finishProbe = resolve; });
+    let probing = false;
+    await page.route('**/api/agy/options?modelId=gemini-2.5-flash', async route => {
+      probing = true;
+      await modelProbe;
+      await route.fulfill({ status: 503, json: { error: 'TEMPORARY', message: '確認先が応答しません' } });
+    });
+    await trigger.click();
+    await page.getByRole('dialog', { name: '推論レベル (Effort)' }).locator('.effort-level-switch-btn').click();
+    await page.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
+    await expect.poll(() => probing).toBe(true);
+    await page.keyboard.press('Escape');
+    if (await page.getByRole('dialog', { name: '推論レベル (Effort)' }).isVisible()) {
+      await page.keyboard.press('Escape');
+    }
+    if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
+    await page.getByRole('button', { name: '既存のチャット', exact: true }).click();
+    await expect(page.getByText('会話内のメッセージ', { exact: true })).toBeVisible();
+    const probeResponse = page.waitForResponse(response => response.url().endsWith('/api/agy/options?modelId=gemini-2.5-flash'));
+    finishProbe();
+    await probeResponse;
+
+    const failure = '既定のモデルを保存しました。利用できるか確認できませんでした。';
+    await expect(page.getByText(failure, { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: '新しいチャット', exact: true }).click();
+    await expect(page.locator('.composer-dock').getByRole('alert').getByText(failure, { exact: true })).toBeVisible();
+    await expect(page.getByText(failure, { exact: true })).toHaveCount(1);
+  } finally {
+    finishProbe();
+    await app.cleanup();
+  }
+});
+
+for (const nativeAccepts of [true, false]) {
+  test(`changing effort holds the requested thumb position until the server responds (native ${nativeAccepts ? 'accepts' : 'keeps old level'})`, async ({ page, isMobile }) => {
+    const app = await createTestServer({ installDocRuntime: 'off' });
+    try {
+      const { client } = await registerAndSeedAgy(app, username);
+      await signIn(page, app.baseUrl);
+      const trigger = page.locator('.effort-trigger-btn');
+      await expect(trigger).toContainText('思考: 中');
+      const prompt = '思考レベルを変える前のメッセージ';
+      await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill(prompt);
+      await page.getByRole('button', { name: '送信', exact: true }).click();
+      await expect(page.locator('.assistant-markdown')).toContainText(prompt);
+      const chatId = new URL(page.url()).searchParams.get('chatId')!;
+      expect(chatId).toBeTruthy();
+      await trigger.click();
+      const dialog = page.getByRole('dialog', { name: '推論レベル (Effort)' });
+      const slider = dialog.getByRole('slider');
+      const track = dialog.locator('.effort-pill-track');
+      await expect(dialog).not.toContainText('このチャット');
+      await expect(slider).toHaveValue('1');
+      const box = (await track.boundingBox())!;
+      const thumb = (await track.locator('.effort-pill-thumb').boundingBox())!;
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      let wantsEffort: string | null = null;
+      await page.route('**/api/chats/' + chatId, async route => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        wantsEffort = route.request().postDataJSON().effortValue;
+        await gate;
+        if (nativeAccepts) return route.continue();
+        const response = await route.fetch({ postData: { effortValue: 'medium' } });
+        await route.fulfill({ response });
+      });
+      try {
+        if (isMobile) {
+          await page.touchscreen.tap(box.x + box.width - 8, box.y + box.height / 2);
+        } else {
+          await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 5 });
+          await page.mouse.up();
+        }
+        await expect.poll(() => wantsEffort).toBe('high');
+        await expect(slider).toHaveValue('2');
+        await expect(dialog.locator('.effort-current-label')).toHaveText('推論レベル: 高 変更中');
+        await expect(dialog.getByRole('status')).toHaveCount(1);
+        await expect(trigger).toContainText('思考: 中');
+        await expect(trigger).not.toContainText('確認中');
+      } finally {
+        release();
+      }
+      await expect(dialog.getByRole('status')).toHaveCount(0);
+      await expect(slider).toHaveValue(nativeAccepts ? '2' : '1');
+      await expect(trigger).toContainText(nativeAccepts ? '思考: 高' : '思考: 中');
+      if (nativeAccepts) {
+        await expect(dialog.getByRole('alert')).toHaveCount(0);
+      } else {
+        await expect(dialog.getByRole('alert')).toHaveText(/Antigravity.*変更/);
+      }
+      const saved = await client.request<{ chat: { effortValue: string } }>('GET', '/api/chats/' + chatId);
+      expect(saved.data.chat.effortValue).toBe(nativeAccepts ? 'high' : 'medium');
+    } finally {
+      await app.cleanup();
+    }
+  });
+}
+
+test('switching chats does not silently drop a setting change while another chat is saving', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  let release = () => {};
+  try {
+    const { userId, client } = await registerAndSeedAgy(app, username);
+    const titles = ['設定変更テスト A', '設定変更テスト B'];
+    const ids: string[] = [];
+    for (const title of titles) {
+      const created = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title });
+      expect(created.status).toBe(201);
+      const chatId = created.data.chat.id;
+      ids.push(chatId);
+      app.ctx.db.createMessage({ id: title, userId, chatId, role: 'user', contentText: title, status: 'completed' });
+    }
+    const [a, b] = ids;
+    await signIn(page, app.baseUrl + '/?chatId=' + a);
+    const trigger = page.locator('.effort-trigger-btn');
+    const change = async (key: 'End' | 'Home') => {
+      await expect(trigger).toContainText('思考: 中');
+      await trigger.click();
+      const slider = page.getByRole('slider', { name: '推論レベル (Effort)' });
+      await slider.focus();
+      await slider.press(key);
+    };
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let aRequested = false;
+    await page.route('**/api/chats/' + a, async route => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      aRequested = true;
+      await gate;
+      return route.continue();
+    });
+    await change('End');
+    await expect.poll(() => aRequested).toBe(true);
+    await page.keyboard.press('Escape');
+    const aDraft = '確定した思考レベルで送る本文';
+    const input = page.getByRole('textbox', { name: 'メッセージ', exact: true });
+    await input.fill(aDraft);
+    await expect(page.getByRole('button', { name: 'モデル・思考レベルを変更中', exact: true })).toBeDisabled();
+    if (!isMobile) await input.press('Enter');
+    await expect(input).toHaveValue(aDraft);
+    expect(app.ctx.db.listMessages(userId, a).filter(m => m.role === 'user')).toHaveLength(1);
+    const switchTo = async (title: string, chatId: string) => {
+      if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
+      await page.locator('.chat-item-main').filter({ hasText: title }).first().click();
+      await expect(page).toHaveURL(new RegExp('chatId=' + chatId));
+    };
+    await switchTo(titles[1], b);
+    await change('Home');
+    await expect(trigger).toContainText('思考: 低');
+    release();
+    await expect.poll(async () => (await client.request<{ chat: { effortValue: string } }>('GET', '/api/chats/' + a)).data.chat.effortValue).toBe('high');
+    await expect(trigger).toContainText('思考: 低');
+    expect((await client.request<{ chat: { effortValue: string } }>('GET', '/api/chats/' + b)).data.chat.effortValue).toBe('low');
+    await page.keyboard.press('Escape');
+    await switchTo(titles[0], a);
+    await expect(input).toHaveValue(aDraft);
+    await expect(trigger).toContainText('思考: 高');
+    await page.getByRole('button', { name: '送信', exact: true }).click();
+    await expect.poll(() => app.ctx.db.listMessages(userId, a).find(m => m.role === 'assistant')?.thoughtsText).toContain('effort=high');
+  } finally { release(); await app.cleanup(); }
+});
+
+test('keyboard focus stays in both model and effort panels and returns when dismissed', async ({ page }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    await registerAndSeedAgy(app, username);
+    await signIn(page, app.baseUrl);
+    const trigger = page.locator('.effort-trigger-btn');
+    await trigger.click();
+    const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
+    const checkLoop = async (dialog: ReturnType<typeof page.getByRole>) => {
+      for (const key of ['Shift+Tab', 'Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
+        await page.keyboard.press(key);
+        expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
+      }
+    };
+    await checkLoop(effort);
+    await effort.locator('.effort-level-switch-btn').click();
+    const model = page.getByRole('dialog', { name: 'モデル選択' });
+    await checkLoop(model);
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeHidden();
+    await expect(trigger).toBeFocused();
+  } finally { await app.cleanup(); }
+});
+
+test('parent native effort is shown and retained for the next prompt; child options never replace the parent', async ({ page }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const {client} = await registerAndSeedAgy(app, username);
+    const made = await client.request<{chat:{id:string}}>('POST', '/api/chats', {
+      title:'ネイティブ設定', modelId:'gemini-2.5-pro', effortValue:'medium',
+    });
+    expect(made.status).toBe(201);
+    const chatId = made.data.chat.id;
+    await signIn(page, app.baseUrl + '/?chatId=' + chatId);
+    const trigger = page.locator('.effort-trigger-btn');
+    const composer = page.getByRole('textbox', {name:'メッセージ',exact:true});
+    const send = async (prompt:string) => {
+      await composer.fill(prompt);
+      await page.getByRole('button',{name:'送信',exact:true}).click();
+      await expect(page.locator('.assistant-markdown').last()).toContainText(prompt);
+    };
+    await expect(trigger).toContainText('思考: 中');
+    await send('[MOCK_CHILD_CONFIG]');
+    await expect(trigger).toContainText('Gemini 2.5 Pro');
+    await expect(trigger).toContainText('思考: 中');
+    await send('[MOCK_NATIVE_EFFORT_HIGH]');
+    await expect(trigger).toContainText('思考: 高');
+    const nextPrompt = '同じ設定で続ける';
+    await send(nextPrompt);
+    await expect(page.locator('.assistant-markdown').last()).toContainText('gemini-2.5-pro/high');
+    const read = await client.request<{chat:{effortValue:string}}>('GET','/api/chats/'+chatId);
+    expect(read.data.chat.effortValue).toBe('high');
+  } finally { await app.cleanup(); }
+});
+
+test('a late HTTP reply does not undo a newer native configuration update', async ({ page }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  let release = () => {};
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    const response = await client.request<{chat:{id:string}}>('POST', '/api/chats', {
+      title:'設定応答の順番', modelId:'gemini-2.5-pro', effortValue:'medium',
+    });
+    const chatId = response.data.chat.id;
+    app.ctx.db.createMessage({id:'prior-config-history',userId,chatId,role:'assistant',
+      status:'completed',contentText:'前の応答です。'});
+    await signIn(page, app.baseUrl + '/?chatId=' + chatId);
+    await expect(page.getByText('前の応答です。',{exact:true})).toBeVisible();
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toContainText('思考: 中');
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let held = false;
+    await page.route('**/api/chats/' + chatId, async route => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      const original = await route.fetch();
+      held = true;
+      await gate;
+      await route.fulfill({ response: original });
+    });
+    await trigger.click();
+    const slider = page.getByRole('slider');
+    await slider.press('Home');
+    await expect.poll(() => held).toBe(true);
+    await expect(trigger).toContainText('思考: 低');
+    const changed = await client.request('PATCH', '/api/chats/' + chatId, {effortValue:'high'});
+    expect(changed.status).toBe(200);
+    await expect(trigger).toContainText('思考: 高');
+    release();
+    await expect(page.getByRole('dialog', {name:'推論レベル (Effort)'}).getByRole('status')).toHaveCount(0);
+    await expect(trigger).toContainText('思考: 高');
+    await expect(slider).toHaveValue('2');
+  } finally { release(); await app.cleanup(); }
+});
+
+test('opening a chat loads its history without reverting a newer config notification', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  let release = () => {};
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    const made = await client.request<{chat:{id:string}}>('POST', '/api/chats', {
+      title:'チャット設定の同期', modelId:'gemini-2.5-pro', effortValue:'medium',
+    });
+    const chatId = made.data.chat.id;
+    app.ctx.db.createMessage({id:'config-race-history',userId,chatId,role:'assistant',
+      status:'completed',contentText:'前に確認した内容です。'});
+    await signIn(page, app.baseUrl + '/?chatId=' + chatId);
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toContainText('思考: 中');
+    const sidebar = page.locator('.sidebar');
+    const openSidebar = async () => {
+      if (isMobile) await page.getByRole('button', {name:'メニューを開く',exact:true}).click();
+    };
+    await openSidebar();
+    await sidebar.locator('.sidebar-new-chat-pill').click();
+    await expect(page).not.toHaveURL(new RegExp(chatId));
+    const gate = new Promise<void>(resolve => {release=resolve;});
+    let held = false;
+    await page.route('**/api/chats/' + chatId, async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const oldResponse = await route.fetch();
+      held = true;
+      await gate;
+      await route.fulfill({response:oldResponse});
+    });
+    await openSidebar();
+    await sidebar.getByRole('button',{name:'チャット設定の同期',exact:true}).click();
+    await expect.poll(() => held).toBe(true);
+    const changed = await client.request('PATCH','/api/chats/'+chatId,{effortValue:'high'});
+    expect(changed.status).toBe(200);
+    await expect(trigger).toContainText('思考: 高');
+    release();
+    await expect(page.getByText('前に確認した内容です。',{exact:true})).toBeVisible();
+    await expect(trigger).toContainText('思考: 高');
+  } finally {release();await app.cleanup();}
+});
+
+test('a chat switch never displays the previous chat’s native model or effort', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  let releaseA = () => {};
+  let releaseB = () => {};
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    async function make(title:string, modelId:string, effortValue:string) {
+      const created = await client.request<{chat:{id:string}}>('POST','/api/chats',{title,modelId,effortValue});
+      expect(created.status).toBe(201);
+      const chatId = created.data.chat.id;
+      app.ctx.db.createMessage({id:'model-'+chatId,userId,chatId,role:'assistant',status:'completed',contentText:title+' の履歴'});
+      return chatId;
+    }
+    const a = await make('調査チャット','gemini-2.5-pro','high');
+    const b = await make('要約チャット','gemini-2.5-flash','low');
+    await signIn(page, app.baseUrl+'/?chatId='+a);
+    await expect(page.getByText('調査チャット の履歴',{exact:true})).toBeVisible();
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toContainText('Gemini 2.5 Pro');
+    await expect(trigger).toContainText('思考: 高');
+
+    const sidebar = page.locator('.sidebar');
+    const switchTo = async (title:string) => {
+      if (isMobile) await page.getByRole('button',{name:'メニューを開く',exact:true}).click();
+      await sidebar.getByRole('button',{name:title,exact:true}).click();
+    };
+    async function holdFirstDetail(chatId:string) {
+      let held = false;
+      let started = false;
+      let release = () => {};
+      const pending = new Promise<void>(resolve => { release=resolve; });
+      await page.route('**/api/chats/'+chatId, async route => {
+        if (route.request().method() !== 'GET' || started) return route.continue();
+        started=true;
+        const response=await route.fetch();
+        held=true;
+        await pending;
+        await route.fulfill({response});
+      });
+      return { release, captured: () => held };
+    }
+    const delayedB = await holdFirstDetail(b);
+    releaseB = delayedB.release;
+    await switchTo('要約チャット');
+    await expect.poll(delayedB.captured).toBe(true);
+    await expect(trigger).toHaveAccessibleName('gemini-2.5-flash（保存値・未確認） · 思考: 低（保存値・未確認）');
+    await expect(trigger).toBeDisabled();
+    releaseB();
+    await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();
+    await expect(trigger).toContainText('思考: 低');
+
+    const delayedA = await holdFirstDetail(a);
+    releaseA = delayedA.release;
+    await switchTo('調査チャット');
+    await expect.poll(delayedA.captured).toBe(true);
+    await expect(trigger).toHaveAccessibleName('gemini-2.5-pro（保存値・未確認） · 思考: 高（保存値・未確認）');
+    await expect(trigger).toBeDisabled();
+    await switchTo('要約チャット');
+    await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();
+    await expect(trigger).toContainText('思考: 低');
+    const late = page.waitForResponse(response => response.url().endsWith('/api/chats/'+a) && response.request().method()==='GET');
+    releaseA();
+    await late;
+    await expect(trigger).toContainText('Gemini 2.5 Flash');
+    await expect(trigger).toContainText('思考: 低');
+    await expect(page.getByText('調査チャット の履歴',{exact:true})).toHaveCount(0);
+  } finally { releaseA();releaseB();await app.cleanup(); }
+});
+
+test('partial native configuration shows only the current chat’s saved fallbacks without inventing a slider selection', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    async function make(title: string, modelId: string, effortValue: string) {
+      const created = await client.request<{chat:{id:string}}>('POST', '/api/chats', {title, modelId, effortValue});
+      expect(created.status).toBe(201);
+      const chatId = created.data.chat.id;
+      app.ctx.db.createMessage({id:'partial-'+chatId,userId,chatId,role:'assistant',status:'completed',contentText:title+' の履歴'});
+      return chatId;
+    }
+    const a = await make('部分通知の調査', 'gemini-2.5-pro', 'high');
+    const b = await make('部分通知の要約', 'gemini-2.5-flash', 'low');
+    await page.route(/\/api\/quota(?:\/refresh)?$/, route => route.fulfill({
+      json: { quota: { userId, status: 'ok', fetchedAt: Date.now(), rawSummary: null, errorMessage: null,
+        buckets: [
+          newWindow('Gemini 2.5 Flash', 38, null),
+          newWindow('Gemini 2.5 Pro', 72, new Date(Date.now()+3600000).toISOString()),
+        ],
+      } },
+    }));
+    let configWrites = 0;
+    await page.route('**/api/chats/*', async route => {
+      const chatId = new URL(route.request().url()).pathname.split('/').at(-1);
+      if (chatId !== a && chatId !== b) return route.continue();
+      if (route.request().method() !== 'GET') {
+        if (route.request().method() === 'PATCH') configWrites++;
+        return route.continue();
+      }
+      const response = await route.fetch();
+      const payload = await response.json() as { sessionOptions: ParsedSessionOptions };
+      const native = payload.sessionOptions;
+      payload.sessionOptions = {
+        ...native,
+        currentModelId: chatId === a ? null : native.currentModelId,
+        currentEffortValue: null,
+        configOptions: native.configOptions.flatMap(option => {
+          if (option.id === native.modelOptionId) {
+            return [{ ...option, currentValue: chatId === a ? '' : option.currentValue,
+              options: option.options.filter(item => item.value === 'gemini-2.5-flash') }];
+          }
+          if (option.id === native.effortOptionId) {
+            return chatId === a ? [{ ...option, currentValue: '',
+              options: option.options.filter(item => item.value === 'low') }] : [];
+          }
+          return [option];
+        }),
+      };
+      await route.fulfill({ response, json: payload });
+    });
+    await signIn(page, app.baseUrl + '/?chatId=' + a);
+    await expect(page.getByText('部分通知の調査 の履歴', {exact:true})).toBeVisible();
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toHaveAccessibleName(/gemini-2.5-pro（保存値・未確認）.*思考: 高（保存値・未確認）/i);
+    const quota = page.getByTitle('アカウント別の利用枠を確認', {exact:true});
+    await expect(quota).toHaveText('利用枠');
+    await quota.click();
+    const quotaDialog = page.getByRole('dialog', {name:'利用枠とアカウント状態'});
+    await expect(quotaDialog).toContainText('保存値: gemini-2.5-pro（未確認）');
+    const savedBucket = quotaDialog.locator('.quota-group-card').first();
+    await expect(savedBucket).toContainText('Gemini 2.5 Pro');
+    await expect(savedBucket).toContainText('保存値の枠');
+    await expect(savedBucket).toContainText('72%');
+    await expect(quota).toHaveText('利用枠');
+    await quotaDialog.getByRole('button',{name:'閉じる',exact:true}).click();
+
+    await trigger.click();
+    const effort = page.getByRole('dialog', {name:'推論レベル (Effort)'});
+    await expect(effort.getByRole('slider')).toHaveCount(0);
+    await expect(effort.getByRole('button', {name:/^低/})).toBeVisible();
+    await effort.locator('.effort-level-switch-btn').click();
+    const models = page.getByRole('dialog', {name:'モデル選択'});
+    await expect(models.getByRole('option')).toHaveCount(1);
+    await expect(models.getByRole('option', {name:'Gemini 2.5 Flash'})).toHaveAttribute('aria-selected','false');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeHidden();
+
+    if (isMobile) await page.getByRole('button', {name:'メニューを開く',exact:true}).click();
+    await page.getByRole('button', {name:'部分通知の要約',exact:true}).click();
+    await expect(page.getByText('部分通知の要約 の履歴',{exact:true})).toBeVisible();
+    await expect(trigger).toHaveAccessibleName('Gemini 2.5 Flash · 思考: 低（保存値・未確認）');
+    await expect(trigger).not.toContainText('高');
+    await trigger.click();
+    await expect(models.getByRole('option', {name:'Gemini 2.5 Flash'})).toHaveAttribute('aria-selected','true');
+    await expect(models.getByRole('slider')).toHaveCount(0);
+    expect(configWrites).toBe(0);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+
+test('keyboard focus enters directly offered native effort choices when model switching is unavailable', async ({ page }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    const created = await client.request<{chat:{id:string}}>('POST', '/api/chats', {
+      title: '推論レベルを確認', modelId: 'gemini-2.5-pro', effortValue: 'high',
+    });
+    expect(created.status).toBe(201);
+    const chatId = created.data.chat.id;
+    app.ctx.db.createMessage({id:'effort-focus-'+chatId,userId,chatId,role:'assistant',status:'completed',contentText:'確認用の履歴'});
+    let configWrites = 0;
+    await page.route('**/api/chats/'+chatId, async route => {
+      if (route.request().method() !== 'GET') {
+        if (route.request().method() === 'PATCH') configWrites++;
+        return route.continue();
+      }
+      const response = await route.fetch();
+      const payload = await response.json() as { sessionOptions: ParsedSessionOptions };
+      const native = payload.sessionOptions;
+      payload.sessionOptions = {
+        ...native, modelOptionId: null, currentModelId: null, currentEffortValue: null,
+        configOptions: native.configOptions.filter(option => option.id === native.effortOptionId)
+          .map(option => ({...option, currentValue:''})),
+      };
+      await route.fulfill({response, json:payload});
+    });
+    await signIn(page, app.baseUrl + '/?chatId=' + chatId);
+    await expect(page.getByText('確認用の履歴', {exact:true})).toBeVisible();
+    const trigger = page.locator('.effort-trigger-btn');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const effort = page.getByRole('dialog', {name:'推論レベル (Effort)'});
+    const choices = effort.getByRole('group', {name:'利用できる推論レベル'}).getByRole('button');
+    await expect(choices.first()).toBeFocused();
+    await expect(choices.nth(1)).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeHidden();
+    await expect(trigger).toBeFocused();
+    expect(configWrites).toBe(0);
   } finally {
     await app.cleanup();
   }

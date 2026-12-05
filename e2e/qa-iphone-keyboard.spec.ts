@@ -318,9 +318,8 @@ test('reconnecting while the iPhone keyboard is open keeps unsent text, attachme
   });
 });
 
-test('iPhone can keep typing in a previous answer during a new stream and then explicitly return to the latest', async ({ page }, info) => {
-  test.skip(info.project.name !== 'iphone-webkit', 'Requires iPhone WebKit touch and VisualViewport events');
-  await installViewportSignal(page);
+test('typing in a previous answer stays anchored during a new stream and returns to the latest on request', async ({ page, isMobile }) => {
+  if (isMobile) await installViewportSignal(page);
   await withChat(page, async (app, userId, client) => {
     const created = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: '回答内メモと同時の応答' });
     expect(created.status).toBe(201);
@@ -344,9 +343,11 @@ test('iPhone can keep typing in a previous answer during a new stream and then e
     // route-loading or browser scroll anchoring to choose a starting position.
     await scroller.evaluate(el => el.scrollTo(0, el.scrollHeight));
     await expect.poll(distance).toBeLessThan(4);
-    await field.tap();
-    await setVisibleViewport(page, 408, 57);
-    await expect(page.locator('html')).toHaveAttribute('data-keyboard-open', 'true');
+    if (isMobile) {
+      await field.tap();
+      await setVisibleViewport(page, 408, 57);
+      await expect(page.locator('html')).toHaveAttribute('data-keyboard-open', 'true');
+    } else await field.click();
     const contained = () => field.evaluate(el => {
       const rail = el.closest('.messages-scroll')!.getBoundingClientRect();
       const rect = el.getBoundingClientRect();
@@ -356,6 +357,10 @@ test('iPhone can keep typing in a previous answer during a new stream and then e
     await page.keyboard.insertText('動作確認');
     await field.press('Enter');
     await page.keyboard.insertText('メモを保持');
+    await field.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(1, 3));
+    const selection = () => field.evaluate(el => [(el as HTMLTextAreaElement).selectionStart, (el as HTMLTextAreaElement).selectionEnd]);
+    const fieldY = async () => (await field.boundingBox())!.y;
+    const anchoredField = await fieldY();
     const y = () => scroller.evaluate(el => el.scrollTop);
     const anchored = await y();
     const tail = '配信中の追加行。\n\n' + Array.from({length:15}, (_,i) => '比較表の確認項目 ' + (i+1)).join('\n\n');
@@ -369,15 +374,20 @@ test('iPhone can keep typing in a previous answer during a new stream and then e
     await expect(field).toHaveValue('動作確認\nメモを保持');
     await expect.poll(contained).toBe(true);
     await expect.poll(y).toBeCloseTo(anchored, 0);
+    await expect.poll(fieldY).toBeCloseTo(anchoredField, 0);
+    await expect.poll(selection).toEqual([1, 3]);
     await expect.poll(distance).toBeGreaterThan(120);
     const latest = page.getByRole('button', { name: '最新へ', exact: true });
-    await expect(page.locator('.composer-jump-latest')).toHaveCSS('visibility', 'hidden');
-    await expect(latest).toBeHidden();
-    await field.blur();
-    await setVisibleViewport(page, full, 0);
-    await expect(page.locator('html')).not.toHaveAttribute('data-keyboard-open', 'true');
+    if (isMobile) {
+      await expect(page.locator('.composer-jump-latest')).toHaveCSS('visibility', 'hidden');
+      await expect(latest).toBeHidden();
+      await field.blur();
+      await setVisibleViewport(page, full, 0);
+      await expect(page.locator('html')).not.toHaveAttribute('data-keyboard-open', 'true');
+    }
     await expect(latest).toBeVisible();
-    await latest.tap();
+    if (isMobile) await latest.tap();
+    else await latest.click();
     await expect.poll(distance).toBeLessThan(4);
     update(tail + '\n\n確認は完了しました。', 'completed');
     await expect(page.getByText('確認は完了しました。', { exact: true })).toBeInViewport();

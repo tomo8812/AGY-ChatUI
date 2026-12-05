@@ -8,6 +8,7 @@ interface QuotaPopoverProps {
   id: string;
   quota: QuotaSnapshotRecord | null;
   selectedModelId: string;
+  modelIsSavedOnly?: boolean;
   refreshing: boolean;
   errorMessage?: string | null;
   onRefresh: () => void;
@@ -30,7 +31,7 @@ function timestamp(value: string | number | null, now: number): string | null {
 }
 
 export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
-  id, quota, selectedModelId, refreshing, errorMessage, onRefresh, onClose,
+  id, quota, selectedModelId, modelIsSavedOnly = false, refreshing, errorMessage, onRefresh, onClose,
 }) => {
   const [now, setNow] = React.useState(Date.now);
   React.useEffect(() => {
@@ -52,7 +53,9 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   const fetchedAt = timestamp(quota?.fetchedAt ?? null, now);
   const stale = Boolean(quota && (errorMessage || quotaSnapshotStale(quota, now)));
   const failure = errorMessage || (!grouped.length ? quota?.errorMessage : null);
-  const scopeLabel = (scope: 'model' | 'shared') => scope === 'shared' ? '共有枠' : '選択中';
+  const scopeLabel = (scope: 'model' | 'shared') => modelIsSavedOnly
+    ? (scope === 'shared' ? '保存値の共有枠' : '保存値の枠')
+    : (scope === 'shared' ? '共有枠' : '選択中');
 
   return (
     <div id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
@@ -75,12 +78,15 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
       </div>
       <div className="popover-body" aria-busy={refreshing || undefined}>
         {refreshing && <span className="quota-sr-only" role="status">更新中</span>}
+        {modelIsSavedOnly && <p className="quota-unknown-note">
+          保存値: {selectedModelId}（未確認）
+        </p>}
         {failure && <div className="error-box quota-error" role="alert">{failure}</div>}
         {!grouped.length ? (
           !failure && <div className="quota-unavailable">利用枠は未確認</div>
         ) : (
           <>
-            {!matched.length && <p className="quota-unknown-note">選択モデルの枠は未確認</p>}
+            {!modelIsSavedOnly && !matched.length && <p className="quota-unknown-note">選択モデルの枠は未確認</p>}
             <div className="quota-groups">
               {grouped.map(([name, buckets]) => {
                 const firstScope = matchByBucket.get(buckets[0]);

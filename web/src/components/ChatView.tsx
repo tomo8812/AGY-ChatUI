@@ -1,3 +1,4 @@
+import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
 import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -101,6 +102,9 @@ interface ChatViewProps {
   availableCommands?: AvailableCommandItem[];
   selectedModelId: string;
   selectedEffortValue: string;
+  modelIsSavedOnly?: boolean;
+  effortIsSavedOnly?: boolean;
+  optionChangePending?: boolean;
   contextUsage?: { used: number; size: number } | null;
   draftResetToken?: number;
   deletedDraftChats?: ReadonlySet<string>;
@@ -116,6 +120,8 @@ interface ChatViewProps {
   onDiscardRecoveredDraft?: (eventId: string) => void;
   onQueueRecoveredDraft?: (chatId: string, draft: ComposerDraft) => void;
   actionError?: string | null;
+  optionChangeError?: string;
+  onDismissOptionChangeError?: () => void;
   clientId: string;
   hapticEnabled?: boolean;
   onChangeModel: (modelId: string) => void | Promise<void>;
@@ -146,6 +152,17 @@ interface ChatViewProps {
 }
 
 const CHAT_TAIL_THRESHOLD_PX = 24;
+const READER_SCROLL_INTENT_MS = 350;
+function readTranscriptScroll(el: HTMLElement) {
+  return { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
+}
+function childCanScrollUp(target: EventTarget | null, rail: HTMLElement) {
+  for (let el = target instanceof HTMLElement ? target : target instanceof Element ? target.parentElement : null;
+    el && el !== rail; el = el.parentElement) {
+    if (el.scrollTop > 0 && /^(auto|scroll|overlay)$/.test(window.getComputedStyle(el).overflowY)) return true;
+  }
+  return false;
+}
 
 interface LongPressMenuState {
   copy: () => Promise<void>;
@@ -340,20 +357,26 @@ function toolSummary(tools: ToolCallItem[]): string {
   return [...counts].map(([label, count]) => `${label} ${count}件`).join(' · ');
 }
 
-const ToolActivity: React.FC<FileLinkProps & { tools: ToolCallItem[] }> = ({ tools, ...fileLinks }) => {
+const ToolActivity: React.FC<FileLinkProps & { tools: ToolCallItem[]; onActivityToggle: TranscriptAnchor }> = ({ tools, onActivityToggle, ...fileLinks }) => {
+  const [open, setOpen] = useState(false);
+  const captureAnchor = useTranscriptAnchor(onActivityToggle);
   const active = tools.findLast(toolIsActive);
   const Icon = toolIcon(tools[0].kind);
 
   return (
-    <details className="activity-tools">
-      <summary className="activity-summary">
+    <details className="activity-tools" open={open}>
+      <summary className="activity-summary" onClick={event => {
+        event.preventDefault();
+        captureAnchor(event.currentTarget);
+        setOpen(!open);
+      }}>
         {active ? <span className="owui-tool-spinner" aria-hidden="true" /> : <Icon size={15} />}
         <span className="truncate" title={active?.title}>
           {active ? `実行中 · ${active.subagentLabel || active.title}` : toolSummary(tools)}
         </span>
         <ChevronIcon size={13} dir="right" className="activity-chevron" />
       </summary>
-      <ToolCallsList toolCalls={tools} {...fileLinks} />
+      <ToolCallsList toolCalls={tools} onActivityToggle={onActivityToggle} {...fileLinks} />
     </details>
   );
 };
@@ -383,7 +406,8 @@ const ToolLocations: React.FC<FileLinkProps & { locations: ToolCallItem['locatio
   );
 };
 
-const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[] }> = React.memo(({ toolCalls, ...fileLinks }) => {
+const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[]; onActivityToggle: TranscriptAnchor }> = React.memo(({ toolCalls, onActivityToggle, ...fileLinks }) => {
+  const captureAnchor = useTranscriptAnchor(onActivityToggle);
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
   if (!toolCalls || toolCalls.length === 0) return null;
 
@@ -415,7 +439,10 @@ const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[] }> = R
               type="button"
               className="owui-tool-head"
               disabled={!hasDetails}
-              onClick={() => setOpenIds((prev) => ({ ...prev, [tc.toolCallId]: !prev[tc.toolCallId] }))}
+              onClick={event => {
+                captureAnchor(event.currentTarget);
+                setOpenIds(prev => ({ ...prev, [tc.toolCallId]: !prev[tc.toolCallId] }));
+              }}
               aria-expanded={hasDetails ? isOpen : undefined}
             >
               {isRunning ? (
@@ -1248,6 +1275,8 @@ const MessageRow: React.FC<{
   onElicitationUpdated: (elicit: PendingElicitationRecord) => void;
   onResolveError: (msg: string) => void;
   onOpenLongPressMenu: (menu: LongPressMenuState) => void;
+  onActivityToggle: TranscriptAnchor;
+  holdLiveProgress: boolean;
   interactiveUi?: InteractiveUiContext;
 }> = React.memo(
   ({
@@ -1267,6 +1296,8 @@ const MessageRow: React.FC<{
     onElicitationUpdated,
     onResolveError,
     onOpenLongPressMenu,
+    onActivityToggle,
+    holdLiveProgress,
     interactiveUi,
   }) => {
     const [messageCopyStatus, setMessageCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
@@ -1286,15 +1317,28 @@ const MessageRow: React.FC<{
     const isWorking = msg.status === 'streaming' && !syncNotice &&
       (!hasCurrentAnswer || blocks.some(block => block.kind === 'tools' && block.tools.some(toolIsActive)));
     const failedTool = blocks.some(block => block.kind === 'tools' && block.tools.some(tool => tool.status === 'failed'));
-    const latestCommentary = useMemo(() => {
+    const [activityOpen, setActivityOpen] = useState(false);
+    const [activityWasOpened, setActivityWasOpened] = useState(false);
+    const captureActivityAnchor = useTranscriptAnchor(onActivityToggle);
+
+    const latestProgress = useMemo(() => {
       if (msg.status !== 'streaming') return undefined;
-      const entry = blocks.findLast(block => block.kind === 'commentary');
-      if (entry?.kind !== 'commentary') return undefined;
-      // Only retain prose already readable in the stream. An interactive
-      // declaration stays in its original context and never mounts here.
+      type TextBlock = Exclude<(typeof blocks)[number], { kind: 'tools' }>;
+      const entry = blocks.findLast((block): block is TextBlock =>
+        block.kind === 'commentary' || (block.kind === 'thoughts' && isWorking),
+      );
+      if (!entry) return undefined;
+      // This is native progress text, not another place to mount an answer UI.
       return splitMarkdownWithDeclarativeUi(entry.text, { isStreaming: true })
         .every(segment => segment.kind === 'markdown') ? entry : undefined;
-    }, [blocks, msg.status]);
+    }, [blocks, isWorking, msg.status]);
+    const lastShownProgress = useRef(latestProgress);
+    // Do not remove the paragraph a history reader is looking at just because
+    // the first answer chunk (or terminal state) arrived below it.
+    const shownProgress = !activityOpen
+      ? (holdLiveProgress ? lastShownProgress.current ?? latestProgress : latestProgress)
+      : undefined;
+    useLayoutEffect(() => { lastShownProgress.current = shownProgress; }, [shownProgress]);
     const activityLabel = syncNotice ? '作業の履歴' : isWorking ? '作業中' : '作業の履歴';
     const messageKey = getMessageKey(msg);
     const isUserMessage = msg.role === 'user';
@@ -1459,19 +1503,25 @@ const MessageRow: React.FC<{
           )}
 
           {blocks.length > 0 && (
-            <details className="message-activity">
-              <summary className="activity-summary">
+            <details className="message-activity" open={activityOpen}>
+              <summary className="activity-summary" onClick={(event) => {
+                event.preventDefault();
+                captureActivityAnchor(event.currentTarget);
+                setActivityOpen(!activityOpen);
+                if (!activityOpen) setActivityWasOpened(true);
+              }}>
                 {isWorking ? <span className="owui-tool-spinner" aria-hidden="true" /> : <SparklesIcon size={15} />}
                 <span>{activityLabel}{failedTool ? '（失敗した操作あり）' : ''}</span>
                 <ChevronIcon size={13} dir="right" className="activity-chevron" />
               </summary>
-              <div className="activity-timeline">
+              {activityWasOpened && <div className="activity-timeline">
                 {blocks.map((block) => {
                   if (block.kind === 'tools') {
                     return (
                       <ToolActivity
                         key={block.key}
                         tools={block.tools}
+                        onActivityToggle={onActivityToggle}
                         chatId={chatId}
                         onOpenArtifact={onOpenArtifact}
                         onResolveError={onResolveError}
@@ -1490,13 +1540,13 @@ const MessageRow: React.FC<{
                     </div>
                   );
                 })}
-              </div>
+              </div>}
             </details>
           )}
 
-          {latestCommentary?.kind === 'commentary' && (
-            <div className="activity-commentary activity-current-preview">
-              <MarkdownContent content={latestCommentary.text} chatId={chatId}
+          {shownProgress && (
+            <div className={`activity-${shownProgress.kind} activity-current-preview`}>
+              <MarkdownContent content={shownProgress.text} chatId={chatId}
                 messageStatus={msg.status} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError} />
             </div>
           )}
@@ -1650,6 +1700,8 @@ interface ChatComposerProps {
   chatId?: string;
   isDraftChat?: boolean;
   actionError?: string | null;
+  optionChangeError?: string;
+  onDismissOptionChangeError?: () => void;
   sessionRestoreError?: SessionRestoreErrorInfo | null;
   builtinReadinessError?: BuiltinReadinessErrorInfo | null;
   onRetryBuiltinReadiness?: () => Promise<void> | void;
@@ -1662,8 +1714,12 @@ interface ChatComposerProps {
   availableCommands: AvailableCommandItem[];
   modelOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
   currentModelValue: string;
+  optionsModelId?: string | null;
   effortOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
   currentEffortValue: string;
+  modelIsSavedOnly?: boolean;
+  effortIsSavedOnly?: boolean;
+  optionChangePending: boolean;
   contextUsage?: { used: number; size: number } | null;
   isRunBusy: boolean;
   activeRunId: string | null;
@@ -1699,6 +1755,8 @@ const ChatComposer = React.memo(
         draftProjectId,
         isDraftChat = false,
         actionError,
+        optionChangeError,
+        onDismissOptionChangeError,
         sessionRestoreError,
         builtinReadinessError,
         onRetryBuiltinReadiness,
@@ -1711,8 +1769,12 @@ const ChatComposer = React.memo(
         availableCommands,
         modelOptions,
         currentModelValue,
+        optionsModelId,
         effortOptions,
         currentEffortValue,
+        modelIsSavedOnly,
+        effortIsSavedOnly,
+        optionChangePending,
         contextUsage,
         isRunBusy,
         activeRunId,
@@ -2077,18 +2139,19 @@ const ChatComposer = React.memo(
         upload.targetId === draftKey || (draftKey === '__new__' && upload.startsInNew && !upload.adopted && !upload.detachedDraft)
       ));
       const configBusy = sending || uploadingHere || isRunBusy;
-      const canSend = !(sending || uploadingHere || (!inputText.trim() && stagedAttachments.length === 0));
+      const canSend = !(sending || uploadingHere || optionChangePending || (!inputText.trim() && stagedAttachments.length === 0));
       const sameStop = Boolean(activeRunId && stopNotice?.runId === activeRunId);
       const canStopRun = isRunBusy && Boolean(activeRunId);
       const stopLocked = sameStop && stopNotice?.phase !== 'retry';
       const stopLabel = activeRunQueued ? '待機を取り消す' : '生成を停止';
       const showStopOnly = canStopRun && !hasDraft && !sending;
       const isFollowupSendMode = isRunBusy && (hasDraft || sending);
+      const sendLabel = optionChangePending ? 'モデル・思考レベルを変更中'
+        : isFollowupSendMode ? 'フォローアップとして送信' : '送信';
 
       const handleSubmit = async (e?: React.FormEvent) => {
         e?.preventDefault();
-        const trimmed = inputText.trim();
-        if ((!trimmed && stagedAttachments.length === 0) || sending || uploadingHere) return;
+        if (!canSend) return;
 
         // Dismiss the soft keyboard and show the submitted message
         textareaRef.current?.blur();
@@ -2295,7 +2358,20 @@ const ChatComposer = React.memo(
         setStagedAttachments([]);
       };
 
+      const pickerScope = chatId ?? `draft:${draftResetToken}`;
+      const [openPickerScope, setOpenPickerScope] = useState<string | null>(null);
+      const pickerAvailable = effortOptions.length > 0 || modelOptions.length > 0;
+      const showPicker = pickerAvailable || Boolean(currentModelValue || currentEffortValue || chatId);
+      const pickerOpen = pickerAvailable && openPickerScope === pickerScope;
+      useEffect(() => {
+        setOpenPickerScope(previous => previous === pickerScope && pickerAvailable ? previous : null);
+      }, [pickerScope, pickerAvailable]);
+      const setPickerOpen = useCallback((next: boolean) => {
+        setOpenPickerScope(next ? pickerScope : null);
+      }, [pickerScope]);
+      const closedPickerError = pickerOpen ? null : optionChangeError;
       const activeNotice = uiNotice || actionError;
+      const isErrorNotice = !uiNotice && Boolean(actionError);
 
       return (
         <div className="composer-dock">
@@ -2451,9 +2527,9 @@ const ChatComposer = React.memo(
                 </div>
               </div>
             )}
-            <div role={actionError ? 'alert' : 'status'}>
+            <div role={isErrorNotice ? 'alert' : 'status'}>
               {activeNotice && activeNotice !== builtinReadinessError?.message && (
-                <div className={`composer-notice ${actionError && !uiNotice ? 'is-error' : ''}`}>
+                <div className={`composer-notice ${isErrorNotice ? 'is-error' : ''}`}>
                   <span>{activeNotice}</span>
                   <button
                     type="button"
@@ -2469,6 +2545,20 @@ const ChatComposer = React.memo(
                 </div>
               )}
             </div>
+
+            {closedPickerError && (
+              <div className="composer-notice is-error" role="alert">
+                <span>{closedPickerError}</span>
+                <button
+                  type="button"
+                  className="icon-btn-sm"
+                  aria-label="モデル・思考レベルの通知を閉じる"
+                  onClick={onDismissOptionChangeError}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </div>
+            )}
 
             {slashOpen && (
               <div className="slash-palette" id="composer-skills-menu">
@@ -2651,14 +2741,21 @@ const ChatComposer = React.memo(
                     onOpenChange={handleContextOpenChange}
                   />
 
-                  {(effortOptions.length > 0 || modelOptions.length > 0) && (
+                  {showPicker && (
                     <EffortBar
+                      key={pickerScope}
                       options={effortOptions}
                       value={currentEffortValue}
                       modelOptions={modelOptions}
                       selectedModelId={currentModelValue}
+                      optionsModelId={optionsModelId}
+                      modelIsSavedOnly={modelIsSavedOnly}
+                      effortIsSavedOnly={effortIsSavedOnly}
                       disabled={configBusy}
-                      scopeLabel={chatId ? 'このチャット' : '新規チャットの既定'}
+                      scopeLabel={chatId ? undefined : '新規チャットの既定'}
+                      open={pickerOpen}
+                      onOpenChange={setPickerOpen}
+                      changeError={optionChangeError}
                       onChange={onChangeEffort}
                       onChangeModel={onChangeModel}
                     />
@@ -2684,10 +2781,10 @@ const ChatComposer = React.memo(
                       type="submit"
                       className={`send-btn ${isFollowupSendMode ? 'followup-btn' : ''}`}
                       disabled={!canSend}
-                      title={isFollowupSendMode ? 'フォローアップとして送信' : '送信'}
-                      aria-label={isFollowupSendMode ? 'フォローアップとして送信' : '送信'}
+                      title={sendLabel}
+                      aria-label={sendLabel}
                     >
-                      <SendIcon size={17} />
+                      {optionChangePending ? <span className="owui-tool-spinner" aria-hidden="true" /> : <SendIcon size={17} />}
                     </button>
                   )}
                 </div>
@@ -2734,6 +2831,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   availableCommands = [],
   selectedModelId,
   selectedEffortValue,
+  modelIsSavedOnly,
+  effortIsSavedOnly,
+  optionChangePending = false,
   contextUsage,
   draftResetToken = 0,
   deletedDraftChats,
@@ -2749,6 +2849,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   onDiscardRecoveredDraft,
   onQueueRecoveredDraft,
   actionError,
+  optionChangeError,
+  onDismissOptionChangeError,
   clientId,
   hapticEnabled = true,
   onChangeModel,
@@ -2793,36 +2895,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     },
     [onSendPrompt]
   );
-  const interactiveUiContext = useMemo<InteractiveUiContext | undefined>(
-    () =>
-      chat?.id && userId
-        ? {
-            renderDocument: (document, chartRevisions) => (
-              <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
-                <Suspense
-                  fallback={
-                    <div className="rich-inline-pending" role="status">
-                      UIを読み込み中...
-                    </div>
-                  }
-                >
-                  <LazyRichInlineBlock
-                    document={document}
-                    chartRevisions={chartRevisions}
-                    userId={userId}
-                    chatId={chat.id}
-                    artifacts={artifacts}
-                    onOpenArtifact={openArtifactById}
-                    onSaveAsArtifact={onSaveUiAsArtifact}
-                    onSendChatMessage={sendRichChatMessage}
-                  />
-                </Suspense>
-              </RenderBoundary>
-            ),
-          }
-        : undefined,
-    [chat?.id, userId, artifacts, openArtifactById, onSaveUiAsArtifact, sendRichChatMessage]
-  );
   const [syncingProj, setSyncingProj] = useState(false);
   const [projectSyncError, setProjectSyncError] = useState<{ chatId: string; message: string } | null>(null);
   const [longPressMenu, setLongPressMenu] = useState<LongPressMenuState | null>(null);
@@ -2837,7 +2909,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
   const [readingHistory, setReadingHistory] = useState(false);
   const isNearBottomRef = useRef(true);
-  const observedScrollTopRef = useRef(0);
+  const observedScrollRef = useRef<ReturnType<typeof readTranscriptScroll> | null>(null);
+  const readerScrollIntentAt = useRef(-Infinity);
+  const readerTouch = useRef<{ x: number; y: number } | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const prevScrollChatIdRef = useRef(composerChatId);
 
@@ -2959,17 +3033,70 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         return;
       }
       el.scrollTop = el.scrollHeight;
-      observedScrollTopRef.current = el.scrollTop;
+      observedScrollRef.current = readTranscriptScroll(el);
     });
   }, []);
 
+  const handleActivityToggle = useCallback((summary: HTMLElement) => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const top = summary.getBoundingClientRect().top;
+    // An explicit disclosure interaction takes precedence over a queued
+    // tail-follow frame (including ResizeObserver's post-layout frame).
+    isNearBottomRef.current = false;
+    return () => {
+      if (!summary.isConnected || messagesScrollRef.current !== el) return;
+      const topAfter = summary.getBoundingClientRect().top;
+      el.scrollTop += topAfter - top;
+      observedScrollRef.current = readTranscriptScroll(el);
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const atTail = distance <= CHAT_TAIL_THRESHOLD_PX;
+      isNearBottomRef.current = atTail;
+      setReadingHistory(!atTail);
+    };
+  }, []);
+
+  const interactiveUiContext = useMemo<InteractiveUiContext | undefined>(
+    () =>
+      chat?.id && userId
+        ? {
+            renderDocument: (document, chartRevisions) => (
+              <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
+                <Suspense
+                  fallback={
+                    <div className="rich-inline-pending" role="status">
+                      UIを読み込み中...
+                    </div>
+                  }
+                >
+                  <TranscriptAnchorContext.Provider value={handleActivityToggle}>
+                    <LazyRichInlineBlock
+                      document={document}
+                      chartRevisions={chartRevisions}
+                      userId={userId}
+                      chatId={chat.id}
+                      artifacts={artifacts}
+                      onOpenArtifact={openArtifactById}
+                      onSaveAsArtifact={onSaveUiAsArtifact}
+                      onSendChatMessage={sendRichChatMessage}
+                    />
+                  </TranscriptAnchorContext.Provider>
+                </Suspense>
+              </RenderBoundary>
+            ),
+          }
+        : undefined,
+    [chat?.id, userId, artifacts, openArtifactById, onSaveUiAsArtifact, sendRichChatMessage, handleActivityToggle]
+  );
+
   const handlePromptSubmitting = useCallback(() => {
+    readerScrollIntentAt.current = -Infinity;
     isNearBottomRef.current = true;
     setReadingHistory(false);
     const el = messagesScrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
-      observedScrollTopRef.current = el.scrollTop;
+      observedScrollRef.current = readTranscriptScroll(el);
     }
     scheduleScrollToBottom();
   }, [scheduleScrollToBottom]);
@@ -2977,20 +3104,24 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const handleMessagesScroll = useCallback(() => {
     const el = messagesScrollRef.current;
     if (!el) return;
-    const previousTop = observedScrollTopRef.current;
-    const top = el.scrollTop;
-    observedScrollTopRef.current = top;
-    const distance = el.scrollHeight - top - el.clientHeight;
+    const previous = observedScrollRef.current;
+    const current = readTranscriptScroll(el);
+    observedScrollRef.current = current;
+    const distance = current.height - current.top - current.viewport;
     if (distance <= CHAT_TAIL_THRESHOLD_PX) {
       isNearBottomRef.current = true;
       setReadingHistory(false);
-    } else if (top < previousTop - 1) {
-      // Growth at the bottom can increase the distance between two frame
-      // callbacks without the actor scrolling up. Keep following in that case.
+    } else if (isNearBottomRef.current && previous &&
+      (current.height !== previous.height || current.viewport !== previous.viewport) &&
+      performance.now() - readerScrollIntentAt.current > READER_SCROLL_INTENT_MS) {
+      // A layout clamp can reduce scrollTop and then leave us away from the
+      // bottom before WebKit delivers the scroll event. Layout isn't a gesture.
+      scheduleScrollToBottom();
+    } else if (previous && current.top < previous.top - 1) {
       isNearBottomRef.current = false;
       setReadingHistory(true);
     }
-  }, []);
+  }, [scheduleScrollToBottom]);
 
   const lastMsg = messages[messages.length - 1];
   const lastMsgToolSummary = useMemo(
@@ -3005,6 +3136,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     if (chatChanged) {
       setReadingHistory(false);
       isNearBottomRef.current = true;
+      observedScrollRef.current = null;
+      readerScrollIntentAt.current = -Infinity;
+      readerTouch.current = null;
     }
     scheduleScrollToBottom();
   }, [
@@ -3192,13 +3326,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
   const modelOptions = modelOption?.options ?? EMPTY_SELECT_OPTIONS;
   const effortOptions = effortOption?.options ?? EMPTY_SELECT_OPTIONS;
-  const currentModelValue =
-    selectedModelId || modelOption?.currentValue || modelOptions[0]?.value || '';
-  const currentEffortValue =
-    (effortOptions.some((o) => o.value === selectedEffortValue) ? selectedEffortValue : undefined) ||
-    effortOption?.currentValue ||
-    effortOptions[0]?.value ||
-    '';
 
   const isRunBusy = Boolean(
     activeRun &&
@@ -3273,6 +3400,35 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         className="messages-scroll"
         tabIndex={-1}
         onScroll={handleMessagesScroll}
+        onWheelCapture={(event) => {
+          if (!event.ctrlKey && !event.shiftKey && event.deltaY < 0 && -event.deltaY > Math.abs(event.deltaX) &&
+            !childCanScrollUp(event.target, event.currentTarget)) readerScrollIntentAt.current = performance.now();
+        }}
+        onTouchStartCapture={(event) => {
+          const point = event.touches.length === 1 ? event.touches[0] : null;
+          readerTouch.current = point ? { x: point.clientX, y: point.clientY } : null;
+        }}
+        onTouchMoveCapture={(event) => {
+          const prior = readerTouch.current;
+          const point = event.touches.length === 1 ? event.touches[0] : null;
+          if (prior && point) {
+            const dx = Math.abs(point.clientX - prior.x);
+            const dy = point.clientY - prior.y;
+            if (Math.max(dx, Math.abs(dy)) <= 2) return;
+            if (dy > dx && !childCanScrollUp(event.target, event.currentTarget)) {
+              readerScrollIntentAt.current = performance.now();
+            }
+          }
+          readerTouch.current = point ? { x: point.clientX, y: point.clientY } : null;
+        }}
+        onTouchEndCapture={() => { readerTouch.current = null; }}
+        onTouchCancelCapture={() => { readerTouch.current = null; }}
+        onKeyDownCapture={(event) => {
+          if (event.target === event.currentTarget &&
+            (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey))) {
+            readerScrollIntentAt.current = performance.now();
+          }
+        }}
       >
         <div ref={messagesRailRef} className="messages-rail">
           {chatLoadError && (
@@ -3331,6 +3487,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 onPermissionUpdated={onPermissionUpdated}
                 onElicitationUpdated={onElicitationUpdated}
                 onResolveError={handleResolveError}
+                onActivityToggle={handleActivityToggle}
+                holdLiveProgress={readingHistory && msg === lastMsg}
                 onOpenLongPressMenu={handleOpenLongPressMenu}
                 interactiveUi={interactiveUiContext}
               />
@@ -3361,6 +3519,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         chatId={composerChatId ?? undefined}
         isDraftChat={isDraftChat}
         actionError={actionError}
+        optionChangeError={optionChangeError}
+        onDismissOptionChangeError={onDismissOptionChangeError}
         sessionRestoreError={sessionRestoreError}
         builtinReadinessError={builtinReadinessError}
         onRetryBuiltinReadiness={onRetryBuiltinReadiness}
@@ -3372,9 +3532,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onQueueRecoveredDraft={onQueueRecoveredDraft}
         availableCommands={availableCommands}
         modelOptions={modelOptions}
-        currentModelValue={currentModelValue}
+        currentModelValue={selectedModelId}
+        optionsModelId={sessionOptions?.currentModelId}
         effortOptions={effortOptions}
-        currentEffortValue={currentEffortValue}
+        currentEffortValue={selectedEffortValue}
+        modelIsSavedOnly={modelIsSavedOnly}
+        effortIsSavedOnly={effortIsSavedOnly}
+        optionChangePending={optionChangePending}
         contextUsage={contextUsage}
         isRunBusy={isRunBusy}
         activeRunId={activeRun?.id ?? null}

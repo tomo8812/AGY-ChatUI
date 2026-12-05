@@ -1,3 +1,4 @@
+import { TranscriptAnchorContext, useTranscriptAnchor } from '../../hooks/useTranscriptAnchor';
 import { useRichTheme } from './useRichTheme';
 import React, { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import DOMPurify from 'dompurify';
@@ -346,6 +347,7 @@ function Tabs({items,value,onChange,accessibleName}:{accessibleName?:string;item
   const active=items.some(i=>i.id===(value??local))?(value??local):items[0]?.id;
   const id=useId();
   const strip=useRef<HTMLDivElement>(null);
+  const captureAnchor=useTranscriptAnchor(useContext(TranscriptAnchorContext));
   useLayoutEffect(()=>{
     const list=strip.current,selected=list?.querySelector('[aria-selected="true"]');
     if(!list||!selected)return;
@@ -353,15 +355,16 @@ function Tabs({items,value,onChange,accessibleName}:{accessibleName?:string;item
     if(tab.left<frame.left)list.scrollLeft+=tab.left-frame.left;
     else if(tab.right>frame.right)list.scrollLeft+=Math.min(tab.right-frame.right,tab.left-frame.left);
   },[active]);
-  const choose=(next:string)=>{if(onChange)onChange(next);else setLocal(next)};
+  const choose=(next:string,control:HTMLElement)=>{if(next===active)return;captureAnchor(control);if(onChange)onChange(next);else setLocal(next)};
   return <div><div ref={strip} className="rich-tabs" role="tablist" aria-label={accessibleName||"回答の表示切り替え"}>{items.map((i,n)=><button key={i.id} type="button" role="tab" id={id+'-tab-'+n} aria-controls={id+'-panel-'+n} aria-selected={active===i.id} tabIndex={active===i.id?0:-1}
-    onClick={()=>choose(i.id)} onKeyDown={e=>{let next=n;if(e.key==='ArrowRight')next=(n+1)%items.length;else if(e.key==='ArrowLeft')next=(n+items.length-1)%items.length;else if(e.key==='Home')next=0;else if(e.key==='End')next=items.length-1;else return;e.preventDefault();choose(items[next].id);document.getElementById(id+'-tab-'+next)?.focus({preventScroll:true})}}><span className="rich-tab-label" title={i.label}>{i.label}</span>{i.badge&&<small>{i.badge}</small>}</button>)}</div>
+    onClick={e=>choose(i.id,e.currentTarget)} onKeyDown={e=>{let next=n;if(e.key==='ArrowRight')next=(n+1)%items.length;else if(e.key==='ArrowLeft')next=(n+items.length-1)%items.length;else if(e.key==='Home')next=0;else if(e.key==='End')next=items.length-1;else return;e.preventDefault();choose(items[next].id,e.currentTarget);document.getElementById(id+'-tab-'+next)?.focus({preventScroll:true})}}><span className="rich-tab-label" title={i.label}>{i.label}</span>{i.badge&&<small>{i.badge}</small>}</button>)}</div>
     {items.map((i,n)=><div key={i.id} hidden={active!==i.id} role="tabpanel" tabIndex={active===i.id?0:undefined} id={id+'-panel-'+n} aria-labelledby={id+'-tab-'+n}><fieldset className="rich-visibility-scope" disabled={active!==i.id}>{i.content}</fieldset></div>)}
   </div>;
 }
 function Collapsible({title,open,defaultOpen,onChange,children}:{title:string;open?:boolean;defaultOpen?:boolean;onChange?:(open:boolean)=>void;children:ReactNode}){
   const [local,setLocal]=useState(Boolean(defaultOpen));const expanded=open??local;const id=useId();
-  return <div className="rich-collapsible"><button type="button" className="btn btn-ghost rich-disclosure-toggle" aria-expanded={expanded} aria-controls={id} onClick={()=>onChange?onChange(!expanded):setLocal(!expanded)}><span>{title}</span><ChevronIcon dir={expanded?'down':'right'} size={15}/></button><div id={id} hidden={!expanded}><fieldset className="rich-visibility-scope" disabled={!expanded}>{children}</fieldset></div></div>;
+  const captureAnchor=useTranscriptAnchor(useContext(TranscriptAnchorContext));
+  return <div className="rich-collapsible"><button type="button" className="btn btn-ghost rich-disclosure-toggle" aria-expanded={expanded} aria-controls={id} onClick={event=>{captureAnchor(event.currentTarget);if(onChange)onChange(!expanded);else setLocal(!expanded)}}><span>{title}</span><ChevronIcon dir={expanded?'down':'right'} size={15}/></button><div id={id} hidden={!expanded}><fieldset className="rich-visibility-scope" disabled={!expanded}>{children}</fieldset></div></div>;
 }
 export class BlockErrorBoundary extends React.Component<{
   children: ReactNode;

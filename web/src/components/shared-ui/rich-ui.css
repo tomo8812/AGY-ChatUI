@@ -24,7 +24,7 @@
 .rich-kpi-value{font-size:clamp(20px,4cqw,30px);font-weight:650;font-variant-numeric:tabular-nums;line-height:1.2}
 .rich-kpi-value small{font-size:.55em;font-weight:400}
 .rich-cell-meta{display:block;color:var(--text-muted);font-size:11px;line-height:1.4}
-.rich-progress{display:flex;flex-direction:column;gap:4px}.rich-progress progress{width:100%;accent-color:currentColor}
+.rich-progress{display:flex;flex-direction:column;gap:4px}.rich-progress progress{width:100%;accent-color:var(--control-active-edge)}
 .rich-list{padding-inline-start:20px;margin:0;display:flex;flex-direction:column;gap:7px}.rich-list-checklist{list-style:none;padding:0}.rich-list-row{display:flex;gap:7px;align-items:flex-start}
 .rich-divider{height:1px;background:var(--border);display:flex;justify-content:center;align-items:center;margin-block:9px}
 .rich-divider span{background:var(--bg-surface);padding:0 8px;color:var(--text-muted);font-size:12px}.rich-divider.vertical{width:1px;height:100%;min-height:20px;margin:0 8px}
@@ -121,10 +121,10 @@
 .rich-range{
   grid-area:range;
   --rich-range-thumb:22px;
-  --rich-range-fill-ink:var(--accent);
+  --rich-range-fill-ink:var(--control-active-edge);
   --rich-range-track-ink:var(--field-border);
   --rich-range-track-ink:color-mix(in srgb,var(--text-secondary) 61%,var(--bg-surface));
-  --rich-range-thumb-ink:var(--accent);
+  --rich-range-thumb-ink:var(--control-active-edge);
   position:relative;
   block-size:36px;
   min-inline-size:var(--rich-range-thumb);

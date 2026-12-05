@@ -37,6 +37,21 @@ async function testHit(control: Locator) {
       left: r.left, right: r.right, hit: hit(r.left + 3, r.top + r.height / 2) && hit(r.right - 3, r.top + r.height / 2) };
   });
 }
+async function expectEffortReadable(page: Page) {
+  const trigger = page.locator('.effort-trigger-btn');
+  const level = trigger.locator('.effort-trigger-level');
+  await expect(level).toHaveText('思考: 中');
+  await expect(trigger).toHaveAccessibleName(new RegExp(longName + '.*思考: 中'));
+  await expect.poll(() => level.evaluate((node) => {
+    const r = node.getBoundingClientRect();
+    const button = node.closest('button')!;
+    const parent = button.getBoundingClientRect();
+    const y = (r.top + r.bottom) / 2;
+    const touches = [r.left + 1, r.right - 1].every(x => button.contains(document.elementFromPoint(x, y)));
+    return node.scrollWidth <= node.clientWidth + 1 && r.width > 0 &&
+      r.left >= parent.left && r.right <= parent.right && touches;
+  })).toBe(true);
+}
 async function inflateModelLabels(page: Page) {
   await page.route((url) => url.pathname === '/api/agy/options' || /^\/api\/chats(?:\/[^/]+)?$/.test(url.pathname), async (route) => {
     const server = await route.fetch();
@@ -54,10 +69,10 @@ async function inflateModelLabels(page: Page) {
   });
 }
 
-for (const width of [375, 390, 430]) {
+for (const [width, height] of [[375, 812], [390, 844], [430, 932]]) {
   test(`compact iPhone input at ${width}px stays operable with IME, long model and four files`, async ({ page }, info) => {
     test.skip(info.project.name !== 'iphone-webkit', 'Mobile WebKit geometry and touch');
-    await page.setViewportSize({ width, height: 812 });
+    await page.setViewportSize({ width, height });
     await addViewportDouble(page);
     await inflateModelLabels(page);
     const app = await createTestServer({ installDocRuntime: 'off' });
@@ -73,6 +88,7 @@ for (const width of [375, 390, 430]) {
       await expect(input(page)).toBeVisible();
       const fullHeight = await page.evaluate(() => window.innerHeight);
       await expect(page.locator('.effort-trigger-label')).toContainText(longName);
+      await expectEffortReadable(page);
       await page.locator('.composer-box input[type=file]').setInputFiles(filenames.map((name, index) => ({
         name, mimeType: 'text/plain', buffer: Buffer.from(`Attachment number ${index}`),
       })));
@@ -123,6 +139,8 @@ for (const width of [375, 390, 430]) {
         const rect = el.getBoundingClientRect();
         return { width: rect.width, natural: el.scrollWidth };
       });
+      await expectEffortReadable(page);
+      expect(model.natural).toBeGreaterThan(model.width);
       console.log('ACTIVE', JSON.stringify({ width, stopBox, followBox, model }));
       expect(Math.abs(stopBox.y - followBox.y)).toBeLessThan(2);
       expect(stopBox.right).toBeLessThanOrEqual(followBox.left);

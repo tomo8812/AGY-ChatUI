@@ -7,6 +7,9 @@
   --bg-subtle: #f7f7f7;
   --bg-hover: #eeeeee;
   --bg-user-bubble: #f1f1f1;
+  /* Older workspace views use these surface aliases. */
+  --bg-primary: var(--bg-surface);
+  --bg-secondary: var(--bg-subtle);
   --border: #e3e3e3;
   --border-strong: #c0c0c0;
   --field-border: #8c8c8c;
@@ -21,6 +24,12 @@
   --link-color: #2453ad;
   --focus-ring: #2a5cbe;
   --selection-border: #849fd7;
+  --control-rest: #e9edf3;
+  --control-outline: #818b9a;
+  --control-rest-mark: #5d6673;
+  --control-active-fill: #365481;
+  --control-active-edge: #365481;
+  --control-active-mark: #eff4ff;
   --ok: #1b6441;
   --ok-soft: #e5f3e9;
   --warn: #81510d;
@@ -63,6 +72,12 @@
   --link-color: #a7c1ff;
   --focus-ring: #9cbaff;
   --selection-border: #7290ce;
+  --control-rest: #35383e;
+  --control-outline: #838996;
+  --control-rest-mark: #aab3c2;
+  --control-active-fill: #48638e;
+  --control-active-edge: #889ec6;
+  --control-active-mark: #e8effd;
   --ok: #a5ddb5;
   --ok-soft: #263d30;
   --warn: #edc378;
@@ -91,6 +106,10 @@
 :root [data-theme] {
   /* Artifact content may define its own colors; theme only application chrome. */
   accent-color: inherit;
+}
+
+:root :is(input[type='checkbox'],input[type='radio']) {
+  accent-color: var(--control-active-fill);
 }
 
 :root :is(.btn-primary,.sidebar-new-chat-pill,.send-btn) {
@@ -214,6 +233,23 @@
     outline-color: Highlight;
   }
 
+  .toggle-switch, .toggle-switch-thumb,
+  .question-choice-indicator.is-checked, .rich-checklist-mark {
+    forced-color-adjust: none;
+  }
+  .toggle-switch {
+    --control-rest: Canvas;
+    --control-outline: ButtonText;
+    --control-rest-mark: ButtonText;
+  }
+  :is(.toggle-switch,.question-choice-indicator,.rich-checklist-mark) {
+    --control-active-fill: Highlight;
+    --control-active-edge: Highlight;
+    --control-active-mark: HighlightText;
+  }
+  .rich-checklist-mark { --control-outline: CanvasText; }
+  .toggle-switch:focus-visible { outline-color: Highlight; }
+  .seg-btn.active { outline: 1px solid Highlight; }
   :root .chat-item.active {
     outline: 1px solid Highlight;
   }
