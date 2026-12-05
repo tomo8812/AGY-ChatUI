@@ -12,7 +12,9 @@ interface EffortBarProps {
   optionsModelId?: string | null;
   disabled?: boolean;
   scopeLabel?: string;
-  changeError?: string | null;
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
+  changeError?: string;
   onChange: (value: string) => Promise<void> | void;
   onChangeModel?: (modelId: string) => Promise<void> | void;
 }
@@ -64,16 +66,16 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   optionsModelId,
   disabled = false,
   scopeLabel,
+  open,
+  onOpenChange,
   changeError,
   onChange,
   onChangeModel,
 }) => {
-  const [open, setOpen] = useState(false);
   const [view, setView] = useState<'effort' | 'model'>('effort');
   const [dragRatio, setDragRatio] = useState<number | null>(null);
   const [pendingChange, setPendingChange] = useState<{ kind: 'model' | 'effort'; target: string } | null>(null);
   const [requestedModel, setRequestedModel] = useState<string | null>(null);
-  const [hasAttemptedChange, setHasAttemptedChange] = useState(false);
   const changeInFlight = useRef(false);
   const [pcAnchorStyle, setPcAnchorStyle] = useState<React.CSSProperties>({});
 
@@ -115,13 +117,12 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     : formatEffortLabel(previewOption, previewOption?.value ?? value);
   const triggerText = [modelDisplayName, committedLabel ? `思考: ${committedLabel}` : ''].filter(Boolean).join(' · ');
   const headerText = modelDisplayName;
-  const visibleChangeError = hasAttemptedChange && !configuring ? changeError : null;
+  const visibleChangeError = !configuring ? changeError : null;
 
   const change = async (kind: 'model' | 'effort', next: string) => {
     if (disabled || changeInFlight.current) return;
     changeInFlight.current = true;
     setPendingChange({ kind, target: next });
-    setHasAttemptedChange(true);
     if (kind === 'model') setRequestedModel(next);
     try {
       if (kind === 'model') await onChangeModel?.(next);
@@ -172,9 +173,9 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   }, [open, isDesktop, view, updatePcPosition]);
 
   const dismiss = useCallback(() => {
-    setOpen(false);
+    onOpenChange(false);
     triggerRef.current?.focus({ preventScroll: true });
-  }, []);
+  }, [onOpenChange]);
 
   useEffect(() => {
     if (!open) {
@@ -595,7 +596,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         onClick={() => {
           if (!disabled) {
             setView(pendingChange?.kind === 'model' || !hasEffortOptions ? 'model' : 'effort');
-            setOpen((v) => !v);
+            onOpenChange(!open);
           }
         }}
         disabled={disabled}

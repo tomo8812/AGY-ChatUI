@@ -118,6 +118,8 @@ interface ChatViewProps {
   onDiscardRecoveredDraft?: (eventId: string) => void;
   onQueueRecoveredDraft?: (chatId: string, draft: ComposerDraft) => void;
   actionError?: string | null;
+  optionChangeError?: string;
+  onDismissOptionChangeError?: () => void;
   clientId: string;
   hapticEnabled?: boolean;
   onChangeModel: (modelId: string) => void | Promise<void>;
@@ -1308,10 +1310,11 @@ const MessageRow: React.FC<{
 
     const latestProgress = useMemo(() => {
       if (msg.status !== 'streaming') return undefined;
-      const entry = blocks.findLast(block =>
+      type TextBlock = Exclude<(typeof blocks)[number], { kind: 'tools' }>;
+      const entry = blocks.findLast((block): block is TextBlock =>
         block.kind === 'commentary' || (block.kind === 'thoughts' && isWorking),
       );
-      if (!entry || entry.kind === 'tools') return undefined;
+      if (!entry) return undefined;
       // This is native progress text, not another place to mount an answer UI.
       return splitMarkdownWithDeclarativeUi(entry.text, { isStreaming: true })
         .every(segment => segment.kind === 'markdown') ? entry : undefined;
@@ -1684,6 +1687,8 @@ interface ChatComposerProps {
   chatId?: string;
   isDraftChat?: boolean;
   actionError?: string | null;
+  optionChangeError?: string;
+  onDismissOptionChangeError?: () => void;
   sessionRestoreError?: SessionRestoreErrorInfo | null;
   builtinReadinessError?: BuiltinReadinessErrorInfo | null;
   onRetryBuiltinReadiness?: () => Promise<void> | void;
@@ -1735,6 +1740,8 @@ const ChatComposer = React.memo(
         draftProjectId,
         isDraftChat = false,
         actionError,
+        optionChangeError,
+        onDismissOptionChangeError,
         sessionRestoreError,
         builtinReadinessError,
         onRetryBuiltinReadiness,
@@ -2334,7 +2341,19 @@ const ChatComposer = React.memo(
         setStagedAttachments([]);
       };
 
+      const pickerScope = chatId ?? `draft:${draftResetToken}`;
+      const [openPickerScope, setOpenPickerScope] = useState<string | null>(null);
+      const pickerAvailable = effortOptions.length > 0 || modelOptions.length > 0;
+      const pickerOpen = pickerAvailable && openPickerScope === pickerScope;
+      useEffect(() => {
+        setOpenPickerScope(previous => previous === pickerScope && pickerAvailable ? previous : null);
+      }, [pickerScope, pickerAvailable]);
+      const setPickerOpen = useCallback((next: boolean) => {
+        setOpenPickerScope(next ? pickerScope : null);
+      }, [pickerScope]);
+      const closedPickerError = pickerOpen ? null : optionChangeError;
       const activeNotice = uiNotice || actionError;
+      const isErrorNotice = !uiNotice && Boolean(actionError);
 
       return (
         <div className="composer-dock">
@@ -2490,9 +2509,9 @@ const ChatComposer = React.memo(
                 </div>
               </div>
             )}
-            <div role={actionError ? 'alert' : 'status'}>
+            <div role={isErrorNotice ? 'alert' : 'status'}>
               {activeNotice && activeNotice !== builtinReadinessError?.message && (
-                <div className={`composer-notice ${actionError && !uiNotice ? 'is-error' : ''}`}>
+                <div className={`composer-notice ${isErrorNotice ? 'is-error' : ''}`}>
                   <span>{activeNotice}</span>
                   <button
                     type="button"
@@ -2508,6 +2527,20 @@ const ChatComposer = React.memo(
                 </div>
               )}
             </div>
+
+            {closedPickerError && (
+              <div className="composer-notice is-error" role="alert">
+                <span>{closedPickerError}</span>
+                <button
+                  type="button"
+                  className="icon-btn-sm"
+                  aria-label="モデル・思考レベルの通知を閉じる"
+                  onClick={onDismissOptionChangeError}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </div>
+            )}
 
             {slashOpen && (
               <div className="slash-palette" id="composer-skills-menu">
@@ -2690,9 +2723,9 @@ const ChatComposer = React.memo(
                     onOpenChange={handleContextOpenChange}
                   />
 
-                  {(effortOptions.length > 0 || modelOptions.length > 0) && (
+                  {pickerAvailable && (
                     <EffortBar
-                      key={chatId ?? `draft:${draftResetToken}`}
+                      key={pickerScope}
                       options={effortOptions}
                       value={currentEffortValue}
                       modelOptions={modelOptions}
@@ -2700,7 +2733,9 @@ const ChatComposer = React.memo(
                       optionsModelId={optionsModelId}
                       disabled={configBusy}
                       scopeLabel={chatId ? undefined : '新規チャットの既定'}
-                      changeError={actionError}
+                      open={pickerOpen}
+                      onOpenChange={setPickerOpen}
+                      changeError={optionChangeError}
                       onChange={onChangeEffort}
                       onChangeModel={onChangeModel}
                     />
@@ -2792,6 +2827,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   onDiscardRecoveredDraft,
   onQueueRecoveredDraft,
   actionError,
+  optionChangeError,
+  onDismissOptionChangeError,
   clientId,
   hapticEnabled = true,
   onChangeModel,
@@ -3421,6 +3458,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         chatId={composerChatId ?? undefined}
         isDraftChat={isDraftChat}
         actionError={actionError}
+        optionChangeError={optionChangeError}
+        onDismissOptionChangeError={onDismissOptionChangeError}
         sessionRestoreError={sessionRestoreError}
         builtinReadinessError={builtinReadinessError}
         onRetryBuiltinReadiness={onRetryBuiltinReadiness}

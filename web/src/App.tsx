@@ -377,6 +377,18 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('beforeunload', warnIfUnsaved);
   }, [user?.id]);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [optionErrors, setOptionErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const optionScope = JSON.stringify([user?.id, activeChatId ?? null]);
+  const setOptionError = useCallback((scope: string, message: string | null) => {
+    setOptionErrors(previous => {
+      if ((previous.get(scope) ?? null) === message) return previous;
+      const next = new Map(previous);
+      next.delete(scope);
+      if (message) next.set(scope, message);
+      if (next.size > 200) next.delete(next.keys().next().value!);
+      return next;
+    });
+  }, []);
 
   const [pendingUpdateBuild, setPendingUpdateBuild] = useState<string | null>(null);
   const [pendingUpdateVersion, setPendingUpdateVersion] = useState<string | null>(null);
@@ -1117,8 +1129,8 @@ export const App: React.FC = () => {
       quotaScopeRef.current === scope && (preferencesRef.current?.defaultModelId ?? null) === modelId;
     const reportUnverified = () => {
       const saved = localSavedModelRef.current;
-      if (saved?.ownerId === ownerId && saved.modelId === modelId && !activeChatIdRef.current) {
-        setActionError('既定のモデルを保存しました。利用できるか確認できませんでした。');
+      if (saved?.ownerId === ownerId && saved.modelId === modelId) {
+        setOptionError(JSON.stringify([ownerId, null]), '既定のモデルを保存しました。利用できるか確認できませんでした。');
       }
     };
     void api.getAgyOptions(modelId).then((res) => {
@@ -1159,7 +1171,7 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
       window.removeEventListener('focus', onVisibilityOrFocus);
     };
-  }, [user?.id, isAgyAuthenticated, agyProfile?.updatedAt, preferences?.defaultModelId, triggerQuotaRefresh]);
+  }, [user?.id, isAgyAuthenticated, agyProfile?.updatedAt, preferences?.defaultModelId, triggerQuotaRefresh, setOptionError]);
 
   // Load detail when switching active chat
   useEffect(() => {
@@ -1829,6 +1841,7 @@ export const App: React.FC = () => {
       setViewerArtifact(null);
       setWsClientId('local');
       setUser(null);
+      setOptionErrors(new Map());
       builtinReadinessUserSeqRef.current.clear();
       builtinReadinessDetailChecksRef.current.clear();
       setBuiltinReadinessErrorsByChat({});
@@ -2138,7 +2151,7 @@ export const App: React.FC = () => {
     const scope = JSON.stringify([ownerId, chat?.id ?? null]);
     const changes = optionChangesRef.current;
     if (changes.has(scope)) {
-      setActionError('この設定を変更中です。完了してから、もう一度お試しください。');
+      setOptionError(scope, 'この設定を変更中です。完了してから、もう一度お試しください。');
       return;
     }
     const token = {};
@@ -2146,8 +2159,7 @@ export const App: React.FC = () => {
     changes.set(scope, token);
     setPendingOptionScopes(new Set(changes.keys()));
     const stillOwner = () => userIdRef.current === ownerId && changes.get(scope) === token;
-    const stillInContext = () => activeChatRef.current?.id === chat?.id;
-    setActionError(null);
+    setOptionError(scope, null);
     try {
       if (chat) {
         const res = await api.patchChat(chat.id, change);
@@ -2156,20 +2168,18 @@ export const App: React.FC = () => {
         setChats((prev) => prev.map((c) => c.id === chat.id && c.updatedAt <= res.chat.updatedAt ? { ...c, ...res.chat } : c));
         setDraftCreatedChat((prev) => prev?.id === chat.id ? { ...prev, ...res.chat } : prev);
         if (res.sessionOptions) setBuiltinReadinessErrorForChat(chat.id, null);
-        if (stillInContext()) {
-          const latestNativeConfig = observedNativeConfig.current.get(chat.id);
-          // An ordered WebSocket update can overtake this HTTP response.
-          const eventAdvanced = latestNativeConfig !== priorNativeConfig;
-          if (!eventAdvanced && res.sessionOptions) publishNativeOptions(chat.id, res.sessionOptions);
-          const acceptedOptions = eventAdvanced ? latestNativeConfig : res.sessionOptions;
-          const isModel = 'modelId' in change;
-          const applied = isModel ? acceptedOptions?.currentModelId : acceptedOptions?.currentEffortValue;
-          const requested = isModel ? change.modelId : change.effortValue;
-          if (applied !== requested) {
-            setActionError(applied
-              ? `Antigravity は指定した${isModel ? 'モデル' : '思考レベル'}に変更しませんでした。現在の設定を表示しています。`
-              : `Antigravity から${isModel ? 'モデル' : '思考レベル'}の変更を確認できませんでした。`);
-          }
+        const latestNativeConfig = observedNativeConfig.current.get(chat.id);
+        // An ordered WebSocket update can overtake this HTTP response.
+        const eventAdvanced = latestNativeConfig !== priorNativeConfig;
+        if (activeChatIdRef.current === chat.id && !eventAdvanced && res.sessionOptions) publishNativeOptions(chat.id, res.sessionOptions);
+        const acceptedOptions = eventAdvanced ? latestNativeConfig : res.sessionOptions;
+        const isModel = 'modelId' in change;
+        const applied = isModel ? acceptedOptions?.currentModelId : acceptedOptions?.currentEffortValue;
+        const requested = isModel ? change.modelId : change.effortValue;
+        if (applied !== requested) {
+          setOptionError(scope, applied
+            ? `Antigravity は指定した${isModel ? 'モデル' : '思考レベル'}に変更しませんでした。現在の設定を表示しています。`
+            : `Antigravity から${isModel ? 'モデル' : '思考レベル'}の変更を確認できませんでした。`);
         }
         return;
       }
@@ -2184,7 +2194,7 @@ export const App: React.FC = () => {
       if (!stillOwner()) return;
       const readiness = builtinReadinessFrom(error);
       if (chat && readiness) setBuiltinReadinessErrorForChat(chat.id, readiness);
-      else if (stillInContext()) setActionError(error instanceof ApiError
+      else setOptionError(scope, error instanceof ApiError
         ? error.message
         : ('modelId' in change ? 'モデルの変更を保存できませんでした。' : '推論レベルの変更を保存できませんでした。'));
     } finally {
@@ -2193,7 +2203,7 @@ export const App: React.FC = () => {
         setPendingOptionScopes(new Set(changes.keys()));
       }
     }
-  }, [setBuiltinReadinessErrorForChat, acceptPreferences, publishNativeOptions]);
+  }, [setBuiltinReadinessErrorForChat, acceptPreferences, publishNativeOptions, setOptionError]);
   const handleChangeModelCb = useCallback((modelId: string) => changeOption({ modelId }), [changeOption]);
   const handleChangeEffortCb = useCallback((effortValue: string) => changeOption({ effortValue }), [changeOption]);
 
@@ -2739,6 +2749,7 @@ export const App: React.FC = () => {
     setViewerArtifact(null);
     setWsClientId('local');
     setUser(null);
+    setOptionErrors(new Map());
     builtinReadinessUserSeqRef.current.clear();
     builtinReadinessDetailChecksRef.current.clear();
     setBuiltinReadinessErrorsByChat({});
@@ -2901,7 +2912,9 @@ export const App: React.FC = () => {
             availableCommands={mergedAvailableCommands}
             selectedModelId={selectedModelId}
             selectedEffortValue={selectedEffortValue}
-            optionChangePending={pendingOptionScopes.has(JSON.stringify([user?.id, activeChatId ?? null]))}
+            optionChangePending={pendingOptionScopes.has(optionScope)}
+            optionChangeError={optionErrors.get(optionScope)}
+            onDismissOptionChangeError={() => setOptionError(optionScope, null)}
             contextUsage={contextUsage}
             draftResetToken={draftResetToken}
             deletedDraftChats={deletedDraftChats}

@@ -197,6 +197,7 @@ test('model picker labels a new-chat default and keeps the acknowledged choice o
     }
     await expect(modelList.getByRole('status')).toHaveCount(0);
     await expect(modelList.getByRole('alert')).toHaveText('モデル変更を確認できません');
+    await expect(page.getByText('モデル変更を確認できません', { exact: true })).toHaveCount(1);
     await expect(model).toContainText('Gemini 2.5 Pro');
     await page.keyboard.press('Escape');
     await expect(modelList).toBeHidden();
@@ -204,6 +205,122 @@ test('model picker labels a new-chat default and keeps the acknowledged choice o
     await expect(effort).toBeHidden();
     await expect(page.getByText('モデル変更を確認できません', { exact: true })).toBeVisible();
   } finally {
+    await app.cleanup();
+  }
+});
+
+test('a project deletion notice does not appear in a model picker used earlier', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const { client } = await registerAndSeedAgy(app, username);
+    const project = await client.request<{ project: { id: string } }>('POST', '/api/projects', { name: '削除されるプロジェクト' });
+    expect(project.status).toBe(201);
+    await signIn(page, app.baseUrl);
+    if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
+    await page.getByRole('button', { name: '削除されるプロジェクト', exact: true }).click();
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toContainText('Gemini 2.5 Pro');
+    await trigger.click();
+    const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
+    await effort.locator('.effort-level-switch-btn').click();
+    const models = page.getByRole('dialog', { name: 'モデル選択' });
+    await models.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
+    await expect(trigger).toContainText('Gemini 2.5 Flash');
+
+    // Delete from a separate client while the model picker is closed.
+    await page.keyboard.press('Escape');
+    if (await effort.isVisible()) await page.keyboard.press('Escape');
+    await expect(models).toBeHidden();
+    await expect(effort).toBeHidden();
+    const deletion = await client.request('DELETE', '/api/projects/' + project.data.project.id);
+    expect(deletion.status).toBe(200);
+    const notice = /下書きのプロジェクトは削除されました/;
+    await expect(page.locator('.composer-dock').getByRole('alert').getByText(notice)).toBeVisible();
+
+    await trigger.click();
+    await expect(effort).toBeVisible();
+    await expect(effort.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByText(notice)).toHaveCount(1);
+
+    // Closing before the configuration response must not hide the failure
+    // behind the unrelated notice already shown by the composer.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const failure = 'モデルの設定を変更できませんでした';
+    await page.route('**/api/preferences', async route => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      await gate;
+      return route.fulfill({ status: 503, json: { error: 'TEMPORARY', message: failure } });
+    });
+    await effort.locator('.effort-level-switch-btn').click();
+    await models.getByRole('option', { name: 'Gemini 2.5 Pro' }).click();
+    try {
+      await expect(models.getByRole('status')).toHaveText('モデルを変更中');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(models).toBeHidden();
+      await expect(effort).toBeHidden();
+    } finally {
+      release();
+    }
+    const composer = page.locator('.composer-dock');
+    await expect(composer.getByRole('alert').getByText(failure, { exact: true })).toBeVisible();
+    await expect(composer.getByRole('alert').getByText(notice)).toBeVisible();
+    await expect(page.getByText(failure, { exact: true })).toHaveCount(1);
+    await composer.getByRole('button', { name: 'モデル・思考レベルの通知を閉じる' }).click();
+    await expect(page.getByText(failure, { exact: true })).toHaveCount(0);
+    await expect(composer.getByRole('alert').getByText(notice)).toBeVisible();
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test('a delayed default-model verification failure stays with the new-chat picker', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  let finishProbe = () => {};
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: '既存のチャット' });
+    app.ctx.db.createMessage({
+      id: 'default-model-verification',
+      userId,
+      chatId: chat.id,
+      role: 'assistant',
+      status: 'completed',
+      contentText: '会話内のメッセージ',
+    });
+    await signIn(page, app.baseUrl);
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toContainText('Gemini 2.5 Pro');
+    const modelProbe = new Promise<void>(resolve => { finishProbe = resolve; });
+    let probing = false;
+    await page.route('**/api/agy/options?modelId=gemini-2.5-flash', async route => {
+      probing = true;
+      await modelProbe;
+      await route.fulfill({ status: 503, json: { error: 'TEMPORARY', message: '確認先が応答しません' } });
+    });
+    await trigger.click();
+    await page.getByRole('dialog', { name: '推論レベル (Effort)' }).locator('.effort-level-switch-btn').click();
+    await page.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
+    await expect.poll(() => probing).toBe(true);
+    await page.keyboard.press('Escape');
+    if (await page.getByRole('dialog', { name: '推論レベル (Effort)' }).isVisible()) {
+      await page.keyboard.press('Escape');
+    }
+    if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
+    await page.getByRole('button', { name: '既存のチャット', exact: true }).click();
+    await expect(page.getByText('会話内のメッセージ', { exact: true })).toBeVisible();
+    const probeResponse = page.waitForResponse(response => response.url().endsWith('/api/agy/options?modelId=gemini-2.5-flash'));
+    finishProbe();
+    await probeResponse;
+
+    const failure = '既定のモデルを保存しました。利用できるか確認できませんでした。';
+    await expect(page.getByText(failure, { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: '新しいチャット', exact: true }).click();
+    await expect(page.locator('.composer-dock').getByRole('alert').getByText(failure, { exact: true })).toBeVisible();
+    await expect(page.getByText(failure, { exact: true })).toHaveCount(1);
+  } finally {
+    finishProbe();
     await app.cleanup();
   }
 });
