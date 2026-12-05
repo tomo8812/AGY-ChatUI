@@ -739,3 +739,48 @@ test('partial native configuration shows only the current chat’s saved fallbac
     await app.cleanup();
   }
 });
+
+
+test('keyboard focus enters directly offered native effort choices when model switching is unavailable', async ({ page }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    const created = await client.request<{chat:{id:string}}>('POST', '/api/chats', {
+      title: '推論レベルを確認', modelId: 'gemini-2.5-pro', effortValue: 'high',
+    });
+    expect(created.status).toBe(201);
+    const chatId = created.data.chat.id;
+    app.ctx.db.createMessage({id:'effort-focus-'+chatId,userId,chatId,role:'assistant',status:'completed',contentText:'確認用の履歴'});
+    let configWrites = 0;
+    await page.route('**/api/chats/'+chatId, async route => {
+      if (route.request().method() !== 'GET') {
+        if (route.request().method() === 'PATCH') configWrites++;
+        return route.continue();
+      }
+      const response = await route.fetch();
+      const payload = await response.json() as { sessionOptions: ParsedSessionOptions };
+      const native = payload.sessionOptions;
+      payload.sessionOptions = {
+        ...native, modelOptionId: null, currentModelId: null, currentEffortValue: null,
+        configOptions: native.configOptions.filter(option => option.id === native.effortOptionId)
+          .map(option => ({...option, currentValue:''})),
+      };
+      await route.fulfill({response, json:payload});
+    });
+    await signIn(page, app.baseUrl + '/?chatId=' + chatId);
+    await expect(page.getByText('確認用の履歴', {exact:true})).toBeVisible();
+    const trigger = page.locator('.effort-trigger-btn');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const effort = page.getByRole('dialog', {name:'推論レベル (Effort)'});
+    const choices = effort.getByRole('group', {name:'利用できる推論レベル'}).getByRole('button');
+    await expect(choices.first()).toBeFocused();
+    await expect(choices.nth(1)).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeHidden();
+    await expect(trigger).toBeFocused();
+    expect(configWrites).toBe(0);
+  } finally {
+    await app.cleanup();
+  }
+});

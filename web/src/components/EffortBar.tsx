@@ -230,7 +230,9 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
       ? panel?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')
         ?? panel?.querySelector<HTMLButtonElement>('[role="option"]')
       : panel?.querySelector<HTMLButtonElement>('.effort-level-switch-btn:not(:disabled)');
-    (target ?? panel?.querySelector<HTMLInputElement>('input:not(:disabled)'))?.focus({ preventScroll: true });
+    const input = panel?.querySelector<HTMLInputElement>('input:not(:disabled)');
+    const directChoice = panel?.querySelector<HTMLButtonElement>('.effort-model-item:not(:disabled)');
+    (target ?? input ?? directChoice ?? panel)?.focus({ preventScroll: true });
   }, [open, view, hasEffortOptions, disabled]);
 
   const canOpen = hasEffortOptions || canSwitchModel;
