@@ -210,6 +210,8 @@ function WorkspaceShellInner({
   const [conflictDialog, setConflictDialog] = useState<ConflictDialogState | null>(null);
   const [chooseRequestVersion, setChooseRequestVersion] = useState(false);
   const [menu, setMenu] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const overflow = useRef<HTMLDivElement>(null);
   const [inspector, setInspector] = useState<keyof typeof inspectorLabels | null>(null);
   const [verification, setVerification] = useState<Awaited<ReturnType<typeof workspaceApi.verify>> | null>(null);
   const [exported, setExported] = useState<ArtifactRecord | null>(null);
@@ -717,8 +719,20 @@ function WorkspaceShellInner({
   const Module = module.Component;
 
   return (
-    <ModalDialog label={artifact.filename} size="artifact-workspace-modal" onClose={close}>
-      <div className="artifact-workspace">
+    <ModalDialog label={artifact.filename} size="artifact-workspace-modal" onClose={() => {
+      // Dismiss the topmost surface first; do not close a viewer from its options.
+      if (menu) {
+        setMenu(false);
+        menuTrigger.current?.focus({ preventScroll: true });
+        return;
+      }
+      close();
+    }}>
+      <div className="artifact-workspace" onClickCapture={(event) => {
+        if (menu && event.target instanceof Node && !overflow.current?.contains(event.target)) {
+          setMenu(false);
+        }
+      }}>
         <header className="workspace-header">
           <div className="workspace-filename" title={artifact.filename}>
             {artifact.filename}
@@ -757,8 +771,9 @@ function WorkspaceShellInner({
           >
             <DownloadIcon size={17} />
           </a>
-          <div className="workspace-overflow">
+          <div ref={overflow} className="workspace-overflow">
             <button
+              ref={menuTrigger}
               className="icon-btn"
               type="button"
               aria-label="その他の操作"
@@ -773,12 +788,15 @@ function WorkspaceShellInner({
                   <button
                     type="button"
                     disabled={busy}
+                    aria-label="プロジェクト資料へ反映"
+                    aria-description={draft ? '保存済みの版のみ反映' : undefined}
                     onClick={() => {
                       setMenu(false);
                       void reflectToProject();
                     }}
                   >
-                    プロジェクト資料へ反映
+                    <span>プロジェクト資料へ反映</span>
+                    {draft && <small className="workspace-menu-note">保存済みの版のみ反映</small>}
                   </button>
                 )}
                 {!isProjectOriginal && projects.length > 0 && (
@@ -880,7 +898,7 @@ function WorkspaceShellInner({
         )}
         {changed && (
           <div className="warn-banner workspace-conflict-banner">
-            ファイルが別の操作で更新されました。未保存の変更は保持されています。{' '}
+            <span>別の操作で更新されました。v{draft?.baseRevision} からの変更は保持されています。</span>
             <button
               type="button"
               className="btn btn-secondary btn-xs"
@@ -1156,8 +1174,18 @@ function WorkspaceShellInner({
         </div>
 
         <footer className="workspace-status">
-          <span className="muted-xs">{artifact.revision !== undefined ? 'バージョン ' + artifact.revision : ''}</span>
-          <span className="muted-xs" role="status">
+          <div className="workspace-status-identity">
+            <div className="workspace-status-version">
+              <span className="workspace-status-scope">
+                {isProjectOriginal ? 'プロジェクト原本' : isProjectWorkingCopy ? 'チャット内コピー' : 'チャット内ファイル'}
+              </span>
+              {artifact.revision !== undefined && <span>バージョン {artifact.revision}</span>}
+            </div>
+            {isProjectWorkingCopy && (
+              <div className="workspace-status-source">原本の基準: {artifact.sourceBaseRevision == null ? '不明' : 'v' + artifact.sourceBaseRevision}</div>
+            )}
+          </div>
+          <span className="workspace-status-state" data-unsaved={Boolean(draft) || undefined} role="status">
             {busy ? '処理中…' : draft ? '未保存の変更 ' + draft.entries.length + ' 件' : '保存済み'}
           </span>
           {canEdit && !draft && Boolean(undoState?.undoable) && (

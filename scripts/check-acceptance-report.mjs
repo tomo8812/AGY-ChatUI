@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 // into the real-server contract suite. Opt-in real-device runs are separate.
 export const required = {
   browser: [
-    'C01', 'C02', 'C03', 'C04', 'C05', 'C08', 'C09', 'C10', 'C11', 'C13',
+    'C01', 'C02', 'C03', 'C04', 'C05', 'C08', 'C09', 'C10', 'C11', 'C13', 'C14',
     'A01', 'A02', 'A03', 'A04', 'A06', 'W01', 'W02', 'W03', 'W04',
     'S01', 'S02', 'S03', 'K01', 'K02', 'M02', 'M03', 'R01', 'P01', 'U02', 'B01',
   ],
@@ -32,7 +32,13 @@ export const requiredSubcases = {
       ...['approve-first', 'cancel-first'].map((order) =>
         `two tabs converge after ${order}, stale competing rejection and reconnect`),
       'legacy pending permission metadata cannot create a ChatUI-only always-allow choice',
-      'ACP-provided continuous permission and native cancellation forward only their own actions',
+      'native permission choices retain supplied IDs and there is no ChatUI cancel choice',
+      'native permission withdrawal clears both tabs without selecting an option or stopping the turn',
+      'an empty approval has no invented choice and the separate stop preserves the native outcome',
+      'sparse approval keeps native edit details across reload without exposing private blocks',
+      'sparse approval respects explicit empty collections and isolates parent and child tool IDs',
+      'parent stop preserves child approvals until their own outcomes',
+      'observed native file and command inputs remain readable without inventing descriptions or diffs',
     ],
     C13: [
       'two lost accepted responses reconcile through the authoritative committed receipt',
@@ -41,6 +47,22 @@ export const requiredSubcases = {
       'deleting the chat in another tab retains the unresolved request text but disables replay',
       ...['SESSION_RESTORE_FAILED', 'AGY_AUTH_REQUIRED', 'ATTACHMENT_PREPARE_FAILED'].map((code) =>
         `explicit retry shows ${code} and preserves the original id`),
+    ],
+    C14: [
+      'unsent text and attachment survive reload, and confirmed send clears only that chat draft',
+      'a first attachment keeps the unsent chat reachable after reload without mixing account drafts',
+      'blocked draft storage requests a leave warning while preserving live input',
+      'cancelling a partial streamed answer keeps its content and cancellation status after reload',
+      'switching drafts during chat creation keeps the first attachment with its original chat',
+      'switching drafts during attachment upload keeps the first attachment with its original chat',
+      'a new project draft keeps its project on reload and never silently sends into a deleted project',
+      'failed first send with a created chat recovers the original project without replacing the new draft',
+      'failed first send with no created chat recovers the original project without replacing the new draft',
+      'recovery swap retains both text and attachments across reload and refuses a denied write',
+    ],
+    R01: [
+      'renders streamed ACP declarations, requires confirmation for effects, and reopens the saved answer',
+      'progressively updates bar and pie charts without exposing ACP declarations',
     ],
     A01: [
       'source and grid: chat link, edit, save, reopen, and download the same revision',

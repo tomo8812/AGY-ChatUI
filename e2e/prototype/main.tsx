@@ -1,6 +1,7 @@
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import '../../web/src/styles/index.css';
+import '../../web/src/styles/theme.css';
 import 'katex/dist/katex.min.css';
 import {ArtifactWorkspace} from '../../web/src/components/ArtifactWorkspace';
 import {RichRenderer} from '../../web/src/components/shared-ui/RichRenderer';

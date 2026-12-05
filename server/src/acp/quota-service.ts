@@ -6,7 +6,7 @@ import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
 import { decryptSmallSecret } from '../auth/password.js';
 import type { SyncHub } from '../sync/hub.js';
-import type { QuotaBucket, QuotaSnapshotRecord } from '../types.js';
+import type { AgyProfile, QuotaBucket, QuotaSnapshotRecord } from '../types.js';
 import { buildAgyCommandSpec, prepareAgyUsageHome } from './env-isolation.js';
 
 const execFileAsync = promisify(execFile);
@@ -212,9 +212,16 @@ export class QuotaService {
     await Promise.allSettled([...this.inFlight.values()]);
   }
 
+  private cachedQuota(userId: string): QuotaSnapshotRecord | null {
+    const profile = this.db.getAgyProfile(userId);
+    if (profile?.authStatus !== 'authenticated') return null;
+    const quota = this.db.getQuotaSnapshot(userId);
+    return quota && quota.fetchedAt >= (profile.lastVerifiedAt ?? 0) ? quota : null;
+  }
+
   getCachedOrUnavailable(userId: string): QuotaSnapshotRecord {
     return (
-      this.db.getQuotaSnapshot(userId) ?? {
+      this.cachedQuota(userId) ?? {
         userId,
         status: 'unavailable',
         buckets: [],
@@ -236,7 +243,7 @@ export class QuotaService {
     if (opts.auto) {
       let cached: QuotaSnapshotRecord | null = null;
       try {
-        cached = this.db.getQuotaSnapshot(userId);
+        cached = this.cachedQuota(userId);
       } catch {
         return this.getCachedOrUnavailable(userId);
       }
@@ -257,13 +264,13 @@ export class QuotaService {
       }
     }
 
-    const existing = this.inFlight.get(userId);
+    const profile = this.db.getAgyProfile(userId);
+    if (profile?.authStatus !== 'authenticated') return this.getCachedOrUnavailable(userId);
+    const scope = JSON.stringify([userId, profile.updatedAt]);
+    const existing = this.inFlight.get(scope);
     if (existing) return existing;
-
-    const promise = this.doRefresh(userId).finally(() => {
-      this.inFlight.delete(userId);
-    });
-    this.inFlight.set(userId, promise);
+    const promise = this.doRefresh(userId, profile).finally(() => this.inFlight.delete(scope));
+    this.inFlight.set(scope, promise);
     return promise;
   }
 
@@ -293,7 +300,7 @@ export class QuotaService {
     }
   }
 
-  private async doRefresh(userId: string): Promise<QuotaSnapshotRecord> {
+  private async doRefresh(userId: string, profile: AgyProfile): Promise<QuotaSnapshotRecord> {
     if (this.shuttingDown) {
       return {
         userId,
@@ -305,50 +312,20 @@ export class QuotaService {
       };
     }
 
-    const persistSnapshot = (snap: QuotaSnapshotRecord, emitHub: boolean) => {
-      if (this.shuttingDown) return;
+    const persistSnapshot = (snap: QuotaSnapshotRecord): QuotaSnapshotRecord => {
+      if (this.shuttingDown) return { ...snap, status: 'unavailable', buckets: [], rawSummary: null };
       try {
+        if (this.db.getAgyProfile(userId)?.updatedAt !== profile.updatedAt) return this.getCachedOrUnavailable(userId);
         this.db.saveQuotaSnapshot(snap);
-        if (emitHub) {
-          this.hub.emitDurable({
-            userId,
-            type: 'quota.updated',
-            payload: { quota: snap },
-          });
-        }
+        this.hub.emitDurable({ userId, type: 'quota.updated', payload: { quota: snap } });
       } catch {
-        // Ignore DB-closed race on rapid shutdown
+        // A closed DB cannot confirm that this is still the linked account.
+        return { ...snap, status: 'unavailable', buckets: [], rawSummary: null };
       }
+      return snap;
     };
 
-    let profile;
-    try {
-      profile = this.db.getAgyProfile(userId);
-    } catch {
-      return {
-        userId,
-        status: 'unavailable',
-        buckets: [],
-        rawSummary: null,
-        errorMessage: 'DB未利用',
-        fetchedAt: 0,
-      };
-    }
-
     const now = Date.now();
-    if (!profile || profile.authStatus !== 'authenticated') {
-      const snap: QuotaSnapshotRecord = {
-        userId,
-        status: 'unavailable',
-        buckets: [],
-        rawSummary: null,
-        errorMessage: 'Antigravity未認証のため取得できません',
-        fetchedAt: now,
-      };
-      persistSnapshot(snap, false);
-      return snap;
-    }
-
     let apiKey: string | null = null;
     try {
       const enc = this.db.getAgyEncryptedApiKey(userId);
@@ -396,8 +373,7 @@ export class QuotaService {
             : null,
         fetchedAt: now,
       };
-      persistSnapshot(snap, true);
-      return snap;
+      return persistSnapshot(snap);
     } catch (err) {
       const errObj = err as { stderr?: unknown; stdout?: unknown; message?: unknown };
       const stderrText = typeof errObj?.stderr === 'string' ? stripAnsi(errObj.stderr).trim() : '';
@@ -413,8 +389,7 @@ export class QuotaService {
         errorMessage: `取得不可 (${cleanMsg.slice(0, 240)})`,
         fetchedAt: now,
       };
-      persistSnapshot(snap, true);
-      return snap;
+      return persistSnapshot(snap);
     }
   }
 }

@@ -50,6 +50,18 @@ describe('Declarative Interactive UI Parser & Streaming Splitter', () => {
     expect(validation.valid, JSON.stringify(validation.issues)).toBe(true);
   });
 
+  it('accepts explicit literal and scoped chart summaries as text, without coercing other types', () => {
+    const chart = '<ui:chart chartType="bar" series={[{key:"a",label:"A",data:[1]}]} ';
+    for (const value of ['summary="A leads" />', 'summary={$state.note} /></ui>']) {
+      const raw = value.endsWith('</ui>') ? '<ui state={{note:"Current summary"}}>' + chart + value : chart + value;
+      const parsed = parseDeclarativeUiBlock(raw);
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) expect(validateRichDocument(parsed.document).valid).toBe(true);
+    }
+    const parsed = parseDeclarativeUiBlock(chart + 'summary={42} />');
+    if (parsed.ok) expect(validateRichDocument(parsed.document).valid).toBe(false);
+  });
+
   it('parses named slots for card, tabs, popover/tooltip, and media_asset inline_svg', () => {
     const raw = `
 <ui state={{ activeTab: "a", count: 1 }}>
@@ -127,6 +139,47 @@ graph LR
     expect(mdText).toContain('`<ui:badge label="Not UI" />`');
   });
 
+  it('keeps partial streaming tag prefixes private without hiding literal examples', () => {
+    for (const fragment of ['<', '<u', '<ui', '<ui:', '<ui:chart', '<ui:chart categories={["東京"']) {
+      const parts = splitMarkdownWithDeclarativeUi('説明です。\n\n' + fragment, { isStreaming: true });
+      expect(parts).toMatchObject([{ kind: 'markdown', text: '説明です。\n\n' }, { kind: 'ui_pending' }]);
+    }
+    const multilineSource = '<ui:chart chartType="bar" series={[\n\n{ key: "secret", data: [1';
+    expect(splitMarkdownWithDeclarativeUi(multilineSource, { isStreaming: true }))
+      .toMatchObject([{ kind: 'ui_pending', raw: multilineSource }]);
+    expect(splitMarkdownWithDeclarativeUi(multilineSource, { isStreaming: false }))
+      .toMatchObject([{ kind: 'ui_invalid', raw: multilineSource }]);
+    expect(splitMarkdownWithDeclarativeUi('3 <', { isStreaming: true })).toEqual([{ kind: 'markdown', text: '3 <' }]);
+    expect(splitMarkdownWithDeclarativeUi('`<u`', { isStreaming: true }).every(part => part.kind === 'markdown')).toBe(true);
+    expect(splitMarkdownWithDeclarativeUi('<u', { isStreaming: false })).toEqual([{ kind: 'markdown', text: '<u' }]);
+    for (const stopped of ['<ui', '<ui:']) {
+      expect(splitMarkdownWithDeclarativeUi(stopped)).toMatchObject([{ kind: 'ui_invalid', raw: stopped }]);
+    }
+
+  });
+
+  it('groups complete chart snapshots only by explicit same-answer identity and chart type', () => {
+    const bar = '<ui:chart chartType="bar" streamKey="sales" categories={["A"]} series={[{ key: "s", data: [1] }]} />';
+    const next = bar.replace('["A"]', '["A", "B"]').replace('[1]', '[1, 2]');
+    const other = bar.replace('streamKey="sales" ', '');
+    const wrongType = next.replace('chartType="bar"', 'chartType="pie"');
+    const openNext = bar.slice(0, -3);
+    const pending = splitMarkdownWithDeclarativeUi(bar + '\n' + openNext, { isStreaming: true });
+    expect(pending.filter(seg => seg.kind === 'ui')).toMatchObject([{ key: 'stream-chart-sales', chartRevisions: [{ root: { categories: ['A'] } }] }]);
+    expect(pending.at(-1)?.kind).toBe('ui_pending');
+    for (const isStreaming of [true, false]) {
+      const parts = splitMarkdownWithDeclarativeUi([bar, '本文はそのまま。', next, other, wrongType].join('\n'), { isStreaming });
+      const charts = parts.filter(seg => seg.kind === 'ui');
+      expect(charts).toHaveLength(2);
+      expect(charts[0].chartRevisions).toHaveLength(2);
+      expect(charts[0].chartRevisions?.[1].root).toMatchObject({ categories: ['A', 'B'] });
+      expect(charts[0].chartRevisions?.[1].root).not.toHaveProperty('streamKey');
+      expect(charts[1].chartRevisions).toBeUndefined();
+      expect(parts.filter(seg => seg.kind === 'ui_invalid')).toHaveLength(1);
+      expect(parts.some(seg => seg.kind === 'markdown' && seg.text.includes('本文はそのまま。'))).toBe(true);
+    }
+  });
+
   it('holds only incomplete trailing UI tag as ui_pending while streaming and degrades to ui_invalid at EOF', () => {
     const partial = [
       'Intro text.',
@@ -143,6 +196,95 @@ graph LR
     const finalSegs = splitMarkdownWithDeclarativeUi(partial, { isStreaming: false });
     expect(finalSegs.filter((s) => s.kind === 'ui')).toHaveLength(1);
     expect(finalSegs.filter((s) => s.kind === 'ui_invalid')).toHaveLength(1);
+  });
+
+  it('keeps closed children under their unfinished stream scope until its actual closing tag', () => {
+    const first = '<ui:badge label="Earlier sibling" />';
+    const scope = '<ui state={{ amount: 1 }}>';
+    const body = '\n  <ui:slider bind="amount" min={0} max={10} />\n  <ui:text content="Amount" />\n';
+    const close = '</ui>';
+
+    for (let i = 0; i < body.length + close.length; i++) {
+      const raw = scope + (body + close).slice(0, i);
+      const segments = splitMarkdownWithDeclarativeUi(first + '\n' + raw, { isStreaming: true });
+      expect(segments.filter((segment) => segment.kind === 'ui').map((segment) => segment.raw)).toEqual([first]);
+      expect(segments.filter((segment) => segment.kind === 'ui_invalid'), raw).toHaveLength(0);
+      expect(segments.find((segment) => segment.kind === 'ui_pending')).toMatchObject({ raw });
+    }
+
+    const segments = splitMarkdownWithDeclarativeUi(first + '\n' + scope + body + close + '\nAfter', { isStreaming: true });
+    const ui = segments.filter((segment) => segment.kind === 'ui');
+    expect(ui).toHaveLength(2);
+    expect(ui[0].key).toBe(splitMarkdownWithDeclarativeUi(first).find((segment) => segment.kind === 'ui')?.key);
+    expect(ui[1].document.state).toEqual({ amount: 1 });
+    expect(validateRichDocument(ui[1].document).valid).toBe(true);
+
+    const eof = splitMarkdownWithDeclarativeUi(first + '\n' + scope + body, { isStreaming: false });
+    expect(eof.filter((segment) => segment.kind === 'ui')).toHaveLength(1);
+    expect(eof.find((segment) => segment.kind === 'ui_invalid')).toMatchObject({ raw: scope + body });
+  });
+
+  it('recovers prose and independent siblings from a broken scope without promoting its owned child', () => {
+    const opening = '<ui state={{ amount: 1 }}>\n  <ui:slider bind="amount" min={0} max={10} />\n';
+    const badge = '<ui:badge label="Recovered" />';
+    const explicitScope = '<ui><ui:badge label="Recovered" /></ui>';
+    for (const [separator, sibling] of [
+      ['\nLater prose.\n', badge],
+      ['', explicitScope],
+      ['</ui:wrong>\n', badge],
+    ]) {
+      for (const isStreaming of [true, false]) {
+        const segments = splitMarkdownWithDeclarativeUi(opening + separator + sibling + '\nOutro', { isStreaming });
+        expect(segments.filter((segment) => segment.kind === 'ui').map((segment) => segment.raw)).toEqual([sibling]);
+        expect(segments.filter((segment) => segment.kind === 'ui_invalid')).toHaveLength(1);
+        expect(segments.filter((segment) => segment.kind === 'ui_pending')).toHaveLength(0);
+        if (separator.includes('Later prose.')) {
+          expect(segments.some((segment) => segment.kind === 'markdown' && segment.text.includes('Later prose.'))).toBe(true);
+        }
+      }
+    }
+  });
+
+  it.each([
+    '<ui:text>Forgot closing text tag.',
+    '<ui:card title="Forgot closing quote',
+  ])('recovers a paragraph and complete independent scope after malformed nested syntax: %s', (malformed) => {
+    const opening = '<ui>\n' + malformed + '\n\n';
+    const sibling = '<ui><ui:badge label="Visible"/></ui>';
+    const complete = opening + 'Normal conclusion.\n' + sibling;
+    const streaming = splitMarkdownWithDeclarativeUi(complete, { isStreaming: true });
+    expect(streaming).toMatchObject([{ kind: 'ui_pending', raw: complete }]);
+    const final = splitMarkdownWithDeclarativeUi(complete, { isStreaming: false });
+    expect(final).toMatchObject([
+      { kind: 'ui_invalid', raw: opening },
+      { kind: 'markdown', text: 'Normal conclusion.\n' },
+      { kind: 'ui', raw: sibling },
+    ]);
+  });
+
+  it('never recovers independent UI or prose from inside a normally delimited raw code body', () => {
+    const code = 'First code line.\n\nNormal-looking conclusion.\n<ui><ui:badge label="Literal"/></ui>';
+    const open = '<ui>\n<ui:code_block>\n';
+    expect(splitMarkdownWithDeclarativeUi(open + code, { isStreaming: true })).toMatchObject([
+      { kind: 'ui_pending' },
+    ]);
+    for (const isStreaming of [true, false]) {
+      const whole = open + code + '\n</ui:code_block>\n</ui>';
+      expect(splitMarkdownWithDeclarativeUi(whole, { isStreaming })).toMatchObject([
+        { kind: 'ui', document: { root: { type: 'code_block', code } } },
+      ]);
+    }
+  });
+
+  it('resumes Markdown fence detection after a broken scope', () => {
+    const broken = '<ui state={{ amount: 1 }}>\n  <ui:slider bind="amount" min={0} max={10} />\n';
+    const fence = '  ```text\n<ui:button label="Literal" />\n  ```\n';
+    const recovered = '<ui:badge label="Recovered" />';
+    for (const isStreaming of [true, false]) {
+      const segments = splitMarkdownWithDeclarativeUi(broken + fence + recovered, { isStreaming });
+      expect(segments.filter((segment) => segment.kind === 'ui').map((segment) => segment.raw)).toEqual([recovered]);
+      expect(segments.find((segment) => segment.kind === 'markdown')).toMatchObject({ text: fence });
+    }
   });
 
   it('degrades malformed or unsupported UI blocks locally without breaking surrounding Markdown', () => {

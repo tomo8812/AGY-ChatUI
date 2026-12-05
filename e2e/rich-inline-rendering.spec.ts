@@ -45,10 +45,11 @@ for(const vp of [{width:1280,height:720,project:'pc-chromium'},{width:1440,heigh
       // Offscreen charts pause their paint subscriptions. Re-enter the
       // viewport and prove they catch up to the latest computed value.
       await chart.scrollIntoViewIfNeeded();
-      await expect(chart.locator('svg title').filter({hasText:chartType==='scatter'?'Power · 3 · 20':'Power · Evening · 20'})).toHaveCount(1);
+      const pointLabel = chartType==='scatter'?'Power · 3 · 20':'Power · Evening · 20';
+      await expect(chart.locator(`svg [data-rich-chart-mark][aria-label="${pointLabel}"]`)).toHaveCount(1);
       await expect(chart.locator('summary')).toContainText('欠損値 1 件');
     }
-    await expect(page.locator('figure[aria-label="combo"] svg text').filter({hasText:'Temperature'})).toHaveCount(1);
+    await expect(page.locator('figure[aria-label="combo"]').getByLabel('軸と単位')).toContainText('右軸 Temperature');
     const table=page.locator('.rich-data-table');
     await expect(table.getByText('Sensor offline',{exact:false})).toBeVisible();
     await expect.poll(()=>table.locator('tbody tr[data-index]').count()).toBeLessThan(60);

@@ -77,6 +77,7 @@ export interface ChatRecord {
   userId: string;
   projectId: string | null;
   title: string;
+  searchSnippet?: string;
   workspaceDir: string;
   acpSessionId: string | null;
   modelId: string | null;
@@ -112,6 +113,11 @@ export interface SessionMessageItem {
   updatedAt: number;
 }
 
+export type ApprovalPreviewItem =
+  | { type: 'diff'; path: string; oldText?: string | null; newText: string }
+  | { type: 'text'; text: string }
+  | { type: 'unavailable' };
+
 export interface ToolCallItem {
   toolCallId: string;
   title: string;
@@ -126,6 +132,8 @@ export interface ToolCallItem {
   subagentThoughtsText?: string;
   subagentContentText?: string;
   subagentToolCalls?: SubagentActivityItem[];
+  /** Native content attached to this pending approval, not an executed change. */
+  approvalContent?: ApprovalPreviewItem[];
   rawInput?: unknown;
   rawOutput?: unknown;
   locations?: Array<{ path: string; line?: number | null }>;

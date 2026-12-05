@@ -1542,8 +1542,8 @@ details[open] > .activity-summary > .activity-chevron {
 }
 
 .permission-card {
-  border: 1.5px solid var(--warn);
-  background: var(--warn-soft);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
   border-radius: var(--radius-md);
   padding: 13px 14px;
   display: flex;
@@ -1564,15 +1564,100 @@ details[open] > .activity-summary > .activity-chevron {
   flex-shrink: 0;
   margin-top: 2px;
 }
+.permission-subject {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.permission-tool-title {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.permission-subject { white-space: pre-wrap; }
+.permission-location-group {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
 .permission-paths {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
+.permission-head > div,
+.permission-paths > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.permission-paths > code { white-space: pre-wrap; }
+
+.permission-arguments {
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 12px;
+}
+.permission-arguments > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 8px;
+  padding: 7px 0;
+}
+.permission-arguments > div + div { border-top: 1px solid var(--border); }
+.permission-arguments dt,
+.permission-arguments dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.permission-arguments dt { color: var(--text-secondary); }
+.permission-arguments dd { font-family: var(--font-mono); }
+
+.permission-preview,
+.permission-edit-preview {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.permission-edit-preview {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.permission-preview .tool-json {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .permission-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.permission-actions > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+html[data-device-class='mobile-touch'] .permission-actions > button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+@media (max-width: 480px) {
+  html[data-device-class='mobile-touch'] .permission-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  html[data-device-class='mobile-touch'] .permission-actions:has(> button:nth-child(3):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  html[data-device-class='mobile-touch'] .permission-actions > button { padding-inline: 8px; }
 }
 
 .att-chip-row {
@@ -1633,6 +1718,7 @@ details[open] > .activity-summary > .activity-chevron {
   margin-top: 2px;
 }
 .msg-action-icon-btn {
+  flex-shrink: 0;
   width: 28px;
   height: 28px;
   padding: 0;
@@ -2435,8 +2521,9 @@ details[open] > .activity-summary > .activity-chevron {
 
 .effort-pill-track {
   position: relative;
+  --effort-thumb-start: calc(var(--effort-ratio) * (100% - var(--effort-thumb-size)));
   width: 100%;
-  height: 50px;
+  height: calc(var(--effort-thumb-size) + 6px);
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.08);
   touch-action: none;
@@ -2448,13 +2535,10 @@ details[open] > .activity-summary > .activity-chevron {
 [data-theme='dark'] .effort-pill-track {
   background: rgba(255, 255, 255, 0.12);
 }
-.effort-pill-shell.is-compact .effort-pill-track {
-  height: 42px;
-}
-
 .effort-pill-fill {
   position: absolute;
   left: 0;
+  width: calc(var(--effort-thumb-start) + var(--effort-thumb-size));
   top: 0;
   bottom: 0;
   border-radius: 999px;
@@ -2502,9 +2586,10 @@ details[open] > .activity-summary > .activity-chevron {
 
 .effort-pill-thumb {
   position: absolute;
-  top: 3px;
-  width: 44px;
-  height: 44px;
+  top: calc((100% - var(--effort-thumb-size)) / 2);
+  left: var(--effort-thumb-start);
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
   border-radius: 999px;
   background: #ffffff;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
@@ -2512,13 +2597,13 @@ details[open] > .activity-summary > .activity-chevron {
   pointer-events: none;
   transition: left 180ms cubic-bezier(0.2, 0.85, 0.3, 1);
 }
-.effort-pill-shell.is-compact .effort-pill-thumb {
-  width: 36px;
-  height: 36px;
-}
 .effort-pill-track.is-dragging .effort-pill-thumb {
   transition: none;
 }
+@media (prefers-reduced-motion: reduce) {
+  .effort-pill-fill, .effort-pill-thumb, .effort-pill-dot { transition: none; }
+}
+
 
 .effort-pill-sr-range {
   position: absolute;
@@ -2823,6 +2908,7 @@ details[open] > .activity-summary > .activity-chevron {
   display: block;
   margin: 8px 0;
 }
+.assistant-markdown .md-inline-img { margin-inline: auto; }
 .md-inline-img.clickable {
   cursor: zoom-in;
 }
@@ -2912,16 +2998,61 @@ details[open] > .activity-summary > .activity-chevron {
 }
 
 .mermaid-svg-wrap {
-  padding: 14px;
+  display: grid;
+  justify-items: center;
+  padding: clamp(8px, 2vw, 16px);
+  min-width: 0;
   background: var(--bg-surface);
-  overflow-x: auto;
-  display: flex;
-  justify-content: center;
 }
-.mermaid-warn,
-.mermaid-loading {
-  padding: 8px 12px;
+.mermaid-svg-wrap > svg { display: block; width: 100%; max-width: 100%; height: auto; }
+.mermaid-card .viewer-zoom-toolbar { padding-inline: 8px; }
+/* Width-fit diagrams are part of the transcript flow. Only manual zoom has
+   a dedicated pan window, so the default can show the final node. */
+.mermaid-zoom-scroll[data-fit-mode='manual'] { max-height: min(60vh, 480px); }
+/* Strict rich SVGs keep geometry but not Mermaid's generated stylesheet. */
+.mermaid-card-strict .mermaid-svg-wrap > svg {
+  font-family: var(--font-sans);
+  font-size: 16px; /* Match Mermaid's pre-sanitization label measurements. */
 }
+.mermaid-card-strict :is(.node,.flowchart-label) :is(rect,polygon,circle,ellipse,path) {
+  fill: var(--bg-subtle);
+  stroke: var(--link-color);
+}
+/* Flowchart geometry assumes centered text. UML class groups instead own a
+   precomputed left origin (including titles, centered by group translation). */
+.mermaid-card-strict svg[aria-roledescription^="flowchart"] :is(.node,.rough-node) .label text {
+  text-anchor: middle;
+}
+.mermaid-card-strict svg[aria-roledescription="classDiagram"]
+  :is(.annotation-group,.label-group,.members-group,.methods-group) text {
+  text-anchor: start;
+}
+.mermaid-card-strict svg[aria-roledescription="classDiagram"] .label-group text {
+  font-weight: bolder; /* Match the font used to measure the translated title. */
+}
+.mermaid-card-strict svg[aria-roledescription="classDiagram"] path.relation {
+  fill: none;
+  stroke: var(--text-secondary);
+}
+.mermaid-card-strict svg[aria-roledescription="classDiagram"] path.relation.edge-pattern-dashed {
+  stroke-dasharray: 3;
+}
+.mermaid-card-strict svg[aria-roledescription="classDiagram"] path.relation.edge-pattern-dotted {
+  stroke-dasharray: 1 2;
+}
+.mermaid-card-strict .edgeLabel rect.background {
+  fill: var(--bg-surface);
+  stroke: none;
+}
+.mermaid-card-strict :is(.nodeLabel,.label,.messageText,.sequenceNumber,.loopText,.node text,.node tspan,.edgeLabel text) { fill: var(--text-primary); }
+.mermaid-card-strict :is(.flowchart-link,.messageLine0,.messageLine1,.actor-line) { stroke: var(--text-secondary); }
+.mermaid-card-strict .flowchart-link { fill: none; }
+.mermaid-card-strict marker :is(path,polygon,polygon.arrowheadPath) { fill: var(--text-secondary); stroke: var(--text-secondary); }
+.mermaid-card-strict svg[aria-roledescription="classDiagram"] marker:is(.aggregation,.extension) :is(path,polygon) {
+  fill: transparent; /* Preserve the UML distinction from filled composition. */
+}
+.mermaid-warn,.mermaid-loading { padding: 8px 12px; color: var(--text-secondary); }
+.mermaid-card [hidden] { display: none !important; }
 
 /* Modals & Artifact Viewer */
 .modal-backdrop {
@@ -3709,6 +3840,10 @@ html[data-layout-mode='mobile'] .mobile-only {
   html[data-layout-mode='mobile'] .composer-dock {
     --composer-inline-padding: 10px;
     padding: 6px var(--composer-inline-padding) calc(10px + env(safe-area-inset-bottom));
+  }
+  html[data-layout-mode='mobile'][data-keyboard-open='true'] .app-shell {
+    position: fixed;
+    inset: var(--app-vv-top, 0px) 0 auto;
   }
   html[data-layout-mode='mobile'][data-keyboard-open='true'] .composer-dock {
     padding-bottom: 6px;
@@ -5253,3 +5388,44 @@ html[data-layout-compact='true'] .pdf-toolbar-group {
 
 
 
+
+html[data-device-class='mobile-touch'] .activity-summary { min-height: 44px; }
+html[data-device-class='mobile-touch'] .code-card-actions {
+  justify-content: flex-end;
+  gap: 2px;
+}
+html[data-device-class='mobile-touch'] .code-card-actions .chip-btn {
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* Similar conversation titles need enough room to show what distinguishes them. */
+html[data-device-class='mobile-touch'] .chat-item-main { min-height: 44px; }
+html[data-device-class='mobile-touch'] .chat-item-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-device-class='mobile-touch'] .chat-item-actions .icon-btn-sm {
+  width: 36px;
+  min-height: 44px;
+}
+
+.message-activity[open] + .activity-current-preview { display: none; }
+
+/* The percentage already says how much is left. Avoid reserving space twice on mobile. */
+html[data-device-class='mobile-touch'] .header-bar { grid-template-columns: auto minmax(0, 1fr) auto; }
+html[data-device-class='mobile-touch'] .header-center { max-width: 100%; }
+html[data-device-class='mobile-touch'] .header-center .pill-mini-bar { display: none; }
+html[data-device-class='mobile-touch'] .header-center .sync-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html[data-device-class='mobile-touch'] .header-center .quota-anchor { flex-shrink: 0; }
+
+.code-card-actions .chip-btn[aria-pressed='true'] {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}

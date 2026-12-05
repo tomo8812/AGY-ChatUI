@@ -75,7 +75,7 @@ const contracts: Record<RichNode['type'], NodeContract> = {
   }, optionalValues: { title: string } },
   node_edge_diagram: { required: { diagramLayout: oneOf('dag_tb', 'dag_lr', 'radial', 'manual') },
     values: { nodes: Array.isArray, edges: Array.isArray }, optional: { zoomable: boolean } },
-  chart: { optional: { heightPx: number, legend: oneOf('top', 'bottom', 'none'), connectNulls: boolean }, optionalValues: { title: string } },
+  chart: { optional: { heightPx: number, legend: oneOf('top', 'bottom', 'none'), connectNulls: boolean }, optionalValues: { title: string, summary: string } },
   button: { values: activeText, optional: { variant: oneOf('primary', 'secondary', 'ghost', 'danger'), icon: string, disabledWhen: nonEmpty } },
   clickable, selectable_card: clickable,
   text_input: textInput, textarea: textInput,

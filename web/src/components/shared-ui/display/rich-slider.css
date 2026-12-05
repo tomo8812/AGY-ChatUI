@@ -1,0 +1,11 @@
+.rich-slider-current,
+.rich-slider-position {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.rich-slider-position {
+  grid-area: feedback;
+  line-height: 1.4;
+}

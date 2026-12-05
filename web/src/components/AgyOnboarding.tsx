@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import './account-controls.css';
 import { ApiError, api } from '../api/client';
 import type { AgyLoginFlowState, AgyProfile, WebUser } from '../types';
 import { CheckIcon, CloseIcon, CopyIcon, ExternalLinkIcon } from './Icons';
@@ -11,7 +12,7 @@ interface AgyOnboardingProps {
   isModal?: boolean;
   onClose?: () => void;
   onUpdated: (payload: { profile: AgyProfile; loginFlow?: AgyLoginFlowState | null }) => void;
-  onLogout?: () => void;
+  onLogout?: () => Promise<void> | void;
 }
 
 export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
@@ -24,7 +25,9 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
   onUpdated,
   onLogout,
 }) => {
-  const [tab, setTab] = useState<'oauth' | 'apikey'>('oauth');
+  const [tab, setTab] = useState<'oauth' | 'apikey'>(() =>
+    profile?.authMethod === 'gemini-api-key' ? 'apikey' : 'oauth'
+  );
   const [accountLabel, setAccountLabel] = useState(profile?.accountLabel ?? '');
   const [authCode, setAuthCode] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -32,13 +35,19 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const startingRef = useRef(false);
 
   const activeUrl = loginFlow?.authUrl ?? null;
   const flowStatus = loginFlow?.status ?? 'idle';
-  const awaitingCode =
-    flowStatus === 'awaiting_url' || flowStatus === 'awaiting_code' || flowStatus === 'verifying';
+  const awaitingLink = flowStatus === 'starting' || flowStatus === 'awaiting_url'
+    || (flowStatus === 'awaiting_code' && !activeUrl);
+  const awaitingCode = flowStatus === 'awaiting_code' || flowStatus === 'verifying';
+  const pendingOAuth = awaitingLink || awaitingCode;
+  const visibleTab = pendingOAuth ? 'oauth' : tab;
 
   const handleStartOAuth = async () => {
+    if (startingRef.current || awaitingLink || flowStatus === 'verifying') return;
+    startingRef.current = true;
     setError(null);
     setBusy(true);
     try {
@@ -47,6 +56,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '認証開始に失敗しました。');
     } finally {
+      startingRef.current = false;
       setBusy(false);
     }
   };
@@ -89,9 +99,15 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
 
   const handleCopyUrl = async () => {
     if (!activeUrl) return;
-    await navigator.clipboard.writeText(activeUrl);
-    setCopiedUrl(true);
-    setTimeout(() => setCopiedUrl(false), 1800);
+    setCopiedUrl(false);
+    setError(null);
+    try {
+      await navigator.clipboard.writeText(activeUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 1800);
+    } catch {
+      setError('URLをコピーできませんでした。「Google 認証ページを開く」から進めます。');
+    }
   };
 
   const handleSubmitApiKey = async (e: React.FormEvent) => {
@@ -111,15 +127,29 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
     }
   };
 
+  const handleLogout = async () => {
+    if (!onLogout || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onLogout();
+    } catch {
+      setError('この端末からログアウトできませんでした。通信を確認して再試行してください。');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const content = (
     <div className={isModal ? 'agy-panel modal-inner' : 'auth-card agy-onboarding-card'}>
       <div className="agy-header">
         <div>
-          <span className="pill-badge">Webユーザー: {user.displayName}</span>
+          <div className="account-eyebrow">Webアカウント: {user.displayName}</div>
           <h2>Antigravity に接続</h2>
           <p className="muted-sm">
-            チャットを始めるには、Google アカウントまたは Gemini API キーで認証してください。
+            チャットで使う Antigravity を、Google アカウントまたは Gemini API キーで認証します。
           </p>
+          <p className="muted-xs">接続をやり直しても、このWebアカウントのチャット履歴は残ります。</p>
         </div>
         {isModal && onClose ? (
           <button type="button" className="icon-btn" onClick={onClose} aria-label="閉じる">
@@ -127,7 +157,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
           </button>
         ) : (
           onLogout && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onLogout}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleLogout()} disabled={busy}>
               ログアウト
             </button>
           )
@@ -138,8 +168,9 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
         <button
           type="button"
           role="tab"
-          aria-selected={tab === 'oauth'}
-          className={tab === 'oauth' ? 'seg-btn active' : 'seg-btn'}
+          aria-selected={visibleTab === 'oauth'}
+          disabled={busy}
+          className={visibleTab === 'oauth' ? 'seg-btn active' : 'seg-btn'}
           onClick={() => {
             setTab('oauth');
             setError(null);
@@ -150,8 +181,9 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
         <button
           type="button"
           role="tab"
-          aria-selected={tab === 'apikey'}
-          className={tab === 'apikey' ? 'seg-btn active' : 'seg-btn'}
+          aria-selected={visibleTab === 'apikey'}
+          disabled={busy || pendingOAuth}
+          className={visibleTab === 'apikey' ? 'seg-btn active' : 'seg-btn'}
           onClick={() => {
             setTab('apikey');
             setError(null);
@@ -161,19 +193,28 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
         </button>
       </div>
 
-      {tab === 'oauth' ? (
+      {visibleTab === 'oauth' ? (
         <div className="stack-gap">
           <label className="field">
             <span>アカウント識別メモ（任意・ヘッダー表示用）</span>
             <input
               type="text"
               value={accountLabel}
+              disabled={busy || pendingOAuth}
               onChange={(e) => setAccountLabel(e.target.value)}
               placeholder="例: メインGoogle / サブアカウント"
             />
           </label>
 
-          {!awaitingCode || !activeUrl ? (
+          {awaitingLink ? (
+            <div className="step-card account-oauth-wait">
+              <p role="status">Google 認証リンクを準備しています…</p>
+              <p className="muted-xs">同じ認証を続けています。リンクが表示されるまでお待ちください。</p>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleCancelOAuth} disabled={busy}>
+                認証をキャンセル
+              </button>
+            </div>
+          ) : !awaitingCode || !activeUrl ? (
             <div className="step-card">
               <button
                 type="button"
@@ -189,7 +230,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
               <div className="step-card">
                 <div className="step-title">手順 1: ブラウザでログインしてコードを取得</div>
                 <p className="muted-sm">
-                  Google にログインし、表示された認証コードをコピーしてください。
+                  Google にログインし、表示されたコードをコピーしてこの画面に戻ります。
                 </p>
                 <div className="url-box">
                   <a
@@ -206,7 +247,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
                       {copiedUrl ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                       <span>{copiedUrl ? 'コピー完了' : 'URLをコピー'}</span>
                     </button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={handleStartOAuth} disabled={busy}>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={handleStartOAuth} disabled={busy || flowStatus === 'verifying'}>
                       再発行
                     </button>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={handleCancelOAuth} disabled={busy}>
@@ -230,6 +271,9 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
                     onChange={(e) => setAuthCode(e.target.value)}
                     placeholder="4/0A... のような認証コードを貼り付け"
                     aria-label="認証コード"
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={busy || flowStatus === 'verifying'}
                     required
                   />
                   <button
@@ -282,7 +326,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
         </form>
       )}
 
-      {(error || (tab === 'oauth' && profile?.lastError)) && (
+      {(error || (visibleTab === 'oauth' && profile?.lastError)) && (
         <div className="error-box" role="alert">
           {error || profile?.lastError}
         </div>

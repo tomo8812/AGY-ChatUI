@@ -120,7 +120,12 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       // 1) Per-chat HOME path updates stale built-in rule and exposes it to existing chat
       const chatHome = ensurePerChatHomeDir(profileDir, workspaceDir, null);
       const chatRulePath = path.join(chatHome, BUILTIN_UI_RULE_REL_PATH);
-      expect(fs.readFileSync(chatRulePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
+      const installedRule = fs.readFileSync(chatRulePath, 'utf8');
+      expect(installedRule).toBe(buildBuiltinUiRulesMarkdown());
+      const toolDescriptionRule = installedRule.split('## Tool-call descriptions\n')[1]?.split('\n## ')[0];
+      expect(toolDescriptionRule).toContain('`toolSummary`, write its value in the user’s language');
+      expect(toolDescriptionRule).not.toContain('`purpose`');
+      expect(installedRule).toContain('Do not add fields the tool schema does not define.');
       expect(fs.readFileSync(path.join(chatHome, '.gemini', 'config', 'rules', 'user-rule.md'), 'utf8')).toContain(
         'User rule'
       );

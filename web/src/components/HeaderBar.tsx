@@ -3,11 +3,11 @@ import type { WsConnectionStatus } from '../api/ws';
 import type {
   AgyProfile,
   ChatRecord,
-  QuotaBucket,
   QuotaSnapshotRecord,
 } from '../types';
-import { ComposeIcon, GaugeIcon, MenuIcon, PlugIcon, SparklesIcon } from './Icons';
+import { ComposeIcon, GaugeIcon, PlugIcon, SidebarPanelIcon, SparklesIcon } from './Icons';
 import { QuotaPopover } from './QuotaPopover';
+import { quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
 
 interface HeaderBarProps {
   activeChat: ChatRecord | null;
@@ -23,31 +23,6 @@ interface HeaderBarProps {
   onOpenChatMcp?: () => void;
   onRefreshQuota: () => void;
   onOpenQuotaPopover?: () => void;
-}
-
-function pickSummaryBucket(quota: QuotaSnapshotRecord | null, modelId: string): QuotaBucket | null {
-  if (!quota || quota.status !== 'ok' || quota.buckets.length === 0) return null;
-
-  const lowerModel = modelId.toLowerCase();
-  const candidates = quota.buckets.filter((b) => {
-    const label = `${b.group ?? ''} ${b.model}`.toLowerCase();
-    if (lowerModel.includes('argon')) return label.includes('argon');
-    if (lowerModel.includes('claude') || lowerModel.includes('gpt') || lowerModel.includes('openai')) {
-      return label.includes('claude') || label.includes('gpt');
-    }
-    if (lowerModel.includes('gemini')) {
-      return label.includes('gemini') && !label.includes('argon');
-    }
-    return false;
-  });
-
-  const pool = candidates.length > 0 ? candidates : quota.buckets;
-  return pool.reduce<QuotaBucket | null>((best, cur) => {
-    if (!best) return cur;
-    const bestPct = best.remainingPercent ?? 101;
-    const curPct = cur.remainingPercent ?? 101;
-    return curPct < bestPct ? cur : best;
-  }, null);
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
@@ -67,6 +42,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
 }) => {
   const [quotaOpen, setQuotaOpen] = useState(false);
   const quotaAnchorRef = useRef<HTMLDivElement>(null);
+  const quotaTriggerRef = useRef<HTMLButtonElement>(null);
+  const quotaPanelId = React.useId();
+  const [quotaTime, setQuotaTime] = useState(Date.now);
+
+  useEffect(() => {
+    if (!quota) return;
+    const timer = window.setInterval(() => setQuotaTime(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [quota]);
+
+  const closeQuota = () => {
+    setQuotaOpen(false);
+    quotaTriggerRef.current?.focus();
+  };
 
   useEffect(() => {
     if (!quotaOpen) return;
@@ -76,7 +65,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setQuotaOpen(false);
+      if (e.key === 'Escape') {
+        setQuotaOpen(false);
+        quotaTriggerRef.current?.focus();
+      }
     };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -86,15 +78,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
     };
   }, [quotaOpen]);
 
-  const primaryBucket = pickSummaryBucket(quota, selectedModelId);
-  const primaryPct = primaryBucket?.remainingPercent ?? null;
-
-  const quotaPillText =
-    quota?.status === 'ok'
-      ? primaryBucket
-        ? `残 ${primaryBucket.remainingLabel}`
-        : '確認済'
-      : '利用枠';
+  const matchedBuckets = quotaModelBuckets(quota, selectedModelId);
+  const single = matchedBuckets.length === 1 ? matchedBuckets[0] : null;
+  const primaryPct = quota && single && !quotaRefreshing && !quotaError
+      && !quotaSnapshotStale(quota, quotaTime) && !quotaResetPassed(single.bucket, quotaTime)
+    ? quotaRemaining(single.bucket) : null;
+  // Distinct time windows remain separate in the popover.
+  const quotaPillText = primaryPct === null ? '利用枠'
+    : single?.scope === 'shared' ? `共有枠 ${primaryPct}%` : `利用枠 ${primaryPct}%`;
+  const syncText = wsStatus === 'reconnecting' ? '再接続中…'
+    : wsStatus === 'synchronizing' ? '同期中…' : '接続中…';
 
   return (
     <header className="header-bar">
@@ -104,8 +97,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           className="circle-icon-btn mobile-only"
           onClick={onOpenSidebar}
           aria-label="メニューを開く"
+          aria-controls="main-sidebar"
+          title="サイドバーを開く"
         >
-          <MenuIcon size={18} />
+          <SidebarPanelIcon size={19} />
         </button>
 
         <div className="header-title-fallback truncate hide-xs">
@@ -115,14 +110,15 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
 
       <div className="header-center">
         {wsStatus !== 'connected' && (
-          <span className="sync-badge warn" title="リアルタイム同期再接続中">
-            {wsStatus === 'reconnecting' ? '再接続中...' : '接続中...'}
+          <span className="sync-badge warn" role="status" title={`リアルタイム: ${syncText}`}>
+            {syncText}
           </span>
         )}
 
         <div className="quota-anchor" ref={quotaAnchorRef}>
           <button
             type="button"
+            ref={quotaTriggerRef}
             className={`pill-btn ${quotaOpen ? 'active' : ''}`}
             onClick={() => {
               setQuotaOpen((prev) => {
@@ -132,6 +128,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
               });
             }}
             aria-expanded={quotaOpen}
+            aria-haspopup="dialog"
+            aria-controls={quotaOpen ? quotaPanelId : undefined}
+            aria-label={primaryPct === null ? '利用枠'
+              : single?.scope === 'shared' ? `選択モデルが使う共有枠の残り ${primaryPct}%`
+                : `利用枠: 選択モデルの残り ${primaryPct}%`}
             title="アカウント別の利用枠を確認"
           >
             <GaugeIcon size={14} />
@@ -148,12 +149,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
 
           {quotaOpen && (
             <QuotaPopover
+              id={quotaPanelId}
               profile={agyProfile}
               quota={quota}
+              selectedModelId={selectedModelId}
               refreshing={quotaRefreshing}
               errorMessage={quotaError}
               onRefresh={onRefreshQuota}
-              onClose={() => setQuotaOpen(false)}
+              onClose={closeQuota}
             />
           )}
         </div>

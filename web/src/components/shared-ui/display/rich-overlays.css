@@ -1,0 +1,17 @@
+.rich-tooltip > .rich-overlay-trigger { cursor: help; }
+.rich-popover .rich-popover-toggle { min-inline-size: 28px; min-block-size: 28px; }
+@media (pointer: coarse) {
+  .rich-popover .rich-popover-toggle { min-inline-size: 36px; min-block-size: 36px; }
+}
+
+.rich-popover > .rich-overlay-panel,
+.rich-tooltip > .rich-overlay-panel {
+  inset: auto;
+  left: var(--rich-overlay-left, 0);
+  top: var(--rich-overlay-top, 100%);
+  max-inline-size: min(320px, var(--rich-overlay-max-width, calc(100vw - 16px)));
+  max-block-size: var(--rich-overlay-max-height, none);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}

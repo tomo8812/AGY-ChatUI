@@ -920,6 +920,9 @@ export function validateRichDocument(
       }
       case 'number_input':
       case 'slider': {
+        if (node.exactInput !== undefined && (type !== 'slider' || typeof node.exactInput !== 'boolean')) {
+          issues.push({ code: 'RICH_INVALID_SCHEMA', path: `${p}.exactInput`, message: 'exactInput must be a boolean on sliders only.', severity: 'error' });
+        }
         checkBind(node.bind, `${p}.bind`, true);
         checkRichValueStatic(node.min, `${p}.min`);
         checkRichValueStatic(node.max, `${p}.max`);

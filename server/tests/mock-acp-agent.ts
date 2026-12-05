@@ -488,7 +488,12 @@ function runAcpServer(): void {
     })
     .onNotification(methods.agent.session.cancel, async ({ params }) => {
       const state = sessions.get(params.sessionId);
-      if (state) state.cancelled = true;
+      if (state) {
+        if (state.history.at(-1)?.includes('[ACCEPTANCE_COUNT_STOP]')) {
+          fs.appendFileSync(path.join(state.cwd, '.native-stop-notifications'), 'cancel\n');
+        }
+        state.cancelled = true;
+      }
     })
     .onRequest(methods.agent.session.prompt, async (ctx) => {
       const auth = requireAuthenticated();
@@ -548,7 +553,7 @@ function runAcpServer(): void {
 
       // R01: ordinary ACP response chunks. Per-chat test gates let Playwright
       // verify the incomplete and rendered streaming states deterministically.
-      if (promptText === '[ACCEPTANCE_RICH_STREAM]') {
+      if (['[ACCEPTANCE_RICH_STREAM]', '[ACCEPTANCE_CHART_STREAM]'].includes(promptText)) {
         const sendText = (text: string) => sendUpdate({
           sessionId: state.id,
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
@@ -564,10 +569,28 @@ function runAcpServer(): void {
           }
           return false;
         };
+        if (promptText === '[ACCEPTANCE_CHART_STREAM]') {
+          const chart = (type: string, categories: string[], values: number[]) =>
+            '<ui:chart chartType="' + type + '" streamKey="' + type +
+            '" categories={' + JSON.stringify(categories) + '} series={[{ key: "visits", label: "来訪", data: ' +
+            JSON.stringify(values) + ' }]} />';
+          await sendText('確認できた来訪数です。\n\n<');
+          if (!await waitForGate('.chart-first')) return { stopReason: 'cancelled' as const };
+          await sendText(chart('bar', ['月', '火'], [10, 30]).slice(1) + '\n\n' + chart('pie', ['月', '火'], [10, 30]) + '\n\n');
+          if (!await waitForGate('.chart-partial')) return { stopReason: 'cancelled' as const };
+          const revision = chart('bar', ['月', '火', '水'], [20, 15, 30]);
+          await sendText(revision.slice(0, -3));
+          if (!await waitForGate('.chart-revise')) return { stopReason: 'cancelled' as const };
+          await sendText(revision.slice(-3) + '\n\n' + chart('pie', ['月', '火', '水'], [20, 15, 30]));
+          if (!await waitForGate('.chart-finish')) return { stopReason: 'cancelled' as const };
+          await sendText('\n\n確認できた分は以上です。');
+          return { stopReason: 'end_turn' as const };
+        }
         await sendText('Review the proposed note.\n\n<ui state={{"draft":"Initial proposal"}}>\n<ui:stack id="r01-root" direction="col">\n');
         if (!await waitForGate('.r01-continue')) return { stopReason: 'cancelled' as const };
+        await sendText('<ui:text_input id="r01-draft" bind="draft" label="Proposal" />\n');
+        if (!await waitForGate('.r01-close-scope')) return { stopReason: 'cancelled' as const };
         await sendText([
-          '<ui:text_input id="r01-draft" bind="draft" label="Proposal" />',
           '<ui:button id="r01-send" label="Send proposal" onClick={[{"type":"submit_to_chat","textExpr":"$state.draft"}]} />',
           '<ui:button id="r01-save" label="Save proposal" onClick={[{"type":"save_to_artifact","filenameExpr":"\\"proposal.md\\"","format":"md","contentExpr":"$state.draft"}]} />',
           '</ui:stack>',
@@ -1072,11 +1095,23 @@ function runAcpServer(): void {
             toolCallId: 'interaction_q1',
             title: 'どのフレームワークを使用しますか？',
             status: 'pending',
+            ...(promptText.includes('[QUESTION_OPTION_ORDER]') ? {
+              content: [
+                { type: 'content' as const, content: { type: 'text' as const, text: 'フレームワークはあとから変更できます。', annotations: { audience: ['user' as const] } } },
+                { type: 'content' as const, content: { type: 'text' as const, text: 'assistant-only fixture text', annotations: { audience: ['assistant' as const] } } },
+                { type: 'terminal' as const, terminalId: 'fixture-opaque-terminal' },
+              ],
+            } : {}),
           },
           options: [
             { optionId: '1', name: 'React + Vite', kind: 'allow_once' },
-            { optionId: '2', name: 'Next.js App Router', kind: 'allow_once' },
-            { optionId: 'skip', name: 'スキップ', kind: 'reject_once' },
+            ...(promptText.includes('[QUESTION_OPTION_ORDER]') ? [
+              { optionId: 'skip', name: 'キャンセル', kind: 'reject_once' as const },
+              { optionId: '2', name: 'Next.js App Router', kind: 'allow_once' as const },
+            ] : [
+              { optionId: '2', name: 'Next.js App Router', kind: 'allow_once' as const },
+              { optionId: 'skip', name: 'スキップ', kind: 'reject_once' as const },
+            ]),
           ],
         });
         const text =
@@ -1471,24 +1506,382 @@ function runAcpServer(): void {
         return { stopReason: 'end_turn' as const };
       }
 
+      if (promptText.includes('[ACCEPTANCE_STOP_INTERACTIONS]')) {
+        const permission = ctx.client.request(methods.client.session.requestPermission, {
+          sessionId: state.id,
+          toolCall: { toolCallId: 'stop-approval', title: '停止試験の承認', status: 'pending' },
+          options: [{ optionId: 'allow_once', name: '今回のみ許可', kind: 'allow_once' }],
+        });
+        const question = ctx.client.request(methods.client.elicitation.create, {
+          sessionId: state.id,
+          mode: 'form',
+          message: '停止試験の質問',
+          requestedSchema: { type: 'object', properties: { note: { type: 'string', title: '備考' } } },
+        });
+        const [p, q] = await Promise.all([permission, question]);
+        if (p.outcome.outcome !== 'cancelled' || q.action !== 'cancel') throw new Error('Stop sent a decision');
+        const startLate = path.join(state.cwd, '.start-late-stop-interactions');
+        const deadline = Date.now() + 18_000;
+        while ((!fs.existsSync(startLate) || !state.cancelled) && Date.now() < deadline) await delay(20);
+        if (!fs.existsSync(startLate) || !state.cancelled) throw new Error('Stop notification or late-request marker missing');
+        fs.rmSync(startLate);
+        const [latePermission, lateQuestion] = await Promise.all([
+          ctx.client.request(methods.client.session.requestPermission, {
+            sessionId: state.id,
+            toolCall: { toolCallId: 'late-stop-approval', title: '停止後の承認', status: 'pending' },
+            options: [{ optionId: 'allow_once', name: '今回のみ許可', kind: 'allow_once' }],
+          }),
+          ctx.client.request(methods.client.elicitation.create, {
+            sessionId: state.id,
+            mode: 'form',
+            message: '停止後の質問',
+            requestedSchema: { type: 'object', properties: { note: { type: 'string', title: '備考' } } },
+          }),
+        ]);
+        fs.writeFileSync(path.join(state.cwd, '.late-stop-interactions-result'),
+          latePermission.outcome.outcome + '/' + lateQuestion.action);
+        const marker = path.join(state.cwd, '.end-stop-interactions');
+        while (!fs.existsSync(marker) && Date.now() < deadline) await delay(20);
+        if (!fs.existsSync(marker)) throw new Error('Stop completion marker missing');
+        fs.rmSync(marker);
+        return { stopReason: 'cancelled' as const };
+      }
+
+      if (promptText.includes('[NATIVE_QUESTION_WITHDRAWAL]')) {
+        const first = new AbortController();
+        const last = new AbortController();
+        const question = (label: string, controller: AbortController) =>
+          ctx.client.request(methods.client.elicitation.create, {
+            sessionId: state.id,
+            mode: 'form',
+            message: '取り下げ試験の質問 ' + label,
+            requestedSchema: { type: 'object', properties: { note: { type: 'string', title: '備考' } } },
+          }, { cancellationSignal: controller.signal });
+        const a = question('A', first);
+        const b = question('B', last);
+        const waitMarker = async (name: string) => {
+          const marker = path.join(state.cwd, name);
+          const deadline = Date.now() + 18_000;
+          while (!fs.existsSync(marker) && Date.now() < deadline) await delay(20);
+          if (!fs.existsSync(marker)) throw new Error('Question withdrawal fixture marker not received');
+          fs.rmSync(marker);
+        };
+        await waitMarker('.withdraw-question-a');
+        first.abort();
+        const resultA = await a;
+        await waitMarker('.withdraw-question-b');
+        last.abort();
+        const resultB = await b;
+        await waitMarker('.end-question-withdrawal-turn');
+        await sendUpdate({
+          sessionId: state.id,
+          update: { sessionUpdate: 'agent_message_chunk', content: {
+            type: 'text', text: '質問の取消結果: ' + resultA.action + ' / ' + resultB.action,
+          }},
+        });
+        return { stopReason: 'end_turn' as const };
+      }
+
+      if (promptText.includes('[NATIVE_PERMISSION_WITHDRAWAL]')) {
+        const first = new AbortController();
+        const last = new AbortController();
+        const request = (label: string, controller: AbortController) =>
+          ctx.client.request(methods.client.session.requestPermission, {
+            sessionId: state.id,
+            toolCall: { toolCallId: 'withdraw-' + label, title: '許可 ' + label, status: 'pending' },
+            options: [{ optionId: 'allow_once', name: '今回のみ許可', kind: 'allow_once' }],
+          }, { cancellationSignal: controller.signal });
+        const a = request('A', first);
+        const b = request('B', last);
+        const waitMarker = async (name: string) => {
+          const marker = path.join(state.cwd, name);
+          const deadline = Date.now() + 14_000;
+          while (!fs.existsSync(marker) && Date.now() < deadline) await delay(20);
+          if (!fs.existsSync(marker)) throw new Error('Permission withdrawal fixture marker not received');
+          fs.rmSync(marker);
+        };
+        await waitMarker('.withdraw-permission-a');
+        first.abort();
+        const resultA = await a;
+        await waitMarker('.withdraw-permission-b');
+        last.abort();
+        const resultB = await b;
+        await waitMarker('.end-withdrawal-turn');
+        await sendUpdate({
+          sessionId: state.id,
+          update: { sessionUpdate: 'agent_message_chunk', content: {
+            type: 'text', text: '取消結果: ' + resultA.outcome.outcome + ' / ' + resultB.outcome.outcome,
+          }},
+        });
+        return { stopReason: 'end_turn' as const };
+      }
+
       // Native MCP permission choices; the client must relay exactly one supplied ID.
+      if (promptText.includes('[APPROVAL_CHILD_CANCEL_SCOPE]')) {
+        const survivingId = state.id + '-approval-surviving';
+        const withdrawingId = state.id + '-approval-withdrawing';
+        const lateId = state.id + '-approval-during-root-stop';
+        const announce = (sessionId: string, subState: object) => sendUpdate({
+          sessionId: state.id, update: {
+            sessionUpdate: 'subagent_update', sessionId, toolCallId: sessionId + '-launch', state: subState,
+          } as never,
+        });
+        for (const sessionId of [survivingId, withdrawingId, lateId]) {
+          await sendUpdate({ sessionId: state.id, update: {
+            sessionUpdate: 'tool_call', toolCallId: sessionId + '-launch', title: 'invoke_subagent', status: 'completed',
+          } });
+          await announce(sessionId, { state: 'requires_action' });
+        }
+        const ask = (sessionId: string, label: string) => ctx.client.request(methods.client.session.requestPermission, {
+          sessionId, toolCall: { toolCallId: sessionId + '-operation', title: label, status: 'pending' },
+          options: [{ optionId: 'native-allow', name: '今回だけ許可', kind: 'allow_once' }],
+        });
+        const surviving = ask(survivingId, '続く子セッションの確認');
+        const withdrawing = ask(withdrawingId, '取り下げる子セッションの確認');
+        const root = await ask(state.id, '親セッションの確認');
+        if (root.outcome.outcome !== 'cancelled') throw new Error('Root permission must receive a native cancellation');
+        // This child asks while the outer native prompt is still in transit.
+        // The actor sees the independent card before releasing the parent response.
+        const late = ask(lateId, '停止中に届く子セッションの確認');
+        const rootMayFinish = path.join(state.cwd, '.finish-parent-cancel-receipt');
+        const finishDeadline = Date.now() + 15_000;
+        while (!fs.existsSync(rootMayFinish) && Date.now() < finishDeadline) await delay(20);
+        if (!fs.existsSync(rootMayFinish)) throw new Error('Parent cancellation receipt was not released');
+        fs.rmSync(rootMayFinish);
+        void (async () => {
+          const withdrawFlag = path.join(state.cwd, '.cancel-child-approval');
+          const outcomeFile = path.join(state.cwd, '.child-approval-outcomes');
+          try {
+            const deadline = Date.now() + 12_000;
+            while (!fs.existsSync(withdrawFlag) && Date.now() < deadline) await delay(20);
+            if (!fs.existsSync(withdrawFlag)) return;
+            fs.rmSync(withdrawFlag);
+            await announce(withdrawingId, { state: 'idle', stopReason: 'cancelled' });
+            const [accepted, cancelled, lateAccepted] = await Promise.all([surviving, withdrawing, late]);
+            fs.writeFileSync(outcomeFile, JSON.stringify({ accepted: accepted.outcome, cancelled: cancelled.outcome, lateAccepted: lateAccepted.outcome }));
+            await announce(survivingId, { state: 'idle', stopReason: 'end_turn' });
+            await announce(lateId, { state: 'idle', stopReason: 'end_turn' });
+          } catch {
+            // Test teardown can close ACP while the mock is independently active.
+          }
+        })();
+        return { stopReason: 'cancelled' as const };
+      }
+
+      if (promptText.includes('[APPROVAL_CHILD_SCOPE]')) {
+        const childId = `${state.id}-approval-child`;
+        const nestedId = `${childId}-nested`;
+        const launchId = `${childId}-launch`;
+        const toolCallId = 'same-native-tool-id';
+        const pathFor = (name: string) => path.join(state.cwd, name + '.txt');
+        await sendUpdate({ sessionId: state.id, update: {
+          sessionUpdate: 'tool_call', toolCallId: launchId, title: 'invoke_subagent', status: 'completed',
+        } });
+        await sendUpdate({ sessionId: state.id, update: {
+          sessionUpdate: 'subagent_update', sessionId: childId, toolCallId: launchId, state: { state: 'running' },
+        } as never });
+        const nestedLaunchId = nestedId + '-launch';
+        await sendUpdate({ sessionId: childId, update: {
+          sessionUpdate: 'tool_call', toolCallId: nestedLaunchId, title: 'invoke_subagent', status: 'completed',
+        } });
+        await sendUpdate({ sessionId: childId, update: {
+          sessionUpdate: 'subagent_update', sessionId: nestedId, toolCallId: nestedLaunchId, state: { state: 'running' },
+        } as never });
+        for (const [sessionId, label] of [[state.id, 'parent'], [childId, 'child'], [nestedId, 'nested']]) {
+          await sendUpdate({sessionId, update: {
+            sessionUpdate: 'tool_call', toolCallId, title: label + ' tool identity', kind: 'edit', status: 'pending',
+            rawInput: { toolSummary: label + ' tool summary', marker: label + ' tool input' },
+            locations: [{ path: pathFor(label) }],
+            content: [{ type: 'diff', path: pathFor(label), oldText: label + ' before', newText: label + ' after' }],
+          }});
+        }
+        for (const [sessionId, label] of [[childId, 'child'], [nestedId, 'nested'], [state.id, 'parent']]) {
+          const outcome = await ctx.client.request(methods.client.session.requestPermission, {
+            sessionId,
+            toolCall: { toolCallId, ...(label === 'child' ? { locations: [], content: [] } : {}) },
+            options: [{ optionId: label + '-deny', name: '変更しない', kind: 'reject_once' }],
+          });
+          if (outcome.outcome.outcome !== 'selected' || outcome.outcome.optionId !== label + '-deny') {
+            throw new Error('Mock approval did not receive its native option ID');
+          }
+          await sendUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' } });
+        }
+        await sendUpdate({ sessionId: childId, update: {
+          sessionUpdate: 'subagent_update', sessionId: nestedId, toolCallId: nestedLaunchId, state: null,
+        } as never });
+        await sendUpdate({ sessionId: state.id, update: {
+          sessionUpdate: 'subagent_update', sessionId: childId, toolCallId: launchId, state: null,
+        } as never });
+        return { stopReason: 'end_turn' as const };
+      }
+
+      if (promptText.includes('[APPROVAL_TWO_HUNKS]')) {
+        const file = path.join(state.cwd, 'preview-two-hunks.txt');
+        const preview = [
+          { type: 'diff' as const, path: file, oldText: '件数: 2', newText: '件数: 3' },
+          { type: 'diff' as const, path: file, oldText: '表示: 月次', newText: '表示: 週次' },
+        ];
+        const toolCallId = 'preview-two-hunks';
+        const initial = {
+          toolCallId, title: 'Edit preview-two-hunks.txt', kind: 'edit' as const, status: 'pending' as const,
+          rawInput: { toolSummary: 'レポートの二か所を編集' }, locations: [{ path: file }],
+        };
+        const sparse = promptText.includes('[APPROVAL_SPARSE]');
+        if (sparse) {
+          for (const [audience, text] of [
+            ['assistant', 'assistant-only session chunk'],
+            ['user', '公開セッションメッセージ'],
+          ]) {
+            await sendUpdate({ sessionId: state.id, update: {
+              sessionUpdate: 'session_message_chunk', messageId: 'edit-preview-context',
+              senderSessionId: state.id, done: audience === 'user',
+              content: { type: 'text', text, annotations: { audience: [audience] } },
+            } as never });
+          }
+          await sendUpdate({ sessionId: state.id, update: { sessionUpdate: 'tool_call', ...initial } });
+          await sendUpdate({ sessionId: state.id, update: {
+            sessionUpdate: 'tool_call_update', toolCallId, title: null, rawInput: null, locations: null,
+            content: [
+              ...preview,
+              { type: 'content', content: { type: 'text', text: '公開の編集プレビュー', annotations: { audience: ['user'] } } },
+              { type: 'content', content: { type: 'text', text: 'assistant-only sparse preview', annotations: { audience: ['assistant'] } } },
+              { type: 'content', content: {
+                type: 'resource', annotations: { audience: ['assistant'] },
+                resource: { uri: 'file:///assistant-sparse-secret.txt', mimeType: 'text/plain', text: 'private resource body' },
+              } },
+            ],
+          } });
+        }
+        const answer = await ctx.client.request(methods.client.session.requestPermission, {
+          sessionId: state.id,
+          toolCall: sparse ? { toolCallId } : { ...initial, content: preview },
+          options: [
+            { optionId: 'no-edit', name: '変更しない', kind: 'reject_once' },
+            { optionId: 'allow-edit', name: '今回の編集を許可', kind: 'allow_once' },
+          ],
+        });
+        if (answer.outcome.outcome === 'selected' && answer.outcome.optionId === 'allow-edit') {
+          fs.writeFileSync(file, '件数: 3\n表示: 週次\n');
+        }
+        if (sparse) {
+          await sendUpdate({ sessionId: state.id, update: { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' } });
+        }
+        return { stopReason: state.cancelled ? 'cancelled' as const : 'end_turn' as const };
+      }
+
+      // Shapes observed in the native approval UI; no ACP diff block is assumed from a screenshot.
+      const observedNativeCase = /\[NATIVE_APPROVAL_SHAPE_(CREATE|REPLACE|COMMAND)\]/.exec(promptText)?.[1];
+      if (observedNativeCase) {
+        const file = '/workspace/approval-example.txt';
+        const command = observedNativeCase === 'COMMAND';
+        await ctx.client.request(methods.client.session.requestPermission, {
+          sessionId: state.id,
+          toolCall: {
+            toolCallId: `observed-native-${randomUUID()}`,
+            title: command ? 'pwd' : 'File approval-example.txt',
+            kind: command ? 'execute' : 'edit',
+            status: 'pending',
+            ...(command ? {} : { locations: [{ path: file }] }),
+            rawInput: command
+              ? { CommandLine: 'pwd', WaitMsBeforeAsync: 5000, toolSummary: '作業ディレクトリの確認' }
+              : observedNativeCase === 'CREATE'
+                ? { Content: 'line 1: before\nline 2: keep\n', Overwrite: true, Path: file }
+                : { Path: file, Replacement: 'line 1: after', Target: 'line 1: before' },
+          },
+          options: [
+            { optionId: 'observed-allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'observed-deny', name: 'Deny', kind: 'reject_once' },
+          ],
+        });
+        return { stopReason: 'end_turn' as const };
+      }
+
+      if (promptText.includes('[COMMAND_APPROVAL]')) {
+        const answer = await ctx.client.request(methods.client.session.requestPermission, {
+          sessionId: state.id,
+          toolCall: {
+            toolCallId: `tc-command-${Date.now()}`, title: 'Run command', kind: 'execute', status: 'pending',
+            rawInput: {
+              ...(promptText.includes('[COMMAND_WITH_SUMMARY]') ? { toolSummary: '作業フォルダの情報を確認' } : {}),
+              purpose: '作業フォルダの場所と状態を確認するため',
+              command: 'pwd\nprintf "%s\\n" "two  spaces"',
+              environment: { LANG: 'ja_JP.UTF-8' },
+              urls: { notAUrlList: true },
+            },
+          },
+          options: [
+            { optionId: 'command-permit', name: '許可', kind: 'allow_once' },
+            { optionId: 'command-deny', name: '拒否', kind: 'reject_once' },
+          ],
+        });
+        const result = answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome;
+        await sendUpdate({
+          sessionId: state.id,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `選択: ${result}` } },
+        });
+        return { stopReason: 'end_turn' as const };
+      }
+
+      if (promptText.includes('[JAPANESE_FETCH_APPROVAL]')) {
+        const answer = await ctx.client.request(methods.client.session.requestPermission, {
+          sessionId: state.id,
+          toolCall: {
+            toolCallId: `tc-japanese-fetch-${Date.now()}`,
+            title: 'Run mcp_tinyfish_fetch_content',
+            kind: 'fetch',
+            status: 'pending',
+            rawInput: {
+              purpose: '日本語の説明で取得内容を確認するため',
+              toolSummary: 'サンプルページの取得',
+              urls: ['https://example.com'],
+            },
+          },
+          options: [
+            { optionId: 'preview-allow-1', name: '許可', kind: 'allow_once' },
+            ...(promptText.includes('[FETCH_OFFER_ALWAYS]') ? [{
+              optionId: 'preview-allow-all', name: '常に許可', kind: 'allow_always' as const,
+            }] : []),
+            { optionId: 'preview-deny-1', name: '拒否', kind: 'reject_once' },
+          ],
+        });
+        const result = answer.outcome.outcome === 'selected' ? answer.outcome.optionId : answer.outcome.outcome;
+        await sendUpdate({
+          sessionId: state.id,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `選択: ${result}` } },
+        });
+        return { stopReason: 'end_turn' as const };
+      }
+
       if (promptText.includes('[MCP_PERMISSION]')) {
         const toolCallId = `tc-mcp-${Date.now()}`;
         const permRes = await ctx.client.request(methods.client.session.requestPermission, {
           sessionId: state.id,
           toolCall: {
             toolCallId,
-            title: 'known_mcp: safe_fetch',
+            title: promptText.includes('[APPROVAL_NATIVE_TITLE]') ? '売上レポートの対象行を読み取る' : 'known_mcp: safe_fetch',
             name: 'mcp_known_mcp_safe_fetch',
             status: 'pending',
-            rawInput: { ServerName: 'known_mcp', ToolName: 'safe_fetch' },
+            rawInput: promptText.includes('[APPROVAL_LAYOUT_INPUT]')
+              ? {
+                  ServerName: 'known_mcp', ToolName: 'safe_fetch',
+                  target: 'reports/' + '長いファイル名'.repeat(12) + '.csv',
+                  filters: { columns: ['日付', '数量'], maxRows: 8 },
+                  note: '  一行目\n二行目',
+                }
+              : {
+                  ServerName: 'known_mcp',
+                  ToolName: promptText.includes('[APPROVAL_UNCERTAIN_LABEL]') ? 'other_operation' : 'safe_fetch',
+                },
           } as never,
-          options: [
+          options: promptText.includes('[NATIVE_NO_CHOICES]') ? [] : [
             { optionId: 'allow_once', name: '今回のみ許可', kind: 'allow_once' },
             ...(promptText.includes('[NATIVE_ALWAYS]') ? [{
-              optionId: 'allow_native_persist', name: 'ACP が提示した継続許可', kind: 'allow_always' as const,
+              optionId: 'allow_native_persist', name: '継続許可', kind: 'allow_always' as const,
             }] : []),
             { optionId: 'reject_once', name: '拒否', kind: 'reject_once' },
+            ...(promptText.includes('[NATIVE_REJECT_ALWAYS]') ? [{
+              optionId: 'reject_native_persist', name: '今後も拒否', kind: 'reject_always' as const,
+            }] : []),
           ],
         });
         await sendUpdate({
@@ -1544,7 +1937,7 @@ function runAcpServer(): void {
           options: [
             { optionId: 'allow_once', name: '今回のみ許可', kind: 'allow_once' },
             ...(promptText.includes('[NATIVE_ALWAYS]') ? [{
-              optionId: 'allow_native_persist', name: 'ACP が提示した継続許可', kind: 'allow_always' as const,
+              optionId: 'allow_native_persist', name: '継続許可', kind: 'allow_always' as const,
             }] : []),
             { optionId: 'reject_once', name: '拒否', kind: 'reject_once' },
           ],

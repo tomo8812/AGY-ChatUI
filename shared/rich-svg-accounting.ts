@@ -177,6 +177,9 @@ export function countChartSvgElements(params: {
   referenceLineValues?: ReadonlyArray<{ axis: 'x' | 'y'; value: unknown }>;
 }): number {
   const { chartType, categories, series, xAxis, yAxis, yAxisRight, referenceLineValues } = params;
+  // Keep the established admission budget per interactive mark after moving
+  // the value from an SVG title element to the HTML readout.
+  const markCost = 2;
 
   if (chartType === 'pie' || chartType === 'donut') {
     let total = 0;
@@ -189,8 +192,7 @@ export function countChartSvgElements(params: {
         }
       }
     }
-    // Positive slices render <path><title/></path> (2 each); empty state renders 1 <text>.
-    return Number.isFinite(total) && total > 0 ? positiveSlices * 2 : 1;
+    return Number.isFinite(total) && total > 0 ? positiveSlices * markCost : 1;
   }
 
   const horizontal = chartType === 'hbar';
@@ -242,8 +244,7 @@ export function countChartSvgElements(params: {
     }
 
     if (sType === 'bar') {
-      // Each bar renders <rect><title/></rect>
-      count += validPoints * 2;
+      count += validPoints * markCost;
     } else {
       // <g> wrapper per series
       count += 1;
@@ -251,8 +252,7 @@ export function countChartSvgElements(params: {
         if (sType === 'area') count += 1; // area <path>
         count += 1; // line <path>
       }
-      // Each point renders <circle><title/></circle>
-      count += validPoints * 2;
+      count += validPoints * markCost;
     }
   }
 

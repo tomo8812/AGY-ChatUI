@@ -1,7 +1,7 @@
 import type { SyncEventEnvelope, WsIncomingMessage } from '../types';
 import { UserSequenceBuffer } from './userSequence';
 
-export type WsConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+export type WsConnectionStatus = 'disconnected' | 'connecting' | 'synchronizing' | 'connected' | 'reconnecting';
 
 export function getTabClientId(): string {
   try {
@@ -35,6 +35,9 @@ export class SyncSocketClient {
   private heartbeatTimer: number | null = null;
   private readonly sequence = new UserSequenceBuffer<SyncEventEnvelope>();
   private latestUserSeq = 0;
+  private status: WsConnectionStatus = 'disconnected';
+  private receivedHello = false;
+  private readonly legacyPending = new Map<number, { event: SyncEventEnvelope; replay: boolean }>();
   private snapshotController: AbortController | null = null;
   private snapshotRetry: number | null = null;
   private legacyLastSeq = 0;
@@ -89,10 +92,7 @@ export class SyncSocketClient {
 
   stop(): void {
     this.closedExplicitly = true;
-    this.snapshotController?.abort();
-    this.snapshotController = null;
-    if (this.snapshotRetry !== null) window.clearTimeout(this.snapshotRetry);
-    this.snapshotRetry = null;
+    this.cancelSnapshot();
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('online', this.handleNetworkOnline);
     window.removeEventListener('pageshow', this.handlePageShow);
@@ -106,7 +106,7 @@ export class SyncSocketClient {
       }
       this.ws = null;
     }
-    this.callbacks.onStatusChange('disconnected');
+    this.setStatus('disconnected');
   }
 
   reconnectNow(): void {
@@ -122,6 +122,7 @@ export class SyncSocketClient {
       }
     }
     this.clearTimers();
+    this.cancelSnapshot();
     if (this.ws) {
       try {
         this.ws.close();
@@ -161,7 +162,10 @@ export class SyncSocketClient {
       return;
     }
 
-    this.callbacks.onStatusChange(this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting');
+    this.setStatus(this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting');
+    if (this.closedExplicitly) return;
+    this.receivedHello = false;
+    this.legacyPending.clear();
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const cursor = this.legacyProtocol
@@ -175,7 +179,8 @@ export class SyncSocketClient {
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.reconnectAttempts = 0;
-      this.callbacks.onStatusChange('connected');
+      this.setStatus('synchronizing');
+      if (!this.isCurrentOpenSocket(ws)) return;
       this.sendPresence();
       this.heartbeatTimer = window.setInterval(() => {
         if (this.ws?.readyState === WebSocket.OPEN) {
@@ -191,47 +196,46 @@ export class SyncSocketClient {
     };
 
     ws.onmessage = (ev) => {
-      if (this.ws !== ws || this.closedExplicitly) return;
+      if (!this.isCurrentOpenSocket(ws)) return;
       try {
         const msg = JSON.parse(String(ev.data)) as WsIncomingMessage;
         if (msg.kind === 'hello') {
           this.legacyProtocol = !Number.isSafeInteger(msg.latestUserSeq);
           this.callbacks.onHello(msg);
+          if (!this.isCurrentOpenSocket(ws)) return;
+          this.receivedHello = true;
+          const snapshotNeeded = msg.resyncRequired || this.sequence.isResyncing;
+
           if (this.legacyProtocol) {
-            for (const item of msg.events) {
-              if (item.seq <= this.legacyLastSeq) continue;
-              this.callbacks.onDurableEvent(item, true);
-              this.legacyLastSeq = item.seq;
-            }
-            if (msg.resyncRequired) this.requestSnapshot();
-            return;
+            if (snapshotNeeded) this.sequence.beginSnapshot();
+            for (const item of msg.events) this.handleLegacyEvent(ws, item, true);
+          } else {
+            this.latestUserSeq = Math.max(this.latestUserSeq, msg.latestUserSeq);
+            if (snapshotNeeded) this.sequence.beginSnapshot();
+            for (const item of msg.events) this.sequence.offer(item);
+            this.sequence.drain(item => this.projectDurable(ws, item, true));
           }
-          this.latestUserSeq = Math.max(this.latestUserSeq, msg.latestUserSeq);
-          if (msg.resyncRequired) this.sequence.beginSnapshot();
-          for (const item of msg.events) this.sequence.offer(item);
-          if (msg.resyncRequired) this.requestSnapshot();
-          this.sequence.drain(item => this.callbacks.onDurableEvent(item, true));
-          this.recoverGap();
+
+          if (snapshotNeeded) this.requestSnapshot(ws);
+          this.updateReadiness(ws);
         } else if (msg.kind === 'event') {
           if (this.legacyProtocol) {
-            if (msg.event.seq <= this.legacyLastSeq) return;
-            this.callbacks.onDurableEvent(msg.event, false);
-            this.legacyLastSeq = msg.event.seq;
-            return;
+            this.handleLegacyEvent(ws, msg.event, false);
+          } else {
+            this.sequence.offer(msg.event);
+            this.latestUserSeq = Math.max(this.latestUserSeq, msg.event.userSeq);
+            this.sequence.drain(item => this.projectDurable(ws, item, false));
           }
-          this.sequence.offer(msg.event);
-          this.latestUserSeq = Math.max(this.latestUserSeq, msg.event.userSeq);
-          this.sequence.drain(item => this.callbacks.onDurableEvent(item, false));
-          this.recoverGap();
+          this.updateReadiness(ws);
         } else if (msg.kind === 'pong' && Number.isSafeInteger(msg.latestUserSeq)) {
           this.latestUserSeq = Math.max(this.latestUserSeq, msg.latestUserSeq);
-          this.recoverGap();
+          this.updateReadiness(ws);
         } else if (msg.kind === 'ephemeral') {
           this.callbacks.onEphemeralEvent(msg.event);
         }
       } catch {
         // Do not acknowledge a failed durable apply. Reconnect from the last applied cursor.
-        this.ws?.close(4000, 'sync_replay');
+        this.closeForReplay(ws, 'sync_replay');
       }
     };
 
@@ -239,14 +243,15 @@ export class SyncSocketClient {
       if (this.ws !== ws) return;
       this.ws = null;
       this.clearTimers();
+      this.cancelSnapshot();
 
       if (this.closedExplicitly) {
-        this.callbacks.onStatusChange('disconnected');
+        this.setStatus('disconnected');
         return;
       }
 
       if (ev.code === 4401 || ev.code === 4001) {
-        this.callbacks.onStatusChange('disconnected');
+        this.setStatus('disconnected');
         this.callbacks.onAuthLost(ev.reason || 'session_revoked');
         return;
       }
@@ -259,29 +264,85 @@ export class SyncSocketClient {
     };
   }
 
-  private recoverGap(): void {
-    if (!this.legacyProtocol && this.sequence.needsReplay(this.latestUserSeq) &&
-        this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.close(4000, 'sync_gap');
-    }
+  private setStatus(status: WsConnectionStatus): void {
+    if (this.status === status) return;
+    this.status = status;
+    this.callbacks.onStatusChange(status);
   }
 
-  private requestSnapshot(): void {
-    if (this.closedExplicitly || this.snapshotController || this.snapshotRetry !== null) return;
+  private isCurrentOpenSocket(ws: WebSocket): boolean {
+    return this.ws === ws && !this.closedExplicitly && ws.readyState === WebSocket.OPEN;
+  }
+
+  private updateReadiness(ws: WebSocket): void {
+    if (!this.isCurrentOpenSocket(ws)) return;
+    if (!this.receivedHello || this.sequence.isResyncing) {
+      this.setStatus('synchronizing');
+      return;
+    }
+    if (!this.legacyProtocol && this.sequence.needsReplay(this.latestUserSeq)) {
+      this.closeForReplay(ws, 'sync_gap');
+      return;
+    }
+    this.setStatus('connected');
+  }
+
+  private closeForReplay(ws: WebSocket, reason: 'sync_gap' | 'sync_replay'): void {
+    if (!this.isCurrentOpenSocket(ws)) return;
+    this.setStatus('synchronizing');
+    if (!this.isCurrentOpenSocket(ws)) return;
+    // Abort before asking the transport to close; its close event is async.
+    this.cancelSnapshot();
+    ws.close(4000, reason);
+  }
+
+  private projectDurable(ws: WebSocket, event: SyncEventEnvelope, replay: boolean): void {
+    if (!this.isCurrentOpenSocket(ws)) throw new Error('SYNC_SOCKET_STALE');
+    this.callbacks.onDurableEvent(event, replay);
+  }
+
+  private handleLegacyEvent(ws: WebSocket, event: SyncEventEnvelope, replay: boolean): void {
+    if (event.seq <= this.legacyLastSeq) return;
+    if (this.sequence.isResyncing) {
+      if (!this.legacyPending.has(event.seq)) this.legacyPending.set(event.seq, { event, replay });
+      return;
+    }
+    this.projectDurable(ws, event, replay);
+    this.legacyLastSeq = event.seq;
+  }
+
+  private cancelSnapshot(): void {
+    const controller = this.snapshotController;
+    this.snapshotController = null;
+    controller?.abort();
+    if (this.snapshotRetry !== null) window.clearTimeout(this.snapshotRetry);
+    this.snapshotRetry = null;
+  }
+
+  private requestSnapshot(ws: WebSocket): void {
+    if (!this.isCurrentOpenSocket(ws) || this.snapshotController || this.snapshotRetry !== null) return;
     this.sequence.beginSnapshot();
     const controller = new AbortController();
     this.snapshotController = controller;
     void this.callbacks.onResync(controller.signal).then(snapshot => {
-      if (controller.signal.aborted || this.snapshotController !== controller) return;
+      if (!this.isCurrentOpenSocket(ws) || controller.signal.aborted || this.snapshotController !== controller) return;
       this.sequence.completeSnapshot(snapshot.snapshotUserSeq, snapshot.latestSeq);
       this.legacyLastSeq = snapshot.latestSeq;
-      this.sequence.drain(item => this.callbacks.onDurableEvent(item, true));
-      this.recoverGap();
+      if (this.legacyProtocol) {
+        for (const { event, replay } of this.legacyPending.values()) this.handleLegacyEvent(ws, event, replay);
+        this.legacyPending.clear();
+      } else {
+        this.sequence.drain(item => this.projectDurable(ws, item, true));
+      }
+      this.updateReadiness(ws);
     }).catch(() => {
-      if (controller.signal.aborted || this.closedExplicitly) return;
+      if (!this.isCurrentOpenSocket(ws) || controller.signal.aborted || this.snapshotController !== controller) return;
+      // A snapshot can succeed while an event projection fails. Neither case
+      // may advertise readiness until a retry has applied the remaining state.
+      this.sequence.beginSnapshot();
       this.snapshotRetry = window.setTimeout(() => {
         this.snapshotRetry = null;
-        this.requestSnapshot();
+        this.requestSnapshot(ws);
       }, 1000);
     }).finally(() => {
       if (this.snapshotController === controller) this.snapshotController = null;
@@ -290,7 +351,7 @@ export class SyncSocketClient {
 
   private scheduleReconnect(): void {
     if (this.closedExplicitly) return;
-    this.callbacks.onStatusChange('reconnecting');
+    this.setStatus('reconnecting');
     const delayMs = Math.min(15_000, 500 * Math.pow(1.6, this.reconnectAttempts));
     this.reconnectAttempts += 1;
     this.reconnectTimer = window.setTimeout(() => {

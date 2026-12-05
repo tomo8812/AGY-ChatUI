@@ -12,7 +12,7 @@ const children:RichNode[]=[
   {id:'divider',type:'divider',label:'Divider'},
   {id:'spacer',type:'spacer',size:'sm'},
   {id:'scroll',type:'scroll_area',axis:'y',children:[text('scroll-text','Scroll item')]},
-  {id:'carousel',type:'carousel',showIndicators:true,children:[text('carousel-first','Carousel first'),text('carousel-second','Carousel second')]},
+  {id:'carousel',type:'carousel',itemMinWidthPx:720,showIndicators:true,children:[text('carousel-first','Carousel first'),text('carousel-second','Carousel second')]},
   {id:'responsive',type:'responsive_box',pc:{padding:'lg',align:'end',maxWidthPx:480},mobile:{padding:'sm',align:'center',gap:'xs'},children:[text('responsive-text','Responsive item')]},
   ...(['caption','note','quote','emphasis'] as const).map(type=>({id:type,type,content:'Content '+type})),
   {id:'heading',type:'heading',level:3,content:'Section heading'},
@@ -95,8 +95,14 @@ test('browser renders the rich UI node catalog and runs each explicit action',as
   await expect(richNode('code').getByRole('button',{name:'コピー',exact:true})).toHaveCount(0);
   await expect(richNode('diff').getByRole('button',{name:'コピー',exact:true})).toHaveCount(2);
   await expect(richNode('copy-action').getByRole('button',{name:'Copy result'}).locator('svg')).toHaveCount(1);
-  await expect(richNode('chart').getByText('Now week',{exact:true})).toBeVisible();
-  await expect(richNode('chart').getByText('1.0 kg',{exact:true})).toBeVisible();
+  const chart = richNode('chart');
+  await expect(chart.getByLabel('軸と単位')).toContainText('(week)');
+  await expect(chart.getByLabel('軸と単位')).toContainText('(kg)');
+  await expect(chart.getByText('Now',{exact:true})).toBeVisible();
+  await expect(chart.getByText('1.0',{exact:true})).toBeVisible();
+  await chart.locator('svg').press('Home');
+  await expect(chart.getByLabel('グラフの値')).toContainText('Now week');
+  await expect(chart.getByLabel('グラフの値')).toContainText('2.0 kg');
   await expect(richNode('chart').locator('.rich-chart-reference.rich-tone-warning')).toContainText('Target');
   for(const id of ['mermaid','svg','network']){
     const diagram=richNode(id);
@@ -130,7 +136,7 @@ test('browser renders the rich UI node catalog and runs each explicit action',as
   await page.getByRole('button',{name:'ポップオーバーを閉じる'}).press('Escape');
   await richNode('tooltip').locator('.rich-overlay-trigger').focus();
   await expect(page.getByText('Help body')).toBeVisible();
-  await page.getByRole('button',{name:'送信',exact:true}).click();
+  await page.getByRole('button',{name:'適用',exact:true}).click();
   await expect(page.getByRole('slider')).toHaveValue('9');
   await page.getByRole('textbox',{name:'Draft text'}).fill('**Draft result**');
   const clickConfirm=async(name:string,accept:boolean)=>{

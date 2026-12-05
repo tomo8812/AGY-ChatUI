@@ -111,8 +111,10 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     return data;
   });
   const useHtml=mode==='view'&&!!capabilities&&!capabilities.directEditUiSupported&&!canRender;
-  const html=useRevisionResource(artifact,'docx:html:'+(useHtml&&resource.ready),async signal=>{
-    if(!useHtml||!resource.ready)return null;
+  // Keep the same query scope while the same document is revised. The HTML
+  // fetch is pinned to its revision and does not depend on the range response.
+  const html=useRevisionResource(artifact,'docx:html:'+useHtml,async signal=>{
+    if(!useHtml)return null;
     const cached=docxHtmlCache.get(revisionKey);
     if(cached!==undefined)return cached;
     const response=await fetch(buildArtifactContentUrl(artifact),{credentials:'include',signal});
@@ -370,7 +372,9 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
 
   const downloadUrl=buildArtifactContentUrl(artifact,{download:true});
 
-  if(useHtml)return <UnifiedViewerZoomShell resetKey={artifact.id+':docx-html'} contentKey={revisionKey}>
+  const htmlRefreshing=useHtml&&html.loading&&html.data!==null&&!resource.error&&!html.error;
+  if(useHtml)return <UnifiedViewerZoomShell resetKey={artifact.id+':docx-html'} contentKey={revisionKey}
+    controlsTop={htmlRefreshing&&<div role="status" className="workspace-loading">前のバージョンを表示中。最新版を読み込んでいます。</div>}>
     {resource.error||html.error?<PreviewUnavailableFallback filename={artifact.filename} downloadUrl={downloadUrl} reason={resource.error||html.error} onRetry={()=>{resource.retry();html.retry()}}/>:
       html.data!=null?<div className="docx-preview" dangerouslySetInnerHTML={{__html:html.data}}/>:<div className="workspace-loading">読み込み中…</div>}
   </UnifiedViewerZoomShell>;

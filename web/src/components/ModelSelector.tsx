@@ -29,8 +29,8 @@ export const ModelSelector: React.FC<ModelSelectorProps> = React.memo(({
   const panelRef = useRef<HTMLDivElement>(null);
 
   const safeOptions = options ?? [];
-  const selectedOption = safeOptions.find((o) => o.value === value) ?? safeOptions[0];
-  const displayLabel = selectedOption?.name ?? value;
+  const selectedOption = safeOptions.find((o) => o.value === value);
+  const displayLabel = selectedOption?.name || value || 'モデル未確認';
 
   const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;

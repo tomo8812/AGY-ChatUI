@@ -19,6 +19,7 @@ evidence for the checks below, not for real agy, real iPhone, or minimum RAM.
 | C11 | Dismiss then confirm deletion; check both tabs and the unrelated conversation | Chromium and WebKit |
 | C12 | Observe the first native completion, stop the process before adoption, restart, and write the same path in a second turn | HTTP, WS, independent processes, real SQLite and files, deterministic ACP |
 | C13 | Lose both acknowledgements after acceptance; reconcile or retry with the original ID, keep new text, show actionable refusals, and retain copyable recovery text if the owning chat is deleted | Chromium and WebKit |
+| C14 | Preserve ordinary unsent text and files across refresh and account changes, keep attachments with their originating chat during in-flight switches, restore project context, handle storage refusal, and retain the partial answer and cancellation indicator | Chromium and WebKit |
 | A01 | Open a chat artifact; edit, save, reopen and compare downloaded content | Chromium and WebKit |
 | A02 | Save competing revisions from two Workspace tabs; resolve and reopen | Chromium and WebKit |
 | A03 | Pin a target, change it from another tab, and require confirmation before applying | Chromium and WebKit |
@@ -99,7 +100,15 @@ changes remain in the chat workspace with no response owner. Receiving
 a native permission request never causes ChatUI to synthesize another option
 or update the user's native policy. If the requested approval cannot be
 presented before startup, readiness fails with an explicit next action rather
-than sending a fabricated cancellation. An interrupted project mirror remains
+than sending a fabricated cancellation. Approval presentation combines an ACP
+tool-call update and approval request only within the same native session,
+tool call, and owning turn. The card uses `toolSummary` when it is present;
+remaining input keys and values stay as supplied. Structured locations and
+diffs are shown only when AGY reports them; assistant-only content is not
+exposed. Stopping a parent turn does not settle descendant approvals;
+native withdrawal or the descendant's own cancellation does. The temporary
+MCP compatibility exception evaluates only the native approval request, not
+the prior tool data used for display. An interrupted project mirror remains
 fenced after restart until an explicit refresh repairs it; the old native
 session is not silently replaced.
 

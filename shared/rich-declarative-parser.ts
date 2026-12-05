@@ -53,7 +53,7 @@ const ACTION_ARRAY_PROPS = new Set([
 ]);
 
 const RICH_VALUE_PROPS = new Set([
-  'title', 'subtitle', 'label', 'content', 'value', 'unit', 'delta', 'deltaTone',
+  'title', 'subtitle', 'summary', 'label', 'content', 'value', 'unit', 'delta', 'deltaTone',
   'missingReason', 'asOf', 'fetchedAt', 'max', 'min', 'step', 'items', 'rows',
   'code', 'tex', 'nodes', 'edges', 'categories', 'options', 'oldText', 'newText',
   'artifactId', 'alt', 'caption', 'ariaLabel', 'badge',
@@ -61,7 +61,7 @@ const RICH_VALUE_PROPS = new Set([
 
 export type DeclarativeUiSegment =
   | { kind: 'markdown'; text: string }
-  | { kind: 'ui'; raw: string; document: RichDocumentV1; key: string }
+  | { kind: 'ui'; raw: string; document: RichDocumentV1; key: string; chartRevisions?: RichDocumentV1[] }
   | { kind: 'ui_pending'; raw: string; key: string }
   | { kind: 'ui_invalid'; raw: string; error: string; key: string };
 
@@ -72,6 +72,7 @@ export interface SplitDeclarativeUiOptions {
 export interface ParseDeclarativeUiResult {
   ok: true;
   document: RichDocumentV1;
+  chartStreamKey?: string;
 }
 
 export interface ParseDeclarativeUiFailure {
@@ -328,7 +329,9 @@ function findBalancedBraceEnd(src: string, start: number): number {
  * Respects quotes and `{...}` attribute expressions.
  * Returns `{ end, selfClosing }` or `null` if incomplete/unclosed.
  */
-function scanOpeningTagEnd(src: string, start: number): { end: number; selfClosing: boolean } | null {
+function scanOpeningTagEnd(
+  src: string, start: number, recovery?: { interruptedAt?: number }
+): { end: number; selfClosing: boolean } | null {
   let i = start + 1;
   while (i < src.length) {
     const ch = src[i];
@@ -353,6 +356,10 @@ function scanOpeningTagEnd(src: string, start: number): { end: number; selfClosi
       if (braceEnd < 0) return null;
       i = braceEnd;
       continue;
+    }
+    if (ch === '<') {
+      if (recovery) recovery.interruptedAt = i;
+      return null; // A new tag cannot continue an unquoted opening tag.
     }
     if (ch === '/' && src[i + 1] === '>') {
       return { end: i + 2, selfClosing: true };
@@ -386,7 +393,11 @@ function matchUiTagStart(src: string, pos: number): string | null {
  * Scans from `start` (pointing at `<ui` or `<ui:<name>`) to the end of the balanced UI block.
  * Returns `{ end }` if complete, or `null` if incomplete (unclosed).
  */
-function scanDeclarativeUiBlock(src: string, start: number): { end: number } | null {
+function scanDeclarativeUiBlock(
+  src: string,
+  start: number,
+  recovery?: { atEof: boolean; boundary?: number }
+): { end: number } | null {
   const rootTag = matchUiTagStart(src, start);
   if (!rootTag) return null;
 
@@ -404,10 +415,26 @@ function scanDeclarativeUiBlock(src: string, start: number): { end: number } | n
   }
 
   const stack: string[] = [rootTag];
+  // This boundary is consulted only if the entire root has no closing tag.
+  // A child component alone is never evidence that its parent is broken.
+  const noteBoundary = (pos: number) => {
+    if (!recovery || recovery.boundary !== undefined) return;
+    let lineStart = pos;
+    while (lineStart > openInfo.end && (src[lineStart - 1] === ' ' || src[lineStart - 1] === '\t')) lineStart--;
+    // Preserve indentation for the outer Markdown scanner (notably fences).
+    recovery.boundary = src[lineStart - 1] === '\n' ? lineStart : pos;
+  };
   let i = openInfo.end;
 
   while (i < src.length && stack.length > 0) {
     const nextLt = src.indexOf('<', i);
+    const textEnd = nextLt < 0 ? src.length : nextLt;
+    // The only non-raw-text body that intentionally accepts literal content
+    // is a slot. Elsewhere this separates an unclosed declaration from prose.
+    if (recovery && stack[stack.length - 1] !== 'ui:slot') {
+      const proseOffset = src.slice(i, textEnd).search(/\S/);
+      if (proseOffset >= 0) noteBoundary(i + proseOffset);
+    }
     if (nextLt < 0) return null;
     i = nextLt;
 
@@ -428,7 +455,13 @@ function scanDeclarativeUiBlock(src: string, start: number): { end: number } | n
           i += m[0].length;
           continue;
         }
+        // This cannot close an open element. Keep the stray close with the
+        // invalid block rather than reporting a waiting UI until EOF.
+        noteBoundary(i + m[0].length);
+        i += m[0].length;
+        continue;
       }
+      if (/^<\/(?:u(?:i(?::[a-z0-9_]*)?)?)?\s*$/.test(src.slice(i))) return null;
       i++;
       continue;
     }
@@ -436,8 +469,14 @@ function scanDeclarativeUiBlock(src: string, start: number): { end: number } | n
     // Nested `<ui...>` opening tag
     const nestedTag = matchUiTagStart(src, i);
     if (nestedTag) {
+      // A <ui> scope can only be top-level, never a component child.
+      if (nestedTag === 'ui') noteBoundary(i);
       const nestedOpen = scanOpeningTagEnd(src, i);
-      if (!nestedOpen) return null;
+      if (!nestedOpen) {
+        const boundary = recovery?.atEof ? findDetachedParagraph(src, i) : undefined;
+        if (boundary !== undefined) noteBoundary(boundary);
+        return null;
+      }
       if (nestedOpen.selfClosing) {
         i = nestedOpen.end;
         continue;
@@ -446,7 +485,11 @@ function scanDeclarativeUiBlock(src: string, start: number): { end: number } | n
       if (nestedSub && nestedSub in RAW_TEXT_BODY_PROP) {
         const closeToken = `</${nestedTag}>`;
         const closeIdx = src.indexOf(closeToken, nestedOpen.end);
-        if (closeIdx < 0) return null;
+        if (closeIdx < 0) {
+          const boundary = recovery?.atEof ? findDetachedParagraph(src, nestedOpen.end) : undefined;
+          if (boundary !== undefined) noteBoundary(boundary);
+          return null;
+        }
         i = closeIdx + closeToken.length;
         continue;
       }
@@ -455,10 +498,35 @@ function scanDeclarativeUiBlock(src: string, start: number): { end: number } | n
       continue;
     }
 
+    if (recovery && stack[stack.length - 1] !== 'ui:slot') {
+      if (/^<(?:u(?:i(?::[a-z0-9_]*)?)?)?$/.test(src.slice(i))) return null;
+      noteBoundary(i);
+    }
     i++;
   }
 
   return stack.length === 0 ? { end: i } : null;
+}
+
+/**
+ * Missing raw delimiters and unterminated quoted attributes make the suffix
+ * ambiguous during generation. At EOF, recover a paragraph separated by a
+ * blank line only if it leads to a complete independent <ui> scope. Never
+ * scan inside a normally delimited raw component.
+ */
+function findDetachedParagraph(src: string, from: number): number | undefined {
+  const tail = src.slice(from);
+  const paragraphThenScope = /\r?\n[ \t]*\r?\n((?: {0,3}[^\s<>`~][^\r\n]*\r?\n)+)(?:[ \t]*\r?\n)* {0,3}(?=<ui(?=[\s/>]))/g;
+  for (const match of tail.matchAll(paragraphThenScope)) {
+    const matchStart = from + (match.index ?? 0);
+    const wrapper = matchStart + match[0].length;
+    const end = scanDeclarativeUiBlock(src, wrapper)?.end;
+    if (end && parseDeclarativeUiBlock(src.slice(wrapper, end)).ok) {
+      const separator = /^\r?\n[ \t]*\r?\n/.exec(match[0]);
+      return matchStart + (separator?.[0].length ?? 0);
+    }
+  }
+  return undefined;
 }
 
 class TagTreeParser {
@@ -843,12 +911,24 @@ export function parseDeclarativeUiBlock(raw: string): ParseDeclarativeUiResult |
       return { ok: true, document: doc };
     }
 
+    // An opt-in transport identity for complete standalone chart snapshots.
+    // Do not send this attribute into the RichDocument schema.
+    const chartStreamKey = ast.attrs.streamKey;
+    if (chartStreamKey !== undefined) {
+      if (ast.tagName !== 'ui:chart' || typeof chartStreamKey !== 'string'
+        || !/^[A-Za-z0-9_-]{1,64}$/.test(chartStreamKey)
+        || !['bar', 'pie', 'donut'].includes(String(ast.attrs.chartType))
+        || ast.children.length > 0) {
+        return { ok: false, error: 'streamKey requires a standalone bar, pie or donut snapshot' };
+      }
+      delete ast.attrs.streamKey;
+    }
     const root = buildRichNode(ast, ids);
     const doc: RichDocumentV1 = {
       schemaVersion: 1,
       root,
     };
-    return { ok: true, document: doc };
+    return { ok: true, document: doc, ...(chartStreamKey === undefined ? {} : { chartStreamKey }) };
   } catch (err) {
     return {
       ok: false,
@@ -1026,57 +1106,17 @@ function findInlineCodeClose(src: string, start: number, ticks: number): number 
   return -1;
 }
 
-function hasSubsequentCompleteUiBlock(src: string, fromIdx: number): boolean {
-  let pos = fromIdx;
-  while (pos < src.length) {
-    const nextLt = src.indexOf('<ui', pos);
-    if (nextLt < 0) return false;
-    if (!isBackslashEscaped(src, nextLt)) {
-      const tag = matchUiTagStart(src, nextLt);
-      if (tag) {
-        const scanned = scanDeclarativeUiBlock(src, nextLt);
-        if (scanned) return true;
-      }
-    }
-    pos = nextLt + 3;
-  }
-  return false;
-}
-
-function computeBoundedInvalidEnd(src: string, start: number): number {
-  const openTag = scanOpeningTagEnd(src, start);
-  if (openTag) {
-    // If an immediate child/adjacent `<ui...` on the same line is also unclosed,
-    // coalesce them into one bounded `ui_invalid` segment without swallowing valid UI or prose.
-    let nextPos = openTag.end;
-    while (nextPos < src.length && (src[nextPos] === ' ' || src[nextPos] === '\t')) nextPos++;
-    if (src[nextPos] === '<' && matchUiTagStart(src, nextPos) && !scanDeclarativeUiBlock(src, nextPos)) {
-      return computeBoundedInvalidEnd(src, nextPos);
-    }
-    // Opening tag closed with `>`, so only the unclosed opening tag itself is invalid;
-    // subsequent prose and valid UI blocks remain visible.
-    return openTag.end;
-  }
-  // Opening tag itself was not closed with `>`; bound to end of line or next `<ui` on same line.
-  const nl = src.indexOf('\n', start);
-  const lineEnd = nl >= 0 ? nl : src.length;
-  const nextUi = src.indexOf('<ui', start + 3);
-  if (nextUi >= 0 && nextUi < lineEnd) {
-    return nextUi;
-  }
-  return lineEnd;
-}
-
 export function splitMarkdownWithDeclarativeUi(
   markdown: string,
   options: SplitDeclarativeUiOptions = {}
 ): DeclarativeUiSegment[] {
-  if (!markdown || !markdown.includes('<ui')) {
+  if (!markdown || (!markdown.includes('<ui') && !(options.isStreaming && /<u?$/.test(markdown)))) {
     return markdown ? [{ kind: 'markdown', text: markdown }] : [];
   }
 
   const isStreaming = options.isStreaming === true;
   const segments: DeclarativeUiSegment[] = [];
+  const streamedCharts = new Map<string, { type: unknown; revisions: RichDocumentV1[] }>();
   let mdStart = 0;
   let i = 0;
   let uiIndex = 0;
@@ -1245,32 +1285,35 @@ export function splitMarkdownWithDeclarativeUi(
     if (ch === '<') {
       const tagStart = matchUiTagStart(markdown, i);
       // During streaming, also catch a partial `<ui` or `<ui:foo` right at the tail
-      const isPartialTailTag =
-        !tagStart &&
-        isStreaming &&
-        /^<ui(?::[a-z0-9_]*)?$/.test(markdown.slice(i));
+      const isPartialTailTag = !tagStart && (
+        /^<ui(?::[a-z0-9_]*)?$/.test(markdown.slice(i)) ||
+        (isStreaming && (markdown.slice(i) === '<u' ||
+          (i === markdown.length - 1 && markdown.slice(markdown.lastIndexOf('\n', i - 1) + 1, i).trim() === '')))
+      );
 
       if (isPartialTailTag) {
         flushMarkdown(i);
         const raw = markdown.slice(i);
-        segments.push({ kind: 'ui_pending', raw, key: `ui_pending_${uiIndex++}` });
+        segments.push(isStreaming
+          ? { kind: 'ui_pending', raw, key: `ui_pending_${uiIndex++}` }
+          : { kind: 'ui_invalid', raw, error: 'Incomplete UI tag', key: hashSegmentKey(uiIndex++, raw) });
         mdStart = markdown.length;
         i = markdown.length;
         break;
       }
 
       if (tagStart) {
-        const scanned = scanDeclarativeUiBlock(markdown, i);
+        const recovery: { atEof: boolean; boundary?: number } = { atEof: !isStreaming };
+        const scanned = scanDeclarativeUiBlock(markdown, i, recovery);
         if (!scanned) {
           flushMarkdown(i);
-          const openTag = scanOpeningTagEnd(markdown, i);
-          const brokenBeforeBlankLine = !openTag && markdown.indexOf('\n\n', i) >= 0;
-          const hasLaterCompleteUi = hasSubsequentCompleteUiBlock(
-            markdown,
-            openTag ? openTag.end : i + tagStart.length + 1
-          );
+          const openingRecovery: { interruptedAt?: number } = {};
+          const openTag = scanOpeningTagEnd(markdown, i, openingRecovery);
+          // Blank lines can belong to a still-streaming quoted or structured
+          // value. Do not release its contents as Markdown while incomplete.
+          const brokenOpening = !openTag && openingRecovery.interruptedAt !== undefined;
 
-          if (isStreaming && !brokenBeforeBlankLine && !hasLaterCompleteUi) {
+          if (isStreaming && recovery.boundary === undefined && !brokenOpening) {
             const raw = markdown.slice(i);
             segments.push({ kind: 'ui_pending', raw, key: `ui_pending_${uiIndex++}` });
             mdStart = markdown.length;
@@ -1278,8 +1321,10 @@ export function splitMarkdownWithDeclarativeUi(
             break;
           }
 
-          // Bounded recovery: isolate only the malformed/unclosed declaration so subsequent prose and UI stay visible.
-          const invalidEnd = computeBoundedInvalidEnd(markdown, i);
+          // Keep owned children in the same fallback at EOF. Resume only at
+          // a sibling boundary, not at a complete child of an unclosed parent.
+          const invalidEnd = recovery.boundary ?? openingRecovery.interruptedAt ??
+            (!openTag && !isStreaming ? findDetachedParagraph(markdown, i) : undefined) ?? markdown.length;
           const raw = markdown.slice(i, invalidEnd);
           segments.push({
             kind: 'ui_invalid',
@@ -1297,7 +1342,21 @@ export function splitMarkdownWithDeclarativeUi(
         flushMarkdown(i);
         const raw = markdown.slice(i, scanned.end);
         const parsed = parseDeclarativeUiBlock(raw);
-        if (parsed.ok) {
+        if (parsed.ok && parsed.chartStreamKey && parsed.document.root.type === 'chart') {
+          const key = parsed.chartStreamKey;
+          const type = parsed.document.root.chartType;
+          const previous = streamedCharts.get(key);
+          if (!previous) {
+            const revisions = [parsed.document];
+            streamedCharts.set(key, { type, revisions });
+            segments.push({ kind: 'ui', raw, document: parsed.document, key: 'stream-chart-' + key, chartRevisions: revisions });
+          } else if (previous.type === type) {
+            previous.revisions.push(parsed.document);
+          } else {
+            segments.push({ kind: 'ui_invalid', raw, error: 'Chart type changed in a snapshot', key: hashSegmentKey(uiIndex, raw) });
+          }
+          uiIndex++;
+        } else if (parsed.ok) {
           segments.push({
             kind: 'ui',
             raw,

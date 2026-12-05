@@ -27,6 +27,14 @@ test('[R01] renders streamed ACP declarations, requires confirmation for effects
       if (req.method() === 'POST' && (pathname === messagePath || pathname === artifactPath)) writes.push(pathname);
     });
 
+    let noteChildArrived!: () => void;
+    const childArrived = new Promise<void>((resolve) => { noteChildArrived = resolve; });
+    page.on('websocket', (ws) => {
+      ws.on('framereceived', ({ payload }) => {
+        if (String(payload).includes('r01-draft')) noteChildArrived();
+      });
+    });
+
     const chatUrl = new URL(server.baseUrl);
     chatUrl.searchParams.set('chatId', chatId);
     await page.goto(chatUrl.href);
@@ -38,7 +46,7 @@ test('[R01] renders streamed ACP declarations, requires confirmation for effects
     await expect(page).toHaveURL(chatUrl.href);
     expect((await loaded).ok()).toBe(true);
 
-    await page.getByPlaceholder(/Antigravity に聞く/).fill('[ACCEPTANCE_RICH_STREAM]');
+    await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill('[ACCEPTANCE_RICH_STREAM]');
     await page.getByRole('button', { name: '送信', exact: true }).click();
     const rich = page.locator('[data-rich-inline="true"]');
     await expect(page.getByText('Review the proposed note.', { exact: true })).toBeVisible();
@@ -46,6 +54,18 @@ test('[R01] renders streamed ACP declarations, requires confirmation for effects
     await expect(rich).toHaveCount(0);
 
     await fs.writeFile(path.join(chat.workspaceDir, '.r01-continue'), '');
+    await childArrived;
+    // The WebSocket has handed the finished child to the browser. Let that
+    // update paint while the mock keeps its parent scope open.
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await expect(page.locator('[data-rich-pending="true"]')).toBeVisible();
+    await expect(page.locator('[data-rich-fallback]')).toHaveCount(0);
+    await expect(rich).toHaveCount(0);
+    await expect(page.getByLabel('Proposal', { exact: true })).toHaveCount(0);
+
+    await fs.writeFile(path.join(chat.workspaceDir, '.r01-close-scope'), '');
     const proposal = rich.getByLabel('Proposal', { exact: true });
     await expect(proposal).toHaveValue('Initial proposal');
     await expect(page.getByText('End of proposal.', { exact: true })).toHaveCount(0);
@@ -104,6 +124,65 @@ test('[R01] renders streamed ACP declarations, requires confirmation for effects
     expect(readback.data).toBe(corrected);
     expect(writes).toEqual([messagePath, messagePath, artifactPath]);
 
+  } finally {
+    await server.cleanup();
+  }
+});
+
+test('[R01] progressively updates bar and pie charts without exposing ACP declarations', async ({ page }) => {
+  const server = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const client = new TestApiClient(server.baseUrl);
+    const username = 'r01_charts';
+    const password = 'password123';
+    const registration = await client.request<{ user: { id: string } }>('POST', '/api/auth/register', {
+      username, displayName: 'Chart QA', password,
+    });
+    expect(registration.status).toBe(201);
+    const { id: userId } = registration.data.user;
+    seedAuthenticatedMockProfile(server.ctx, userId);
+    const creation = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Chart generation QA' });
+    expect(creation.status).toBe(201);
+    const chatId = creation.data.chat.id;
+    const { workspaceDir } = server.ctx.db.getChat(userId, chatId)!;
+    const gate = (stage: string) => fs.writeFile(path.join(workspaceDir, '.chart-' + stage), '');
+    const arrival = (selector: string) => expect(page.locator(selector)).toBeVisible();
+    const chatUrl = new URL(server.baseUrl);
+    chatUrl.searchParams.set('chatId', chatId);
+    await page.goto(chatUrl.href);
+    await page.getByLabel('ユーザー名').fill(username);
+    await page.getByLabel('パスワード').fill(password);
+    await page.getByRole('button', { name: 'ログイン' }).click();
+    await expect(page.locator('.header-bar')).toBeVisible();
+    await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill('[ACCEPTANCE_CHART_STREAM]');
+    await page.getByRole('button', { name: '送信', exact: true }).click();
+    const answer = page.locator('.assistant-markdown');
+    const charts = answer.locator('figure.rich-chart');
+    const pending = '#root [data-rich-pending="true"]';
+    const streamButton = page.getByRole('button', { name: /^(生成を停止|待機を取り消す)$/ });
+    await arrival(pending);
+    await expect(answer).not.toContainText('<');
+    await gate('first');
+    await expect(charts).toHaveCount(2);
+    await expect(charts.first().locator('svg')).toContainText('火');
+    const chartBefore = await charts.first().elementHandle();
+    await gate('partial');
+    await arrival(pending);
+    await expect(answer).not.toContainText('streamKey');
+    await expect(charts.first().locator('svg')).not.toContainText('水');
+    await gate('revise');
+    await expect(charts.first().locator('svg')).toContainText('水');
+    await expect(charts.last()).toContainText('水');
+    await expect(charts).toHaveCount(2);
+    expect(await charts.first().evaluate((figure, old) => figure === old, chartBefore)).toBe(true);
+    await expect(streamButton).toBeVisible();
+    await gate('finish');
+    await expect(answer).toContainText('確認できた分は以上です。');
+    await expect.poll(() => server.ctx.db.listMessages(userId, chatId).find(message => message.role === 'assistant')?.status).toBe('completed');
+    await page.reload();
+    await expect(charts).toHaveCount(2);
+    await expect(charts.first().locator('svg')).toContainText('水');
+    await expect(answer).not.toContainText('streamKey');
   } finally {
     await server.cleanup();
   }

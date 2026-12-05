@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import JSZip from 'jszip';
-import { createTestServer, seedAuthenticatedMockProfile, TestApiClient } from '../server/tests/helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, seedAuthenticatedMockProfile, TestApiClient } from '../server/tests/helpers/test-harness.js';
 
 const title = 'Workspace actor acceptance';
 const username = 'workspace-actor';
@@ -279,6 +279,132 @@ test('[A03] a second tab changes the selected content: require user reconfirmati
       baseRevision: 2, selectedContentSnapshot: 'Second revised by other tab', sentMessageId: expect.any(String),
     });
     expect(app.ctx.db.getArtifact(app.userId, app.ids[name])?.revision).toBe(2);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test('project original and chat copy keep distinct versions through save, conflict, cancel, and save as', async ({ page, context }, testInfo) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  const name = 'shared-notes.md';
+  const projectName = 'Workspace scope project';
+  const copyName = 'shared-notes-alternate.md';
+  const fromCopy = '# Saved in the chat copy';
+  const fromOriginal = '# Saved directly to the original';
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    // Use the registration fixture’s password for this independent server.
+    const { data: { project } } = await client.request<{ project: { id: string } }>('POST', '/api/projects', { name: projectName });
+    const form = new FormData();
+    form.append('files', new Blob(['# Original start'], { type: 'text/markdown' }), name);
+    const uploaded = await client.request<{ project: { files: Array<{ artifactId: string }> } }>(
+      'POST', '/api/projects/' + project.id + '/files', form);
+    expect(uploaded.status).toBe(201);
+    const originalId = uploaded.data.project.files[0].artifactId;
+    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title, projectId: project.id });
+    app.ctx.db.createMessage({
+      id: 'workspace-project-scope', chatId: chat.id, userId, role: 'assistant', contentText: 'Project workspace ready',
+      status: 'completed',
+    });
+    if (testInfo.project.name === 'iphone-webkit') await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(app.baseUrl);
+    await page.getByLabel('ユーザー名').fill(username);
+    await page.getByLabel('パスワード').fill('password123');
+    await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+    await expect(page.locator('.header-bar')).toBeVisible();
+
+    const b = await context.newPage();
+    if (testInfo.project.name === 'iphone-webkit') await b.setViewportSize({ width: 430, height: 844 });
+    await b.goto(app.baseUrl);
+    const openOriginal = async (tab: Page) => {
+      const showSidebar = async () => {
+        if ((tab.viewportSize()?.width ?? 1280) < 700 && !(await tab.locator('.sidebar.open').isVisible())) {
+          await tab.getByRole('button', { name: 'メニューを開く', exact: true }).click();
+        }
+      };
+      await expect(tab.locator('.header-bar')).toBeVisible();
+      await showSidebar();
+      await tab.locator('.sidebar .chat-item').filter({ hasText: title }).locator('.chat-item-main').click();
+      await expect(tab.getByText('Project workspace ready', { exact: true })).toBeVisible();
+      if ((tab.viewportSize()?.width ?? 1280) < 700) await expect(tab.locator('.sidebar.open')).toHaveCount(0);
+      await showSidebar();
+      await tab.locator('.sidebar .project-row').filter({ hasText: projectName })
+        .getByRole('button', { name: 'プロジェクト設定・資料編集', exact: true }).click();
+      const projectSettings = tab.getByRole('dialog', { name: 'プロジェクト設定' });
+      await projectSettings.getByRole('tab', { name: /資料/ }).click();
+      await projectSettings.getByRole('button', { name, exact: true }).click();
+      const workspace = tab.getByRole('dialog', { name, exact: true });
+      await expect(workspace).toBeVisible();
+      await expect(status(workspace)).toContainText('プロジェクト原本');
+      await expect(status(workspace)).not.toContainText('原本の基準');
+      return workspace;
+    };
+
+    const initial = await openOriginal(page);
+    const createdCopy = page.waitForResponse((res) => res.request().method() === 'POST' && res.url().endsWith('/working-copy'));
+    await initial.getByRole('button', { name: '作業コピーで依頼', exact: true }).click();
+    const copyResponse = await createdCopy;
+    expect(copyResponse.status()).toBe(201);
+    const { artifact: { id: copyId } } = await copyResponse.json() as { artifact: { id: string } };
+    const copy = page.getByRole('dialog', { name, exact: true });
+    await expect(status(copy)).toContainText('チャット内コピー');
+    await expect(status(copy)).toContainText('原本の基準: v1');
+    await editSource(page, copy, fromCopy);
+    expect(await status(copy).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    const more = copy.getByRole('button', { name: 'その他の操作' });
+    await more.click();
+    await expect(copy.getByText('保存済みの版のみ反映', { exact: true })).toBeVisible();
+    await more.click();
+    page.once('dialog', (dialog) => void dialog.dismiss());
+    await copy.getByRole('button', { name: '破棄', exact: true }).click();
+    await expect(status(copy)).toContainText('未保存の変更');
+    expect(app.ctx.db.getArtifact(userId, originalId)?.revision).toBe(1);
+    expect(app.ctx.db.getArtifact(userId, copyId)?.revision).toBe(1);
+    await save(copy, 2);
+    await expect(status(copy)).toContainText('原本の基準: v1');
+    expect(app.ctx.db.getArtifact(userId, originalId)?.revision).toBe(1);
+
+    const original = await openOriginal(b);
+    await editSource(b, original, fromOriginal);
+    expect(await status(original).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await save(original, 2);
+
+    const reflect = async () => {
+      await more.click();
+      await copy.getByRole('button', { name: 'プロジェクト資料へ反映', exact: true }).click();
+      const conflict = page.getByRole('alertdialog', { name: 'プロジェクト資料への反映競合' });
+      await expect(conflict).toBeVisible();
+      return conflict;
+    };
+    let conflict = await reflect();
+    const confirm = conflict.getByRole('button', { name: '最新原本 (v2) を明示上書き', exact: true });
+    await expect(confirm).toBeEnabled();
+    page.once('dialog', (dialog) => void dialog.dismiss());
+    await confirm.click();
+    await expect(conflict).toBeVisible();
+    expect(app.ctx.db.getArtifact(userId, originalId)?.revision).toBe(2);
+
+    await conflict.getByLabel('保存先ファイル名').fill(copyName);
+    await conflict.getByRole('button', { name: '別名で新規保存', exact: true }).click();
+    await expect(conflict).toHaveCount(0);
+    await expect(copy.getByText(new RegExp(copyName.replace('.', '\\.')))).toBeVisible();
+    expect(app.ctx.db.getArtifact(userId, originalId)?.revision).toBe(2);
+    expect(app.ctx.db.getArtifact(userId, copyId)?.revision).toBe(2);
+    const alternate = app.ctx.db.listProjectFiles(userId, project.id).find((file) => file.filename === copyName);
+    expect(alternate?.artifactId).toBeTruthy();
+    expect(await client.request<string>('GET', '/api/files/' + alternate!.artifactId + '/content'))
+      .toMatchObject({ status: 200, data: fromCopy });
+    expect(await client.request<string>('GET', '/api/files/' + originalId + '/content'))
+      .toMatchObject({ status: 200, data: fromOriginal });
+
+    conflict = await reflect();
+    page.once('dialog', (dialog) => void dialog.accept());
+    await conflict.getByRole('button', { name: '最新原本 (v2) を明示上書き', exact: true }).click();
+    await expect(conflict).toHaveCount(0);
+    await expect(status(original)).toContainText('バージョン 3');
+    await expect(status(copy)).toContainText('原本の基準: v3');
+    const originalBytes = await client.request<string>('GET', '/api/files/' + originalId + '/content');
+    expect(originalBytes).toMatchObject({ status: 200, data: fromCopy });
   } finally {
     await app.cleanup();
   }

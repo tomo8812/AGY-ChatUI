@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import type { AcpSelectOption } from '../types';
 import { CheckIcon, ChevronIcon } from './Icons';
+import './account-controls.css';
 
 interface EffortBarProps {
   options: AcpSelectOption[];
@@ -9,8 +10,9 @@ interface EffortBarProps {
   modelOptions?: AcpSelectOption[];
   selectedModelId?: string;
   disabled?: boolean;
-  onChange: (value: string) => void;
-  onChangeModel?: (modelId: string) => void;
+  scopeLabel?: string;
+  onChange: (value: string) => Promise<void> | void;
+  onChangeModel?: (modelId: string) => Promise<void> | void;
 }
 
 const EFFORT_LABELS_JA: Record<string, string> = {
@@ -58,20 +60,22 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   modelOptions = [],
   selectedModelId = '',
   disabled = false,
+  scopeLabel,
   onChange,
   onChangeModel,
 }) => {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<'effort' | 'model'>('effort');
   const [dragRatio, setDragRatio] = useState<number | null>(null);
-  const [pendingValue, setPendingValue] = useState<string | null>(null);
-  const [pendingModelId, setPendingModelId] = useState<string | null>(null);
+  const [pendingChange, setPendingChange] = useState<'model' | 'effort' | null>(null);
+  const changeInFlight = useRef(false);
   const [pcAnchorStyle, setPcAnchorStyle] = useState<React.CSSProperties>({});
 
   const isDesktop = useIsDesktop();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const isThumbDragRef = useRef(false);
   const dragStartXRef = useRef(0);
@@ -82,50 +86,42 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   const canSwitchModel = safeModelOptions.length > 0 && Boolean(onChangeModel);
   const hasEffortOptions = safeOptions.length > 0;
 
-  useEffect(() => {
-    if (pendingValue !== null && value === pendingValue) {
-      setPendingValue(null);
-    }
-  }, [value, pendingValue]);
+  const selectedModelOpt = safeModelOptions.find((option) => option.value === selectedModelId);
+  const modelDisplayName = selectedModelOpt?.name || selectedModelId || 'モデル未確認';
 
-  useEffect(() => {
-    if (pendingModelId !== null && selectedModelId === pendingModelId) {
-      setPendingModelId(null);
-    }
-  }, [selectedModelId, pendingModelId]);
-
-  // If options changed after a model switch and pendingValue is no longer valid, clear it
-  useEffect(() => {
-    if (pendingValue !== null && safeOptions.length > 0 && !safeOptions.some((o) => o.value === pendingValue)) {
-      setPendingValue(null);
-    }
-  }, [safeOptions, pendingValue]);
-
-  const effectiveModelId = pendingModelId ?? selectedModelId;
-  const selectedModelOpt =
-    safeModelOptions.find((o) => o.value === effectiveModelId) ?? safeModelOptions[0];
-  const modelDisplayName = selectedModelOpt?.name ?? effectiveModelId;
-
-  const effectiveValue = pendingValue ?? value;
-  const foundIndex = safeOptions.findIndex((o) => o.value === effectiveValue);
-  const committedIndex = foundIndex >= 0 ? foundIndex : 0;
+  const foundIndex = safeOptions.findIndex((option) => option.value === value);
+  const committedIndex = Math.max(0, foundIndex);
   const maxIndex = Math.max(1, safeOptions.length - 1);
+  const configuring = pendingChange !== null;
+  const interactionDisabled = disabled || configuring;
 
-  const previewIndex =
-    dragRatio !== null && safeOptions.length > 1
-      ? Math.max(0, Math.min(safeOptions.length - 1, Math.round(dragRatio * maxIndex)))
-      : committedIndex;
-
-  const previewOption = safeOptions[previewIndex] ?? safeOptions[0];
-  const previewLabel = hasEffortOptions
-    ? formatEffortLabel(previewOption, previewOption?.value ?? effectiveValue)
-    : '';
+  const previewIndex = dragRatio !== null && safeOptions.length > 1
+    ? Math.max(0, Math.min(safeOptions.length - 1, Math.round(dragRatio * maxIndex))) : committedIndex;
+  const previewOption = safeOptions[previewIndex];
   const committedLabel = hasEffortOptions
-    ? formatEffortLabel(safeOptions[committedIndex], effectiveValue)
+    ? foundIndex >= 0 ? formatEffortLabel(safeOptions[committedIndex], value) : '未確認'
     : '';
+  const previewLabel = dragRatio === null ? committedLabel
+    : formatEffortLabel(previewOption, previewOption?.value ?? value);
+  const triggerText = [modelDisplayName, committedLabel ? `思考: ${committedLabel}` : ''].filter(Boolean).join(' · ');
+  const headerText = modelDisplayName;
+  const effectiveScope = scopeLabel || 'モデルと推論レベル';
 
-  const triggerText = [modelDisplayName, committedLabel].filter(Boolean).join(' ');
-  const headerText = [modelDisplayName, previewLabel].filter(Boolean).join(' ');
+  const change = async (kind: 'model' | 'effort', next: string) => {
+    if (disabled || changeInFlight.current) return;
+    changeInFlight.current = true;
+    setPendingChange(kind);
+    try {
+      if (kind === 'model') await onChangeModel?.(next);
+      else await onChange(next);
+    } catch {
+      // The owner displays the actionable error. This UI never treats an
+      // unacknowledged value as a selection.
+    } finally {
+      changeInFlight.current = false;
+      setPendingChange(null);
+    }
+  };
 
   const ratio =
     dragRatio !== null
@@ -168,10 +164,8 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
           setView('effort');
         } else {
           setOpen(false);
+          triggerRef.current?.focus();
         }
-      } else if (e.key === 'Enter' && view === 'effort') {
-        e.preventDefault();
-        setOpen(false);
       }
     };
     const onResize = () => {
@@ -185,15 +179,27 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     };
   }, [open, view, hasEffortOptions, isDesktop, updatePcPosition]);
 
+  useLayoutEffect(() => {
+    if (!open || interactionDisabled) return;
+    const panel = panelRef.current;
+    const target = view === 'model' || !hasEffortOptions
+      ? panel?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')
+        ?? panel?.querySelector<HTMLButtonElement>('[role="option"]')
+      : panel?.querySelector<HTMLButtonElement>('.effort-level-switch-btn:not(:disabled)');
+    (target ?? panel?.querySelector<HTMLInputElement>('input:not(:disabled)'))?.focus({ preventScroll: true });
+  }, [open, view, hasEffortOptions, interactionDisabled]);
+
   if (!hasEffortOptions && safeModelOptions.length === 0) return null;
+
+  const thumbDiameter = isDesktop ? 36 : 44;
 
   const getThumbPad = (): number => {
     const thumbEl = thumbRef.current;
     if (thumbEl) {
       const thumbW = thumbEl.getBoundingClientRect().width;
-      if (thumbW > 0) return thumbW / 2 + 3;
+      if (thumbW > 0) return thumbW / 2;
     }
-    return isDesktop ? 21 : 25;
+    return thumbDiameter / 2;
   };
 
   const computeRatioFromClientX = (clientX: number): number => {
@@ -220,17 +226,14 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   };
 
   const commitIndex = (idx: number) => {
-    if (safeOptions.length <= 1) return;
+    if (interactionDisabled || safeOptions.length <= 1) return;
     const clamped = Math.max(0, Math.min(safeOptions.length - 1, idx));
     const target = safeOptions[clamped];
-    if (target && target.value !== effectiveValue) {
-      setPendingValue(target.value);
-      onChange(target.value);
-    }
+    if (target && target.value !== value) void change('effort', target.value);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (disabled || safeOptions.length <= 1) return;
+    if (interactionDisabled || safeOptions.length <= 1) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
     e.stopPropagation();
@@ -293,9 +296,6 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     setDragRatio(null);
   };
 
-  const thumbDiameter = isDesktop ? 36 : 44;
-  const trackEndDiameter = thumbDiameter + 6;
-
   const renderSlider = () => {
     if (!hasEffortOptions) return null;
     return (
@@ -303,17 +303,13 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         <div
           ref={trackRef}
           className={`effort-pill-track ${dragRatio !== null ? 'is-dragging' : ''}`}
+          style={{ '--effort-thumb-size': `${thumbDiameter}px`, '--effort-ratio': ratio } as React.CSSProperties}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
         >
-          <div
-            className="effort-pill-fill"
-            style={{
-              width: `calc(${trackEndDiameter}px + ${ratio} * (100% - ${trackEndDiameter}px))`,
-            }}
-          />
+          <div className="effort-pill-fill" aria-hidden="true" />
 
           <div className="effort-pill-dots" aria-hidden="true">
             {safeOptions.map((opt, idx) => {
@@ -324,7 +320,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                   key={opt.value}
                   className={`effort-pill-dot ${isCovered ? 'covered' : ''}`}
                   style={{
-                    left: `calc(${trackEndDiameter / 2}px + ${dotRatio} * (100% - ${trackEndDiameter}px))`,
+                    left: `calc(var(--effort-thumb-size) / 2 + ${dotRatio} * (100% - var(--effort-thumb-size)))`,
                   }}
                 />
               );
@@ -335,9 +331,6 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
             ref={thumbRef}
             className="effort-pill-thumb"
             aria-hidden="true"
-            style={{
-              left: `calc(3px + ${ratio} * (100% - ${trackEndDiameter}px))`,
-            }}
           />
 
           <input
@@ -349,7 +342,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
             max={Math.max(0, safeOptions.length - 1)}
             step={1}
             value={previewIndex}
-            disabled={disabled || safeOptions.length <= 1}
+            disabled={interactionDisabled || safeOptions.length <= 1}
             onChange={(e) => {
               const nextIdx = Number.parseInt(e.target.value, 10);
               commitIndex(nextIdx);
@@ -393,7 +386,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         onKeyDown={handleModelListKeyDown}
       >
         {safeModelOptions.map((opt) => {
-          const isSelected = opt.value === effectiveModelId;
+          const isSelected = opt.value === selectedModelId;
           return (
             <button
               key={opt.value}
@@ -401,15 +394,16 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               role="option"
               aria-selected={isSelected}
               className={`effort-model-item ${isSelected ? 'selected' : ''}`}
+              disabled={interactionDisabled}
               onClick={() => {
-                if (opt.value !== effectiveModelId) {
-                  setPendingModelId(opt.value);
-                  onChangeModel?.(opt.value);
-                }
+                if (opt.value !== selectedModelId) void change('model', opt.value);
                 setView('effort');
               }}
             >
-              <span className="effort-model-name truncate">{opt.name}</span>
+              <span className="effort-choice-copy">
+                <span className="effort-model-name">{opt.name}</span>
+                {opt.description && <span className="effort-choice-description">{opt.description}</span>}
+              </span>
               <span className="effort-model-check" aria-hidden="true">
                 {isSelected ? <CheckIcon size={15} /> : null}
               </span>
@@ -421,6 +415,12 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   };
 
   const activeView = view === 'model' || !hasEffortOptions ? 'model' : 'effort';
+  const scope = <div className="effort-scope-line">
+    <span>{effectiveScope}</span>
+    {configuring && <span role="status">{pendingChange === 'model' ? 'モデルを確認中…' : '推論レベルを確認中…'}</span>}
+  </div>;
+  const effortLabel = <p className="effort-current-label">推論レベル: <strong>{previewLabel}</strong></p>;
+
 
   const overlayNode =
     open && typeof document !== 'undefined'
@@ -432,31 +432,36 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               onClick={() => setOpen(false)}
             >
               <div
+                ref={panelRef}
                 className="effort-pc-popover"
                 style={pcAnchorStyle}
                 role="dialog"
                 aria-modal="true"
+                aria-busy={configuring || undefined}
                 aria-label={activeView === 'model' ? 'モデル選択' : '推論レベル (Effort)'}
                 onClick={(e) => e.stopPropagation()}
               >
                 {activeView === 'effort' ? (
                   <div key="effort" className="effort-pc-content effort-view-anim">
+                    {scope}
                     <button
                       type="button"
                       className={`effort-level-switch-btn ${canSwitchModel ? 'clickable' : ''}`}
                       onClick={() => {
                         if (canSwitchModel) setView('model');
                       }}
-                      disabled={!canSwitchModel}
+                      disabled={!canSwitchModel || interactionDisabled}
                       title={canSwitchModel ? 'クリックしてモデルを切替' : undefined}
                     >
                       <span className="effort-level-text">{headerText}</span>
                       {canSwitchModel && <ChevronIcon size={13} dir="right" className="effort-level-chevron" />}
                     </button>
+                    {effortLabel}
                     {renderSlider()}
                   </div>
                 ) : (
                   <div key="model" className="effort-pc-model-content effort-view-anim">
+                    {scope}
                     {renderModelList()}
                   </div>
                 )}
@@ -471,26 +476,30 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               }}
             >
               <div
+                ref={panelRef}
                 className="effort-overlay-stage"
                 role="dialog"
                 aria-modal="true"
+                aria-busy={configuring || undefined}
                 aria-label={activeView === 'model' ? 'モデル選択' : '推論レベル (Effort)'}
                 onClick={(e) => e.stopPropagation()}
               >
                 {activeView === 'effort' ? (
                   <div key="effort" className="effort-mobile-effort-view effort-view-anim">
+                    {scope}
                     <button
                       type="button"
                       className={`effort-overlay-label-row effort-level-switch-btn ${canSwitchModel ? 'clickable' : ''}`}
                       onClick={() => {
                         if (canSwitchModel) setView('model');
                       }}
-                      disabled={!canSwitchModel}
+                      disabled={!canSwitchModel || interactionDisabled}
                     >
                       <span className="effort-overlay-label">{headerText}</span>
                       {canSwitchModel && <ChevronIcon size={15} dir="right" className="effort-level-chevron" />}
                     </button>
 
+                    {effortLabel}
                     {renderSlider()}
 
                     {previewOption?.description && (
@@ -499,6 +508,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                   </div>
                 ) : (
                   <div key="model" className="effort-mobile-model-card effort-view-anim">
+                    {scope}
                     {hasEffortOptions && (
                       <div className="effort-mobile-model-head">
                         <button
@@ -533,12 +543,13 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
             setOpen((v) => !v);
           }
         }}
-        disabled={disabled}
+        disabled={interactionDisabled}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title={triggerText}
+        aria-busy={configuring || undefined}
+        title={`${effectiveScope}: ${triggerText}${configuring ? '（変更を確認中）' : ''}`}
       >
-        <span className="effort-trigger-label">{triggerText}</span>
+        <span className="effort-trigger-label">{triggerText}{configuring && ' · 確認中'}</span>
         <ChevronIcon size={12} dir={open ? 'up' : 'down'} className="effort-level-chevron" />
       </button>
 
