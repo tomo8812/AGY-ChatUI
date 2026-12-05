@@ -63,10 +63,11 @@ export async function apiFetch<T>(
     textBody?: string;
     formData?: FormData;
     signal?: AbortSignal;
+    headers?: Record<string, string>;
   } = {}
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...options.headers };
 
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
     const csrf = getCsrfToken();
@@ -132,14 +133,14 @@ export interface CreateTaskWake {
 }
 
 export const api = {
-  listTaskWakes: (signal?: AbortSignal) =>
-    apiFetch<{ tasks: TaskWake[] }>('/api/task-wakes', { signal }),
+  listTaskWakes: (ownerId: string, signal?: AbortSignal) =>
+    apiFetch<{ tasks: TaskWake[] }>('/api/task-wakes', { signal, headers: { 'x-agy-expected-owner': ownerId } }),
 
-  createTaskWake: (body: CreateTaskWake) =>
-    apiFetch<{ task: TaskWake }>('/api/task-wakes', { method: 'POST', body }),
+  createTaskWake: (ownerId: string, body: CreateTaskWake) =>
+    apiFetch<{ task: TaskWake }>('/api/task-wakes', { method: 'POST', body, headers: { 'x-agy-expected-owner': ownerId } }),
 
-  cancelTaskWake: (id: string) =>
-    apiFetch<{ task: TaskWake }>(`/api/task-wakes/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  cancelTaskWake: (ownerId: string, id: string) =>
+    apiFetch<{ task: TaskWake }>(`/api/task-wakes/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers: { 'x-agy-expected-owner': ownerId } }),
 
   bootstrap: () => apiFetch<BootstrapResponse>('/api/auth/bootstrap'),
   getSyncSnapshot: (chatId: string | null, signal?: AbortSignal) => {

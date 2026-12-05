@@ -2987,6 +2987,7 @@ export const App: React.FC = () => {
 
       <TasksDialog
         key={user.id}
+        ownerId={user.id}
         open={tasksOpen}
         chats={chats}
         activeChatId={activeChatId}

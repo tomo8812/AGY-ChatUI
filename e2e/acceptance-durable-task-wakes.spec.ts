@@ -144,6 +144,69 @@ test('[T01] another account cannot list, cancel, or reserve against someone else
   } finally { await app.cleanup(); }
 });
 
+test('[T01] switching login in the browser cannot expose another account or settle an old receipt', async ({page,isMobile}) => {
+  const app=await createTestServer({installDocRuntime:'off'});
+  try {
+    const alice=await registerAndSeedAgy(app,'wake_tab_alice');
+    const bob=await registerAndSeedAgy(app,'wake_tab_bob');
+    const a=await chat(alice.client,'Aのチャット');
+    const b=await chat(bob.client,'Bのチャット');
+    app.ctx.db.createMessage({id:'wake-tab-a',userId:alice.userId,chatId:a,role:'assistant',status:'completed',contentText:'Aの履歴です。'});
+    const bobTask={clientTaskId:randomUUID(),chatId:b,text:'Bだけの予約本文',executeAt:Date.now()+20*60_000};
+    expect((await bob.client.request<CreateResult>('POST','/api/task-wakes',bobTask)).status).toBe(201);
+    const withWrongOwner={headers:{'x-agy-expected-owner':alice.userId}};
+    for (const [verb,url,body] of [
+      ['GET','/api/task-wakes',undefined],
+      ['POST','/api/task-wakes',{...bobTask,clientTaskId:randomUUID()}],
+      ['POST','/api/task-wakes/'+bobTask.clientTaskId+'/cancel',undefined],
+    ] as const) {
+      const rejected=await bob.client.request<{error:string}>(verb,url,body,withWrongOwner);
+      expect(rejected).toMatchObject({status:409,data:{error:'TASK_OWNER_CHANGED'}});
+      expect(rejected.data).not.toHaveProperty('tasks');
+    }
+    expect((await bob.client.request<ListResult>('GET','/api/task-wakes')).data.tasks).toEqual([
+      expect.objectContaining({id:bobTask.clientTaskId,status:'pending'}),
+    ]);
+    const seen:string[]=[];
+    await page.route('**/api/task-wakes',async route=>{
+      if(route.request().method()!=='POST') return route.continue();
+      seen.push((route.request().postDataJSON() as {clientTaskId:string}).clientTaskId);
+      if(seen.length!==1) return route.continue();
+      expect((await route.fetch()).status()).toBe(201);
+      return route.abort('connectionreset');
+    });
+    await signIn(page,app.baseUrl+'/?chatId='+a,'wake_tab_alice');
+    await expect(page.getByText('Aの履歴です。',{exact:true})).toBeVisible();
+    const open=async()=>{
+      if(isMobile) await page.getByRole('button',{name:'メニューを開く',exact:true}).click();
+      await page.getByRole('button',{name:'タスク',exact:true}).click();
+    };
+    await open();
+    const panel=page.getByRole('dialog',{name:'タスク',exact:true});
+    const aPrompt='Aへの確認依頼';
+    await panel.getByLabel('実行日時').fill(localDateTime(new Date(Date.now()+10*60_000)));
+    await panel.getByLabel('依頼内容').fill(aPrompt);
+    await panel.getByRole('button',{name:'予約する',exact:true}).click();
+    await expect(panel.getByRole('alert')).toContainText('予約結果が不明');
+    // BrowserContext request replaces the same cookie jar as another tab logging in.
+    const switchTo=async(username:string)=>expect((await page.request.post(app.baseUrl+'/api/auth/login',{data:{username,password:'password123'}})).status()).toBe(200);
+    await switchTo('wake_tab_bob');
+    await expect(panel.getByRole('alert')).toContainText('ログイン中のアカウントが変わりました');
+    await expect(panel.getByText(bobTask.text,{exact:true})).toHaveCount(0);
+    await expect(panel.getByRole('button',{name:'同じ予約を再試行',exact:true})).toBeDisabled();
+    await switchTo('wake_tab_alice');
+    await page.reload();
+    await expect(page.getByRole('textbox',{name:'メッセージ',exact:true})).toBeVisible();
+    await open();
+    await expect(panel.getByLabel('依頼内容')).toHaveValue(aPrompt);
+    await panel.getByRole('button',{name:'同じ予約を再試行',exact:true}).click();
+    await expect(panel.getByLabel('依頼内容')).toHaveValue('');
+    expect(seen).toHaveLength(2);
+    expect(new Set(seen).size).toBe(1);
+    expect((await alice.client.request<ListResult>('GET','/api/task-wakes')).data.tasks.map(t=>t.id)).toEqual([seen[0]]);
+  } finally {await app.cleanup();}
+});
+
 test('[T01] a new draft without a chat never chooses an unrelated reservation target', async ({ page, isMobile }) => {
   const app = await createTestServer({ installDocRuntime:'off' });
   try {
@@ -163,10 +226,18 @@ test('[T01] a new draft without a chat never chooses an unrelated reservation ta
     const selection=panel.getByLabel('対象チャット');
     await expect(selection).toHaveValue('');
     await expect(panel.getByRole('button',{name:'予約する',exact:true})).toBeDisabled();
-    await selection.selectOption(chatId);
-    await expect(panel.getByRole('button',{name:'予約する',exact:true})).toBeEnabled();
+    await panel.getByLabel('依頼内容').fill('まだ対象を選んでいない予約');
     await panel.getByRole('button',{name:'タスクを閉じる',exact:true}).click();
     await expect(composer).toHaveValue('まだ送っていない下書き');
+    await page.getByRole('button',{name:'別のチャット',exact:true}).click();
+    await expect(page.getByText('別のチャットの内容です。',{exact:true})).toBeVisible();
+    if (isMobile) await page.getByRole('button',{name:'メニューを開く',exact:true}).click();
+    await page.getByRole('button',{name:'タスク',exact:true}).click();
+    await expect(selection).toHaveValue('');
+    await expect(panel.getByLabel('依頼内容')).toHaveValue('まだ対象を選んでいない予約');
+    await expect(panel.getByRole('button',{name:'予約する',exact:true})).toBeDisabled();
+    await selection.selectOption(chatId);
+    await expect(panel.getByRole('button',{name:'予約する',exact:true})).toBeEnabled();
     expect((await client.request<ListResult>('GET','/api/task-wakes')).data.tasks).toEqual([]);
   } finally { await app.cleanup(); }
 });
@@ -246,6 +317,7 @@ test('[T01] a lost reservation receipt is retried without duplicating the schedu
       const data = route.request().postDataJSON() as {clientTaskId:string};
       seen.push(data.clientTaskId);
       if(seen.length===1){expect((await route.fetch()).ok()).toBe(true);return route.abort('connectionreset');}
+      if(seen.length===2) return route.fulfill({status:429,json:{error:'PROXY_LIMIT',message:'一時的に接続できません。'}});
       return route.continue();
     });
     await signIn(page, app.baseUrl, username);
@@ -261,10 +333,23 @@ test('[T01] a lost reservation receipt is retried without duplicating the schedu
     const first=(await client.request<ListResult>('GET','/api/task-wakes')).data.tasks;
     expect(first).toHaveLength(1);
     await expect(panel.getByLabel('依頼内容')).toHaveValue(text);
-    await panel.getByRole('button',{name:'予約する',exact:true}).click();
+    await expect(panel.getByLabel('依頼内容')).toBeDisabled();
+    await expect(panel.getByLabel('対象チャット')).toBeDisabled();
+    await expect(panel.getByLabel('実行日時')).toBeDisabled();
+    await page.reload();
+    await expect(page.getByRole('textbox',{name:'メッセージ',exact:true})).toBeVisible();
+    if (isMobile) await page.getByRole('button',{name:'メニューを開く',exact:true}).click();
+    await page.getByRole('button',{name:'タスク',exact:true}).click();
+    await expect(panel.getByRole('alert')).toContainText('予約結果が不明');
+    await expect(panel.getByLabel('依頼内容')).toBeDisabled();
+    await expect(panel.getByLabel('依頼内容')).toHaveValue(text);
+    await panel.getByRole('button',{name:'同じ予約を再試行',exact:true}).click();
+    await expect(panel.getByRole('alert')).toContainText('予約結果が不明');
+    await expect(panel.getByLabel('依頼内容')).toBeDisabled();
+    await panel.getByRole('button',{name:'同じ予約を再試行',exact:true}).click();
     await expect(panel.getByLabel('依頼内容')).toHaveValue('');
-    expect(seen).toHaveLength(2);
-    expect(seen[0]).toBe(seen[1]);
+    expect(seen).toHaveLength(3);
+    expect(new Set(seen).size).toBe(1);
     const after=(await client.request<ListResult>('GET','/api/task-wakes')).data.tasks;
     expect(after.map(task=>task.id)).toEqual(first.map(task=>task.id));
   } finally { await app.cleanup(); }
@@ -291,5 +376,44 @@ test('[T01] an old scheduled prompt does not follow a switched AGY account', asy
     const messages=()=>app.ctx.db.listMessages(userId,chatId);
     await expect.poll(()=>messages().find(message=>message.role==='assistant')?.status).toBe('completed');
     expect(messages().filter(message=>message.role==='user').map(message=>message.contentText)).toEqual([manual]);
+  } finally {await app.cleanup();}
+});
+
+test('[T01] a deleted reservation target does not lock a user into an unknown receipt', async ({ page, isMobile }) => {
+  const app = await createTestServer({installDocRuntime:'off'});
+  try {
+    const username='wake_gone';
+    const {userId,client}=await registerAndSeedAgy(app,username);
+    const old=await chat(client,'削除する会話');
+    const other=await chat(client,'残す会話');
+    for (const id of [old,other]) app.ctx.db.createMessage({id:'wake-gone-'+id,userId,chatId:id,role:'assistant',
+      status:'completed',contentText:id===old?'削除する会話の履歴。':'残す会話の履歴。'});
+    const requests: string[]=[];
+    await page.route('**/api/task-wakes',route=>{
+      if(route.request().method()!=='POST') return route.continue();
+      requests.push((route.request().postDataJSON() as {clientTaskId:string}).clientTaskId);
+      return requests.length===1 ? route.abort('connectionreset') : route.continue();
+    });
+    await signIn(page,app.baseUrl+'/?chatId='+old,username);
+    await expect(page.getByText('削除する会話の履歴。',{exact:true})).toBeVisible();
+    if(isMobile) await page.getByRole('button',{name:'メニューを開く',exact:true}).click();
+    await page.getByRole('button',{name:'タスク',exact:true}).click();
+    const panel=page.getByRole('dialog',{name:'タスク',exact:true});
+    await expect(panel.getByLabel('対象チャット')).toHaveValue(old);
+    await panel.getByLabel('実行日時').fill(localDateTime(new Date(Date.now()+10*60_000)));
+    await panel.getByLabel('依頼内容').fill('保留した確認');
+    await panel.getByRole('button',{name:'予約する',exact:true}).click();
+    await expect(panel.getByRole('alert')).toContainText('予約結果が不明');
+    expect((await client.request('DELETE','/api/chats/'+old)).status).toBe(200);
+    await panel.getByRole('button',{name:'同じ予約を再試行',exact:true}).click();
+    await expect(panel.getByRole('alert')).toContainText('予約先のチャットがありません');
+    await expect(panel.getByLabel('対象チャット')).toBeEnabled();
+    await panel.getByLabel('対象チャット').selectOption(other);
+    await panel.getByRole('button',{name:'予約する',exact:true}).click();
+    await expect(panel.getByLabel('依頼内容')).toHaveValue('');
+    expect(requests).toHaveLength(3);
+    expect(requests[0]).toBe(requests[1]);
+    expect(requests[2]).not.toBe(requests[0]);
+    expect((await client.request<ListResult>('GET','/api/task-wakes')).data.tasks.map(task=>task.chatId)).toEqual([other]);
   } finally {await app.cleanup();}
 });

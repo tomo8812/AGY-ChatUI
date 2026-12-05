@@ -20,10 +20,12 @@ export const requiredSubcases = {
       'a user reserves a prompt from the task panel and cancels only the reservation',
       'pre-admission restart and duplicate client request produce a single native turn',
       'another account cannot list, cancel, or reserve against someone else’s chat',
+      'switching login in the browser cannot expose another account or settle an old receipt',
       'a new draft without a chat never chooses an unrelated reservation target',
       'switching chats preserves the reservation draft and its original target',
       'an admitted scheduled turn still waits for the native permission decision',
       'a lost reservation receipt is retried without duplicating the scheduled task',
+      'a deleted reservation target does not lock a user into an unknown receipt',
       'an old scheduled prompt does not follow a switched AGY account',
     ],
     B01: [

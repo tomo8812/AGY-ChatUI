@@ -21,6 +21,12 @@ const runText: Record<string, string> = {
   cancelled: '停止済み',
   error: '要確認',
 };
+const createRefusals = new Set([
+  'UNAUTHENTICATED', 'CSRF_INVALID', 'AGY_AUTH_REQUIRED', 'INVALID_INPUT',
+  'INVALID_TIME', 'NOT_FOUND', 'CHAT_DELETING', 'TOO_MANY_TASKS', 'TASK_ID_CONFLICT', 'TASK_OWNER_CHANGED',
+]);
+const receiptSettledBy = new Set(['INVALID_TIME', 'TASK_ID_CONFLICT', 'NOT_FOUND']);
+const ownerChangedError = (error: unknown) => error instanceof ApiError && error.code === 'TASK_OWNER_CHANGED';
 function taskOrder(task: TaskWake) {
   if (task.status === 'admitted' && task.runStatus === 'awaiting_permission') return 0;
   if (task.status === 'admitted' && (task.runStatus === 'running' || task.runStatus === 'queued')) return 1;
@@ -37,7 +43,40 @@ function makeId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+function readPendingReservation(ownerId: string): CreateTaskWake | null {
+  try {
+    const row: unknown = JSON.parse(sessionStorage.getItem(`agy-chat:unconfirmed-reservation:${ownerId}`) ?? 'null');
+    if (!row || typeof row !== 'object') return null;
+    const item = row as Partial<CreateTaskWake>;
+    return typeof item.clientTaskId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.clientTaskId) &&
+      typeof item.chatId === 'string' && item.chatId.length > 0 && item.chatId.length <= 128 &&
+      typeof item.text === 'string' && item.text.length <= 100_000 && item.text.trim() && typeof item.executeAt === 'number' &&
+      Number.isSafeInteger(item.executeAt) && Number.isFinite(new Date(item.executeAt).getTime())
+      ? item as CreateTaskWake : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingReservation(ownerId: string, request: CreateTaskWake | null): boolean {
+  try {
+    const key = `agy-chat:unconfirmed-reservation:${ownerId}`;
+    if (request) sessionStorage.setItem(key, JSON.stringify(request));
+    else sessionStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function inputDateTime(epochMs: number): string {
+  const local = new Date(epochMs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}T${pad(local.getHours())}:${pad(local.getMinutes())}`;
+}
+
 interface Props {
+  ownerId: string;
   open: boolean;
   chats: ChatRecord[];
   activeChatId: string | null;
@@ -45,23 +84,28 @@ interface Props {
   onOpenChat: (id: string) => void;
 }
 
-export function TasksDialog({ open, chats, activeChatId, onClose, onOpenChat }: Props) {
+export function TasksDialog({ ownerId, open, chats, activeChatId, onClose, onOpenChat }: Props) {
+  const [restoredReceipt] = useState(() => readPendingReservation(ownerId));
   const [tasks, setTasks] = useState<TaskWake[] | null>(null);
   const [listError, setListError] = useState(false);
+  const [ownerMismatch, setOwnerMismatch] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [chatId, setChatId] = useState('');
-  const [localTime, setLocalTime] = useState('');
-  const [text, setText] = useState('');
-  const [createError, setCreateError] = useState('');
+  // null means infer the target for a new form; '' is an intentionally
+  // untargeted draft and must remain blank across chat navigation.
+  const [chatId, setChatId] = useState<string | null>(restoredReceipt?.chatId ?? null);
+  const [localTime, setLocalTime] = useState(restoredReceipt ? inputDateTime(restoredReceipt.executeAt) : '');
+  const [text, setText] = useState(restoredReceipt?.text ?? '');
+  const [createError, setCreateError] = useState(restoredReceipt ? '前の予約結果が不明です。同じ予約を再試行してください。' : '');
+  const [receiptUnknown, setReceiptUnknown] = useState(Boolean(restoredReceipt));
   const [actionError, setActionError] = useState<{ id: string; message: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const busyRef = useRef(false);
   const revision = useRef(0);
-  const attempt = useRef<CreateTaskWake | null>(null);
+  const attempt = useRef<CreateTaskWake | null>(restoredReceipt);
   const chatsById = new Map(chats.map((chat) => [chat.id, chat]));
   // An unsaved conversation has no stable target. Never pick a different
   // conversation just because it is newest in the account.
-  const selectedChatId = chatId || (activeChatId && chatsById.has(activeChatId) ? activeChatId : '');
+  const selectedChatId = chatId ?? (activeChatId && chatsById.has(activeChatId) ? activeChatId : '');
 
   useEffect(() => {
     if (!open) return;
@@ -72,26 +116,40 @@ export function TasksDialog({ open, chats, activeChatId, onClose, onOpenChat }: 
       inFlight = true;
       const started = ++revision.current;
       try {
-        const result = await api.listTaskWakes(controller.signal);
+        const result = await api.listTaskWakes(ownerId, controller.signal);
         if (started !== revision.current || controller.signal.aborted) return;
         setTasks(result.tasks);
         setListError(false);
-      } catch {
-        if (started === revision.current && !controller.signal.aborted) setListError(true);
+        setOwnerMismatch(false);
+      } catch (error) {
+        if (started === revision.current && !controller.signal.aborted) {
+          if (ownerChangedError(error)) {
+            setTasks(null);
+            setOwnerMismatch(true);
+          } else setListError(true);
+        }
       } finally {
         inFlight = false;
       }
     };
     void load();
     const timer = window.setInterval(() => { if (!document.hidden && !busyRef.current) void load(); }, 5_000);
-    const focus = () => { if (!busyRef.current) void load(); };
+    const focus = () => { if (!document.hidden && !busyRef.current) void load(); };
     window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', focus);
     return () => {
       controller.abort();
       window.clearInterval(timer);
       window.removeEventListener('focus', focus);
+      document.removeEventListener('visibilitychange', focus);
     };
-  }, [open, refresh]);
+  }, [open, ownerId, refresh]);
+
+  function markOwnerChanged() {
+    revision.current += 1;
+    setTasks(null);
+    setOwnerMismatch(true);
+  }
 
   function replace(task: TaskWake) {
     revision.current += 1;
@@ -100,43 +158,62 @@ export function TasksDialog({ open, chats, activeChatId, onClose, onOpenChat }: 
   }
 
   function edited() {
+    if (receiptUnknown) return;
     attempt.current = null;
     setCreateError('');
   }
   function editedDetails() {
     edited();
     // Once a form has a draft, subsequent chat navigation must not retarget it.
-    if (!chatId && selectedChatId) setChatId(selectedChatId);
+    if (chatId === null) setChatId(selectedChatId);
   }
 
   async function create(event: FormEvent) {
     event.preventDefault();
-    if (busyRef.current || !chatsById.has(selectedChatId)) return;
-    const executeAt = new Date(localTime).getTime();
-    const prompt = text.trim();
+    if (busyRef.current || ownerMismatch || (!receiptUnknown && !chatsById.has(selectedChatId))) return;
     const previous = attempt.current;
+    const executeAt = receiptUnknown && previous ? previous.executeAt : new Date(localTime).getTime();
+    const prompt = receiptUnknown && previous ? previous.text : text.trim();
     const same = previous && previous.chatId === selectedChatId && previous.executeAt === executeAt && previous.text === prompt;
+    if (receiptUnknown && !same) return; // an unresolved receipt can only be retried verbatim
     if (!prompt || !Number.isFinite(executeAt) || (!same && executeAt <= Date.now())) {
       setCreateError(!prompt ? '依頼内容を入力してください。' : 'これからの日時を選んでください。');
       return;
     }
     const request = same ? previous : { clientTaskId: makeId(), chatId: selectedChatId, executeAt, text: prompt };
     attempt.current = request;
+    const storedInTab = savePendingReservation(ownerId, request);
     setChatId(selectedChatId);
     busyRef.current = true;
     setBusy('create');
     setCreateError('');
     try {
-      const { task } = await api.createTaskWake(request);
+      const { task } = await api.createTaskWake(ownerId, request);
       replace(task);
       attempt.current = null;
-      setChatId('');
+      savePendingReservation(ownerId, null);
+      setReceiptUnknown(false);
+      setChatId(null);
       setText('');
       setLocalTime('');
     } catch (error) {
-      setCreateError(error instanceof ApiError && error.status >= 400 && error.status < 500
-        ? error.message
-        : '予約結果が不明です。一覧を確認するか、内容を変えずに再試行してください。');
+      if (ownerChangedError(error)) markOwnerChanged();
+      const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
+      // Only the same-ID server validation can supersede an uncertain receipt.
+      // A transient login or negotiation failure does not prove it was unsaved.
+      const settled = refused && (receiptUnknown ? receiptSettledBy : createRefusals).has(error.code);
+      if (settled) {
+        attempt.current = null;
+        savePendingReservation(ownerId, null);
+        setReceiptUnknown(false);
+        setCreateError(receiptUnknown && error.code === 'NOT_FOUND'
+          ? '予約先のチャットがありません。前の予約結果は確認できません。別のチャットを選べます。'
+          : error.message);
+      } else {
+        setReceiptUnknown(true);
+        const note = storedInTab ? '' : 'このタブを閉じる前に確認してください。';
+        setCreateError(refused ? `予約結果が不明です。${error.message}${note}` : `予約結果が不明です。同じ予約を再試行してください。${note}`);
+      }
     } finally {
       busyRef.current = false;
       setBusy(null);
@@ -144,14 +221,15 @@ export function TasksDialog({ open, chats, activeChatId, onClose, onOpenChat }: 
   }
 
   async function cancel(id: string) {
-    if (busyRef.current) return;
+    if (busyRef.current || ownerMismatch) return;
     busyRef.current = true;
     setBusy(id);
     setActionError(null);
     try {
-      const { task } = await api.cancelTaskWake(id);
+      const { task } = await api.cancelTaskWake(ownerId, id);
       replace(task);
     } catch (error) {
+      if (ownerChangedError(error)) markOwnerChanged();
       setActionError({ id, message: error instanceof ApiError && error.status < 500
         ? error.message : '取り消し結果を確認できませんでした。' });
       setRefresh((value) => value + 1);
@@ -169,33 +247,34 @@ export function TasksDialog({ open, chats, activeChatId, onClose, onOpenChat }: 
         <button type="button" className="circle-icon-btn" aria-label="タスクを閉じる" onClick={onClose}><CloseIcon size={19} /></button>
       </header>
       <div className="tasks-body">
+        {ownerMismatch && <p className="task-note task-error" role="alert">ログイン中のアカウントが変わりました。ページを再読み込みしてください。</p>}
         <section aria-labelledby="task-new-title">
           <h4 id="task-new-title">新しい予約</h4>
           <form className="task-form" onSubmit={create}>
-            <fieldset className="task-controls" disabled={busy !== null || !chats.length} aria-label="予約の設定">
+            <fieldset className="task-controls" disabled={ownerMismatch || busy !== null || (!chats.length && !receiptUnknown)} aria-label="予約の設定">
               <label>対象チャット
-                <select value={selectedChatId} onChange={(event) => { edited(); setChatId(event.target.value); }} required>
+                <select value={selectedChatId} disabled={receiptUnknown} onChange={(event) => { edited(); setChatId(event.target.value); }} required>
                   {!selectedChatId && <option value="">チャットを選ぶ</option>}
                   {chatId && !chatsById.has(chatId) && <option value={chatId} disabled>利用できないチャット</option>}
                   {chats.map((chat) => <option value={chat.id} key={chat.id}>{chat.title}</option>)}
                 </select>
               </label>
               <label>実行日時（端末時刻）
-                <input id="task-execute-at" type="datetime-local" value={localTime} onChange={(event) => { editedDetails(); setLocalTime(event.target.value); }} required />
+                <input id="task-execute-at" type="datetime-local" value={localTime} disabled={receiptUnknown} onChange={(event) => { editedDetails(); setLocalTime(event.target.value); }} required />
               </label>
               <label className="task-prompt">依頼内容
-                <textarea value={text} rows={3} onChange={(event) => { editedDetails(); setText(event.target.value); }} required />
+                <textarea value={text} rows={3} disabled={receiptUnknown} onChange={(event) => { editedDetails(); setText(event.target.value); }} required />
               </label>
-              <button type="submit" className="btn btn-primary task-submit" disabled={!chatsById.has(selectedChatId)}>{busy === 'create' ? '予約中…' : '予約する'}</button>
+              <button type="submit" className="btn btn-primary task-submit" disabled={!receiptUnknown && !chatsById.has(selectedChatId)}>{busy === 'create' ? '予約中…' : receiptUnknown ? '同じ予約を再試行' : '予約する'}</button>
             </fieldset>
             {!chats.length && <p className="task-note">予約には、履歴に保存されたチャットが必要です。</p>}
-            {createError && <p className="task-note task-error" role="alert">{createError}</p>}
+            {!ownerMismatch && createError && <p className="task-note task-error" role="alert">{createError}</p>}
           </form>
         </section>
         <section aria-labelledby="task-list-title">
           <h4 id="task-list-title">予約一覧</h4>
-          {listError && <div className="task-list-error"><p className="task-note" role="alert">予約一覧を更新できませんでした。</p><button type="button" className="btn btn-ghost" onClick={() => setRefresh((value) => value + 1)}>再読み込み</button></div>}
-          {!listError && tasks === null && <p className="task-note" role="status">読み込み中…</p>}
+          {!ownerMismatch && listError && <div className="task-list-error"><p className="task-note" role="alert">予約一覧を更新できませんでした。</p><button type="button" className="btn btn-ghost" onClick={() => setRefresh((value) => value + 1)}>再読み込み</button></div>}
+          {!ownerMismatch && !listError && tasks === null && <p className="task-note" role="status">読み込み中…</p>}
           {tasks?.length === 0 && <p className="task-note">予約はありません。</p>}
           {tasks && tasks.length > 0 && <ul className="task-list">
             {[...tasks].sort((a, b) => taskOrder(a) - taskOrder(b) ||
