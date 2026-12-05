@@ -832,6 +832,42 @@ test('Japanese fetch approval keeps the original argument keys and values and on
   } finally { await server.cleanup(); }
 });
 
+test('[C04] observed native file and command inputs remain readable without inventing descriptions or diffs', async ({ page }) => {
+  const server = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const { client } = await registerAndSeedAgy(server, 'acceptance_session', 'user:observed-native-approval@example.test');
+    const { data: { chat } } = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: '実画面の承認引数' });
+    await openChat(page, server.baseUrl, chat.id);
+    const card = permissionCard(page);
+    const file = '/workspace/approval-example.txt';
+    const fixtures = [
+      { case: 'CREATE', title: 'File approval-example.txt', keys: ['Content', 'Overwrite', 'Path'],
+        values: ['line 1: before\nline 2: keep\n', 'true', file], summary: null },
+      { case: 'REPLACE', title: 'File approval-example.txt', keys: ['Path', 'Replacement', 'Target'],
+        values: [file, 'line 1: after', 'line 1: before'], summary: null },
+      { case: 'COMMAND', title: 'pwd', keys: ['CommandLine', 'WaitMsBeforeAsync'],
+        values: ['pwd', '5000'], summary: '作業ディレクトリの確認' },
+    ];
+    for (const example of fixtures) {
+      await send(page, `実画面の引数を確認 [NATIVE_APPROVAL_SHAPE_${example.case}]`);
+      await expect(card.locator('.permission-tool-title')).toHaveText(example.title);
+      const subject = card.locator('.permission-subject');
+      if (example.summary) await expect(subject).toHaveText(example.summary);
+      else await expect(subject).toHaveCount(0);
+      const args = card.getByLabel('実行内容');
+      await expect(args.locator('dt')).toHaveText(example.keys);
+      expect(await args.locator('dd').allTextContents()).toEqual(example.values);
+      await expect(card.getByRole('group', { name: '実行前のプレビュー' })).toHaveCount(0);
+      await expect(card.getByRole('button')).toHaveText(['Allow', 'Deny']);
+      const receipt = waitForPost(page, permissionEndpoint);
+      await card.getByRole('button', { name: 'Deny', exact: true }).click();
+      expect((await receipt).request().postDataJSON()).toEqual({ optionId: 'observed-deny', clientId: expect.any(String) });
+      await expect(card).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '送信', exact: true })).toBeVisible();
+    }
+  } finally { await server.cleanup(); }
+});
+
 test('command approval preserves the command and unknown fields with or without a summary', async ({ page }, info) => {
   const server = await createTestServer({ installDocRuntime: 'off' });
   try {
@@ -998,6 +1034,7 @@ test('[C04] parent stop preserves child approvals until their own outcomes', asy
     const rootTitle = '親セッションの確認';
     const survivingTitle = '続く子セッションの確認';
     const withdrawingTitle = '取り下げる子セッションの確認';
+    const lateTitle = '停止中に届く子セッションの確認';
     const card = (label: string) => permissionCard(page).filter({ hasText: label });
     for (const label of [rootTitle, survivingTitle, withdrawingTitle]) await expect(card(label)).toBeVisible();
     const run = server.ctx.db.getActiveRunForChat(userId, chat.id)!;
@@ -1008,28 +1045,34 @@ test('[C04] parent stop preserves child approvals until their own outcomes', asy
     const stop = waitForPost(page, /\/runs\/[^/]+\/cancel$/);
     await page.getByRole('button', { name: '生成を停止', exact: true }).click();
     expect((await stop).ok()).toBe(true);
-    await expect.poll(() => server.ctx.db.getRun(userId, run.id)?.status).toBe('cancelled');
     await expect(card(rootTitle)).toHaveCount(0);
+    await expect(card(lateTitle)).toBeVisible();
+    await writeFile(join(workspace, '.finish-parent-cancel-receipt'), '');
+    await expect.poll(() => server.ctx.db.getRun(userId, run.id)?.status).toBe('cancelled');
     expect(stored(rootTitle)).toMatchObject({ status: 'cancelled', selectedOptionId: null });
-    await expect(card(survivingTitle)).toBeVisible();
-    await expect(card(withdrawingTitle)).toBeVisible();
     expect(stored(survivingTitle)?.status).toBe('pending');
     expect(stored(withdrawingTitle)?.status).toBe('pending');
+    for (const label of [survivingTitle, withdrawingTitle, lateTitle]) await expect(card(label)).toBeVisible();
+    await page.reload();
+    for (const label of [survivingTitle, withdrawingTitle, lateTitle]) await expect(card(label)).toBeVisible();
 
     await writeFile(join(workspace, '.cancel-child-approval'), '');
     await expect(card(withdrawingTitle)).toHaveCount(0);
     expect(stored(withdrawingTitle)).toMatchObject({ status: 'cancelled', selectedOptionId: null });
-    await expect(card(survivingTitle)).toBeVisible();
-    const response = waitForPost(page, permissionEndpoint);
-    await card(survivingTitle).getByRole('button', { name: '今回だけ許可', exact: true }).click();
-    expect((await response).request().postDataJSON()).toEqual({ optionId: 'native-allow', clientId: expect.any(String) });
-    await expect(card(survivingTitle)).toHaveCount(0);
+    for (const label of [survivingTitle, lateTitle]) {
+      await expect(card(label)).toBeVisible();
+      const response = waitForPost(page, permissionEndpoint);
+      await card(label).getByRole('button', { name: '今回だけ許可', exact: true }).click();
+      expect((await response).request().postDataJSON()).toEqual({ optionId: 'native-allow', clientId: expect.any(String) });
+      await expect(card(label)).toHaveCount(0);
+    }
     await expect.poll(async () => {
       try { return JSON.parse(await readFile(join(workspace, '.child-approval-outcomes'), 'utf8')); }
       catch { return null; }
     }).toEqual({
       accepted: { outcome: 'selected', optionId: 'native-allow' },
       cancelled: { outcome: 'cancelled' },
+      lateAccepted: { outcome: 'selected', optionId: 'native-allow' },
     });
   } finally { await server.cleanup(); }
 });

@@ -2287,14 +2287,16 @@ export class AcpClientManager {
             if (!turn.pendingResolvers.has(permId)) return;
             // AGY withdrew this request, not the entire turn. Publish the
             // same settled interaction to every connected chat client.
-            const updated = this.resolvePendingPermission({
+            this.resolvePendingPermission({
               userId: turn.userId,
               chatId: turn.chatId,
               permissionId: permId,
               selectedOptionId: null,
               cancel: true,
+              resumeRun: workerRef?.conn.signal.aborted !== true,
             });
-            if (!updated && turn.pendingResolvers.delete(permId)) {
+            // A terminated worker may already be detached from the lookup map.
+            if (turn.pendingResolvers.delete(permId)) {
               finish({ outcome: { outcome: 'cancelled' } });
             }
           };
@@ -2392,13 +2394,14 @@ export class AcpClientManager {
               if (!resolverMap.has(elicitId)) return;
               // Only this question is withdrawn. Use the normal settlement
               // path so any other outstanding interaction still gates the run.
-              const updated = this.resolvePendingElicitation({
+              this.resolvePendingElicitation({
                 userId: targetUserId,
                 chatId: targetChatId,
                 elicitationId: elicitId,
                 action: 'cancel',
+                resumeRun: !activeWorker.conn.signal.aborted,
               });
-              if (!updated && resolverMap.delete(elicitId)) finish({ action: 'cancel' });
+              if (resolverMap.delete(elicitId)) finish({ action: 'cancel' });
             };
             resolverMap.set(elicitId, { nativeSessionId: interactionSessionId, resolve: finish });
             signal.addEventListener('abort', onCancelSignal, { once: true });

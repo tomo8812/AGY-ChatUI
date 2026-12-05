@@ -1620,12 +1620,13 @@ function runAcpServer(): void {
       if (promptText.includes('[APPROVAL_CHILD_CANCEL_SCOPE]')) {
         const survivingId = state.id + '-approval-surviving';
         const withdrawingId = state.id + '-approval-withdrawing';
+        const lateId = state.id + '-approval-during-root-stop';
         const announce = (sessionId: string, subState: object) => sendUpdate({
           sessionId: state.id, update: {
             sessionUpdate: 'subagent_update', sessionId, toolCallId: sessionId + '-launch', state: subState,
           } as never,
         });
-        for (const sessionId of [survivingId, withdrawingId]) {
+        for (const sessionId of [survivingId, withdrawingId, lateId]) {
           await sendUpdate({ sessionId: state.id, update: {
             sessionUpdate: 'tool_call', toolCallId: sessionId + '-launch', title: 'invoke_subagent', status: 'completed',
           } });
@@ -1639,6 +1640,14 @@ function runAcpServer(): void {
         const withdrawing = ask(withdrawingId, '取り下げる子セッションの確認');
         const root = await ask(state.id, '親セッションの確認');
         if (root.outcome.outcome !== 'cancelled') throw new Error('Root permission must receive a native cancellation');
+        // This child asks while the outer native prompt is still in transit.
+        // The actor sees the independent card before releasing the parent response.
+        const late = ask(lateId, '停止中に届く子セッションの確認');
+        const rootMayFinish = path.join(state.cwd, '.finish-parent-cancel-receipt');
+        const finishDeadline = Date.now() + 15_000;
+        while (!fs.existsSync(rootMayFinish) && Date.now() < finishDeadline) await delay(20);
+        if (!fs.existsSync(rootMayFinish)) throw new Error('Parent cancellation receipt was not released');
+        fs.rmSync(rootMayFinish);
         void (async () => {
           const withdrawFlag = path.join(state.cwd, '.cancel-child-approval');
           const outcomeFile = path.join(state.cwd, '.child-approval-outcomes');
@@ -1648,9 +1657,10 @@ function runAcpServer(): void {
             if (!fs.existsSync(withdrawFlag)) return;
             fs.rmSync(withdrawFlag);
             await announce(withdrawingId, { state: 'idle', stopReason: 'cancelled' });
-            const [accepted, cancelled] = await Promise.all([surviving, withdrawing]);
-            fs.writeFileSync(outcomeFile, JSON.stringify({ accepted: accepted.outcome, cancelled: cancelled.outcome }));
+            const [accepted, cancelled, lateAccepted] = await Promise.all([surviving, withdrawing, late]);
+            fs.writeFileSync(outcomeFile, JSON.stringify({ accepted: accepted.outcome, cancelled: cancelled.outcome, lateAccepted: lateAccepted.outcome }));
             await announce(survivingId, { state: 'idle', stopReason: 'end_turn' });
+            await announce(lateId, { state: 'idle', stopReason: 'end_turn' });
           } catch {
             // Test teardown can close ACP while the mock is independently active.
           }
@@ -1757,6 +1767,33 @@ function runAcpServer(): void {
           await sendUpdate({ sessionId: state.id, update: { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' } });
         }
         return { stopReason: state.cancelled ? 'cancelled' as const : 'end_turn' as const };
+      }
+
+      // Shapes observed in the native approval UI; no ACP diff block is assumed from a screenshot.
+      const observedNativeCase = /\[NATIVE_APPROVAL_SHAPE_(CREATE|REPLACE|COMMAND)\]/.exec(promptText)?.[1];
+      if (observedNativeCase) {
+        const file = '/workspace/approval-example.txt';
+        const command = observedNativeCase === 'COMMAND';
+        await ctx.client.request(methods.client.session.requestPermission, {
+          sessionId: state.id,
+          toolCall: {
+            toolCallId: `observed-native-${randomUUID()}`,
+            title: command ? 'pwd' : 'File approval-example.txt',
+            kind: command ? 'execute' : 'edit',
+            status: 'pending',
+            ...(command ? {} : { locations: [{ path: file }] }),
+            rawInput: command
+              ? { CommandLine: 'pwd', WaitMsBeforeAsync: 5000, toolSummary: '作業ディレクトリの確認' }
+              : observedNativeCase === 'CREATE'
+                ? { Content: 'line 1: before\nline 2: keep\n', Overwrite: true, Path: file }
+                : { Path: file, Replacement: 'line 1: after', Target: 'line 1: before' },
+          },
+          options: [
+            { optionId: 'observed-allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'observed-deny', name: 'Deny', kind: 'reject_once' },
+          ],
+        });
+        return { stopReason: 'end_turn' as const };
       }
 
       if (promptText.includes('[COMMAND_APPROVAL]')) {

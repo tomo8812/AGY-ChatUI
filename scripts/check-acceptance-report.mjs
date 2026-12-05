@@ -38,6 +38,7 @@ export const requiredSubcases = {
       'sparse approval keeps native edit details across reload without exposing private blocks',
       'sparse approval respects explicit empty collections and isolates parent and child tool IDs',
       'parent stop preserves child approvals until their own outcomes',
+      'observed native file and command inputs remain readable without inventing descriptions or diffs',
     ],
     C13: [
       'two lost accepted responses reconcile through the authoritative committed receipt',

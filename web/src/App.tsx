@@ -1408,7 +1408,8 @@ export const App: React.FC = () => {
         if (evt.chatId === curChatId) {
           if (run) {
             setActiveRun((cur) => (cur?.id === run.id ? nextActiveRun : cur));
-            setPendingPermissions((prev) => prev.filter((perm) => perm.runId !== run.id));
+            // A finished parent run can still own a descendant’s live approval.
+            // Remove cards only on the corresponding permission.resolved event.
           }
           if (msg) {
             setMessages((prev) => upsertMessage(prev, msg));
