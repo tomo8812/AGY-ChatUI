@@ -353,7 +353,7 @@ export function renderRichChart({ node, context, cycle, select, clipId, sources 
       return <MotionSlice key={key} motion={motion}
         coords={[start, angle, inner]} enter={newPointCanAnimate ? [start, start, inner] : undefined}
         transform={'translate('+W/2+' '+H/2+')'}
-        fill={sliceColors.get(key)} stroke="var(--bg-surface)" strokeWidth="1" {...activate(s, p, i, 'slice')} />;
+        fill={sliceColors.get(key)} stroke="var(--bg-surface)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" {...activate(s, p, i, 'slice')} />;
     }) : <text x={W/2} y={H/2} textAnchor="middle" fill="currentColor">表示できる値がありません</text>;
     legend = slices.map(({key,s,p}) => <span key={key}><i style={{background: sliceColors.get(key)}} />{p.label ?? p.x} · {p.y === null ? '—' : valueLabel(s,p)}</span>);
   } else {

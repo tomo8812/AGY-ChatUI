@@ -204,6 +204,8 @@ test('pie and donut expose a fixed readout without creating a region-selection U
       const chart = chartFigure(page, kind);
       const plot = chart.locator('svg');
       const mark = chartMark(chart, '夜');
+      await expect(mark).toHaveCSS('vector-effect', 'non-scaling-stroke');
+      await expect(mark).toHaveAttribute('stroke-width', '1.5');
       await plot.scrollIntoViewIfNeeded();
       // The center of a path's bounding box need not be inside an arc.
       const position = await mark.evaluate((element: SVGPathElement) => {
@@ -215,6 +217,7 @@ test('pie and donut expose a fixed readout without creating a region-selection U
       if (info.project.name === 'iphone-webkit') await page.touchscreen.tap(position.x, position.y);
       else await page.mouse.move(position.x, position.y);
       await expect(readout(chart)).toContainText('20件');
+      await expect(mark).toHaveCSS('stroke-width', '2px');
       await expect(chart.getByRole('button')).toHaveCount(0);
     }
   });

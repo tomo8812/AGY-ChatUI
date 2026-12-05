@@ -508,10 +508,18 @@ pre {
   font-weight: 500;
   color: var(--text-secondary);
 }
+.seg-btn:hover:not(.active):not(:disabled) {
+  background: var(--bg-hover);
+}
 .seg-btn.active {
-  background: var(--text-primary);
-  color: var(--bg-surface);
-  box-shadow: var(--shadow-sm);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--control-active-edge);
+  font-weight: 650;
+}
+.seg-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .agy-header {
@@ -2519,14 +2527,9 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   height: 66px;
   padding: 7px;
   border-radius: 999px;
-  background: rgba(242, 242, 247, 0.96);
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.16);
-}
-[data-theme='dark'] .effort-pill-shell {
-  background: rgba(28, 28, 30, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.65);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
 }
 .effort-pill-shell.is-compact {
   height: auto;
@@ -2542,15 +2545,13 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   width: 100%;
   height: calc(var(--effort-thumb-size) + 6px);
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.08);
+  background: var(--control-rest);
+  box-shadow: inset 0 0 0 1px var(--control-outline);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   cursor: pointer;
   overflow: hidden;
-}
-[data-theme='dark'] .effort-pill-track {
-  background: rgba(255, 255, 255, 0.12);
 }
 .effort-pill-fill {
   position: absolute;
@@ -2559,12 +2560,13 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   top: 0;
   bottom: 0;
   border-radius: 999px;
-  background: #171717;
+  background: var(--control-active-fill);
   z-index: 1;
   transition: width 180ms cubic-bezier(0.2, 0.85, 0.3, 1);
 }
-[data-theme='dark'] .effort-pill-fill {
-  background: #ffffff;
+.effort-pill-track:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .effort-pill-track.is-dragging .effort-pill-fill {
   transition: none;
@@ -2584,21 +2586,15 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   height: 7px;
   border-radius: 999px;
   transform: translate(-50%, -50%);
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--control-rest-mark);
   transition: background-color 140ms ease, left 180ms cubic-bezier(0.2, 0.85, 0.3, 1);
-}
-[data-theme='dark'] .effort-pill-dot {
-  background: rgba(255, 255, 255, 0.34);
 }
 .effort-pill-shell.is-compact .effort-pill-dot {
   width: 5px;
   height: 5px;
 }
 .effort-pill-dot.covered {
-  background: rgba(255, 255, 255, 0.48);
-}
-[data-theme='dark'] .effort-pill-dot.covered {
-  background: rgba(0, 0, 0, 0.26);
+  background: var(--control-active-mark);
 }
 
 .effort-pill-thumb {
@@ -2608,7 +2604,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   width: var(--effort-thumb-size);
   height: var(--effort-thumb-size);
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--control-active-mark);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
   z-index: 3;
   pointer-events: none;
@@ -3189,36 +3185,39 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   padding: 2px;
   border: none;
   border-radius: 999px;
-  background: var(--border-strong);
+  background: var(--control-rest);
+  box-shadow: inset 0 0 0 1px var(--control-outline);
   transition: background-color 180ms ease;
   cursor: pointer;
 }
 .toggle-switch.is-on {
-  background: var(--accent);
+  background: var(--control-active-fill);
+  box-shadow: inset 0 0 0 1px var(--control-active-edge);
 }
 .toggle-switch:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
 .toggle-switch:focus-visible {
-  outline: 2px solid var(--text-primary);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .toggle-switch-thumb {
   width: 20px;
   height: 20px;
   border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  background: var(--control-rest-mark);
   transform: translateX(0);
   transition: transform 180ms cubic-bezier(0.2, 0.85, 0.3, 1);
   pointer-events: none;
 }
 .toggle-switch.is-on .toggle-switch-thumb {
   transform: translateX(20px);
+  background: var(--control-active-mark);
 }
-[data-theme='dark'] .toggle-switch.is-on .toggle-switch-thumb {
-  background: #171717;
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle-switch, .toggle-switch-thumb { transition: none; }
 }
 
 .notif-meta-row {
@@ -4206,23 +4205,23 @@ html[data-layout-mode='mobile'] .header-bar {
 }
 
 .mcp-badge-transport {
-  background: rgba(99, 102, 241, 0.16);
-  color: #6366f1;
+  background: var(--accent-soft);
+  color: var(--link-color);
 }
 
 .mcp-badge-ok {
-  background: rgba(34, 197, 94, 0.16);
-  color: #16a34a;
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 
 .mcp-badge-warn {
-  background: rgba(245, 158, 11, 0.18);
-  color: #d97706;
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 
 .mcp-badge-err {
-  background: rgba(239, 68, 68, 0.18);
-  color: #dc2626;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .mcp-badge-muted {
@@ -4230,10 +4229,6 @@ html[data-layout-mode='mobile'] .header-bar {
   color: var(--text-secondary);
 }
 
-[data-theme='dark'] .mcp-badge-transport { color: #a5b4fc; }
-[data-theme='dark'] .mcp-badge-ok { color: #4ade80; }
-[data-theme='dark'] .mcp-badge-warn { color: #fbbf24; }
-[data-theme='dark'] .mcp-badge-err { color: #f87171; }
 
 .mcp-form {
   display: flex;
@@ -4957,14 +4952,9 @@ html[data-layout-compact='true'] .mcp-kv-row {
 }
 
 .mcp-policy-btn.is-always.active {
-  background: rgba(34, 197, 94, 0.16);
-  color: #15803d;
+  background: var(--ok-soft);
+  color: var(--ok);
   box-shadow: none;
-}
-
-[data-theme='dark'] .mcp-policy-btn.is-always.active {
-  background: rgba(34, 197, 94, 0.22);
-  color: #4ade80;
 }
 
 .mcp-tool-disabled-pill {
@@ -5143,12 +5133,12 @@ html[data-layout-compact='true'] .mcp-tool-policy-top {
 }
 
 .question-choice-card.is-selected {
-  background: rgba(37, 99, 235, 0.08);
-  border-color: var(--link-color);
+  background: var(--accent-soft);
+  border-color: var(--control-active-edge);
 }
 
 .question-choice-card:focus-visible {
-  outline: 2px solid var(--link-color);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -5156,7 +5146,7 @@ html[data-layout-compact='true'] .mcp-tool-policy-top {
   width: 16px;
   height: 16px;
   margin-top: 2px;
-  border: 1.5px solid var(--border-strong);
+  border: 1.5px solid var(--control-outline);
   background: var(--bg-surface);
   display: inline-flex;
   align-items: center;
@@ -5174,14 +5164,14 @@ html[data-layout-compact='true'] .mcp-tool-policy-top {
 }
 
 .question-choice-indicator.is-radio.is-checked {
-  border-color: var(--link-color);
+  border-color: var(--control-active-edge);
   border-width: 5px;
 }
 
 .question-choice-indicator.is-check.is-checked {
-  border-color: var(--link-color);
-  background: var(--link-color);
-  color: #ffffff;
+  border-color: var(--control-active-edge);
+  background: var(--control-active-fill);
+  color: var(--control-active-mark);
 }
 
 .question-choice-body {

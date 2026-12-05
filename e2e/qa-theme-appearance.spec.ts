@@ -154,6 +154,15 @@ test('light and dark share readable app and widget tokens, with stable UI state'
       await expect(marks).toHaveCount(8);
       const chartFills = await marks.evaluateAll(nodes => [...new Set(nodes.map(node => getComputedStyle(node).fill))]);
       expect(chartFills.map(rgb)).toEqual(style.series.slice(0, 2).map(rgb));
+      const legend = document.locator('.rich-chart-legend');
+      await expect(legend).toContainText('計画');
+      await expect(legend).toContainText('実績');
+      const legendColors = await legend.locator('i').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
+      expect(legendColors.map(rgb)).toEqual(chartFills.map(rgb));
+      const progressInk = await progress.evaluate(node => getComputedStyle(node).accentColor);
+      await expect(progress).toHaveCSS('color', progressInk);
+      expect(contrast(progressInk, panel.bg)).toBeGreaterThanOrEqual(3);
+      expect(chartFills.map(rgb)).not.toContainEqual(rgb(progressInk));
       await page.keyboard.press('Tab');
       await action.focus();
       await expect(action).toBeFocused();
