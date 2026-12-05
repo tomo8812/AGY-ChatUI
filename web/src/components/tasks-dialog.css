@@ -1,0 +1,96 @@
+.modal-card.tasks-dialog {
+  width: min(100%, 36rem);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.tasks-dialog .modal-head {
+  align-items: center;
+  flex: none;
+}
+
+.tasks-body {
+  display: grid;
+  gap: 1.5rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+}
+
+.tasks-body h4 {
+  color: var(--text-primary);
+  font-size: 0.92rem;
+  margin: 0 0 0.75rem;
+}
+
+.task-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.task-controls label {
+  display: grid;
+  align-content: start;
+  gap: 0.35rem;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.task-controls :is(select, input, textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  min-height: 2.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  padding: 0.55rem 0.65rem;
+  font: inherit;
+  font-size: 1rem;
+}
+
+.task-controls textarea { resize: vertical; }
+.task-prompt { grid-column: 1 / -1; }
+.task-submit { grid-column: 1 / -1; justify-self: end; min-height: 2.75rem; }
+
+.task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.task-row {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding-block: 0.75rem;
+}
+
+.task-row-head, .task-row-actions, .task-list-error {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  flex-wrap: wrap;
+}
+
+.task-row-head { justify-content: space-between; font-size: 0.82rem; color: var(--text-secondary); }
+.task-row-actions { margin-top: 0.35rem; }
+.task-row-actions .btn { min-height: 2.75rem; }
+.task-text { margin: 0.4rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-note { margin: 0.35rem 0; color: var(--text-secondary); font-size: 0.85rem; overflow-wrap: anywhere; }
+.task-state { color: var(--text-primary); background: var(--bg-subtle); border-radius: 1rem; padding: 0.25rem 0.55rem; }
+.task-error { color: var(--danger); }
+
+@media (max-width: 480px) {
+  .task-controls { grid-template-columns: minmax(0, 1fr); }
+  .tasks-body { padding-inline: 0.75rem; }
+  .task-submit { justify-self: stretch; }
+}

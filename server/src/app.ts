@@ -30,6 +30,8 @@ import { registerProjectRoutes } from './routes/project-routes.js';
 import { registerQuotaRoutes } from './routes/quota-routes.js';
 import { registerSkillRoutes } from './routes/skill-routes.js';
 import { SkillService } from './skills/skill-service.js';
+import { TaskWakes } from './tasks/task-wakes.js';
+import { registerTaskWakeRoutes } from './tasks/routes.js';
 import { SyncHub } from './sync/hub.js';
 import { loadAppBuildInfo, type AppBuildInfo } from './version.js';
 
@@ -44,6 +46,7 @@ export interface AppContext {
   acp: AcpClientManager;
   agyAuth: AgyAuthManager;
   scheduler: ExecutionScheduler;
+  taskWakes: TaskWakes;
   quotaService: QuotaService;
   pushService: PushNotificationService;
   skillService: SkillService;
@@ -85,6 +88,8 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   await acp.recoverPendingWorkspaceHandoffs();
   const agyAuth = new AgyAuthManager(config, db, hub, acp);
   const scheduler = new ExecutionScheduler(config, db, hub, acp, pushService, quotaService);
+
+  const taskWakes = new TaskWakes({db, acp, scheduler});
 
   const app = Fastify({
     trustProxy: config.trustProxy,
@@ -168,6 +173,8 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   await registerAuthRoutes(app, { ...sharedRouteDeps, skillService, mcpService, buildId, buildInfo });
   await registerProjectRoutes(app, { ...sharedRouteDeps, acp });
   await registerChatRoutes(app, { ...sharedRouteDeps, acp, scheduler, skillService });
+  registerTaskWakeRoutes(app, db, taskWakes);
+  app.addHook('onReady', async () => { taskWakes.start(); });
   await registerFileRoutes(app, sharedRouteDeps);
   await registerEditRequestRoutes(app, { ...sharedRouteDeps, editRequestService, scheduler });
   await registerQuotaRoutes(app, { ...sharedRouteDeps, quotaService });
@@ -307,10 +314,13 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   }
 
   const shutdown = async () => {
+    taskWakes.stop();
     scheduler.stopScheduling();
     await quotaService.shutdown();
     await agyAuth.shutdown();
+    await taskWakes.drain();
     await acp.shutdown();
+    await scheduler.drainStarted();
     await mcpService.shutdown();
     await app.close();
     db.close();
@@ -327,6 +337,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     acp,
     agyAuth,
     scheduler,
+    taskWakes,
     quotaService,
     pushService,
     skillService,

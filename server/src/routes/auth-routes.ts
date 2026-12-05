@@ -6,7 +6,7 @@ import { probeBwrapSandbox } from '../acp/env-isolation.js';
 import { AGY_AGENT_MODES, ensureAgyProfileSettings, getAgyAgentMode, setAgyAgentMode } from '../acp/profile-settings.js';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
-import type { AgyAuthManager } from '../auth/agy-auth.js';
+import { AgyBindingBusyError, type AgyAuthManager } from '../auth/agy-auth.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import {
   authenticateRequest,
@@ -68,6 +68,12 @@ export function requireAuth(req: FastifyRequest, reply: FastifyReply, db: AppDat
     return null;
   }
   return session;
+}
+
+function replyAgyBindingBusy(error: unknown, reply: FastifyReply): boolean {
+  if (!(error instanceof AgyBindingBusyError)) return false;
+  reply.code(409).send({ error: 'AGY_AUTH_CHANGE_IN_PROGRESS', message: error.message });
+  return true;
 }
 
 /**
@@ -343,13 +349,15 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
     const session = requireAuth(req, reply, db);
     if (!session) return;
     const body = z.object({ accountLabel: z.string().max(120).optional().nullable() }).safeParse(req.body ?? {});
-    const loginFlow = await agyAuth.startCodePasteLogin(session.user.id, {
-      accountLabel: body.success ? body.data.accountLabel : null,
-    });
-    return {
-      profile: db.getAgyProfile(session.user.id),
-      loginFlow,
-    };
+    try {
+      const loginFlow = await agyAuth.startCodePasteLogin(session.user.id, {
+        accountLabel: body.success ? body.data.accountLabel : null,
+      });
+      return { profile: db.getAgyProfile(session.user.id), loginFlow };
+    } catch (err) {
+      if (replyAgyBindingBusy(err, reply)) return;
+      throw err;
+    }
   });
 
   app.post('/api/agy/login/code', async (req, reply) => {
@@ -399,6 +407,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
       const profile = await agyAuth.configureGeminiApiKey(session.user.id, body.data.apiKey, body.data.accountLabel);
       return { profile };
     } catch (err) {
+      if (replyAgyBindingBusy(err, reply)) return;
       return reply.code(400).send({
         error: 'AGY_API_KEY_INVALID',
         message: err instanceof Error ? err.message : 'APIキー認証に失敗しました。',
@@ -409,7 +418,12 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
   app.post('/api/agy/disconnect', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;
-    const profile = await agyAuth.disconnectAgyProfile(session.user.id);
-    return { profile };
+    try {
+      const profile = await agyAuth.disconnectAgyProfile(session.user.id);
+      return { profile };
+    } catch (err) {
+      if (replyAgyBindingBusy(err, reply)) return;
+      throw err;
+    }
   });
 }

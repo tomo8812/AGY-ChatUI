@@ -7,12 +7,12 @@ import {
   AttachmentPrepareError,
   SessionResetConflictError,
   SessionRestoreError,
-  workspaceRecoveryError,
   type AcpClientManager,
   type FailedAttachmentDetail,
 } from '../acp/client-manager.js';
 import { builtinReadinessPayload } from '../acp/builtin-readiness.js';
 import { projectContextRefreshError, type ExecutionScheduler } from '../acp/scheduler.js';
+import { prepareTurn, requireTurnTarget, requireTurnWorkspace } from '../tasks/turn-preflight.js';
 import type { SkillService } from '../skills/skill-service.js';
 import { isArtifactError } from '../artifacts/errors.js';
 import { resolveArtifactFile } from '../files/link-resolver.js';
@@ -594,18 +594,13 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const session = requireAuth(req, reply, db);
     if (!session) return;
 
-    if (!ensureAgyAuthenticated(session.user.id)) {
-      return reply.code(403).send({
-        error: 'AGY_AUTH_REQUIRED',
-        message: 'メッセージ送信の前にAntigravity公式認証を完了してください。',
-      });
-    }
-
     const { chatId } = req.params as { chatId: string };
-    const chat = db.getChat(session.user.id, chatId);
-    if (!chat) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
-    if (scheduler.isChatDeleting(chatId)) {
-      return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
+    let chat;
+    try {
+      chat = requireTurnTarget(deps, session.user.id, chatId);
+    } catch (err) {
+      if (isArtifactError(err)) return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+      throw err;
     }
 
     const parsed = sendMessageSchema.safeParse(req.body);
@@ -620,14 +615,11 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       }
     }
 
-    if (scheduler.isRefreshingProjectContext(chatId)) {
-      const err = projectContextRefreshError();
-      return reply.code(err.statusCode).send({ error: err.code, message: err.message });
-    }
-
-    if (acp.isWorkspaceRecoveryBlocked(session.user.id, chatId)) {
-      const err = workspaceRecoveryError();
-      return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+    try {
+      requireTurnWorkspace(deps, session.user.id, chatId);
+    } catch (err) {
+      if (isArtifactError(err)) return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+      throw err;
     }
 
     const attachmentRefs: AttachmentRef[] = [];
@@ -688,38 +680,8 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       return reply.code(400).send({ error: 'EMPTY_MESSAGE', message: 'メッセージまたはファイルを指定してください。' });
     }
 
-    // If this chat already has a stored ACP session ID and no live worker is attached yet,
-    // verify restoration before enqueueing so restore failure never creates messages or clears user drafts.
-    if (
-      chat.acpSessionId &&
-      !acp.hasLiveWorker(session.user.id, chatId) &&
-      !db.getActiveRunForChat(session.user.id, chatId)
-    ) {
-      try {
-        await acp.ensureSessionOptions(session.user.id, chatId);
-      } catch (err) {
-        if (err instanceof SessionRestoreError) {
-          return reply.code(502).send({
-            error: err.code,
-            sessionId: err.sessionId,
-            message: err.message,
-          });
-        }
-        const readiness = builtinReadinessPayload(err);
-        if (readiness) return reply.code(503).send({ error: readiness.code, message: readiness.message });
-        throw err;
-      }
-    }
-
-    if (scheduler.isChatDeleting(chatId)) {
-      return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
-    }
-    if (acp.isWorkspaceRecoveryBlocked(session.user.id, chatId)) {
-      const err = workspaceRecoveryError();
-      return reply.code(err.statusCode).send({ error: err.code, message: err.message });
-    }
-
     try {
+      await prepareTurn(deps, session.user.id, chatId);
       // The scheduler rechecks the same fence synchronously before persisting
       // the turn; project refresh could become active during the preflight await.
       const result = scheduler.enqueueTurn({
@@ -731,7 +693,7 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       });
       return reply.code(result.deduplicated ? 200 : 202).send(result);
     } catch (err) {
-      if (isArtifactError(err)) return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+      if (isArtifactError(err)) return reply.code(err.statusCode).send({ error: err.code, message: err.message, ...err.details });
       throw err;
     }
   });

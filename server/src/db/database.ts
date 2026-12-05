@@ -259,6 +259,34 @@ export class AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_runs_chat_created ON runs(chat_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_runs_active_user_chat ON runs(user_id, chat_id, created_at) WHERE status IN ('queued', 'running', 'awaiting_permission');
 
+      -- One authorized outer user turn; never a native ACP timer/goal.
+      CREATE TABLE IF NOT EXISTS task_wakes (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        project_id TEXT,
+        prompt_text TEXT NOT NULL,
+        execute_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('pending','admitted','cancelled','expired','needs_attention')),
+        dispatch_id TEXT NOT NULL UNIQUE,
+        auth_generation INTEGER NOT NULL,
+        run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+        error_message TEXT,
+        PRIMARY KEY(user_id, id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_wakes_due ON task_wakes(execute_at, created_at) WHERE status='pending';
+      CREATE INDEX IF NOT EXISTS idx_task_wakes_owner ON task_wakes(user_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_task_wakes_chat ON task_wakes(chat_id);
+      -- Keep a pending owner's actionable receipt, not a deleted conversation's contents.
+      CREATE TRIGGER IF NOT EXISTS retire_task_wakes_on_chat_delete
+        BEFORE DELETE ON chats BEGIN
+          DELETE FROM task_wakes WHERE chat_id=OLD.id AND user_id=OLD.user_id AND status!='pending';
+          UPDATE task_wakes SET status='needs_attention', prompt_text='',
+            error_message='予約先のチャットが削除されました。別のチャットで予約し直してください。'
+            WHERE chat_id=OLD.id AND user_id=OLD.user_id AND status='pending';
+        END;
+
       CREATE TABLE IF NOT EXISTS workspace_handoffs (
         run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1226,7 +1254,7 @@ export class AppDatabase {
       .prepare(
         `UPDATE agy_profiles
          SET auth_status = ?, auth_method = ?, account_label = ?, encrypted_api_key = ?,
-             last_verified_at = ?, last_error = ?, updated_at = ?
+             last_verified_at = ?, last_error = ?, updated_at = MAX(updated_at + 1, ?)
          WHERE user_id = ?`
       )
       .run(
