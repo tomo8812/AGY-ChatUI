@@ -12,6 +12,7 @@ import { quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale
 interface HeaderBarProps {
   activeChat: ChatRecord | null;
   selectedModelId: string;
+  modelIsSavedOnly?: boolean;
   agyProfile: AgyProfile | null;
   quota: QuotaSnapshotRecord | null;
   quotaRefreshing: boolean;
@@ -28,6 +29,7 @@ interface HeaderBarProps {
 export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   activeChat,
   selectedModelId,
+  modelIsSavedOnly = false,
   agyProfile,
   quota,
   quotaRefreshing,
@@ -80,7 +82,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
 
   const matchedBuckets = quotaModelBuckets(quota, selectedModelId);
   const single = matchedBuckets.length === 1 ? matchedBuckets[0] : null;
-  const primaryPct = quota && single && !quotaRefreshing && !quotaError
+  const primaryPct = quota && single && !modelIsSavedOnly && !quotaRefreshing && !quotaError
       && !quotaSnapshotStale(quota, quotaTime) && !quotaResetPassed(single.bucket, quotaTime)
     ? quotaRemaining(single.bucket) : null;
   // Distinct time windows remain separate in the popover.
@@ -152,6 +154,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
               id={quotaPanelId}
               quota={quota}
               selectedModelId={selectedModelId}
+              modelIsSavedOnly={modelIsSavedOnly}
               refreshing={quotaRefreshing}
               errorMessage={quotaError}
               onRefresh={onRefreshQuota}

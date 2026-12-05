@@ -2884,7 +2884,8 @@ export const App: React.FC = () => {
       <main className="main-pane">
         <HeaderBar
           activeChat={activeChat}
-          selectedModelId={activeChatId ? nativeModel : draftModel}
+          selectedModelId={selectedModelId}
+          modelIsSavedOnly={modelIsSavedOnly}
           agyProfile={agyProfile}
           quota={quota}
           quotaRefreshing={quotaRefreshing}
