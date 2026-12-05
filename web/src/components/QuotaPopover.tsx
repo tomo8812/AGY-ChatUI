@@ -46,6 +46,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
     return [...groups];
   }, [quota]);
   const matched = quotaModelBuckets(quota, selectedModelId);
+  const matchByBucket = new Map(matched.map(({ bucket, scope }) => [bucket, scope]));
   const fetchedAt = timestamp(quota?.fetchedAt ?? null);
   const stale = Boolean(quota && (errorMessage || quotaSnapshotStale(quota, now)));
 
@@ -98,7 +99,8 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
                         </span>
                       </div>
                       <div className="account-quota-bucket-note">
-                        {matched.includes(bucket) && <span>選択中のモデル</span>}
+                        {matchByBucket.get(bucket) === 'model' && <span>選択中のモデル</span>}
+                        {matchByBucket.get(bucket) === 'shared' && <span>選択モデルが使う共有枠</span>}
                         {resetAt && <span>リセット{passed ? '（報告値・経過済み）' : '予定'}: <time dateTime={bucket.resetAt!}>{resetAt}</time></span>}
                         {!resetAt && <span>リセット時刻は未確認</span>}
                         {passed && <span>リセット後の残量は未確認です。</span>}

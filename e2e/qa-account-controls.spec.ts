@@ -42,7 +42,26 @@ test('account usage never substitutes another model and labels known, stale, and
     await expect(detail).toContainText('13%');
     await expect(trigger).toHaveText('利用枠');
 
-    buckets = [group, newWindow('gemini-2.5-pro', 72, new Date(Date.now() + 60 * 60_000).toISOString())];
+    const future = new Date(Date.now() + 60 * 60_000).toISOString();
+    const shared = { ...newWindow('Gemini Models · 5h', 74, future), group: 'Gemini Models' };
+    const argon = { ...newWindow('Gemini 4 Argon · 5h', 12, future), group: 'Gemini 4 Argon' };
+    buckets = [group, argon, shared];
+    await refresh.click();
+    await expect(trigger).toHaveText('共有枠 74%');
+    await expect(detail.locator('.quota-group-card').filter({ hasText: 'Gemini Models' }))
+      .toContainText('選択モデルが使う共有枠');
+    await expect(detail.locator('.quota-group-card').filter({ hasText: 'Gemini 4 Argon' }))
+      .not.toContainText('選択モデルが使う共有枠');
+
+    const weekly = { ...shared, model: 'Gemini Models · Weekly', windowLabel: 'Weekly' };
+    buckets = [group, argon, shared, weekly];
+    await refresh.click();
+    await expect(detail.getByText('選択モデルが使う共有枠', { exact: true })).toHaveCount(2);
+    await expect(trigger).toHaveText('利用枠');
+
+    // The full human-readable model name is the same identity; other pools
+    // must not carry an exact model indicator or affect its summary.
+    buckets = [group, shared, newWindow('Gemini 2.5 Pro', 72, future)];
     await refresh.click();
     await expect(trigger).toContainText('72%');
     await expect(detail).toContainText('リセット予定');

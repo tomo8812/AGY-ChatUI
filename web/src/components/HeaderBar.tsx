@@ -78,11 +78,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
     };
   }, [quotaOpen]);
 
-  const exactBuckets = quotaModelBuckets(quota, selectedModelId);
-  const primaryPct = quota && !quotaRefreshing && !quotaError && exactBuckets.length === 1
-      && !quotaSnapshotStale(quota, quotaTime) && !quotaResetPassed(exactBuckets[0], quotaTime)
-    ? quotaRemaining(exactBuckets[0]) : null;
-  const quotaPillText = primaryPct !== null ? `利用枠 ${primaryPct}%` : '利用枠';
+  const matchedBuckets = quotaModelBuckets(quota, selectedModelId);
+  const single = matchedBuckets.length === 1 ? matchedBuckets[0] : null;
+  const primaryPct = quota && single && !quotaRefreshing && !quotaError
+      && !quotaSnapshotStale(quota, quotaTime) && !quotaResetPassed(single.bucket, quotaTime)
+    ? quotaRemaining(single.bucket) : null;
+  // Distinct time windows remain separate in the popover.
+  const quotaPillText = primaryPct === null ? '利用枠'
+    : single?.scope === 'shared' ? `共有枠 ${primaryPct}%` : `利用枠 ${primaryPct}%`;
   const syncText = wsStatus === 'reconnecting' ? '再接続中…'
     : wsStatus === 'synchronizing' ? '同期中…' : '接続中…';
 
@@ -127,7 +130,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
             aria-expanded={quotaOpen}
             aria-haspopup="dialog"
             aria-controls={quotaOpen ? quotaPanelId : undefined}
-            aria-label={primaryPct !== null ? `利用枠: 選択モデルの残り ${primaryPct}%` : '利用枠'}
+            aria-label={primaryPct === null ? '利用枠'
+              : single?.scope === 'shared' ? `選択モデルが使う共有枠の残り ${primaryPct}%`
+                : `利用枠: 選択モデルの残り ${primaryPct}%`}
             title="アカウント別の利用枠を確認"
           >
             <GaugeIcon size={14} />
