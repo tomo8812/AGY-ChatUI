@@ -144,6 +144,19 @@ it('a real disconnect invalidates a wake before awaited native cleanup',async()=
     const d=wakes.create(userId,{clientTaskId:crypto.randomUUID(),chatId:chat.id,text:'予約済み',executeAt:now+1}).task;
     const disconnect=client.request('POST','/api/agy/disconnect',{});
     await entered.wait;
+    const activeGeneration=app.ctx.db.getAgyProfile(userId)?.updatedAt;
+    for (const [url,body] of [
+      ['/api/agy/login/start',{}],
+      ['/api/agy/api-key',{apiKey:'mock-concurrent-key'}],
+      ['/api/agy/disconnect',{}],
+    ] as const) {
+      const response=await client.request('POST',url,body);
+      expect(response).toMatchObject({status:409,data:{
+        error:'AGY_AUTH_CHANGE_IN_PROGRESS',
+        message:'Antigravityの認証設定を変更中です。完了後に再試行してください。',
+      }});
+    }
+    expect(app.ctx.db.getAgyProfile(userId)?.updatedAt).toBe(activeGeneration);
     expect((await client.request('POST','/api/task-wakes',{clientTaskId:crypto.randomUUID(),chatId:chat.id,text:'切替中',executeAt:Date.now()+60000})).status).toBe(403);
     now++; wakes.start();
     await vi.waitFor(()=>expect(wakes.get(userId,d.id)?.status).toBe('needs_attention'));

@@ -19,12 +19,19 @@ interface ActiveLoginFlow {
   accountLabel: string | null;
 }
 
+export class AgyBindingBusyError extends Error {
+  constructor() {
+    super('Antigravityの認証設定を変更中です。完了後に再試行してください。');
+    this.name = 'AgyBindingBusyError';
+  }
+}
+
 export class AgyAuthManager {
   private readonly flows = new Map<string, ActiveLoginFlow>();
   private readonly bindingChanges = new Set<string>();
 
   private async changeBinding<T>(userId: string, status: 'pending_login'|'unauthenticated', work: () => Promise<T>): Promise<T> {
-    if (this.bindingChanges.has(userId)) throw new Error('Antigravityの認証設定を変更中です。完了後に再試行してください。');
+    if (this.bindingChanges.has(userId)) throw new AgyBindingBusyError();
     this.bindingChanges.add(userId);
     try {
       // Invalidate the old binding before waiting on processes, changing secrets, or probing ACP.
