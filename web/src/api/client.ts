@@ -112,7 +112,35 @@ interface CreateChatResponse {
   builtinReadinessError?: BuiltinReadinessErrorInfo | null;
 }
 
+export interface TaskWake {
+  id: string;
+  chatId: string;
+  text: string;
+  executeAt: number;
+  createdAt: number;
+  status: 'pending' | 'admitted' | 'cancelled' | 'expired' | 'needs_attention';
+  runId: string | null;
+  runStatus?: string | null;
+  errorMessage?: string | null;
+}
+
+export interface CreateTaskWake {
+  clientTaskId: string;
+  chatId: string;
+  executeAt: number;
+  text: string;
+}
+
 export const api = {
+  listTaskWakes: (signal?: AbortSignal) =>
+    apiFetch<{ tasks: TaskWake[] }>('/api/task-wakes', { signal }),
+
+  createTaskWake: (body: CreateTaskWake) =>
+    apiFetch<{ task: TaskWake }>('/api/task-wakes', { method: 'POST', body }),
+
+  cancelTaskWake: (id: string) =>
+    apiFetch<{ task: TaskWake }>(`/api/task-wakes/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+
   bootstrap: () => apiFetch<BootstrapResponse>('/api/auth/bootstrap'),
   getSyncSnapshot: (chatId: string | null, signal?: AbortSignal) => {
     const query = new URLSearchParams();

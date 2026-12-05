@@ -569,6 +569,7 @@ interface WorkerInstance {
 
 export class AcpClientManager {
   private readonly workers = new Map<string, WorkerInstance>();
+  private closing = false;
   private readonly connecting = new Map<string, Promise<WorkerInstance>>();
   // Live notification snapshots are scoped to the owning bridge and exact native session.
   // Do not rebuild approval data from persisted transcript rows or another native session.
@@ -666,7 +667,12 @@ export class AcpClientManager {
   }
 
   async shutdown(): Promise<void> {
+    this.closing = true;
     clearInterval(this.cleanupTimer);
+    // Already-admitted turns may still be starting a child outside the live-workers map.
+    // Stop existing workers to release waits, join in-flight startups, then stop any late arrival.
+    await Promise.allSettled([...this.workers.keys()].map((k) => this.stopWorkerByKey(k)));
+    await Promise.allSettled([...this.connecting.values()]);
     await Promise.allSettled([...this.workers.keys()].map((k) => this.stopWorkerByKey(k)));
     await Promise.allSettled(this.workspaceHandoffs.values());
     await Promise.allSettled([...this.backgroundProjectors.values()].flatMap((work) => [...work]));
@@ -682,8 +688,15 @@ export class AcpClientManager {
 
   async stopAllForUser(userId: string): Promise<void> {
     this.invalidateUserOptionsCache(userId);
-    const keys = [...this.workers.values()].filter((w) => w.userId === userId).map((w) => w.key);
-    await Promise.allSettled(keys.map((k) => this.stopWorkerByKey(k)));
+    const keys = new Set([...this.workers.keys(), ...this.connecting.keys()].filter(k => k.startsWith(userId+':')));
+    await Promise.allSettled([...keys].map(async key => {
+      const starting = this.connecting.get(key);
+      await this.stopWorkerByKey(key);
+      if (starting) {
+        await starting.catch(()=>{});
+        await this.stopWorkerByKey(key);
+      }
+    }));
   }
 
   async stopIdleWorkersForUser(userId: string): Promise<void> {
@@ -1200,9 +1213,10 @@ export class AcpClientManager {
     }
   }
 
-  async ensureSessionOptions(userId: string, chatId: string): Promise<ParsedSessionOptions> {
+  async ensureSessionOptions(userId: string, chatId: string, signal?: AbortSignal): Promise<ParsedSessionOptions> {
     const chat = this.db.getChat(userId, chatId);
-    const worker = await this.getOrStartWorker(userId, chatId);
+    const worker = await this.getOrStartWorker(userId, chatId, signal);
+    signal?.throwIfAborted();
     if (worker.parsedOptions.configOptions.length > 0) {
       this.cacheUserOptions(userId, worker.parsedOptions);
     }
@@ -1523,6 +1537,7 @@ export class AcpClientManager {
     attachments: AttachmentRef[];
     assistantMessageId: string;
     abortSignal: AbortSignal;
+    assertDispatchAllowed?: () => void;
   }): Promise<{ stopReason: PromptResponse['stopReason']; workspaceHandoff: Promise<void> }> {
     const chat = this.db.getChat(params.userId, params.chatId);
     if (!chat) throw new Error('Chat not found');
@@ -1535,6 +1550,7 @@ export class AcpClientManager {
     let worker: WorkerInstance;
     do {
       worker = await this.getOrStartWorker(params.userId, params.chatId, params.abortSignal);
+      params.assertDispatchAllowed?.();
       if (worker.userId !== params.userId || !worker.acpSessionId) {
         throw new Error('ACP session mismatch or unavailable');
       }
@@ -1555,6 +1571,7 @@ export class AcpClientManager {
       worker.needsConfigReload || worker.mcpConfigEpoch !== this.getExpectedMcpConfigEpoch(params.userId, params.chatId)
     );
     // Nothing below this check awaits before the native request is sent.
+    params.assertDispatchAllowed?.();
     this.assertWorkerBuiltins(worker);
 
     const beforeSkillsSig = captureWorkspaceSkillsSignature(chat.workspaceDir);
@@ -1840,6 +1857,8 @@ export class AcpClientManager {
   ): Promise<WorkerInstance> {
     const key = `${userId}:${chatId}`;
     while (true) {
+      if (this.closing) throw new Error('サーバーは終了処理中です。');
+      abortSignal?.throwIfAborted();
       this.assertProjectMirrorReady(userId, chatId);
       if (this.isWorkspaceRecoveryBlocked(userId, chatId)) throw workspaceRecoveryError();
       const existing = this.workers.get(key);
@@ -1902,6 +1921,7 @@ export class AcpClientManager {
   }
 
   private async startWorker(userId: string, chatId: string, replacement?: SessionReplacement): Promise<WorkerInstance> {
+    if (this.closing) throw new Error('サーバーは終了処理中です。');
     const startMcpConfigEpoch = this.getExpectedMcpConfigEpoch(userId, chatId);
     const profile = this.db.getAgyProfile(userId);
     if (!profile || profile.authStatus !== 'authenticated') {

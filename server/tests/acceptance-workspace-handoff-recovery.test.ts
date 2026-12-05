@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -148,3 +149,40 @@ for (const pauseAfter of [0, 1]) {
     }
   }, 30_000);
 }
+
+
+it('[T01] a scheduled prompt already received by ACP is never redelivered after SIGKILL', async () => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(),'agy-scheduled-crash-'));
+  const initial = startProcess(dataRoot,99);
+  let restarted: ReturnType<typeof startProcess> | undefined;
+  try {
+    const before = await login((await initial.waitMarker('ready')).baseUrl);
+    const created = await before.request<{chat:{id:string;workspaceDir:string}}>('POST','/api/chats',{title:'再起動'});
+    expect(created.status).toBe(201);
+    const {id:chatId,workspaceDir}=created.data.chat;
+    const id=randomUUID(), text='受領後に停止 [WAKE_CRASH_PROBE] [PERMISSION]';
+    const request={clientTaskId:id,chatId,text,executeAt:Date.now()+1000};
+    expect((await before.request('POST','/api/task-wakes',request)).status).toBe(201);
+    type View = {tasks:Array<{id:string;runId:string;status:string;runStatus:string;errorMessage?:string}>};
+    const read = async(c:TestApiClient) => (await c.request<View>('GET','/api/task-wakes')).data.tasks.find(t=>t.id===id)!;
+    await expect.poll(async()=>(await read(before)).runStatus,{timeout:8000}).toBe('awaiting_permission');
+    const runId=(await read(before)).runId;
+    const nativeReceipt=path.join(workspaceDir,'.wake-native-receipts');
+    expect(fs.readFileSync(nativeReceipt,'utf8')).toBe('received\n');
+    await stop(initial.child,'SIGKILL');
+    restarted=startProcess(dataRoot,-1);
+    const after=await login((await restarted.waitMarker('ready')).baseUrl);
+    expect(await read(after)).toMatchObject({runId,status:'admitted',runStatus:'error',errorMessage:expect.stringContaining('再起動')});
+    expect((await after.request('POST','/api/task-wakes',request)).status).toBe(200);
+    const barrier=randomUUID();
+    expect((await after.request('POST','/api/task-wakes',{clientTaskId:barrier,chatId,text:'再起動後の新規予約',executeAt:Date.now()+500})).status).toBe(201);
+    await expect.poll(async()=>(await after.request<View>('GET','/api/task-wakes')).data.tasks.find(t=>t.id===barrier)?.runStatus,{timeout:12000}).toBe('completed');
+    const chat=(await after.request<Detail>('GET','/api/chats/'+chatId)).data;
+    expect(chat.messages.filter(m=>m.role==='user').map(m=>m.contentText)).toEqual([text,'再起動後の新規予約']);
+    expect(fs.readFileSync(nativeReceipt,'utf8')).toBe('received\n');
+  } finally {
+    await stop(initial.child,'SIGKILL');
+    await stop(restarted?.child,'SIGKILL');
+    fs.rmSync(dataRoot,{recursive:true,force:true});
+  }
+},30000);

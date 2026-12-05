@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { hashPassword } from '../src/auth/password.js';
-import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, seedAuthenticatedMockProfile, TestApiClient } from './helpers/test-harness.js';
 
 const password = 'password123';
 type Artifact = { id: string; revision: number; sourceArtifactId?: string; sourceBaseRevision?: number };
@@ -234,7 +234,7 @@ it('[U01] a released v1.11.0 user reopens original chat and project data, edits,
     try {
       db.exec(fs.readFileSync(new URL('./fixtures/v1.11.0-artifact-schema.sql', import.meta.url), 'utf8'));
       expect(db.prepare(
-        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('artifact_commit_journal', 'ai_edit_requests')",
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('artifact_commit_journal', 'ai_edit_requests', 'task_wakes')",
       ).all()).toEqual([]);
       db.prepare("INSERT INTO users (id, username, display_name, password_hash, created_at, updated_at) VALUES (?, ?, 'Released user', ?, 1, 1)")
         .run(userId, 'releaseowner', hash);
@@ -279,6 +279,15 @@ it('[U01] a released v1.11.0 user reopens original chat and project data, edits,
     await expectContent(client, projectFile.artifactId, projectBytes);
     const edited = await client.request('POST', fileRoute(artifactId) + '/edit', editBody(1, 'Edited after upgrade\n'));
     expect(edited).toMatchObject({ status: 200, data: { artifact: { id: artifactId, revision: 2 } } });
+    // The released artifact fixture omits AGY auth; install only a fixture profile.
+    app.ctx.db.db.prepare('INSERT INTO agy_profiles(user_id,profile_dir,updated_at) VALUES (?,?,?)')
+      .run(userId, path.join(dataRoot, 'profiles', userId), Date.now());
+    seedAuthenticatedMockProfile(app.ctx, userId);
+    const taskId = randomUUID();
+    const scheduled = {clientTaskId:taskId, chatId, executeAt:Date.now()+10*60_000, text:'編集結果を確認してください。'};
+    expect(await client.request('POST', '/api/task-wakes', scheduled)).toMatchObject({
+      status:201, data:{task:{id:taskId,chatId,status:'pending'}},
+    });
     await app.ctx.shutdown();
     app = undefined;
 
@@ -290,6 +299,12 @@ it('[U01] a released v1.11.0 user reopens original chat and project data, edits,
       project: { id: projectId, files: [{ id: fileId, artifactId: projectFile.artifactId }] },
     });
     await expectContent(client, projectFile.artifactId, projectBytes);
+    expect(await client.request('GET', '/api/task-wakes')).toMatchObject({
+      status:200, data:{tasks:[{id:taskId,chatId,status:'pending',executeAt:scheduled.executeAt}]},
+    });
+    expect(await client.request('POST', '/api/task-wakes/'+taskId+'/cancel')).toMatchObject({
+      status:200, data:{task:{id:taskId,chatId,status:'cancelled'}},
+    });
   } finally {
     await app?.ctx.shutdown();
     fs.rmSync(dataRoot, { recursive: true, force: true });

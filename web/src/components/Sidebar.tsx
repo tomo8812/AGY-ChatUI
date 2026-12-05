@@ -184,6 +184,7 @@ interface SidebarProps {
   onOpenSkills: () => void;
   onOpenMcp?: () => void;
   onOpenSettings: () => void;
+  onOpenTasks: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = React.memo(({
@@ -203,6 +204,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onOpenSkills,
   onOpenMcp,
   onOpenSettings,
+  onOpenTasks,
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
@@ -393,6 +395,15 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             setSearchOpen(true);
           }}>
           <span className="sidebar-nav-left"><SearchIcon size={16}/><span>履歴を検索</span></span>
+        </button>
+
+        <button type="button" className="sidebar-nav-btn" aria-haspopup="dialog" onClick={onOpenTasks}>
+          <span className="sidebar-nav-left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5h3.5"/>
+            </svg>
+            <span>タスク</span>
+          </span>
         </button>
 
         <div className="sidebar-scroll">

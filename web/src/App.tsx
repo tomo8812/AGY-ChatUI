@@ -19,6 +19,7 @@ import { HeaderBar } from './components/HeaderBar';
 import { ProjectModal } from './components/ProjectModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { TasksDialog } from './components/TasksDialog';
 import { SkillsModal } from './components/SkillsModal';
 import { McpModal } from './components/McpModal';
 import { triggerHaptic } from './utils/haptics';
@@ -412,6 +413,7 @@ export const App: React.FC = () => {
   const [wsClientId, setWsClientId] = useState<string>('local');
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [skillsModalScope, setSkillsModalScope] = useState<'global' | 'workspace' | null>(null);
   const [mcpModalMode, setMcpModalMode] = useState<'global' | 'chat' | null>(null);
   const [skillsState, setSkillsState] = useState<{
@@ -1848,6 +1850,7 @@ export const App: React.FC = () => {
       setPreferences(null);
       setPendingElicitations([]);
       setSettingsOpen(false);
+      setTasksOpen(false);
       clearStopRequests();
       clearAllViewerCaches();
       setViewerArtifact(null);
@@ -2729,6 +2732,7 @@ export const App: React.FC = () => {
   const handleOpenMcp = useCallback(() => setMcpModalMode('global'), []);
   const handleOpenChatMcp = useCallback(() => setMcpModalMode('chat'), []);
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
+  const handleOpenTasks = useCallback(() => setTasksOpen(true), []);
   const handleRefreshQuota = useCallback(() => {
     void triggerQuotaRefresh(false);
   }, [triggerQuotaRefresh]);
@@ -2791,6 +2795,7 @@ export const App: React.FC = () => {
     setChats([]);
     setProjects([]);
     setSettingsOpen(false);
+    setTasksOpen(false);
     const refreshed = await api.bootstrap().catch(() => null);
     if (refreshed && (!userIdRef.current || userIdRef.current === ownerId)) {
       setBootstrapMeta({
@@ -2879,6 +2884,7 @@ export const App: React.FC = () => {
         onOpenSkills={handleOpenSkills}
         onOpenMcp={user.role === 'admin' ? handleOpenMcp : undefined}
         onOpenSettings={handleOpenSettings}
+        onOpenTasks={handleOpenTasks}
       />
 
       <main className="main-pane">
@@ -2978,6 +2984,19 @@ export const App: React.FC = () => {
 
         </div>
       </main>
+
+      <TasksDialog
+        key={user.id}
+        open={tasksOpen}
+        chats={chats}
+        activeChatId={activeChatId}
+        onClose={() => setTasksOpen(false)}
+        onOpenChat={(id) => {
+          setTasksOpen(false);
+          setSidebarMobileOpen(false);
+          handleSelectChat(id);
+        }}
+      />
 
       {settingsOpen && preferences && (
         <SettingsModal

@@ -7,15 +7,25 @@ export const required = {
   browser: [
     'C01', 'C02', 'C03', 'C04', 'C05', 'C08', 'C09', 'C10', 'C11', 'C13', 'C14',
     'A01', 'A02', 'A03', 'A04', 'A06', 'W01', 'W02', 'W03', 'W04',
-    'S01', 'S02', 'S03', 'K01', 'K02', 'M02', 'M03', 'R01', 'P01', 'U02', 'B01',
+    'S01', 'S02', 'S03', 'K01', 'K02', 'M02', 'M03', 'R01', 'P01', 'U02', 'B01', 'T01',
   ],
-  server: ['C06', 'C07', 'C12', 'A04', 'A05', 'W04', 'S04', 'M01', 'P01', 'U01', 'B01'],
+  server: ['C06', 'C07', 'C12', 'A04', 'A05', 'W04', 'S04', 'M01', 'P01', 'U01', 'B01', 'T01'],
 };
 
 // Layer-specific expectations: each distinct branch must be present in the
 // report, not merely one passing test bearing the same scenario ID.
 export const requiredSubcases = {
   browser: {
+    T01: [
+      'a user reserves a prompt from the task panel and cancels only the reservation',
+      'pre-admission restart and duplicate client request produce a single native turn',
+      'another account cannot list, cancel, or reserve against someone else’s chat',
+      'a new draft without a chat never chooses an unrelated reservation target',
+      'switching chats preserves the reservation draft and its original target',
+      'an admitted scheduled turn still waits for the native permission decision',
+      'a lost reservation receipt is retried without duplicating the scheduled task',
+      'an old scheduled prompt does not follow a switched AGY account',
+    ],
     B01: [
       'failed built-in startup preserves draft through real-time recovery and retries the same chat',
       'an unsuccessful first send keeps the new chat and does not enqueue until ready',
@@ -77,6 +87,10 @@ export const requiredSubcases = {
     ],
   },
   server: {
+    T01: [
+      'a scheduled prompt already received by ACP is never redelivered after SIGKILL',
+      'shutdown joins an admitted wake starting a real child and never sends its prompt after stop',
+    ],
     B01: [
       'reports missing packaged skills at creation and reload, and admits the same chat after repair',
       'does not launch with an invisible rule or overwrite neighboring rules; retry restores the same native session',

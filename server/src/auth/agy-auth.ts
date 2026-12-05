@@ -21,6 +21,18 @@ interface ActiveLoginFlow {
 
 export class AgyAuthManager {
   private readonly flows = new Map<string, ActiveLoginFlow>();
+  private readonly bindingChanges = new Set<string>();
+
+  private async changeBinding<T>(userId: string, status: 'pending_login'|'unauthenticated', work: () => Promise<T>): Promise<T> {
+    if (this.bindingChanges.has(userId)) throw new Error('Antigravityの認証設定を変更中です。完了後に再試行してください。');
+    this.bindingChanges.add(userId);
+    try {
+      // Invalidate the old binding before waiting on processes, changing secrets, or probing ACP.
+      this.db.updateAgyProfile(userId, {authStatus:status});
+      return await work();
+    } finally { this.bindingChanges.delete(userId); }
+  }
+
 
   constructor(
     private readonly config: AppConfig,
@@ -57,6 +69,10 @@ export class AgyAuthManager {
     const profile = this.db.getAgyProfile(userId);
     if (!profile) throw new Error('Antigravity profile missing for user');
 
+    return this.changeBinding(userId,'pending_login',() => this.startLogin(userId,opts,profile));
+
+  }
+  private async startLogin(userId: string, opts: {accountLabel?:string|null}, profile: AgyProfile): Promise<AgyLoginFlowState> {
     // Cancel any stale in-progress login flow for this user
     if (this.flows.has(userId)) {
       await this.cancelLogin(userId);
@@ -175,6 +191,7 @@ export class AgyAuthManager {
       state.status = 'verifying';
       emitProgress();
       const probe = await this.acp.verifyProfileViaOfficialAcp(userId, probeDir);
+      if (this.flows.get(userId) !== flow) return; // a later disconnect/rebind superseded this probe
       if (probe.authenticated) {
         state.status = 'succeeded';
         const nextProfile = this.db.updateAgyProfile(userId, {
@@ -301,6 +318,11 @@ export class AgyAuthManager {
     const cleanKey = apiKey.trim();
     if (!cleanKey) throw new Error('APIキーが空です');
 
+    return this.changeBinding(userId,'pending_login',()=>this.replaceApiKey(userId,profile,cleanKey,accountLabel));
+  }
+
+  private async replaceApiKey(userId: string, profile: AgyProfile, cleanKey: string, accountLabel?: string|null): Promise<AgyProfile> {
+    await this.cancelLogin(userId);
     await this.acp.stopAllForUser(userId);
     const encrypted = encryptSmallSecret(cleanKey, this.config.sessionSecret);
     this.db.updateAgyProfile(userId, {
@@ -336,6 +358,10 @@ export class AgyAuthManager {
   }
 
   async disconnectAgyProfile(userId: string): Promise<AgyProfile> {
+    return this.changeBinding(userId,'unauthenticated',()=>this.disconnect(userId));
+  }
+
+  private async disconnect(userId: string): Promise<AgyProfile> {
     await this.cancelLogin(userId);
     await this.acp.stopAllForUser(userId);
 

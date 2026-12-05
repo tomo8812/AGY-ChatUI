@@ -349,6 +349,11 @@ function runAcpServer(): void {
     })
     .onRequest(methods.agent.session.new, async ({ params, client }) => {
       requireAuthenticated();
+      const holdStartup = path.join(params.cwd,'.wake-hold-session-start');
+      if (fs.existsSync(holdStartup)) {
+        fs.writeFileSync(path.join(params.cwd,'.wake-starting-pid'),String(process.pid));
+        while (fs.existsSync(holdStartup)) await delay(20);
+      }
       if (fs.existsSync(path.join(params.cwd, '.acceptance-reject-session-new'))) {
         throw new RequestError(-32002, 'Mock ACP refused project context replacement');
       }
@@ -509,6 +514,10 @@ function runAcpServer(): void {
       }
       const promptText = textParts.join('\n').trim();
       state.history.push(promptText);
+      // Independent, process-durable observer at the mock native session/prompt boundary.
+      if (promptText.includes('[WAKE_CRASH_PROBE]')) {
+        fs.appendFileSync(path.join(state.cwd,'.wake-native-receipts'), 'received\n', {mode:0o600});
+      }
 
       const sendUpdate = async (update: Parameters<AgentContext['notify']>[1]) => {
         await ctx.client.notify(methods.client.session.update, update as never);

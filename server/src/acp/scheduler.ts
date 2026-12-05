@@ -24,6 +24,7 @@ interface QueuedTurnJob {
   attachments: AttachmentRef[];
   abortController: AbortController;
   enqueuedAt: number;
+  assertDispatchAllowed?: () => void;
 }
 
 export function projectContextRefreshError(): ArtifactError {
@@ -43,6 +44,9 @@ export class ExecutionScheduler {
   private readonly activeByUser = new Map<string, number>();
   private lastScheduledUserIndex = 0;
   private closing = false;
+  private readonly executing = new Set<Promise<void>>();
+
+  async drainStarted(): Promise<void> { await Promise.allSettled(this.executing); }
 
   constructor(
     private readonly config: AppConfig,
@@ -92,7 +96,8 @@ export class ExecutionScheduler {
     userText: string;
     attachments: AttachmentRef[];
     clientMessageId?: string | null;
-    persistWithMessage?: (messageId: string) => SyncEventEnvelope;
+    assertDispatchAllowed?: () => void;
+    persistWithMessage?: (messageId: string, runId: string) => SyncEventEnvelope | undefined;
   }): {
     userMessage: MessageRecord;
     assistantMessage: MessageRecord;
@@ -185,7 +190,7 @@ export class ExecutionScheduler {
         },
       });
 
-      relatedEvent = params.persistWithMessage?.(userMessageId);
+      relatedEvent = params.persistWithMessage?.(userMessageId, runId);
       this.db.db.exec('COMMIT;');
     } catch (error) {
       this.db.db.exec('ROLLBACK;');
@@ -204,6 +209,7 @@ export class ExecutionScheduler {
       attachments: params.attachments,
       abortController: new AbortController(),
       enqueuedAt: now,
+      assertDispatchAllowed: params.assertDispatchAllowed,
     };
 
     this.queue.push(job);
@@ -389,12 +395,14 @@ export class ExecutionScheduler {
       payload: { run, message: msg },
     });
 
-    void this.runAsync(job);
+    const running = this.runAsync(job).finally(() => this.executing.delete(running));
+    this.executing.add(running);
   }
 
   private async runAsync(job: QueuedTurnJob): Promise<void> {
     let workspaceHandoff: Promise<void> | undefined;
     try {
+      job.assertDispatchAllowed?.();
       const result = await this.acp.executeTurn({
         userId: job.userId,
         chatId: job.chatId,
@@ -403,6 +411,7 @@ export class ExecutionScheduler {
         attachments: job.attachments,
         assistantMessageId: job.assistantMessageId,
         abortSignal: job.abortController.signal,
+        assertDispatchAllowed: job.assertDispatchAllowed,
       });
       workspaceHandoff = result.workspaceHandoff;
 
@@ -454,10 +463,10 @@ export class ExecutionScheduler {
               ? err.code
               : undefined;
       const preserveUnsent =
-        !isCancelled &&
+        !isCancelled && !job.assertDispatchAllowed &&
         (err instanceof SessionRestoreError || err instanceof AttachmentPrepareError || err instanceof BuiltinReadinessError);
 
-      if (!isCancelled && err instanceof BuiltinReadinessError) {
+      if (!isCancelled && (err instanceof BuiltinReadinessError || (err instanceof ArtifactError && err.code === 'TASK_SCOPE_CHANGED'))) {
         // The local queue receipt remains idempotent, but this is not a native
         // user turn. Keep it visibly failed rather than a completed duplicate.
         const unsentMessage = this.db.updateMessage(job.userId, job.userMessageId, {
@@ -545,7 +554,7 @@ export class ExecutionScheduler {
         userId, chatId, runId: queued.runId, type: 'run.finished',
         payload: {
           run, message, nextActiveRun: this.db.getActiveRunForChat(userId, chatId),
-          errorCode: recovery.code, unsentInput: { text: queued.userText, attachments: queued.attachments },
+          errorCode: recovery.code, ...(!queued.assertDispatchAllowed ? {unsentInput: {text: queued.userText, attachments: queued.attachments}} : {}),
         },
       });
     }
