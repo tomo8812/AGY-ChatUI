@@ -274,3 +274,92 @@ for (const nativeAccepts of [true, false]) {
     }
   });
 }
+
+test('switching chats does not silently drop a setting change while another chat is saving', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  let release = () => {};
+  try {
+    const { userId, client } = await registerAndSeedAgy(app, username);
+    const titles = ['設定変更テスト A', '設定変更テスト B'];
+    const ids: string[] = [];
+    for (const title of titles) {
+      const created = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title });
+      expect(created.status).toBe(201);
+      const chatId = created.data.chat.id;
+      ids.push(chatId);
+      app.ctx.db.createMessage({ id: title, userId, chatId, role: 'user', contentText: title, status: 'completed' });
+    }
+    const [a, b] = ids;
+    await signIn(page, app.baseUrl + '/?chatId=' + a);
+    const trigger = page.locator('.effort-trigger-btn');
+    const change = async (key: 'End' | 'Home') => {
+      await expect(trigger).toContainText('思考: 中');
+      await trigger.click();
+      const slider = page.getByRole('slider', { name: '推論レベル (Effort)' });
+      await slider.focus();
+      await slider.press(key);
+    };
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let aRequested = false;
+    await page.route('**/api/chats/' + a, async route => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      aRequested = true;
+      await gate;
+      return route.continue();
+    });
+    await change('End');
+    await expect.poll(() => aRequested).toBe(true);
+    await page.keyboard.press('Escape');
+    const aDraft = '確定した思考レベルで送る本文';
+    const input = page.getByRole('textbox', { name: 'メッセージ', exact: true });
+    await input.fill(aDraft);
+    await expect(page.getByRole('button', { name: 'モデル・思考レベルを変更中', exact: true })).toBeDisabled();
+    if (!isMobile) await input.press('Enter');
+    await expect(input).toHaveValue(aDraft);
+    expect(app.ctx.db.listMessages(userId, a).filter(m => m.role === 'user')).toHaveLength(1);
+    const switchTo = async (title: string, chatId: string) => {
+      if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
+      await page.locator('.chat-item-main').filter({ hasText: title }).first().click();
+      await expect(page).toHaveURL(new RegExp('chatId=' + chatId));
+    };
+    await switchTo(titles[1], b);
+    await change('Home');
+    await expect(trigger).toContainText('思考: 低');
+    release();
+    await expect.poll(async () => (await client.request<{ chat: { effortValue: string } }>('GET', '/api/chats/' + a)).data.chat.effortValue).toBe('high');
+    await expect(trigger).toContainText('思考: 低');
+    expect((await client.request<{ chat: { effortValue: string } }>('GET', '/api/chats/' + b)).data.chat.effortValue).toBe('low');
+    await page.keyboard.press('Escape');
+    await switchTo(titles[0], a);
+    await expect(input).toHaveValue(aDraft);
+    await expect(trigger).toContainText('思考: 高');
+    await page.getByRole('button', { name: '送信', exact: true }).click();
+    await expect.poll(() => app.ctx.db.listMessages(userId, a).find(m => m.role === 'assistant')?.thoughtsText).toContain('effort=high');
+  } finally { release(); await app.cleanup(); }
+});
+
+test('keyboard focus stays in both model and effort panels and returns when dismissed', async ({ page }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    await registerAndSeedAgy(app, username);
+    await signIn(page, app.baseUrl);
+    const trigger = page.locator('.effort-trigger-btn');
+    await trigger.click();
+    const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
+    const checkLoop = async (dialog: ReturnType<typeof page.getByRole>) => {
+      for (const key of ['Shift+Tab', 'Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
+        await page.keyboard.press(key);
+        expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
+      }
+    };
+    await checkLoop(effort);
+    await effort.locator('.effort-level-switch-btn').click();
+    const model = page.getByRole('dialog', { name: 'モデル選択' });
+    await checkLoop(model);
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeHidden();
+    await expect(trigger).toBeFocused();
+  } finally { await app.cleanup(); }
+});

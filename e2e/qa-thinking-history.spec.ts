@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
-async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: boolean } = {}) {
+async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: boolean; verboseTools?: number; liveProgress?: boolean } = {}) {
   const app = await createTestServer({ installDocRuntime: 'off' });
   try {
     const account = await registerAndSeedAgy(app, 'thinking_history');
@@ -19,6 +19,22 @@ async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: bo
         thoughtsText: Array.from({length: 30}, (_, i) => '確認メモ ' + (i + 1)).join('\n\n'),
       });
     }
+    if (args.verboseTools) {
+      const toolCalls = Array.from({ length: args.verboseTools }, (_, i) => ({
+        toolCallId: 'batch-' + i, status: 'completed', kind: 'read', title: '記録 ' + (i + 1),
+        contentText: Array.from({ length: 30 }, (_, j) => '結果行 ' + (j + 1)).join('\n\n'),
+      }));
+      app.ctx.db.createMessage({
+        id: 'nested-user', userId: account.userId, chatId, role: 'user',
+        status: 'completed', createdAt: Date.now() - 30,
+        contentText: Array.from({ length: 38 }, (_, i) => '報告 ' + (i + 1)).join('\n'),
+      });
+      app.ctx.db.createMessage({
+        id: 'nested-assistant', userId: account.userId, chatId, role: 'assistant',
+        status: 'completed', contentText: '確認終了。', toolCalls,
+        activity: [...toolCalls.map(tool => ({ kind: 'tool' as const, toolCallId: tool.toolCallId })), { kind: 'content', offset: 0 }],
+      });
+    }
     if (args.toolOnly) {
       app.ctx.db.createMessage({
         id: 'tool-only-assistant', userId: account.userId, chatId, role: 'assistant',
@@ -28,12 +44,18 @@ async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: bo
         activity: [{ kind: 'tool', toolCallId: 'read-1' }, { kind: 'content', offset: 0 }],
       });
     }
+    if (args.liveProgress) {
+      app.ctx.db.createMessage({
+        id: 'live-progress', userId: account.userId, chatId, role: 'assistant',
+        status: 'completed', contentText: '前の応答。',
+      });
+    }
     await page.goto(app.baseUrl + '/?chatId=' + chatId);
     await page.getByLabel('ユーザー名').fill('thinking_history');
     await page.getByLabel('パスワード').fill('password123');
     await page.getByRole('button', { name: 'ログイン', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'メッセージ', exact: true })).toBeVisible();
-    return app;
+    return Object.assign(app, { scenarioAccount: account, scenarioChatId: chatId });
   } catch (e) {
     await app.cleanup();
     throw e;
@@ -116,5 +138,73 @@ test('completed work with a tool and no native thoughts does not invent thoughts
     await expect(page.getByText('項目を読み取りました。')).toBeVisible();
     await expect(panel.locator('.activity-thoughts')).toHaveCount(0);
     await expect(page.locator('.activity-current-preview')).toHaveCount(0);
+  } finally { await app.cleanup(); }
+});
+
+for (const count of [1, 18]) {
+  test(`opening ${count === 1 ? 'a tool result' : 'the list of many tools'} keeps the clicked row in place`, async ({ page }) => {
+    const app = await scenario(page, { verboseTools: count });
+    try {
+      const scroll = page.locator('.messages-scroll');
+      const panel = scroll.locator('.message-activity');
+      await panel.locator(':scope > summary').click();
+      const group = panel.locator('.activity-tools');
+      const groupSummary = group.locator(':scope > summary');
+      if (count === 1) await groupSummary.click();
+      const chosen = count === 1 ? group.getByRole('button', { name: '記録 1', exact: true }) : groupSummary;
+      await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(3);
+      await expect(chosen).toBeInViewport();
+      const before = (await chosen.boundingBox())!.y;
+      await chosen.click();
+      const positions = await chosen.evaluate(async el => {
+        const y: number[] = [];
+        for (let i = 0; i < 6; i++) {
+          await new Promise<void>(done => requestAnimationFrame(() => done()));
+          y.push(el.getBoundingClientRect().top);
+        }
+        return y;
+      });
+      expect(Math.max(...positions.map(y => Math.abs(y - before)))).toBeLessThan(3);
+      await expect(group.getByText(count === 1 ? '結果行 1' : '記録 1', {exact: true})).toBeVisible();
+    } finally { await app.cleanup(); }
+  });
+}
+
+test('the first answer chunk and completion do not move a reader inside live thoughts', async ({ page }) => {
+  const app = await scenario(page, { liveProgress: true });
+  const { userId } = app.scenarioAccount;
+  const chatId = app.scenarioChatId;
+  try {
+    await expect(page.getByText('前の応答。')).toBeVisible();
+    const thoughtText = Array.from({ length: 75 }, (_, i) => '進捗メモ ' + (i + 1)).join('\n\n');
+    const show = (patch: Parameters<typeof app.ctx.db.updateMessage>[2]) => {
+      const message = app.ctx.db.updateMessage(userId, 'live-progress', patch);
+      expect(message).not.toBeNull();
+      app.ctx.hub.emitDurable({ userId, chatId, type: 'message.updated', payload: { message } });
+    };
+    const thoughts = [{ kind: 'thoughts' as const, offset: 0 }];
+    show({ status: 'streaming', thoughtsText: thoughtText, contentText: '', activity: thoughts });
+    const preview = page.locator('.activity-current-preview');
+    const marker = preview.getByText('進捗メモ 42', { exact: true });
+    const scroll = page.locator('.messages-scroll');
+    const jump = page.getByRole('button', { name: '最新へ' });
+    await expect(marker).toBeVisible();
+    await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(3);
+    await marker.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await expect(jump).toBeVisible();
+    const before = (await marker.boundingBox())!.y;
+    const activity = [...thoughts, { kind: 'content' as const, offset: 0 }];
+    show({ status: 'streaming', thoughtsText: thoughtText, contentText: '調査完了。', activity });
+    await expect(page.locator('.assistant-markdown')).toContainText('調査完了。');
+    await expect(marker).toBeInViewport();
+    expect(Math.abs((await marker.boundingBox())!.y - before)).toBeLessThan(3);
+    show({ status: 'completed', thoughtsText: thoughtText, contentText: '調査完了。結果です。', activity });
+    await expect(page.locator('.assistant-markdown')).toContainText('結果です。');
+    await expect(marker).toBeInViewport();
+    expect(Math.abs((await marker.boundingBox())!.y - before)).toBeLessThan(3);
+    await jump.click();
+    await expect(preview).toHaveCount(0);
+    await expect(page.locator('.assistant-markdown')).toBeInViewport();
   } finally { await app.cleanup(); }
 });

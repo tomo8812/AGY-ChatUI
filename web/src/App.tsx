@@ -2107,14 +2107,24 @@ export const App: React.FC = () => {
 
   // Don't present a requested change as the applied model/effort. The
   // native response and saved preference own those two different scopes.
-  const optionChangeRef = useRef<{ ownerId: string } | null>(null);
+  const optionChangesRef = useRef(new Map<string, object>());
+  const [pendingOptionScopes, setPendingOptionScopes] = useState<ReadonlySet<string>>(() => new Set());
   const changeOption = useCallback(async (change: { modelId: string } | { effortValue: string }) => {
     const ownerId = userIdRef.current;
-    if (!ownerId || optionChangeRef.current?.ownerId === ownerId) return;
-    const token = { ownerId };
-    optionChangeRef.current = token;
+    if (!ownerId) return;
     const chat = activeChatRef.current;
-    const stillOwner = () => userIdRef.current === ownerId && optionChangeRef.current === token;
+    // Different chats use different native sessions. Keep the single-flight
+    // guard per conversation (and one distinct slot for account defaults).
+    const scope = JSON.stringify([ownerId, chat?.id ?? null]);
+    const changes = optionChangesRef.current;
+    if (changes.has(scope)) {
+      setActionError('この設定を変更中です。完了してから、もう一度お試しください。');
+      return;
+    }
+    const token = {};
+    changes.set(scope, token);
+    setPendingOptionScopes(new Set(changes.keys()));
+    const stillOwner = () => userIdRef.current === ownerId && changes.get(scope) === token;
     const stillInContext = () => activeChatRef.current?.id === chat?.id;
     setActionError(null);
     try {
@@ -2153,7 +2163,10 @@ export const App: React.FC = () => {
         ? error.message
         : ('modelId' in change ? 'モデルの変更を保存できませんでした。' : '推論レベルの変更を保存できませんでした。'));
     } finally {
-      if (optionChangeRef.current === token) optionChangeRef.current = null;
+      if (changes.get(scope) === token) {
+        changes.delete(scope);
+        setPendingOptionScopes(new Set(changes.keys()));
+      }
     }
   }, [setBuiltinReadinessErrorForChat, acceptPreferences]);
   const handleChangeModelCb = useCallback((modelId: string) => changeOption({ modelId }), [changeOption]);
@@ -2221,6 +2234,9 @@ export const App: React.FC = () => {
       if (!ownerId) throw new Error('ログインしてください。');
       const switchSeq = chatSwitchSeqRef.current;
       const existingId = activeChatIdRef.current;
+      if (optionChangesRef.current.has(JSON.stringify([ownerId, existingId ?? null]))) {
+        throw new Error('モデル・思考レベルの変更が終わってから送信してください。');
+      }
       if (retry) {
         const stored = pendingSendStoreRef.current.get(ownerId)?.find((item) =>
           item.clientMessageId === retry.clientMessageId && item.chatId === existingId);
@@ -2860,6 +2876,7 @@ export const App: React.FC = () => {
             availableCommands={mergedAvailableCommands}
             selectedModelId={selectedModelId}
             selectedEffortValue={selectedEffortValue}
+            optionChangePending={pendingOptionScopes.has(JSON.stringify([user?.id, activeChatId ?? null]))}
             contextUsage={contextUsage}
             draftResetToken={draftResetToken}
             deletedDraftChats={deletedDraftChats}

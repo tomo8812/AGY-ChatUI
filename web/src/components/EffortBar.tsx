@@ -171,6 +171,11 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     }
   }, [open, isDesktop, view, updatePcPosition]);
 
+  const dismiss = useCallback(() => {
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  }, []);
+
   useEffect(() => {
     if (!open) {
       setDragRatio(null);
@@ -186,9 +191,19 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         if (view === 'model' && hasEffortOptions) {
           setView('effort');
         } else {
-          setOpen(false);
-          triggerRef.current?.focus();
+          dismiss();
         }
+      } else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const panel = panelRef.current;
+        if (!panel) return;
+        const controls = Array.from(panel.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), [tabindex="0"]',
+        )).filter(control => control.getClientRects().length > 0);
+        const focusedIndex = controls.findIndex(control => control === document.activeElement);
+        const next = focusedIndex < 0 ? (e.shiftKey ? controls.length - 1 : 0)
+          : (focusedIndex + (e.shiftKey ? -1 : 1) + controls.length) % controls.length;
+        e.preventDefault();
+        (controls[next] ?? panel).focus({ preventScroll: true });
       }
     };
     const onResize = () => {
@@ -200,7 +215,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
     };
-  }, [open, view, hasEffortOptions, isDesktop, updatePcPosition]);
+  }, [open, view, hasEffortOptions, isDesktop, updatePcPosition, dismiss]);
 
   useLayoutEffect(() => {
     if (!open || disabled) return;
@@ -463,7 +478,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
             <div
               className="effort-pc-backdrop"
               role="presentation"
-              onClick={() => setOpen(false)}
+              onClick={dismiss}
             >
               <div
                 ref={panelRef}
@@ -471,6 +486,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                 style={pcAnchorStyle}
                 role="dialog"
                 aria-modal="true"
+                tabIndex={-1}
                 aria-label={activeView === 'model' ? 'モデル選択' : '推論レベル (Effort)'}
                 onClick={(e) => e.stopPropagation()}
               >
@@ -508,7 +524,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               className="effort-overlay-backdrop"
               role="presentation"
               onClick={(e) => {
-                if (e.target === e.currentTarget) setOpen(false);
+                if (e.target === e.currentTarget) dismiss();
               }}
             >
               <div
@@ -516,6 +532,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                 className="effort-overlay-stage"
                 role="dialog"
                 aria-modal="true"
+                tabIndex={-1}
                 aria-label={activeView === 'model' ? 'モデル選択' : '推論レベル (Effort)'}
                 onClick={(e) => e.stopPropagation()}
               >
@@ -585,9 +602,11 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-busy={configuring || undefined}
+        aria-label={triggerText}
         title={scopeLabel ? `${scopeLabel}: ${triggerText}` : triggerText}
       >
-        <span className="effort-trigger-label">{triggerText}</span>
+        <span className="effort-trigger-label">{modelDisplayName}</span>
+        {committedLabel && <span className="effort-trigger-level">思考: {committedLabel}</span>}
         <ChevronIcon size={12} dir={open ? 'up' : 'down'} className="effort-level-chevron" />
       </button>
 

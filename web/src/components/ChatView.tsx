@@ -101,6 +101,7 @@ interface ChatViewProps {
   availableCommands?: AvailableCommandItem[];
   selectedModelId: string;
   selectedEffortValue: string;
+  optionChangePending?: boolean;
   contextUsage?: { used: number; size: number } | null;
   draftResetToken?: number;
   deletedDraftChats?: ReadonlySet<string>;
@@ -340,20 +341,37 @@ function toolSummary(tools: ToolCallItem[]): string {
   return [...counts].map(([label, count]) => `${label} ${count}件`).join(' · ');
 }
 
-const ToolActivity: React.FC<FileLinkProps & { tools: ToolCallItem[] }> = ({ tools, ...fileLinks }) => {
+type ActivityAnchor = (summary: HTMLElement) => (() => void) | undefined;
+
+function useActivityAnchor(onToggle: ActivityAnchor) {
+  const restore = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    restore.current?.();
+    restore.current = undefined;
+  });
+  return (summary: HTMLElement) => { restore.current = onToggle(summary); };
+}
+
+const ToolActivity: React.FC<FileLinkProps & { tools: ToolCallItem[]; onActivityToggle: ActivityAnchor }> = ({ tools, onActivityToggle, ...fileLinks }) => {
+  const [open, setOpen] = useState(false);
+  const captureAnchor = useActivityAnchor(onActivityToggle);
   const active = tools.findLast(toolIsActive);
   const Icon = toolIcon(tools[0].kind);
 
   return (
-    <details className="activity-tools">
-      <summary className="activity-summary">
+    <details className="activity-tools" open={open}>
+      <summary className="activity-summary" onClick={event => {
+        event.preventDefault();
+        captureAnchor(event.currentTarget);
+        setOpen(!open);
+      }}>
         {active ? <span className="owui-tool-spinner" aria-hidden="true" /> : <Icon size={15} />}
         <span className="truncate" title={active?.title}>
           {active ? `実行中 · ${active.subagentLabel || active.title}` : toolSummary(tools)}
         </span>
         <ChevronIcon size={13} dir="right" className="activity-chevron" />
       </summary>
-      <ToolCallsList toolCalls={tools} {...fileLinks} />
+      <ToolCallsList toolCalls={tools} onActivityToggle={onActivityToggle} {...fileLinks} />
     </details>
   );
 };
@@ -383,7 +401,8 @@ const ToolLocations: React.FC<FileLinkProps & { locations: ToolCallItem['locatio
   );
 };
 
-const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[] }> = React.memo(({ toolCalls, ...fileLinks }) => {
+const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[]; onActivityToggle: ActivityAnchor }> = React.memo(({ toolCalls, onActivityToggle, ...fileLinks }) => {
+  const captureAnchor = useActivityAnchor(onActivityToggle);
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
   if (!toolCalls || toolCalls.length === 0) return null;
 
@@ -415,7 +434,10 @@ const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[] }> = R
               type="button"
               className="owui-tool-head"
               disabled={!hasDetails}
-              onClick={() => setOpenIds((prev) => ({ ...prev, [tc.toolCallId]: !prev[tc.toolCallId] }))}
+              onClick={event => {
+                captureAnchor(event.currentTarget);
+                setOpenIds(prev => ({ ...prev, [tc.toolCallId]: !prev[tc.toolCallId] }));
+              }}
               aria-expanded={hasDetails ? isOpen : undefined}
             >
               {isRunning ? (
@@ -1248,7 +1270,8 @@ const MessageRow: React.FC<{
   onElicitationUpdated: (elicit: PendingElicitationRecord) => void;
   onResolveError: (msg: string) => void;
   onOpenLongPressMenu: (menu: LongPressMenuState) => void;
-  onActivityToggle: (summary: HTMLElement) => (() => void) | undefined;
+  onActivityToggle: ActivityAnchor;
+  holdLiveProgress: boolean;
   interactiveUi?: InteractiveUiContext;
 }> = React.memo(
   ({
@@ -1269,6 +1292,7 @@ const MessageRow: React.FC<{
     onResolveError,
     onOpenLongPressMenu,
     onActivityToggle,
+    holdLiveProgress,
     interactiveUi,
   }) => {
     const [messageCopyStatus, setMessageCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
@@ -1290,11 +1314,7 @@ const MessageRow: React.FC<{
     const failedTool = blocks.some(block => block.kind === 'tools' && block.tools.some(tool => tool.status === 'failed'));
     const [activityOpen, setActivityOpen] = useState(false);
     const [activityWasOpened, setActivityWasOpened] = useState(false);
-    const restoreActivityAnchorRef = useRef<(() => void) | undefined>(undefined);
-    useLayoutEffect(() => {
-      restoreActivityAnchorRef.current?.();
-      restoreActivityAnchorRef.current = undefined;
-    }, [activityOpen]);
+    const captureActivityAnchor = useActivityAnchor(onActivityToggle);
 
     const latestProgress = useMemo(() => {
       if (msg.status !== 'streaming') return undefined;
@@ -1306,6 +1326,13 @@ const MessageRow: React.FC<{
       return splitMarkdownWithDeclarativeUi(entry.text, { isStreaming: true })
         .every(segment => segment.kind === 'markdown') ? entry : undefined;
     }, [blocks, isWorking, msg.status]);
+    const lastShownProgress = useRef(latestProgress);
+    // Do not remove the paragraph a history reader is looking at just because
+    // the first answer chunk (or terminal state) arrived below it.
+    const shownProgress = !activityOpen
+      ? (holdLiveProgress ? lastShownProgress.current ?? latestProgress : latestProgress)
+      : undefined;
+    useLayoutEffect(() => { lastShownProgress.current = shownProgress; }, [shownProgress]);
     const activityLabel = syncNotice ? '作業の履歴' : isWorking ? '作業中' : '作業の履歴';
     const messageKey = getMessageKey(msg);
     const isUserMessage = msg.role === 'user';
@@ -1473,7 +1500,7 @@ const MessageRow: React.FC<{
             <details className="message-activity" open={activityOpen}>
               <summary className="activity-summary" onClick={(event) => {
                 event.preventDefault();
-                restoreActivityAnchorRef.current = onActivityToggle(event.currentTarget);
+                captureActivityAnchor(event.currentTarget);
                 setActivityOpen(!activityOpen);
                 if (!activityOpen) setActivityWasOpened(true);
               }}>
@@ -1488,6 +1515,7 @@ const MessageRow: React.FC<{
                       <ToolActivity
                         key={block.key}
                         tools={block.tools}
+                        onActivityToggle={onActivityToggle}
                         chatId={chatId}
                         onOpenArtifact={onOpenArtifact}
                         onResolveError={onResolveError}
@@ -1510,9 +1538,9 @@ const MessageRow: React.FC<{
             </details>
           )}
 
-          {latestProgress && !activityOpen && (
-            <div className={`activity-${latestProgress.kind} activity-current-preview`}>
-              <MarkdownContent content={latestProgress.text} chatId={chatId}
+          {shownProgress && (
+            <div className={`activity-${shownProgress.kind} activity-current-preview`}>
+              <MarkdownContent content={shownProgress.text} chatId={chatId}
                 messageStatus={msg.status} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError} />
             </div>
           )}
@@ -1681,6 +1709,7 @@ interface ChatComposerProps {
   optionsModelId?: string | null;
   effortOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
   currentEffortValue: string;
+  optionChangePending: boolean;
   contextUsage?: { used: number; size: number } | null;
   isRunBusy: boolean;
   activeRunId: string | null;
@@ -1731,6 +1760,7 @@ const ChatComposer = React.memo(
         optionsModelId,
         effortOptions,
         currentEffortValue,
+        optionChangePending,
         contextUsage,
         isRunBusy,
         activeRunId,
@@ -2095,18 +2125,19 @@ const ChatComposer = React.memo(
         upload.targetId === draftKey || (draftKey === '__new__' && upload.startsInNew && !upload.adopted && !upload.detachedDraft)
       ));
       const configBusy = sending || uploadingHere || isRunBusy;
-      const canSend = !(sending || uploadingHere || (!inputText.trim() && stagedAttachments.length === 0));
+      const canSend = !(sending || uploadingHere || optionChangePending || (!inputText.trim() && stagedAttachments.length === 0));
       const sameStop = Boolean(activeRunId && stopNotice?.runId === activeRunId);
       const canStopRun = isRunBusy && Boolean(activeRunId);
       const stopLocked = sameStop && stopNotice?.phase !== 'retry';
       const stopLabel = activeRunQueued ? '待機を取り消す' : '生成を停止';
       const showStopOnly = canStopRun && !hasDraft && !sending;
       const isFollowupSendMode = isRunBusy && (hasDraft || sending);
+      const sendLabel = optionChangePending ? 'モデル・思考レベルを変更中'
+        : isFollowupSendMode ? 'フォローアップとして送信' : '送信';
 
       const handleSubmit = async (e?: React.FormEvent) => {
         e?.preventDefault();
-        const trimmed = inputText.trim();
-        if ((!trimmed && stagedAttachments.length === 0) || sending || uploadingHere) return;
+        if (!canSend) return;
 
         // Dismiss the soft keyboard and show the submitted message
         textareaRef.current?.blur();
@@ -2705,10 +2736,10 @@ const ChatComposer = React.memo(
                       type="submit"
                       className={`send-btn ${isFollowupSendMode ? 'followup-btn' : ''}`}
                       disabled={!canSend}
-                      title={isFollowupSendMode ? 'フォローアップとして送信' : '送信'}
-                      aria-label={isFollowupSendMode ? 'フォローアップとして送信' : '送信'}
+                      title={sendLabel}
+                      aria-label={sendLabel}
                     >
-                      <SendIcon size={17} />
+                      {optionChangePending ? <span className="owui-tool-spinner" aria-hidden="true" /> : <SendIcon size={17} />}
                     </button>
                   )}
                 </div>
@@ -2755,6 +2786,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   availableCommands = [],
   selectedModelId,
   selectedEffortValue,
+  optionChangePending = false,
   contextUsage,
   draftResetToken = 0,
   deletedDraftChats,
@@ -3372,6 +3404,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 onElicitationUpdated={onElicitationUpdated}
                 onResolveError={handleResolveError}
                 onActivityToggle={handleActivityToggle}
+                holdLiveProgress={readingHistory && msg === lastMsg}
                 onOpenLongPressMenu={handleOpenLongPressMenu}
                 interactiveUi={interactiveUiContext}
               />
@@ -3417,6 +3450,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         optionsModelId={sessionOptions?.currentModelId}
         effortOptions={effortOptions}
         currentEffortValue={currentEffortValue}
+        optionChangePending={optionChangePending}
         contextUsage={contextUsage}
         isRunBusy={isRunBusy}
         activeRunId={activeRun?.id ?? null}

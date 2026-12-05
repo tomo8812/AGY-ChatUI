@@ -2229,8 +2229,11 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   color: #ffffff;
 }
 .effort-trigger-btn:disabled {
-  opacity: 0.45;
   cursor: not-allowed;
+}
+/* The setting is read-only during a turn, but its value is still useful. */
+.effort-trigger-btn:disabled > :not(.effort-trigger-level) {
+  opacity: 0.55;
 }
 .effort-dial-fixed {
   display: inline-flex;
@@ -2239,12 +2242,26 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   flex-shrink: 0;
 }
 .effort-trigger-label {
+  min-width: 0;
   font-weight: 600;
   white-space: nowrap;
   max-width: 190px;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
+}
+
+.effort-trigger-level {
+  flex: 0 0 auto;
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.effort-trigger-btn > .effort-level-chevron {
+  flex-shrink: 0;
 }
 
 @keyframes effortViewIn {
