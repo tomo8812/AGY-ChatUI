@@ -102,6 +102,8 @@ interface ChatViewProps {
   availableCommands?: AvailableCommandItem[];
   selectedModelId: string;
   selectedEffortValue: string;
+  modelIsSavedOnly?: boolean;
+  effortIsSavedOnly?: boolean;
   optionChangePending?: boolean;
   contextUsage?: { used: number; size: number } | null;
   draftResetToken?: number;
@@ -1704,6 +1706,8 @@ interface ChatComposerProps {
   optionsModelId?: string | null;
   effortOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
   currentEffortValue: string;
+  modelIsSavedOnly?: boolean;
+  effortIsSavedOnly?: boolean;
   optionChangePending: boolean;
   contextUsage?: { used: number; size: number } | null;
   isRunBusy: boolean;
@@ -1757,6 +1761,8 @@ const ChatComposer = React.memo(
         optionsModelId,
         effortOptions,
         currentEffortValue,
+        modelIsSavedOnly,
+        effortIsSavedOnly,
         optionChangePending,
         contextUsage,
         isRunBusy,
@@ -2344,6 +2350,7 @@ const ChatComposer = React.memo(
       const pickerScope = chatId ?? `draft:${draftResetToken}`;
       const [openPickerScope, setOpenPickerScope] = useState<string | null>(null);
       const pickerAvailable = effortOptions.length > 0 || modelOptions.length > 0;
+      const showPicker = pickerAvailable || Boolean(currentModelValue || currentEffortValue || chatId);
       const pickerOpen = pickerAvailable && openPickerScope === pickerScope;
       useEffect(() => {
         setOpenPickerScope(previous => previous === pickerScope && pickerAvailable ? previous : null);
@@ -2723,7 +2730,7 @@ const ChatComposer = React.memo(
                     onOpenChange={handleContextOpenChange}
                   />
 
-                  {pickerAvailable && (
+                  {showPicker && (
                     <EffortBar
                       key={pickerScope}
                       options={effortOptions}
@@ -2731,6 +2738,8 @@ const ChatComposer = React.memo(
                       modelOptions={modelOptions}
                       selectedModelId={currentModelValue}
                       optionsModelId={optionsModelId}
+                      modelIsSavedOnly={modelIsSavedOnly}
+                      effortIsSavedOnly={effortIsSavedOnly}
                       disabled={configBusy}
                       scopeLabel={chatId ? undefined : '新規チャットの既定'}
                       open={pickerOpen}
@@ -2811,6 +2820,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   availableCommands = [],
   selectedModelId,
   selectedEffortValue,
+  modelIsSavedOnly,
+  effortIsSavedOnly,
   optionChangePending = false,
   contextUsage,
   draftResetToken = 0,
@@ -3475,6 +3486,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         optionsModelId={sessionOptions?.currentModelId}
         effortOptions={effortOptions}
         currentEffortValue={selectedEffortValue}
+        modelIsSavedOnly={modelIsSavedOnly}
+        effortIsSavedOnly={effortIsSavedOnly}
         optionChangePending={optionChangePending}
         contextUsage={contextUsage}
         isRunBusy={isRunBusy}

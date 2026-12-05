@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy, TestApiClient } from '../server/tests/helpers/test-harness.js';
-import type { AgyLoginFlowState, QuotaBucket } from '../web/src/types.js';
+import type { AgyLoginFlowState, ParsedSessionOptions, QuotaBucket } from '../web/src/types.js';
 
 const username = 'qa_account_controls';
 
@@ -38,7 +38,7 @@ test('account usage never substitutes another model and labels known, stale, and
     const detail = page.getByRole('dialog', { name: '利用枠とアカウント状態' });
     const refresh = detail.getByRole('button', { name: '利用枠を更新' });
     await expect(detail).toContainText('Provider account group');
-    await expect(detail).toContainText('選択モデルの利用枠は未確認');
+    await expect(detail).toContainText('選択モデルの枠は未確認');
     await expect(detail).toContainText('13%');
     await expect(trigger).toHaveText('利用枠');
 
@@ -48,15 +48,15 @@ test('account usage never substitutes another model and labels known, stale, and
     buckets = [group, argon, shared];
     await refresh.click();
     await expect(trigger).toHaveText('共有枠 74%');
-    await expect(detail.locator('.quota-group-card').filter({ hasText: 'Gemini Models' }))
-      .toContainText('選択モデルが使う共有枠');
+    await expect(detail.locator('.quota-group-card').first()).toContainText('Gemini Models');
+    await expect(detail.locator('.quota-group-card').first().getByText('共有枠', { exact: true })).toHaveCount(1);
     await expect(detail.locator('.quota-group-card').filter({ hasText: 'Gemini 4 Argon' }))
-      .not.toContainText('選択モデルが使う共有枠');
+      .not.toContainText('共有枠');
 
     const weekly = { ...shared, model: 'Gemini Models · Weekly', windowLabel: 'Weekly' };
     buckets = [group, argon, shared, weekly];
     await refresh.click();
-    await expect(detail.getByText('選択モデルが使う共有枠', { exact: true })).toHaveCount(2);
+    await expect(detail.getByText('共有枠', { exact: true })).toHaveCount(1);
     await expect(trigger).toHaveText('利用枠');
 
     // The full human-readable model name is the same identity; other pools
@@ -64,20 +64,25 @@ test('account usage never substitutes another model and labels known, stale, and
     buckets = [group, shared, newWindow('Gemini 2.5 Pro', 72, future)];
     await refresh.click();
     await expect(trigger).toContainText('72%');
-    await expect(detail).toContainText('リセット予定');
-    await expect(detail).toContainText('取得時刻:');
-    await expect(detail).toContainText('選択中のモデル');
+    const selected = detail.locator('.quota-group-card').first();
+    await expect(selected).toContainText('72%');
+    await expect(selected).toContainText('回復');
+    await expect(selected.locator('time')).toHaveAttribute('datetime', future);
+    await expect(selected.getByText('選択中', { exact: true })).toHaveCount(1);
+    await expect(detail).not.toContainText(/取得時刻:|選択中のモデル:/);
 
     fail = true;
     await refresh.click();
     await expect(detail.getByRole('alert')).toContainText('利用枠を更新できませんでした');
-    await expect(detail).toContainText('前回の取得結果');
+    await expect(detail).toContainText('前回の値');
     await expect(trigger).toHaveText('利用枠');
 
     fail = false;
     buckets = [newWindow('gemini-2.5-pro', 0, new Date(Date.now() - 60 * 60_000).toISOString())];
     await refresh.click();
-    await expect(detail).toContainText('リセット後の残量は未確認');
+    await expect(detail).toContainText('回復後未確認');
+    await expect(detail.locator('.quota-pct')).not.toContainText('0%');
+    await expect(detail.locator('.quota-bar-track')).toHaveCount(0);
     await expect(trigger).toHaveText('利用枠');
   } finally {
     await app.cleanup();
@@ -638,8 +643,8 @@ test('a chat switch never displays the previous chat’s native model or effort'
     releaseB = delayedB.release;
     await switchTo('要約チャット');
     await expect.poll(delayedB.captured).toBe(true);
-    await expect(trigger).toContainText('Gemini 2.5 Flash');
-    await expect(trigger).not.toContainText(/Gemini 2\.5 Pro|思考: 高/);
+    await expect(trigger).toHaveAccessibleName('gemini-2.5-flash（保存値・未確認） · 思考: 低（保存値・未確認）');
+    await expect(trigger).toBeDisabled();
     releaseB();
     await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();
     await expect(trigger).toContainText('思考: 低');
@@ -648,8 +653,8 @@ test('a chat switch never displays the previous chat’s native model or effort'
     releaseA = delayedA.release;
     await switchTo('調査チャット');
     await expect.poll(delayedA.captured).toBe(true);
-    await expect(trigger).toContainText('Gemini 2.5 Pro');
-    await expect(trigger).not.toContainText(/Gemini 2\.5 Flash|思考: 低/);
+    await expect(trigger).toHaveAccessibleName('gemini-2.5-pro（保存値・未確認） · 思考: 高（保存値・未確認）');
+    await expect(trigger).toBeDisabled();
     await switchTo('要約チャット');
     await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();
     await expect(trigger).toContainText('思考: 低');
@@ -660,4 +665,77 @@ test('a chat switch never displays the previous chat’s native model or effort'
     await expect(trigger).toContainText('思考: 低');
     await expect(page.getByText('調査チャット の履歴',{exact:true})).toHaveCount(0);
   } finally { releaseA();releaseB();await app.cleanup(); }
+});
+""
+
+test('partial native configuration shows only the current chat’s saved fallbacks without inventing a slider selection', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    async function make(title: string, modelId: string, effortValue: string) {
+      const created = await client.request<{chat:{id:string}}>('POST', '/api/chats', {title, modelId, effortValue});
+      expect(created.status).toBe(201);
+      const chatId = created.data.chat.id;
+      app.ctx.db.createMessage({id:'partial-'+chatId,userId,chatId,role:'assistant',status:'completed',contentText:title+' の履歴'});
+      return chatId;
+    }
+    const a = await make('部分通知の調査', 'gemini-2.5-pro', 'high');
+    const b = await make('部分通知の要約', 'gemini-2.5-flash', 'low');
+    let configWrites = 0;
+    await page.route('**/api/chats/*', async route => {
+      const chatId = new URL(route.request().url()).pathname.split('/').at(-1);
+      if (chatId !== a && chatId !== b) return route.continue();
+      if (route.request().method() !== 'GET') {
+        if (route.request().method() === 'PATCH') configWrites++;
+        return route.continue();
+      }
+      const response = await route.fetch();
+      const payload = await response.json() as { sessionOptions: ParsedSessionOptions };
+      const native = payload.sessionOptions;
+      payload.sessionOptions = {
+        ...native,
+        currentModelId: chatId === a ? null : native.currentModelId,
+        currentEffortValue: null,
+        configOptions: native.configOptions.flatMap(option => {
+          if (option.id === native.modelOptionId) {
+            return [{ ...option, currentValue: chatId === a ? '' : option.currentValue,
+              options: option.options.filter(item => item.value === 'gemini-2.5-flash') }];
+          }
+          if (option.id === native.effortOptionId) {
+            return chatId === a ? [{ ...option, currentValue: '',
+              options: option.options.filter(item => item.value === 'low') }] : [];
+          }
+          return [option];
+        }),
+      };
+      await route.fulfill({ response, json: payload });
+    });
+    await signIn(page, app.baseUrl + '/?chatId=' + a);
+    await expect(page.getByText('部分通知の調査 の履歴', {exact:true})).toBeVisible();
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toHaveAccessibleName(/gemini-2.5-pro（保存値・未確認）.*思考: 高（保存値・未確認）/i);
+    await trigger.click();
+    const effort = page.getByRole('dialog', {name:'推論レベル (Effort)'});
+    await expect(effort.getByRole('slider')).toHaveCount(0);
+    await expect(effort.getByRole('button', {name:/^低/})).toBeVisible();
+    await effort.locator('.effort-level-switch-btn').click();
+    const models = page.getByRole('dialog', {name:'モデル選択'});
+    await expect(models.getByRole('option')).toHaveCount(1);
+    await expect(models.getByRole('option', {name:'Gemini 2.5 Flash'})).toHaveAttribute('aria-selected','false');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeHidden();
+
+    if (isMobile) await page.getByRole('button', {name:'メニューを開く',exact:true}).click();
+    await page.getByRole('button', {name:'部分通知の要約',exact:true}).click();
+    await expect(page.getByText('部分通知の要約 の履歴',{exact:true})).toBeVisible();
+    await expect(trigger).toHaveAccessibleName('Gemini 2.5 Flash · 思考: 低（保存値・未確認）');
+    await expect(trigger).not.toContainText('高');
+    await trigger.click();
+    await expect(models.getByRole('option', {name:'Gemini 2.5 Flash'})).toHaveAttribute('aria-selected','true');
+    await expect(models.getByRole('slider')).toHaveCount(0);
+    expect(configWrites).toBe(0);
+  } finally {
+    await app.cleanup();
+  }
 });

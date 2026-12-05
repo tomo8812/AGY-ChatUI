@@ -6,7 +6,6 @@ import type {
   SkillScope,
   SkillsListResponse,
   SkillSummary,
-  SkillTemplate,
 } from '../types';
 import { invalidateSkillFileCache, makeSkillFileCacheKey, skillFileCache } from '../utils/viewerCache';
 import { CloseIcon, FileIcon, PlusIcon, SparklesIcon, TrashIcon } from './Icons';
@@ -211,7 +210,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     [currentList]
   );
 
-  const openNewDraft = (tpl?: SkillTemplate) => {
+  const openNewDraft = () => {
     setError(null);
     setStatusNote(null);
     setSelectedDetail(null);
@@ -219,10 +218,10 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setShowNewFileBox(false);
     setEditorMode('new');
     setRawMode(false);
-    setSlug(tpl?.slug ?? '');
-    setName(tpl?.name ?? '');
-    setDescription(tpl?.description ?? '');
-    setInstructions(tpl?.instructions ?? '');
+    setSlug('');
+    setName('');
+    setDescription('');
+    setInstructions('');
     setDisableModelInvocation(false);
     setEnabled(true);
     setRawSkillMd('');
@@ -664,14 +663,14 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
         )}
 
         <div className={`skills-workspace ${embedded ? 'is-embedded' : ''} ${mobileShowEditor ? 'show-editor' : 'show-list'}`}>
-          {/* Left pane: Skill list & templates */}
+          {/* Left pane: Skill list */}
           <div className="skills-list-pane">
             <div className="skills-list-actions">
               <button
                 type="button"
                 className="btn btn-primary btn-sm btn-block"
                 disabled={!canUseCurrentScope}
-                onClick={() => openNewDraft()}
+                onClick={openNewDraft}
               >
                 <PlusIcon size={14} /> 新規スキルを作成
               </button>
@@ -724,28 +723,6 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
                     )}
                   </div>
                 ) : null}
-
-                {skillsData && skillsData.templates.length > 0 && (
-                  <div className="skills-templates-box">
-                    <div className="muted-xs" style={{ fontWeight: 600, marginBottom: 6 }}>
-                      テンプレートから追加
-                    </div>
-                    <div className="skills-template-grid">
-                      {skillsData.templates.map((tpl) => (
-                        <button
-                          key={tpl.slug}
-                          type="button"
-                          className="chip-btn"
-                          onClick={() => openNewDraft(tpl)}
-                          title={tpl.description}
-                        >
-                          <PlusIcon size={12} />
-                          <span>{tpl.name}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
             )}
           </div>

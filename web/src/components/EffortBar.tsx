@@ -10,6 +10,8 @@ interface EffortBarProps {
   modelOptions?: AcpSelectOption[];
   selectedModelId?: string;
   optionsModelId?: string | null;
+  modelIsSavedOnly?: boolean;
+  effortIsSavedOnly?: boolean;
   disabled?: boolean;
   scopeLabel?: string;
   open: boolean;
@@ -64,6 +66,8 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   modelOptions = [],
   selectedModelId = '',
   optionsModelId,
+  modelIsSavedOnly = false,
+  effortIsSavedOnly = false,
   disabled = false,
   scopeLabel,
   open,
@@ -95,10 +99,11 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   const hasEffortOptions = safeOptions.length > 0;
 
   const selectedModelOpt = safeModelOptions.find((option) => option.value === selectedModelId);
-  const modelDisplayName = selectedModelOpt?.name || selectedModelId || 'モデル未確認';
+  const modelName = selectedModelOpt?.name || selectedModelId || 'モデル未確認';
+  const modelDisplayName = modelIsSavedOnly ? `${modelName}（保存値・未確認）` : modelName;
 
   const foundIndex = safeOptions.findIndex((option) => option.value === value);
-  const committedIndex = Math.max(0, foundIndex);
+  const committedIndex = effortIsSavedOnly ? -1 : foundIndex;
   const maxIndex = Math.max(1, safeOptions.length - 1);
   const configuring = pendingChange !== null;
   const interactionDisabled = disabled || configuring;
@@ -110,9 +115,9 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     ? Math.max(0, Math.min(safeOptions.length - 1, Math.round(dragRatio * maxIndex)))
     : requestedEffortIndex >= 0 ? requestedEffortIndex : committedIndex;
   const previewOption = safeOptions[previewIndex];
-  const committedLabel = hasEffortOptions
-    ? foundIndex >= 0 ? formatEffortLabel(safeOptions[committedIndex], value) : '未確認'
-    : '';
+  const currentEffortLabel = value ? formatEffortLabel(safeOptions[foundIndex], value) : '未確認';
+  const committedLabel = effortIsSavedOnly ? `${currentEffortLabel}（保存値・未確認）`
+    : value || hasEffortOptions ? currentEffortLabel : '';
   const previewLabel = dragRatio === null && requestedEffortIndex < 0 ? committedLabel
     : formatEffortLabel(previewOption, previewOption?.value ?? value);
   const triggerText = [modelDisplayName, committedLabel ? `思考: ${committedLabel}` : ''].filter(Boolean).join(' · ');
@@ -147,12 +152,12 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     if (!requestedModel) return;
     if (visibleChangeError) {
       setRequestedModel(null);
-    } else if (!configuring && selectedModelId === requestedModel && optionsModelId === requestedModel) {
+    } else if (!configuring && !modelIsSavedOnly && selectedModelId === requestedModel && optionsModelId === requestedModel) {
       // Options from the acknowledged model can explicitly have no slider.
       setRequestedModel(null);
       if (open && hasEffortOptions) setView('effort');
     }
-  }, [requestedModel, visibleChangeError, selectedModelId, optionsModelId, hasEffortOptions, configuring, open]);
+  }, [requestedModel, visibleChangeError, selectedModelId, optionsModelId, modelIsSavedOnly, hasEffortOptions, configuring, open]);
 
   const updatePcPosition = useCallback(() => {
     const trigger = triggerRef.current;
@@ -228,7 +233,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     (target ?? panel?.querySelector<HTMLInputElement>('input:not(:disabled)'))?.focus({ preventScroll: true });
   }, [open, view, hasEffortOptions, disabled]);
 
-  if (!hasEffortOptions && safeModelOptions.length === 0) return null;
+  const canOpen = hasEffortOptions || canSwitchModel;
 
   const thumbDiameter = isDesktop ? 36 : 44;
 
@@ -337,6 +342,26 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
 
   const renderSlider = () => {
     if (!hasEffortOptions) return null;
+    // A range input always has a value. Without a confirmed index, offer
+    // native choices directly instead of drawing a fictitious minimum.
+    if (committedIndex < 0) return (
+      <div className="effort-model-list" role="group" aria-label="利用できる推論レベル">
+        {safeOptions.map(opt => (
+          <button
+            type="button"
+            className="effort-model-item"
+            key={opt.value}
+            disabled={interactionDisabled}
+            onClick={() => void change('effort', opt.value)}
+          >
+            <span className="effort-choice-copy">
+              <span className="effort-model-name">{formatEffortLabel(opt, opt.value)}</span>
+              {opt.description && <span className="effort-choice-description">{opt.description}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+    );
     return (
       <div className={`effort-pill-shell ${isDesktop ? 'is-compact' : ''}`}>
         <div
@@ -426,7 +451,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         onKeyDown={handleModelListKeyDown}
       >
         {safeModelOptions.map((opt) => {
-          const isSelected = opt.value === selectedModelId;
+          const isSelected = !modelIsSavedOnly && opt.value === selectedModelId;
           const isApplying = pendingChange?.kind === 'model' && pendingChange.target === opt.value;
           return (
             <button
@@ -439,7 +464,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               aria-disabled={configuring || undefined}
               onClick={() => {
                 if (interactionDisabled) return;
-                if (opt.value !== selectedModelId) void change('model', opt.value);
+                if (!isSelected) void change('model', opt.value);
                 else if (hasEffortOptions) setView('effort');
               }}
             >
@@ -594,21 +619,21 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         type="button"
         className={`effort-trigger-btn ${open ? 'active' : ''}`}
         onClick={() => {
-          if (!disabled) {
+          if (!disabled && canOpen) {
             setView(pendingChange?.kind === 'model' || !hasEffortOptions ? 'model' : 'effort');
             onOpenChange(!open);
           }
         }}
-        disabled={disabled}
-        aria-expanded={open}
-        aria-haspopup="dialog"
+        disabled={disabled || !canOpen}
+        aria-expanded={canOpen ? open : undefined}
+        aria-haspopup={canOpen ? 'dialog' : undefined}
         aria-busy={configuring || undefined}
         aria-label={triggerText}
         title={scopeLabel ? `${scopeLabel}: ${triggerText}` : triggerText}
       >
         <span className="effort-trigger-label">{modelDisplayName}</span>
         {committedLabel && <span className="effort-trigger-level">思考: {committedLabel}</span>}
-        <ChevronIcon size={12} dir={open ? 'up' : 'down'} className="effort-level-chevron" />
+        {canOpen && <ChevronIcon size={12} dir={open ? 'up' : 'down'} className="effort-level-chevron" />}
       </button>
 
       {overlayNode}

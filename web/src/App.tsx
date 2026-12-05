@@ -2003,14 +2003,13 @@ export const App: React.FC = () => {
     void loadSkillsList(effectiveProjectId, activeChatId);
   }, [user?.id, effectiveProjectId, activeChatId, loadSkillsList]);
 
-  const rawSessionOptions = activeChat ? (sessionOptions ?? userOptions) : userOptions;
-  const configuredModel = activeChat ? activeChat.modelId : preferences?.defaultModelId;
-  // The old probe can still describe the model picker, but its effort
-  // choices belong only to the model it actually verified.
-  const effectiveSessionOptions = !(activeChat && sessionOptions) && rawSessionOptions && configuredModel && configuredModel !== rawSessionOptions.currentModelId
-    ? { ...rawSessionOptions, configOptions: rawSessionOptions.configOptions.filter(
-      option => option.id !== rawSessionOptions.effortOptionId && option.category !== 'thought_level') }
-    : rawSessionOptions;
+  // A draft's option probe isn't evidence of another native session's choices.
+  const draftModel = preferences?.defaultModelId || userOptions?.currentModelId || '';
+  const effectiveSessionOptions = activeChatId ? sessionOptions
+    : userOptions && draftModel && draftModel !== userOptions.currentModelId
+      ? { ...userOptions, configOptions: userOptions.configOptions.filter(
+        option => option.id !== userOptions.effortOptionId && option.category !== 'thought_level') }
+      : userOptions;
   const mergedAvailableCommands = React.useMemo<AvailableCommandItem[]>(() => {
     const rawSessionCmds = effectiveSessionOptions?.availableCommands ?? [];
     const acpCmds = rawSessionCmds.filter((c) => c.source !== 'skill');
@@ -2074,26 +2073,23 @@ export const App: React.FC = () => {
     [openAndTrackArtifact]
   );
 
-  const activeModelOption = effectiveSessionOptions?.configOptions.find(
-    (o) => o.id === effectiveSessionOptions.modelOptionId || o.category === 'model'
-  );
-  const activeEffortOption = effectiveSessionOptions?.configOptions.find(
-    (o) => o.id === effectiveSessionOptions.effortOptionId || o.category === 'thought_level'
-  );
-  // A live chat's current values are native observations, not its saved
-  // starting preferences or another session's account-wide probe.
-  const nativeChatOptions = activeChat ? sessionOptions : null;
-  const selectedModelId = nativeChatOptions
-    ? nativeChatOptions.currentModelId ?? ''
-    : configuredModel || (!activeChat ? activeModelOption?.currentValue : '') || '';
-  const preferredEffort = activeChat ? activeChat.effortValue : preferences?.defaultEffortValue;
-  const selectedEffortValue = nativeChatOptions
-    ? nativeChatOptions.currentEffortValue ?? ''
-    : activeEffortOption?.options.some(option => option.value === preferredEffort)
-      ? preferredEffort ?? ''
-      : (!activeChat ? activeEffortOption?.currentValue : '') ?? '';
-  selectedModelIdRef.current = selectedModelId;
-  selectedEffortValueRef.current = selectedEffortValue;
+  const draftEffortOption = draftModel === userOptions?.currentModelId
+    ? userOptions.configOptions.find(o => o.id === userOptions.effortOptionId || o.category === 'thought_level')
+    : undefined;
+  const defaultEffort = preferences?.defaultEffortValue ?? '';
+  const draftEffort = draftEffortOption?.options.some(option => option.value === defaultEffort)
+    ? defaultEffort
+    : draftEffortOption?.currentValue || '';
+  const nativeModel = sessionOptions?.currentModelId || '';
+  const nativeEffort = sessionOptions?.currentEffortValue || '';
+  // If native doesn't report a current value, identify the saved value as such.
+  // It is display-only for an existing chat, never the basis for a native write.
+  const selectedModelId = activeChatId ? nativeModel || activeChat?.modelId || '' : draftModel;
+  const selectedEffortValue = activeChatId ? nativeEffort || activeChat?.effortValue || '' : draftEffort;
+  const modelIsSavedOnly = Boolean(activeChatId && !nativeModel && selectedModelId);
+  const effortIsSavedOnly = Boolean(activeChatId && !nativeEffort && selectedEffortValue);
+  selectedModelIdRef.current = draftModel;
+  selectedEffortValueRef.current = draftEffort;
 
   const handleStartDraftChat = useCallback((projectId: string | null = null) => {
     chatSwitchSeqRef.current += 1;
@@ -2869,7 +2865,7 @@ export const App: React.FC = () => {
       <main className="main-pane">
         <HeaderBar
           activeChat={activeChat}
-          selectedModelId={selectedModelId}
+          selectedModelId={activeChatId ? nativeModel : draftModel}
           agyProfile={agyProfile}
           quota={quota}
           quotaRefreshing={quotaRefreshing}
@@ -2912,6 +2908,8 @@ export const App: React.FC = () => {
             availableCommands={mergedAvailableCommands}
             selectedModelId={selectedModelId}
             selectedEffortValue={selectedEffortValue}
+            modelIsSavedOnly={modelIsSavedOnly}
+            effortIsSavedOnly={effortIsSavedOnly}
             optionChangePending={pendingOptionScopes.has(optionScope)}
             optionChangeError={optionErrors.get(optionScope)}
             onDismissOptionChangeError={() => setOptionError(optionScope, null)}
