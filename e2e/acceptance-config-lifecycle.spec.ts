@@ -97,6 +97,23 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
     await composer.fill('/' + slug);
     const command = page.getByRole('option', { name: /proposal-review/ });
     await expect(command).toContainText('このチャット');
+
+    // A native notification can overtake the separately loaded skill list.
+    // A genuine collision retains its native badge and content.
+    const options = app.ctx.acp.peekSessionOptions(userId, selected)!;
+    const reportNative = (description: string) => app.ctx.hub.emitDurable({
+      userId, chatId: selected, type: 'chat.commands_updated',
+      payload: { sessionOptions: { ...options, availableCommands: [
+        ...(options.availableCommands ?? []).filter(item => item.name !== slug),
+        { name: slug, description, source: 'acp', inputHint: 'Native argument hint' },
+      ] } },
+    });
+    reportNative('A different native command with the same name');
+    await expect(command).toContainText('A different native command with the same name');
+    await expect(command.locator('.slash-item-badge')).toHaveText('ACP');
+    reportNative('Updated review of a local proposal');
+    await expect(command).toContainText('Updated review of a local proposal');
+    await expect(command.locator('.slash-item-badge')).toHaveText('このチャット');
     await command.click();
     await expect(composer).toHaveValue('/' + slug + ' ');
     await composer.fill('/' + slug + ' Verify this proposal');

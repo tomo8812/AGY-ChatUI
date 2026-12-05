@@ -414,7 +414,13 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [skillsModalScope, setSkillsModalScope] = useState<'global' | 'workspace' | null>(null);
   const [mcpModalMode, setMcpModalMode] = useState<'global' | 'chat' | null>(null);
-  const [skillsState, setSkillsState] = useState<SkillsListResponse | null>(null);
+  const [skillsState, setSkillsState] = useState<{
+    ownerId: string;
+    chatId: string | null;
+    projectId: string | null;
+    data: SkillsListResponse;
+  } | null>(null);
+  const skillsListRequest = useRef(0);
   const [externalDraftCommand, setExternalDraftCommand] = useState<{ slug: string; token: number } | null>(
     null
   );
@@ -669,12 +675,18 @@ export const App: React.FC = () => {
   }, [showQuota]);
 
   const loadSkillsList = useCallback(async (projectId?: string | null, chatId?: string | null) => {
+    const ownerId = userIdRef.current;
+    if (!ownerId) return;
+    const scopeChat = chatId ?? null;
+    const scopeProject = projectId ?? null;
+    const request = ++skillsListRequest.current;
     try {
-      const res = await api.listSkills({
-        projectId: projectId ?? null,
-        chatId: chatId ?? null,
-      });
-      setSkillsState(res);
+      const data = await api.listSkills({ projectId: scopeProject, chatId: scopeChat });
+      if (request === skillsListRequest.current && userIdRef.current === ownerId &&
+        activeChatIdRef.current === scopeChat && effectiveProjectIdRef.current === scopeProject &&
+        data.chatId === scopeChat && data.projectId === scopeProject) {
+        setSkillsState({ ownerId, chatId: scopeChat, projectId: scopeProject, data });
+      }
     } catch {
       // ignore transient skill fetch failure
     }
@@ -2010,18 +2022,25 @@ export const App: React.FC = () => {
       ? { ...userOptions, configOptions: userOptions.configOptions.filter(
         option => option.id !== userOptions.effortOptionId && option.category !== 'thought_level') }
       : userOptions;
+  const scopedSkills = skillsState && skillsState.ownerId === user?.id &&
+    skillsState.chatId === activeChatId && skillsState.projectId === (effectiveProjectId ?? null)
+    ? skillsState.data : null;
   const mergedAvailableCommands = React.useMemo<AvailableCommandItem[]>(() => {
     const rawSessionCmds = effectiveSessionOptions?.availableCommands ?? [];
-    const acpCmds = rawSessionCmds.filter((c) => c.source !== 'skill');
-    const liveSkillCmds = skillsState
-      ? skillsState.commands
-      : rawSessionCmds.filter((c) => c.source === 'skill');
+    const acpCmds = rawSessionCmds.filter(c => c.source !== 'skill');
+    const liveSkillCmds = scopedSkills?.commands ?? rawSessionCmds.filter(c => c.source === 'skill');
+    const skillByExactName = new Map(liveSkillCmds.map(skill => [skill.name, skill]));
 
     const acpByExactName = new Map<string, AvailableCommandItem>();
     const acpLowerNames = new Set<string>();
     for (const cmd of acpCmds) {
       if (!acpByExactName.has(cmd.name)) {
-        acpByExactName.set(cmd.name, cmd);
+        const skill = skillByExactName.get(cmd.name);
+        // The native command keeps its identity and payload. A corroborating
+        // skill in this scope adds only the badge used by the slash palette.
+        acpByExactName.set(cmd.name, skill?.scope && skill.description.trim() === cmd.description.trim()
+          ? { ...cmd, scope: skill.scope }
+          : cmd);
       }
       acpLowerNames.add(cmd.name.toLowerCase());
     }
@@ -2035,7 +2054,7 @@ export const App: React.FC = () => {
       }
     }
     return result.sort((a, b) => a.name.localeCompare(b.name));
-  }, [effectiveSessionOptions?.availableCommands, skillsState]);
+  }, [effectiveSessionOptions?.availableCommands, scopedSkills]);
 
   const openAndTrackArtifact = useCallback((art: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => {
     notifyArtifactUpdated(art);
@@ -2850,7 +2869,7 @@ export const App: React.FC = () => {
         chats={chats}
         projects={projects}
         activeChatId={activeChatId}
-        skillCount={skillsState?.commands.length ?? 0}
+        skillCount={scopedSkills?.commands.length ?? 0}
         onCloseMobile={handleCloseSidebarMobile}
         onNewChat={handleNewChatForProject}
         onSelectChat={handleSelectChat}

@@ -666,7 +666,6 @@ test('a chat switch never displays the previous chat’s native model or effort'
     await expect(page.getByText('調査チャット の履歴',{exact:true})).toHaveCount(0);
   } finally { releaseA();releaseB();await app.cleanup(); }
 });
-""
 
 test('partial native configuration shows only the current chat’s saved fallbacks without inventing a slider selection', async ({ page, isMobile }) => {
   const app = await createTestServer({ installDocRuntime: 'off' });
