@@ -514,6 +514,22 @@ function runAcpServer(): void {
         await ctx.client.notify(methods.client.session.update, update as never);
       };
 
+      if (promptText.includes('[MOCK_CHILD_CONFIG]')) {
+        await sendUpdate({
+          sessionId: state.id + '-child',
+          update: { sessionUpdate: 'config_option_update', configOptions: buildConfigOptions({
+            ...state, modelId: 'gemini-2.5-flash', effortValue: 'low',
+          }) },
+        });
+      }
+      if (promptText.includes('[MOCK_NATIVE_EFFORT_HIGH]')) {
+        state.effortValue = 'high';
+        await sendUpdate({
+          sessionId: state.id,
+          update: { sessionUpdate: 'config_option_update', configOptions: buildConfigOptions(state) },
+        });
+      }
+
       const activeSkills = discoverMockActiveSkills(homeDir, state.cwd);
       const slashMatch = /^\/([a-z0-9][a-z0-9-]{0,63})(?:\s+([\s\S]*))?$/i.exec(promptText);
       const matchedSkill = slashMatch

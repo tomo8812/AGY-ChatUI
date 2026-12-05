@@ -551,6 +551,7 @@ interface WorkerInstance {
   init: InitializeResponse;
   acpSessionId: string | null;
   parsedOptions: ParsedSessionOptions;
+  nativeConfigRevision: number;
   supportsSystemPrompt: boolean;
   inFlight: boolean;
   lastUsedAt: number;
@@ -1224,47 +1225,42 @@ export class AcpClientManager {
     const worker = await this.getOrStartWorker(userId, chatId);
     if (!worker.acpSessionId) throw new Error('ACP session not initialized');
 
-    if (patch.modelId && worker.parsedOptions.modelOptionId) {
-      const prevAcpCommands = (worker.parsedOptions.availableCommands ?? []).filter(
-        (c) => c.source !== 'skill'
-      );
+    const requestOption = async (configId: string | null, value: string | null | undefined) => {
+      if (!configId || !value) return;
+      const revision = worker.nativeConfigRevision;
+      const sessionId = worker.acpSessionId!;
       const res = await worker.conn.agent.request(methods.agent.session.setConfigOption, {
-        sessionId: worker.acpSessionId,
-        configId: worker.parsedOptions.modelOptionId,
-        value: patch.modelId,
+        sessionId, configId, value,
       });
+      if (this.workers.get(worker.key) !== worker || this.db.getChat(userId, chatId)?.acpSessionId !== sessionId) {
+        throw new SessionResetConflictError('session_changed', sessionId, 'セッションが更新されました。最新の設定を確認してください。');
+      }
+      // Do not roll back an observation received while the RPC was pending.
+      if (worker.nativeConfigRevision !== revision) return;
+      const prevAcpCommands = (worker.parsedOptions.availableCommands ?? []).filter(c => c.source !== 'skill');
       worker.parsedOptions = this.enrichParsedOptions(
-        userId,
-        normalizeConfigOptions(res.configOptions),
-        { projectId: chat.projectId, chatId },
-        prevAcpCommands
+        userId, normalizeConfigOptions(res.configOptions), { projectId: chat.projectId, chatId }, prevAcpCommands
       );
-    }
+    };
 
+    if (patch.modelId && worker.parsedOptions.modelOptionId) {
+      await requestOption(worker.parsedOptions.modelOptionId, patch.modelId);
+    }
     if (patch.effortValue && worker.parsedOptions.effortOptionId) {
-      const prevAcpCommands = (worker.parsedOptions.availableCommands ?? []).filter(
-        (c) => c.source !== 'skill'
-      );
-      const res = await worker.conn.agent.request(methods.agent.session.setConfigOption, {
-        sessionId: worker.acpSessionId,
-        configId: worker.parsedOptions.effortOptionId,
-        value: patch.effortValue,
-      });
-      worker.parsedOptions = this.enrichParsedOptions(
-        userId,
-        normalizeConfigOptions(res.configOptions),
-        { projectId: chat.projectId, chatId },
-        prevAcpCommands
-      );
+      await requestOption(worker.parsedOptions.effortOptionId, patch.effortValue);
     }
 
     if (worker.parsedOptions.configOptions.length > 0) {
       this.cacheUserOptions(userId, worker.parsedOptions);
     }
 
+    const current = this.db.getChat(userId, chatId);
+    if (!current || current.acpSessionId !== worker.acpSessionId) {
+      throw new SessionResetConflictError('session_changed', worker.acpSessionId, 'セッションが更新されました。最新の設定を確認してください。');
+    }
     const updatedChat = this.db.updateChat(userId, chatId, {
-      modelId: worker.parsedOptions.currentModelId ?? patch.modelId ?? chat.modelId,
-      effortValue: worker.parsedOptions.currentEffortValue ?? patch.effortValue ?? chat.effortValue,
+      modelId: worker.parsedOptions.currentModelId ?? current.modelId,
+      effortValue: worker.parsedOptions.currentEffortValue ?? current.effortValue,
     })!;
 
     this.hub.emitDurable({
@@ -1543,17 +1539,9 @@ export class AcpClientManager {
         throw new Error('ACP session mismatch or unavailable');
       }
 
-      // Apply chat-scoped model/effort before prompting if out of sync
-      if (
-        (chat.modelId && worker.parsedOptions.currentModelId !== chat.modelId && worker.parsedOptions.modelOptionId) ||
-        (chat.effortValue && worker.parsedOptions.currentEffortValue !== chat.effortValue && worker.parsedOptions.effortOptionId)
-      ) {
-        await this.setChatConfig(params.userId, params.chatId, {
-          modelId: chat.modelId ?? undefined,
-          effortValue: chat.effortValue ?? undefined,
-        }).catch(() => {});
-      }
-
+      // Startup and explicit configuration requests apply the user's choice.
+      // Once live, the native session owns its current settings; do not replay
+      // a pre-await database snapshot before each prompt.
       // An older child may admit a projector while worker/config preparation
       // awaits. Only fence admitted projection, never a merely running child.
       // Keep the final check and the snapshot/native dispatch in one JS turn.
@@ -2095,8 +2083,8 @@ export class AcpClientManager {
 
     let workerRef: WorkerInstance | null = null;
     let isRestoringSession = false;
-    let earlyAvailableCommands: AvailableCommandItem[] | undefined;
-    let earlyConfigOptions: SessionConfigOption[] | undefined;
+    const earlyCommandsBySession = new Map<string, AvailableCommandItem[]>();
+    const earlyOptionsBySession = new Map<string, SessionConfigOption[]>();
     const earlyNotifications: SessionNotification[] = [];
 
     const acpClientApp = client({ name: 'antigravity-chat-ui' });
@@ -2121,9 +2109,9 @@ export class AcpClientManager {
         async ({ params }) => {
           if (!workerRef) {
             if (params.update?.sessionUpdate === 'available_commands_update') {
-              earlyAvailableCommands = mapAcpAvailableCommands(params.update.availableCommands);
+              earlyCommandsBySession.set(params.sessionId, mapAcpAvailableCommands(params.update.availableCommands));
             } else if (params.update?.sessionUpdate === 'config_option_update') {
-              earlyConfigOptions = params.update.configOptions;
+              earlyOptionsBySession.set(params.sessionId, params.update.configOptions);
             } else if (!isRestoringSession) {
               earlyNotifications.push(params);
             }
@@ -2543,8 +2531,8 @@ export class AcpClientManager {
           acpSessionId = chat.acpSessionId;
           restoredExistingSession = true;
           parsedOptions = normalizeConfigOptions(
-            loadRes?.configOptions ?? earlyConfigOptions,
-            earlyAvailableCommands
+            loadRes?.configOptions ?? earlyOptionsBySession.get(storedSessionId),
+            earlyCommandsBySession.get(storedSessionId)
           );
         } else if (init.agentCapabilities?.sessionCapabilities?.resume) {
           const resumeRes = (await withinStartup(() => conn.agent.request(methods.agent.session.resume, {
@@ -2555,8 +2543,8 @@ export class AcpClientManager {
           acpSessionId = chat.acpSessionId;
           restoredExistingSession = true;
           parsedOptions = normalizeConfigOptions(
-            resumeRes?.configOptions ?? earlyConfigOptions,
-            earlyAvailableCommands
+            resumeRes?.configOptions ?? earlyOptionsBySession.get(storedSessionId),
+            earlyCommandsBySession.get(storedSessionId)
           );
         } else {
           throw new SessionRestoreError(
@@ -2588,8 +2576,8 @@ export class AcpClientManager {
       }))) as NewSessionResponse;
       acpSessionId = newRes.sessionId;
       parsedOptions = normalizeConfigOptions(
-        newRes.configOptions ?? earlyConfigOptions,
-        earlyAvailableCommands
+        newRes.configOptions ?? earlyOptionsBySession.get(newRes.sessionId),
+        earlyCommandsBySession.get(newRes.sessionId)
       );
     }
 
@@ -2603,7 +2591,7 @@ export class AcpClientManager {
           value: chat.modelId!,
         })).catch(fallbackOptionalConfig);
       if (res) {
-        parsedOptions = normalizeConfigOptions(res.configOptions, earlyAvailableCommands);
+        parsedOptions = normalizeConfigOptions(res.configOptions, earlyCommandsBySession.get(sessionId));
       }
     }
 
@@ -2618,7 +2606,7 @@ export class AcpClientManager {
           value: chat.effortValue!,
         })).catch(fallbackOptionalConfig);
       if (res) {
-        parsedOptions = normalizeConfigOptions(res.configOptions, earlyAvailableCommands);
+        parsedOptions = normalizeConfigOptions(res.configOptions, earlyCommandsBySession.get(sessionId));
       }
     }
 
@@ -2645,7 +2633,7 @@ export class AcpClientManager {
             value: requestedMode,
           })).catch(fallbackOptionalConfig);
         if (res) {
-          parsedOptions = normalizeConfigOptions(res.configOptions, earlyAvailableCommands);
+          parsedOptions = normalizeConfigOptions(res.configOptions, earlyCommandsBySession.get(sessionId));
         }
       }
     }
@@ -2654,7 +2642,7 @@ export class AcpClientManager {
       userId,
       parsedOptions,
       { projectId: chat.projectId, chatId: chat.id },
-      earlyAvailableCommands
+      earlyCommandsBySession.get(sessionId)
     );
 
     const verifyCommit = () => {
@@ -2718,6 +2706,7 @@ export class AcpClientManager {
       init,
       acpSessionId,
       parsedOptions,
+      nativeConfigRevision: 0,
       supportsSystemPrompt,
       inFlight: false,
       lastUsedAt: Date.now(),
@@ -3784,17 +3773,30 @@ export class AcpClientManager {
   private handleSessionNotification(worker: WorkerInstance, params: SessionNotification): void {
     const update: SessionUpdate = params.update;
 
+    if (update.sessionUpdate === 'config_option_update' || update.sessionUpdate === 'available_commands_update') {
+      // A child or retired session must not provide the parent chat's controls.
+      if (params.sessionId !== worker.acpSessionId || this.workers.get(worker.key) !== worker) return;
+    }
     if (update.sessionUpdate === 'config_option_update') {
       const chat = this.db.getChat(worker.userId, worker.chatId);
+      if (!chat || chat.acpSessionId !== params.sessionId) return;
       const prevAcpCommands = (worker.parsedOptions.availableCommands ?? []).filter(
         (c) => c.source !== 'skill'
       );
       worker.parsedOptions = this.enrichParsedOptions(
         worker.userId,
         normalizeConfigOptions(update.configOptions),
-        { projectId: chat?.projectId ?? null, chatId: worker.chatId },
+        { projectId: chat.projectId, chatId: worker.chatId },
         prevAcpCommands
       );
+      worker.nativeConfigRevision += 1;
+      const modelId = worker.parsedOptions.currentModelId ?? chat.modelId;
+      const effortValue = worker.parsedOptions.currentEffortValue ?? chat.effortValue;
+      // Remember only observed values; the next prompt must not re-request
+      // an older selection already superseded by the parent session.
+      if (modelId !== chat.modelId || effortValue !== chat.effortValue) {
+        this.db.updateChat(worker.userId, worker.chatId, { modelId, effortValue });
+      }
       this.hub.emitDurable({
         userId: worker.userId,
         type: 'chat.config_updated',

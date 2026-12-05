@@ -1,3 +1,4 @@
+import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
 import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -341,20 +342,9 @@ function toolSummary(tools: ToolCallItem[]): string {
   return [...counts].map(([label, count]) => `${label} ${count}件`).join(' · ');
 }
 
-type ActivityAnchor = (summary: HTMLElement) => (() => void) | undefined;
-
-function useActivityAnchor(onToggle: ActivityAnchor) {
-  const restore = useRef<(() => void) | undefined>(undefined);
-  useLayoutEffect(() => {
-    restore.current?.();
-    restore.current = undefined;
-  });
-  return (summary: HTMLElement) => { restore.current = onToggle(summary); };
-}
-
-const ToolActivity: React.FC<FileLinkProps & { tools: ToolCallItem[]; onActivityToggle: ActivityAnchor }> = ({ tools, onActivityToggle, ...fileLinks }) => {
+const ToolActivity: React.FC<FileLinkProps & { tools: ToolCallItem[]; onActivityToggle: TranscriptAnchor }> = ({ tools, onActivityToggle, ...fileLinks }) => {
   const [open, setOpen] = useState(false);
-  const captureAnchor = useActivityAnchor(onActivityToggle);
+  const captureAnchor = useTranscriptAnchor(onActivityToggle);
   const active = tools.findLast(toolIsActive);
   const Icon = toolIcon(tools[0].kind);
 
@@ -401,8 +391,8 @@ const ToolLocations: React.FC<FileLinkProps & { locations: ToolCallItem['locatio
   );
 };
 
-const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[]; onActivityToggle: ActivityAnchor }> = React.memo(({ toolCalls, onActivityToggle, ...fileLinks }) => {
-  const captureAnchor = useActivityAnchor(onActivityToggle);
+const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[]; onActivityToggle: TranscriptAnchor }> = React.memo(({ toolCalls, onActivityToggle, ...fileLinks }) => {
+  const captureAnchor = useTranscriptAnchor(onActivityToggle);
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
   if (!toolCalls || toolCalls.length === 0) return null;
 
@@ -1270,7 +1260,7 @@ const MessageRow: React.FC<{
   onElicitationUpdated: (elicit: PendingElicitationRecord) => void;
   onResolveError: (msg: string) => void;
   onOpenLongPressMenu: (menu: LongPressMenuState) => void;
-  onActivityToggle: ActivityAnchor;
+  onActivityToggle: TranscriptAnchor;
   holdLiveProgress: boolean;
   interactiveUi?: InteractiveUiContext;
 }> = React.memo(
@@ -1314,7 +1304,7 @@ const MessageRow: React.FC<{
     const failedTool = blocks.some(block => block.kind === 'tools' && block.tools.some(tool => tool.status === 'failed'));
     const [activityOpen, setActivityOpen] = useState(false);
     const [activityWasOpened, setActivityWasOpened] = useState(false);
-    const captureActivityAnchor = useActivityAnchor(onActivityToggle);
+    const captureActivityAnchor = useTranscriptAnchor(onActivityToggle);
 
     const latestProgress = useMemo(() => {
       if (msg.status !== 'streaming') return undefined;
@@ -2846,36 +2836,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     },
     [onSendPrompt]
   );
-  const interactiveUiContext = useMemo<InteractiveUiContext | undefined>(
-    () =>
-      chat?.id && userId
-        ? {
-            renderDocument: (document, chartRevisions) => (
-              <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
-                <Suspense
-                  fallback={
-                    <div className="rich-inline-pending" role="status">
-                      UIを読み込み中...
-                    </div>
-                  }
-                >
-                  <LazyRichInlineBlock
-                    document={document}
-                    chartRevisions={chartRevisions}
-                    userId={userId}
-                    chatId={chat.id}
-                    artifacts={artifacts}
-                    onOpenArtifact={openArtifactById}
-                    onSaveAsArtifact={onSaveUiAsArtifact}
-                    onSendChatMessage={sendRichChatMessage}
-                  />
-                </Suspense>
-              </RenderBoundary>
-            ),
-          }
-        : undefined,
-    [chat?.id, userId, artifacts, openArtifactById, onSaveUiAsArtifact, sendRichChatMessage]
-  );
   const [syncingProj, setSyncingProj] = useState(false);
   const [projectSyncError, setProjectSyncError] = useState<{ chatId: string; message: string } | null>(null);
   const [longPressMenu, setLongPressMenu] = useState<LongPressMenuState | null>(null);
@@ -3034,6 +2994,39 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       setReadingHistory(!atTail);
     };
   }, []);
+
+  const interactiveUiContext = useMemo<InteractiveUiContext | undefined>(
+    () =>
+      chat?.id && userId
+        ? {
+            renderDocument: (document, chartRevisions) => (
+              <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
+                <Suspense
+                  fallback={
+                    <div className="rich-inline-pending" role="status">
+                      UIを読み込み中...
+                    </div>
+                  }
+                >
+                  <TranscriptAnchorContext.Provider value={handleActivityToggle}>
+                    <LazyRichInlineBlock
+                      document={document}
+                      chartRevisions={chartRevisions}
+                      userId={userId}
+                      chatId={chat.id}
+                      artifacts={artifacts}
+                      onOpenArtifact={openArtifactById}
+                      onSaveAsArtifact={onSaveUiAsArtifact}
+                      onSendChatMessage={sendRichChatMessage}
+                    />
+                  </TranscriptAnchorContext.Provider>
+                </Suspense>
+              </RenderBoundary>
+            ),
+          }
+        : undefined,
+    [chat?.id, userId, artifacts, openArtifactById, onSaveUiAsArtifact, sendRichChatMessage, handleActivityToggle]
+  );
 
   const handlePromptSubmitting = useCallback(() => {
     isNearBottomRef.current = true;
@@ -3264,13 +3257,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
   const modelOptions = modelOption?.options ?? EMPTY_SELECT_OPTIONS;
   const effortOptions = effortOption?.options ?? EMPTY_SELECT_OPTIONS;
-  const currentModelValue =
-    selectedModelId || modelOption?.currentValue || modelOptions[0]?.value || '';
-  const currentEffortValue =
-    (effortOptions.some((o) => o.value === selectedEffortValue) ? selectedEffortValue : undefined) ||
-    effortOption?.currentValue ||
-    effortOptions[0]?.value ||
-    '';
 
   const isRunBusy = Boolean(
     activeRun &&
@@ -3446,10 +3432,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onQueueRecoveredDraft={onQueueRecoveredDraft}
         availableCommands={availableCommands}
         modelOptions={modelOptions}
-        currentModelValue={currentModelValue}
+        currentModelValue={selectedModelId}
         optionsModelId={sessionOptions?.currentModelId}
         effortOptions={effortOptions}
-        currentEffortValue={currentEffortValue}
+        currentEffortValue={selectedEffortValue}
         optionChangePending={optionChangePending}
         contextUsage={contextUsage}
         isRunBusy={isRunBusy}

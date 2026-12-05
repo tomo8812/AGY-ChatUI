@@ -449,6 +449,7 @@ export const App: React.FC = () => {
   const preferencesRef = useRef<UserPreferences | null>(null);
   preferencesRef.current = preferences;
   const lastObservedChatRevision = useRef(new Map<string, number>());
+  const observedNativeConfig = useRef(new Map<string, ParsedSessionOptions>());
   const acceptPreferences = useCallback((next: UserPreferences) => {
     if (preferencesRef.current?.userId === next.userId && preferencesRef.current.updatedAt > next.updatedAt) return false;
     preferencesRef.current = next;
@@ -685,6 +686,7 @@ export const App: React.FC = () => {
   const loadChatDetail = useCallback(async (chatId: string) => {
     const ownerId = userIdRef.current;
     const requestedAt = Date.now();
+    const priorNativeConfig = observedNativeConfig.current.get(chatId);
     const readinessCheck = ++builtinReadinessDetailOrdinalRef.current;
     builtinReadinessDetailChecksRef.current.set(chatId, readinessCheck);
     if (activeChatIdRef.current === chatId) {
@@ -775,7 +777,10 @@ export const App: React.FC = () => {
       }
       return detail.activeRun;
     });
-    setSessionOptions(detail.sessionOptions);
+    if (builtinReadinessDetailChecksRef.current.get(chatId) === readinessCheck &&
+      observedNativeConfig.current.get(chatId) === priorNativeConfig) {
+      setSessionOptions(detail.sessionOptions);
+    }
     if (
       detail.chat.contextSize !== null &&
       detail.chat.contextSize !== undefined &&
@@ -1189,6 +1194,14 @@ export const App: React.FC = () => {
     const p = evt.payload;
     const curChatId = activeChatIdRef.current;
 
+    const nativeOptions = (evt.type === 'chat.config_updated' || evt.type === 'chat.updated')
+      ? p.sessionOptions as ParsedSessionOptions | undefined : undefined;
+    if (nativeOptions && evt.chatId) {
+      const projection = observedNativeConfig.current;
+      projection.delete(evt.chatId);
+      projection.set(evt.chatId, nativeOptions);
+      if (projection.size > 200) projection.delete(projection.keys().next().value!);
+    }
     switch (evt.type) {
       case 'agy.login_progress': {
         const flow = p.loginFlow as AgyLoginFlowState | undefined;
@@ -1972,7 +1985,7 @@ export const App: React.FC = () => {
   const configuredModel = activeChat ? activeChat.modelId : preferences?.defaultModelId;
   // The old probe can still describe the model picker, but its effort
   // choices belong only to the model it actually verified.
-  const effectiveSessionOptions = rawSessionOptions && configuredModel && configuredModel !== rawSessionOptions.currentModelId
+  const effectiveSessionOptions = !(activeChat && sessionOptions) && rawSessionOptions && configuredModel && configuredModel !== rawSessionOptions.currentModelId
     ? { ...rawSessionOptions, configOptions: rawSessionOptions.configOptions.filter(
       option => option.id !== rawSessionOptions.effortOptionId && option.category !== 'thought_level') }
     : rawSessionOptions;
@@ -2045,20 +2058,18 @@ export const App: React.FC = () => {
   const activeEffortOption = effectiveSessionOptions?.configOptions.find(
     (o) => o.id === effectiveSessionOptions.effortOptionId || o.category === 'thought_level'
   );
-  const selectedModelId =
-    (activeChat ? activeChat.modelId : preferences?.defaultModelId) ||
-    activeModelOption?.currentValue ||
-    activeModelOption?.options[0]?.value ||
-    '';
-  const rawEffortValue =
-    (activeChat ? activeChat.effortValue : preferences?.defaultEffortValue) ||
-    activeEffortOption?.currentValue ||
-    activeEffortOption?.options[0]?.value ||
-    '';
-  const selectedEffortValue =
-    !activeEffortOption ? '' : activeEffortOption.options.some((o) => o.value === rawEffortValue)
-      ? rawEffortValue
-      : activeEffortOption?.currentValue || activeEffortOption?.options[0]?.value || rawEffortValue;
+  // A live chat's current values are native observations, not its saved
+  // starting preferences or another session's account-wide probe.
+  const nativeChatOptions = activeChat ? sessionOptions : null;
+  const selectedModelId = nativeChatOptions
+    ? nativeChatOptions.currentModelId ?? ''
+    : configuredModel || activeModelOption?.currentValue || '';
+  const preferredEffort = activeChat ? activeChat.effortValue : preferences?.defaultEffortValue;
+  const selectedEffortValue = nativeChatOptions
+    ? nativeChatOptions.currentEffortValue ?? ''
+    : activeEffortOption?.options.some(option => option.value === preferredEffort)
+      ? preferredEffort ?? ''
+      : activeEffortOption?.currentValue ?? '';
   selectedModelIdRef.current = selectedModelId;
   selectedEffortValueRef.current = selectedEffortValue;
 
@@ -2122,6 +2133,7 @@ export const App: React.FC = () => {
       return;
     }
     const token = {};
+    const priorNativeConfig = chat ? observedNativeConfig.current.get(chat.id) : undefined;
     changes.set(scope, token);
     setPendingOptionScopes(new Set(changes.keys()));
     const stillOwner = () => userIdRef.current === ownerId && changes.get(scope) === token;
@@ -2136,9 +2148,13 @@ export const App: React.FC = () => {
         setDraftCreatedChat((prev) => prev?.id === chat.id ? { ...prev, ...res.chat } : prev);
         if (res.sessionOptions) setBuiltinReadinessErrorForChat(chat.id, null);
         if (stillInContext()) {
-          if (res.sessionOptions) setSessionOptions(res.sessionOptions);
+          const latestNativeConfig = observedNativeConfig.current.get(chat.id);
+          // An ordered WebSocket update can overtake this HTTP response.
+          const eventAdvanced = latestNativeConfig !== priorNativeConfig;
+          if (!eventAdvanced && res.sessionOptions) setSessionOptions(res.sessionOptions);
+          const acceptedOptions = eventAdvanced ? latestNativeConfig : res.sessionOptions;
           const isModel = 'modelId' in change;
-          const applied = isModel ? res.sessionOptions?.currentModelId : res.sessionOptions?.currentEffortValue;
+          const applied = isModel ? acceptedOptions?.currentModelId : acceptedOptions?.currentEffortValue;
           const requested = isModel ? change.modelId : change.effortValue;
           if (applied !== requested) {
             setActionError(applied

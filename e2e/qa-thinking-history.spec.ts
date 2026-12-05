@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
-async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: boolean; verboseTools?: number; liveProgress?: boolean } = {}) {
+async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: boolean; verboseTools?: number; liveProgress?: boolean; richAnswer?: string } = {}) {
   const app = await createTestServer({ installDocRuntime: 'off' });
   try {
     const account = await registerAndSeedAgy(app, 'thinking_history');
@@ -42,6 +42,17 @@ async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: bo
         thoughtsText: '',
         toolCalls: [{ toolCallId: 'read-1', status: 'completed', kind: 'read', title: '設定を確認' }],
         activity: [{ kind: 'tool', toolCallId: 'read-1' }, { kind: 'content', offset: 0 }],
+      });
+    }
+    if (args.richAnswer) {
+      app.ctx.db.createMessage({
+        id: 'rich-user', userId: account.userId, chatId, role: 'user',
+        status: 'completed', createdAt: Date.now() - 50,
+        contentText: Array.from({length: 38}, (_, i) => '明細を確認 ' + (i + 1)).join('\n'),
+      });
+      app.ctx.db.createMessage({
+        id: 'rich-assistant', userId: account.userId, chatId, role: 'assistant',
+        status: 'completed', contentText: args.richAnswer,
       });
     }
     if (args.liveProgress) {
@@ -206,5 +217,55 @@ test('the first answer chunk and completion do not move a reader inside live tho
     await jump.click();
     await expect(preview).toHaveCount(0);
     await expect(page.locator('.assistant-markdown')).toBeInViewport();
+  } finally { await app.cleanup(); }
+});
+
+
+test('an answer disclosure opens a long section without moving the user away from its control', async ({ page, isMobile }) => {
+  const rows = Array.from({length:35}, (_,i) => `<ui:text>明細行 ${i+1}</ui:text>`).join('\n');
+  const app = await scenario(page, { richAnswer: `<ui>\n<ui:collapsible title="明細を表示">\n${rows}\n</ui:collapsible>\n</ui>` });
+  try {
+    const summary = page.getByRole('button', {name:'明細を表示'});
+    const rail = page.locator('.messages-scroll');
+    await expect(summary).toBeInViewport();
+    await expect.poll(() => rail.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(3);
+    const top = (await summary.boundingBox())!.y;
+    if (isMobile) await summary.tap();
+    else { await summary.focus(); await summary.press('Enter'); }
+    await expect(summary).toHaveAttribute('aria-expanded','true');
+    await expect(page.getByText('明細行 1', {exact:true})).toBeInViewport();
+    // Sample after the frame and ResizeObserver that used to pull to the tail.
+    const topAfter = await summary.evaluate(el => new Promise<number>(resolve => requestAnimationFrame(() =>
+      requestAnimationFrame(() => resolve(el.getBoundingClientRect().top)))));
+    expect(Math.abs(topAfter-top)).toBeLessThan(5);
+    await expect(summary).toBeInViewport();
+    await summary.click();
+    await expect(summary).toHaveAttribute('aria-expanded','false');
+    await expect(summary).toBeInViewport();
+  } finally { await app.cleanup(); }
+});
+
+test('switching an answer tab with a much taller panel keeps the tab strip visible', async ({ page, isMobile }) => {
+  const rows = Array.from({ length: 35 }, (_, i) => `<ui:text>内訳 ${i + 1}</ui:text>`).join('\n');
+  const app = await scenario(page, { richAnswer: [
+    '<ui state={{section:"summary"}}>',
+    '<ui:tabs bind="section">',
+    '<ui:tab id="summary" label="概要"><ui:text>短い概要</ui:text></ui:tab>',
+    '<ui:tab id="details" label="長い内訳">', rows, '</ui:tab>',
+    '</ui:tabs>', '</ui>',
+  ].join('\n') });
+  try {
+    const strip = page.getByRole('tablist');
+    const summary = strip.getByRole('tab', {name:'概要'});
+    const details = strip.getByRole('tab', {name:'長い内訳'});
+    await expect(details).toBeInViewport();
+    const top = (await strip.boundingBox())!.y;
+    if (isMobile) await details.tap();
+    else { await summary.focus(); await summary.press('ArrowRight'); await expect(details).toBeFocused(); }
+    await expect(details).toHaveAttribute('aria-selected','true');
+    await expect(page.getByText('内訳 1', {exact:true})).toBeInViewport();
+    const topAfter = await strip.evaluate(el => new Promise<number>(resolve => requestAnimationFrame(() =>
+      requestAnimationFrame(() => resolve(el.getBoundingClientRect().top)))));
+    expect(Math.abs(topAfter - top)).toBeLessThan(5);
   } finally { await app.cleanup(); }
 });
