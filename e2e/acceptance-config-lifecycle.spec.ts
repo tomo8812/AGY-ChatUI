@@ -89,6 +89,7 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
     await openChat(other);
     modal = await openSkills();
     await expect(modal.getByText('このスコープにスキルはまだありません')).toBeVisible();
+    await expect(modal.getByText('テンプレートから追加', { exact: true })).toHaveCount(0);
     await expect(modal.getByText('/'+slug, { exact: true })).toHaveCount(0);
 
     await openChat(selected);
@@ -124,6 +125,7 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
     const global = page.getByRole('dialog', { name: 'スキル管理（グローバル）', exact: true });
     const builtin = global.locator('.skill-list-card').filter({ has: page.getByText('/docx', { exact: true }) });
     await expect(builtin).toBeVisible();
+    await expect(global.getByText('テンプレートから追加', { exact: true })).toHaveCount(0);
     await expect(builtin.getByRole('switch')).toHaveCount(0);
     await builtin.getByRole('button').click();
     await expect(global.getByRole('note')).toContainText('常に利用でき');

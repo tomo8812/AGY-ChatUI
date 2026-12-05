@@ -38,7 +38,7 @@ test('account usage never substitutes another model and labels known, stale, and
     const detail = page.getByRole('dialog', { name: '利用枠とアカウント状態' });
     const refresh = detail.getByRole('button', { name: '利用枠を更新' });
     await expect(detail).toContainText('Provider account group');
-    await expect(detail).toContainText('選択モデルの利用枠は未確認');
+    await expect(detail).toContainText('選択モデルの枠は未確認');
     await expect(detail).toContainText('13%');
     await expect(trigger).toHaveText('利用枠');
 
@@ -48,15 +48,15 @@ test('account usage never substitutes another model and labels known, stale, and
     buckets = [group, argon, shared];
     await refresh.click();
     await expect(trigger).toHaveText('共有枠 74%');
-    await expect(detail.locator('.quota-group-card').filter({ hasText: 'Gemini Models' }))
-      .toContainText('選択モデルが使う共有枠');
+    await expect(detail.locator('.quota-group-card').first()).toContainText('Gemini Models');
+    await expect(detail.locator('.quota-group-card').first().getByText('共有枠', { exact: true })).toHaveCount(1);
     await expect(detail.locator('.quota-group-card').filter({ hasText: 'Gemini 4 Argon' }))
-      .not.toContainText('選択モデルが使う共有枠');
+      .not.toContainText('共有枠');
 
     const weekly = { ...shared, model: 'Gemini Models · Weekly', windowLabel: 'Weekly' };
     buckets = [group, argon, shared, weekly];
     await refresh.click();
-    await expect(detail.getByText('選択モデルが使う共有枠', { exact: true })).toHaveCount(2);
+    await expect(detail.getByText('共有枠', { exact: true })).toHaveCount(1);
     await expect(trigger).toHaveText('利用枠');
 
     // The full human-readable model name is the same identity; other pools
@@ -64,20 +64,25 @@ test('account usage never substitutes another model and labels known, stale, and
     buckets = [group, shared, newWindow('Gemini 2.5 Pro', 72, future)];
     await refresh.click();
     await expect(trigger).toContainText('72%');
-    await expect(detail).toContainText('リセット予定');
-    await expect(detail).toContainText('取得時刻:');
-    await expect(detail).toContainText('選択中のモデル');
+    const selected = detail.locator('.quota-group-card').first();
+    await expect(selected).toContainText('72%');
+    await expect(selected).toContainText('回復');
+    await expect(selected.locator('time')).toHaveAttribute('datetime', future);
+    await expect(selected.getByText('選択中', { exact: true })).toHaveCount(1);
+    await expect(detail).not.toContainText(/取得時刻:|選択中のモデル:/);
 
     fail = true;
     await refresh.click();
     await expect(detail.getByRole('alert')).toContainText('利用枠を更新できませんでした');
-    await expect(detail).toContainText('前回の取得結果');
+    await expect(detail).toContainText('前回の値');
     await expect(trigger).toHaveText('利用枠');
 
     fail = false;
     buckets = [newWindow('gemini-2.5-pro', 0, new Date(Date.now() - 60 * 60_000).toISOString())];
     await refresh.click();
-    await expect(detail).toContainText('リセット後の残量は未確認');
+    await expect(detail).toContainText('回復後未確認');
+    await expect(detail.locator('.quota-pct')).not.toContainText('0%');
+    await expect(detail.locator('.quota-bar-track')).toHaveCount(0);
     await expect(trigger).toHaveText('利用枠');
   } finally {
     await app.cleanup();

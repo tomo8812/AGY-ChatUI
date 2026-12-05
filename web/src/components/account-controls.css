@@ -1,20 +1,41 @@
-.account-quota-summary {
-  display: grid;
-  gap: 4px;
-  margin-bottom: 12px;
-  color: var(--text-secondary);
-  font-size: 12px;
+/* Usage: values first; qualifications only when they affect interpretation. */
+.account-quota-panel .quota-groups { gap: 7px; }
+.account-quota-panel .quota-group-card { gap: 5px; padding: 8px 10px; }
+.account-quota-panel .quota-group-bars { gap: 8px; }
+.quota-group-head { display: flex; align-items: baseline; gap: 6px; }
+.account-quota-panel .quota-group-title {
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
+  font-size: 12px;
 }
-.account-quota-summary p { margin: 0; }
-.account-quota-summary strong { color: var(--text-primary); }
-.account-quota-bucket-note {
-  display: grid;
-  gap: 2px;
-  margin: 4px 0;
+.quota-scope-tag {
+  flex: none;
+  border-radius: 999px;
+  padding: 1px 6px;
+  background: var(--accent-soft);
+  color: var(--link-color);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.account-quota-panel .quota-window-label { white-space: normal; overflow-wrap: anywhere; }
+.account-quota-panel .quota-pct {
+  margin-inline-start: auto;
+  font-size: 15px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.account-quota-panel .quota-bar-track { height: 4px; }
+.quota-recovery,
+.quota-stale-note,
+.quota-unknown-note {
   color: var(--text-secondary);
   font-size: 11px;
 }
+.quota-unknown-note { margin: 0 0 6px; }
+.quota-error { margin-bottom: 6px; }
+.quota-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
 .account-eyebrow,
 .account-settings-hint {
   margin: 3px 0 8px;
