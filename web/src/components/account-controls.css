@@ -67,6 +67,22 @@
   font-size: 12px;
 }
 .effort-current-label strong { color: var(--text-primary); }
+.effort-pending { margin-inline-start: 4px; }
+.effort-model-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.effort-change-error {
+  margin: 6px 10px 3px;
+  color: var(--text-primary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.effort-model-item[aria-disabled='true'] { cursor: wait; }
 .effort-choice-copy { display: grid; min-width: 0; gap: 3px; }
 .effort-choice-copy > span { overflow-wrap: anywhere; }
 .effort-choice-description { color: var(--text-secondary); font-size: 11px; }

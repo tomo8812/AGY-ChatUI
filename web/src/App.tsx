@@ -1114,7 +1114,8 @@ export const App: React.FC = () => {
       if (!isCurrent()) return;
       setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
       if (res.sessionOptions) setUserOptions(res.sessionOptions);
-      else if (!res.builtinReadinessError) reportUnverified();
+      if (!res.builtinReadinessError && (!res.sessionOptions ||
+        (modelId && res.sessionOptions.currentModelId !== modelId))) reportUnverified();
     }).catch((error: unknown) => {
       if (!isCurrent()) return;
       const readiness = builtinReadinessFrom(error);
@@ -2123,9 +2124,17 @@ export const App: React.FC = () => {
           res.chat.updatedAt < (lastObservedChatRevision.current.get(chat.id) ?? 0)) return;
         setChats((prev) => prev.map((c) => c.id === chat.id && c.updatedAt <= res.chat.updatedAt ? { ...c, ...res.chat } : c));
         setDraftCreatedChat((prev) => prev?.id === chat.id ? { ...prev, ...res.chat } : prev);
-        if (res.sessionOptions) {
-          setBuiltinReadinessErrorForChat(chat.id, null);
-          if (stillInContext()) setSessionOptions(res.sessionOptions);
+        if (res.sessionOptions) setBuiltinReadinessErrorForChat(chat.id, null);
+        if (stillInContext()) {
+          if (res.sessionOptions) setSessionOptions(res.sessionOptions);
+          const isModel = 'modelId' in change;
+          const applied = isModel ? res.sessionOptions?.currentModelId : res.sessionOptions?.currentEffortValue;
+          const requested = isModel ? change.modelId : change.effortValue;
+          if (applied !== requested) {
+            setActionError(applied
+              ? `Antigravity は指定した${isModel ? 'モデル' : '思考レベル'}に変更しませんでした。現在の設定を表示しています。`
+              : `Antigravity から${isModel ? 'モデル' : '思考レベル'}の変更を確認できませんでした。`);
+          }
         }
         return;
       }

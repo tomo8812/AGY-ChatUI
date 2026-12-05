@@ -1248,6 +1248,7 @@ const MessageRow: React.FC<{
   onElicitationUpdated: (elicit: PendingElicitationRecord) => void;
   onResolveError: (msg: string) => void;
   onOpenLongPressMenu: (menu: LongPressMenuState) => void;
+  onActivityToggle: (summary: HTMLElement) => (() => void) | undefined;
   interactiveUi?: InteractiveUiContext;
 }> = React.memo(
   ({
@@ -1267,6 +1268,7 @@ const MessageRow: React.FC<{
     onElicitationUpdated,
     onResolveError,
     onOpenLongPressMenu,
+    onActivityToggle,
     interactiveUi,
   }) => {
     const [messageCopyStatus, setMessageCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
@@ -1286,15 +1288,24 @@ const MessageRow: React.FC<{
     const isWorking = msg.status === 'streaming' && !syncNotice &&
       (!hasCurrentAnswer || blocks.some(block => block.kind === 'tools' && block.tools.some(toolIsActive)));
     const failedTool = blocks.some(block => block.kind === 'tools' && block.tools.some(tool => tool.status === 'failed'));
-    const latestCommentary = useMemo(() => {
+    const [activityOpen, setActivityOpen] = useState(false);
+    const [activityWasOpened, setActivityWasOpened] = useState(false);
+    const restoreActivityAnchorRef = useRef<(() => void) | undefined>(undefined);
+    useLayoutEffect(() => {
+      restoreActivityAnchorRef.current?.();
+      restoreActivityAnchorRef.current = undefined;
+    }, [activityOpen]);
+
+    const latestProgress = useMemo(() => {
       if (msg.status !== 'streaming') return undefined;
-      const entry = blocks.findLast(block => block.kind === 'commentary');
-      if (entry?.kind !== 'commentary') return undefined;
-      // Only retain prose already readable in the stream. An interactive
-      // declaration stays in its original context and never mounts here.
+      const entry = blocks.findLast(block =>
+        block.kind === 'commentary' || (block.kind === 'thoughts' && isWorking),
+      );
+      if (!entry || entry.kind === 'tools') return undefined;
+      // This is native progress text, not another place to mount an answer UI.
       return splitMarkdownWithDeclarativeUi(entry.text, { isStreaming: true })
         .every(segment => segment.kind === 'markdown') ? entry : undefined;
-    }, [blocks, msg.status]);
+    }, [blocks, isWorking, msg.status]);
     const activityLabel = syncNotice ? '作業の履歴' : isWorking ? '作業中' : '作業の履歴';
     const messageKey = getMessageKey(msg);
     const isUserMessage = msg.role === 'user';
@@ -1459,13 +1470,18 @@ const MessageRow: React.FC<{
           )}
 
           {blocks.length > 0 && (
-            <details className="message-activity">
-              <summary className="activity-summary">
+            <details className="message-activity" open={activityOpen}>
+              <summary className="activity-summary" onClick={(event) => {
+                event.preventDefault();
+                restoreActivityAnchorRef.current = onActivityToggle(event.currentTarget);
+                setActivityOpen(!activityOpen);
+                if (!activityOpen) setActivityWasOpened(true);
+              }}>
                 {isWorking ? <span className="owui-tool-spinner" aria-hidden="true" /> : <SparklesIcon size={15} />}
                 <span>{activityLabel}{failedTool ? '（失敗した操作あり）' : ''}</span>
                 <ChevronIcon size={13} dir="right" className="activity-chevron" />
               </summary>
-              <div className="activity-timeline">
+              {activityWasOpened && <div className="activity-timeline">
                 {blocks.map((block) => {
                   if (block.kind === 'tools') {
                     return (
@@ -1490,13 +1506,13 @@ const MessageRow: React.FC<{
                     </div>
                   );
                 })}
-              </div>
+              </div>}
             </details>
           )}
 
-          {latestCommentary?.kind === 'commentary' && (
-            <div className="activity-commentary activity-current-preview">
-              <MarkdownContent content={latestCommentary.text} chatId={chatId}
+          {latestProgress && !activityOpen && (
+            <div className={`activity-${latestProgress.kind} activity-current-preview`}>
+              <MarkdownContent content={latestProgress.text} chatId={chatId}
                 messageStatus={msg.status} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError} />
             </div>
           )}
@@ -1662,6 +1678,7 @@ interface ChatComposerProps {
   availableCommands: AvailableCommandItem[];
   modelOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
   currentModelValue: string;
+  optionsModelId?: string | null;
   effortOptions: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'];
   currentEffortValue: string;
   contextUsage?: { used: number; size: number } | null;
@@ -1711,6 +1728,7 @@ const ChatComposer = React.memo(
         availableCommands,
         modelOptions,
         currentModelValue,
+        optionsModelId,
         effortOptions,
         currentEffortValue,
         contextUsage,
@@ -2653,12 +2671,15 @@ const ChatComposer = React.memo(
 
                   {(effortOptions.length > 0 || modelOptions.length > 0) && (
                     <EffortBar
+                      key={chatId ?? `draft:${draftResetToken}`}
                       options={effortOptions}
                       value={currentEffortValue}
                       modelOptions={modelOptions}
                       selectedModelId={currentModelValue}
+                      optionsModelId={optionsModelId}
                       disabled={configBusy}
-                      scopeLabel={chatId ? 'このチャット' : '新規チャットの既定'}
+                      scopeLabel={chatId ? undefined : '新規チャットの既定'}
+                      changeError={actionError}
                       onChange={onChangeEffort}
                       onChangeModel={onChangeModel}
                     />
@@ -2961,6 +2982,25 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       el.scrollTop = el.scrollHeight;
       observedScrollTopRef.current = el.scrollTop;
     });
+  }, []);
+
+  const handleActivityToggle = useCallback((summary: HTMLElement) => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const top = summary.getBoundingClientRect().top;
+    // An explicit disclosure interaction takes precedence over a queued
+    // tail-follow frame (including ResizeObserver's post-layout frame).
+    isNearBottomRef.current = false;
+    return () => {
+      if (!summary.isConnected || messagesScrollRef.current !== el) return;
+      const topAfter = summary.getBoundingClientRect().top;
+      el.scrollTop += topAfter - top;
+      observedScrollTopRef.current = el.scrollTop;
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const atTail = distance <= CHAT_TAIL_THRESHOLD_PX;
+      isNearBottomRef.current = atTail;
+      setReadingHistory(!atTail);
+    };
   }, []);
 
   const handlePromptSubmitting = useCallback(() => {
@@ -3331,6 +3371,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 onPermissionUpdated={onPermissionUpdated}
                 onElicitationUpdated={onElicitationUpdated}
                 onResolveError={handleResolveError}
+                onActivityToggle={handleActivityToggle}
                 onOpenLongPressMenu={handleOpenLongPressMenu}
                 interactiveUi={interactiveUiContext}
               />
@@ -3373,6 +3414,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         availableCommands={availableCommands}
         modelOptions={modelOptions}
         currentModelValue={currentModelValue}
+        optionsModelId={sessionOptions?.currentModelId}
         effortOptions={effortOptions}
         currentEffortValue={currentEffortValue}
         contextUsage={contextUsage}

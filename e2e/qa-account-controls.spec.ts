@@ -185,15 +185,21 @@ test('model picker labels a new-chat default and keeps the acknowledged choice o
       return route.fulfill({ status: 503, json: { error: 'TEMPORARY', message: 'モデル変更を確認できません' } });
     });
     await page.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
+    const modelList = page.getByRole('dialog', { name: 'モデル選択' });
     try {
-      await expect(effort.getByRole('status')).toContainText('モデルを確認中');
+      await expect(modelList.getByRole('status')).toHaveText('モデルを変更中');
       await expect(model).toContainText('Gemini 2.5 Pro');
-      await expect(effort.getByRole('slider')).toBeDisabled();
+      await expect(model).not.toContainText('確認中');
+      await expect(modelList.getByRole('option', { name: 'Gemini 2.5 Pro' })).toHaveAttribute('aria-selected', 'true');
+      await expect(modelList.getByRole('option', { name: 'Gemini 2.5 Flash' })).toHaveAttribute('aria-selected', 'false');
     } finally {
       release();
     }
-    await expect(effort.getByRole('status')).toHaveCount(0);
+    await expect(modelList.getByRole('status')).toHaveCount(0);
+    await expect(modelList.getByRole('alert')).toHaveText('モデル変更を確認できません');
     await expect(model).toContainText('Gemini 2.5 Pro');
+    await page.keyboard.press('Escape');
+    await expect(modelList).toBeHidden();
     await page.keyboard.press('Escape');
     await expect(effort).toBeHidden();
     await expect(page.getByText('モデル変更を確認できません', { exact: true })).toBeVisible();
@@ -201,3 +207,70 @@ test('model picker labels a new-chat default and keeps the acknowledged choice o
     await app.cleanup();
   }
 });
+
+for (const nativeAccepts of [true, false]) {
+  test(`changing effort holds the requested thumb position until the server responds (native ${nativeAccepts ? 'accepts' : 'keeps old level'})`, async ({ page, isMobile }) => {
+    const app = await createTestServer({ installDocRuntime: 'off' });
+    try {
+      const { client } = await registerAndSeedAgy(app, username);
+      await signIn(page, app.baseUrl);
+      const trigger = page.locator('.effort-trigger-btn');
+      await expect(trigger).toContainText('思考: 中');
+      const prompt = '思考レベルを変える前のメッセージ';
+      await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill(prompt);
+      await page.getByRole('button', { name: '送信', exact: true }).click();
+      await expect(page.locator('.assistant-markdown')).toContainText(prompt);
+      const chatId = new URL(page.url()).searchParams.get('chatId')!;
+      expect(chatId).toBeTruthy();
+      await trigger.click();
+      const dialog = page.getByRole('dialog', { name: '推論レベル (Effort)' });
+      const slider = dialog.getByRole('slider');
+      const track = dialog.locator('.effort-pill-track');
+      await expect(dialog).not.toContainText('このチャット');
+      await expect(slider).toHaveValue('1');
+      const box = (await track.boundingBox())!;
+      const thumb = (await track.locator('.effort-pill-thumb').boundingBox())!;
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      let wantsEffort: string | null = null;
+      await page.route('**/api/chats/' + chatId, async route => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        wantsEffort = route.request().postDataJSON().effortValue;
+        await gate;
+        if (nativeAccepts) return route.continue();
+        const response = await route.fetch({ postData: { effortValue: 'medium' } });
+        await route.fulfill({ response });
+      });
+      try {
+        if (isMobile) {
+          await page.touchscreen.tap(box.x + box.width - 8, box.y + box.height / 2);
+        } else {
+          await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 5 });
+          await page.mouse.up();
+        }
+        await expect.poll(() => wantsEffort).toBe('high');
+        await expect(slider).toHaveValue('2');
+        await expect(dialog.locator('.effort-current-label')).toHaveText('推論レベル: 高 変更中');
+        await expect(dialog.getByRole('status')).toHaveCount(1);
+        await expect(trigger).toContainText('思考: 中');
+        await expect(trigger).not.toContainText('確認中');
+      } finally {
+        release();
+      }
+      await expect(dialog.getByRole('status')).toHaveCount(0);
+      await expect(slider).toHaveValue(nativeAccepts ? '2' : '1');
+      await expect(trigger).toContainText(nativeAccepts ? '思考: 高' : '思考: 中');
+      if (nativeAccepts) {
+        await expect(dialog.getByRole('alert')).toHaveCount(0);
+      } else {
+        await expect(dialog.getByRole('alert')).toHaveText(/Antigravity.*変更/);
+      }
+      const saved = await client.request<{ chat: { effortValue: string } }>('GET', '/api/chats/' + chatId);
+      expect(saved.data.chat.effortValue).toBe(nativeAccepts ? 'high' : 'medium');
+    } finally {
+      await app.cleanup();
+    }
+  });
+}

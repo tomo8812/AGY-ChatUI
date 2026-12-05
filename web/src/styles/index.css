@@ -5415,8 +5415,6 @@ html[data-device-class='mobile-touch'] .chat-item-actions .icon-btn-sm {
   min-height: 44px;
 }
 
-.message-activity[open] + .activity-current-preview { display: none; }
-
 /* The percentage already says how much is left. Avoid reserving space twice on mobile. */
 html[data-device-class='mobile-touch'] .header-bar { grid-template-columns: auto minmax(0, 1fr) auto; }
 html[data-device-class='mobile-touch'] .header-center { max-width: 100%; }
