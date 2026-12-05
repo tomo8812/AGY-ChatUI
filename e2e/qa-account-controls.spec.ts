@@ -475,3 +475,72 @@ test('opening a chat loads its history without reverting a newer config notifica
     await expect(trigger).toContainText('思考: 高');
   } finally {release();await app.cleanup();}
 });
+
+test('a chat switch never displays the previous chat’s native model or effort', async ({ page, isMobile }) => {
+  const app = await createTestServer({ installDocRuntime: 'off' });
+  let releaseA = () => {};
+  let releaseB = () => {};
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, username);
+    async function make(title:string, modelId:string, effortValue:string) {
+      const created = await client.request<{chat:{id:string}}>('POST','/api/chats',{title,modelId,effortValue});
+      expect(created.status).toBe(201);
+      const chatId = created.data.chat.id;
+      app.ctx.db.createMessage({id:'model-'+chatId,userId,chatId,role:'assistant',status:'completed',contentText:title+' の履歴'});
+      return chatId;
+    }
+    const a = await make('調査チャット','gemini-2.5-pro','high');
+    const b = await make('要約チャット','gemini-2.5-flash','low');
+    await signIn(page, app.baseUrl+'/?chatId='+a);
+    await expect(page.getByText('調査チャット の履歴',{exact:true})).toBeVisible();
+    const trigger = page.locator('.effort-trigger-btn');
+    await expect(trigger).toContainText('Gemini 2.5 Pro');
+    await expect(trigger).toContainText('思考: 高');
+
+    const sidebar = page.locator('.sidebar');
+    const switchTo = async (title:string) => {
+      if (isMobile) await page.getByRole('button',{name:'メニューを開く',exact:true}).click();
+      await sidebar.getByRole('button',{name:title,exact:true}).click();
+    };
+    async function holdFirstDetail(chatId:string) {
+      let held = false;
+      let started = false;
+      let release = () => {};
+      const pending = new Promise<void>(resolve => { release=resolve; });
+      await page.route('**/api/chats/'+chatId, async route => {
+        if (route.request().method() !== 'GET' || started) return route.continue();
+        started=true;
+        const response=await route.fetch();
+        held=true;
+        await pending;
+        await route.fulfill({response});
+      });
+      return { release, captured: () => held };
+    }
+    const delayedB = await holdFirstDetail(b);
+    releaseB = delayedB.release;
+    await switchTo('要約チャット');
+    await expect.poll(delayedB.captured).toBe(true);
+    await expect(trigger).toContainText('Gemini 2.5 Flash');
+    await expect(trigger).not.toContainText(/Gemini 2\.5 Pro|思考: 高/);
+    releaseB();
+    await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();
+    await expect(trigger).toContainText('思考: 低');
+
+    const delayedA = await holdFirstDetail(a);
+    releaseA = delayedA.release;
+    await switchTo('調査チャット');
+    await expect.poll(delayedA.captured).toBe(true);
+    await expect(trigger).toContainText('Gemini 2.5 Pro');
+    await expect(trigger).not.toContainText(/Gemini 2\.5 Flash|思考: 低/);
+    await switchTo('要約チャット');
+    await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();
+    await expect(trigger).toContainText('思考: 低');
+    const late = page.waitForResponse(response => response.url().endsWith('/api/chats/'+a) && response.request().method()==='GET');
+    releaseA();
+    await late;
+    await expect(trigger).toContainText('Gemini 2.5 Flash');
+    await expect(trigger).toContainText('思考: 低');
+    await expect(page.getByText('調査チャット の履歴',{exact:true})).toHaveCount(0);
+  } finally { releaseA();releaseB();await app.cleanup(); }
+});

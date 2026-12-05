@@ -161,7 +161,13 @@ export const App: React.FC = () => {
   const [pendingPermissions, setPendingPermissions] = useState<PendingPermissionRecord[]>([]);
   const [pendingElicitations, setPendingElicitations] = useState<PendingElicitationRecord[]>([]);
   const [activeRun, setActiveRun] = useState<RunRecord | null>(null);
-  const [sessionOptions, setSessionOptions] = useState<ParsedSessionOptions | null>(null);
+  // Every native snapshot belongs to the chat that supplied it. Check
+  // ownership during render, before a switch effect or network reply can run.
+  const [nativeSession, setNativeSession] = useState<{ chatId: string; options: ParsedSessionOptions } | null>(null);
+  const sessionOptions = nativeSession?.chatId === activeChatId ? nativeSession.options : null;
+  const publishNativeOptions = useCallback((chatId: string, options: ParsedSessionOptions | null) => {
+    setNativeSession(options ? { chatId, options } : null);
+  }, []);
   const [userOptions, setUserOptions] = useState<ParsedSessionOptions | null>(null);
   const [contextUsage, setContextUsage] = useState<{ used: number; size: number } | null>(null);
 
@@ -779,7 +785,7 @@ export const App: React.FC = () => {
     });
     if (builtinReadinessDetailChecksRef.current.get(chatId) === readinessCheck &&
       observedNativeConfig.current.get(chatId) === priorNativeConfig) {
-      setSessionOptions(detail.sessionOptions);
+      publishNativeOptions(chatId, detail.sessionOptions);
     }
     if (
       detail.chat.contextSize !== null &&
@@ -795,7 +801,7 @@ export const App: React.FC = () => {
     setChats((prev) =>
       prev.map((c) => (c.id === chatId ? { ...detail.chat, activeRun: detail.activeRun } : c))
     );
-  }, [markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, forgetDeletedChatDrafts]);
+  }, [markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, forgetDeletedChatDrafts, publishNativeOptions]);
 
   // Isolate viewer caches strictly per authenticated WebUser
   useEffect(() => {
@@ -1163,7 +1169,7 @@ export const App: React.FC = () => {
       setPendingPermissions([]);
       setPendingElicitations([]);
       setActiveRun(null);
-      setSessionOptions(null);
+      setNativeSession(null);
       setContextUsage(null);
       return;
     }
@@ -1290,8 +1296,8 @@ export const App: React.FC = () => {
             }
           }
         }
-        if (opts && evt.chatId === curChatId) {
-          setSessionOptions(opts);
+        if (opts && evt.chatId && evt.chatId === curChatId) {
+          publishNativeOptions(evt.chatId, opts);
         }
         break;
       }
@@ -1301,19 +1307,22 @@ export const App: React.FC = () => {
           observeBuiltinReadinessEvent(evt.chatId, evt.userSeq)) {
           setBuiltinReadinessErrorForChat(evt.chatId, null);
         }
-        if (opts && evt.chatId === curChatId) {
-          setSessionOptions(opts);
+        if (opts && evt.chatId && evt.chatId === curChatId) {
+          publishNativeOptions(evt.chatId, opts);
         }
         break;
       }
       case 'chat.commands_updated': {
         const nextCmds = p.availableCommands as AvailableCommandItem[] | undefined;
         const opts = p.sessionOptions as ParsedSessionOptions | undefined;
-        if (evt.chatId === curChatId) {
+        if (evt.chatId && evt.chatId === curChatId) {
+          const chatId = evt.chatId;
           if (opts) {
-            setSessionOptions(opts);
+            publishNativeOptions(chatId, opts);
           } else if (nextCmds) {
-            setSessionOptions((prev) => (prev ? { ...prev, availableCommands: nextCmds } : prev));
+            setNativeSession(prev => prev?.chatId === chatId
+              ? { chatId, options: { ...prev.options, availableCommands: nextCmds } }
+              : prev);
           }
         }
         break;
@@ -1736,7 +1745,7 @@ export const App: React.FC = () => {
         break;
       }
     }
-  }, [queueRecoveredDraft, forgetDeletedChatDrafts, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, observeBuiltinReadinessEvent, confirmStoppedRun, showQuota, applyAgyProfile, acceptPreferences]);
+  }, [queueRecoveredDraft, forgetDeletedChatDrafts, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, observeBuiltinReadinessEvent, confirmStoppedRun, showQuota, applyAgyProfile, acceptPreferences, publishNativeOptions]);
 
   const handleEphemeralEvent = useCallback(
     (evt: Extract<WsIncomingMessage, { kind: 'ephemeral' }>['event']) => {
@@ -1827,7 +1836,7 @@ export const App: React.FC = () => {
       applyAgyProfile(null);
       setSandboxStatus(null);
       setUserOptions(null);
-      setSessionOptions(null);
+      setNativeSession(null);
       setQuota(null);
       setSkillsState(null);
       setSkillsModalScope(null);
@@ -1904,7 +1913,7 @@ export const App: React.FC = () => {
           setPendingElicitations(detail.pendingElicitations);
           setActiveRun(detail.activeRun);
           void reconcileStoppedRun(chatId);
-          setSessionOptions(snapshot.sessionOptions);
+          publishNativeOptions(chatId, snapshot.sessionOptions);
           const { contextUsed, contextSize } = detail.chat;
           setContextUsage(contextUsed != null && contextSize != null && contextSize > 0
             ? { used: contextUsed, size: contextSize } : null);
@@ -1915,7 +1924,7 @@ export const App: React.FC = () => {
           setPendingPermissions([]);
           setPendingElicitations([]);
           setActiveRun(null);
-          setSessionOptions(null);
+          setNativeSession(null);
           setContextUsage(null);
         }
         void loadSkillsList(effectiveProjectIdRef.current, chatId);
@@ -1945,7 +1954,7 @@ export const App: React.FC = () => {
       client.stop();
       if (wsRef.current === client) wsRef.current = null;
     };
-  }, [user?.id, loadSkillsList, handleDurableEvent, handleEphemeralEvent, notifyDetectedBuild, setBuiltinReadinessErrorForChat, clearStopRequests, showQuota, applyAgyProfile, reconcileStoppedRun, acceptPreferences]);
+  }, [user?.id, loadSkillsList, handleDurableEvent, handleEphemeralEvent, publishNativeOptions, notifyDetectedBuild, setBuiltinReadinessErrorForChat, clearStopRequests, showQuota, applyAgyProfile, reconcileStoppedRun, acceptPreferences]);
 
   const recentStop = activeChatId ? stopRequests.notices.get(activeChatId) : undefined;
   const stopSettled = recentStop &&
@@ -2063,13 +2072,13 @@ export const App: React.FC = () => {
   const nativeChatOptions = activeChat ? sessionOptions : null;
   const selectedModelId = nativeChatOptions
     ? nativeChatOptions.currentModelId ?? ''
-    : configuredModel || activeModelOption?.currentValue || '';
+    : configuredModel || (!activeChat ? activeModelOption?.currentValue : '') || '';
   const preferredEffort = activeChat ? activeChat.effortValue : preferences?.defaultEffortValue;
   const selectedEffortValue = nativeChatOptions
     ? nativeChatOptions.currentEffortValue ?? ''
     : activeEffortOption?.options.some(option => option.value === preferredEffort)
       ? preferredEffort ?? ''
-      : activeEffortOption?.currentValue ?? '';
+      : (!activeChat ? activeEffortOption?.currentValue : '') ?? '';
   selectedModelIdRef.current = selectedModelId;
   selectedEffortValueRef.current = selectedEffortValue;
 
@@ -2083,7 +2092,7 @@ export const App: React.FC = () => {
     setArtifacts([]);
     setPendingPermissions([]);
     setActiveRun(null);
-    setSessionOptions(null);
+    setNativeSession(null);
     setContextUsage(null);
     setChatLoadError(null);
     setActionError(null);
@@ -2108,13 +2117,13 @@ export const App: React.FC = () => {
       draftCreatedChatRef.current = res.chat;
       setDraftCreatedChat(res.chat);
       setDraftProjectId(null);
-      if (res.sessionOptions) setSessionOptions(res.sessionOptions);
+      publishNativeOptions(res.chat.id, res.sessionOptions);
       skipNextLoadChatIdRef.current = res.chat.id;
       activeChatIdRef.current = res.chat.id;
       setActiveChatId(res.chat.id);
     }
     return res;
-  }, [setBuiltinReadinessErrorForChat]);
+  }, [setBuiltinReadinessErrorForChat, publishNativeOptions]);
 
   // Don't present a requested change as the applied model/effort. The
   // native response and saved preference own those two different scopes.
@@ -2151,7 +2160,7 @@ export const App: React.FC = () => {
           const latestNativeConfig = observedNativeConfig.current.get(chat.id);
           // An ordered WebSocket update can overtake this HTTP response.
           const eventAdvanced = latestNativeConfig !== priorNativeConfig;
-          if (!eventAdvanced && res.sessionOptions) setSessionOptions(res.sessionOptions);
+          if (!eventAdvanced && res.sessionOptions) publishNativeOptions(chat.id, res.sessionOptions);
           const acceptedOptions = eventAdvanced ? latestNativeConfig : res.sessionOptions;
           const isModel = 'modelId' in change;
           const applied = isModel ? acceptedOptions?.currentModelId : acceptedOptions?.currentEffortValue;
@@ -2184,7 +2193,7 @@ export const App: React.FC = () => {
         setPendingOptionScopes(new Set(changes.keys()));
       }
     }
-  }, [setBuiltinReadinessErrorForChat, acceptPreferences]);
+  }, [setBuiltinReadinessErrorForChat, acceptPreferences, publishNativeOptions]);
   const handleChangeModelCb = useCallback((modelId: string) => changeOption({ modelId }), [changeOption]);
   const handleChangeEffortCb = useCallback((effortValue: string) => changeOption({ effortValue }), [changeOption]);
 
@@ -2501,7 +2510,7 @@ export const App: React.FC = () => {
       setDraftCreatedChat((current) => current?.id === chatId ? { ...current, ...res.chat } : current);
       if (activeChatIdRef.current === chatId) {
         setActionError(null);
-        setSessionOptions(res.sessionOptions);
+        publishNativeOptions(chatId, res.sessionOptions);
       }
     } catch (err) {
       if (userIdRef.current !== ownerId) return;
@@ -2532,7 +2541,7 @@ export const App: React.FC = () => {
     } finally {
       setSessionRecoveryBusy(false);
     }
-  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat]);
+  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, publishNativeOptions]);
 
   const handleRetryBuiltinReadiness = useCallback(async () => {
     if (activeChatIdRef.current) {
@@ -2585,7 +2594,7 @@ export const App: React.FC = () => {
       setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...res.chat } : c)));
       if (activeChatIdRef.current === chatId) {
         setActionError(null);
-        setSessionOptions(res.sessionOptions);
+        publishNativeOptions(chatId, res.sessionOptions);
       }
     } catch (err) {
       if (userIdRef.current !== ownerId) return;
@@ -2611,7 +2620,7 @@ export const App: React.FC = () => {
     } finally {
       setSessionRecoveryBusy(false);
     }
-  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat]);
+  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, publishNativeOptions]);
 
   const handleSelectChat = useCallback(
     (id: string) => {
@@ -2737,7 +2746,7 @@ export const App: React.FC = () => {
     applyAgyProfile(null);
     setSandboxStatus(null);
     setUserOptions(null);
-    setSessionOptions(null);
+    setNativeSession(null);
     setQuota(null);
     setSkillsState(null);
     setSkillsModalScope(null);

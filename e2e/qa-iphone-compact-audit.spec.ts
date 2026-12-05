@@ -69,10 +69,10 @@ async function inflateModelLabels(page: Page) {
   });
 }
 
-for (const width of [320, 375, 390, 430]) {
+for (const [width, height] of [[375, 812], [390, 844], [430, 932]]) {
   test(`compact iPhone input at ${width}px stays operable with IME, long model and four files`, async ({ page }, info) => {
     test.skip(info.project.name !== 'iphone-webkit', 'Mobile WebKit geometry and touch');
-    await page.setViewportSize({ width, height: 812 });
+    await page.setViewportSize({ width, height });
     await addViewportDouble(page);
     await inflateModelLabels(page);
     const app = await createTestServer({ installDocRuntime: 'off' });
@@ -110,7 +110,7 @@ for (const width of [320, 375, 390, 430]) {
       const attachBox = await testHit(btn(page, 'ファイルを添付'));
       const sendBox = await testHit(btn(page, '送信'));
       console.log('COMPACT', JSON.stringify({ width, attachBox, sendBox }));
-      if (width >= 375) expect(Math.abs(attachBox.y - sendBox.y)).toBeLessThan(2);
+      expect(Math.abs(attachBox.y - sendBox.y)).toBeLessThan(2);
       expect(sendBox.right).toBeLessThanOrEqual(width);
       expect(sendBox.bottom).toBeLessThanOrEqual(413);
       expect(attachBox.hit).toBe(true);

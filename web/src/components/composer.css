@@ -82,12 +82,6 @@ html[data-device-class='mobile-touch'] .composer-dock .effort-trigger-btn {
   min-height: 44px;
   padding-inline: 4px;
 }
-@media (max-width: 359px) {
-  /* Below supported iPhone widths, prefer another row to clipping state or actions. */
-  html[data-device-class='mobile-touch'] .composer-dock .composer-toolbar {
-    flex-wrap: wrap;
-  }
-}
 html[data-device-class='mobile-touch'] .composer-dock .effort-dial-fixed { margin-inline-start: auto; }
 
 /* A jump control must not cover the field the reader is editing. */
