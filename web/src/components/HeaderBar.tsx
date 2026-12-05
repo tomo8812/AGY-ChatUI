@@ -150,7 +150,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           {quotaOpen && (
             <QuotaPopover
               id={quotaPanelId}
-              profile={agyProfile}
               quota={quota}
               selectedModelId={selectedModelId}
               refreshing={quotaRefreshing}
