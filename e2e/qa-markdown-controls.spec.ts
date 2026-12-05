@@ -583,8 +583,27 @@ test('declarative audio standard-player fallback retains native playback and see
     await expect.poll(async () => player.evaluate((el: HTMLAudioElement) => el.duration)).toBe(2);
     await player.evaluate(async (el: HTMLAudioElement) => { el.muted = true; await el.play(); });
     await expect.poll(async () => player.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0);
-    await player.evaluate((el: HTMLAudioElement) => { el.pause(); el.currentTime = 1.25; });
-    await expect.poll(async () => player.evaluate((el: HTMLAudioElement) => el.currentTime)).toBe(1.25);
+    // Exercise two distinct native actions. Some media pipelines are still
+    // settling the pause when a synchronous seek is issued in the same task.
+    await player.evaluate((el: HTMLAudioElement) => new Promise<void>((resolve, reject) => {
+      if (el.paused) return resolve();
+      const timer = window.setTimeout(() => reject(new Error('Native audio did not pause')), 6000);
+      el.addEventListener('pause', () => { clearTimeout(timer); resolve(); }, { once: true });
+      el.pause();
+    }));
+    await expect.poll(() => player.evaluate((el: HTMLAudioElement) =>
+      Array.from({ length: el.seekable.length }, (_, i) => [el.seekable.start(i), el.seekable.end(i)])
+        .some(([start, end]) => start <= 1.25 && end >= 1.25))).toBe(true);
+    const nativeSeek = await player.evaluate((el: HTMLAudioElement) => new Promise<{ time: number; paused: boolean; seeking: boolean }>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error(`Native audio did not seek: time=${el.currentTime}, readyState=${el.readyState}`)), 6000);
+      el.addEventListener('seeked', () => {
+        clearTimeout(timer);
+        resolve({ time: el.currentTime, paused: el.paused, seeking: el.seeking });
+      }, { once: true });
+      el.currentTime = 1.25;
+    }));
+    expect(nativeSeek).toMatchObject({ paused: true, seeking: false });
+    expect(nativeSeek.time).toBeCloseTo(1.25, 2);
   }finally{await world.cleanup();}
 });
 

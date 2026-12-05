@@ -245,6 +245,71 @@ test('an answer disclosure opens a long section without moving the user away fro
   } finally { await app.cleanup(); }
 });
 
+test('rapid transcript layout changes do not count as scrolling away from the latest reply', async ({ page }) => {
+  const app = await scenario(page, {
+    richAnswer: '<ui>\n<ui:collapsible title="明細を表示"><ui:text>ここは明細です。</ui:text></ui:collapsible>\n</ui>',
+  });
+  try {
+    const scroll = page.locator('.messages-scroll');
+    await expect(page.getByRole('button', { name: '明細を表示' })).toBeInViewport();
+    const distance = () => scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await expect.poll(distance).toBeLessThan(3);
+    await scroll.evaluate(el => {
+      // An async inline render can shrink and then grow before WebKit's scroll event.
+      // Force layout across both steps, without performing a user scroll.
+      const rail = el.querySelector<HTMLElement>('.messages-rail')!;
+      rail.style.marginBottom = '-80px';
+      void el.scrollHeight;
+      rail.style.marginBottom = '44px';
+      void el.scrollHeight;
+    });
+    await expect.poll(distance).toBeLessThan(3);
+    await expect(page.getByRole('button', { name: '最新へ' })).toHaveCount(0);
+  } finally { await app.cleanup(); }
+});
+
+test('reading older messages wins over simultaneous growth at the tail', async ({ page, isMobile }) => {
+  const app = await scenario(page, { longHistory: true });
+  try {
+    const rail = page.locator('.messages-scroll');
+    await expect(page.getByText('手順の確認が終わりました。', {exact:true})).toBeInViewport();
+    await expect.poll(() => rail.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(300);
+    const distance = () => rail.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await expect.poll(distance).toBeLessThan(3);
+    if (isMobile) {
+      // Playwright WebKit mobile has no swipe API. Drive the touch handlers
+      // with small moves and apply the corresponding native scroll outcome.
+      await rail.evaluate(el => {
+        const signal = (type: string, touches: Array<{clientX:number; clientY:number}>) => {
+          const event = new Event(type, { bubbles: true });
+          Object.defineProperty(event, 'touches', { value: touches });
+          el.dispatchEvent(event);
+        };
+        signal('touchstart', [{clientX: 160, clientY: 180}]);
+        for (let y = 181; y <= 185; y++) signal('touchmove', [{clientX: 160, clientY: y}]);
+        el.querySelector<HTMLElement>('.messages-rail')!.style.marginBottom = '64px';
+        el.scrollTop -= 300;
+        signal('touchend', []);
+      });
+    } else {
+      await rail.evaluate(el => {
+        el.addEventListener('wheel', () => {
+          el.querySelector<HTMLElement>('.messages-rail')!.style.marginBottom = '64px';
+          void el.scrollHeight;
+        }, { once: true });
+      });
+      const box = (await rail.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -300);
+    }
+    const jump = page.getByRole('button', { name: '最新へ' });
+    await expect(jump).toBeVisible();
+    await expect.poll(distance).toBeGreaterThan(100);
+    await jump.click();
+    await expect.poll(distance).toBeLessThan(3);
+  } finally { await app.cleanup(); }
+});
+
 test('switching an answer tab with a much taller panel keeps the tab strip visible', async ({ page, isMobile }) => {
   const rows = Array.from({ length: 35 }, (_, i) => `<ui:text>内訳 ${i + 1}</ui:text>`).join('\n');
   const app = await scenario(page, { richAnswer: [

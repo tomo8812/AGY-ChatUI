@@ -152,6 +152,17 @@ interface ChatViewProps {
 }
 
 const CHAT_TAIL_THRESHOLD_PX = 24;
+const READER_SCROLL_INTENT_MS = 350;
+function readTranscriptScroll(el: HTMLElement) {
+  return { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
+}
+function childCanScrollUp(target: EventTarget | null, rail: HTMLElement) {
+  for (let el = target instanceof HTMLElement ? target : target instanceof Element ? target.parentElement : null;
+    el && el !== rail; el = el.parentElement) {
+    if (el.scrollTop > 0 && /^(auto|scroll|overlay)$/.test(window.getComputedStyle(el).overflowY)) return true;
+  }
+  return false;
+}
 
 interface LongPressMenuState {
   copy: () => Promise<void>;
@@ -2898,7 +2909,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
   const [readingHistory, setReadingHistory] = useState(false);
   const isNearBottomRef = useRef(true);
-  const observedScrollTopRef = useRef(0);
+  const observedScrollRef = useRef<ReturnType<typeof readTranscriptScroll> | null>(null);
+  const readerScrollIntentAt = useRef(-Infinity);
+  const readerTouch = useRef<{ x: number; y: number } | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const prevScrollChatIdRef = useRef(composerChatId);
 
@@ -3020,7 +3033,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         return;
       }
       el.scrollTop = el.scrollHeight;
-      observedScrollTopRef.current = el.scrollTop;
+      observedScrollRef.current = readTranscriptScroll(el);
     });
   }, []);
 
@@ -3035,7 +3048,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       if (!summary.isConnected || messagesScrollRef.current !== el) return;
       const topAfter = summary.getBoundingClientRect().top;
       el.scrollTop += topAfter - top;
-      observedScrollTopRef.current = el.scrollTop;
+      observedScrollRef.current = readTranscriptScroll(el);
       const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
       const atTail = distance <= CHAT_TAIL_THRESHOLD_PX;
       isNearBottomRef.current = atTail;
@@ -3077,12 +3090,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const handlePromptSubmitting = useCallback(() => {
+    readerScrollIntentAt.current = -Infinity;
     isNearBottomRef.current = true;
     setReadingHistory(false);
     const el = messagesScrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
-      observedScrollTopRef.current = el.scrollTop;
+      observedScrollRef.current = readTranscriptScroll(el);
     }
     scheduleScrollToBottom();
   }, [scheduleScrollToBottom]);
@@ -3090,20 +3104,24 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const handleMessagesScroll = useCallback(() => {
     const el = messagesScrollRef.current;
     if (!el) return;
-    const previousTop = observedScrollTopRef.current;
-    const top = el.scrollTop;
-    observedScrollTopRef.current = top;
-    const distance = el.scrollHeight - top - el.clientHeight;
+    const previous = observedScrollRef.current;
+    const current = readTranscriptScroll(el);
+    observedScrollRef.current = current;
+    const distance = current.height - current.top - current.viewport;
     if (distance <= CHAT_TAIL_THRESHOLD_PX) {
       isNearBottomRef.current = true;
       setReadingHistory(false);
-    } else if (top < previousTop - 1) {
-      // Growth at the bottom can increase the distance between two frame
-      // callbacks without the actor scrolling up. Keep following in that case.
+    } else if (isNearBottomRef.current && previous &&
+      (current.height !== previous.height || current.viewport !== previous.viewport) &&
+      performance.now() - readerScrollIntentAt.current > READER_SCROLL_INTENT_MS) {
+      // A layout clamp can reduce scrollTop and then leave us away from the
+      // bottom before WebKit delivers the scroll event. Layout isn't a gesture.
+      scheduleScrollToBottom();
+    } else if (previous && current.top < previous.top - 1) {
       isNearBottomRef.current = false;
       setReadingHistory(true);
     }
-  }, []);
+  }, [scheduleScrollToBottom]);
 
   const lastMsg = messages[messages.length - 1];
   const lastMsgToolSummary = useMemo(
@@ -3118,6 +3136,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     if (chatChanged) {
       setReadingHistory(false);
       isNearBottomRef.current = true;
+      observedScrollRef.current = null;
+      readerScrollIntentAt.current = -Infinity;
+      readerTouch.current = null;
     }
     scheduleScrollToBottom();
   }, [
@@ -3379,6 +3400,35 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         className="messages-scroll"
         tabIndex={-1}
         onScroll={handleMessagesScroll}
+        onWheelCapture={(event) => {
+          if (!event.ctrlKey && !event.shiftKey && event.deltaY < 0 && -event.deltaY > Math.abs(event.deltaX) &&
+            !childCanScrollUp(event.target, event.currentTarget)) readerScrollIntentAt.current = performance.now();
+        }}
+        onTouchStartCapture={(event) => {
+          const point = event.touches.length === 1 ? event.touches[0] : null;
+          readerTouch.current = point ? { x: point.clientX, y: point.clientY } : null;
+        }}
+        onTouchMoveCapture={(event) => {
+          const prior = readerTouch.current;
+          const point = event.touches.length === 1 ? event.touches[0] : null;
+          if (prior && point) {
+            const dx = Math.abs(point.clientX - prior.x);
+            const dy = point.clientY - prior.y;
+            if (Math.max(dx, Math.abs(dy)) <= 2) return;
+            if (dy > dx && !childCanScrollUp(event.target, event.currentTarget)) {
+              readerScrollIntentAt.current = performance.now();
+            }
+          }
+          readerTouch.current = point ? { x: point.clientX, y: point.clientY } : null;
+        }}
+        onTouchEndCapture={() => { readerTouch.current = null; }}
+        onTouchCancelCapture={() => { readerTouch.current = null; }}
+        onKeyDownCapture={(event) => {
+          if (event.target === event.currentTarget &&
+            (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey))) {
+            readerScrollIntentAt.current = performance.now();
+          }
+        }}
       >
         <div ref={messagesRailRef} className="messages-rail">
           {chatLoadError && (
