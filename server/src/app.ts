@@ -32,6 +32,7 @@ import { registerSkillRoutes } from './routes/skill-routes.js';
 import { SkillService } from './skills/skill-service.js';
 import { SyncHub } from './sync/hub.js';
 import { loadAppBuildInfo, type AppBuildInfo } from './version.js';
+import { isBetaPath, registerPairedBeta } from './paired-beta-host.js';
 
 export interface AppContext {
   app: FastifyInstance;
@@ -126,6 +127,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     },
   });
   await app.register(websocket);
+  const betaAvailable = await registerPairedBeta(app, config, db);
 
   app.get('/api/health', async () => {
     return {
@@ -165,7 +167,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     editRequestService,
   };
 
-  await registerAuthRoutes(app, { ...sharedRouteDeps, skillService, mcpService, buildId, buildInfo });
+  await registerAuthRoutes(app, { ...sharedRouteDeps, skillService, mcpService, buildId, buildInfo, betaAvailable });
   await registerProjectRoutes(app, { ...sharedRouteDeps, acp });
   await registerChatRoutes(app, { ...sharedRouteDeps, acp, scheduler, skillService });
   await registerFileRoutes(app, sharedRouteDeps);
@@ -282,6 +284,9 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
 
     app.setNotFoundHandler((req, reply) => {
       const routePath = req.url.split('?')[0];
+      if (isBetaPath(req.url)) {
+        return reply.code(404).header('Cache-Control', 'no-store').send({ error: 'BETA_UNAVAILABLE' });
+      }
       if (routePath.startsWith('/api/')) {
         return reply.code(404).send({ error: 'NOT_FOUND', message: 'APIルートが見つかりません。' });
       }

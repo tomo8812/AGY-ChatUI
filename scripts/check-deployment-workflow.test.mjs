@@ -76,3 +76,32 @@ test('[D01] the installed skill catalog rejects missing/corrupt resource files a
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('the paired dev frontend is built from beta-source and exercised before publication', () => {
+  const ci = jobs.ci.steps;
+  const buildAt = ci.findIndex(({ run }) => run?.includes('scripts/build-paired-beta.sh'));
+  const serverTestsAt = ci.findIndex(({ run }) => run?.includes('check-acceptance-report.mjs server'));
+  assert.ok(buildAt >= 0 && buildAt < serverTestsAt);
+  assert.match(ci[buildAt].run, /\[ -f beta-source \]/);
+  assert.match(ci[buildAt].run, /AGY_TEST_PAIRED_BETA_WEB_DIST/);
+  const buildScript = readFileSync(new URL('./build-paired-beta.sh', import.meta.url), 'utf8');
+  assert.match(buildScript, /cat "\$root\/beta-source"/);
+  assert.match(buildScript, /fetch[^\n]+"\$sha"/);
+  assert.match(buildScript, /rev-parse HEAD.*== "\$sha"/);
+  assert.match(buildScript, /VITE_BETA_MOUNTED=1 VITE_BETA_SHARED_BACKEND=1/);
+  assert.match(buildScript, /run build --workspace=web/);
+  assert.doesNotMatch(buildScript, /server\/dist|--workspace=server/);
+  const packageScript = readFileSync(new URL('./package-runtime-bundle.sh', import.meta.url), 'utf8');
+  assert.match(packageScript, /cp -R "\$beta_dist\/assets" "\$beta\/web\/dist\/"/);
+  assert.doesNotMatch(packageScript, /"\$beta_root\/server|"\$beta" ci|paired-beta\.js/);
+  assert.doesNotMatch(buildScript, /checkout[^\n]+--branch[= ]dev/);
+
+  const browser = jobs['ui-layout-test'].steps;
+  const browserBuildAt = browser.findIndex(({ run }) => run?.includes('scripts/build-paired-beta.sh'));
+  const browserTestAt = browser.findIndex(({ run }) => run?.includes('AGY_BROWSER_PAIRED_BETA_TEST') ||
+    run?.includes('paired-beta.spec.ts') || run?.includes('npx playwright test --project='));
+  assert.ok(browserBuildAt >= 0 && browserBuildAt < browserTestAt);
+  assert.match(browser[browserBuildAt].run, /AGY_TEST_PAIRED_BETA_WEB_DIST/);
+  assert.ok(jobs['publish-release'].steps.some(({ run }) =>
+    run?.includes('verify-runtime-bundle.mjs canonical-bundle "$(cat beta-source)"')));
+});

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import './account-controls.css';
+import { BetaSwitchLink } from './BetaSwitchLink';
 import { ApiError, api } from '../api/client';
 import type { AgyLoginFlowState, AgyProfile, WebUser } from '../types';
 import { CheckIcon, CloseIcon, CopyIcon, ExternalLinkIcon } from './Icons';
@@ -10,6 +11,7 @@ interface AgyOnboardingProps {
   loginFlow: AgyLoginFlowState | null;
   agyMode: 'real' | 'mock';
   isModal?: boolean;
+  betaAvailable?: boolean;
   onClose?: () => void;
   onUpdated: (payload: { profile: AgyProfile; loginFlow?: AgyLoginFlowState | null }) => void;
   onLogout?: () => Promise<void> | void;
@@ -21,6 +23,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
   loginFlow,
   agyMode,
   isModal = false,
+  betaAvailable = false,
   onClose,
   onUpdated,
   onLogout,
@@ -163,6 +166,8 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
           )
         )}
       </div>
+
+      {!isModal && betaAvailable && <BetaSwitchLink className="btn btn-ghost btn-sm" />}
 
       <div className="segmented-tabs" role="tablist" aria-label="Antigravity 認証方式">
         <button

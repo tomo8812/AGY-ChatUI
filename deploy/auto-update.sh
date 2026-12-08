@@ -767,6 +767,9 @@ run_app_update() {
 
 build_and_activate_git_candidate() (
   set -euo pipefail
+  # A staged Git candidate owns its beta pin and build, never the caller's.
+  # In CI this script can update an older fixture that has no paired beta.
+  unset BETA_BUILD_ROOT
   local sha="$1" stage checkout skills assets ver_json version tag
   stage="$(run_as_owner mktemp -d "${TMPDIR:-/tmp}/acy-git-update.XXXXXXXX")"
   trap 'rm -rf -- "${stage}"' EXIT
@@ -795,7 +798,14 @@ build_and_activate_git_candidate() (
     echo "[auto-update] ERROR: Staged built-in skills are missing their manifest." >&2
     exit 1
   fi
-  run_as_owner bash "${checkout}/scripts/package-runtime-bundle.sh" "${assets}" "${skills}" "${version}" "${tag}" "${sha}"
+  local -a beta_env_args=()
+  if [[ -f "${checkout}/beta-source" ]]; then
+    local beta_remote
+    beta_remote="$(git_repo remote get-url "${REMOTE_NAME}")"
+    run_as_owner bash "${checkout}/scripts/build-paired-beta.sh" "${beta_remote}" "${stage}/beta-checkout" "${version}"
+    beta_env_args+=("BETA_BUILD_ROOT=${stage}/beta-checkout")
+  fi
+  run_as_owner env "${beta_env_args[@]}" bash "${checkout}/scripts/package-runtime-bundle.sh" "${assets}" "${skills}" "${version}" "${tag}" "${sha}"
   bash "${APP_DIR}/deploy/apply-bundle.sh" "${assets}/antigravity-chat-bundle.tar.gz" \
     --sha256 "${assets}/antigravity-chat-bundle.tar.gz.sha256" --require-service --runtime-only
 )

@@ -11,6 +11,7 @@ on:
       - feat/artifact-platform-pr2
       - feat/artifact-platform-pr3a-chat
       - feat/artifact-platform-pr3b
+      - verify-shared-beta-base-1-12-3
   workflow_dispatch:
     inputs:
       bump:
@@ -88,6 +89,17 @@ jobs:
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
           VITE_APP_COMMIT_SHA: ${{ steps.ver.outputs.short_sha }}
         run: npm run build
+
+      - name: Build the pinned dev beta for the paired UI
+        env:
+          RELEASE_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          if [ -f beta-source ]; then
+            beta_checkout="$RUNNER_TEMP/agy-paired-beta"
+            bash scripts/build-paired-beta.sh "https://github.com/${GITHUB_REPOSITORY}.git" "$beta_checkout" "$RELEASE_VERSION"
+            printf 'BETA_BUILD_ROOT=%s\nAGY_TEST_PAIRED_BETA_WEB_DIST=%s/web/dist\n' \
+              "$beta_checkout" "$beta_checkout" >> "$GITHUB_ENV"
+          fi
 
       - name: Compute environment cache keys
         id: env-keys
@@ -192,7 +204,7 @@ jobs:
           bash scripts/package-runtime-bundle.sh . "$skills_dir" "$RELEASE_VERSION" "$RELEASE_TAG" "$GITHUB_SHA"
 
       - name: Verify packaged runtime from a fresh install
-        run: node scripts/verify-runtime-bundle.mjs .
+        run: node scripts/verify-runtime-bundle.mjs . "${BETA_BUILD_ROOT:+$(cat beta-source)}"
 
       - name: Upload workflow bundle artifact
         uses: actions/upload-artifact@v4
@@ -233,6 +245,15 @@ jobs:
 
       - name: Install workspace dependencies
         run: npm ci
+
+      - name: Build the pinned dev beta for browser acceptance
+        run: |
+          if [ -f beta-source ]; then
+            beta_checkout="$RUNNER_TEMP/agy-browser-beta"
+            version="$(node -p 'require("./package.json").version')"
+            bash scripts/build-paired-beta.sh "https://github.com/${GITHUB_REPOSITORY}.git" "$beta_checkout" "$version"
+            printf 'AGY_TEST_PAIRED_BETA_WEB_DIST=%s/web/dist\n' "$beta_checkout" >> "$GITHUB_ENV"
+          fi
 
       - name: Compute environment cache keys
         id: env-keys
@@ -409,7 +430,12 @@ jobs:
           bash scripts/publish-runtime-release.sh . canonical-bundle
 
       - name: Verify the canonical archive selected for deployment
-        run: node scripts/verify-runtime-bundle.mjs canonical-bundle
+        run: |
+          if [ -f beta-source ]; then
+            node scripts/verify-runtime-bundle.mjs canonical-bundle "$(cat beta-source)"
+          else
+            node scripts/verify-runtime-bundle.mjs canonical-bundle
+          fi
 
       - name: Upload canonical deployment bundle
         uses: actions/upload-artifact@v4
