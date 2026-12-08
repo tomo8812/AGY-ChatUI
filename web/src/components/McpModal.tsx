@@ -1,4 +1,4 @@
-import { channelApiPath, channelStorageKey, mountedBeta } from '../utils/channel';
+import { channelApiPath, channelStorageKey, isolatedBetaBackend } from '../utils/channel';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type {
@@ -357,7 +357,7 @@ export const McpModal: React.FC<McpModalProps> = ({
         message?: string;
       } | null
     ) => {
-      if (!data || data.type !== (mountedBeta ? 'agy-beta-mcp-oauth-complete' : 'agy-mcp-oauth-complete')) return;
+      if (!data || data.type !== (isolatedBetaBackend ? 'agy-beta-mcp-oauth-complete' : 'agy-mcp-oauth-complete')) return;
       if (data.ok) {
         handleOAuthSuccess(data.serverId, data.message || '認証が完了しました。');
       } else {

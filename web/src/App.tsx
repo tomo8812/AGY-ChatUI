@@ -1,12 +1,13 @@
-import { channelStorageKey, mountedBeta } from './utils/channel';
+import { mountedBeta, reloadStorageKey, sharedBetaBackend, stableUiPath } from './utils/channel';
 import { notifyEditRequestsChanged } from './api/workspace';
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, api } from './api/client';
+import { ApiError, api, getCsrfToken } from './api/client';
 import { SyncSocketClient, type WsConnectionStatus } from './api/ws';
 import { AgyOnboarding } from './components/AgyOnboarding';
 import { AuthScreen } from './components/AuthScreen';
 import { useVisualViewport } from './hooks/useVisualViewport';
 import { useStopRequests } from './hooks/useStopRequests';
+import { useSharedBetaSession } from './hooks/useSharedBetaSession';
 
 import type { WorkspaceMode } from './components/ArtifactWorkspace/types';
 
@@ -492,6 +493,12 @@ export const App: React.FC = () => {
 
 
   const wsRef = useRef<SyncSocketClient | null>(null);
+  const reconnectSharedBetaSocket = useCallback(() => {
+    const client = wsRef.current;
+    client?.stop();
+    client?.start();
+  }, []);
+  const sharedBetaSession = useSharedBetaSession(user?.id ?? null, reconnectSharedBetaSocket);
   const isReplayingHelloRef = useRef(false);
 
   const syncPushSubscription = useCallback(async (forceVerify = false) => {
@@ -853,8 +860,13 @@ export const App: React.FC = () => {
     let active = true;
     const init = async () => {
       try {
+        const betaCookie = sharedBetaBackend ? getCsrfToken() : null;
         const res = await api.bootstrap();
         if (!active) return;
+        if (sharedBetaBackend && getCsrfToken() !== betaCookie) {
+          window.location.replace('/');
+          return;
+        }
         if (!Number.isSafeInteger(res.userCount) || res.userCount < 0) throw new Error('INVALID_BOOTSTRAP');
         if (res.buildId) {
           initialBuildIdRef.current = res.buildId;
@@ -864,7 +876,7 @@ export const App: React.FC = () => {
         }
         setAppBuildInfo((prev) => ({
           version: res.version || prev.version,
-          shortSha: res.shortSha ?? prev.shortSha,
+          shortSha: sharedBetaBackend ? prev.shortSha : (res.shortSha ?? prev.shortSha),
           buildId: res.buildId ?? prev.buildId,
           builtAt: res.builtAt ?? prev.builtAt,
         }));
@@ -874,7 +886,7 @@ export const App: React.FC = () => {
           adminBeta: res.adminBeta,
           agyMode: res.agyMode,
         });
-        if (res.authenticated && res.user) {
+        if (res.authenticated && res.user && (!sharedBetaBackend || res.user.role === 'admin')) {
           setDraftProjectId(readComposerDraft(res.user.id, '__new__')?.projectId ?? null);
           setUser(res.user);
           applyAgyProfile(res.agyProfile);
@@ -964,9 +976,9 @@ export const App: React.FC = () => {
     if (!pendingUpdateBuild || !isSafeToReload) return;
     try {
       if (pendingUpdateBuild === 'sw-update') {
-        const lastSwReload = Number(sessionStorage.getItem(channelStorageKey('agy_last_sw_reload_ts')) || '0');
+        const lastSwReload = Number(sessionStorage.getItem(reloadStorageKey('agy_last_sw_reload_ts')) || '0');
         if (Date.now() - lastSwReload < 30_000) return;
-      } else if (sessionStorage.getItem(channelStorageKey('agy_reloaded_build')) === pendingUpdateBuild) {
+      } else if (sessionStorage.getItem(reloadStorageKey('agy_reloaded_build')) === pendingUpdateBuild) {
         return;
       }
     } catch {
@@ -977,9 +989,9 @@ export const App: React.FC = () => {
       if (!canReloadNowRef.current) return;
       try {
         if (pendingUpdateBuild === 'sw-update') {
-          sessionStorage.setItem(channelStorageKey('agy_last_sw_reload_ts'), String(Date.now()));
+          sessionStorage.setItem(reloadStorageKey('agy_last_sw_reload_ts'), String(Date.now()));
         } else {
-          sessionStorage.setItem(channelStorageKey('agy_reloaded_build'), pendingUpdateBuild);
+          sessionStorage.setItem(reloadStorageKey('agy_reloaded_build'), pendingUpdateBuild);
         }
       } catch {
         // ignore
@@ -2234,9 +2246,9 @@ export const App: React.FC = () => {
     if (pendingUpdateBuild) {
       try {
         if (pendingUpdateBuild === 'sw-update') {
-          sessionStorage.setItem(channelStorageKey('agy_last_sw_reload_ts'), String(Date.now()));
+          sessionStorage.setItem(reloadStorageKey('agy_last_sw_reload_ts'), String(Date.now()));
         } else {
-          sessionStorage.setItem(channelStorageKey('agy_reloaded_build'), pendingUpdateBuild);
+          sessionStorage.setItem(reloadStorageKey('agy_reloaded_build'), pendingUpdateBuild);
         }
       } catch {
         // ignore
@@ -2816,13 +2828,14 @@ export const App: React.FC = () => {
     );
   }
 
-  if (mountedBeta && !user) {
+  if (sharedBetaBackend && user && sharedBetaSession.failed) {
     return (
       <div className="auth-shell">
-        <section className="auth-card" aria-labelledby="beta-access-title">
-          <h1 id="beta-access-title">ベータ版</h1>
-          <p>通常版で管理者としてログインしてください。</p>
-          <a className="btn btn-secondary" href="/">通常版に戻る</a>
+        <section className="auth-card" aria-labelledby="beta-verify-title">
+          <h1 id="beta-verify-title">管理者セッションを確認できません</h1>
+          <p className="muted-sm" role="status">通信を確認して、再試行してください。</p>
+          <button type="button" className="btn btn-primary" onClick={sharedBetaSession.retry}>再試行</button>
+          <a className="btn btn-secondary" href={stableUiPath(activeChatId)}>通常版に戻る</a>
         </section>
       </div>
     );
@@ -2839,6 +2852,18 @@ export const App: React.FC = () => {
             setBootstrapping(true);
             setBootstrapAttempt((attempt) => attempt + 1);
           }}>再試行</button>
+        </section>
+      </div>
+    );
+  }
+
+  if (mountedBeta && !user) {
+    return (
+      <div className="auth-shell">
+        <section className="auth-card" aria-labelledby="beta-access-title">
+          <h1 id="beta-access-title">ベータ版</h1>
+          <p>通常版で管理者としてログインしてください。</p>
+          <a className="btn btn-secondary" href="/">通常版に戻る</a>
         </section>
       </div>
     );
@@ -2922,7 +2947,7 @@ export const App: React.FC = () => {
         {mountedBeta && (
           <div className="update-banner" aria-label="現在はベータ版">
             <span>ベータ版</span>
-            <a className="btn btn-secondary btn-xs" href="/">通常版に戻る</a>
+            <a className="btn btn-secondary btn-xs" href={stableUiPath(activeChatId)}>通常版に戻る</a>
           </div>
         )}
 

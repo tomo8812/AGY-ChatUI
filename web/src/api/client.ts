@@ -1,4 +1,4 @@
-import { channelApiPath } from '../utils/channel';
+import { channelApiPath, sharedBetaBackend } from '../utils/channel';
 import { isBuiltinReadinessCode } from '../utils/builtinReadiness';
 import type {
   AgyLoginFlowState,
@@ -64,6 +64,7 @@ export async function apiFetch<T>(
     textBody?: string;
     formData?: FormData;
     signal?: AbortSignal;
+    cache?: RequestCache;
     stableAuth?: true;
   } = {}
 ): Promise<T> {
@@ -94,6 +95,7 @@ export async function apiFetch<T>(
     body: fetchBody,
     credentials: 'include',
     signal: options.signal,
+    cache: options.cache,
   });
 
   const contentType = res.headers.get('content-type') || '';
@@ -115,7 +117,10 @@ interface CreateChatResponse {
 }
 
 export const api = {
-  bootstrap: () => apiFetch<BootstrapResponse>('/api/auth/bootstrap'),
+  bootstrap: (signal?: AbortSignal) => apiFetch<BootstrapResponse>('/api/auth/bootstrap', {
+    signal,
+    ...(sharedBetaBackend ? { cache: 'no-store' } as const : {}),
+  }),
   getSyncSnapshot: (chatId: string | null, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (chatId) query.set('chatId', chatId);

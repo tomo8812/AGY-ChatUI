@@ -33,13 +33,27 @@ function resolveWebCommitSha(): string {
   }
 }
 
+const mountedBeta = process.env.VITE_BETA_MOUNTED === '1';
+const sharedBetaBackend = process.env.VITE_BETA_SHARED_BACKEND === '1';
+if (sharedBetaBackend && !mountedBeta) {
+  throw new Error('VITE_BETA_SHARED_BACKEND requires VITE_BETA_MOUNTED');
+}
+
 export default defineConfig({
-  base: process.env.VITE_BETA_MOUNTED === '1' ? '/beta/' : '/',
+  base: mountedBeta ? '/beta/' : '/',
+  // This shell is not an installable PWA and owns no service worker or public runtime files.
+  publicDir: sharedBetaBackend ? false : 'public',
   plugins: [react(), {
     name: 'mounted-beta-document',
-    transformIndexHtml(html) {
-      if (process.env.VITE_BETA_MOUNTED !== '1') return html;
-      return html.replace(/^.*rel="manifest".*$/gm, '');
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        if (!mountedBeta) return html;
+        const betaHtml = html.replace(/^.*rel="manifest".*$/gm, '');
+        return sharedBetaBackend
+          ? betaHtml.replace(/^.*(?:name="apple-mobile-web-app-[^"]+"|rel="(?:icon|apple-touch-icon)").*$/gm, '')
+          : betaHtml;
+      },
     },
   },{
     name:'production-module-boundary',
