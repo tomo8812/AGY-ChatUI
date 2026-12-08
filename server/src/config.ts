@@ -6,6 +6,8 @@ export type SandboxMode = 'auto' | 'strict' | 'off';
 
 export interface AppConfig {
   appVersion: string;
+  /** Only enabled by the isolated administrator preview launcher. */
+  adminBeta?: boolean;
   nodeEnv: string;
   host: string;
   port: number;

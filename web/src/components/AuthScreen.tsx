@@ -6,6 +6,7 @@ import { ShieldIcon } from './Icons';
 interface AuthScreenProps {
   userCount: number;
   allowPublicSignup: boolean;
+  adminBeta?: boolean;
   onAuthenticated: (payload: {
     user: WebUser;
     agyProfile: AgyProfile;
@@ -18,9 +19,10 @@ interface AuthScreenProps {
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   userCount,
   allowPublicSignup,
+  adminBeta = false,
   onAuthenticated,
 }) => {
-  const isInitialSetup = userCount === 0;
+  const isInitialSetup = !adminBeta && userCount === 0;
   const [mode, setMode] = useState<'login' | 'register'>(isInitialSetup ? 'register' : 'login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -58,9 +60,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <div className="auth-card">
         <div className="auth-brand">
           <div>
-            <h1>Antigravity Chat</h1>
+            <h1>Antigravity Chat{adminBeta ? ' ベータ版' : ''}</h1>
           </div>
         </div>
+
+        {adminBeta && <p className="muted-sm">管理者限定の試用環境です。通常版とは別のアカウントでログインしてください。</p>}
 
         {isInitialSetup && (
           <div className="info-banner">

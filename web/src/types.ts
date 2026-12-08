@@ -454,6 +454,7 @@ export interface SandboxStatus {
 export interface BootstrapResponse {
   userCount: number;
   allowPublicSignup: boolean;
+  adminBeta?: boolean;
   agyMode: 'real' | 'mock';
   buildId?: string;
   version?: string;

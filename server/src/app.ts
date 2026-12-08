@@ -127,6 +127,31 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   });
   await app.register(websocket);
 
+  if (config.adminBeta) {
+    const origin = config.publicOrigin;
+    app.addHook('onRequest', async (req, reply) => {
+      if (origin && (
+        req.headers.host !== new URL(origin).host ||
+        (req.headers.origin !== undefined && req.headers.origin !== origin)
+      )) {
+        return reply.code(403).send({ error: 'BETA_ORIGIN_FORBIDDEN' });
+      }
+    });
+    app.addHook('preHandler', async (req, reply) => {
+      const route = req.routeOptions.url;
+      if (!route?.startsWith('/api/')) return;
+      if ((req.method === 'GET' || req.method === 'HEAD') &&
+          (route === '/api/health' || route === '/api/auth/bootstrap')) return;
+      if (req.method === 'POST' &&
+          (route === '/api/auth/login' || route === '/api/auth/register')) return;
+      const session = authenticateRequest(req, db);
+      if (!session) return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'ベータ版へのログインが必要です。' });
+      if (session.user.role !== 'admin') {
+        return reply.code(403).send({ error: 'BETA_ADMIN_REQUIRED', message: 'ベータ版は管理者限定です。' });
+      }
+    });
+  }
+
   app.get('/api/health', async () => {
     return {
       ok: true,

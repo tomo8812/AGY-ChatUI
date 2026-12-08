@@ -100,11 +100,14 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
 
   app.get('/api/auth/bootstrap', async (req) => {
     const userCount = db.countUsers();
-    const session = authenticateRequest(req, db);
+    const authenticated = authenticateRequest(req, db);
+    const session = config.adminBeta && authenticated?.user.role !== 'admin' ? null : authenticated;
+    const signupEnabled = !config.adminBeta && config.allowPublicSignup;
     if (!session) {
       return {
         userCount,
-        allowPublicSignup: config.allowPublicSignup,
+        allowPublicSignup: signupEnabled,
+        ...(config.adminBeta ? { adminBeta: true } : {}),
         agyMode: config.agyMode,
         buildId,
         version,
@@ -121,7 +124,8 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
 
     return {
       userCount,
-      allowPublicSignup: config.allowPublicSignup,
+      allowPublicSignup: signupEnabled,
+      ...(config.adminBeta ? { adminBeta: true } : {}),
       agyMode: config.agyMode,
       buildId,
       version,
@@ -137,6 +141,9 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
   });
 
   app.post('/api/auth/register', async (req, reply) => {
+    if (config.adminBeta) {
+      return reply.code(403).send({ error: 'SIGNUP_DISABLED', message: 'ベータ版での新規登録は無効です。' });
+    }
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'INVALID_INPUT', message: parsed.error.issues[0]?.message ?? 'Invalid input' });
@@ -229,6 +236,9 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
       return reply.code(401).send({ error: 'INVALID_CREDENTIALS', message: 'ユーザー名またはパスワードが正しくありません。' });
     }
 
+    if (config.adminBeta && stored.role !== 'admin') {
+      return reply.code(403).send({ error: 'BETA_ADMIN_REQUIRED', message: 'ベータ版は管理者限定です。' });
+    }
     const { profileDir } = ensureUserDirs({
       profilesRoot: config.profilesRoot,
       workspacesRoot: config.workspacesRoot,

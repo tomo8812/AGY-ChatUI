@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - dev
   pull_request:
     branches:
       - main
+      - dev
       - feat/artifact-platform-pr1
       - feat/artifact-platform-pr2
       - feat/artifact-platform-pr3a-chat

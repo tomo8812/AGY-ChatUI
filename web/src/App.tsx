@@ -136,7 +136,7 @@ export const App: React.FC = () => {
   const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
   const [bootstrapMeta, setBootstrapMeta] = useState<Pick<
     BootstrapResponse,
-    'userCount' | 'allowPublicSignup' | 'agyMode'
+    'userCount' | 'allowPublicSignup' | 'agyMode' | 'adminBeta'
   >>({
     userCount: 0,
     allowPublicSignup: false,
@@ -870,6 +870,7 @@ export const App: React.FC = () => {
         setBootstrapMeta({
           userCount: res.userCount,
           allowPublicSignup: res.allowPublicSignup,
+          adminBeta: res.adminBeta,
           agyMode: res.agyMode,
         });
         if (res.authenticated && res.user) {
@@ -2796,6 +2797,7 @@ export const App: React.FC = () => {
       setBootstrapMeta({
         userCount: refreshed.userCount,
         allowPublicSignup: refreshed.allowPublicSignup,
+        adminBeta: refreshed.adminBeta,
         agyMode: refreshed.agyMode,
       });
     }
@@ -2830,6 +2832,7 @@ export const App: React.FC = () => {
       <AuthScreen
         userCount={bootstrapMeta.userCount}
         allowPublicSignup={bootstrapMeta.allowPublicSignup}
+        adminBeta={bootstrapMeta.adminBeta}
         onAuthenticated={(payload) => {
           setDraftProjectId(readComposerDraft(payload.user.id, '__new__')?.projectId ?? null);
           setUser(payload.user);

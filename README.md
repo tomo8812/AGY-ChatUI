@@ -94,6 +94,10 @@ ChatUI が起動するすべての `agy acp` プロセスに `--disable-telemetr
     echo 'GITHUB_READ_TOKEN=github_pat_xxxx' | sudo tee -a /etc/antigravity-chat/env >/dev/null
     ```
 
+## 管理者限定ベータ（dev）
+
+通常版とは別の環境で試す手順は [管理者限定ベータ](docs/admin-beta.md) を参照してください。
+
 ## 開発サーバー（モックモード / 実機モード）
 
 ```bash

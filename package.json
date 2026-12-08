@@ -19,7 +19,9 @@
     "test": "npm --workspace=server run test",
     "test:ui": "playwright test",
     "fetch:skills": "node scripts/fetch-anthropic-skills.mjs",
-    "start": "node server/dist/index.js"
+    "start": "node server/dist/index.js",
+    "beta:init": "node server/dist/admin-beta.js init",
+    "beta:start": "node server/dist/admin-beta.js start"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1"
