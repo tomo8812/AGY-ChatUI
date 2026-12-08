@@ -1,3 +1,4 @@
+import { channelApiPath } from '../utils/channel';
 import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
 import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -104,7 +105,7 @@ const markdownUrlTransform = (url: string): string => {
   if (/^file:\/\//i.test(trimmed)) {
     return trimmed;
   }
-  return defaultUrlTransform(url);
+  return channelApiPath(defaultUrlTransform(url));
 };
 
 function getEffectiveTheme(): 'light' | 'dark' {
@@ -600,7 +601,7 @@ const CopyableBlockquote: React.FC<{ children: React.ReactNode }> = React.memo((
   );
 });
 
-const DIRECT_URL_RE = /^https?:|^data:|^blob:|^\/api\/files\//i;
+const DIRECT_URL_RE = /^https?:|^data:|^blob:|^\/(?:beta\/)?api\/files\//i;
 
 export interface MarkdownArtifactContext {
   artifactId: string;
@@ -664,7 +665,7 @@ const WorkspaceImage: React.FC<{
     if (artifactContext.dependencyManifestHash) {
       qs.set('d', artifactContext.dependencyManifestHash.slice(0, 8));
     }
-    return `/api/files/${encodeURIComponent(artifactContext.artifactId)}/revisions/${artifactContext.revision}/dep?${qs.toString()}`;
+    return channelApiPath(`/api/files/${encodeURIComponent(artifactContext.artifactId)}/revisions/${artifactContext.revision}/dep?${qs.toString()}`);
   }, [artifactContext?.artifactId, artifactContext?.revision, artifactContext?.dependencyManifestHash, resolvedArtifactRel]);
 
   const [depFailedUrl, setDepFailedUrl] = useState<string | null>(null);
@@ -768,8 +769,8 @@ const WorkspaceImage: React.FC<{
         const nextUrl =
           refreshed?.previewUrl ??
           (updated.sha256
-            ? `/api/files/${updated.id}/content?v=${updated.sha256.slice(0, 12)}`
-            : `/api/files/${updated.id}/content`);
+            ? channelApiPath(`/api/files/${updated.id}/content?v=${updated.sha256.slice(0, 12)}`)
+            : channelApiPath(`/api/files/${updated.id}/content`));
         setFailed(false);
         setResolved({ url: nextUrl, artifact: updated });
       }
@@ -777,7 +778,7 @@ const WorkspaceImage: React.FC<{
   }, [chatId, src, isDirect, artifactContext]);
 
   if (isDirect) {
-    return <img src={src} alt={alt ?? ''} className="md-inline-img" loading="lazy" decoding="async" />;
+    return <img src={channelApiPath(src)} alt={alt ?? ''} className="md-inline-img" loading="lazy" decoding="async" />;
   }
   if (!src) {
     return <span className="muted-xs">[画像リンク解決不可: {alt || '空のパス'}]</span>;

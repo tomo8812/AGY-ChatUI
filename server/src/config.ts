@@ -8,6 +8,7 @@ export interface AppConfig {
   appVersion: string;
   /** Only enabled by the isolated administrator preview launcher. */
   adminBeta?: boolean;
+  mountPrefix?: '/beta';
   nodeEnv: string;
   host: string;
   port: number;

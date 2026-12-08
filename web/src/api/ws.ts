@@ -1,3 +1,4 @@
+import { channelApiPath, channelStorageKey } from '../utils/channel';
 import type { SyncEventEnvelope, WsIncomingMessage } from '../types';
 import { UserSequenceBuffer } from './userSequence';
 
@@ -5,13 +6,13 @@ export type WsConnectionStatus = 'disconnected' | 'connecting' | 'synchronizing'
 
 export function getTabClientId(): string {
   try {
-    const existing = sessionStorage.getItem('agy_chat_client_id');
+    const existing = sessionStorage.getItem(channelStorageKey('agy_chat_client_id'));
     if (existing) return existing;
     const generated =
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
         : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    sessionStorage.setItem('agy_chat_client_id', generated);
+    sessionStorage.setItem(channelStorageKey('agy_chat_client_id'), generated);
     return generated;
   } catch {
     return `tab-${Date.now()}`;
@@ -171,7 +172,7 @@ export class SyncSocketClient {
     const cursor = this.legacyProtocol
       ? `sinceSeq=${this.legacyLastSeq}`
       : `sinceUserSeq=${this.sequence.contiguousUserSeq}`;
-    const wsUrl = `${proto}//${window.location.host}/api/ws?${cursor}&clientId=${encodeURIComponent(this.clientId)}`;
+    const wsUrl = `${proto}//${window.location.host}${channelApiPath('/api/ws')}?${cursor}&clientId=${encodeURIComponent(this.clientId)}`;
 
     const ws = new WebSocket(wsUrl);
     this.ws = ws;

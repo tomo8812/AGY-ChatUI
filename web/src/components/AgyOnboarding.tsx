@@ -1,3 +1,4 @@
+import { mountedBeta } from '../utils/channel';
 import React, { useRef, useState } from 'react';
 import './account-controls.css';
 import { ApiError, api } from '../api/client';
@@ -145,7 +146,8 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
       <div className="agy-header">
         <div>
           <div className="account-eyebrow">Webアカウント: {user.displayName}</div>
-          <h2>Antigravity に接続</h2>
+          <h2>Antigravity に接続{mountedBeta ? '（ベータ版）' : ''}</h2>
+          {mountedBeta && <a className="btn btn-secondary btn-xs" href="/">通常版に戻る</a>}
           <p className="muted-sm">
             チャットで使う Antigravity を、Google アカウントまたは Gemini API キーで認証します。
           </p>

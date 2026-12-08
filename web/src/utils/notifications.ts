@@ -1,12 +1,13 @@
+import { mountedBeta } from './channel';
 import { api } from '../api/client';
 
 export function isNotificationSupported(): boolean {
-  return typeof window !== 'undefined' && 'Notification' in window;
+  return !mountedBeta && typeof window !== 'undefined' && 'Notification' in window;
 }
 
 export function isPushSupported(): boolean {
   return (
-    typeof window !== 'undefined' &&
+    !mountedBeta && typeof window !== 'undefined' &&
     'serviceWorker' in navigator &&
     'PushManager' in window &&
     'Notification' in window
@@ -52,7 +53,7 @@ function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 async function getSwRegistration(): Promise<ServiceWorkerRegistration | null> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  if (mountedBeta || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   try {
     const existing = await navigator.serviceWorker.getRegistration();
     if (existing?.active) return existing;
@@ -81,6 +82,7 @@ export async function getActivePushSubscription(): Promise<PushSubscription | nu
 export function formatPushFailureReason(reason?: string): string {
   switch (reason) {
     case 'notification_unsupported':
+      if (mountedBeta) return 'ベータ版ではブラウザー通知を使用しません。';
       return isAppleMobileBrowser() && !isStandalonePwa()
         ? 'iPhone/iPadではSafari共有メニューから「ホーム画面に追加」したアプリとして開く必要があります。'
         : 'このブラウザは通知APIに未対応です（HTTPSまたはlocalhostでアクセスしてください）。';

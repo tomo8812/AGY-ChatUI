@@ -1,3 +1,4 @@
+import { channelApiPath } from '../utils/channel';
 import type { ArtifactRecord } from '../types';
 import { buildArtifactContentUrl } from '../utils/viewerCache';
 import { apiFetch, ApiError, getCsrfToken } from './client';
@@ -33,7 +34,7 @@ function requestTarget(target: WorkspaceTarget) {
     selectedContentSnapshot: target.selectedContentSnapshot, surroundingContext: target.surroundingContext,
   };
 }
-const path=(id:string,suffix:string)=>'/api/files/'+encodeURIComponent(id)+'/'+suffix;
+const path=(id:string,suffix:string)=>channelApiPath('/api/files/'+encodeURIComponent(id)+'/'+suffix);
 export interface WorkspaceRevision {
   revision: number;
   sha256: string;

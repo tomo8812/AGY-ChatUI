@@ -29,7 +29,9 @@ function readJsonSafe<T>(filePath: string): T | null {
   }
 }
 
-function findBuildInfoPath(): string | null {
+function findBuildInfoPath(localOnly = false): string | null {
+  const local = path.resolve(import.meta.dirname, '..', '..', 'BUILD_INFO.json');
+  if (localOnly) return fs.existsSync(local) ? local : null;
   const envPath = process.env.AGY_BUILD_INFO_PATH?.trim();
   if (envPath) {
     const resolved = path.resolve(envPath);
@@ -70,8 +72,8 @@ export function resolvePackageVersion(): string {
   return '1.0.0';
 }
 
-export function computeBuildId(webDistDir: string, extraFiles: Array<string | null> = []): string {
-  if (process.env.AGY_BUILD_ID && process.env.AGY_BUILD_ID.trim()) {
+export function computeBuildId(webDistDir: string, extraFiles: Array<string | null> = [], localOnly = false): string {
+  if (!localOnly && process.env.AGY_BUILD_ID && process.env.AGY_BUILD_ID.trim()) {
     return process.env.AGY_BUILD_ID.trim();
   }
   const hash = crypto.createHash('sha256');
@@ -80,7 +82,7 @@ export function computeBuildId(webDistDir: string, extraFiles: Array<string | nu
     path.join(webDistDir, 'sw.js'),
     path.join(import.meta.dirname, 'app.js'),
     path.join(import.meta.dirname, 'app.ts'),
-    findBuildInfoPath(),
+    findBuildInfoPath(localOnly),
     ...extraFiles,
   ];
   const seen = new Set<string>();
@@ -99,15 +101,15 @@ export function computeBuildId(webDistDir: string, extraFiles: Array<string | nu
   return hash.digest('hex').slice(0, 16);
 }
 
-export function loadAppBuildInfo(webDistDir: string, versionOverride?: string): AppBuildInfo {
-  const buildInfoPath = findBuildInfoPath();
+export function loadAppBuildInfo(webDistDir: string, versionOverride?: string, localOnly = false): AppBuildInfo {
+  const buildInfoPath = findBuildInfoPath(localOnly);
   const raw = buildInfoPath ? readJsonSafe<RawBuildInfoJson>(buildInfoPath) : null;
 
   const rawVersion =
     versionOverride?.trim() ||
-    process.env.AGY_APP_VERSION?.trim() ||
+    (!localOnly && process.env.AGY_APP_VERSION?.trim()) ||
     (raw && typeof raw.version === 'string' && raw.version.trim() ? raw.version.trim() : '') ||
-    resolvePackageVersion();
+    (localOnly ? '1.0.0-beta' : resolvePackageVersion());
 
   const commitSha =
     raw && typeof raw.commitSha === 'string' && raw.commitSha.trim() ? raw.commitSha.trim() : null;
@@ -128,9 +130,9 @@ export function loadAppBuildInfo(webDistDir: string, versionOverride?: string): 
   // Release metadata, health, and WS hello must identify the same packaged build.
   // Unpackaged runs retain content-based identity for development and tests.
   const buildId =
-    process.env.AGY_BUILD_ID?.trim() ||
+    (!localOnly && process.env.AGY_BUILD_ID?.trim()) ||
     (typeof raw?.buildId === 'string' ? raw.buildId.trim() : '') ||
-    computeBuildId(webDistDir);
+    computeBuildId(webDistDir, [], localOnly);
 
   return {
     version: rawVersion.replace(/^v/, ''),

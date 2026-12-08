@@ -1,9 +1,10 @@
+import { channelStorageKey } from './channel';
 import type { ComposerDraft, RecoveredComposerDraft } from './recoveredDraft';
 
 export const hasComposerDraft = (draft: ComposerDraft): boolean =>
   draft.text.length > 0 || draft.attachments.length > 0;
 
-const prefix = (ownerId: string) => `agy-chat:composer-draft:${encodeURIComponent(ownerId)}:`;
+const prefix = (ownerId: string) => channelStorageKey(`agy-chat:composer-draft:${encodeURIComponent(ownerId)}:`);
 const key = (ownerId: string, chatId: string) => prefix(ownerId) + encodeURIComponent(chatId);
 
 function validDraft(value: unknown): value is ComposerDraft {

@@ -34,7 +34,14 @@ function resolveWebCommitSha(): string {
 }
 
 export default defineConfig({
-  plugins: [react(),{
+  base: process.env.VITE_BETA_MOUNTED === '1' ? '/beta/' : '/',
+  plugins: [react(), {
+    name: 'mounted-beta-document',
+    transformIndexHtml(html) {
+      if (process.env.VITE_BETA_MOUNTED !== '1') return html;
+      return html.replace(/^.*rel="manifest".*$/gm, '');
+    },
+  },{
     name:'production-module-boundary',
     apply:'build',
     generateBundle(_options,bundle){

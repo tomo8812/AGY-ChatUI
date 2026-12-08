@@ -1,3 +1,4 @@
+import { channelApiPath, channelStorageKey, mountedBeta } from '../utils/channel';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type {
@@ -88,7 +89,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     (mode === 'chat' && Boolean(chatId));
   const [servers, setServers] = useState<McpServerRecord[]>([]);
   const [callbackUrl, setCallbackUrl] = useState<string>(
-    `${window.location.origin}/api/mcp/oauth/callback`
+    `${window.location.origin}${channelApiPath('/api/mcp/oauth/callback')}`
   );
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -356,7 +357,7 @@ export const McpModal: React.FC<McpModalProps> = ({
         message?: string;
       } | null
     ) => {
-      if (!data || data.type !== 'agy-mcp-oauth-complete') return;
+      if (!data || data.type !== (mountedBeta ? 'agy-beta-mcp-oauth-complete' : 'agy-mcp-oauth-complete')) return;
       if (data.ok) {
         handleOAuthSuccess(data.serverId, data.message || '認証が完了しました。');
       } else {
@@ -372,7 +373,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     };
 
     const onStorage = (evt: StorageEvent) => {
-      if (evt.key !== 'agy_mcp_oauth_complete' || !evt.newValue) return;
+      if (evt.key !== channelStorageKey('agy_mcp_oauth_complete') || !evt.newValue) return;
       try {
         handleCompletePayload(JSON.parse(evt.newValue));
       } catch {
@@ -383,7 +384,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     let bc: BroadcastChannel | null = null;
     try {
       if (typeof BroadcastChannel !== 'undefined') {
-        bc = new BroadcastChannel('agy_mcp_oauth');
+        bc = new BroadcastChannel(channelStorageKey('agy_mcp_oauth'));
         bc.onmessage = (evt) => handleCompletePayload(evt.data);
       }
     } catch {
@@ -737,7 +738,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     if (!selectedServer) return;
     const standalone = isStandalonePwa();
     const popup = !standalone
-      ? window.open('about:blank', 'agy_mcp_oauth', 'width=620,height=760')
+      ? window.open('about:blank', channelStorageKey('agy_mcp_oauth'), 'width=620,height=760')
       : null;
 
     setBusy(true);

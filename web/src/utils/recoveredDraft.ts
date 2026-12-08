@@ -1,3 +1,4 @@
+import { channelStorageKey } from './channel';
 import type { AttachmentRef } from '../types';
 
 export interface ComposerDraft {
@@ -13,7 +14,7 @@ export interface RecoveredComposerDraft extends ComposerDraft {
   token: number;
 }
 
-const storageKey = (ownerId: string) => `agy-chat:acknowledged-recovery:${ownerId}`;
+const storageKey = (ownerId: string) => channelStorageKey(`agy-chat:acknowledged-recovery:${ownerId}`);
 
 function readAcknowledgements(ownerId: string): Set<string> {
   try {

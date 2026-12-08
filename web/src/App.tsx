@@ -1,3 +1,4 @@
+import { channelStorageKey, mountedBeta } from './utils/channel';
 import { notifyEditRequestsChanged } from './api/workspace';
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api/client';
@@ -963,9 +964,9 @@ export const App: React.FC = () => {
     if (!pendingUpdateBuild || !isSafeToReload) return;
     try {
       if (pendingUpdateBuild === 'sw-update') {
-        const lastSwReload = Number(sessionStorage.getItem('agy_last_sw_reload_ts') || '0');
+        const lastSwReload = Number(sessionStorage.getItem(channelStorageKey('agy_last_sw_reload_ts')) || '0');
         if (Date.now() - lastSwReload < 30_000) return;
-      } else if (sessionStorage.getItem('agy_reloaded_build') === pendingUpdateBuild) {
+      } else if (sessionStorage.getItem(channelStorageKey('agy_reloaded_build')) === pendingUpdateBuild) {
         return;
       }
     } catch {
@@ -976,9 +977,9 @@ export const App: React.FC = () => {
       if (!canReloadNowRef.current) return;
       try {
         if (pendingUpdateBuild === 'sw-update') {
-          sessionStorage.setItem('agy_last_sw_reload_ts', String(Date.now()));
+          sessionStorage.setItem(channelStorageKey('agy_last_sw_reload_ts'), String(Date.now()));
         } else {
-          sessionStorage.setItem('agy_reloaded_build', pendingUpdateBuild);
+          sessionStorage.setItem(channelStorageKey('agy_reloaded_build'), pendingUpdateBuild);
         }
       } catch {
         // ignore
@@ -1055,7 +1056,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('popstate', onPopState);
 
-    const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+    const sw = !mountedBeta && typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
     const onSwMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === 'OPEN_CHAT' && typeof event.data.chatId === 'string') {
         chatSwitchSeqRef.current += 1;
@@ -1095,7 +1096,7 @@ export const App: React.FC = () => {
       })
       .catch(() => {});
 
-    const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+    const sw = !mountedBeta && typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
     const onControllerChange = () => {
       void syncPushSubscription(false);
     };
@@ -2233,9 +2234,9 @@ export const App: React.FC = () => {
     if (pendingUpdateBuild) {
       try {
         if (pendingUpdateBuild === 'sw-update') {
-          sessionStorage.setItem('agy_last_sw_reload_ts', String(Date.now()));
+          sessionStorage.setItem(channelStorageKey('agy_last_sw_reload_ts'), String(Date.now()));
         } else {
-          sessionStorage.setItem('agy_reloaded_build', pendingUpdateBuild);
+          sessionStorage.setItem(channelStorageKey('agy_reloaded_build'), pendingUpdateBuild);
         }
       } catch {
         // ignore
@@ -2792,6 +2793,10 @@ export const App: React.FC = () => {
     setChats([]);
     setProjects([]);
     setSettingsOpen(false);
+    if (mountedBeta) {
+      window.location.assign('/');
+      return;
+    }
     const refreshed = await api.bootstrap().catch(() => null);
     if (refreshed && (!userIdRef.current || userIdRef.current === ownerId)) {
       setBootstrapMeta({
@@ -2807,6 +2812,18 @@ export const App: React.FC = () => {
     return (
       <div className="splash-shell">
         <div className="muted-sm">起動中...</div>
+      </div>
+    );
+  }
+
+  if (mountedBeta && !user) {
+    return (
+      <div className="auth-shell">
+        <section className="auth-card" aria-labelledby="beta-access-title">
+          <h1 id="beta-access-title">ベータ版</h1>
+          <p>通常版で管理者としてログインしてください。</p>
+          <a className="btn btn-secondary" href="/">通常版に戻る</a>
+        </section>
       </div>
     );
   }
@@ -2901,6 +2918,13 @@ export const App: React.FC = () => {
           onRefreshQuota={handleRefreshQuota}
           onOpenQuotaPopover={handleOpenQuotaPopover}
         />
+
+        {mountedBeta && (
+          <div className="update-banner" aria-label="現在はベータ版">
+            <span>ベータ版</span>
+            <a className="btn btn-secondary btn-xs" href="/">通常版に戻る</a>
+          </div>
+        )}
 
         {pendingUpdateBuild && (
           <div className="update-banner" role="status">

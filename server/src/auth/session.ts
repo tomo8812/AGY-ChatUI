@@ -70,10 +70,22 @@ export function clearSessionCookies(req: FastifyRequest, reply: FastifyReply, co
   reply.clearCookie(CSRF_COOKIE_NAME, { path: '/', httpOnly: false, sameSite: 'lax', secure });
 }
 
+const previewSessionResolvers = new WeakMap<AppDatabase, (req: FastifyRequest) => AuthenticatedSession | null>();
+
+/** A mounted beta has no Web sessions of its own. Every check reads the live stable session. */
+export function setPreviewSessionResolver(
+  db: AppDatabase,
+  resolve: (req: FastifyRequest) => AuthenticatedSession | null,
+): void {
+  previewSessionResolvers.set(db, resolve);
+}
+
 export function authenticateRequest(
   req: FastifyRequest,
   db: AppDatabase
 ): AuthenticatedSession | null {
+  const resolver = previewSessionResolvers.get(db);
+  if (resolver) return resolver(req);
   const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
   if (!rawToken || typeof rawToken !== 'string') return null;
   const sessionIdHash = hashSessionToken(rawToken);

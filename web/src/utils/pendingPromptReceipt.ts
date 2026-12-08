@@ -1,3 +1,4 @@
+import { channelStorageKey } from './channel';
 import type { AttachmentRef } from '../types';
 
 export interface PendingPrompt {
@@ -17,7 +18,7 @@ export class SendOutcomeUnknownError extends Error {
   }
 }
 
-const storageKey = (ownerId: string) => `agy-chat:unconfirmed-prompts:${ownerId}`;
+const storageKey = (ownerId: string) => channelStorageKey(`agy-chat:unconfirmed-prompts:${ownerId}`);
 
 export function readPendingPrompts(ownerId: string): PendingPrompt[] {
   try {

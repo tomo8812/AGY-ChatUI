@@ -1,3 +1,4 @@
+import { channelApiPath } from '../utils/channel';
 import { ModalDialog } from './ModalDialog';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
@@ -376,7 +377,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                       </div>
                       <div className="row-actions project-file-actions">
                         <a
-                          href={`/api/projects/${currentProject.id}/files/${f.id}/content`}
+                          href={channelApiPath(`/api/projects/${currentProject.id}/files/${f.id}/content`)}
                           className="icon-btn-sm"
                           title="ダウンロード"
                           aria-label={`「${f.filename}」をダウンロード`}

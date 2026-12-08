@@ -5,17 +5,18 @@ import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { AcpClientManager } from './acp/client-manager.js';
 import { ensureAgyProfileSettings } from './acp/profile-settings.js';
 import { QuotaService } from './acp/quota-service.js';
 import { ExecutionScheduler } from './acp/scheduler.js';
 import { ArtifactService } from './artifacts/artifact-service.js';
 import { AgyAuthManager } from './auth/agy-auth.js';
-import { authenticateRequest } from './auth/session.js';
+import { authenticateRequest, setPreviewSessionResolver, type AuthenticatedSession } from './auth/session.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { AppDatabase } from './db/database.js';
 import { EditRequestService } from './edit-requests/edit-request-service.js';
+import { discardProvisionalUserDirs, ensureUserDirs } from './files/workspace.js';
 import { McpService } from './mcp/mcp-service.js';
 import { BuiltinArtifactMcpServer } from './mcp/builtin-artifact-mcp.js';
 import { PushNotificationService } from './notifications/web-push.js';
@@ -51,7 +52,19 @@ export interface AppContext {
   shutdown: () => Promise<void>;
 }
 
-export async function createApp(configOverrides: Partial<AppConfig> = {}): Promise<AppContext> {
+export interface PreviewMount {
+  app: FastifyInstance;
+  authorize: (req: FastifyRequest) => AuthenticatedSession | null;
+}
+
+const previewUnavailableRoutes = new Set([
+  '/api/auth/register', '/api/auth/login', '/api/auth/logout', '/api/auth/logout-all',
+]);
+
+export async function createApp(
+  configOverrides: Partial<AppConfig> = {},
+  preview?: PreviewMount,
+): Promise<AppContext> {
   const config = loadConfig(configOverrides);
   for (const dir of [
     config.dataRoot,
@@ -65,7 +78,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
 
-  const buildInfo = loadAppBuildInfo(config.webDistDir, configOverrides.appVersion);
+  const buildInfo = loadAppBuildInfo(config.webDistDir, configOverrides.appVersion, Boolean(preview));
   config.appVersion = buildInfo.version;
   const buildId = buildInfo.buildId;
   const db = new AppDatabase(config.dbPath);
@@ -86,7 +99,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   const agyAuth = new AgyAuthManager(config, db, hub, acp);
   const scheduler = new ExecutionScheduler(config, db, hub, acp, pushService, quotaService);
 
-  const app = Fastify({
+  const app = preview?.app ?? Fastify({
     trustProxy: config.trustProxy,
     bodyLimit: 10 * 1024 * 1024,
     logger: config.nodeEnv === 'test' ? false : { level: 'info' },
@@ -118,16 +131,75 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     }
   }
 
-  await app.register(cookie);
-  await app.register(multipart, {
-    limits: {
-      fileSize: config.maxUploadBytes,
-      files: 20,
-    },
-  });
-  await app.register(websocket);
+  if (preview) {
+    const authorize = (req: FastifyRequest) => {
+      const session = preview.authorize(req);
+      if (!session || session.user.role !== 'admin' || session.expiresAt <= Date.now()) return null;
+      return session;
+    };
+    setPreviewSessionResolver(db, authorize);
+    const provision = (session: AuthenticatedSession) => {
+      const id = session.user.id;
+      // The stable process generates UUID account IDs, never filesystem paths.
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+        throw new Error('Invalid stable beta user identity.');
+      }
+      if (db.findUserById(id)) return;
+      const roots = {
+        profilesRoot: config.profilesRoot,
+        workspacesRoot: config.workspacesRoot,
+        projectsRoot: config.projectsRoot,
+        userId: id,
+      };
+      try {
+        const { profileDir } = ensureUserDirs(roots);
+        ensureAgyProfileSettings(profileDir);
+        skillService.syncBuiltinSkillsToProfile(profileDir);
+        mcpService.syncAllSharedMcpPermissionsToProfile(profileDir);
+        db.createUser({
+          id, username: `stable-${id}`, displayName: session.user.displayName,
+          passwordHash: 'unavailable:paired-beta', role: 'admin', profileDir,
+        });
+      } catch (error) {
+        if (!db.findUserById(id)) discardProvisionalUserDirs(roots, err => app.log.error(err));
+        throw error;
+      }
+    };
+    app.addHook('onRequest', async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      if (req.headers.origin !== undefined) {
+        const origin = config.publicOrigin ?? `${req.protocol}://${req.host}`;
+        if (req.headers.origin !== origin) return reply.code(403).send({ error: 'BETA_ORIGIN_FORBIDDEN' });
+      }
+      const session = authorize(req);
+      if (!session) return reply.code(403).send({ error: 'BETA_ADMIN_REQUIRED', message: 'ベータ版は管理者限定です。' });
+      const route = req.routeOptions.url?.slice('/beta'.length);
+      if (route && (previewUnavailableRoutes.has(route) || route.startsWith('/api/notifications/'))) {
+        return reply.code(403).send({ error: 'BETA_ROUTE_DISABLED' });
+      }
+      provision(session);
+    });
+    app.addHook('onSend', async (_req, reply, payload) => {
+      // The final header also covers components that normally use long-lived private caches.
+      reply.header('Cache-Control', 'private, no-store');
+      for (const key of ['location', 'content-location']) {
+        const value = reply.getHeader(key);
+        if (typeof value === 'string' && value.startsWith('/api/')) reply.header(key, `/beta${value}`);
+      }
+      return payload;
+    });
+  } else {
+    await app.register(cookie);
+    await app.register(multipart, {
+      limits: {
+        fileSize: config.maxUploadBytes,
+        files: 20,
+      },
+    });
+    await app.register(websocket);
+  }
 
-  if (config.adminBeta) {
+  if (config.adminBeta && !preview) {
     const origin = config.publicOrigin;
     app.addHook('onRequest', async (req, reply) => {
       if (origin && (
@@ -207,6 +279,20 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
       return;
     }
 
+    const isAuthorized = preview ? () => {
+      try {
+        const live = authenticateRequest(req, db);
+        return live?.user.id === session.user.id && live?.sessionIdHash === session.sessionIdHash;
+      } catch {
+        return false;
+      }
+    } : undefined;
+    const guard = () => {
+      if (!isAuthorized || isAuthorized()) return true;
+      socket.close(4403, 'beta_session_revoked');
+      return false;
+    };
+
     const query = req.query as { sinceSeq?: string; sinceUserSeq?: string; clientId?: string };
     const sinceSeq = query.sinceSeq ? Number.parseInt(query.sinceSeq, 10) : 0;
     const sinceUserSeq =
@@ -218,6 +304,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
       sessionIdHash: session.sessionIdHash,
       clientId,
       ws: socket,
+      isAuthorized,
       sinceSeq: Number.isFinite(sinceSeq) && sinceSeq > 0 ? sinceSeq : 0,
       sinceUserSeq:
         sinceUserSeq !== undefined && Number.isFinite(sinceUserSeq) && sinceUserSeq >= 0
@@ -231,8 +318,11 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
       }
     }, 25_000);
     pingInterval.unref();
+    const recheck = preview ? setInterval(guard, 1_000) : undefined;
+    recheck?.unref();
 
     socket.on('message', (raw) => {
+      if (!guard()) return;
       try {
         const msg = JSON.parse(String(raw)) as {
           kind?: string;
@@ -277,11 +367,13 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
 
     socket.on('close', () => {
       clearInterval(pingInterval);
+      if (recheck) clearInterval(recheck);
       unregister();
     });
 
     socket.on('error', () => {
       clearInterval(pingInterval);
+      if (recheck) clearInterval(recheck);
       unregister();
     });
   });
@@ -292,6 +384,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
       root: config.webDistDir,
       prefix: '/',
       wildcard: false,
+      ...(preview ? { decorateReply: false, cacheControl: false } : {}),
       setHeaders: (reply, filePath) => {
         if (
           filePath.endsWith('index.html') ||
@@ -306,7 +399,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     });
 
     app.setNotFoundHandler((req, reply) => {
-      const routePath = req.url.split('?')[0];
+      const routePath = req.url.split('?')[0].slice(preview ? '/beta'.length : 0);
       if (routePath.startsWith('/api/')) {
         return reply.code(404).send({ error: 'NOT_FOUND', message: 'APIルートが見つかりません。' });
       }
@@ -331,12 +424,20 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     });
   }
 
-  const shutdown = async () => {
+  const stopServices = async () => {
     scheduler.stopScheduling();
     await quotaService.shutdown();
     await agyAuth.shutdown();
     await acp.shutdown();
     await mcpService.shutdown();
+  };
+  if (preview) {
+    app.addHook('preClose', stopServices);
+    app.addHook('onClose', async () => db.close());
+  }
+  const shutdown = async () => {
+    if (preview) return; // The owning stable listener closes mounted services.
+    await stopServices();
     await app.close();
     db.close();
   };

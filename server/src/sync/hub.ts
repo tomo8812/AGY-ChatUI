@@ -10,6 +10,7 @@ interface SocketRegistration {
   sessionIdHash: string;
   clientId: string;
   ws: WebSocket;
+  isAuthorized?: () => boolean;
   visible: boolean;
   pushEndpoint: string | null;
   lastVisibleHeartbeatAt: number;
@@ -30,6 +31,7 @@ export class SyncHub {
     sessionIdHash: string;
     clientId: string;
     ws: WebSocket;
+    isAuthorized?: () => boolean;
     sinceSeq?: number;
     sinceUserSeq?: number;
   }): () => void {
@@ -38,6 +40,7 @@ export class SyncHub {
       sessionIdHash: params.sessionIdHash,
       clientId: params.clientId,
       ws: params.ws,
+      isAuthorized: params.isAuthorized,
       visible: false,
       pushEndpoint: null,
       lastVisibleHeartbeatAt: 0,
@@ -132,7 +135,7 @@ export class SyncHub {
       : events.length > 0
         ? events[events.length - 1].userSeq
         : latestUserSeq;
-    this.safeSend(reg.ws, {
+    this.safeSend(reg, {
       kind: 'hello',
       userId: reg.userId,
       clientId: reg.clientId,
@@ -158,7 +161,7 @@ export class SyncHub {
     });
     for (const reg of set) {
       if (reg.userId !== envelope.userId) continue;
-      if (reg.ws.readyState === 1) {
+      if (this.maySend(reg)) {
         try {
           reg.ws.send(json);
           if (envelope.userSeq > reg.lastSentUserSeq) {
@@ -253,7 +256,7 @@ export class SyncHub {
     const json = JSON.stringify(message);
     for (const reg of set) {
       if (reg.userId !== userId) continue; // Defensive boundary check
-      if (reg.ws.readyState === 1) {
+      if (this.maySend(reg)) {
         try {
           reg.ws.send(json);
         } catch {
@@ -263,10 +266,22 @@ export class SyncHub {
     }
   }
 
-  private safeSend(ws: WebSocket, message: unknown): void {
-    if (ws.readyState === 1) {
+  private maySend(reg: SocketRegistration): boolean {
+    if (reg.ws.readyState !== 1) return false;
+    if (!reg.isAuthorized) return true;
+    try {
+      if (reg.isAuthorized()) return true;
+    } catch {
+      // Authentication failure is equivalent to revocation for this socket.
+    }
+    reg.ws.close(4403, 'beta_session_revoked');
+    return false;
+  }
+
+  private safeSend(reg: SocketRegistration, message: unknown): void {
+    if (this.maySend(reg)) {
       try {
-        ws.send(JSON.stringify(message));
+        reg.ws.send(JSON.stringify(message));
       } catch {
         // ignore
       }

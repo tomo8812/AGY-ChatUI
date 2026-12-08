@@ -1,3 +1,4 @@
+import { channelApiPath } from '../utils/channel';
 import { isBuiltinReadinessCode } from '../utils/builtinReadiness';
 import type {
   AgyLoginFlowState,
@@ -63,6 +64,7 @@ export async function apiFetch<T>(
     textBody?: string;
     formData?: FormData;
     signal?: AbortSignal;
+    stableAuth?: true;
   } = {}
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
@@ -86,7 +88,7 @@ export async function apiFetch<T>(
     fetchBody = JSON.stringify(options.body);
   }
 
-  const res = await fetch(url, {
+  const res = await fetch(options.stableAuth ? url : channelApiPath(url), {
     method,
     headers,
     body: fetchBody,
@@ -138,9 +140,9 @@ export const api = {
       sandbox?: SandboxStatus | null;
     }>('/api/auth/login', { method: 'POST', body: payload }),
 
-  logout: () => apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logout: () => apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST', stableAuth: true }),
 
-  logoutAll: () => apiFetch<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST' }),
+  logoutAll: () => apiFetch<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST', stableAuth: true }),
 
   updatePreferences: (
     patch: Partial<

@@ -1,3 +1,4 @@
+import { channelApiPath } from './channel';
 import { api } from '../api/client';
 import type {
   ArtifactRecord,
@@ -298,18 +299,18 @@ export function buildArtifactContentUrl(
     qs.set('converted', 'pdf');
   }
   const suffix = qs.toString();
-  return `/api/files/${artifact.id}/content${suffix ? `?${suffix}` : ''}`;
+  return channelApiPath(`/api/files/${artifact.id}/content${suffix ? `?${suffix}` : ''}`);
 }
 
 export function buildArtifactSandboxUrl(artifact: ArtifactContentVersion): string {
   const suffix = versionQuery(artifact, true).toString();
-  return `/api/files/${artifact.id}/sandbox${suffix ? `?${suffix}` : ''}`;
+  return channelApiPath(`/api/files/${artifact.id}/sandbox${suffix ? `?${suffix}` : ''}`);
 }
 
 export function normalizeClientLinkReference(rawReference: string): string | null {
   const raw = rawReference.trim();
   if (!raw) return null;
-  if (/^(?:https?:|mailto:|data:|blob:|\/api\/files\/)/i.test(raw)) {
+  if (/^(?:https?:|mailto:|data:|blob:|\/(?:beta\/)?api\/files\/)/i.test(raw)) {
     return null;
   }
 
@@ -485,7 +486,7 @@ export function invalidateChatViewerCache(chatId: string): void {
 function purgeOldArtifactPayloads(artifact: ArtifactVersion): void {
   const currentKey = artifactVersionKey(artifact);
   const prefix = `${artifact.id}:`;
-  const pdfPrefix = `/api/files/${artifact.id}/content`;
+  const pdfPrefix = channelApiPath(`/api/files/${artifact.id}/content`);
   const expected = versionQuery(artifact, true);
   const stalePdf = (key: string): boolean => {
     if (!key.startsWith(`${pdfPrefix}?`) && key !== pdfPrefix && !key.startsWith(`${pdfPrefix}@`)) return false;

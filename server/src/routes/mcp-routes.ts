@@ -223,9 +223,13 @@ function renderOAuthCallbackHtml(payload: {
   serverId?: string;
   serverName?: string;
   message: string;
+  beta?: boolean;
 }): string {
+  const backPath = payload.beta ? '/beta/' : '/';
+  const channel = payload.beta ? 'agy-beta:agy_mcp_oauth' : 'agy_mcp_oauth';
+  const storageKey = payload.beta ? 'agy-beta:agy_mcp_oauth_complete' : 'agy_mcp_oauth_complete';
   const safeJson = JSON.stringify({
-    type: 'agy-mcp-oauth-complete',
+    type: payload.beta ? 'agy-beta-mcp-oauth-complete' : 'agy-mcp-oauth-complete',
     ok: payload.ok,
     serverId: payload.serverId ?? null,
     serverName: payload.serverName ?? null,
@@ -290,7 +294,7 @@ function renderOAuthCallbackHtml(payload: {
     <p class="hint">iOS PWA（ホーム画面アプリ）の場合は画面端の「完了」をタップするか、下のボタンでアプリへ戻ると自動的に反映されます。</p>
     <div class="actions">
       <button type="button" onclick="closeOrReturn()">このウィンドウを閉じる</button>
-      <a class="btn-link btn-secondary" href="/">チャット画面へ戻る</a>
+      <a class="btn-link btn-secondary" href="${backPath}">チャット画面へ戻る</a>
     </div>
   </div>
   <script>
@@ -298,7 +302,7 @@ function renderOAuthCallbackHtml(payload: {
       try { window.close(); } catch (_) {}
       setTimeout(function () {
         if (!document.hidden) {
-          window.location.replace('/');
+          window.location.replace('${backPath}');
         }
       }, 300);
     }
@@ -311,13 +315,13 @@ function renderOAuthCallbackHtml(payload: {
       } catch (_) {}
       try {
         if (typeof BroadcastChannel !== 'undefined') {
-          var bc = new BroadcastChannel('agy_mcp_oauth');
+          var bc = new BroadcastChannel('${channel}');
           bc.postMessage(data);
           bc.close();
         }
       } catch (_) {}
       try {
-        localStorage.setItem('agy_mcp_oauth_complete', JSON.stringify(data));
+        localStorage.setItem('${storageKey}', JSON.stringify(data));
       } catch (_) {}
       if (data.ok && window.opener && !window.opener.closed) {
         setTimeout(function () {
@@ -332,6 +336,8 @@ function renderOAuthCallbackHtml(payload: {
 
 export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps): Promise<void> {
   const { config, db, mcpService, acp } = deps;
+  const renderCallback = (payload: Parameters<typeof renderOAuthCallbackHtml>[0]) =>
+    renderOAuthCallbackHtml({ ...payload, beta: Boolean(config.mountPrefix) });
 
   const refreshWorkersForScope = async (target: {
     scope: McpScope;
@@ -385,7 +391,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
       const origin = await resolveRequestOrigin(req, config);
       return {
         servers,
-        callbackUrl: `${origin}/api/mcp/oauth/callback`,
+        callbackUrl: `${origin}${config.mountPrefix ?? ''}/api/mcp/oauth/callback`,
       };
     } catch (err) {
       return handleMcpError(reply, err);
@@ -498,7 +504,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
     const { id } = req.params as { id: string };
     try {
       const origin = await resolveRequestOrigin(req, config);
-      const flow = await mcpService.startOAuthFlow(session.user.id, id, origin);
+      const flow = await mcpService.startOAuthFlow(session.user.id, id, origin + (config.mountPrefix ?? ''));
       return flow;
     } catch (err) {
       return handleMcpError(reply, err);
@@ -546,7 +552,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
         .header('Cache-Control', 'no-store')
         .type('text/html; charset=utf-8')
         .send(
-          renderOAuthCallbackHtml({
+          renderCallback({
             ok: false,
             message: '管理者としてログインした状態でOAuth認証を開始してください。',
           })
@@ -566,7 +572,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
         .code(statusCode)
         .header('Cache-Control', 'no-store')
         .type('text/html; charset=utf-8')
-        .send(renderOAuthCallbackHtml({ ok: false, message }));
+        .send(renderCallback({ ok: false, message }));
     }
   });
 
@@ -578,7 +584,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
         .header('Cache-Control', 'no-store')
         .type('text/html; charset=utf-8')
         .send(
-          renderOAuthCallbackHtml({
+          renderCallback({
             ok: false,
             message: '管理者としてログインした状態でOAuth認証を完了してください。',
           })
@@ -605,7 +611,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
         .header('Cache-Control', 'no-store')
         .type('text/html; charset=utf-8')
         .send(
-          renderOAuthCallbackHtml({
+          renderCallback({
             ok: true,
             serverId: server.id,
             serverName: server.name,
@@ -619,7 +625,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
         .code(statusCode)
         .header('Cache-Control', 'no-store')
         .type('text/html; charset=utf-8')
-        .send(renderOAuthCallbackHtml({ ok: false, message }));
+        .send(renderCallback({ ok: false, message }));
     }
   });
 }

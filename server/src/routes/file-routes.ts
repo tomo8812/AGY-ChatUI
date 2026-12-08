@@ -255,7 +255,11 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
       if (!resolved) {
         return reply.code(404).send({ error: 'LINK_NOT_FOUND', message: '対象ファイルが見つからないか権限がありません。' });
       }
-      return resolved;
+      return config.mountPrefix ? {
+        ...resolved,
+        previewUrl: config.mountPrefix + resolved.previewUrl,
+        downloadUrl: config.mountPrefix + resolved.downloadUrl,
+      } : resolved;
     } catch (err) {
       return sendArtifactError(reply, err);
     }

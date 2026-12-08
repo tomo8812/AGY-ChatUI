@@ -1,3 +1,4 @@
+import { mountedBeta } from './utils/channel';
 // Polyfill Promise.withResolvers for Safari < 17.4 / older iPhone iOS builds required by pdfjs-dist v5
 if (typeof (Promise as unknown as { withResolvers?: unknown }).withResolvers !== 'function') {
   (Promise as unknown as { withResolvers: unknown }).withResolvers = function <T>() {
@@ -21,7 +22,9 @@ import { initLayoutModeAndMobileZoomGuard } from './utils/layoutMode';
 
 initLayoutModeAndMobileZoomGuard();
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+if (mountedBeta) document.title += ' ベータ版';
+
+if (!mountedBeta && 'serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     let hadController = Boolean(navigator.serviceWorker.controller);
 
