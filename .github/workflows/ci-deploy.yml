@@ -367,11 +367,24 @@ jobs:
             --workers=1 --retries=0 --reporter=list,html,json
           node scripts/check-acceptance-report.mjs browser "$PLAYWRIGHT_JSON_OUTPUT_FILE" "${{ matrix.project }}"
 
+      - name: Run Chromium real-document and zoom tests without competing browsers
+        if: matrix.project == 'pc-chromium'
+        env:
+          AGY_PR3A_PROFILE: full
+          AGY_PLAYWRIGHT_LEGACY_ONLY: '1'
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-isolated
+        run: npx playwright test '(artifact-real-file-editing|ui-layout-and-zoom)\.spec\.ts$' --project=pc-chromium --workers=1 --retries=0 --output=test-results-isolated
+
       - name: Run mechanical UI layout, zoom & real-file integration tests
         env:
           AGY_PR3A_PROFILE: full
           AGY_PLAYWRIGHT_LEGACY_ONLY: '1'
-        run: npx playwright test --project=${{ matrix.project }}
+        run: |
+          if [ "${{ matrix.project }}" = "pc-chromium" ]; then
+            npx playwright test '^(?!.*(?:artifact-real-file-editing|ui-layout-and-zoom)\.spec\.ts$).*' --project=pc-chromium
+          else
+            npx playwright test --project=${{ matrix.project }}
+          fi
 
       - name: Upload browser verification captures
         if: always()
@@ -381,6 +394,8 @@ jobs:
           path: |
             test-results/**/*.png
             test-results/**/real-file-evidence.json
+            test-results-isolated/**/*.png
+            test-results-isolated/**/real-file-evidence.json
           retention-days: 7
           if-no-files-found: ignore
 
@@ -392,6 +407,8 @@ jobs:
           path: |
             playwright-report/
             test-results/
+            playwright-report-isolated/
+            test-results-isolated/
           retention-days: 7
           if-no-files-found: ignore
 

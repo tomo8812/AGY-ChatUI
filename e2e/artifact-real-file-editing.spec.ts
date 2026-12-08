@@ -4,6 +4,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createTestServer,seedAuthenticatedMockProfile,TestApiClient} from '../server/tests/helpers/test-harness.js';
 import type {ArtifactRecord} from '../web/src/types';
+import {DocWorkerSandbox} from '../server/src/artifacts/sandbox-worker.js';
 import {auditRegions,computeRegionMetrics,decodePng,type RegionAuditSpec} from './helpers/visualAudit.js';
 
 const runtime=process.env.AGY_PR3A_RUNTIME_DIR;
@@ -21,6 +22,31 @@ const cases=[
   {kind:'pptx',filename:'sample.pptx',updated:'Updated title'},
   {kind:'pdf',filename:'sample.pdf',updated:''},
 ] as const;
+
+// Report the native worker exit only for the synthetic PDF fixture. The
+// product deliberately hides worker stderr from users and stays unchanged.
+async function withPdfFixtureDiagnostics<T>(render:()=>Promise<T>):Promise<T>{
+  const run=DocWorkerSandbox.prototype.run;
+  DocWorkerSandbox.prototype.run=async function(request){
+    const started=performance.now();
+    const result=await run.call(this,request);
+    if(result.exitCode!==0){
+      const categories:[RegExp,string][]=[
+        [/resource temporarily unavailable|blockingioerror|eagain/i,'process_unavailable'],
+        [/cannot allocate memory|memoryerror|out of memory/i,'memory'],
+        [/no such file|modulenotfounderror|not found|enoent/i,'missing_dependency_or_file'],
+        [/permission denied|operation not permitted/i,'permission'],
+        [/syntax error|unable to read|pdftoppm.*exit status/i,'pdf_converter_rejected'],
+      ];
+      console.warn('[PDF pin fixture worker]',JSON.stringify({
+        exitCode:result.exitCode,signal:result.signal,elapsedMs:Math.round(performance.now()-started),
+        reason:categories.find(([pattern])=>pattern.test(result.stderr))?.[1]??'unclassified',
+      }));
+    }
+    return result;
+  };
+  try{return await render()}finally{DocWorkerSandbox.prototype.run=run}
+}
 
 async function openCommand(page:Page,control:ReturnType<Page['getByRole']>){
   const toggle=page.getByRole('button',{name:'その他の編集操作',exact:true});
@@ -565,7 +591,7 @@ for(const vp of targets){
                 expectedPageCount:source.pageCount,expectedPageContentHash:source.pageContentHash,expectedRegionDigest:source.regionDigest};
               const resolution=await svc.resolveTargetOnArtifact(userId,artifact.id,selector);
               expect(resolution).toMatchObject({status:'resolved',resolvedCoords:{xPt:2,yPt:3,rectPt:[2,3,0,0]}});
-              const png=await svc.renderTargetRegion(userId,artifact.id,artifact.revision!,selector,resolution);
+              const png=await withPdfFixtureDiagnostics(()=>svc.renderTargetRegion(userId,artifact.id,artifact.revision!,selector,resolution));
               expect(png).not.toBeNull();
               const crop=decodePng(png!);
               expect(crop.width).toBeGreaterThan(1);expect(crop.height).toBeGreaterThan(1);
