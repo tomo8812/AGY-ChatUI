@@ -407,7 +407,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           )}
           <div className="sidebar-section">
             {betaAvailable && (
-              <BetaSwitchLink className="sidebar-nav-btn">
+              <BetaSwitchLink className="sidebar-nav-btn" chatId={activeChatId}>
                 <span className="sidebar-nav-left"><SparklesIcon size={15} /><span>ベータ版を試す</span></span>
               </BetaSwitchLink>
             )}

@@ -6,8 +6,7 @@ export type SandboxMode = 'auto' | 'strict' | 'off';
 
 export interface AppConfig {
   appVersion: string;
-  pairedBetaModule?: string | null;
-  pairedBetaDataRoot?: string;
+  pairedBetaWebDist?: string | null;
   nodeEnv: string;
   host: string;
   port: number;

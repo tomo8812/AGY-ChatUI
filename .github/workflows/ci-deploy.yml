@@ -89,14 +89,14 @@ jobs:
           VITE_APP_COMMIT_SHA: ${{ steps.ver.outputs.short_sha }}
         run: npm run build
 
-      - name: Build the pinned dev beta for the paired runtime
+      - name: Build the pinned dev beta for the paired UI
         env:
           RELEASE_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           if [ -f beta-source ]; then
             beta_checkout="$RUNNER_TEMP/agy-paired-beta"
             bash scripts/build-paired-beta.sh "https://github.com/${GITHUB_REPOSITORY}.git" "$beta_checkout" "$RELEASE_VERSION"
-            printf 'BETA_BUILD_ROOT=%s\nAGY_TEST_PAIRED_BETA_MODULE=%s/server/dist/paired-beta.js\n' \
+            printf 'BETA_BUILD_ROOT=%s\nAGY_TEST_PAIRED_BETA_WEB_DIST=%s/web/dist\n' \
               "$beta_checkout" "$beta_checkout" >> "$GITHUB_ENV"
           fi
 
@@ -251,7 +251,7 @@ jobs:
             beta_checkout="$RUNNER_TEMP/agy-browser-beta"
             version="$(node -p 'require("./package.json").version')"
             bash scripts/build-paired-beta.sh "https://github.com/${GITHUB_REPOSITORY}.git" "$beta_checkout" "$version"
-            printf 'AGY_TEST_PAIRED_BETA_MODULE=%s/server/dist/paired-beta.js\n' "$beta_checkout" >> "$GITHUB_ENV"
+            printf 'AGY_TEST_PAIRED_BETA_WEB_DIST=%s/web/dist\n' "$beta_checkout" >> "$GITHUB_ENV"
           fi
 
       - name: Compute environment cache keys

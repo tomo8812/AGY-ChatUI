@@ -154,7 +154,8 @@ async function verifyRuntimeBundle() {
       assert.equal(JSON.parse(await readFile(join(release,file),'utf8')).version, info.version);
     }
     await verifyInstalledSkillCatalog(join(release, 'builtin-skills'));
-    const embeddedBeta = join(release, 'server/dist/beta');
+    const embeddedBeta = join(release, 'server/dist/beta-ui');
+    await assert.rejects(lstat(join(release, 'server/dist/beta')), { code: 'ENOENT' });
     const betaInfoPath = join(embeddedBeta, 'BUILD_INFO.json');
     let embeddedBetaInfo;
     try {
@@ -166,8 +167,13 @@ async function verifyRuntimeBundle() {
       assert.match(embeddedBetaInfo.commitSha, /^[a-f0-9]{40}$/);
       if (expectedBetaSha) assert.equal(embeddedBetaInfo.commitSha, expectedBetaSha);
       assert.equal(embeddedBetaInfo.version, info.version);
-      assert.ok((await lstat(join(embeddedBeta, 'server/dist/paired-beta.js'))).isFile());
-      assert.ok((await lstat(join(embeddedBeta, 'node_modules'))).isDirectory());
+      assert.deepEqual((await readdir(embeddedBeta)).sort(), ['BUILD_INFO.json', 'web']);
+      assert.deepEqual(await readdir(join(embeddedBeta, 'web')), ['dist']);
+      const betaDist = join(embeddedBeta, 'web/dist');
+      assert.deepEqual((await readdir(betaDist)).sort(), ['assets', 'index.html'],
+        'Packaged beta must exclude its own server, dependencies, service worker, and manifest');
+      assert.ok((await lstat(join(betaDist, 'index.html'))).isFile());
+      assert.ok((await lstat(join(betaDist, 'assets'))).isDirectory());
     }
     secret = randomBytes(32).toString('hex');
     let base = await start(info);
@@ -224,13 +230,16 @@ async function verifyRuntimeBundle() {
         assert.match(allowed.headers.get('cache-control') ?? '', /no-store/, asset);
         assert.ok((await allowed.arrayBuffer()).byteLength > 0, asset);
       }
-      const betaBoot = await fetch(betaBase + 'api/auth/bootstrap', options);
+      const betaBoot = await fetch(base + '/api/auth/bootstrap', options);
+      const betaApi = await fetch(betaBase + 'api/auth/bootstrap', options);
+      assert.equal(betaApi.status, 404, 'The beta must not mount a separate API');
+      await assert.rejects(lstat(join(data, 'paired-beta')), { code: 'ENOENT' });
       assert.equal(betaBoot.status, 200, await betaBoot.clone().text());
       const betaUser = await betaBoot.json();
       assert.equal(betaUser.authenticated, true);
       assert.equal(betaUser.user.id, before.id, 'Beta must use the existing admin session identity');
       assert.equal(betaUser.user.role, 'admin');
-      console.log('[D01] Pinned beta manifest, protected UI/assets, and same-origin admin session passed.');
+      console.log('[D01] Pinned frontend-only beta, protected UI/assets, no separate API or data, and shared admin session passed.');
     }
     await stop();
     base = await start(info);

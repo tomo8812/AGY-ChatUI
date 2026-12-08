@@ -20,11 +20,12 @@ function controllerBypassesBeta(worker: ServiceWorker): Promise<boolean> {
   });
 }
 
-export function BetaSwitchLink({ className, children }: { className?: string; children?: React.ReactNode }) {
+export function BetaSwitchLink({ className, children, chatId }: { className?: string; children?: React.ReactNode; chatId?: string | null }) {
   const [busy, setBusy] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
+  const href = chatId ? `/beta/?chatId=${encodeURIComponent(chatId)}` : '/beta/';
   return <>
-    <a className={className} href="/beta/" aria-busy={busy || undefined} onClick={async (event) => {
+    <a className={className} href={href} aria-busy={busy || undefined} onClick={async (event) => {
       const sw = navigator.serviceWorker;
       if (!sw?.controller) return;
       event.preventDefault();
@@ -39,7 +40,7 @@ export function BetaSwitchLink({ className, children }: { className?: string; ch
           setNeedsReload(true);
           return;
         }
-        window.location.assign('/beta/');
+        window.location.assign(href);
       } finally {
         setBusy(false);
       }

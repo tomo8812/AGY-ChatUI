@@ -87,7 +87,7 @@ else
 fi
 `, 0o700);
 
-  function bundle(build, name, { sameLock = false, missing = '', invalidMetadata = false, beta = null } = {}) {
+  function bundle(build, name, { sameLock = false, missing = '', invalidMetadata = false, beta = null, sharedBeta = null } = {}) {
     const dir = path.join(tmp, 'payload-' + name);
     const files = {
       'package.json': JSON.stringify({ name: 'bundle-root', version: build.version }),
@@ -103,7 +103,15 @@ fi
       'deploy/readme': build.buildId,
       'builtin-skills/fixture/SKILL.md': '# ' + build.buildId,
       'BUILD_INFO.json': invalidMetadata ? '{truncated' : JSON.stringify(build),
-      ...(beta && { 'server/dist/beta/BUILD_INFO.json': JSON.stringify({ commitSha: beta }) }),
+      ...(beta && {
+        'server/dist/beta/BUILD_INFO.json': JSON.stringify({ commitSha: beta }),
+        'server/dist/beta/server/dist/paired-beta.js': '// legacy server',
+      }),
+      ...(sharedBeta && {
+        'server/dist/beta-ui/BUILD_INFO.json': JSON.stringify({ commitSha: sharedBeta }),
+        'server/dist/beta-ui/web/dist/index.html': '<!doctype html><script src="/beta/assets/test.js"></script>',
+        'server/dist/beta-ui/web/dist/assets/test.js': '// frontend only',
+      }),
     };
     for (const [relative, contents] of Object.entries(files)) {
       if (relative !== missing) put(dir, relative, contents);
@@ -295,21 +303,97 @@ test('required service mode rejects absent systemctl or unit before copying any 
   f.assertPreserved();
 });
 
-test('the installed updater switches or rolls back the paired beta together with server/dist', (t) => {
+test('upgrade and rollback switch legacy and frontend-only beta artifacts without modifying data', (t) => {
   const f = fixture(t);
-  const betaPath = path.join(f.app, 'server/dist/beta/BUILD_INFO.json');
-  const betaData = put(f.app, 'persistent/beta/preview.sqlite', 'retained beta state');
+  const legacyPath = path.join(f.app, 'server/dist/beta');
+  const sharedPath = path.join(f.app, 'server/dist/beta-ui');
+  const legacyData = put(f.app, 'persistent/paired-beta/preview.sqlite', 'retained beta state');
+  const legacyProfile = put(f.app, 'persistent/paired-beta/profiles/admin/agy-home/fixture', 'retained beta profile');
+  const stableProfile = put(f.app, 'persistent/profiles/admin/agy-home/fixture', 'retained stable profile');
   const original = '0123456789abcdef0123456789abcdef01234567';
   const next = '76543210fedcba9876543210fedcba9876543210';
-  const readBeta = () => JSON.parse(readFileSync(betaPath, 'utf8')).commitSha;
-  pass(f.install(f.bundle(oldBuild, 'paired-old', { beta: original }), { args: ['--require-service'] }));
-  assert.equal(readBeta(), original);
-  reject(f.install(f.bundle(nextBuild, 'paired-next', { beta: next }), {
+  const readBeta = (dir) => JSON.parse(readFileSync(path.join(dir, 'BUILD_INFO.json'), 'utf8')).commitSha;
+  const legacy = f.bundle(oldBuild, 'paired-legacy', { beta: original });
+  const shared = f.bundle(nextBuild, 'paired-shared', { sharedBeta: next });
+  pass(f.install(legacy, { args: ['--require-service'] }));
+  assert.equal(readBeta(legacyPath), original);
+  assert.equal(existsSync(sharedPath), false);
+  reject(f.install(shared, {
     args: ['--require-service', '--runtime-only'], restartFail: 1,
   }), /failed readiness|rolling back/);
-  assert.equal(readBeta(), original);
-  pass(f.install(f.bundle(nextBuild, 'paired-disabled'), { args: ['--require-service', '--runtime-only'] }));
-  assert.equal(existsSync(betaPath), false);
-  assert.equal(readFileSync(betaData, 'utf8'), 'retained beta state');
+  assert.equal(readBeta(legacyPath), original);
+  assert.equal(existsSync(sharedPath), false);
+  pass(f.install(shared, { args: ['--require-service', '--runtime-only'] }));
+  assert.equal(existsSync(legacyPath), false);
+  assert.equal(readBeta(sharedPath), next);
+  assert.equal(existsSync(path.join(sharedPath, 'server')), false);
+  pass(f.install(f.bundle(oldBuild, 'no-beta'), { args: ['--require-service', '--runtime-only'] }));
+  assert.equal(existsSync(legacyPath), false);
+  assert.equal(existsSync(sharedPath), false);
+  assert.equal(readFileSync(legacyData, 'utf8'), 'retained beta state');
+  assert.equal(readFileSync(legacyProfile, 'utf8'), 'retained beta profile');
+  assert.equal(readFileSync(stableProfile, 'utf8'), 'retained stable profile');
+  f.assertPreserved();
+});
+
+test('legacy beta upgrades and a follow-up release keep the normal fast-forward checkout clean', (t) => {
+  const f = fixture(t);
+  pass(f.install(f.bundle(oldBuild, 'git-old', { beta: 'a'.repeat(40) })));
+  const git = (...args) => {
+    const run = spawnSync('git', args, {
+      cwd: f.app, encoding: 'utf8', env: {
+        ...process.env, HOME: f.tmp, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.test',
+        GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.test',
+      },
+    });
+    pass(run);
+    return run.stdout.trim();
+  };
+  put(f.app, '.gitignore', '/.env\n/persistent/\n/BUILD_INFO.json\n/.bundle-*\n/node_modules/\n/server/dist/\n/web/dist/\n/builtin-skills/\n');
+  git('init', '-b', 'main');
+  git('add', '.gitignore');
+  git('commit', '-m', 'Common stable source baseline');
+  git('add', '.');
+  git('commit', '-m', 'Legacy v1.13.0 source');
+  const legacy = git('rev-parse', 'HEAD');
+  git('switch', '-c', 'verified-release');
+  put(f.app, 'package.json', '{"name":"bundle-root","version":"source-version-not-stamped"}');
+  put(f.app, 'deploy/readme', 'new reviewed updater');
+  git('add', '.');
+  git('commit', '-m', 'Frontend-only beta release');
+  const candidate = git('rev-parse', 'HEAD');
+  assert.equal(git('merge-base', legacy, candidate), legacy);
+  git('switch', 'main');
+  assert.equal(git('status', '--porcelain'), '');
+  const betaState = put(f.app, 'persistent/paired-beta/preview.sqlite', 'legacy beta');
+  pass(f.install(f.bundle(nextBuild, 'git-next', { sharedBeta: 'b'.repeat(40) }), {
+    args: ['--require-service', '--runtime-only'],
+  }));
+  assert.equal(git('status', '--porcelain'), '', 'Runtime-only install must not modify source');
+  assert.deepEqual(JSON.parse(readFileSync(f.running, 'utf8')), nextBuild);
+  assert.equal(git('rev-parse', 'HEAD'), legacy);
+  git('merge', '--ff-only', candidate);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(git('rev-parse', 'HEAD'), candidate);
+  assert.deepEqual(JSON.parse(readFileSync(f.running, 'utf8')), nextBuild);
+  assert.equal(readFileSync(path.join(f.app, 'deploy/readme'), 'utf8'), 'new reviewed updater');
+
+  // A future release advances source by merge --ff-only, just as the updater does.
+  git('switch', 'verified-release');
+  put(f.app, 'deploy/readme', 'follow-up updater');
+  git('add', 'deploy/readme');
+  git('commit', '-m', 'Follow-up source release');
+  const followup = git('rev-parse', 'HEAD');
+  git('switch', 'main');
+  const followupBuild = { ...nextBuild, version: '1.2.0', shortSha: 'cccccccc', buildId: 'followup-fixture-build' };
+  pass(f.install(f.bundle(followupBuild, 'git-followup', { sharedBeta: 'c'.repeat(40) }), {
+    args: ['--require-service', '--runtime-only'],
+  }));
+  git('merge', '--ff-only', followup);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(git('rev-parse', 'HEAD'), followup);
+  assert.deepEqual(JSON.parse(readFileSync(f.running, 'utf8')), followupBuild);
+  assert.equal(readFileSync(betaState, 'utf8'), 'legacy beta');
   f.assertPreserved();
 });

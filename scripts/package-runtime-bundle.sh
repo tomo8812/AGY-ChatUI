@@ -36,6 +36,12 @@ cp -R "$skills_dir" "$stage/builtin-skills"
 # Nest beta under server/dist: older and current installers already replace
 # that subtree atomically, including when rolling back to a bundle without beta.
 paired_info=""
+for prior in beta beta-ui; do
+  [[ ! -e "$stage/server/dist/$prior" && ! -L "$stage/server/dist/$prior" ]] || {
+    echo "Refusing stale prebundled $prior content in server/dist" >&2
+    exit 1
+  }
+done
 if [[ -e beta-source || -n "${BETA_BUILD_ROOT:-}" ]]; then
   [[ -f beta-source ]] || { echo 'Refusing a beta build without beta-source in this checkout' >&2; exit 1; }
   beta_sha="$(cat beta-source)"
@@ -43,22 +49,23 @@ if [[ -e beta-source || -n "${BETA_BUILD_ROOT:-}" ]]; then
   : "${BETA_BUILD_ROOT:?A paired release must provide the built pinned dev checkout}"
   beta_root="$(cd "$BETA_BUILD_ROOT" && pwd)"
   [[ "$(git -C "$beta_root" rev-parse HEAD)" == "$beta_sha" ]] || { echo 'Staged beta SHA does not match beta-source' >&2; exit 1; }
-  test -s "$beta_root/server/dist/paired-beta.js"
-  grep -q '/beta/assets/' "$beta_root/web/dist/index.html"
+  beta_dist="$beta_root/web/dist"
+  grep -q '/beta/assets/' "$beta_dist/index.html"
+  [[ -f "$beta_dist/index.html" && ! -L "$beta_dist/index.html" ]]
+  [[ -d "$beta_dist/assets" && ! -L "$beta_dist/assets" ]]
+  [[ -z "$(find "$beta_dist/assets" ! -type d ! -type f -print -quit)" ]] || {
+    echo 'Beta build assets must contain only regular files and directories' >&2
+    exit 1
+  }
 
-  beta="$stage/server/dist/beta"
-  mkdir -p "$beta"/{server,web}
-  cp "$beta_root"/{package.json,package-lock.json} "$beta/"
-  cp "$beta_root/server/package.json" "$beta/server/"
-  cp "$beta_root/web/package.json" "$beta/web/"
-  cp -R "$beta_root"/server/{dist,scripts} "$beta/server/"
-  cp -R "$beta_root/web/dist" "$beta/web/"
-  npm --prefix "$beta" ci --omit=dev --workspace=server --no-audit --no-fund
-  node scripts/version.mjs stamp-manifests --dir "$beta" --version "$version"
+  beta="$stage/server/dist/beta-ui"
+  mkdir -p "$beta/web/dist"
+  cp "$beta_dist/index.html" "$beta/web/dist/"
+  cp -R "$beta_dist/assets" "$beta/web/dist/"
   paired_info="$beta/BUILD_INFO.json"
   node scripts/version.mjs write-build-info \
     --out "$paired_info" --version "$version" --tag "$tag" --sha "$beta_sha" \
-    --files "$beta/web/dist/index.html,$beta/server/dist/paired-beta.js"
+    --files "$beta/web/dist/index.html"
 fi
 
 npm --prefix "$stage" ci --omit=dev --workspace=server --no-audit --no-fund

@@ -1,158 +1,122 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
-import { createTestServer, TestApiClient } from './helpers/test-harness.js';
+import { afterEach, expect, it } from 'vitest';
+import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
-type TestServer = Awaited<ReturnType<typeof createTestServer>>;
-const modulePath = process.env.AGY_TEST_PAIRED_BETA_MODULE;
 const cleanups: Array<() => void | Promise<void>> = [];
-const admin = { username: 'paired-admin', password: 'paired-test-password' };
-const ordinary = { username: 'paired-ordinary', password: 'ordinary-test-password' };
 const mainHtml = '<!doctype html><html><title>Stable fixture</title><body>main-root</body></html>';
+const betaAsset = '/beta/assets/preview.js';
+const betaHtml = `<!doctype html><html><title>Preview fixture</title><script type="module" src="${betaAsset}"></script><body>beta-root</body></html>`;
 
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function launch(overrides: { pairedBetaModule: string | null; pairedBetaDataRoot?: string }): Promise<TestServer> {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-paired-test-'));
+async function launch(beta: 'off' | 'missing' | 'invalid' | 'ready') {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ui-beta-test-'));
   cleanups.push(() => fs.rmSync(temp, { recursive: true, force: true }));
   const mainDist = path.join(temp, 'stable-web');
+  const betaDist = path.join(temp, 'beta-web');
   fs.mkdirSync(mainDist);
   fs.writeFileSync(path.join(mainDist, 'index.html'), mainHtml);
-  const srv = await createTestServer({
-    webDistDir: mainDist, installDocRuntime: 'off', ...overrides,
-    pairedBetaDataRoot: overrides.pairedBetaDataRoot ?? path.join(temp, 'beta-data'),
-  });
-  cleanups.push(srv.cleanup);
-  return srv;
-}
-
-async function createAccounts(origin: string) {
-  const adminClient = new TestApiClient(origin);
-  const ordinaryClient = new TestApiClient(origin);
-  expect((await adminClient.request('POST', '/api/auth/register', admin)).data)
-    .toMatchObject({ user: { username: admin.username, role: 'admin' } });
-  expect((await ordinaryClient.request('POST', '/api/auth/register', ordinary)).data)
-    .toMatchObject({ user: { username: ordinary.username, role: 'user' } });
-  // Re-enter through the normal login route instead of assuming registration cookies suffice.
-  const signedIn = new TestApiClient(origin);
-  expect((await signedIn.request('POST', '/api/auth/login', admin)).status).toBe(200);
-  return { signedIn, ordinaryClient };
-}
-
-function openSocket(origin: string, cookie: string) {
-  return new WebSocket(origin.replace(/^http/, 'ws') + '/beta/api/ws', { headers: cookie ? { Cookie: cookie } : {} });
-}
-
-function deniedUpgrade(origin: string, cookie: string): Promise<number | 'opened' | 'timed-out'> {
-  return new Promise((resolve, reject) => {
-    const ws = openSocket(origin, cookie);
-    const finish = (result: number | 'opened' | 'timed-out') => {
-      clearTimeout(timer);
-      ws.terminate();
-      resolve(result);
-    };
-    const timer = setTimeout(() => finish('timed-out'), 5_000);
-    ws.on('error', (err) => { clearTimeout(timer); reject(err); });
-    ws.once('unexpected-response', (_req, res) => { res.resume(); finish(res.statusCode ?? 0); });
-    ws.once('open', () => finish('opened'));
-  });
-}
-
-it('keeps the normal site and never falls back to stable HTML for /beta when no beta bundle is installed', async () => {
-  const srv = await launch({ pairedBetaModule: null });
-  const { signedIn } = await createAccounts(srv.baseUrl);
-  const stable = await signedIn.request<string>('GET', '/');
-  expect(stable.status).toBe(200);
-  expect(stable.data).toContain('main-root');
-  for (const endpoint of ['/beta', '/beta/', '/beta/assets/no.js', '/beta/api/auth/bootstrap']) {
-    const result = await signedIn.request('GET', endpoint);
-    expect(result.status).toBe(404);
-    expect(JSON.stringify(result.data)).not.toContain('main-root');
+  if (beta === 'ready' || beta === 'invalid') {
+    fs.mkdirSync(path.join(betaDist, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(betaDist, 'index.html'), betaHtml);
+    fs.writeFileSync(path.join(betaDist, 'assets', beta === 'ready' ? 'preview.js' : 'mismatched.js'), 'export const betaFixture = true;');
   }
-  expect((await signedIn.request('GET', '/api/auth/me')).data).toMatchObject({ user: { role: 'admin' } });
-  expect((await signedIn.request('GET', '/api/auth/bootstrap')).data.betaAvailable).not.toBe(true);
+  const app = await createTestServer({
+    webDistDir: mainDist,
+    pairedBetaWebDist: beta === 'off' ? null : betaDist,
+    installDocRuntime: 'off',
+  });
+  cleanups.push(app.cleanup);
+  return app;
+}
+
+async function signIn(app: Awaited<ReturnType<typeof launch>>, username: string) {
+  const { userId } = await registerAndSeedAgy(app, username);
+  const client = new TestApiClient(app.baseUrl);
+  expect((await client.request('POST', '/api/auth/login', { username, password: 'password123' })).status).toBe(200);
+  return { client, userId };
+}
+
+it.each(['off', 'missing', 'invalid'] as const)('keeps normal HTML available and never falls back to it for beta when beta is %s', async beta => {
+  const app = await launch(beta);
+  const { client } = await signIn(app, 'beta-stable-admin');
+  expect(await client.request<string>('GET', '/')).toMatchObject({ status: 200, data: expect.stringContaining('main-root') });
+  for (const endpoint of ['/beta', '/beta/', betaAsset, '/beta/api/auth/bootstrap']) {
+    const response = await client.request('GET', endpoint);
+    expect(response.status, endpoint).toBe(404);
+    expect(JSON.stringify(response.data)).not.toContain('main-root');
+  }
+  expect((await client.request('GET', '/api/auth/me')).data).toMatchObject({ user: { role: 'admin' } });
+  expect((await client.request('GET', '/api/auth/bootstrap')).data.betaAvailable).not.toBe(true);
 });
 
-describe.skipIf(!modulePath)('built dev beta on the same HTTP listener', () => {
-  it('leaves stable available and does not touch an existing unrelated data directory', async () => {
-    const data = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-paired-foreign-'));
-    cleanups.push(() => fs.rmSync(data, { recursive: true, force: true }));
-    const file = path.join(data, 'preview.sqlite');
-    const sentinel = Buffer.from('not a beta database; leave the operator data unchanged');
-    fs.writeFileSync(file, sentinel, { mode: 0o600 });
-    const srv = await launch({
-      pairedBetaModule: path.resolve(modulePath!),
-      pairedBetaDataRoot: data,
-    });
-    const { signedIn } = await createAccounts(srv.baseUrl);
-    expect((await signedIn.request('GET', '/api/auth/bootstrap')).data.betaAvailable).not.toBe(true);
-    expect((await signedIn.request('GET', '/api/auth/me')).status).toBe(200);
-    expect((await signedIn.request('GET', '/')).status).toBe(200);
-    expect((await signedIn.request('GET', '/beta/')).status).toBe(404);
-    expect(fs.readdirSync(data)).toEqual(['preview.sqlite']);
-    expect(fs.readFileSync(file)).toEqual(sentinel);
+it('protects beta HTML and assets with stable admin auth; creates no beta database or backend routes', async () => {
+  const app = await launch('ready');
+  const { client: admin, userId } = await signIn(app, 'beta-stable-admin');
+  const { client: ordinary } = await signIn(app, 'beta-stable-regular');
+  const visitor = new TestApiClient(app.baseUrl);
+  const legacyRoot = path.join(app.dataRoot, 'paired-beta');
+
+  expect((await admin.request('GET', '/api/auth/bootstrap')).data).toMatchObject({
+    authenticated: true, betaAvailable: true, user: { id: userId, role: 'admin' },
   });
-
-  it('enforces admin authorization on shell, assets, HTTP and WebSocket; keeps preferences and sessions isolated', async () => {
-    const srv = await launch({ pairedBetaModule: path.resolve(modulePath!) });
-    const { signedIn, ordinaryClient } = await createAccounts(srv.baseUrl);
-    const visitor = new TestApiClient(srv.baseUrl);
-
-    expect((await signedIn.request('GET', '/api/auth/bootstrap')).data.betaAvailable).toBe(true);
-    for (const client of [visitor, ordinaryClient]) {
-      expect((await client.request('GET', '/api/auth/bootstrap')).data.betaAvailable).not.toBe(true);
+  for (const client of [visitor, ordinary]) {
+    expect((await client.request('GET', '/api/auth/bootstrap')).data.betaAvailable).not.toBe(true);
+    for (const endpoint of ['/beta/', betaAsset]) {
+      const response = await client.request('GET', endpoint);
+      expect([401, 403], endpoint).toContain(response.status);
+      expect(JSON.stringify(response.data)).not.toMatch(/main-root|beta-root|betaFixture/);
+      expect(response.headers.get('cache-control')).toContain('no-store');
     }
-    const shell = await signedIn.request<string>('GET', '/beta/');
-    expect(shell.status).toBe(200);
-    expect(shell.data).not.toContain('main-root');
-    expect(shell.headers.get('cache-control')).toContain('no-store');
-    const asset = shell.data.match(/(?:src|href)="(\/beta\/assets\/[^"]+)"/)?.[1];
-    expect(asset, 'the actual dev build must point to /beta/assets').toBeTruthy();
-    const code = await signedIn.request<string>('GET', asset!);
-    expect(code.status).toBe(200);
-    expect(code.headers.get('cache-control')).toContain('no-store');
+  }
 
-    for (const client of [visitor, ordinaryClient]) {
-      for (const uri of ['/beta/', asset!, '/beta/api/auth/bootstrap', '/beta/api/sync/snapshot']) {
-        const res = await client.request('GET', uri);
-        expect([401, 403], uri).toContain(res.status);
-        expect(JSON.stringify(res.data)).not.toContain('main-root');
-      }
-      expect([401, 403]).toContain(await deniedUpgrade(srv.baseUrl, client.cookieHeader));
-    }
-    expect((await ordinaryClient.request('GET', '/api/auth/me')).data).toMatchObject({ user: { role: 'user' } });
+  for (const [method, endpoint, expected] of [
+    ['GET', '/beta/', 'beta-root'],
+    ['GET', betaAsset, 'betaFixture'],
+    ['HEAD', betaAsset, ''],
+  ] as const) {
+    const response = await admin.request<string>(method, endpoint);
+    expect(response.status, endpoint).toBe(200);
+    expect(response.data).toContain(expected);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(response.headers.getSetCookie()).toHaveLength(0);
+    if (endpoint === '/beta/') expect(response.headers.get('vary')).toBe('*');
+  }
+  for (const [method, endpoint] of [
+    ['GET', '/beta/api/auth/bootstrap'],
+    ['GET', '/beta/api/ws'],
+    ['GET', '/beta/assets/missing.js'],
+    ['POST', '/beta/api/auth/register'],
+  ] as const) {
+    const response = await admin.request(method, endpoint, method === 'POST' ? {} : undefined);
+    expect(response.status, endpoint).toBe(404);
+    expect(JSON.stringify(response.data)).not.toMatch(/main-root|beta-root/);
+  }
+  expect(fs.existsSync(legacyRoot)).toBe(false);
+  expect((await ordinary.request('GET', '/api/auth/me')).data).toMatchObject({ user: { role: 'user' } });
+  expect((await admin.request('GET', '/api/agy/status')).data).toMatchObject({
+    profile: { authStatus: 'authenticated', accountLabel: 'beta-stable-admin@example.test' },
+  });
+  expect((await admin.request('POST', '/api/auth/logout')).status).toBe(200);
+  for (const endpoint of ['/beta/', betaAsset]) {
+    expect([401, 403], endpoint).toContain((await admin.request('GET', endpoint)).status);
+  }
+});
 
-    expect((await signedIn.request('GET', '/beta/api/auth/me', undefined, {
-      headers: { Origin: 'https://outside.example' },
-    })).status).toBe(403);
-    const betaMe = await signedIn.request('GET', '/beta/api/auth/me');
-    expect(betaMe.status).toBe(200);
-    expect(betaMe.data).toMatchObject({ user: { username: admin.username, role: 'admin' } });
-    expect(betaMe.headers.getSetCookie()).toHaveLength(0);
-    expect((await signedIn.request('POST', '/beta/api/auth/register', ordinary)).status).toBe(403);
-    expect((await signedIn.request('PATCH', '/beta/api/preferences', { theme: 'dark' }, { omitCsrf: true })).status).toBe(403);
-    expect((await signedIn.request('PATCH', '/api/preferences', { theme: 'light' })).status).toBe(200);
-    expect((await signedIn.request('PATCH', '/beta/api/preferences', { theme: 'dark' })).status).toBe(200);
-    expect((await signedIn.request('GET', '/api/auth/me')).data).toMatchObject({ preferences: { theme: 'light' } });
-    expect((await signedIn.request('GET', '/beta/api/auth/me')).data).toMatchObject({ preferences: { theme: 'dark' } });
-
-    const betaClient = new TestApiClient(srv.baseUrl + '/beta');
-    const socket = openSocket(srv.baseUrl, signedIn.cookieHeader);
-    cleanups.push(() => socket.terminate());
-    const hello = await new Promise<Record<string, unknown>>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('beta did not send WS hello')), 5_000);
-      socket.once('message', raw => { clearTimeout(timer); resolve(JSON.parse(String(raw))); });
-      socket.once('error', err => { clearTimeout(timer); reject(err); });
-    });
-    expect(hello.kind).toBe('hello');
-    const disconnected = new Promise<number>(resolve => socket.once('close', resolve));
-    expect((await signedIn.request('POST', '/api/auth/logout')).status).toBe(200);
-    await expect.poll(() => socket.readyState, { timeout: 10_000 }).toBe(WebSocket.CLOSED);
-    expect(await disconnected).toBeGreaterThan(1000);
-    expect([401, 403]).toContain((await betaClient.request('GET', '/api/auth/me')).status);
-  }, 30_000);
+it('never reads or migrates legacy beta data when serving the frontend-only beta', async () => {
+  const app = await launch('ready');
+  const root = path.join(app.dataRoot, 'paired-beta');
+  const legacy = path.join(root, 'preview.sqlite');
+  const fixture = Buffer.from('legacy beta state is not input to the shared backend');
+  fs.mkdirSync(root);
+  fs.writeFileSync(legacy, fixture, { mode: 0o600 });
+  const { client } = await signIn(app, 'beta-legacy-admin');
+  expect((await client.request('GET', '/beta/')).status).toBe(200);
+  expect((await client.request('GET', betaAsset)).status).toBe(200);
+  expect(fs.readdirSync(root)).toEqual(['preview.sqlite']);
+  expect(fs.readFileSync(legacy)).toEqual(fixture);
 });
