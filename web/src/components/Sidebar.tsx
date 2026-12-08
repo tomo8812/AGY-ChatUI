@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import './sidebar-history-search.css';
+import { BetaSwitchLink } from './BetaSwitchLink';
 import type { AgyProfile, ChatRecord, ProjectRecord, WebUser } from '../types';
 import {
   CloseIcon,
@@ -169,6 +170,7 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
 
 interface SidebarProps {
   openMobile: boolean;
+  betaAvailable?: boolean;
   user: WebUser;
   agyProfile: AgyProfile | null;
   chats: ChatRecord[];
@@ -188,6 +190,7 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = React.memo(({
   openMobile,
+  betaAvailable = false,
   user,
   agyProfile,
   chats,
@@ -403,6 +406,11 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             </section>
           )}
           <div className="sidebar-section">
+            {betaAvailable && (
+              <BetaSwitchLink className="sidebar-nav-btn">
+                <span className="sidebar-nav-left"><SparklesIcon size={15} /><span>ベータ版を試す</span></span>
+              </BetaSwitchLink>
+            )}
             <button
               type="button"
               className="sidebar-nav-btn"

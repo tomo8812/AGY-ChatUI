@@ -1,4 +1,6 @@
-const CACHE_NAME = 'antigravity-chat-shell-v6';
+const CACHE_NAME = 'antigravity-chat-shell-v7';
+const isBetaPath = (path) => path === '/beta' || path.startsWith('/beta/');
+const stableWindow = (client) => !isBetaPath(new URL(client.url).pathname);
 const SHELL_ASSETS = ['/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -23,6 +25,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'AGY_BETA_NETWORK_ONLY') {
+    event.ports?.[0]?.postMessage({ type: 'AGY_BETA_NETWORK_ONLY', ok: true });
+    return;
+  }
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
@@ -60,6 +66,7 @@ self.addEventListener('push', (event) => {
   const handlePush = async () => {
     const clientList = await self.clients
       .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clients) => clients.filter(stableWindow))
       .catch(() => []);
 
     for (const c of clientList) {
@@ -151,7 +158,7 @@ self.addEventListener('pushsubscriptionchange', (event) => {
         const csrfToken = await getCsrfToken();
         if (!csrfToken) {
           const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-          for (const c of clientList) {
+          for (const c of clientList.filter(stableWindow)) {
             c.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' });
           }
           return;
@@ -188,7 +195,7 @@ self.addEventListener('notificationclick', (event) => {
       .matchAll({ type: 'window', includeUncontrolled: true })
       .then((clientList) => {
         for (const client of clientList) {
-          if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          if (stableWindow(client) && new URL(client.url).origin === self.location.origin && 'focus' in client) {
             if (chatId) {
               client.postMessage({ type: 'OPEN_CHAT', chatId });
             }
@@ -210,7 +217,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/api/') || isBetaPath(url.pathname)) return;
 
   // Always network-first (no-store) for HTML navigations so deployed updates load immediately
   if (req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {

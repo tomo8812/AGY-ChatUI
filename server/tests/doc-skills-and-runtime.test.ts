@@ -1323,6 +1323,8 @@ exec bash "${path.join(repoRoot, 'deploy', 'apply-bundle.sh')}" "$@"
             PATH: `${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
             APP_DIR: gitAppDir,
             DEPLOY_MODE: 'git',
+            // Simulate the enclosing paired CI build while this Git fixture has no beta-source.
+            BETA_BUILD_ROOT: path.join(tmpRoot, 'unrelated-beta-build'),
             GITHUB_REPO: '',
             ENV_FILE: emptyEnvFile,
             LOCK_FILE: path.join(tmpRoot, 'git-update.lock'),

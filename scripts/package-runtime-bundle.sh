@@ -33,12 +33,40 @@ cp -R web/dist "$stage/web/"
 cp -R deploy "$stage/"
 cp -R "$skills_dir" "$stage/builtin-skills"
 
+# Nest beta under server/dist: older and current installers already replace
+# that subtree atomically, including when rolling back to a bundle without beta.
+paired_info=""
+if [[ -e beta-source || -n "${BETA_BUILD_ROOT:-}" ]]; then
+  [[ -f beta-source ]] || { echo 'Refusing a beta build without beta-source in this checkout' >&2; exit 1; }
+  beta_sha="$(cat beta-source)"
+  [[ "$beta_sha" =~ ^[a-f0-9]{40}$ ]] || { echo 'Invalid beta-source' >&2; exit 1; }
+  : "${BETA_BUILD_ROOT:?A paired release must provide the built pinned dev checkout}"
+  beta_root="$(cd "$BETA_BUILD_ROOT" && pwd)"
+  [[ "$(git -C "$beta_root" rev-parse HEAD)" == "$beta_sha" ]] || { echo 'Staged beta SHA does not match beta-source' >&2; exit 1; }
+  test -s "$beta_root/server/dist/paired-beta.js"
+  grep -q '/beta/assets/' "$beta_root/web/dist/index.html"
+
+  beta="$stage/server/dist/beta"
+  mkdir -p "$beta"/{server,web}
+  cp "$beta_root"/{package.json,package-lock.json} "$beta/"
+  cp "$beta_root/server/package.json" "$beta/server/"
+  cp "$beta_root/web/package.json" "$beta/web/"
+  cp -R "$beta_root"/server/{dist,scripts} "$beta/server/"
+  cp -R "$beta_root/web/dist" "$beta/web/"
+  npm --prefix "$beta" ci --omit=dev --workspace=server --no-audit --no-fund
+  node scripts/version.mjs stamp-manifests --dir "$beta" --version "$version"
+  paired_info="$beta/BUILD_INFO.json"
+  node scripts/version.mjs write-build-info \
+    --out "$paired_info" --version "$version" --tag "$tag" --sha "$beta_sha" \
+    --files "$beta/web/dist/index.html,$beta/server/dist/paired-beta.js"
+fi
+
 npm --prefix "$stage" ci --omit=dev --workspace=server --no-audit --no-fund
 node scripts/version.mjs stamp-manifests --dir "$stage" --version "$version"
 node scripts/version.mjs stamp-sw --file "$stage/web/dist/sw.js" --version "$version" --sha "${commit:0:8}"
 node scripts/version.mjs write-build-info \
   --out "$stage/BUILD_INFO.json" --version "$version" --tag "$tag" --sha "$commit" \
-  --files "$stage/web/dist/index.html,$stage/web/dist/sw.js,$stage/server/dist/app.js"
+  --files "$stage/web/dist/index.html,$stage/web/dist/sw.js,$stage/server/dist/app.js,$paired_info"
 
 # Package an explicit runtime-only set; do not include temporary output or app data.
 archive="antigravity-chat-bundle.tar.gz"

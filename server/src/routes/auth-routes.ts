@@ -34,6 +34,7 @@ export interface RouteDeps {
   mcpService?: McpService;
   buildId?: string;
   buildInfo?: AppBuildInfo;
+  betaAvailable?: boolean;
 }
 
 const registerSchema = z.object({
@@ -93,7 +94,7 @@ export function buildLiveSessionAuthVerifier(
 }
 
 export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): Promise<void> {
-  const { config, db, hub, agyAuth, skillService, mcpService, buildId = 'dev', buildInfo } = deps;
+  const { config, db, hub, agyAuth, skillService, mcpService, buildId = 'dev', buildInfo, betaAvailable = false } = deps;
   const version = buildInfo?.version ?? config.appVersion;
   const shortSha = buildInfo?.shortSha ?? null;
   const builtAt = buildInfo?.builtAt ?? null;
@@ -128,6 +129,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps):
       shortSha,
       builtAt,
       authenticated: true,
+      ...(betaAvailable && session.user.role === 'admin' ? { betaAvailable: true } : {}),
       user: session.user,
       agyProfile: db.getAgyProfile(session.user.id),
       preferences: db.getPreferences(session.user.id),

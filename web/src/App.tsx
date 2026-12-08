@@ -136,7 +136,7 @@ export const App: React.FC = () => {
   const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
   const [bootstrapMeta, setBootstrapMeta] = useState<Pick<
     BootstrapResponse,
-    'userCount' | 'allowPublicSignup' | 'agyMode'
+    'userCount' | 'allowPublicSignup' | 'agyMode' | 'betaAvailable'
   >>({
     userCount: 0,
     allowPublicSignup: false,
@@ -870,6 +870,7 @@ export const App: React.FC = () => {
         setBootstrapMeta({
           userCount: res.userCount,
           allowPublicSignup: res.allowPublicSignup,
+          betaAvailable: res.betaAvailable,
           agyMode: res.agyMode,
         });
         if (res.authenticated && res.user) {
@@ -2796,6 +2797,7 @@ export const App: React.FC = () => {
       setBootstrapMeta({
         userCount: refreshed.userCount,
         allowPublicSignup: refreshed.allowPublicSignup,
+        betaAvailable: refreshed.betaAvailable,
         agyMode: refreshed.agyMode,
       });
     }
@@ -2837,6 +2839,13 @@ export const App: React.FC = () => {
           setPreferences(payload.preferences);
           setLoginFlow(payload.loginFlow);
           setSandboxStatus(payload.sandbox ?? null);
+          if (payload.user.role === 'admin') {
+            void api.bootstrap().then((res) => {
+              if (res.user?.id === payload.user.id) {
+                setBootstrapMeta((prev) => ({ ...prev, betaAvailable: res.betaAvailable }));
+              }
+            }).catch(() => {});
+          }
         }}
       />
     );
@@ -2850,6 +2859,7 @@ export const App: React.FC = () => {
         profile={agyProfile}
         loginFlow={loginFlow}
         agyMode={bootstrapMeta.agyMode}
+        betaAvailable={user.role === 'admin' && bootstrapMeta.betaAvailable}
         onUpdated={({ profile, loginFlow: nextFlow }) => {
           if (profile.userId !== userIdRef.current) return;
           applyAgyProfile(profile);
@@ -2864,6 +2874,7 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <Sidebar
         openMobile={sidebarMobileOpen}
+        betaAvailable={user.role === 'admin' && bootstrapMeta.betaAvailable}
         user={user}
         agyProfile={agyProfile}
         chats={chats}

@@ -122,3 +122,8 @@ ChatUI の `SANDBOX_MODE` はサーバー側の bubblewrap 分離を制御しま
 - `web/`: React + TypeScript + Vanilla CSS フロントエンド（Vite + PWA）
 - `deploy/`: Oracle Always Free Ubuntu 向けセットアップスクリプト・バンドル展開スクリプト・自動更新スクリプト ＆ systemd ユニット
 - `docs/`: アーキテクチャ設計 ＆ 運用・コンプライアンス詳細 ([docs/architecture.md](docs/architecture.md))
+## 管理者限定の同一ポート・ベータ
+
+通常版は `/`、ベータ版は同じURL・ポートの `/beta/` です。通常版に管理者でログインすると切り替えできます。一般ユーザーはベータ版の画面・アセット・API・WebSocketにアクセスできません。
+
+リリースに同梱するベータは `main` の `beta-source` に記録した `dev` コミットを使用します。動作確認済みの `dev` を更新した後は、その完全SHAを `beta-source` に記録して `main` からリリースしてください。リリース後に `dev` の先端が変わっても、配布済みリリースは変わりません。ベータの履歴・ファイル・Antigravity認証は通常版とは別に維持されます。Web管理者認証は共通ですが、ベータのAntigravity認証は初回に別途設定してください。運用では同梱版への更新が必要で、別ポートの公開は不要です。

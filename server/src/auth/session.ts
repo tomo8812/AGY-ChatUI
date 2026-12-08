@@ -72,12 +72,13 @@ export function clearSessionCookies(req: FastifyRequest, reply: FastifyReply, co
 
 export function authenticateRequest(
   req: FastifyRequest,
-  db: AppDatabase
+  db: AppDatabase,
+  options: { touch?: boolean } = {}
 ): AuthenticatedSession | null {
   const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
   if (!rawToken || typeof rawToken !== 'string') return null;
   const sessionIdHash = hashSessionToken(rawToken);
-  const resolved = db.getSessionUser(sessionIdHash);
+  const resolved = db.getSessionUser(sessionIdHash, options.touch !== false);
   if (!resolved) return null;
   return {
     user: resolved.user,

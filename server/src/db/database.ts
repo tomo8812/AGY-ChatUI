@@ -1109,7 +1109,7 @@ export class AppDatabase {
       .run(params.sessionIdHash, params.userId, params.userAgent, now, params.expiresAt, now);
   }
 
-  getSessionUser(sessionIdHash: string): { user: WebUser; expiresAt: number } | null {
+  getSessionUser(sessionIdHash: string, touch = true): { user: WebUser; expiresAt: number } | null {
     const now = Date.now();
     const row = this.db
       .prepare(
@@ -1121,7 +1121,7 @@ export class AppDatabase {
       .get(sessionIdHash, now) as Record<string, unknown> | undefined;
     if (!row) return null;
 
-    this.db.prepare('UPDATE web_sessions SET last_seen_at = ? WHERE id = ?').run(now, sessionIdHash);
+    if (touch) this.db.prepare('UPDATE web_sessions SET last_seen_at = ? WHERE id = ?').run(now, sessionIdHash);
     return {
       user: {
         id: String(row.id),

@@ -87,7 +87,7 @@ else
 fi
 `, 0o700);
 
-  function bundle(build, name, { sameLock = false, missing = '', invalidMetadata = false } = {}) {
+  function bundle(build, name, { sameLock = false, missing = '', invalidMetadata = false, beta = null } = {}) {
     const dir = path.join(tmp, 'payload-' + name);
     const files = {
       'package.json': JSON.stringify({ name: 'bundle-root', version: build.version }),
@@ -103,6 +103,7 @@ fi
       'deploy/readme': build.buildId,
       'builtin-skills/fixture/SKILL.md': '# ' + build.buildId,
       'BUILD_INFO.json': invalidMetadata ? '{truncated' : JSON.stringify(build),
+      ...(beta && { 'server/dist/beta/BUILD_INFO.json': JSON.stringify({ commitSha: beta }) }),
     };
     for (const [relative, contents] of Object.entries(files)) {
       if (relative !== missing) put(dir, relative, contents);
@@ -291,5 +292,24 @@ test('required service mode rejects absent systemctl or unit before copying any 
   f.assertPreserved();
   pass(f.install(archive, { args }));
   assert.deepEqual(JSON.parse(readFileSync(f.running, 'utf8')), oldBuild);
+  f.assertPreserved();
+});
+
+test('the installed updater switches or rolls back the paired beta together with server/dist', (t) => {
+  const f = fixture(t);
+  const betaPath = path.join(f.app, 'server/dist/beta/BUILD_INFO.json');
+  const betaData = put(f.app, 'persistent/beta/preview.sqlite', 'retained beta state');
+  const original = '0123456789abcdef0123456789abcdef01234567';
+  const next = '76543210fedcba9876543210fedcba9876543210';
+  const readBeta = () => JSON.parse(readFileSync(betaPath, 'utf8')).commitSha;
+  pass(f.install(f.bundle(oldBuild, 'paired-old', { beta: original }), { args: ['--require-service'] }));
+  assert.equal(readBeta(), original);
+  reject(f.install(f.bundle(nextBuild, 'paired-next', { beta: next }), {
+    args: ['--require-service', '--runtime-only'], restartFail: 1,
+  }), /failed readiness|rolling back/);
+  assert.equal(readBeta(), original);
+  pass(f.install(f.bundle(nextBuild, 'paired-disabled'), { args: ['--require-service', '--runtime-only'] }));
+  assert.equal(existsSync(betaPath), false);
+  assert.equal(readFileSync(betaData, 'utf8'), 'retained beta state');
   f.assertPreserved();
 });
