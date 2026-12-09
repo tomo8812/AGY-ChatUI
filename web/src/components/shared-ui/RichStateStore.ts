@@ -38,6 +38,7 @@ export class RichStateStore {
   private readonly plan: RichDynamicPlan;
   private readonly authorized: Set<string>;
   private readonly listeners = new Set<Listener>();
+  private readonly keyWriteListeners = new Map<string, Set<Listener>>();
   private readonly keyListeners = new Map<string, Set<Listener>>();
   private readonly projectionListeners = new Map<string, Set<Listener>>();
   private readonly beforeNotifyListeners = new Set<(changedKeys: ReadonlySet<string>) => void>();
@@ -138,6 +139,18 @@ export class RichStateStore {
     };
   }
 
+  /** Observe successful explicit writes, including resets to the current value. */
+  subscribeKeyWrite(key: string, listener: Listener): () => void {
+    this.assertKey(key);
+    const listeners = this.keyWriteListeners.get(key) ?? new Set<Listener>();
+    this.keyWriteListeners.set(key, listeners);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) this.keyWriteListeners.delete(key);
+    };
+  }
+
   /** A projection publishes only when one of its referenced values changes.
    * Wildcards cover computed/dynamic property lookups and whole-record expressions. */
   subscribeProjection(keys: readonly string[], listener: Listener): () => void {
@@ -194,7 +207,7 @@ export class RichStateStore {
     return computed;
   }
 
-  private validateAndPublish(state: State, theme: Theme): void {
+  private validateAndPublish(state: State, theme: Theme, written?: Set<string>): void {
     assertRichStateLimit(state);
     const previous = this.snapshot;
     const result = evaluateRichDynamicState(this.plan, {
@@ -230,6 +243,11 @@ export class RichStateStore {
     });
 
     this.snapshot = nextSnapshot;
+    if (written) {
+      for (const key of written) {
+        for (const listener of this.keyWriteListeners.get(key) ?? []) listener();
+      }
+    }
     const changedKeys = new Set<string>();
     const pending = new Set<Listener>();
     const notify = (key: string) => {
@@ -265,7 +283,11 @@ export class RichStateStore {
     const next: State = Object.assign(Object.create(null), this.snapshot.state);
     const theme = this.snapshot.theme;
     const budget = createRichEvalBudget();
-    if (binding) next[binding.key] = cloneRichStateValue(binding.value);
+    const written = this.keyWriteListeners.size ? new Set<string>() : undefined;
+    if (binding) {
+      written?.add(binding.key);
+      next[binding.key] = cloneRichStateValue(binding.value);
+    }
     assertRichStateLimit(next);
     for (const action of actions) {
       const evalValue = (expr: string) => evaluateRichExpr(expr, {
@@ -274,15 +296,18 @@ export class RichStateStore {
       switch (action.type) {
         case 'set_state':
           this.assertKey(action.key);
+          written?.add(action.key);
           next[action.key] = cloneRichStateValue(evalValue(action.valueExpr));
           break;
         case 'toggle_state':
           this.assertKey(action.key);
+          written?.add(action.key);
           if (typeof next[action.key] !== 'boolean') throw new RichExprError('RICH_INVALID_STATE_VALUE', 'Expected boolean.');
           next[action.key] = !next[action.key];
           break;
         case 'increment_state': {
           this.assertKey(action.key);
+          written?.add(action.key);
           const current = next[action.key];
           const delta = action.deltaExpr === undefined ? 1 : evalValue(action.deltaExpr);
           if (typeof current !== 'number' || typeof delta !== 'number') throw new RichExprError('RICH_INVALID_STATE_VALUE', 'Expected numeric state and delta.');
@@ -295,6 +320,7 @@ export class RichStateStore {
         case 'reset_state':
           for (const key of action.keys ?? Object.keys(this.initial)) {
             this.assertKey(key);
+            written?.add(key);
             next[key] = this.initial[key];
           }
           break;
@@ -303,6 +329,6 @@ export class RichStateStore {
       }
       assertRichStateLimit(next);
     }
-    this.validateAndPublish(next, theme);
+    this.validateAndPublish(next, theme, written);
   }
 }

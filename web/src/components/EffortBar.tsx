@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { AcpSelectOption } from '../types';
 import { CheckIcon, ChevronIcon } from './Icons';
 import './account-controls.css';
+import './model-sheet-ios.css';
 
 interface EffortBarProps {
   options: AcpSelectOption[];
@@ -15,6 +16,8 @@ interface EffortBarProps {
   disabled?: boolean;
   scopeLabel?: string;
   open: boolean;
+  composerRef?: React.RefObject<HTMLTextAreaElement | null>;
+  composerComposingRef?: React.RefObject<boolean>;
   onOpenChange: (next: boolean) => void;
   changeError?: string;
   onChange: (value: string) => Promise<void> | void;
@@ -46,18 +49,45 @@ export function formatEffortLabel(opt: AcpSelectOption | undefined, fallbackValu
   return opt.name;
 }
 
-function useIsDesktop(): boolean {
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth > 860 : true
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 861px)');
-    const update = () => setIsDesktop(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, []);
-  return isDesktop;
+/** Keep keyboard navigation in the picker, never scroll the chat or page. */
+function revealPickerControl(panel: HTMLElement, control: HTMLElement) {
+  if (control === panel) return;
+  for (let clip = control.parentElement; clip && panel.contains(clip); clip = clip.parentElement) {
+    if (clip.clientHeight === 0 || clip.scrollHeight <= clip.clientHeight ||
+        !['auto', 'scroll', 'overlay'].includes(getComputedStyle(clip).overflowY)) continue;
+    const bounds = clip.getBoundingClientRect();
+    const scale = bounds.height / Math.max(1, clip.offsetHeight) || 1;
+    const top = bounds.top + clip.clientTop * scale;
+    const bottom = top + clip.clientHeight * scale;
+    const rect = control.getBoundingClientRect();
+    const delta = rect.top < top ? rect.top - top : Math.max(0, rect.bottom - bottom);
+    if (Math.abs(delta) > 0.5) clip.scrollTop += delta / scale;
+  }
+}
+
+function focusPickerControl(panel: HTMLElement, control: HTMLElement) {
+  control.focus({ preventScroll: true });
+  revealPickerControl(panel, control);
+}
+
+function isDesktopLayout(): boolean {
+  return document.documentElement.dataset.layoutMode !== 'mobile';
+}
+
+function subscribeLayoutMode(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode'] });
+  return () => observer.disconnect();
+}
+
+function ownsVisiblePhoneKeyboard(composer: HTMLTextAreaElement | null | undefined): composer is HTMLTextAreaElement {
+  const root = document.documentElement;
+  const viewport = window.visualViewport;
+  const width = window.innerWidth;
+  return Boolean(composer?.isConnected && document.activeElement === composer &&
+    root.dataset.layoutMode === 'mobile' && root.dataset.deviceClass === 'mobile-touch' &&
+    root.dataset.keyboardOpen === 'true' && width >= 375 && width <= 430 && window.innerHeight > width &&
+    viewport && viewport.scale <= 1.02 && window.innerHeight - viewport.height > 3);
 }
 
 export const EffortBar: React.FC<EffortBarProps> = React.memo(({
@@ -71,6 +101,8 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   disabled = false,
   scopeLabel,
   open,
+  composerRef,
+  composerComposingRef,
   onOpenChange,
   changeError,
   onChange,
@@ -80,10 +112,19 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   const [dragRatio, setDragRatio] = useState<number | null>(null);
   const [pendingChange, setPendingChange] = useState<{ kind: 'model' | 'effort'; target: string } | null>(null);
   const [requestedModel, setRequestedModel] = useState<string | null>(null);
+  const [retainedComposer, setRetainedComposer] = useState<HTMLTextAreaElement | null>(null);
+  const touchComposer = useRef<HTMLTextAreaElement | null>(null);
+  const fullModelReturn = useRef<HTMLTextAreaElement | null>(null);
+  const [retiringSheet, setRetiringSheet] = useState<{ left: number; top: number; width: number; height: number; buttonTop: number; buttonLeft: number; buttonWidth: number } | null>(null);
+  const retiringTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (retiringTimer.current !== null) window.clearTimeout(retiringTimer.current);
+  }, []);
   const changeInFlight = useRef(false);
-  const [pcAnchorStyle, setPcAnchorStyle] = useState<React.CSSProperties>({});
 
-  const isDesktop = useIsDesktop();
+  const isDesktop = useSyncExternalStore(subscribeLayoutMode, isDesktopLayout);
+  const nativePhone = !isDesktop && typeof document !== 'undefined' &&
+    document.documentElement.dataset.deviceClass === 'mobile-touch';
   const triggerRef = useRef<HTMLButtonElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
@@ -104,6 +145,13 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
 
   const foundIndex = safeOptions.findIndex((option) => option.value === value);
   const committedIndex = effortIsSavedOnly ? -1 : foundIndex;
+  const openFullModel = useCallback(() => {
+    if (ownsVisiblePhoneKeyboard(composerRef?.current)) fullModelReturn.current = composerRef.current;
+    setView('model');
+  }, [composerRef]);
+
+  const canRetainComposer = !disabled && !isDesktop && safeOptions.length > 1 && committedIndex >= 0;
+  const keepsComposer = Boolean(retainedComposer && view === 'effort' && canRetainComposer);
   const maxIndex = Math.max(1, safeOptions.length - 1);
   const configuring = pendingChange !== null;
   const interactionDisabled = disabled || configuring;
@@ -161,29 +209,104 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
 
   const updatePcPosition = useCallback(() => {
     const trigger = triggerRef.current;
-    if (!trigger || typeof window === 'undefined') return;
-    const rect = trigger.getBoundingClientRect();
-    const right = Math.max(12, window.innerWidth - rect.right);
-    const bottom = Math.max(12, window.innerHeight - rect.top + 10);
-    setPcAnchorStyle({
-      right: `${Math.round(right)}px`,
-      bottom: `${Math.round(bottom)}px`,
-    });
+    const panel = panelRef.current;
+    if (!trigger || !panel) return;
+    const viewport = window.visualViewport;
+    const margin = 12;
+    const gap = 10;
+    const l = (viewport?.offsetLeft ?? 0) + margin;
+    const t = (viewport?.offsetTop ?? 0) + margin;
+    const r = l + (viewport?.width ?? window.innerWidth) - margin * 2;
+    const b = t + (viewport?.height ?? window.innerHeight) - margin * 2;
+    const anchor = trigger.getBoundingClientRect();
+    const aboveEnd = Math.min(b, anchor.top - gap);
+    const belowStart = Math.max(t, anchor.bottom + gap);
+    const aboveRoom = Math.max(0, aboveEnd - t);
+    const belowRoom = Math.max(0, b - belowStart);
+    const desiredHeight = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
+    const above = aboveRoom >= desiredHeight || aboveRoom >= belowRoom;
+    const width = Math.max(1, Math.min(268, r - l));
+    const left = Math.max(l, Math.min(anchor.right - width, r - width));
+    const px = (value: number) => `${Math.round(value)}px`;
+    panel.style.setProperty('--effort-anchor-x', px(left));
+    panel.style.setProperty('--effort-anchor-width', px(width));
+    panel.style.setProperty('--effort-anchor-top', above ? 'auto' : px(belowStart));
+    panel.style.setProperty('--effort-anchor-bottom', above ? px(window.innerHeight - aboveEnd) : 'auto');
+    panel.style.setProperty('--effort-anchor-height', px(above ? aboveRoom : belowRoom));
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && panel.contains(focused)) revealPickerControl(panel, focused);
   }, []);
 
   useLayoutEffect(() => {
-    if (open && isDesktop) {
-      updatePcPosition();
-    }
-  }, [open, isDesktop, view, updatePcPosition]);
+    if (open && isDesktop) updatePcPosition();
+  }, [open, isDesktop, view, hasEffortOptions, safeModelOptions.length, visibleChangeError, configuring, updatePcPosition]);
 
   const dismiss = useCallback(() => {
+    fullModelReturn.current = null;
     onOpenChange(false);
-    triggerRef.current?.focus({ preventScroll: true });
-  }, [onOpenChange]);
+    if (!keepsComposer || document.activeElement !== retainedComposer) {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+    setRetainedComposer(null);
+  }, [keepsComposer, onOpenChange, retainedComposer]);
+
+  const completeMobileSheet = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const sheet = panelRef.current;
+    if (sheet && !window.matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)').matches) {
+      const box = sheet.getBoundingClientRect();
+      const done = event.currentTarget.getBoundingClientRect();
+      setRetiringSheet({ left: box.left, top: box.top, width: box.width, height: box.height,
+        buttonTop: done.top - box.top, buttonLeft: done.left - box.left, buttonWidth: done.width });
+      if (retiringTimer.current !== null) window.clearTimeout(retiringTimer.current);
+      retiringTimer.current = window.setTimeout(() => {
+        retiringTimer.current = null;
+        setRetiringSheet(null);
+      }, 240);
+    }
+    const owner = fullModelReturn.current;
+    fullModelReturn.current = null;
+    onOpenChange(false);
+    setRetainedComposer(null);
+    // Restore only the composer that opened the deeper picker. Keeping this
+    // within the Done gesture allows the OS to reopen its keyboard.
+    if (owner?.isConnected && composerRef?.current === owner && !owner.disabled &&
+        !owner.readOnly && !owner.closest('[inert]')) owner.focus({ preventScroll: true });
+    else triggerRef.current?.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    if (!open || !retainedComposer) return;
+    const verifyOwner = () => {
+      if (!keepsComposer || composerRef?.current !== retainedComposer ||
+          !ownsVisiblePhoneKeyboard(retainedComposer)) setRetainedComposer(null);
+    };
+    const root = document.documentElement;
+    const viewport = window.visualViewport;
+    const observer = new MutationObserver(verifyOwner);
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target === retainedComposer) return;
+      // Explicit keyboard/AT focus into the panel takes over its modal
+      // navigation. Focus elsewhere should not be pulled back into it.
+      if (event.target instanceof Node && !panelRef.current?.contains(event.target)) onOpenChange(false);
+      setRetainedComposer(null);
+    };
+    observer.observe(root, { attributes: true, attributeFilter: ['data-layout-mode', 'data-device-class', 'data-keyboard-open'] });
+    viewport?.addEventListener('resize', verifyOwner);
+    window.addEventListener('resize', verifyOwner);
+    document.addEventListener('focusin', onFocusIn);
+    verifyOwner();
+    return () => {
+      observer.disconnect();
+      viewport?.removeEventListener('resize', verifyOwner);
+      window.removeEventListener('resize', verifyOwner);
+      document.removeEventListener('focusin', onFocusIn);
+    };
+  }, [composerRef, keepsComposer, onOpenChange, open, retainedComposer]);
 
   useEffect(() => {
     if (!open) {
+      fullModelReturn.current = null;
+      setRetainedComposer(null);
       setDragRatio(null);
       setView(hasEffortOptions ? 'effort' : 'model');
       activePointerIdRef.current = null;
@@ -192,6 +315,8 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
+      // A composing key belongs to the marked text, not the overlay.
+      if (keepsComposer && (composerComposingRef?.current || e.isComposing || e.keyCode === 229)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         if (view === 'model' && hasEffortOptions) {
@@ -204,12 +329,13 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         if (!panel) return;
         const controls = Array.from(panel.querySelectorAll<HTMLElement>(
           'button:not(:disabled), input:not(:disabled), [tabindex="0"]',
-        )).filter(control => control.getClientRects().length > 0);
+        )).filter(control => control.getClientRects().length > 0 && !control.closest('[inert]'));
         const focusedIndex = controls.findIndex(control => control === document.activeElement);
         const next = focusedIndex < 0 ? (e.shiftKey ? controls.length - 1 : 0)
           : (focusedIndex + (e.shiftKey ? -1 : 1) + controls.length) % controls.length;
         e.preventDefault();
-        (controls[next] ?? panel).focus({ preventScroll: true });
+        if (keepsComposer) setRetainedComposer(null);
+        focusPickerControl(panel, controls[next] ?? panel);
       }
     };
     const onResize = () => {
@@ -217,23 +343,38 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onResize);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', onResize);
+    viewport?.addEventListener('scroll', onResize);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
+      viewport?.removeEventListener('resize', onResize);
+      viewport?.removeEventListener('scroll', onResize);
     };
-  }, [open, view, hasEffortOptions, isDesktop, updatePcPosition, dismiss]);
+  }, [composerComposingRef, open, view, hasEffortOptions, isDesktop, keepsComposer, updatePcPosition, dismiss]);
 
   useLayoutEffect(() => {
-    if (!open || disabled) return;
+    if (!open || keepsComposer) return;
     const panel = panelRef.current;
+    const focused = document.activeElement;
+    if (!panel) return;
+    if (focused instanceof HTMLElement && focused !== panel && panel.contains(focused) && !focused.closest('[inert]')) {
+      revealPickerControl(panel, focused);
+      return;
+    }
+    if (disabled) {
+      panel.focus({ preventScroll: true });
+      return;
+    }
     const target = view === 'model' || !hasEffortOptions
-      ? panel?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')
-        ?? panel?.querySelector<HTMLButtonElement>('[role="option"]')
-      : panel?.querySelector<HTMLButtonElement>('.effort-level-switch-btn:not(:disabled)');
-    const input = panel?.querySelector<HTMLInputElement>('input:not(:disabled)');
-    const directChoice = panel?.querySelector<HTMLButtonElement>('.effort-model-item:not(:disabled)');
-    (target ?? input ?? directChoice ?? panel)?.focus({ preventScroll: true });
-  }, [open, view, hasEffortOptions, disabled]);
+      ? panel.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')
+        ?? panel.querySelector<HTMLButtonElement>('[role="option"]')
+      : panel.querySelector<HTMLButtonElement>('.effort-level-switch-btn:not(:disabled)');
+    const input = panel.querySelector<HTMLInputElement>('input:not(:disabled)');
+    const directChoice = panel.querySelector<HTMLButtonElement>('.effort-model-item:not(:disabled)');
+    focusPickerControl(panel, target ?? input ?? directChoice ?? panel);
+  }, [open, view, hasEffortOptions, disabled, isDesktop, keepsComposer]);
 
   const canOpen = hasEffortOptions || canSwitchModel;
 
@@ -425,28 +566,34 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
       const buttons = Array.from(
         e.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="option"]')
       );
-      if (buttons.length === 0) return;
+      const picker = panelRef.current;
+      if (buttons.length === 0 || !picker) return;
+      const focus = (index: number) => {
+        const button = buttons[index];
+        if (button) focusPickerControl(picker, button);
+      };
       const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % buttons.length;
-        buttons[nextIdx]?.focus();
+        focus(nextIdx);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         const prevIdx =
           currentIdx < 0 ? buttons.length - 1 : (currentIdx - 1 + buttons.length) % buttons.length;
-        buttons[prevIdx]?.focus();
+        focus(prevIdx);
       } else if (e.key === 'Home') {
         e.preventDefault();
-        buttons[0]?.focus();
+        focus(0);
       } else if (e.key === 'End') {
         e.preventDefault();
-        buttons[buttons.length - 1]?.focus();
+        focus(buttons.length - 1);
       }
     };
 
     return (
       <div
+        key="model-list"
         className="effort-model-list"
         role="listbox"
         aria-label="モデルを選択"
@@ -487,6 +634,9 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   };
 
   const activeView = view === 'model' || !hasEffortOptions ? 'model' : 'effort';
+  const nativeModelSheet = nativePhone && !keepsComposer;
+  const nestedModelPane = nativeModelSheet && activeView === 'model' && hasEffortOptions;
+  const nativeDone = <button type="button" className="effort-native-model-done" onClick={completeMobileSheet}>完了</button>;
   const scope = scopeLabel && <div className="effort-scope-line">{scopeLabel}</div>;
   const errorNotice = visibleChangeError && <p className="effort-change-error" role="alert">{visibleChangeError}</p>;
   const modelStatus = pendingChange?.kind === 'model'
@@ -511,7 +661,6 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               <div
                 ref={panelRef}
                 className="effort-pc-popover"
-                style={pcAnchorStyle}
                 role="dialog"
                 aria-modal="true"
                 tabIndex={-1}
@@ -550,7 +699,12 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
           ) : (
             <div
               className="effort-overlay-backdrop"
+              data-keyboard-quick={keepsComposer ? 'true' : undefined}
+              data-native-model-sheet={nativeModelSheet ? 'true' : undefined}
               role="presentation"
+              onPointerDown={e => {
+                if (keepsComposer && e.target === e.currentTarget) e.preventDefault();
+              }}
               onClick={(e) => {
                 if (e.target === e.currentTarget) dismiss();
               }}
@@ -559,36 +713,61 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                 ref={panelRef}
                 className="effort-overlay-stage"
                 role="dialog"
-                aria-modal="true"
+                aria-modal={keepsComposer ? undefined : true}
                 tabIndex={-1}
                 aria-label={activeView === 'model' ? 'モデル選択' : '推論レベル (Effort)'}
                 onClick={(e) => e.stopPropagation()}
               >
-                {activeView === 'effort' ? (
+                {activeView === 'effort' || nestedModelPane ? (
                   <div key="effort" className="effort-mobile-effort-view effort-view-anim">
-                    {scope}
-                    <button
-                      type="button"
-                      className={`effort-overlay-label-row effort-level-switch-btn ${canSwitchModel ? 'clickable' : ''}`}
-                      onClick={() => {
-                        if (canSwitchModel) setView('model');
-                      }}
-                      disabled={!canSwitchModel || interactionDisabled}
-                    >
-                      <span className="effort-overlay-label">{headerText}</span>
-                      {canSwitchModel && <ChevronIcon size={15} dir="right" className="effort-level-chevron" />}
-                    </button>
+                    {nativeModelSheet && <div className="effort-native-model-heading">
+                      <div className="effort-native-model-handle" aria-hidden="true" />
+                      <span>モデル設定</span>
+                    </div>}
+                    <div className="effort-native-model-content" inert={nestedModelPane}>
+                      {scope}
+                      <button
+                        type="button"
+                        className={`effort-overlay-label-row effort-level-switch-btn ${canSwitchModel ? 'clickable' : ''}`}
+                        onPointerDown={event => {
+                          // A touch on the heading must stay in the quick
+                          // layout until click actually opens the model dialog.
+                          if (keepsComposer && event.pointerType === 'touch' && event.isPrimary) event.preventDefault();
+                        }}
+                        onClick={() => {
+                          if (canSwitchModel) openFullModel();
+                        }}
+                        disabled={!canSwitchModel || interactionDisabled}
+                      >
+                        <span className="effort-overlay-label">{headerText}</span>
+                        {canSwitchModel && <ChevronIcon size={15} dir="right" className="effort-level-chevron" />}
+                      </button>
 
-                    {effortLabel}
-                    {renderSlider()}
+                      {effortLabel}
+                      {renderSlider()}
 
-                    {previewOption?.description && (
-                      <div className="effort-overlay-desc">{previewOption.description}</div>
-                    )}
-                    {errorNotice}
+                      {previewOption?.description && (
+                        <div className="effort-overlay-desc">{previewOption.description}</div>
+                      )}
+                      {!nestedModelPane && errorNotice}
+                    </div>
+                    {nativeModelSheet && <div inert={nestedModelPane}>{nativeDone}</div>}
+                    {nestedModelPane && <div className="effort-native-model-child">
+                          <button type="button" className="effort-mobile-back-btn" onClick={() => setView('effort')}>
+                            <ChevronIcon size={14} dir="left" /><span>モデル</span>
+                          </button>
+                          {modelStatus}
+                          {renderModelList()}
+                          {errorNotice}
+                        </div>}
                   </div>
                 ) : (
                   <div key="model" className="effort-mobile-model-card effort-view-anim">
+                    {nativeModelSheet && <div className="effort-native-model-heading">
+                      <div className="effort-native-model-handle" aria-hidden="true" />
+                      <span>モデル設定</span>
+                    </div>}
+
                     {scope}
                     {modelStatus}
                     {hasEffortOptions && (
@@ -605,6 +784,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                     )}
                     {renderModelList()}
                     {errorNotice}
+                    {nativeModelSheet && nativeDone}
                   </div>
                 )}
               </div>
@@ -620,11 +800,30 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         ref={triggerRef}
         type="button"
         className={`effort-trigger-btn ${open ? 'active' : ''}`}
-        onClick={() => {
+        onPointerDown={event => {
+          touchComposer.current = null;
+          if (!open && event.pointerType === 'touch' && event.isPrimary && canRetainComposer &&
+              !pendingChange && ownsVisiblePhoneKeyboard(composerRef?.current)) {
+            // As with the composer attachment tray, keep the existing keyboard
+            // owner through this pointer activation, rather than refocusing it.
+            event.preventDefault();
+            touchComposer.current = composerRef.current;
+          }
+        }}
+        onPointerCancel={() => { touchComposer.current = null; }}
+        onClick={event => {
           if (!disabled && canOpen) {
+            if (!open && retiringTimer.current !== null) {
+              window.clearTimeout(retiringTimer.current);
+              retiringTimer.current = null;
+              setRetiringSheet(null);
+            }
+            const owner = touchComposer.current;
+            setRetainedComposer(!open && event.detail > 0 && ownsVisiblePhoneKeyboard(owner) ? owner : null);
             setView(pendingChange?.kind === 'model' || !hasEffortOptions ? 'model' : 'effort');
             onOpenChange(!open);
           }
+          touchComposer.current = null;
         }}
         disabled={disabled || !canOpen}
         aria-expanded={canOpen ? open : undefined}
@@ -633,12 +832,26 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         aria-label={triggerText}
         title={scopeLabel ? `${scopeLabel}: ${triggerText}` : triggerText}
       >
-        <span className="effort-trigger-label">{modelDisplayName}</span>
-        {committedLabel && <span className="effort-trigger-level">思考: {committedLabel}</span>}
+        <span className="effort-trigger-label">{modelName}</span>
+        {modelIsSavedOnly && !effortIsSavedOnly && <span className="effort-trigger-status">モデル未確認</span>}
+        {committedLabel && (effortIsSavedOnly ? (
+          // The saved level is retained in the accessible label and details.
+          // Do not show an apparently confirmed value when the suffix can clip.
+          <span className="effort-trigger-level effort-trigger-status">{modelIsSavedOnly ? '未確認' : '思考未確認'}</span>
+        ) : (
+          <span className="effort-trigger-level"><span className="effort-level-prefix">思考: </span>{committedLabel}</span>
+        ))}
         {canOpen && <ChevronIcon size={12} dir={open ? 'up' : 'down'} className="effort-level-chevron" />}
       </button>
 
       {overlayNode}
+      {retiringSheet && !open && typeof document !== 'undefined' && createPortal(
+        <div className="effort-native-model-retiring" aria-hidden="true"
+          style={{ left: retiringSheet.left, top: retiringSheet.top, width: retiringSheet.width, height: retiringSheet.height }}>
+          <span className="effort-native-model-handle" />
+          <span className="effort-native-model-done"
+            style={{ top: retiringSheet.buttonTop, left: retiringSheet.buttonLeft, width: retiringSheet.buttonWidth }}>完了</span>
+        </div>, document.body)}
     </>
   );
 });

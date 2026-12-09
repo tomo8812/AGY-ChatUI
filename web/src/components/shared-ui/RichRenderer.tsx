@@ -9,19 +9,24 @@ import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
 import { MarkdownContent, MermaidBlock, CodeBlock } from '../MarkdownContent';
 import { UnifiedViewerZoomShell } from '../UnifiedViewerZoomShell';
-import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, SearchIcon, SettingsIcon, PlusIcon, CloseIcon, FolderIcon, GaugeIcon, ShieldIcon, ChevronIcon } from '../Icons';
+import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, FileIcon, SearchIcon, SettingsIcon, PlusIcon, CloseIcon, FolderIcon, GaugeIcon, ShieldIcon, ChevronIcon, RefreshIcon } from '../Icons';
 import { createRichEvalBudget, evaluateRichExpr, isValidHttpUrl, validateRichMarkdownContent, parseRichExpr, type ExprAst, type RichEvalContext } from './RichExprEvaluator';
 import { RichStateStore, type RichStateSnapshot } from './RichStateStore';
 import { runExplicitRichActions, type RichActionHost } from './RichActionRunner';
 import { BlockRenderAccounting, addNode, addSvgElements, color, evaluate, expression, formatRichSource, num, repeatContexts, safeArray, text, type RenderCycle, type SelectValue } from './runtime';
-import { RichPopover, RichTooltip, originatesInControl, type RichPopoverTrigger } from './display/RichOverlays';
+import { RichPopover, RichPopoverMemoryContext, RichTooltip, originatesInControl, type RichPopoverTrigger } from './display/RichOverlays';
 import { RichBadge, toneClass } from './display/RichBadge';
+import { RichTextInput, isRichTextImePending } from './display/RichTextInput';
 import { RichNumberInput } from './display/RichNumberInput';
 import { RichSlider } from './display/RichSlider';
 import { RichAudioPlayer } from './display/RichAudioPlayer';
+import { copyableTextCardLength } from './display/copyableTextCard';
 import './rich-ui.css';
 import './chart/rich-figures.css';
 import './rich-controls.css';
+import './rich-answer-surfaces.css';
+import './pc-inline-count-controls.css';
+import './display/copyable-text-card.css';
 
 const RichFormNestingContext = createContext(false);
 
@@ -45,8 +50,11 @@ function isSubmittableInput(target: EventTarget | null): boolean {
 // forms. Validate the inputs that belong to the form the user activated,
 // regardless of which HTML form happens to be their native owner.
 function validateRichFormFields(form: HTMLElement): boolean {
-  return Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input,select,textarea'))
-    .filter(input=>input.willValidate&&input.closest('form.rich-form,.rich-form-nested')===form).every(input=>input.reportValidity());
+  const inputs = Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input,select,textarea'))
+    .filter(input=>input.closest('form.rich-form,.rich-form-nested')===form && input.willValidate);
+  // A mounted but disabled fieldset (e.g. a closed panel) is outside the
+  // active form. Even an interrupted composition there must not block Apply.
+  return !inputs.some(isRichTextImePending) && inputs.every(input=>input.reportValidity());
 }
 
 const FORBIDDEN_MATH_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'foreignobject', 'image', 'use']);
@@ -190,10 +198,10 @@ function RichMathBlock({
 }
 
 const DraftCodeEditor = lazy(() => import('./editor/SourceEditor').then(({ SourceEditor }) => ({ default: SourceEditor })));
-function CodeDraft({ language, value, onChange }: { language?: string; value: string; onChange: (value: string) => void }) {
+function CodeDraft({ language, value, onChange, labelledBy }: { language?: string; value: string; onChange: (value: string) => void; labelledBy?: string }) {
   const editorRef = useRef<import('./editor/SourceEditor').SourceEditorHandle | null>(null);
   return <Suspense fallback={<span role="status">エディターを読み込み中…</span>}>
-    <DraftCodeEditor editorRef={editorRef} language={language ?? 'text'} readOnly={false} value={value} onChange={onChange}/>
+    <DraftCodeEditor editorRef={editorRef} language={language ?? 'text'} readOnly={false} value={value} onChange={onChange} labelledBy={labelledBy}/>
   </Suspense>;
 }
 const RichChart=lazy(()=>import('./chart/RichChartRenderer').then(({renderRichChart})=>({
@@ -221,7 +229,9 @@ const RichDataTable=lazy(()=>import('./display/RichDataTable').then(m=>({default
 type ArtifactHost = Omit<RichActionHost,'authorizeArtifact'>;
 export interface RichRendererProps {
   document: RichDocumentV1;
+  useInlineChartFrame?: boolean;
   preserveChartInstance?: boolean;
+  progressiveChart?: 'preview' | 'committed';
   onChartRenderError?: (revision: string) => void;
   userId: string;
   chatId: string;
@@ -340,29 +350,95 @@ function SourceAttribution({sources,compact}:{sources:RichSourceEntry[];compact?
     <small>{[s.asOf&&'基準 '+s.asOf,s.fetchedAt&&'取得 '+s.fetchedAt,s.timezone,s.unit,s.currency,s.period,s.valueStatus,s.delayNotice].filter(Boolean).join(' · ')}</small></div>)}</div>;
 }
 function DiagramZoom({enabled,id,children}:{enabled?:boolean;id:string;children:ReactNode}){
-  return enabled?<div className="rich-diagram-zoom"><UnifiedViewerZoomShell resetKey={id} scrollClassName="rich-diagram-scroll">{children}</UnifiedViewerZoomShell></div>:<>{children}</>;
+  return enabled?<div className="rich-diagram-zoom"><UnifiedViewerZoomShell resetKey={id} scrollClassName="rich-diagram-scroll" ownsMessageGestures>{children}</UnifiedViewerZoomShell></div>:<>{children}</>;
 }
-function Tabs({items,value,onChange,accessibleName}:{accessibleName?:string;items:Array<{id:string;label:string;badge:string;content:ReactNode}>;value?:string;onChange?:(id:string)=>void}){
-  const [local,setLocal]=useState(items[0]?.id??'');
+function usePopoverDisclosureValue<T extends string|boolean>(key: string|undefined, enabled: boolean, initial: T) {
+  const memory=useContext(RichPopoverMemoryContext);
+  const [value,setValue]=useState<T>(()=>{
+    const saved=enabled&&key?memory?.get(key):undefined;
+    return typeof saved===typeof initial?saved as T:initial;
+  });
+  return [value,(next:T)=>{
+    if(enabled&&key&&memory){
+      // Bound the local UI cache even when a repeat cycles through item IDs.
+      memory.delete(key);
+      if(memory.size>=256){
+        const oldest=memory.keys().next();
+        if(!oldest.done)memory.delete(oldest.value);
+      }
+      memory.set(key,next);
+    }
+    setValue(next);
+  }] as const;
+}
+function Tabs({items,value,onChange,accessibleName,memoryKey}:{accessibleName?:string;items:Array<{id:string;label:string;badge:string;content:ReactNode}>;value?:string;onChange?:(id:string)=>void;memoryKey?:string}){
+  const [local,setLocal]=usePopoverDisclosureValue(memoryKey?'tabs:'+memoryKey:undefined,value===undefined&&!onChange,items[0]?.id??'');
   const active=items.some(i=>i.id===(value??local))?(value??local):items[0]?.id;
   const id=useId();
   const strip=useRef<HTMLDivElement>(null);
   const captureAnchor=useTranscriptAnchor(useContext(TranscriptAnchorContext));
+  const revealTab=(list:HTMLDivElement,tab:Element)=>{
+    if(list.clientWidth===0)return;
+    const frame=list.getBoundingClientRect(),bounds=tab.getBoundingClientRect();
+    if(bounds.left<frame.left)list.scrollLeft+=bounds.left-frame.left;
+    else if(bounds.right>frame.right)list.scrollLeft+=Math.min(bounds.right-frame.right,bounds.left-frame.left);
+  };
   useLayoutEffect(()=>{
     const list=strip.current,selected=list?.querySelector('[aria-selected="true"]');
     if(!list||!selected)return;
-    const frame=list.getBoundingClientRect(),tab=selected.getBoundingClientRect();
-    if(tab.left<frame.left)list.scrollLeft+=tab.left-frame.left;
-    else if(tab.right>frame.right)list.scrollLeft+=Math.min(tab.right-frame.right,tab.left-frame.left);
+    revealTab(list,selected);
+    if(list.ownerDocument.documentElement.dataset.deviceClass!=='desktop'||typeof ResizeObserver==='undefined')return;
+    let width=list.clientWidth;
+    const observer=new ResizeObserver(()=>{
+      const nextWidth=list.clientWidth;
+      if(nextWidth===width)return;
+      width=nextWidth;
+      // Preserve manual horizontal browsing at a fixed width. Reposition
+      // only when an actual viewport resize would hide the selection.
+      revealTab(list,selected);
+    });
+    observer.observe(list);
+    return ()=>observer.disconnect();
   },[active]);
-  const choose=(next:string,control:HTMLElement)=>{if(next===active)return;captureAnchor(control);if(onChange)onChange(next);else setLocal(next)};
+  const choose=(next:string,control:HTMLElement,activate=false)=>{
+    if(next===active){
+      const list=strip.current;
+      if(activate&&list&&list.ownerDocument.documentElement.dataset.deviceClass==='desktop')revealTab(list,control);
+      // A missing authored selection displays the first tab without mutating
+      // state. Commit it only when someone explicitly activates that tab.
+      if(activate&&onChange&&value!==next){
+        captureAnchor(control);
+        onChange(next);
+      }
+      return;
+    }
+    captureAnchor(control);
+    if(onChange)onChange(next);else setLocal(next);
+  };
+  const navigate=(event:React.KeyboardEvent<HTMLButtonElement>,n:number)=>{
+    if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.nativeEvent.isComposing)return;
+    let next=n;
+    if(event.key==='ArrowRight')next=(n+1)%items.length;
+    else if(event.key==='ArrowLeft')next=(n+items.length-1)%items.length;
+    else if(event.key==='Home')next=0;
+    else if(event.key==='End')next=items.length-1;
+    else return;
+    event.preventDefault();
+    const list=strip.current;
+    const target=event.currentTarget.ownerDocument.getElementById(id+'-tab-'+next);
+    choose(items[next].id,event.currentTarget);
+    if(items[next].id===active&&list&&target&&list.ownerDocument.documentElement.dataset.deviceClass==='desktop'){
+      revealTab(list,target);
+    }
+    target?.focus({preventScroll:true});
+  };
   return <div><div ref={strip} className="rich-tabs" role="tablist" aria-label={accessibleName||"回答の表示切り替え"}>{items.map((i,n)=><button key={i.id} type="button" role="tab" id={id+'-tab-'+n} aria-controls={id+'-panel-'+n} aria-selected={active===i.id} tabIndex={active===i.id?0:-1}
-    onClick={e=>choose(i.id,e.currentTarget)} onKeyDown={e=>{let next=n;if(e.key==='ArrowRight')next=(n+1)%items.length;else if(e.key==='ArrowLeft')next=(n+items.length-1)%items.length;else if(e.key==='Home')next=0;else if(e.key==='End')next=items.length-1;else return;e.preventDefault();choose(items[next].id,e.currentTarget);document.getElementById(id+'-tab-'+next)?.focus({preventScroll:true})}}><span className="rich-tab-label" title={i.label}>{i.label}</span>{i.badge&&<small>{i.badge}</small>}</button>)}</div>
+    onClick={e=>choose(i.id,e.currentTarget,true)} onKeyDown={e=>navigate(e,n)}><span className="rich-tab-label" title={i.label}>{i.label}</span>{i.badge&&<small>{i.badge}</small>}</button>)}</div>
     {items.map((i,n)=><div key={i.id} hidden={active!==i.id} role="tabpanel" tabIndex={active===i.id?0:undefined} id={id+'-panel-'+n} aria-labelledby={id+'-tab-'+n}><fieldset className="rich-visibility-scope" disabled={active!==i.id}>{i.content}</fieldset></div>)}
   </div>;
 }
-function Collapsible({title,open,defaultOpen,onChange,children}:{title:string;open?:boolean;defaultOpen?:boolean;onChange?:(open:boolean)=>void;children:ReactNode}){
-  const [local,setLocal]=useState(Boolean(defaultOpen));const expanded=open??local;const id=useId();
+function Collapsible({title,open,defaultOpen,onChange,children,memoryKey}:{title:string;open?:boolean;defaultOpen?:boolean;onChange?:(open:boolean)=>void;children:ReactNode;memoryKey?:string}){
+  const [local,setLocal]=usePopoverDisclosureValue(memoryKey?'disclosure:'+memoryKey:undefined,open===undefined&&!onChange,Boolean(defaultOpen));const expanded=open??local;const id=useId();
   const captureAnchor=useTranscriptAnchor(useContext(TranscriptAnchorContext));
   return <div className="rich-collapsible"><button type="button" className="btn btn-ghost rich-disclosure-toggle" aria-expanded={expanded} aria-controls={id} onClick={event=>{captureAnchor(event.currentTarget);if(onChange)onChange(!expanded);else setLocal(!expanded)}}><span>{title}</span><ChevronIcon dir={expanded?'down':'right'} size={15}/></button><div id={id} hidden={!expanded}><fieldset className="rich-visibility-scope" disabled={!expanded}>{children}</fieldset></div></div>;
 }
@@ -391,10 +467,93 @@ type LocalContext=Pick<RichEvalContext,'item'|'index'|'aliases'>;
 const emptyLocal:LocalContext={};
 type NodeEnvironment={
   store:RichStateStore;doc:RichDocumentV1;authorized:Map<string,ArtifactRecord>;prefix:string;host:RichActionHost;
-  accounting:BlockRenderAccounting;
+  accounting:BlockRenderAccounting; directBarNode?: Extract<RichNode, {type:'chart'}>; useInlineChartFrame?: boolean;
+  readOnly?: boolean; progressiveChart?: boolean;
   fail:()=>void;dispatch:(a:RichStateAction[],c:RichEvalContext)=>void;select:SelectValue;
-  explicit:(a:readonly RichAction[],c:RichEvalContext)=>void;
+  explicit:(a:readonly RichAction[],c:RichEvalContext,anchor?:HTMLElement)=>void;
 };
+
+const clipsCopyFeedback = (overflow: string) => /^(auto|scroll|hidden|clip|overlay)$/.test(overflow);
+
+/** Announce once, outside document flow, against the control that copied. */
+function RichCopyFeedback({anchor}:{anchor?:HTMLElement}) {
+  const badgeRef = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const badge = badgeRef.current;
+    const root = badge?.parentElement;
+    const win = root?.ownerDocument.defaultView;
+    if (!badge || !root || !win) return;
+    const viewport = win.visualViewport;
+    const clips: {el: HTMLElement; x: boolean; y: boolean}[] = [];
+    for (let el = root.parentElement; el && el !== root.ownerDocument.documentElement; el = el.parentElement) {
+      const style = win.getComputedStyle(el);
+      const x = clipsCopyFeedback(style.overflowX), y = clipsCopyFeedback(style.overflowY);
+      if (x || y) clips.push({el, x, y});
+    }
+    let frame = 0;
+    const place = () => {
+      let left = viewport?.offsetLeft ?? 0;
+      let top = viewport?.offsetTop ?? 0;
+      let right = left + (viewport?.width ?? win.innerWidth);
+      let bottom = top + (viewport?.height ?? win.innerHeight);
+      for (const {el, x, y} of clips) {
+        const rect = el.getBoundingClientRect();
+        const sx = rect.width / (el.offsetWidth || 1) || 1;
+        const sy = rect.height / (el.offsetHeight || 1) || 1;
+        if (x) { left = Math.max(left, rect.left + el.clientLeft * sx); right = Math.min(right, rect.left + (el.clientLeft + el.clientWidth) * sx); }
+        if (y) { top = Math.max(top, rect.top + el.clientTop * sy); bottom = Math.min(bottom, rect.top + (el.clientTop + el.clientHeight) * sy); }
+      }
+      const pad = 6;
+      left += pad; top += pad; right -= pad; bottom -= pad;
+      const box = root.getBoundingClientRect();
+      const sx = box.width / (root.offsetWidth || 1) || 1;
+      const sy = box.height / (root.offsetHeight || 1) || 1;
+      badge.style.maxWidth = Math.max(0, (right - left) / sx) + 'px';
+      const measured = badge.getBoundingClientRect();
+      if (right - left < measured.width || bottom - top < measured.height) {
+        badge.dataset.visuallyClipped = 'true';
+        return;
+      }
+      delete badge.dataset.visuallyClipped;
+      const source = anchor?.isConnected && root.contains(anchor) ? anchor.getBoundingClientRect() : null;
+      const visibleSource = source && source.width > 0 && source.height > 0 && source.right > left &&
+        source.left < right && source.bottom > top && source.top < bottom;
+      const x = visibleSource ? Math.max(left, Math.min(right - measured.width, source.left)) : right - measured.width;
+      const above = source ? source.top - pad - measured.height : top;
+      const below = source ? source.bottom + pad : top;
+      const y = !visibleSource ? top : above >= top ? above : Math.min(bottom - measured.height, Math.max(top, below));
+      badge.style.left = ((x - box.left) / sx - root.clientLeft) + 'px';
+      badge.style.top = ((y - box.top) / sy - root.clientTop) + 'px';
+    };
+    const schedule = () => {
+      if (frame) return;
+      frame = win.requestAnimationFrame(() => { frame = 0; place(); });
+    };
+    place();
+    win.addEventListener('resize', schedule);
+    win.addEventListener('scroll', schedule, {capture:true, passive:true});
+    viewport?.addEventListener('resize', schedule);
+    viewport?.addEventListener('scroll', schedule);
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
+    for (const el of [badge, root, anchor, ...clips.map(clip => clip.el)]) if (el) resize?.observe(el);
+    return () => {
+      win.cancelAnimationFrame(frame);
+      win.removeEventListener('resize', schedule);
+      win.removeEventListener('scroll', schedule, true);
+      viewport?.removeEventListener('resize', schedule);
+      viewport?.removeEventListener('scroll', schedule);
+      resize?.disconnect();
+    };
+  }, [anchor]);
+  return <p ref={badgeRef} className="rich-copy-feedback" role="status"><CheckIcon size={14} aria-hidden="true"/>コピーしました。</p>;
+}
+
+function richFormSubmitAnchor(form: HTMLFormElement, event: Event): HTMLElement | undefined {
+  const submitter = (event as SubmitEvent).submitter;
+  if (submitter instanceof HTMLElement && form.contains(submitter)) return submitter;
+  const active = form.ownerDocument.activeElement;
+  return active instanceof HTMLElement && form.contains(active) ? active : undefined;
+}
 function expressionKeys(expr:string,keys:Set<string>){
   function walk(ast:ExprAst){
     switch(ast.kind){
@@ -463,7 +622,7 @@ function RichTitle({value,store,accounting}:{value:RichDocumentV1['title'];store
   const cycle=accounting.beginScope('title',keys);
   return value?<div className="rich-document-title">{text(evaluate(value,store.context(),cycle))}</div>:null;
 }
-function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,actions=noActions,theme}:RichRendererProps & {theme:'dark'|'light'}){
+function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,actions=noActions,useInlineChartFrame,progressiveChart,theme}:RichRendererProps & {theme:'dark'|'light'}){
   const authorized=useMemo(()=>new Map(artifacts.filter(a=>a.userId===userId&&a.chatId===chatId).map(a=>[a.id,a])),[artifacts,userId,chatId]);
   const docKey=useMemo(()=>JSON.stringify(doc),[doc]);
   const store=useMemo(()=>new RichStateStore(JSON.parse(docKey) as RichDocumentV1,[...authorized.keys()],theme),[docKey,userId,chatId]);
@@ -471,26 +630,89 @@ function RichRendererInner({document:doc,userId,chatId,artifacts=noArtifacts,act
   const accounting=useMemo(()=>new BlockRenderAccounting(),[store]);
   useLayoutEffect(()=>store.subscribeBeforeNotify(changedKeys=>accounting.invalidateKeys(changedKeys)),[store,accounting]);
   const [error,setError]=useState<string|null>(null);
-  const [copied,setCopied]=useState(false);
+  const [copied,setCopied]=useState<{store:RichStateStore;anchor?:HTMLElement;sequence:number}|null>(null);
+  const copySequence=useRef(0);
   const activeAction=useRef<AbortController|null>(null);
   const latestAuthorization=useRef(authorized);latestAuthorization.current=authorized;
   useEffect(()=>()=>{activeAction.current?.abort();activeAction.current=null},[store]);
   useEffect(()=>{try{store.setTheme(theme)}catch{setError('テーマ変更を適用できませんでした。')}},[theme,store]);
   const prefix=useId().replace(/[^a-zA-Z0-9_-]/g,'');
+  const root = doc.root;
+  // Multi-item <ui> gets an ordinary vertical stack with an md gap
+  // from its parser. Do not reinterpret authored rows or custom geometry.
+  const defaultChartGroup = root.type === 'stack'
+    ? root.direction === 'col' && (!root.layout || (Object.keys(root.layout).length === 1 && root.layout.gap === 'md'))
+    : root.type === 'container' && (!root.variant || root.variant === 'default') && !root.layout;
+  const chartActions = defaultChartGroup && (root.type === 'stack' || root.type === 'container')
+    && root.children.length >= 2 && root.children.length <= 3
+    && root.children[0].type === 'chart' && !root.children[0].layout
+    && root.children.slice(1).every(child => child.type === 'button' && !child.layout);
+  const chartButtons = chartActions && (root.type === 'stack' || root.type === 'container') && root.children.length === 3
+    ? root.children.slice(1) : [];
+  const update = chartButtons[0];
+  const restore = chartButtons[1];
+  const hasChartRestore = update?.type === 'button' && restore?.type === 'button'
+    && !update.variant && !restore.variant && update.onClick.length === 1 && restore.onClick.length === 1
+    && update.onClick[0].type === 'set_state' && restore.onClick[0].type === 'reset_state'
+    && (!restore.onClick[0].keys || restore.onClick[0].keys.includes(update.onClick[0].key));
+
+  // Ignore authored visibility/repetition and avoid decorating a chart that
+  // is unrelated to the declared local mutation.
+  const firstChart = (root.type === 'stack' || root.type === 'container') ? root.children[0] : undefined;
+  const directBarNode = progressiveChart && firstChart?.type === 'chart' ? firstChart : hasChartRestore && update?.type === 'button' &&
+    update.onClick[0].type === 'set_state' && firstChart?.type === 'chart' &&
+    !root.visibleWhen && !root.repeat &&
+    [firstChart, update, restore].every(item => item && !item.visibleWhen && !item.repeat) &&
+    richNodeProjection(firstChart).includes('state:' + update.onClick[0].key)
+    ? firstChart : undefined;
+  const readOnly = progressiveChart === 'preview';
   const environment=useMemo<NodeEnvironment>(()=>{
-  const host:RichActionHost={...actions,onCopy:()=>setCopied(true),authorizeArtifact:id=>latestAuthorization.current.has(id)};
+  const host:RichActionHost={...actions,authorizeArtifact:id=>latestAuthorization.current.has(id)};
   const fail=()=>setError('操作を適用できませんでした。');
-  const dispatch=(a:RichStateAction[],c:RichEvalContext)=>{try{store.dispatch(a,c);setError(null)}catch{fail()}};
-  const select:SelectValue=(bind,value,a,c)=>{try{if(bind)store.set(bind,value,a,c);else if(a?.length)store.dispatch(a,c);setError(null)}catch{fail()}};
-  const explicit=(a:readonly RichAction[],c:RichEvalContext)=>{
-    if(activeAction.current)return;
-    const controller=new AbortController();activeAction.current=controller;setError(null);setCopied(false);
-    void runExplicitRichActions(a,store,c,host,controller.signal).catch(error=>{if(!controller.signal.aborted)setError(error.message==='コピーできませんでした。'?error.message:'操作を適用できませんでした。')}).finally(()=>{if(activeAction.current===controller)activeAction.current=null});
+  const dispatch=(a:RichStateAction[],c:RichEvalContext)=>{if(readOnly)return;try{store.dispatch(a,c);setError(null)}catch{fail()}};
+  const select:SelectValue=(bind,value,a,c)=>{if(readOnly)return;try{if(bind)store.set(bind,value,a,c);else if(a?.length)store.dispatch(a,c);setError(null)}catch{fail()}};
+  const explicit=(a:readonly RichAction[],c:RichEvalContext,anchor?:HTMLElement)=>{
+    if(readOnly || activeAction.current)return;
+    const controller=new AbortController();activeAction.current=controller;setError(null);setCopied(null);
+    const actionHost:RichActionHost={...host,onCopy:()=>setCopied({store,anchor,sequence:++copySequence.current})};
+    void runExplicitRichActions(a,store,c,actionHost,controller.signal).catch(error=>{if(!controller.signal.aborted)setError(error.message==='コピーできませんでした。'?error.message:'操作を適用できませんでした。')}).finally(()=>{if(activeAction.current===controller)activeAction.current=null});
   };
-  return {store,doc,authorized,prefix,host,accounting,fail,dispatch,select,explicit};
-  },[store,doc,authorized,prefix,actions,accounting]);
-  return <section className="rich-document"><RichTitle value={doc.title} store={store} accounting={accounting}/>{copied&&<p role="status">コピーしました。</p>}{error&&<div className="error-box" role="alert">{error}<button className="btn btn-ghost btn-xs" type="button" onClick={()=>setError(null)}>閉じる</button></div>}<RichNodeView node={doc.root} local={emptyLocal} path="root" environment={environment}/></section>;
+  return {store,doc,authorized,prefix,host,accounting,fail,dispatch,select,explicit,directBarNode,useInlineChartFrame,readOnly,progressiveChart:Boolean(progressiveChart)};
+  },[store,doc,authorized,prefix,actions,accounting,directBarNode,useInlineChartFrame,readOnly,progressiveChart]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(current => current === copied ? null : current), 2600);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const simulatorSurface = hasSimpleSimulatorShape(doc);
+  return <section className="rich-document" data-progressive-chart={Boolean(progressiveChart) || undefined} data-simulator-surface={simulatorSurface || undefined} data-chart-actions={chartActions || undefined} data-chart-restore={hasChartRestore || undefined}><RichTitle value={doc.title} store={store} accounting={accounting}/>{copied?.store===store&&<RichCopyFeedback key={copied.sequence} anchor={copied.anchor}/>}{error&&<div className="error-box" role="alert">{error}<button className="btn btn-ghost btn-xs" type="button" onClick={()=>setError(null)}>閉じる</button></div>}<RichNodeView node={doc.root} local={emptyLocal} path="root" environment={environment}/></section>;
 }
+// Only a plain, explicitly local calculator gets the continuous answer panel.
+// Keep authored cards, custom layouts, and partial/compound actions untouched.
+function hasSimpleSimulatorShape(doc: RichDocumentV1): boolean {
+  const root = doc.root;
+  const plain = (node: RichNode) => !node.layout && !node.repeat && !node.visibleWhen;
+  if (root.type !== 'container' || (root.variant && root.variant !== 'default') || !plain(root)) return false;
+  const [title, value, ...rest] = root.children;
+  if (title?.type !== 'heading' || value?.type !== 'stat' || value.children?.length ||
+      root.children.some(node => !plain(node))) return false;
+  const plot = rest.at(-2);
+  const reset = rest.at(-1);
+  if (plot?.type !== 'chart' || plot.onPointSelect?.length || plot.selectedPointBind ||
+      reset?.type !== 'button' || reset.variant || reset.icon || reset.disabledWhen ||
+      reset.onClick.length !== 1 || reset.onClick[0].type !== 'reset_state') return false;
+  const sliders = rest.slice(0, -2);
+  if (sliders.length < 1 || sliders.length > 3) return false;
+  const bindings = new Set<string>();
+  for (const slider of sliders) {
+    if (slider.type !== 'slider' || slider.onChange?.length || bindings.has(slider.bind) ||
+        !Object.hasOwn(doc.state ?? {}, slider.bind)) return false;
+    bindings.add(slider.bind);
+  }
+  const keys = reset.onClick[0].keys ?? Object.keys(doc.state ?? {});
+  return keys.length === bindings.size && keys.every(key => bindings.has(key)) && new Set(keys).size === keys.length;
+}
+
 interface NodeProps {
   node: RichNode;
   local: LocalContext;
@@ -590,7 +812,7 @@ function RichHeavyViewport(props: NodeProps) {
   },[]);
   const responsive = node.type === 'responsive_box';
   return <div ref={paintRef} className={'rich-node'+(responsive?' rich-responsive-layout':node.layout?.hideOn?' rich-hide-'+node.layout.hideOn:'')}
-    data-rich-node-id={node.id} style={responsive?responsiveLayout(node.layout,node.pc,node.mobile):styleLayout(node.layout)} onFocusCapture={()=>{setVisible(true);setEvicted(false)}}
+    data-rich-node-id={node.id} data-rich-node-type={node.type} style={responsive?responsiveLayout(node.layout,node.pc,node.mobile):styleLayout(node.layout)} onFocusCapture={()=>{setVisible(true);setEvicted(false)}}
     onBlurCapture={event=>{if(!intersects.current&&!event.currentTarget.contains(event.relatedTarget))setVisible(false)}}>
     {evicted
       ? <div className="rich-paused-placeholder" aria-hidden="true" style={evictedHeight.current>0?{minHeight:evictedHeight.current}:undefined}/>
@@ -620,8 +842,12 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
     const label=(x:unknown)=>text(x);
     const read=(key:string)=>c.state[key];
     const change=(bind:string,value:unknown,a?:RichStateAction[])=>select(bind,value,a,c);
-    const children=(nodes:RichNode[]|undefined,suffix='children')=>nodes?.map((n,i)=><React.Fragment key={n.id}>{renderNode(n,c,path+'-'+suffix+'-'+i)}</React.Fragment>);
+    // The limited progressive scope only appends siblings in a fixed order.
+    // Late explicit IDs must not remount earlier plots with generated IDs.
+    const children=(nodes:RichNode[]|undefined,suffix='children')=>nodes?.map((n,i)=><React.Fragment key={environment.progressiveChart && path === 'root' ? i + ':' + n.type : n.id}>{renderNode(n,c,path+'-'+suffix+'-'+i)}</React.Fragment>);
     const unique=prefix+'-'+Array.from(path,c=>c.codePointAt(0)!.toString(16)).join('-');
+    // A positional repeat fallback can point at another row on reopen.
+    const disclosureMemoryKey=path.includes(':r/index%3A')?undefined:path;
     let body:ReactNode;
     switch(node.type){
       case 'stack':{
@@ -634,7 +860,20 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
         body=<div className="rich-grid" style={{...styleLayout(node.layout),...style} as CSSProperties}>{children(node.children)}</div>;break;
       }
       case 'columns': body=<div className={'rich-columns'+(node.keepRowOnMobile?' rich-keep-row':'')} style={{...styleLayout(node.layout),'--rich-columns':node.children.map((_,i)=>'minmax(0,'+finiteBound(node.ratios?.[i],0.1,20,1)+'fr)').join(' ')} as CSSProperties}>{children(node.children)}</div>;break;
-      case 'container':case 'card':body=<section className={'rich-panel rich-panel-'+(node.variant??'default')} style={styleLayout(node.layout)}>{node.type==='card'&&<>{(node.title||node.headerAction)&&<div className="rich-card-header"><strong>{label(v(node.title))}</strong>{node.headerAction&&renderNode(node.headerAction,c,path+'-header')}</div>}{node.subtitle&&<div className="muted-sm">{label(v(node.subtitle))}</div>}</>}{children(node.children)}{node.type==='card'&&node.footer&&renderNode(node.footer,c,path+'-footer')}</section>;break;
+      case 'container':case 'card':{
+        const copyLength=copyableTextCardLength(node);
+        body=<section className={'rich-panel rich-panel-'+(node.variant??'default')+(copyLength===undefined?'':' rich-copyable-text')} style={styleLayout(node.layout)}>
+          {node.type==='card'&&<>{(node.title||node.headerAction)&&<div className="rich-card-header">
+            {copyLength===undefined?<strong>{label(v(node.title))}</strong>:<div className="rich-copyable-text-title">
+              <FileIcon size={16} aria-hidden="true"/>
+              <div><strong>{label(v(node.title))}</strong><small>{copyLength}文字</small></div>
+            </div>}
+            {node.headerAction&&renderNode(node.headerAction,c,path+'-header')}
+          </div>}{node.subtitle&&<div className="muted-sm">{label(v(node.subtitle))}</div>}</>}
+          {children(node.children)}{node.type==='card'&&node.footer&&renderNode(node.footer,c,path+'-footer')}
+        </section>;
+        break;
+      }
       case 'responsive_box':body=<div className="rich-responsive-box">{children(node.children)}</div>;break;
       case 'scroll_area':body=<div className="rich-scroll-area" style={{maxHeight:finiteBound(node.maxHeightPx,80,1200,400),overflowX:node.axis==='y'?'hidden':'auto',overflowY:node.axis==='x'?'hidden':'auto'}}>{children(node.children)}</div>;break;
       case 'carousel':body=<RichCarousel width={finiteBound(node.itemMinWidthPx,120,500,220)} indicators={node.showIndicators}>{children(node.children)}</RichCarousel>;break;
@@ -698,13 +937,13 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
       case 'mermaid':body=<MermaidBlock code={label(v(node.code))} zoomable={node.zoomable} strictRich richSvgAccounting={{accounting,scopePath:path+':lazy',deps:keys}}/>;break;
       case 'svg_scene':body=<SvgScene args={[node,c,cycle,unique,dispatch]} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
       case 'node_edge_diagram':body=<NodeEdgeDiagram args={[node,c,cycle,select,unique]} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
-      case 'chart':body=<RichChart node={node} sources={doc.sources} context={c} cycle={cycle} select={select} clipId={unique+'-clip'} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
+      case 'chart':body=<RichChart node={node} directBarValues={environment.directBarNode === node} progressiveChart={environment.progressiveChart} useInlineChartFrame={environment.useInlineChartFrame} sources={doc.sources} context={c} cycle={cycle} select={select} clipId={unique+'-clip'} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;break;
       case 'button':{
-        const Icon=richIcon(node.icon);
+        const Icon=environment.progressiveChart && node.icon === 'refresh' ? RefreshIcon : richIcon(node.icon);
         body=<button type="button" ref={popoverTrigger?.ref} aria-expanded={popoverTrigger?.expanded} aria-controls={popoverTrigger?.controls}
           className={'btn rich-widget-action btn-'+(node.variant==='danger'?'danger-outline':node.variant??'secondary')}
           disabled={Boolean(node.disabledWhen&&expression(node.disabledWhen,c,cycle))}
-          onClick={()=>{popoverTrigger?.toggle();explicit(node.onClick,c)}}>
+          onClick={environment.readOnly ? undefined : event=>{popoverTrigger?.toggle();explicit(node.onClick,c,event.currentTarget)}}>
           {Icon&&<span aria-hidden="true" className="rich-button-icon"><Icon size={16}/></span>}<span className="rich-action-text">{label(v(node.label))}</span>
         </button>;
         break;
@@ -726,7 +965,15 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
           }}>{children(node.children)}</div>;
         break;
       }
-      case 'text_input':case 'textarea':case 'date_input':{const val=label(read(node.bind));const common={value:val,onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>change(node.bind,e.target.value,node.onChange)};body=<label className="field">{label(v(node.label))}{node.type==='textarea'?<textarea rows={4} maxLength={node.maxLength??50000} placeholder={node.placeholder} {...common}/>:node.type==='date_input'?<input type="date" min={node.min} max={node.max} {...common}/>:<input type="text" maxLength={node.maxLength??50000} placeholder={node.placeholder} {...common}/>}</label>;break}
+      case 'text_input':case 'textarea':
+        body=<RichTextInput key={node.bind} store={store} bind={node.bind} value={label(read(node.bind))}
+          multiline={node.type==='textarea'} label={label(v(node.label))} placeholder={node.placeholder}
+          maxLength={node.maxLength??50000} onCommit={value=>change(node.bind,value,node.onChange)}/>;
+        break;
+      case 'date_input':
+        body=<label className="field">{label(v(node.label))}<input type="date" min={node.min} max={node.max}
+          value={label(read(node.bind))} onChange={event=>change(node.bind,event.target.value,node.onChange)}/></label>;
+        break;
       case 'number_input':case 'slider':{
         const min=num(v(node.min),0),max=Math.max(min,num(v(node.max),100)),authoredStep=num(v(node.step),1);
         const step=Math.max(0.000001,authoredStep);
@@ -735,7 +982,7 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
         if(node.type==='slider'){
           body=<RichSlider id={unique+'-range'} name={fieldLabel} value={value} min={min} max={max}
             step={node.exactInput?(authoredStep>0?authoredStep:1):step} unit={node.unit} exactInput={node.exactInput}
-            onChange={next=>change(node.bind,next,node.onChange)}/>;
+            onChange={environment.readOnly ? undefined : next=>change(node.bind,next,node.onChange)}/>;
           break;
         }
         body=<RichNumberInput label={fieldLabel} value={value} min={min} max={max} step={step} unit={node.unit}
@@ -744,8 +991,8 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
       }
       case 'checkbox':case 'toggle':body=<label className={node.type==='toggle' ? 'rich-checkbox rich-toggle' : 'rich-checkbox'}><input type="checkbox" role={node.type==='toggle'?'switch':undefined} checked={Boolean(read(node.bind))} onChange={e=>change(node.bind,e.target.checked,node.onChange)}/><span>{label(v(node.label))}</span></label>;break;
       case 'radio_group':case 'select':case 'segmented':{const options=safeArray<{value:string|number;label:string;disabled?:boolean}>(v(node.options),cycle);const index=options.findIndex(o=>Object.is(o.value,read(node.bind)));body=node.type==='select'?<label className="field">{label(v(node.label))}<select className="compact-select" value={String(index)} onChange={e=>{const o=options[Number(e.target.value)];if(o&&!o.disabled)change(node.bind,o.value,node.onChange)}}>{index<0&&<option value="-1" disabled>選択してください</option>}{options.map((o,i)=><option key={i} value={i} disabled={o.disabled}>{o.label}</option>)}</select></label>:<fieldset className={'rich-options '+node.type}><legend>{label(v(node.label))}</legend><div className="rich-option-list">{options.map((o,i)=><label key={i} className={index===i?'selected':''}><input name={unique} type="radio" checked={i===index} disabled={o.disabled} onChange={()=>change(node.bind,o.value,node.onChange)}/><span>{o.label}</span></label>)}</div></fieldset>;break}
-      case 'tabs':body=<Tabs accessibleName={node.ariaLabel?label(v(node.ariaLabel)):undefined} items={node.items.map((item,i)=>({id:item.id,label:label(v(item.label)),badge:label(v(item.badge)),content:children(item.content,'tab-'+i)}))} value={node.bind?label(read(node.bind)):undefined} onChange={node.bind?id=>change(node.bind!,id):undefined}/>;break;
-      case 'collapsible':body=<Collapsible title={label(v(node.title))} open={node.bind?Boolean(read(node.bind)):undefined} defaultOpen={node.defaultOpen} onChange={node.bind?open=>change(node.bind!,open):undefined}>{children(node.children)}</Collapsible>;break;
+      case 'tabs':body=<Tabs memoryKey={disclosureMemoryKey} accessibleName={node.ariaLabel?label(v(node.ariaLabel)):undefined} items={node.items.map((item,i)=>({id:item.id,label:label(v(item.label)),badge:label(v(item.badge)),content:children(item.content,'tab-'+i)}))} value={node.bind?label(read(node.bind)):undefined} onChange={node.bind?id=>change(node.bind!,id):undefined}/>;break;
+      case 'collapsible':body=<Collapsible memoryKey={disclosureMemoryKey} title={label(v(node.title))} open={node.bind?Boolean(read(node.bind)):undefined} defaultOpen={node.defaultOpen} onChange={node.bind?open=>change(node.bind!,open):undefined}>{children(node.children)}</Collapsible>;break;
       case 'popover':case 'tooltip':{
         const triggerPath=path+'-trigger';
         const trigger=renderNode(node.trigger,c,triggerPath);
@@ -754,33 +1001,38 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
           const popoverTrigger=node.trigger.type==='button'&&!node.trigger.repeat?
             (binding:RichPopoverTrigger)=><RichNodeView node={node.trigger} local={local} path={triggerPath}
               environment={environment} popoverTrigger={binding}/>:trigger;
-          body=<RichPopover trigger={popoverTrigger}>{content}</RichPopover>;
+          body=<RichPopover trigger={popoverTrigger} memoryOwner={store}>{content}</RichPopover>;
         }else body=<RichTooltip trigger={trigger}>{content}</RichTooltip>;
         break;
       }
       case 'form':{
         const submitLabel = richFormActionLabel(node.onSubmit);
         if(inForm){
-          const submitNested=(section:HTMLElement)=>{
-            if(validateRichFormFields(section)) explicit(node.onSubmit,c);
+          const submitNested=(section:HTMLElement,anchor:HTMLElement)=>{
+            if(validateRichFormFields(section)) explicit(node.onSubmit,c,anchor);
           };
           body=<div role="form" className="rich-form rich-form-nested" onKeyDown={e=>{
             if(e.key!=='Enter'||(e.target as HTMLElement)?.tagName!=='INPUT'||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return;
-            e.preventDefault();e.stopPropagation();if(isSubmittableInput(e.target))submitNested(e.currentTarget);
+            e.preventDefault();e.stopPropagation();if(isSubmittableInput(e.target))submitNested(e.currentTarget,e.target as HTMLElement);
           }}>{children(node.children)}<button className="btn btn-primary rich-submit-action" type="button" onClick={e=>{
-            e.preventDefault();e.stopPropagation();const section=e.currentTarget.closest<HTMLElement>('.rich-form-nested');if(section)submitNested(section);
+            e.preventDefault();e.stopPropagation();const section=e.currentTarget.closest<HTMLElement>('.rich-form-nested');if(section)submitNested(section,e.currentTarget);
           }}>{submitLabel}</button></div>;
         }else{
-          body=<form className="rich-form" noValidate onKeyDown={e=>{if(e.key==='Enter'&&(e.target as HTMLElement)?.tagName==='INPUT'&&!isSubmittableInput(e.target)){e.preventDefault()}}} onSubmit={e=>{
+          body=<form className="rich-form" noValidate onKeyDown={e=>{if(e.key==='Enter'&&(e.target as HTMLElement)?.tagName==='INPUT'&&(!isSubmittableInput(e.target)||(!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229&&isRichTextImePending(e.target)))){e.preventDefault()}}} onSubmit={e=>{
             e.preventDefault();e.stopPropagation();
-            if(validateRichFormFields(e.currentTarget))explicit(node.onSubmit,c);
+            if(validateRichFormFields(e.currentTarget))explicit(node.onSubmit,c,richFormSubmitAnchor(e.currentTarget,e.nativeEvent));
           }}><RichFormNestingContext.Provider value={true}>{children(node.children)}</RichFormNestingContext.Provider><button className="btn btn-primary rich-submit-action" type="submit">{submitLabel}</button></form>;
         }
         break;
       }
-      case 'editable_draft':body=<div className="rich-form">{node.format==='code'
-        ?<div className="field">{label(v(node.label))}<CodeDraft language={node.language} value={label(read(node.bind))} onChange={value=>change(node.bind,value)}/></div>
-        :<label className="field">{label(v(node.label))}<textarea rows={6} value={label(read(node.bind))} onChange={e=>change(node.bind,e.target.value)}/></label>}{node.format==='markdown'&&<MarkdownContent content={label(read(node.bind))} strictRich richSvgAccounting={{accounting,scopePath:path+':draft-md',deps:keys}}/>}{node.saveAction&&<button type="button" className="btn btn-secondary" onClick={()=>{if(node.saveAction?.type==='save_to_artifact')explicit([node.saveAction],c);else fail()}}>ファイルに保存</button>}</div>;break;
+      case 'editable_draft':{
+        const draftLabel=label(v(node.label));
+        const labelId=draftLabel.trim()?unique+'-draft-label':undefined;
+        body=<div className="rich-form">{node.format==='code'
+          ?<div className="field"><span id={labelId}>{draftLabel}</span><CodeDraft language={node.language} value={label(read(node.bind))} onChange={value=>change(node.bind,value)} labelledBy={labelId}/></div>
+          :<label className="field">{draftLabel}<textarea rows={6} value={label(read(node.bind))} onChange={e=>change(node.bind,e.target.value)}/></label>}{node.format==='markdown'&&<MarkdownContent content={label(read(node.bind))} strictRich richSvgAccounting={{accounting,scopePath:path+':draft-md',deps:keys}}/>}{node.saveAction&&<button type="button" className="btn btn-secondary" onClick={()=>{if(node.saveAction?.type==='save_to_artifact')explicit([node.saveAction],c);else fail()}}>ファイルに保存</button>}</div>;
+        break;
+      }
       case 'code_block':body=<CodeBlock code={label(v(node.code))} language={node.language??''} copyable={node.copyable}/>;break;
       case 'diff_block':body=<div className="rich-diff"><div><span className="muted-sm">変更前</span><CodeBlock code={label(v(node.oldText))} language={node.language??''}/></div><div><span className="muted-sm">変更後</span><CodeBlock code={label(v(node.newText))} language={node.language??''}/></div></div>;break;
       case 'math_block':{const tex=label(v(node.tex));body=<RichMathBlock tex={tex} displayMode={node.displayMode!==false} accounting={accounting} scopePath={path+':math'} deps={keys}/>;break}
@@ -796,7 +1048,7 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
     const rendered=insideViewport?<div aria-label={ariaLabel}>{content}</div>:
       <div className={'rich-node'+(responsive?' rich-responsive-layout':node.layout?.hideOn?' rich-hide-'+node.layout.hideOn:'')}
         style={responsive?responsiveLayout(node.layout,node.pc,node.mobile):styleLayout(node.layout)}
-        data-rich-node-id={node.id} aria-label={ariaLabel}>{content}</div>;
+        data-rich-node-id={node.id} data-rich-node-type={node.type} aria-label={ariaLabel}>{content}</div>;
     lastPaint.current=rendered;
     return rendered;
 });
@@ -806,10 +1058,10 @@ export function RichRenderer(props:RichRendererProps){
   const docKey = useMemo(() => JSON.stringify(props.document), [props.document]);
   const theme = useRichTheme();
   const isChartStream = props.preserveChartInstance && root.type === 'chart';
-  const revisionIdentity = isChartStream ? root.chartType : docKey;
+  const revisionIdentity = props.progressiveChart ? 'progressive-local-chart' : isChartStream ? root.chartType : docKey;
   return <BlockErrorBoundary
     key={JSON.stringify([props.userId, props.chatId, revisionIdentity])}
-    revision={isChartStream ? theme + ':' + docKey : undefined}
+    revision={isChartStream || props.progressiveChart ? theme + ':' + docKey : undefined}
     onChartRenderError={isChartStream ? props.onChartRenderError : undefined}
   ><RichRendererInner {...props} theme={theme}/></BlockErrorBoundary>;
 }

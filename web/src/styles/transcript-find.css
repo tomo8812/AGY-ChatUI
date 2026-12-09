@@ -1,0 +1,169 @@
+.header-bar > .header-right[hidden] { display: none; }
+
+.transcript-find {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  inline-size: min(100%, 29rem);
+  min-block-size: 44px;
+  margin-inline-start: auto;
+  padding-inline: 8px 4px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--bg-surface, var(--bg));
+  color: var(--text-primary);
+}
+
+.transcript-find input {
+  flex: 1;
+  min-inline-size: 0;
+  inline-size: 0;
+  border: none;
+  padding: 0 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 16px; /* iPhone stays at the user's preferred viewport scale. */
+}
+
+.transcript-find input:focus { outline: none; }
+.transcript-find:focus-within { border-color: var(--text-muted); }
+.transcript-find-count { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-muted); }
+.transcript-find > svg { flex: 0 0 auto; }
+.transcript-find button {
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  block-size: 37px;
+  border: none;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.transcript-find button:disabled { opacity: 0.35; cursor: default; }
+.transcript-find button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+::highlight(chat-find-result) { color: #231a09; background: #f6d681; }
+::highlight(chat-find-current) { color: #231a09; background: #ffb44b; }
+
+html[data-layout-mode] .header-bar.chat-shell-header:has(.transcript-find) {
+  grid-template-columns: minmax(44px, max-content) minmax(0, 1fr);
+  grid-template-areas: "leading actions";
+}
+.chat-shell-header > .transcript-find {
+  grid-area: actions;
+  justify-self: end;
+  pointer-events: auto;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .header-bar.chat-shell-header:has(.transcript-find) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'actions';
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .header-bar.chat-shell-header:has(.transcript-find) > .header-left { display: none; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .chat-shell-header > .transcript-find {
+  inline-size: 100%;
+  background: var(--ios-elevated);
+}
+.chat-shell-header > .header-right[data-find-departing] { display: none; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .chat-shell-header[data-find-transfer] > .header-right[data-find-departing] {
+    display: flex;
+    position: absolute;
+    /* Measured offsets use the header, not the now narrower grid area. */
+    grid-area: auto;
+    z-index: 1;
+    pointer-events: none;
+    transform-origin: top right;
+    animation: chat-find-tools-depart 240ms cubic-bezier(.2,.65,.3,1) both;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .chat-shell-header[data-find-transfer] > .transcript-find {
+    position: relative;
+    z-index: 2;
+    animation: chat-find-capsule-arrive 230ms cubic-bezier(.2,.65,.3,1) both;
+  }
+}
+@keyframes chat-find-tools-depart {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-5px) scale(.975); }
+}
+@keyframes chat-find-capsule-arrive {
+  from { opacity: .36; clip-path: inset(0 0 0 10px round 24px); }
+  to { opacity: 1; clip-path: inset(0 0 0 0 round 24px); }
+}
+/* On explicit close, restore the real controls immediately. Only their
+   decorative shells return at different speeds; glyphs and focus stay solid. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .chat-shell-header[data-find-return] > .header-left > .circle-icon-btn {
+    animation: chat-find-left-shell-return 200ms ease-out;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .chat-shell-header[data-find-return] > .header-right {
+    animation: chat-find-right-shell-return 460ms cubic-bezier(.42, .1, .65, 1);
+  }
+}
+@keyframes chat-find-left-shell-return {
+  from {
+    background-color: color-mix(in srgb, var(--ios-elevated) 65%, transparent);
+    border-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  }
+  to {
+    background-color: var(--ios-elevated);
+    border-color: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  }
+}
+@keyframes chat-find-right-shell-return {
+  from {
+    /* Preserve small quota-label contrast over black or white transcript media. */
+    background-color: color-mix(in srgb, var(--ios-elevated) 75%, transparent);
+    border-color: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  }
+  to {
+    background-color: var(--ios-elevated);
+    border-color: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  }
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-keyboard-open='true']
+  .main-pane:has(.transcript-find) .chat-view > .composer-dock { display: none; }
+.header-bar.chat-shell-header:has(.transcript-find) .header-connection-state {
+  position: absolute;
+  inset-block-end: -1.1rem;
+  inset-inline-end: 0.75rem;
+}
+[data-transcript-find-fallback] { outline: 2px solid #ffb44b; outline-offset: 3px; border-radius: 4px; }
+
+/* Keep the raw iPhone glyph rhythm (about 30px between centers). Expand
+   the vertical hit region to the whole capsule without growing the header
+   or squeezing a Japanese search into the trailing glyph cluster. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .chat-shell-header > .transcript-find {
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .chat-shell-header > .transcript-find:focus-within {
+  box-shadow: inset 0 0 0 1px var(--text-muted);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .transcript-find button {
+  flex-basis: 32px;
+  block-size: 44px;
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .transcript-find button:active:not(:disabled) {
+  background: var(--ios-neutral-fill);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .transcript-find-count:not([aria-label]) {
+  opacity: 0;
+}
+@media (forced-colors: active) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .chat-shell-header > .transcript-find {
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+}

@@ -6,22 +6,48 @@
   position: absolute;
   z-index: 4;
   inset-inline-start: 50%;
-  top: -48px;
+  inset-block-end: calc(100% + 1px);
   transform: translateX(-50%);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 0 14px;
-  min-height: 40px;
-  white-space: nowrap;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
   color: var(--text-primary);
+  background: transparent;
+  touch-action: manipulation;
+}
+
+.composer-jump-disc {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
   background: var(--bg-surface);
-  font: inherit;
-  font-size: 13px;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .composer-jump-latest[data-jump-placement='clearance'] {
+  transform: translate(calc(-50% + var(--jump-safe-x)), var(--jump-safe-y));
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .composer-jump-latest[data-jump-placement='no-clearance'] {
+  visibility: hidden;
+}
+
+@media (hover: hover) {
+  .composer-jump-latest:hover .composer-jump-disc { background: var(--bg-subtle); }
 }
 
 .composer-jump-latest:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--focus-ring, var(--link-color));
+  outline-offset: -2px;
 }
 
 .composer-draft-scope {
@@ -37,11 +63,6 @@ html[data-device-class='mobile-touch'] .composer-dock :is(.composer-icon-btn, .s
   height: 44px;
   min-width: 44px;
   min-height: 44px;
-}
-
-html[data-device-class='mobile-touch'] .composer-jump-latest {
-  min-height: 44px;
-  top: -50px;
 }
 
 /* The files travel with this draft, so keep them inside its boundary. */
@@ -87,4 +108,30 @@ html[data-device-class='mobile-touch'] .composer-dock .effort-dial-fixed { margi
 /* A jump control must not cover the field the reader is editing. */
 html[data-keyboard-open='true'] .app-shell:has(.rich-document :read-write:focus) .composer-jump-latest {
   visibility: hidden;
+}
+
+/* Short iPhone sends use the measured input origin. Keep native scrolling,
+   selectable text, and the answer's render lifecycle out of this animation. */
+.composer-send-handoff {
+  position: fixed;
+  z-index: 47;
+  pointer-events: none;
+  white-space: pre;
+  user-select: none;
+}
+.composer-send-handoff::before { content: attr(data-display-text); }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .user-bubble.pop-in[data-phone-send-handoff] {
+  animation: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .user-bubble[data-phone-send-phase='moving'] {
+  background: color-mix(in srgb, var(--ios-transcript-accent) var(--phone-send-ink, 0%), transparent);
+}
+.user-bubble[data-phone-send-phase='moving'] > .user-text { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-send-handoff { display: none; }
+  .user-bubble[data-phone-send-phase='moving'] > .user-text { opacity: 1; }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .user-bubble[data-phone-send-phase='moving'] {
+    background: var(--ios-transcript-accent);
+  }
 }

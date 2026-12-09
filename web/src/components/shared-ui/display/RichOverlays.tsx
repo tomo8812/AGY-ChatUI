@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import './rich-overlays.css';
 
-const interactive = 'button,input,select,textarea,label,a[href],summary,[contenteditable=true],[tabindex],[role=button],[role=tab]';
+const interactive = 'button,input,select,textarea,label,a[href],summary,[contenteditable=true],[tabindex]:not([data-measured-scroll-fit]),[role=button],[role=tab]';
 
 export function originatesInControl(target: EventTarget | null, boundary: Element): boolean {
   if (!(target instanceof Element)) return false;
@@ -18,6 +18,7 @@ function useOverlayPlacement(
   rootRef: RefObject<HTMLDivElement | null>,
   panelRef: RefObject<HTMLDivElement | null>,
   onAnchorLost: () => void,
+  layoutOnly = false,
 ) {
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -64,7 +65,12 @@ function useOverlayPlacement(
       left += edgeInset; right -= edgeInset;
       top += edgeInset; bottom -= edgeInset;
       panel.style.setProperty('--rich-overlay-max-width', `${Math.max(0, right - left)}px`);
-      const width = panel.getBoundingClientRect().width;
+      // Match the desktop entrance CSS. Its cosmetic scale must not move
+      // placement; other layouts and the tooltip keep their current geometry.
+      const layout = root.ownerDocument.documentElement.dataset;
+      const measureLayoutBox = layoutOnly && layout.layoutMode === 'desktop' &&
+        layout.deviceClass === 'desktop' && win.matchMedia('(pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none)').matches;
+      const width = measureLayoutBox ? panel.offsetWidth : panel.getBoundingClientRect().width;
       const preferredLeft = win.getComputedStyle(root).direction === 'rtl' ? anchor.right - width : anchor.left;
       const x = clamp(preferredLeft, left, right - width);
       const belowStart = clamp(anchor.bottom, top, bottom);
@@ -74,7 +80,8 @@ function useOverlayPlacement(
       const naturalHeight = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
       const opensBelow = naturalHeight <= below || below >= above;
       panel.style.setProperty('--rich-overlay-max-height', `${opensBelow ? below : above}px`);
-      const y = opensBelow ? belowStart : aboveEnd - panel.getBoundingClientRect().height;
+      const height = measureLayoutBox ? panel.offsetHeight : panel.getBoundingClientRect().height;
+      const y = opensBelow ? belowStart : aboveEnd - height;
       panel.style.setProperty('--rich-overlay-left', `${x - anchor.left}px`);
       panel.style.setProperty('--rich-overlay-top', `${y - anchor.top}px`);
     };
@@ -102,7 +109,7 @@ function useOverlayPlacement(
       viewport?.removeEventListener('scroll', schedule);
       observer?.disconnect();
     };
-  }, [open, rootRef, panelRef, onAnchorLost]);
+  }, [open, rootRef, panelRef, onAnchorLost, layoutOnly]);
 }
 
 export interface RichPopoverTrigger {
@@ -112,17 +119,23 @@ export interface RichPopoverTrigger {
   toggle: () => void;
 }
 
-export function RichPopover({ trigger, children }: {
+export const RichPopoverMemoryContext = React.createContext<Map<string, string | boolean> | null>(null);
+
+export function RichPopover({ trigger, children, memoryOwner }: {
   trigger: ReactNode | ((binding: RichPopoverTrigger) => ReactNode);
   children: ReactNode;
+  memoryOwner?: object;
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  // Remember only transient disclosure/tab values within this specific document
+  // and popover. The closed children still unmount, just as they did before.
+  const memory = useMemo(() => memoryOwner ? new Map<string, string | boolean>() : null, [memoryOwner]);
   const dismiss = useCallback(() => setOpen(false), []);
-  useOverlayPlacement(open, root, panel, dismiss);
+  useOverlayPlacement(open, root, panel, dismiss, true);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -166,7 +179,7 @@ export function RichPopover({ trigger, children }: {
         // Clicking non-focusable content must not leave Escape without a target.
         const panel = event.currentTarget;
         if (!root.current?.contains(panel.ownerDocument.activeElement)) panel.focus({ preventScroll: true });
-      }}>{open && children}</div>
+      }}>{open && <RichPopoverMemoryContext.Provider value={root.current?.ownerDocument.documentElement.dataset.deviceClass==='desktop' ? memory : null}>{children}</RichPopoverMemoryContext.Provider>}</div>
   </div>;
 }
 

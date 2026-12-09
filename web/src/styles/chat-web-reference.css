@@ -1,0 +1,801 @@
+/* Desktop presentation follows the public ChatGPT web layout, not the native
+   iPhone shell. All labels, keyboard actions and AGY state remain in React. */
+html[data-layout-mode='desktop'] {
+  --web-rail-width: 768px;
+  --web-gutter: clamp(16px, 3vw, 36px);
+  --web-sidebar-width: 260px;
+  --web-sidebar-collapsed-width: 56px;
+  --web-chrome-edge: rgb(0 0 0 / 10%);
+  --web-sidebar-divider: rgb(0 0 0 / 8%);
+  --web-editor-focus-edge: #7a7a7a;
+  --web-answer-divider: #949494;
+  --web-select-fill: #ededed;
+  --web-send: #0d0d0d;
+  --web-send-hover: #333;
+  --web-send-ink: #fff;
+  --web-form-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 4px 12px rgb(0 0 0 / 4%);
+  --bg-canvas: #fcfcfc;
+  --bg-sidebar: #fcfcfc;
+  --bg-surface: #fff;
+  --bg-subtle: #f7f7f7;
+  --bg-hover: #f0f0f0;
+  --bg-user-bubble: #f0f0f0;
+  --border: #e2e2e2;
+  --text-primary: #0d0d0d;
+  --text-secondary: #454545;
+  --text-muted: #656565;
+}
+
+html[data-layout-mode='desktop'][data-theme='dark'] {
+  --web-chrome-edge: rgb(255 255 255 / 15%);
+  --web-sidebar-divider: rgb(255 255 255 / 12%);
+  --web-editor-focus-edge: #a2a2a2;
+  --web-answer-divider: #5b5b5b;
+  --web-select-fill: #252525;
+  --web-send: #f0f0f0;
+  --web-send-hover: #d8d8d8;
+  --web-send-ink: #111;
+  --web-form-shadow: inset 0 0 1px rgb(255 255 255 / 20%);
+  --bg-canvas: #000;
+  --bg-sidebar: #000;
+  --bg-surface: #212121;
+  --bg-subtle: #1a1a1a;
+  --bg-hover: #252525;
+  --bg-user-bubble: #242424;
+  --border: #2c2c2c;
+  --text-primary: #fff;
+  --text-secondary: #cdcdcd;
+  --text-muted: #aaa;
+}
+
+html[data-layout-mode='desktop'] .sidebar {
+  width: var(--web-sidebar-width);
+  border-inline-end: 1px solid var(--web-sidebar-divider);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-layout-mode='desktop'] .sidebar {
+    transition: width 220ms cubic-bezier(.2,.8,.2,1);
+  }
+}
+
+html[data-layout-mode='desktop'] .sidebar-top {
+  min-height: 56px;
+  padding: 8px 16px;
+}
+
+html[data-layout-mode='desktop'] .sidebar-brand {
+  font-size: 20px;
+  font-weight: 690;
+  letter-spacing: -.026em;
+  min-width: 0;
+  overflow: hidden;
+}
+html[data-layout-mode='desktop'] .sidebar .brand-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-layout-mode='desktop'] .sidebar-scroll {
+  padding: 6px 8px 12px;
+}
+
+html[data-layout-mode='desktop'] .sidebar-footer {
+  padding: 8px 12px 12px;
+  border-block-start: 0;
+}
+
+/* Match the compact icon-and-label action rows without altering tab order. */
+html[data-layout-mode='desktop'] .sidebar .sidebar-nav-btn,
+html[data-layout-mode='desktop'] .sidebar .sidebar-empty-action,
+html[data-layout-mode='desktop'] .sidebar .sidebar-new-chat-pill,
+html[data-layout-mode='desktop'] .sidebar .sidebar-new-chat-top {
+  min-height: 36px;
+  justify-content: flex-start;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 6px 9px;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+html[data-layout-mode='desktop'] .sidebar :is(.sidebar-nav-btn, .sidebar-empty-action, .sidebar-new-chat-pill, .sidebar-new-chat-top):hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: transparent;
+}
+
+html[data-layout-mode='desktop'] .sidebar :is(.sidebar-new-chat-top, .sidebar-history-trigger) {
+  width: calc(100% - 16px);
+  margin: 0 8px;
+}
+
+html[data-layout-mode='desktop'] .sidebar :is(.sidebar-nav-btn, .sidebar-empty-action, .sidebar-new-chat-top):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+html[data-layout-mode='desktop'] .sidebar :is(.chat-item, .project-row) {
+  border-radius: 9px;
+  min-height: 36px;
+}
+
+html[data-layout-mode='desktop'] .sidebar .chat-item.active {
+  background: var(--web-select-fill);
+  box-shadow: none;
+}
+
+html[data-layout-mode='desktop'] .sidebar :is(.chat-item-main, .project-row-main):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: 9px;
+}
+
+/* The expanded rail reads as a single list: aligned navigation, grouped
+   history and a neutral selected row rather than a stack of cards. */
+html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='false'] .sidebar-history-trigger {
+  margin-block-end: 7px;
+}
+
+html[data-layout-mode='desktop'] .sidebar-scroll > .sidebar-section {
+  margin-block-end: 18px;
+}
+
+html[data-layout-mode='desktop'] .sidebar-scroll :is(.sidebar-section-head, .chat-group-label) {
+  padding-inline: 10px;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 550;
+  letter-spacing: 0;
+}
+
+html[data-layout-mode='desktop'] .sidebar-scroll :is(.chat-item-main, .project-row-main) {
+  min-block-size: 36px;
+  padding: 7px 10px;
+}
+
+html[data-layout-mode='desktop'] .sidebar-scroll .chat-item-title {
+  font-size: 14px;
+  font-weight: 450;
+  line-height: 20px;
+}
+
+/* Keep room for the existing actions so the title does not jump or
+   re-truncate on hover; visibility preserves the existing keyboard order. */
+html[data-layout-mode='desktop'] .sidebar-scroll .chat-item-actions {
+  display: flex;
+  flex: none;
+  visibility: hidden;
+}
+html[data-layout-mode='desktop'] .sidebar-scroll .chat-item:is(:hover, :focus-within, .active) .chat-item-actions {
+  visibility: visible;
+}
+
+html[data-layout-mode='desktop'] .sidebar .sidebar-avatar-btn {
+  box-shadow: none;
+  border-color: var(--web-chrome-edge);
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
+}
+
+/* The rail divides the window; the toolbar belongs to the same field as the transcript. */
+html[data-layout-mode='desktop'] .header-bar {
+  min-height: 56px;
+  padding: 6px 16px;
+  gap: 8px;
+  border-block-end: 0;
+  background: transparent;
+}
+
+html[data-layout-mode='desktop'] .header-title-fallback {
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+html[data-layout-mode='desktop'] .header-bar :is(.circle-icon-btn, .pill-btn) {
+  min-height: 36px;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  border-color: var(--web-chrome-edge);
+  box-shadow: none;
+}
+
+html[data-layout-mode='desktop'] .header-bar .circle-icon-btn {
+  width: 36px;
+  height: 36px;
+}
+
+html[data-layout-mode='desktop'] .header-bar :is(.circle-icon-btn, .pill-btn):is(:hover, .active) {
+  background: var(--bg-hover);
+  border-color: transparent;
+}
+
+html[data-layout-mode='desktop'] .messages-scroll {
+  /* A classic scrollbar must not shift the transcript away from the composer. */
+  scrollbar-gutter: stable both-edges;
+  padding: 20px var(--web-gutter) 24px;
+}
+
+/* Reading edges indicate content beyond the viewport without masking focus,
+   changing scroll geometry or intercepting an underlying link or gesture. */
+@media (forced-colors: none) {
+  html[data-layout-mode='desktop'] .messages-scroll:has(.msg-row):not(:focus-visible, :has(:focus-visible, [role='alert']))::before,
+  html[data-layout-mode='desktop'] .messages-scroll:has(.msg-row):not(:focus-visible, :has(:focus-visible, [role='alert']))::after {
+    content: '';
+    display: block;
+    position: sticky;
+    z-index: 2;
+    pointer-events: none;
+    overflow-anchor: none;
+    margin-inline: calc(-1 * var(--web-gutter));
+    block-size: var(--reading-edge-height, 28px);
+  }
+  html[data-layout-mode='desktop'] .messages-scroll::before {
+    inset-block-start: 0;
+    /* The sticky cue must cancel its full footprint even when masked. */
+    --reading-edge-height: 8px;
+    margin-block-end: calc(-1 * var(--reading-edge-height));
+    background: linear-gradient(to bottom, var(--bg-canvas), transparent);
+    opacity: var(--reading-edge-top, 0);
+  }
+  html[data-layout-mode='desktop'] .messages-scroll::after {
+    inset-block-end: 0;
+    margin-block-start: -28px;
+    background: linear-gradient(to top, var(--bg-canvas), transparent);
+    opacity: var(--reading-edge-bottom, 0);
+  }
+  html[data-layout-mode='desktop'] .messages-scroll[data-reading-edges~='top'] { --reading-edge-top: .38; }
+  html[data-layout-mode='desktop'] .messages-scroll[data-reading-edges~='bottom'] { --reading-edge-bottom: .88; }
+}
+
+html[data-layout-mode='desktop'] .composer-jump-latest {
+  /* Preserve the visible gap when the painted disc gains five pixels per side. */
+  inset-block-end: calc(100% + 6px);
+}
+html[data-layout-mode='desktop'] .composer-jump-disc {
+  inline-size: 44px;
+  block-size: 44px;
+}
+
+html[data-layout-mode='desktop'] .messages-rail {
+  max-width: var(--web-rail-width);
+  gap: 26px;
+}
+
+/* Distinguish the start of a response from the regular transcript rhythm.
+   A compact work summary already provides part of that space. Queued,
+   expanded, or otherwise substantive first blocks keep their own layout. */
+html[data-layout-mode='desktop'] .messages-rail > .msg-row.user + .msg-row.assistant {
+  --web-answer-lead: clamp(12px, calc(12dvh - 62px), 44px);
+}
+
+html[data-layout-mode='desktop'] .messages-rail > .msg-row.user + .msg-row.assistant
+  > .assistant-body > .assistant-markdown:first-child {
+  margin-block-start: var(--web-answer-lead);
+}
+
+html[data-layout-mode='desktop'] .messages-rail > .msg-row.user + .msg-row.assistant
+  > .assistant-body > .message-progress-region:first-child > .message-activity:only-child:not([open]) {
+  /* Place any extra lead after the collapsed summary so opening it at
+     the first scroll pixel does not move the summary or clamp the rail. */
+  margin-block-end: max(0px, calc(var(--web-answer-lead) - 38px));
+}
+
+html[data-layout-mode='desktop'] .user-bubble {
+  max-width: min(84%, 620px);
+  padding: 10px 15px;
+  border: 0;
+  border-radius: 20px;
+  line-height: 1.5;
+}
+
+/* The recorded width applies to prose, not actionable attachment chips. */
+html[data-layout-mode='desktop'] .user-bubble:not(:has(> .att-chip-row)) {
+  max-width: min(70%, 540px);
+  padding-inline: 16px;
+  border-radius: 22px;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown {
+  font-size: 16px;
+  line-height: 1.62;
+}
+
+/* Reading rhythm belongs to the top-level transcript, not the tool output
+   or the Markdown inside a self-contained answer widget. */
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > p:not(:first-child):not(:last-child) {
+  margin-block: .75em;
+}
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > :is(ul, ol) {
+  padding-inline: 36px 0;
+}
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > h3 {
+  font-size: 18px;
+  line-height: 24px;
+}
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > hr {
+  border-block-start-color: var(--web-answer-divider);
+}
+
+/* The desktop conversation's fenced code surface, not a widget or workspace source. */
+html[data-layout-mode='desktop'][data-device-class='desktop']
+  .assistant-markdown[data-transcript-find-body] .code-card:not(.rich-document .code-card) {
+  border-radius: 24px;
+}
+
+/* Ordinary tables share the answer's paper and alignment. Keep the
+   existing controls ahead of the table in keyboard order, but no toolbar band.
+   Rich/interactive tables and Artifact grids have their own presentation. */
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card {
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card > .rich-block-head {
+  justify-content: flex-end;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card > .rich-block-head > .lang-pill {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card > .rich-block-head .chip-btn {
+  min-block-size: 28px;
+  border-color: transparent;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card > .md-table-scroll {
+  background: transparent;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card > .md-table-scroll:focus-visible {
+  outline-offset: 2px;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card table {
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card :is(th, td) {
+  padding: 8px 14px;
+  border-inline: 0;
+  border-block-end: 1px solid var(--border);
+  background: transparent;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card tr > :first-child {
+  padding-inline-start: 0;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card tr > :last-child {
+  padding-inline-end: 0;
+}
+
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body > .table-card tbody > tr:last-child > td {
+  border-block-end: 0;
+}
+
+/* The growing answer is its own progress cue. A detached synthetic caret
+   adds a blank line after block Markdown and does not match the PC stream. */
+html[data-layout-mode='desktop'] .assistant-markdown > .stream-cursor {
+  display: none;
+  animation: none;
+}
+
+/* Use the space around the existing 15px Copy glyph, not an extra toolbar
+   row. The 16px larger target is offset inside the existing 10px answer gap
+   and 26px transcript gap, so adjacent controls remain outside its hit area. */
+html[data-layout-mode='desktop'] .assistant-body > .msg-actions {
+  position: relative;
+  margin-block: -6px -8px;
+}
+html[data-layout-mode='desktop'] .assistant-body > .msg-actions > .msg-action-icon-btn {
+  inline-size: 44px;
+  block-size: 44px;
+  margin-inline-start: -8px;
+}
+html[data-layout-mode='desktop'] .assistant-body > .msg-actions > .msg-action-icon-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* The existing button is the only hit target. The label is measured within
+   the transcript clip and never changes the action row's dimensions. */
+.msg-copy-hint { display: none; }
+html[data-layout-mode='desktop'] .msg-copy-hint {
+  position: absolute;
+  /* Keep the label above the sticky transcript reading-edge fades (2). */
+  z-index: 3;
+  inset: 0 auto auto 0;
+  display: grid;
+  place-items: center;
+  inline-size: max-content;
+  min-block-size: 34px;
+  padding: 5px 13px;
+  border-radius: 24px;
+  background: rgb(0 0 0 / 88%);
+  color: #fff;
+  font-size: 13px;
+  white-space: nowrap;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+html[data-layout-mode='desktop'] .msg-copy-hint[data-placement] { visibility: visible; }
+html[data-layout-mode='desktop'][data-theme='dark'] .msg-copy-hint {
+  background: #343434;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 15%);
+}
+
+html[data-layout-mode='desktop'] .composer-dock {
+  --composer-inline-padding: var(--web-gutter);
+  --composer-max-width: var(--web-rail-width);
+  padding: 6px var(--composer-inline-padding) clamp(14px, 3vh, 28px);
+  background: var(--bg-canvas);
+}
+
+/* On an expanded desktop editor, these existing menus overlay the input
+   space rather than collapsing it or overflowing above the app header. */
+html[data-layout-mode='desktop'] .composer-dock:has([data-desktop-editor-expanded='true']) :is(.slash-palette, .context-popover) {
+  bottom: var(--desktop-editor-popover-bottom, 76px);
+  max-height: max(0px, calc(100% - var(--desktop-editor-popover-bottom, 76px) - 8px));
+}
+
+html[data-layout-mode='desktop'][data-theme] .composer-box {
+  gap: 5px;
+  padding: 6px 7px;
+  background: var(--bg-surface);
+  border: 1px solid var(--web-chrome-edge);
+  border-radius: 28px;
+  box-shadow: var(--web-form-shadow);
+}
+
+html[data-layout-mode='desktop'][data-theme] .composer-box:focus-within {
+  border-color: var(--web-chrome-edge);
+  box-shadow: var(--web-form-shadow);
+}
+
+html[data-layout-mode='desktop'][data-theme='dark'] .chat-shell-composer-action-list {
+  background: #303030;
+  border-color: var(--web-chrome-edge);
+}
+
+html[data-layout-mode='desktop'] .composer-box:has(textarea:focus-visible) {
+  outline: 2px solid var(--web-editor-focus-edge);
+  outline-offset: 2px;
+}
+
+.composer-hint-anchor { display: contents; }
+.composer-hint-bridge { display: none; }
+@media (pointer: fine) {
+  html[data-layout-mode='desktop'] .composer-hint-anchor {
+    display: inline-flex;
+    flex: 0 0 auto;
+    position: relative;
+  }
+  html[data-layout-mode='desktop'] .composer-hint-bridge {
+    position: absolute;
+    z-index: 18;
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    display: block;
+    min-inline-size: 44px;
+    inline-size: max-content;
+    max-inline-size: min(152px, 50vw);
+    text-align: center;
+  }
+  html[data-layout-mode='desktop'] [data-placement='below'] > .composer-hint-bridge {
+    inset-block-start: 100%;
+    padding-block-start: 4px;
+  }
+  html[data-layout-mode='desktop'] [data-placement='above'] > .composer-hint-bridge {
+    inset-block-end: 100%;
+    padding-block-end: 4px;
+  }
+  html[data-layout-mode='desktop'] .composer-hint-label {
+    display: grid;
+    place-items: center;
+    min-block-size: 34px;
+    padding: 5px 13px;
+    border-radius: 24px;
+    background: rgb(0 0 0 / 88%);
+    color: #fff;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  html[data-layout-mode='desktop'][data-theme='dark'] .composer-hint-label {
+    background: #343434;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 15%);
+  }
+}
+/* A desktop search opens a single floating surface, with the query in
+   the header and only the results scrolling. Its height stays put across
+   results, pending, and empty states. Mobile has its own search layout. */
+html[data-layout-mode='desktop'] .history-search-dialog {
+  inset-block-start: calc(var(--app-vv-top, 0px) + clamp(16px, 13vh, 124px));
+  width: min(640px, calc(100% - 32px));
+  height: min(480px, calc(var(--app-vh, 100dvh) - clamp(16px, 13vh, 124px) - 16px));
+  max-height: none;
+  border-color: var(--web-chrome-edge);
+  border-radius: 20px;
+}
+
+html[data-layout-mode='desktop'] .history-search-dialog::backdrop {
+  background: rgb(0 0 0 / 34%);
+}
+
+html[data-layout-mode='desktop'] .history-search-content {
+  height: 100%;
+  display: grid;
+  grid-template: "query close" auto "results results" minmax(0, 1fr) / minmax(0, 1fr) 54px;
+  padding: 0;
+}
+
+html[data-layout-mode='desktop'] .history-search-heading {
+  display: contents;
+}
+
+html[data-layout-mode='desktop'] :is(.history-search-heading h2, .history-search-close > span) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+html[data-layout-mode='desktop'] .history-search-field {
+  grid-area: query;
+  min-block-size: 60px;
+  gap: 12px;
+  padding-inline: 18px 3px;
+  border: 0;
+  border-radius: 0;
+}
+
+html[data-layout-mode='desktop'] .history-search-field:focus-within {
+  outline: none;
+}
+
+html[data-layout-mode='desktop'] .history-search-field input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+html[data-layout-mode='desktop'] .history-search-close {
+  grid-area: close;
+  align-self: center;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 11px;
+}
+html[data-layout-mode='desktop'] .history-search-close > svg {
+  display: block;
+}
+
+html[data-layout-mode='desktop'] .history-search-results {
+  grid-area: results;
+  margin: 0;
+  padding: 9px 8px 8px;
+  border-block-start: 1px solid var(--web-sidebar-divider);
+}
+
+html[data-layout-mode='desktop'] .history-search-message {
+  padding: 5px 10px 8px;
+}
+
+html[data-layout-mode='desktop'] .history-search-result {
+  padding-inline: 10px;
+  border-radius: 10px;
+}
+
+html[data-layout-mode='desktop'] .history-search-result[aria-current='page'] {
+  background: var(--web-select-fill);
+}
+
+@media (forced-colors: active) {
+  html[data-layout-mode='desktop'] .composer-box:has(textarea:focus-visible) { outline-color: Highlight; }
+  html[data-layout-mode='desktop'] .composer-hint-label,
+  html[data-layout-mode='desktop'][data-theme='dark'] .composer-hint-label,
+  html[data-layout-mode='desktop'] .msg-copy-hint,
+  html[data-layout-mode='desktop'][data-theme='dark'] .msg-copy-hint {
+    color: Canvas;
+    background: CanvasText;
+    box-shadow: none;
+    forced-color-adjust: none;
+  }
+}
+
+html[data-layout-mode='desktop'] .composer-box textarea {
+  min-width: 0;
+  min-height: 24px;
+  max-height: none;
+  padding: 8px 9px;
+  font-size: 17px;
+  line-height: 24px;
+}
+
+html[data-layout-mode='desktop'] .composer-box :is(.composer-icon-btn, .context-ring-btn, .send-btn, .stop-btn) {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+}
+
+html[data-layout-mode='desktop'] .composer-box :is(.send-btn, .stop-btn):not(:disabled) {
+  color: #fff;
+  background: var(--web-send);
+}
+
+/* A newly enabled send icon must not appear before its contrasting surface. */
+html[data-layout-mode='desktop'] .composer-box .send-btn {
+  transition-property: transform;
+}
+
+html[data-layout-mode='desktop'] .composer-box :is(.send-btn, .stop-btn):hover:not(:disabled) {
+  background: var(--web-send-hover);
+}
+
+html[data-layout-mode='desktop'] .composer-box .send-btn:disabled {
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  opacity: 1;
+}
+
+html[data-layout-mode='desktop'] .composer-box :is(.composer-icon-btn, .context-ring-btn):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) minmax(0, max-content);
+  grid-template-areas: 'leading input trailing';
+  column-gap: 2px;
+  align-items: center;
+  padding: 3px;
+}
+
+html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] textarea {
+  grid-area: input;
+  padding-block: 0;
+}
+
+html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] .composer-toolbar {
+  display: contents;
+}
+
+html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] .composer-toolbar-left {
+  grid-area: leading;
+  gap: 0;
+}
+
+html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] .composer-toolbar-right {
+  grid-area: trailing;
+  max-width: min(31vw, 260px);
+  gap: 3px;
+}
+
+/* Balance available empty-state space above and below the message prompt
+   without taking the dock out of flow or moving an existing transcript. */
+html[data-layout-mode='desktop'] .chat-view[data-desktop-surface='home']:has(.welcome-empty):not(:has(.msg-row, .stale-banner))::after {
+  content: '';
+  display: block;
+  flex: 1 1 clamp(64px, 8vw, 86px);
+  min-height: 10px;
+  pointer-events: none;
+}
+
+html[data-layout-mode='desktop'] .chat-view[data-desktop-surface='home']:has(.welcome-empty):not(:has(.msg-row, .stale-banner)) .messages-scroll {
+  flex: 1 1 0;
+  display: flex;
+  align-items: flex-end;
+  padding-block: 16px 12px;
+}
+
+html[data-layout-mode='desktop'] .chat-view[data-desktop-surface='home']:has(.welcome-empty):not(:has(.msg-row, .stale-banner)) .messages-rail {
+  width: 100%;
+}
+
+/* The home composer has room below it; a transcript or shorter viewport
+   remains above. Do not move either form or change a secondary menu's anchor. */
+@media (min-height: 720px) {
+  html[data-layout-mode='desktop'] .chat-view[data-desktop-surface='home']:has(.welcome-empty):not(:has(.msg-row, .stale-banner))
+    .composer-dock:has(.composer-box[data-composer-density='compact']) .chat-shell-composer-action-list {
+    inset-block-end: auto;
+    inset-block-start: calc(100% - clamp(14px, 2.67vh, 25px) + 4px);
+    max-block-size: min(var(--composer-popover-max-height), calc(50dvh - 120px));
+  }
+}
+
+/* Only the nested Home picker needs the space above the centered dock;
+   its header stays visible while the existing options list scrolls. */
+html[data-layout-mode='desktop'] .chat-view[data-desktop-surface='home']:has(.welcome-empty):not(:has(.msg-row, .stale-banner))
+  .composer-dock:not(:has([data-desktop-editor-expanded='true'])) .slash-palette[data-skills-entry='actions'] {
+  max-height: min(var(--composer-popover-max-height), var(--desktop-home-skills-height, var(--composer-popover-max-height)));
+}
+
+/* A linked/existing conversation can have no messages while it loads.
+   It must not temporarily show or measure Home chrome. */
+html[data-layout-mode='desktop'] .chat-view[data-desktop-surface='thread'] .welcome-empty {
+  display: none;
+}
+
+html[data-layout-mode='desktop'] .welcome-empty {
+  margin: 0 auto 6px;
+}
+
+html[data-layout-mode='desktop'] .welcome-empty h2 {
+  font-size: 24px;
+  font-weight: 550;
+  letter-spacing: -.02em;
+}
+
+@media (max-height: 560px) {
+  html[data-layout-mode='desktop'] .chat-view[data-desktop-surface='home']:has(.welcome-empty)::after {
+    flex-basis: 28px;
+  }
+}
+
+html[data-layout-mode='desktop'] .chat-view[data-desktop-surface='home']:has(.welcome-empty):has([data-desktop-editor-expanded='true']):not(:has(.msg-row, .stale-banner))::after {
+  flex: 0 0 min(42px, 5vh);
+}
+
+@media (forced-colors: active) {
+  html[data-layout-mode='desktop'] .sidebar .chat-item.active {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
+.desktop-sidebar-toggle { display: none; }
+html[data-layout-mode='desktop'] .desktop-sidebar-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+}
+html[data-layout-mode='desktop'] .desktop-sidebar-toggle:hover {
+  background: var(--bg-hover);
+}
+html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] {
+  width: var(--web-sidebar-collapsed-width);
+}
+html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] :is(.sidebar-top,.sidebar-footer) {
+  justify-content: center;
+  padding-inline: 0;
+}
+html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] :is(.sidebar-brand,.sidebar-scroll,.sidebar-new-chat-top > span,.sidebar-history-trigger .sidebar-nav-left > span) {
+  display: none;
+}
+html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] :is(.sidebar-new-chat-top,.sidebar-history-trigger) {
+  width: 44px;
+  min-height: 44px;
+  margin: 0 auto;
+  padding: 0;
+  justify-content: center;
+}
+html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] .sidebar-footer { margin-block-start: auto; }

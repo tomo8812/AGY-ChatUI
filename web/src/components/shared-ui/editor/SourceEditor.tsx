@@ -185,11 +185,17 @@ function restoreLineEndings(
   }
   return out;
 }
-interface Props {onSelectionChange?:()=>void;value:string;readOnly:boolean;language:string;onChange:(value:string)=>void;editorRef:React.RefObject<SourceEditorHandle|null>}
-export function SourceEditor({onSelectionChange,value,readOnly,language,onChange,editorRef}:Props){
+function sourceEditorName(labelledBy?:string) {
+  return EditorView.contentAttributes.of(labelledBy
+    ? {'aria-labelledby':labelledBy}
+    : {'aria-label':'ソース'});
+}
+interface Props {onSelectionChange?:()=>void;value:string;readOnly:boolean;language:string;onChange:(value:string)=>void;editorRef:React.RefObject<SourceEditorHandle|null>;labelledBy?:string}
+export function SourceEditor({onSelectionChange,value,readOnly,language,onChange,editorRef,labelledBy}:Props){
   const parent=useRef<HTMLDivElement>(null);
   const view=useRef<EditorView|null>(null);
   const ro=useRef(new Compartment());
+  const name=useRef(new Compartment());
   const selectionCallback=useRef(onSelectionChange);selectionCallback.current=onSelectionChange;
   const callback=useRef(onChange);callback.current=onChange;
   // Separate coordinate representation (LF-normalized logical lines matching server splitLines)
@@ -215,7 +221,8 @@ export function SourceEditor({onSelectionChange,value,readOnly,language,onChange
     const instance=new EditorView({parent:parent.current,state:EditorState.create({doc:normalizeSourceNewlines(value),extensions:[
       EditorState.lineSeparator.of('\n'),lineNumbers(),highlightActiveLineGutter(),highlightActiveLine(),history(),search({top:true}),
       keymap.of([...searchKeymap,...defaultKeymap,...historyKeymap,indentWithTab]),syntaxHighlighting(defaultHighlightStyle,{fallback:true}),lang,
-      EditorView.lineWrapping,EditorView.contentAttributes.of({'aria-label':'ソース','aria-multiline':'true',spellcheck:'false'}),
+      EditorView.lineWrapping,EditorView.contentAttributes.of({'aria-multiline':'true',spellcheck:'false'}),
+      name.current.of(sourceEditorName(labelledBy)),
       ro.current.of([EditorState.readOnly.of(readOnly),EditorView.editable.of(true)]),
       EditorView.updateListener.of(update=>{
         if(update.selectionSet)selectionCallback.current?.();
@@ -283,6 +290,12 @@ export function SourceEditor({onSelectionChange,value,readOnly,language,onChange
     };
     return()=>{editorRef.current=null;view.current=null;instance.destroy()};
   },[language,editorRef]);
+  useLayoutEffect(()=>{
+    const instance=view.current;
+    if(instance && instance.contentDOM.getAttribute('aria-labelledby') !== (labelledBy ?? null)) {
+      instance.dispatch({effects:name.current.reconfigure(sourceEditorName(labelledBy))});
+    }
+  },[labelledBy]);
   useLayoutEffect(()=>{
     const instance=view.current;
     if(!instance)return;

@@ -1,0 +1,823 @@
+/* Visual presentation only. The draft, transcript and ACP protocols keep their existing owners. */
+.ios-workspace-bar, .ios-workspace-sheet, .ios-workspace-hub { display: none; }
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] {
+  --ios-canvas: #fafafa;
+  --ios-elevated: #fff;
+  --ios-translucent: rgba(250, 250, 250, .91);
+  --ios-neutral-fill: #ececef;
+  --ios-paper-edge: #d9dade;
+  --ios-composer-focus-edge: #777;
+  --ios-tab-active: #dedee1;
+  --ios-reading-inset: clamp(16px, calc(26.6667vw - 84px), 20px);
+  --ios-accent: #1155db;
+  --ios-accent-hover: #0b45bb;
+  --ios-transcript-accent: #e8efff;
+  --ios-transcript-ink: #182849;
+  --ios-tab-height: calc(47px + env(safe-area-inset-bottom, 0px));
+  --ios-visible-nav: max(0px, calc(var(--ios-tab-height) - var(--app-vv-contraction, 0px)));
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark'] {
+  --ios-canvas: #000;
+  --ios-elevated: #1c1c1e;
+  --ios-translucent: rgba(0, 0, 0, .90);
+  --ios-neutral-fill: #242426;
+  --ios-paper-edge: #363638;
+  --ios-composer-focus-edge: #717171;
+  --ios-tab-active: #464646;
+  --ios-accent: #1663e8;
+  --ios-accent-hover: #3378ec;
+  --ios-transcript-accent: #010557;
+  --ios-transcript-ink: #d2e1ff;
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .splash-shell { background: var(--ios-canvas); }
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .main-pane {
+  position: relative;
+  background: var(--ios-canvas);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll { padding: 14px var(--ios-reading-inset) 24px; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-rail { max-width: 660px; gap: 29px; }
+/* A selected thread can be empty while owned history loads. Use the same
+   presentation marker as desktop; don't show or center a Home greeting. */
+html[data-layout-mode='mobile'] .chat-view[data-desktop-surface='thread'] .welcome-empty {
+  display: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .chat-view[data-desktop-surface='home'] .messages-scroll:has(.welcome-empty) {
+  display: grid;
+  align-items: center;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .welcome-empty {
+  margin: 0 auto;
+  gap: 5px;
+  color: var(--text-secondary);
+  max-width: 24rem;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .welcome-empty h2 {
+  font-size: clamp(19px, 5vw, 23px);
+  letter-spacing: -.02em;
+  font-weight: 610;
+  color: var(--text-primary);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .user-bubble {
+  padding: 10px 17px 11px;
+  max-width: min(83%, 34rem);
+  background: var(--ios-transcript-accent);
+  color: var(--ios-transcript-ink);
+  border: 0;
+  border-radius: 23px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .msg-row.assistant .assistant-body { gap: 8px; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .assistant-markdown {
+  font-size: 16px;
+  line-height: 1.5;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .assistant-markdown > .md-body > :is(h2,h3) {
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -.013em;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .assistant-markdown > .md-body > :is(.rich-document,.rich-titled-renderer-slot) {
+  margin-block: 14px 6px;
+}
+/* The icon follows the answer's reading edge, not the centre of
+   the larger invisible target. Reuse the vertical gap on both sides
+   of the footer so neither the answer nor the next turn gets covered. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .assistant-body > .msg-actions {
+  margin-block: -4px -6px;
+  margin-inline-start: -6px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .assistant-body > .msg-actions > .msg-action-icon-btn {
+  position: relative;
+  isolation: isolate;
+  inline-size: 44px;
+  block-size: 44px;
+  justify-content: flex-start;
+  padding-inline-start: 6px;
+  background: transparent;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .assistant-body > .msg-actions > .msg-action-icon-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .assistant-body > .msg-actions > .msg-action-icon-btn::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset-inline-start: 0;
+    inset-block-start: 8px;
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: 9px;
+    background: transparent;
+    pointer-events: none;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .assistant-body > .msg-actions > .msg-action-icon-btn:active::before {
+    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  }
+}
+@media (hover: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .assistant-body > .msg-actions > .msg-action-icon-btn:not(:active):not(.copied):hover {
+    color: var(--text-muted);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .assistant-body > .msg-actions > .msg-action-icon-btn {
+    transition: none;
+  }
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-dock,
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-viewport-pinned='true'] .composer-dock {
+  --composer-inline-padding: 12px;
+  padding: 5px var(--composer-inline-padding) calc(5px + var(--ios-visible-nav));
+  background: var(--ios-canvas);
+}
+/* The answer-local editor owns this confirmed keyboard session. Keep the
+   main draft mounted, but remove the unrelated dock from layout and tab order. */
+@media (min-width: 375px) and (max-width: 430px) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-keyboard-open='true']
+    .chat-view:has(> .messages-scroll .rich-document [data-inline-answer-keyboard='true'])
+    > .composer-dock { display: none; }
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-box {
+  gap: 3px;
+  border-radius: 24px;
+  padding: 5px 6px;
+  border-color: var(--ios-paper-edge);
+  background: var(--ios-elevated);
+  box-shadow: none;
+}
+/* Keep the system-like neutral edge without the shared accent halo.
+   Editable focus still has a stable 2px cue, contained inside the dock. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-box:focus-within {
+  border-color: var(--ios-paper-edge);
+  box-shadow: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-box:has(textarea:focus-visible) {
+  outline: 2px solid var(--ios-composer-focus-edge);
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-box:has(textarea:focus-visible) {
+    outline-color: Highlight;
+  }
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-box textarea {
+  min-width: 0;
+  padding: 4px 7px;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-box textarea::placeholder { color: var(--text-muted); opacity: 1; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-box[data-composer-density='compact'] .composer-toolbar { gap: 2px; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-dock :is(.send-btn:not(:disabled), .stop-btn:not(:disabled)) {
+  background: var(--ios-accent);
+  color: white;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-dock .send-btn[data-send-pending]:disabled {
+  background: var(--ios-accent);
+  color: white;
+  opacity: .66;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-dock :is(.send-btn:not(:disabled), .stop-btn:not(:disabled)):active {
+  background: var(--ios-accent-hover);
+}
+
+@media (min-width: 375px) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']) .composer-box[data-composer-density='compact'] {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) minmax(0, max-content);
+    grid-template-areas: "leading text trailing";
+    align-items: center;
+    column-gap: 2px;
+    border-radius: 29px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']) .composer-box[data-composer-density='compact'] .composer-toolbar {
+    display: contents;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']) .composer-box[data-composer-density='compact'] textarea {
+    grid-area: text;
+    padding-inline: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']) .composer-box[data-composer-density='compact'] textarea::placeholder {
+    font-size: 14px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']) .composer-box[data-composer-density='compact'] .composer-toolbar-left {
+    grid-area: leading;
+    gap: 0;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']) .composer-box[data-composer-density='compact'] .composer-toolbar-right {
+    grid-area: trailing;
+    max-width: min(42vw, 183px);
+    gap: 3px;
+  }
+  /* While generating, the committed model is read-only, not a menu.
+     Reuse the unreachable chevron's space and a little spare draft space. */
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']) .composer-box[data-composer-density='compact'] .composer-toolbar-right:has(.haptic-btn-shell) {
+    max-width: min(47vw, 203px);
+  }
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-toolbar-right:has(.haptic-btn-shell) .effort-trigger-btn:disabled > .effort-level-chevron {
+  display: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-toolbar-right:has(.haptic-btn-shell) .effort-trigger-btn:disabled > .effort-trigger-label {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .ios-workspace-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(54px, 69px));
+  place-content: start center;
+  justify-items: center;
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 3;
+  block-size: var(--ios-visible-nav);
+  padding-inline: max(12px, env(safe-area-inset-left));
+  overflow: clip;
+  background: var(--ios-translucent);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-viewport-pinned='true'] .ios-workspace-bar { visibility: hidden; }
+/* Navigation and tool cards already paint a rounded active face. Do not
+   leave an extra browser tap rectangle on the destination or dialog. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .ios-workspace-bar .ios-workspace-tab,
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .ios-workspace-hub .ios-workspace-hub-row {
+  -webkit-tap-highlight-color: transparent;
+}
+@media (min-width: 375px) and (max-width: 430px) and (orientation: portrait) {
+  /* A narrower resting pill and a wider tab pitch are independent of the
+     full-width, so the composer can still expand all the way when editing. */
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']) .composer-box[data-composer-density='compact'] {
+    margin-inline: calc(var(--ios-reading-inset) - var(--composer-inline-padding));
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .ios-workspace-bar {
+    grid-template-columns: repeat(3, 86px);
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .ios-workspace-bar .ios-workspace-tab {
+    inline-size: 64px;
+    border-radius: 24px;
+  }
+}
+.ios-workspace-action {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 24px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.ios-workspace-action:focus-visible,
+.ios-workspace-hub-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ios-workspace-action:active {
+  background: var(--ios-neutral-fill);
+  color: var(--text-primary);
+}
+.ios-workspace-tab[aria-current] {
+  background: var(--ios-tab-active);
+  color: var(--text-primary);
+}
+/* Projects are a separate reading surface. Keep the dialog's native
+   focus lifecycle, but don't display the project list as a sheet over chat. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .ios-workspace-sheet[open] {
+  display: block;
+  position: fixed;
+  inset: var(--app-vv-top, 0px) 0 auto;
+  margin: 0;
+  width: 100%;
+  height: var(--app-vh, 100dvh);
+  max-width: none;
+  max-height: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  overflow: hidden;
+}
+.ios-workspace-sheet::backdrop { background: transparent; }
+.ios-workspace-sheet-stage {
+  width: 100%;
+  height: 100%;
+  background: var(--ios-canvas, var(--bg-canvas));
+}
+.ios-workspace-sheet-card {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(100%, 610px);
+  height: 100%;
+  margin-inline: auto;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 16px calc(12px + env(safe-area-inset-bottom, 0px));
+}
+.ios-workspace-sheet-card h2 { margin: 0; font-size: 18px; font-weight: 640; }
+
+/* The tool tab is a distinct page, not a modal over the chat. Leave the
+   mounted transcript at its original dimensions while it is offscreen. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] [data-workspace-page='tools'] > :is(.chat-shell-header, .content-stage) {
+  visibility: hidden;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] [data-workspace-page='tools'] > .ios-workspace-hub {
+  display: block;
+  position: absolute;
+  inset: 0 0 var(--ios-visible-nav);
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 3;
+  background: var(--ios-canvas);
+  color: var(--text-primary);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] [data-workspace-page='tools'] > .ios-workspace-bar {
+  z-index: 4;
+  background: var(--ios-canvas);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] [data-workspace-page='tools'] > .update-banner {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: var(--ios-visible-nav);
+  z-index: 5;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] [data-workspace-page='tools']:has(> .update-banner) .ios-workspace-hub-inner {
+  padding-block-end: calc(32px + 6lh);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] [data-workspace-page='tools'] .ios-workspace-tab[aria-current='page'] {
+  background: #e3e4e8;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark'] [data-workspace-page='tools'] .ios-workspace-tab[aria-current='page'] {
+  background: #3e3e40;
+}
+.ios-workspace-hub-inner {
+  max-inline-size: 560px;
+  margin-inline: auto;
+  padding: calc(env(safe-area-inset-top, 0px) + 8px)
+    max(20px, env(safe-area-inset-right, 0px)) 32px
+    max(20px, env(safe-area-inset-left, 0px));
+}
+.ios-workspace-hub-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block-end: 18px;
+}
+.ios-workspace-hub-heading h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -.03em;
+}
+.ios-workspace-hub-heading h1:focus { outline: 0; }
+.ios-workspace-hub-back {
+  inline-size: 44px;
+  block-size: 44px;
+  margin-inline-start: -4px;
+  background: var(--ios-neutral-fill);
+  color: var(--text-primary);
+}
+.ios-workspace-hub-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.ios-workspace-hub-row {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 9px;
+  inline-size: 100%;
+  min-block-size: 116px;
+  padding: 18px 19px 13px;
+  color: var(--text-primary);
+  background: var(--ios-elevated);
+  border: 1px solid var(--ios-paper-edge);
+  border-radius: 21px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 580;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.ios-workspace-hub-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 38px;
+  block-size: 38px;
+  border-radius: 12px;
+  color: var(--hub-mark, #515762);
+  background: var(--hub-mark-fill, #eaebee);
+}
+.ios-workspace-hub-row[data-tone='skills'] {
+  --hub-mark: #6138a9;
+  --hub-mark-fill: #eee7ff;
+}
+.ios-workspace-hub-row[data-tone='mcp'] {
+  --hub-mark: #176387;
+  --hub-mark-fill: #e2f1f9;
+}
+html[data-theme='dark'] .ios-workspace-hub-row[data-tone='settings'] {
+  --hub-mark: #d1d2d8;
+  --hub-mark-fill: #302f35;
+}
+html[data-theme='dark'] .ios-workspace-hub-row[data-tone='skills'] {
+  --hub-mark: #c5a8ff;
+  --hub-mark-fill: #33264b;
+}
+html[data-theme='dark'] .ios-workspace-hub-row[data-tone='mcp'] {
+  --hub-mark: #82cce9;
+  --hub-mark-fill: #183443;
+}
+.ios-workspace-hub-row:active { background: var(--ios-neutral-fill); }
+
+/* The history surface keeps the current conversation mounted and obscures
+   it across the viewport. The history list and the scrim can enter and leave
+   independently without shifting the transcript or the browser viewport. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] {
+  --history-duration: 205ms;
+  --history-motion: var(--history-duration) cubic-bezier(.2,.75,.22,1);
+  --history-scrim: rgb(250 250 250 / 94%);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark'] {
+  --history-scrim: rgb(0 0 0 / 94%);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-backdrop-native {
+  background: var(--history-scrim);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--history-motion), visibility 0s var(--history-duration);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-backdrop-native[data-open='true'] {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity var(--history-motion);
+}
+/* Keep a little depth without filtering and repainting the complete
+   transcript. Measured WebKit missed the animated interval with blur
+   applied to the conversation, even when the filter itself was static. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar.sidebar-native-drawer {
+  background: transparent;
+  border: 0;
+  width: calc(100% - 45px);
+  max-width: 390px;
+  opacity: 0;
+  transform: translateX(-17px);
+  box-shadow: none;
+  pointer-events: none;
+  transition: opacity var(--history-motion), transform var(--history-motion), visibility 0s var(--history-duration);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar.sidebar-native-drawer.open {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+  transition: opacity var(--history-motion), transform var(--history-motion);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .sidebar-top {
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 10px 20px;
+  min-height: calc(64px + env(safe-area-inset-top, 0px));
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .sidebar-brand {
+  font-size: 18px;
+  font-weight: 620;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .sidebar-top .mobile-only {
+  width: 44px;
+  height: 44px;
+  margin-inline-end: -38px;
+  background: var(--ios-neutral-fill);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .sidebar-scroll {
+  padding: 4px 12px 18px;
+  scrollbar-width: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer :is(.chat-group-label,.sidebar-section-head) {
+  padding: 4px 8px 6px;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .chat-item {
+  margin-bottom: 0;
+  border-radius: 11px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .chat-item-main {
+  min-height: 44px;
+  padding-inline: 8px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .chat-item-title {
+  font-size: 15px;
+  line-height: 1.35;
+  font-weight: 480;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .chat-row-actions-trigger svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .sidebar-native-drawer .chat-item:not(.active) .chat-row-actions-trigger:not(:is(:focus-visible,:active,[aria-expanded='true'],[aria-busy='true'])) {
+  opacity: .57;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .sidebar-footer {
+  background: transparent;
+  padding-inline: 26px 0;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .sidebar-native-utilities {
+  padding-inline: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] { --history-duration: 0ms; }
+}
+
+/* The model value is still announced in full. Leave room for a real native
+   level beside it instead of letting a long model name cover the control. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-trigger-btn { gap: 4px; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-level-prefix { display: none; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-trigger-level:not(.effort-trigger-status) {
+  max-width: 6em;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] :is(.effort-trigger-level, .effort-trigger-status) {
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: var(--ios-neutral-fill);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-backdrop {
+  inset: var(--app-vv-top, 0px) 0 auto;
+  height: var(--app-vh, 100dvh);
+  box-sizing: border-box;
+  padding: 10px 14px max(24px, min(14dvh, calc(var(--app-vh, 100dvh) * .22)));
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-stage {
+  max-height: 100%;
+  max-width: min(100%, 390px);
+  overflow-y: auto;
+  border-radius: 25px;
+}
+/* The quick picker is attached to the open keyboard, not a centered model
+   sheet. This geometry applies only while the composer remains its owner. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-backdrop[data-keyboard-quick='true'] {
+  padding-inline: 8px;
+  padding-bottom: 10px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-backdrop[data-keyboard-quick='true'] .effort-overlay-stage {
+  width: 100%;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-mobile-effort-view,
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-mobile-model-card {
+  padding: 10px 12px;
+  border: 1px solid var(--ios-paper-edge);
+  border-radius: 25px;
+  background: var(--ios-elevated);
+  box-shadow: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-label-row { margin-bottom: 8px; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-model-item,
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-mobile-back-btn { min-height: 44px; }
+
+.ios-workspace-sheet-card .ios-workspace-nested-head {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) 46px;
+  align-items: center;
+  padding-block: 2px 9px;
+  text-align: center;
+}
+.ios-workspace-sheet-card .ios-workspace-nested-head .ios-workspace-action {
+  color: var(--text-primary);
+}
+.ios-workspace-project-empty {
+  align-self: center;
+  color: var(--text-secondary);
+  text-align: center;
+  margin: 0 0 54px;
+}
+.ios-workspace-projects {
+  list-style: none;
+  margin: 0;
+  padding: 5px 0 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ios-workspace-projects li {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 46px;
+  min-block-size: 66px;
+}
+.ios-workspace-project-main {
+  min-height: 66px;
+  min-width: 0;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 6px;
+  border: 0;
+  border-radius: 14px;
+  color: var(--text-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 540;
+  text-align: start;
+}
+.ios-workspace-project-main:active { background: var(--ios-neutral-fill); }
+.ios-workspace-project-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 49px;
+  block-size: 49px;
+  border-radius: 14px;
+  background: var(--ios-neutral-fill);
+}
+.ios-workspace-project-text { min-width: 0; overflow-wrap: anywhere; }
+.ios-workspace-project-main:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .native-dialog[data-modal-surface='workspace'][open] {
+  justify-content: center;
+  align-items: flex-end;
+  padding: 0;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .native-dialog[data-modal-surface='workspace'] > .modal-card {
+  width: 100%;
+  max-width: min(100%, 660px);
+  max-height: min(100%, calc(var(--app-vh, 100dvh) - env(safe-area-inset-top) - 12px));
+  border: 0;
+  border-radius: 27px 27px 0 0;
+  background: var(--ios-elevated);
+  box-shadow: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-viewport-pinned='true']
+  .native-dialog[data-modal-surface='workspace'] > .modal-card {
+  max-height: var(--app-vh, 100dvh);
+  border-radius: 17px 17px 0 0;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .native-dialog[data-modal-surface='workspace'] .modal-head {
+  min-height: 56px;
+  padding: 7px 13px;
+  background: var(--ios-elevated);
+  border-color: var(--ios-paper-edge);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .native-dialog[data-modal-surface='workspace'] .modal-head h3 {
+  font-size: 17px;
+  letter-spacing: -.018em;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .native-dialog[data-modal-surface='workspace'] .modal-body {
+  min-height: 0;
+  padding-bottom: max(13px, calc(13px + env(safe-area-inset-bottom) - var(--app-vv-contraction, 0px)));
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .native-dialog[data-modal-surface='workspace'] .modal-head button[aria-label='閉じる'] {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+}
+
+/* Give ordinary Markdown tables the same canvas as the answer. Table
+   scrolling and copying remain explicit; interactive and artifact grids
+   have their own renderers and are not part of this layout. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .table-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .table-card .rich-block-head {
+  justify-content: flex-end;
+  padding: 0;
+  border-block-end: 0;
+  background: transparent;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .table-card .lang-pill {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .table-card .chip-btn {
+  min-block-size: 44px;
+  padding-inline: 9px;
+}
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .table-card .chip-btn {
+    position: relative;
+    background: transparent;
+    border-color: transparent;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .table-card .chip-btn::before {
+    content: '';
+    position: absolute;
+    inset: 8px 0;
+    border: 1px solid var(--ios-paper-edge);
+    border-radius: inherit;
+    pointer-events: none;
+  }
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .md-table-scroll,
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .md-table-scroll th {
+  background: transparent;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .md-table-scroll table {
+  font-size: 14px;
+  line-height: 1.45;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .md-table-scroll :is(th,td) {
+  border-inline-end: 0;
+  padding: 8px 10px 8px 0;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll .md-table-scroll tr > :last-child {
+  padding-inline-end: 0;
+}
+
+/* Keep short comparison tables readable inside a compact transcript. Wide data
+   tables still preserve unbroken column values and horizontal scrolling. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .messages-scroll .md-table-scroll table:not(:has(tr > :nth-child(3))) :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Quiet the compact, ordinary answer table without moving its rows.
+   Keep the collapsed stroke width even where the terminal rule is not painted.
+   Wide Markdown tables, interactive tables, and non-phone surfaces stay intact. */
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .assistant-markdown > .md-body > .table-card > .md-table-scroll >
+    table:has(thead > tr > :nth-child(2)):not(:has(tr > :nth-child(3))) :is(th,td) {
+    border-block-end-color: #2d2d2d;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .assistant-markdown > .md-body > .table-card > .md-table-scroll >
+    table:has(thead > tr > :nth-child(2)):not(:has(tr > :nth-child(3))) > tbody > tr:last-child > td {
+    border-block-end-color: transparent;
+  }
+}
+
+/* The native phone answer flows without a detached synthetic caret. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .assistant-markdown > .stream-cursor {
+  display: none;
+}
+
+/* Let the actual transcript paint through the resting phone chrome. Keep
+   expanded drafting and open overlays on their existing, shorter underlap.
+   Padding and negative margin cancel so the reading/tail position is unchanged. */
+@media (min-width: 375px) and (max-width: 430px) and (orientation: portrait) and (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true'])
+    .main-pane:not([data-workspace-page='tools']):has(> .content-stage > .chat-view > .messages-scroll .assistant-markdown):has(> .content-stage > .chat-view > .composer-dock .composer-box[data-composer-density='compact']):not(:has(> .content-stage > .chat-view :is(.rich-overlay-panel:not([hidden]), .composer-notice))) {
+    --transcript-floor-underlap: calc(var(--ios-visible-nav) + 58px);
+    --transcript-floor-tint: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--ios-canvas) 45%, transparent),
+      color-mix(in srgb, var(--ios-canvas) 29%, transparent) 72%,
+      color-mix(in srgb, var(--ios-canvas) 39%, transparent)
+    );
+
+    > .ios-workspace-bar {
+      background: color-mix(in srgb, var(--ios-canvas) 45%, transparent);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+    }
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true'])
+    .chat-view:has(> .messages-scroll > .messages-rail > .msg-row.assistant .assistant-markdown):not(:has(> .messages-scroll .rich-overlay-panel:not([hidden]))) {
+    --transcript-dock-underlap: var(--transcript-floor-underlap, 16px);
+
+    > .messages-scroll {
+      margin-block-end: calc(-1 * var(--transcript-dock-underlap));
+      padding-block-end: calc(24px + var(--transcript-dock-underlap));
+      scroll-padding-block-end: var(--transcript-dock-underlap);
+    }
+
+    > .composer-dock {
+      background: var(--transcript-floor-tint, linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--ios-canvas) 44%, transparent),
+        var(--ios-canvas) var(--transcript-dock-underlap)
+      ));
+    }
+
+    > .composer-dock .composer-box {
+      background: color-mix(in srgb, var(--ios-elevated) 88%, transparent);
+    }
+  }
+}

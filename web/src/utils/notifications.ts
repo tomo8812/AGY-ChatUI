@@ -52,11 +52,11 @@ function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
-async function getSwRegistration(): Promise<ServiceWorkerRegistration | null> {
+async function getSwRegistration(waitForActivation = true): Promise<ServiceWorkerRegistration | null> {
   if (mountedBeta || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   try {
     const existing = await navigator.serviceWorker.getRegistration();
-    if (existing?.active) return existing;
+    if (existing?.active || !waitForActivation) return existing ?? null;
 
     const ready = await Promise.race<ServiceWorkerRegistration | null>([
       navigator.serviceWorker.ready,
@@ -68,9 +68,9 @@ async function getSwRegistration(): Promise<ServiceWorkerRegistration | null> {
   }
 }
 
-export async function getActivePushSubscription(): Promise<PushSubscription | null> {
+export async function getActivePushSubscription(options: { waitForActivation?: boolean } = {}): Promise<PushSubscription | null> {
   if (!isPushSupported()) return null;
-  const reg = await getSwRegistration();
+  const reg = await getSwRegistration(options.waitForActivation);
   if (!reg || !reg.pushManager) return null;
   try {
     return await reg.pushManager.getSubscription();
@@ -209,7 +209,9 @@ export async function ensurePushSubscribed(): Promise<{
 }
 
 export async function unsubscribePushOnDevice(): Promise<void> {
-  const sub = await getActivePushSubscription();
+  // This is removal of an existing subscription, not registration.
+  // Do not wait for a new worker to activate on the logout path.
+  const sub = await getActivePushSubscription({ waitForActivation: false });
   if (!sub) return;
   try {
     await api.unsubscribePush(sub.endpoint);

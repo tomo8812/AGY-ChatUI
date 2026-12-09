@@ -1,10 +1,16 @@
+import { CHAT_TAIL_THRESHOLD_PX } from '../utils/transcriptScroll';
 import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
+import { animatePhoneSendHandoff, capturePhoneSendOrigin } from './phoneSendHandoff';
+import './desktop-turn-reading.css';
 import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { RenderBoundary } from './RenderBoundary';
-import React, { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { ReturnToLatestButton } from './ReturnToLatestButton';
+import { DesktopComposerHint } from './DesktopComposerHint';
+import { AnswerCopyButton } from './AnswerCopyButton';
 import { ApiError, api } from '../api/client';
 import { isBuiltinReadinessCode } from '../utils/builtinReadiness';
 import { hasFocusedInlineAnswerInput } from '../hooks/useVisualViewport';
@@ -38,6 +44,8 @@ import {
   ComposeIcon,
   CopyIcon,
   FileIcon,
+  GaugeIcon,
+  PaperclipIcon,
   FolderIcon,
   PlusIcon,
   RefreshIcon,
@@ -60,7 +68,34 @@ const LazyRichInlineBlock = lazy(() =>
   import('./shared-ui/RichInlineBlock').then((m) => ({ default: m.RichInlineBlock }))
 );
 
+function RichRendererCommitted({ onCommitted }: { onCommitted: () => void }) {
+  useLayoutEffect(onCommitted, [onCommitted]);
+  return null;
+}
+
 type ChatViewMessage = MessageRecord & { optimisticPop?: true };
+
+type TurnReadingMode = 'desktop' | 'phone';
+type DesktopTurnReading = {
+  mode: TurnReadingMode;
+  chatId: string | null;
+  draftResetToken: number;
+  createdChatId?: string;
+  priorKeys: Set<string>;
+  key?: string;
+};
+
+type PromptReadingLease = {
+  abandon: () => void;
+  bindDestination: (chatId: string) => void;
+};
+
+function isPhoneTurnReadingLayout() {
+  const root = document.documentElement;
+  return root.dataset.layoutMode === 'mobile' && root.dataset.deviceClass === 'mobile-touch' &&
+    window.matchMedia('(min-width: 375px) and (max-width: 430px) and (orientation: portrait)').matches &&
+    (window.visualViewport?.scale ?? 1) <= 1.02;
+}
 
 function getMessageKey(message: MessageRecord): string {
   return message.clientMessageId ? `cm:${message.clientMessageId}` : message.id;
@@ -84,6 +119,7 @@ const STOP_FEEDBACK: Record<StopNotice['phase'], string> = {
 };
 
 interface ChatViewProps {
+  transcriptFindOpen?: boolean;
   chat: ChatRecord | null;
   // Empty chats can be selected before they appear in the sidebar records.
   composerChatId: string | null;
@@ -109,6 +145,7 @@ interface ChatViewProps {
   draftResetToken?: number;
   deletedDraftChats?: ReadonlySet<string>;
   isDraftChat?: boolean;
+  initialLinkedChatPending?: boolean;
   chatLoadError?: string | null;
   sessionRestoreError?: SessionRestoreErrorInfo | null;
   builtinReadinessError?: BuiltinReadinessErrorInfo | null;
@@ -151,22 +188,70 @@ interface ChatViewProps {
   }) => Promise<void> | void;
 }
 
-const CHAT_TAIL_THRESHOLD_PX = 24;
 const READER_SCROLL_INTENT_MS = 350;
+const DESKTOP_RETURN_TO_LATEST_MS = 240;
+const PHONE_RETURN_TO_LATEST_MS = 360;
 function readTranscriptScroll(el: HTMLElement) {
   return { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
 }
-function childCanScrollUp(target: EventTarget | null, rail: HTMLElement) {
+function paintDesktopReadingEdges(el: HTMLElement, geometry?: ReturnType<typeof readTranscriptScroll>) {
+  if (el.ownerDocument.documentElement.dataset.layoutMode !== 'desktop') return;
+  const { top, height, viewport } = geometry ?? readTranscriptScroll(el);
+  const above = top > 12;
+  const below = height - top - viewport > 12;
+  const edges = above && below ? 'top bottom' : above ? 'top' : below ? 'bottom' : '';
+  if (el.dataset.readingEdges !== edges) el.dataset.readingEdges = edges;
+}
+function childCanScrollInDirection(target: EventTarget | null, rail: HTMLElement, upward = true) {
   for (let el = target instanceof HTMLElement ? target : target instanceof Element ? target.parentElement : null;
     el && el !== rail; el = el.parentElement) {
-    if (el.scrollTop > 0 && /^(auto|scroll|overlay)$/.test(window.getComputedStyle(el).overflowY)) return true;
+    const hasRoom = upward ? el.scrollTop > 0 : el.scrollHeight - el.clientHeight - el.scrollTop > 1;
+    if (hasRoom && /^(auto|scroll|overlay)$/.test(window.getComputedStyle(el).overflowY)) return true;
   }
   return false;
+}
+
+function readCopyViewport() {
+  const viewport = window.visualViewport;
+  const left = viewport?.offsetLeft ?? 0;
+  const top = viewport?.offsetTop ?? 0;
+  const right = left + (viewport?.width ?? window.innerWidth);
+  const bottom = top + (viewport?.height ?? window.innerHeight);
+  return { left, top, right, bottom, key: [left, top, right, bottom].join(':') };
+}
+
+interface TouchCopyReader {
+  chatId: string | undefined;
+  composerChatId: string | null;
+  rail: HTMLElement;
+  viewportKey: string;
+  scrollTop: number | null;
+  upwardInput: { top: number; height: number; viewportKey: string; viewport: number; at: number } | null;
+  departedTail: boolean;
+  lastReaderIntent: number;
+  interveningReaderAction: boolean;
+  resized: boolean;
+}
+
+
+// WebKit can deliver the scroll event, or its final PageUp position, after
+// an expensive paint. A same-geometry movement is still the key's result;
+// only allow concurrent content growth inside the usual input window.
+function observeTouchCopyDeparture(reader: TouchCopyReader, current: ReturnType<typeof readTranscriptScroll>) {
+  const input = reader.upwardInput;
+  if (input && current.height - current.top - current.viewport > CHAT_TAIL_THRESHOLD_PX &&
+      current.top < input.top - 1 && current.viewport === input.viewport &&
+      readCopyViewport().key === input.viewportKey &&
+      (current.height === input.height ||
+        (current.height > input.height && performance.now() - input.at <= READER_SCROLL_INTENT_MS))) {
+    reader.departedTail = true;
+  }
 }
 
 interface LongPressMenuState {
   copy: () => Promise<void>;
   messageKey: string;
+  chatId: string | undefined;
   source: HTMLElement;
   alignEnd: boolean;
   isTouch: boolean;
@@ -189,7 +274,9 @@ const ContextUsageControl: React.FC<{
   contextUsage?: { used: number; size: number } | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}> = React.memo(({ contextUsage, open, onOpenChange }) => {
+  showTrigger: boolean;
+  onCloseByEscape: () => void;
+}> = React.memo(({ contextUsage, open, onOpenChange, showTrigger, onCloseByEscape }) => {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -226,6 +313,7 @@ const ContextUsageControl: React.FC<{
       if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         onOpenChange(false);
+        onCloseByEscape();
       }
     };
     document.addEventListener('pointerdown', onPointerDown, true);
@@ -234,11 +322,11 @@ const ContextUsageControl: React.FC<{
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onOpenChange]);
+  }, [open, onOpenChange, onCloseByEscape]);
 
   return (
     <>
-      <button
+      {showTrigger && <button
         ref={triggerRef}
         type="button"
         className={`context-ring-btn ${toneClass} ${open ? 'active' : ''}`}
@@ -278,7 +366,7 @@ const ContextUsageControl: React.FC<{
             transform="rotate(-90 12 12)"
           />
         </svg>
-      </button>
+      </button>}
 
       {open && (
         <div ref={popoverRef} className="context-popover" role="dialog" aria-label="コンテキスト利用量">
@@ -1256,7 +1344,18 @@ const ElicitationCard: React.FC<{
   );
 });
 
-const NATIVE_MESSAGE_GESTURE_SELECTOR = 'button, a, input, textarea, select, summary, pre, code, img, [contenteditable]';
+// Controls may own their pointer gesture without being a native HTML control.
+const NATIVE_MESSAGE_GESTURE_SELECTOR = 'button, a, input, textarea, select, summary, pre, code, img, [contenteditable], [role="button"], [data-message-gesture-owner]';
+
+// A table that fits still behaves like message text. Scope native scrolling
+// to explicit viewports and measure live overflow after rotation or reflow.
+function hasOwnedMessageGesture(target: Element | null) {
+  if (target?.closest(NATIVE_MESSAGE_GESTURE_SELECTOR)) return true;
+  const viewport = target?.closest<HTMLElement>('[data-message-scroll-axes]');
+  if (!viewport) return false;
+  return viewport.scrollWidth > viewport.clientWidth + 1
+    || viewport.dataset.messageScrollAxes === 'both' && viewport.scrollHeight > viewport.clientHeight + 1;
+}
 
 const MessageRow: React.FC<{
   msg: ChatViewMessage;
@@ -1269,6 +1368,7 @@ const MessageRow: React.FC<{
   msgArtifacts: ArtifactRecord[];
   isCopyTarget: boolean;
   hapticEnabled: boolean;
+  desktopLayout: boolean;
   onOpenArtifact: (artifact: ArtifactRecord) => void;
   onOpenAttachment: (att: AttachmentRef) => void;
   onPermissionUpdated: (perm: PendingPermissionRecord) => void;
@@ -1290,6 +1390,7 @@ const MessageRow: React.FC<{
     msgArtifacts,
     isCopyTarget,
     hapticEnabled,
+    desktopLayout,
     onOpenArtifact,
     onOpenAttachment,
     onPermissionUpdated,
@@ -1305,6 +1406,7 @@ const MessageRow: React.FC<{
     const messageCopyTimerRef = useRef<number | undefined>(undefined);
     const [isTouchPress, setIsTouchPress] = useState(false);
     const longPressTimerRef = useRef<number | null>(null);
+    const cleanupAdditionalTouchRef = useRef<(() => void) | null>(null);
     const longPressStartRef = useRef<{
       x: number;
       y: number;
@@ -1313,6 +1415,14 @@ const MessageRow: React.FC<{
     } | null>(null);
     const suppressContextUntilRef = useRef<number>(0);
 
+    // The final text and run-finished event can be batched in one render.
+    // Remember an observed live message here, even before it has any text.
+    // A previously completed message loaded from history is never replayed.
+    const observedStreamId = useRef<string | null>(null);
+    useLayoutEffect(() => {
+      if (msg.status === 'streaming') observedStreamId.current = msg.id;
+    }, [msg.id, msg.status]);
+    const streamedInView = msg.status === 'streaming' || observedStreamId.current === msg.id;
     const { blocks, answer, hasCurrentAnswer } = useMemo(() => getMessageActivity(msg), [msg]);
     const isWorking = msg.status === 'streaming' && !syncNotice &&
       (!hasCurrentAnswer || blocks.some(block => block.kind === 'tools' && block.tools.some(toolIsActive)));
@@ -1342,6 +1452,14 @@ const MessageRow: React.FC<{
     const activityLabel = syncNotice ? '作業の履歴' : isWorking ? '作業中' : '作業の履歴';
     const messageKey = getMessageKey(msg);
     const isUserMessage = msg.role === 'user';
+    const userBubbleRef = useRef<HTMLDivElement>(null);
+    const phoneSendCandidate = isUserMessage && !!msg.optimisticPop && msg.attachments.length === 0;
+    const startedAsOptimistic = useRef(msg.id.startsWith('optimistic-'));
+    useLayoutEffect(() => {
+      const bubble = userBubbleRef.current;
+      if (!bubble || !phoneSendCandidate || !startedAsOptimistic.current) return;
+      return animatePhoneSendHandoff(bubble, msg.contentText, msg.chatId);
+    }, [messageKey, msg.contentText, msg.chatId, phoneSendCandidate]);
 
     const clearLongPress = useCallback(() => {
       if (longPressTimerRef.current !== null) {
@@ -1349,9 +1467,14 @@ const MessageRow: React.FC<{
         longPressTimerRef.current = null;
       }
       longPressStartRef.current = null;
+      cleanupAdditionalTouchRef.current?.();
+      cleanupAdditionalTouchRef.current = null;
     }, []);
 
-    useEffect(() => clearLongPress, [clearLongPress]);
+    useLayoutEffect(() => {
+      setIsTouchPress(false);
+      return clearLongPress;
+    }, [clearLongPress, chatId, messageKey]);
 
     const finishLongPress = useCallback(() => {
       clearLongPress();
@@ -1369,6 +1492,20 @@ const MessageRow: React.FC<{
       }).join('').trim();
     }, [interactiveUi, msg.status]);
 
+    const copyText = isUserMessage ? msg.contentText : answer;
+    const readCopyText = useCallback(() => isUserMessage ? copyText : formatAssistantCopy(copyText),
+      [copyText, formatAssistantCopy, isUserMessage]);
+    const committedCopy = useRef<{ chatId: string | undefined; messageKey: string; read: () => string } | null>(null);
+    useLayoutEffect(() => {
+      committedCopy.current = { chatId, messageKey, read: readCopyText };
+      return () => { committedCopy.current = null; };
+    }, [chatId, messageKey, readCopyText]);
+    const readSameMessageCopy = useCallback((source: HTMLElement) => {
+      const current = committedCopy.current;
+      return source.isConnected && current && current.chatId === chatId && current.messageKey === messageKey
+        ? current.read() : '';
+    }, [chatId, messageKey]);
+
     useEffect(() => () => {
       messageCopyAttemptRef.current += 1;
       window.clearTimeout(messageCopyTimerRef.current);
@@ -1384,42 +1521,64 @@ const MessageRow: React.FC<{
       if (ok) messageCopyTimerRef.current = window.setTimeout(() => setMessageCopyStatus('idle'), 1600);
     }, []);
 
+    const copyStatusAnnouncement = (
+      <span className="chat-shell-screen-reader-text" role="status" aria-atomic="true">
+        {messageCopyStatus === 'copied' && (isUserMessage ? 'メッセージをコピーしました。' : '回答をコピーしました。')}
+      </span>
+    );
     const copyFailure = messageCopyStatus === 'failed' && (
       <div className="muted-xs" role="alert">
         {isUserMessage ? 'メッセージ' : '回答'}をクリップボードにコピーできませんでした。ブラウザの許可を確認するか、本文を選択してコピーしてください。
       </div>
     );
 
-    const createLongPressHandlers = useCallback(
-      (textToCopy: string, transform?: (text: string) => string) => ({
+    const hasCopyText = Boolean(copyText.trim());
+    const longPressHandlers = useMemo(
+      () => ({
         onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
-          if (!textToCopy || (e.pointerType === 'mouse' && e.button !== 0)) return;
+          // A held mouse button can be the start of a native text selection.
+          // Reserve the custom long-press menu for touch and pen gestures.
+          const isTouch = e.pointerType === 'touch';
+          if (!isUserMessage || !hasCopyText || e.pointerType === 'mouse' || (isTouch && !e.isPrimary)) return;
           const target = e.target instanceof Element ? e.target : null;
-          if (target?.closest(NATIVE_MESSAGE_GESTURE_SELECTOR)) {
+          if (hasOwnedMessageGesture(target)) {
             return;
           }
           clearLongPress();
           const source = e.currentTarget;
           const startX = e.clientX;
           const startY = e.clientY;
-          const isTouch = e.pointerType === 'touch';
+          const pointerId = e.pointerId;
           setIsTouchPress(isTouch);
-          longPressStartRef.current = { x: startX, y: startY, pointerId: e.pointerId, isTouch };
+          longPressStartRef.current = { x: startX, y: startY, pointerId, isTouch };
+          if (isTouch) {
+            // A second finger can land on a different row or an independent
+            // widget. Observe it only while this first press can open Copy.
+            const ownerDocument = source.ownerDocument;
+            const additionalTouch = (event: PointerEvent) => {
+              if (event.pointerType === 'touch' && event.pointerId !== pointerId) finishLongPress();
+            };
+            ownerDocument.addEventListener('pointerdown', additionalTouch, true);
+            cleanupAdditionalTouchRef.current = () => ownerDocument.removeEventListener('pointerdown', additionalTouch, true);
+          }
           longPressTimerRef.current = window.setTimeout(() => {
-            longPressTimerRef.current = null;
-            longPressStartRef.current = null;
-            setIsTouchPress(false);
+            finishLongPress();
+            if (!readSameMessageCopy(source).trim()) return;
             const selection = window.getSelection();
             if (isTouch) {
               selection?.removeAllRanges();
             } else if (selection?.toString().trim()) {
               return;
             }
-            const visibleCopy = transform ? transform(textToCopy) : textToCopy;
-            if (!visibleCopy) return;
             suppressContextUntilRef.current = Date.now() + 500;
             onOpenLongPressMenu({
-              copy: () => copyMessage(visibleCopy),
+              // The prompt may be reconciled after sending. Resolve the same
+              // rendered message at selection time, never a replacement row.
+              copy: async () => {
+                const visibleCopy = readSameMessageCopy(source);
+                if (visibleCopy.trim()) await copyMessage(visibleCopy);
+              },
+              chatId,
               messageKey,
               source,
               alignEnd: isUserMessage,
@@ -1439,23 +1598,23 @@ const MessageRow: React.FC<{
         onPointerLeave: finishLongPress,
         onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
           const target = e.target instanceof Element ? e.target : null;
-          if (!textToCopy || target?.closest(NATIVE_MESSAGE_GESTURE_SELECTOR)) return;
+          if (!isUserMessage || !hasCopyText || hasOwnedMessageGesture(target)) return;
           const isTouchMenu =
             longPressStartRef.current?.isTouch ||
             ('pointerType' in e.nativeEvent && e.nativeEvent.pointerType === 'touch');
           if (isTouchMenu || Date.now() < suppressContextUntilRef.current) e.preventDefault();
         },
       }),
-      [clearLongPress, copyMessage, finishLongPress, hapticEnabled, isUserMessage, messageKey, onOpenLongPressMenu]
+      [chatId, clearLongPress, copyMessage, finishLongPress, hasCopyText, isUserMessage, messageKey, onOpenLongPressMenu, readSameMessageCopy]
     );
 
     if (isUserMessage) {
-      const userLongPress = createLongPressHandlers(msg.contentText);
       return (
-        <div className="msg-row user">
+        <div className="msg-row user" data-transcript-message={messageKey}>
           <div
+            ref={userBubbleRef}
             className={`user-bubble${isTouchPress ? ' is-touch-copy-press' : ''}${msg.optimisticPop ? ' pop-in' : ''}${isCopyTarget ? ' is-copy-target' : ''}`}
-            {...userLongPress}
+            {...longPressHandlers}
           >
             {msg.attachments.length > 0 && (
               <div className="att-chip-row">
@@ -1473,7 +1632,8 @@ const MessageRow: React.FC<{
               </div>
             )}
 
-            {msg.contentText && <div className="user-text">{msg.contentText}</div>}
+            {msg.contentText && <div className="user-text" data-transcript-find-body>{msg.contentText}</div>}
+            {copyStatusAnnouncement}
             {copyFailure}
             {msg.status === 'error' && (
               <div className="error-box" data-undelivered-message="true">
@@ -1486,14 +1646,10 @@ const MessageRow: React.FC<{
       );
     }
 
-    const assistantText = answer || msg.contentText;
-    const assistantLongPress = createLongPressHandlers(assistantText, formatAssistantCopy);
-
     return (
-      <div className="msg-row assistant">
+      <div className="msg-row assistant" data-transcript-message={messageKey}>
         <div
-          className={`assistant-body${isTouchPress ? ' is-touch-copy-press' : ''}${isCopyTarget ? ' is-copy-target' : ''}`}
-          {...assistantLongPress}
+          className="assistant-body"
         >
           {msg.status === 'queued' && (
             <div className="queue-status-pill">
@@ -1502,6 +1658,8 @@ const MessageRow: React.FC<{
             </div>
           )}
 
+          {(blocks.length > 0 || shownProgress) && <div className="message-progress-region"
+            data-quiet-preview={shownProgress && !failedTool && !syncNotice ? '' : undefined}>
           {blocks.length > 0 && (
             <details className="message-activity" open={activityOpen}>
               <summary className="activity-summary" onClick={(event) => {
@@ -1511,7 +1669,7 @@ const MessageRow: React.FC<{
                 if (!activityOpen) setActivityWasOpened(true);
               }}>
                 {isWorking ? <span className="owui-tool-spinner" aria-hidden="true" /> : <SparklesIcon size={15} />}
-                <span>{activityLabel}{failedTool ? '（失敗した操作あり）' : ''}</span>
+                <span className="activity-summary-label">{activityLabel}{failedTool ? '（失敗した操作あり）' : ''}</span>
                 <ChevronIcon size={13} dir="right" className="activity-chevron" />
               </summary>
               {activityWasOpened && <div className="activity-timeline">
@@ -1550,6 +1708,8 @@ const MessageRow: React.FC<{
                 messageStatus={msg.status} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError} />
             </div>
           )}
+
+          </div>}
 
           {msg.sessionMessages && msg.sessionMessages.length > 0 && (
             <div className="owui-tools-list" aria-label="セッション間メッセージ">
@@ -1594,11 +1754,14 @@ const MessageRow: React.FC<{
           ))}
 
           {answer ? (
-            <div className="assistant-markdown">
+            <div className="assistant-markdown" data-transcript-find-body>
               <MarkdownContent
                 content={answer}
+                animateLiveParagraphs
+                allowMermaidFullscreen
                 chatId={chatId}
                 messageStatus={msg.status}
+                streamedInView={streamedInView}
                 interactiveUi={interactiveUi}
                 onOpenArtifact={onOpenArtifact}
                 onResolveError={onResolveError}
@@ -1606,9 +1769,7 @@ const MessageRow: React.FC<{
               {msg.status === 'streaming' && hasCurrentAnswer && !syncNotice && <span className="stream-cursor" />}
             </div>
           ) : msg.status === 'streaming' && blocks.length === 0 && !syncNotice ? (
-            <div className="streaming-placeholder" role="status">
-              <span className="pulse-dot" aria-hidden="true" /> 応答を生成中…
-            </div>
+            <span className="chat-stream-announcement" role="status">応答を生成中…</span>
           ) : null}
 
           {syncNotice && <div className="muted-sm" role="status">{syncNotice}</div>}
@@ -1660,21 +1821,18 @@ const MessageRow: React.FC<{
             </div>
           )}
 
-          {answer && msg.status !== 'streaming' && msg.status !== 'queued' && (
-            <div className="msg-actions">
-              <button
-                type="button"
-                className={`msg-action-icon-btn${messageCopyStatus === 'copied' ? ' copied' : ''}`}
-                onClick={() => void copyMessage(formatAssistantCopy(answer))}
-                aria-label="回答をコピー"
-                title={messageCopyStatus === 'copied' ? 'コピー済' : '回答をコピー'}
-              >
-                {messageCopyStatus === 'copied' ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
-              </button>
+          {hasCopyText && msg.status !== 'streaming' && msg.status !== 'queued' && (
+            <div className="msg-actions" data-chart-copy-defer={msg.status === 'completed' ? '' : undefined}>
+              <AnswerCopyButton desktop={desktopLayout} status={messageCopyStatus}
+                onCopy={() => {
+                  const visibleCopy = readCopyText();
+                  if (visibleCopy.trim()) void copyMessage(visibleCopy);
+                }}
+              />
               {copyFailure}
             </div>
           )}
-          {(!answer || msg.status === 'streaming' || msg.status === 'queued') && copyFailure}
+          {copyStatusAnnouncement}
         </div>
       </div>
     );
@@ -1699,6 +1857,7 @@ interface ChatComposerProps {
   draftProjectId?: string | null;
   chatId?: string;
   isDraftChat?: boolean;
+  hasLoadedThreadHistory: boolean;
   actionError?: string | null;
   optionChangeError?: string;
   onDismissOptionChangeError?: () => void;
@@ -1743,7 +1902,69 @@ interface ChatComposerProps {
   onCancelRun: (runId: string) => Promise<void>;
   onOpenSkills?: () => void;
   jumpToLatest?: () => void;
-  onPromptSubmitting?: () => void;
+  onPromptSubmitting?: (ordinary: boolean) => void | PromptReadingLease;
+}
+
+interface DesktopDraftMeasurement {
+  wrap: boolean;
+  contentHeight: number;
+}
+
+function measureDesktopDraft(
+  input: HTMLTextAreaElement,
+  form: HTMLFormElement,
+  forceStack: boolean,
+): DesktopDraftMeasurement {
+  // Never shrink the live textarea for a measurement. WebKit can clamp the
+  // transcript's scroll position during that intermediate flex layout even
+  // when we restore the textarea before painting. The probe uses the same
+  // width and CSS but does not participate in document layout or focus.
+  const probe = document.createElement('div');
+  probe.className = 'composer-box';
+  probe.setAttribute('aria-hidden', 'true');
+  probe.inert = true;
+  probe.style.cssText = 'position:fixed;inset:0 auto auto 0;visibility:hidden;pointer-events:none;overflow:hidden';
+  probe.style.width = `${form.getBoundingClientRect().width}px`;
+  const measuringInput = document.createElement('textarea');
+  measuringInput.rows = 1;
+  measuringInput.style.height = '0px';
+  measuringInput.value = input.value;
+  probe.append(measuringInput);
+  const hardWrap = input.value.includes('\n');
+  if (!forceStack && !hardWrap) {
+    const toolbar = form.querySelector('.composer-toolbar')?.cloneNode(true) as HTMLElement | undefined;
+    if (toolbar) {
+      toolbar.querySelectorAll('.composer-editor-size, .context-popover, .chat-shell-composer-action-list').forEach(el => el.remove());
+      toolbar.querySelectorAll('[id],[autofocus]').forEach(el => {
+        el.removeAttribute('id');
+        el.removeAttribute('autofocus');
+      });
+      probe.append(toolbar);
+    }
+  }
+  document.body.append(probe);
+  try {
+    let wrap = hardWrap;
+    if (!forceStack && !hardWrap) {
+      probe.dataset.composerDensity = 'compact';
+      const trailing = probe.querySelector<HTMLElement>('.composer-toolbar-right');
+      const lineHeight = parseFloat(getComputedStyle(measuringInput).lineHeight);
+      wrap = measuringInput.clientWidth < 96 || measuringInput.scrollHeight > Math.ceil(lineHeight) + 1 ||
+        Boolean(trailing && trailing.scrollWidth > trailing.clientWidth + 1);
+    }
+    probe.dataset.composerDensity = form.dataset.composerDensity!;
+    return { wrap, contentHeight: measuringInput.scrollHeight };
+  } finally {
+    probe.remove();
+  }
+}
+
+const hasDesktopComposerLayout = () => document.documentElement.dataset.layoutMode === 'desktop';
+
+function subscribeComposerLayout(callback: () => void) {
+  const observer = new MutationObserver(callback);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode'] });
+  return () => observer.disconnect();
 }
 
 const ChatComposer = React.memo(
@@ -1754,6 +1975,7 @@ const ChatComposer = React.memo(
         ownerId,
         draftProjectId,
         isDraftChat = false,
+        hasLoadedThreadHistory,
         actionError,
         optionChangeError,
         onDismissOptionChangeError,
@@ -1808,22 +2030,40 @@ const ChatComposer = React.memo(
       const [stagedAttachments, setStagedAttachments] = useState<AttachmentRef[]>(
         () => draftsByChat.get(draftKey)?.attachments ?? []
       );
+      const [expandedEditorKey, setExpandedEditorKey] = useState<string | null>(null);
       const [uploading, setUploading] = useState(false);
       const [sending, setSending] = useState(false);
+      const [composing, setComposing] = useState(false);
+      const composingRef = useRef(false);
+      const updateComposition = useCallback((next: boolean) => {
+        composingRef.current = next;
+        setComposing(next);
+      }, []);
       const [retryingPrompt, setRetryingPrompt] = useState<string | null>(null);
       const [uiNotice, setUiNotice] = useState<string | null>(null);
       const [browsingSkills, setBrowsingSkills] = useState(false);
       const [slashDismissed, setSlashDismissed] = useState(false);
       const [slashActiveIdx, setSlashActiveIdx] = useState(0);
       const [contextOpen, setContextOpen] = useState(false);
+      const pickerScope = chatId ?? `draft:${draftResetToken}`;
+      const [openPickerScope, setOpenPickerScope] = useState<string | null>(null);
+      const pickerAvailable = effortOptions.length > 0 || modelOptions.length > 0;
+      const showPicker = pickerAvailable || Boolean(currentModelValue || currentEffortValue || chatId);
+      const pickerOpen = pickerAvailable && openPickerScope === pickerScope;
 
       const fileInputRef = useRef<HTMLInputElement>(null);
       const textareaRef = useRef<HTMLTextAreaElement>(null);
       const composerInnerRef = useRef<HTMLDivElement>(null);
       const slashListRef = useRef<HTMLDivElement>(null);
+      const slashTriggerRef = useRef<HTMLButtonElement>(null);
+      const composerActionsPanelRef = useRef<HTMLDivElement>(null);
+      const composerActionsId = useId();
+      const [composerActionsKey, setComposerActionsKey] = useState<string | null>(null);
+      const slashPaletteRef = useRef<HTMLDivElement>(null);
       const prevDraftKeyRef = useRef<string>(draftKey);
       const prevDraftProjectIdRef = useRef(draftProjectId);
       const pendingDraftKeyRef = useRef<string | null>(null);
+      const pendingSendDraftTokenRef = useRef<number | null>(null);
       const currentDraftKeyRef = useRef<string>(draftKey);
       currentDraftKeyRef.current = draftKey;
       const deletedDraftChatsRef = useRef(deletedDraftChats);
@@ -1877,6 +2117,7 @@ const ChatComposer = React.memo(
 
         // When a brand-new draft chat is materialized on file upload, preserve current draft under the new ID
         if (prevKey === '__new__' && isDraftChat && !pendingUploadRef.current?.detachedDraft) {
+          setExpandedEditorKey(previous => previous === prevKey ? draftKey : previous);
           if (pendingUploadRef.current?.targetId === draftKey) pendingUploadRef.current.adopted = true;
           if (pendingDraftKeyRef.current === prevKey) pendingDraftKeyRef.current = draftKey;
           saveDraft('__new__');
@@ -1901,6 +2142,10 @@ const ChatComposer = React.memo(
           return;
         }
 
+        // An independent chat owns a different draft, even if WebKit
+        // did not deliver compositionend when the old input was left.
+        setExpandedEditorKey(null);
+        if (composingRef.current) updateComposition(false);
         if (prevKey === '__new__' && detachNewUploadDraft()) {
           // The upload still owns this composer even before its chat ID is allocated.
         } else if (!deletedDraftChats?.has(prevKey) && (inputTextRef.current || stagedAttachmentsRef.current.length > 0)) {
@@ -1923,7 +2168,7 @@ const ChatComposer = React.memo(
         setUiNotice(null);
         setSlashDismissed(false);
         setBrowsingSkills(false);
-      }, [draftKey, isDraftChat, deletedDraftChats, detachNewUploadDraft, saveDraft]);
+      }, [draftKey, isDraftChat, deletedDraftChats, detachNewUploadDraft, saveDraft, updateComposition]);
 
       const lastDraftResetToken = useRef(draftResetToken);
       const currentDraftResetTokenRef = useRef(draftResetToken);
@@ -1932,6 +2177,8 @@ const ChatComposer = React.memo(
         if (draftResetToken === lastDraftResetToken.current) return;
         lastDraftResetToken.current = draftResetToken;
         if (draftKey !== '__new__') return;
+        setExpandedEditorKey(null);
+        if (composingRef.current) updateComposition(false);
         detachNewUploadDraft();
         saveDraft('__new__');
         recoveryEventIdRef.current = undefined;
@@ -1944,7 +2191,7 @@ const ChatComposer = React.memo(
         setSlashDismissed(false);
         setBrowsingSkills(false);
         textareaRef.current?.focus();
-      }, [draftResetToken, draftKey, detachNewUploadDraft, saveDraft]);
+      }, [draftResetToken, draftKey, detachNewUploadDraft, saveDraft, updateComposition]);
 
       useEffect(() => {
         if (!externalDraftCommand) return;
@@ -1991,26 +2238,6 @@ const ChatComposer = React.memo(
         );
         onDraftChange?.(activeDraft || offChatDraft || sending || uploading);
       }, [draftKey, draftProjectId, inputText, stagedAttachments, sending, uploading, deletedDraftChats, onDraftChange, saveDraft]);
-
-      // Auto-resize composer textarea (bounded on compact mobile viewports so toolbar stays reachable)
-      useLayoutEffect(() => {
-        const el = textareaRef.current;
-        if (!el) return;
-        const viewport = window.visualViewport;
-        const resizeTextarea = () => {
-          const viewportHeight = viewport?.height ?? window.innerHeight;
-          const maxHeight = Math.min(180, Math.max(68, Math.floor(viewportHeight * 0.22)));
-          el.style.height = 'auto';
-          el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
-        };
-        resizeTextarea();
-        window.addEventListener('resize', resizeTextarea);
-        viewport?.addEventListener('resize', resizeTextarea);
-        return () => {
-          window.removeEventListener('resize', resizeTextarea);
-          viewport?.removeEventListener('resize', resizeTextarea);
-        };
-      }, [inputText]);
 
       const handleFilesSelected = useCallback(
         async (files: File[]) => {
@@ -2081,12 +2308,68 @@ const ChatComposer = React.memo(
 
       const slashMatch = /^\/([a-zA-Z0-9_-]*)$/.exec(inputText.normalize('NFKC'));
       const slashQuery = slashMatch && !browsingSkills ? slashMatch[1].toLowerCase() : '';
-      const slashOpen = !contextOpen && (browsingSkills || (Boolean(slashMatch) && !slashDismissed));
+      // The quick effort picker can keep the textarea focused; it owns Tab
+      // until it closes, so the hidden slash palette must not accept a command.
+      const slashOpen = !contextOpen && !pickerOpen && (browsingSkills || (Boolean(slashMatch) && !slashDismissed));
 
       const closeSlash = useCallback(() => {
         setBrowsingSkills(false);
         setSlashDismissed(true);
       }, []);
+
+      // Toolbar/palette focus does not go through the textarea's slash handler.
+      // Keep focus and Escape local; let Tab leave without rewriting the draft.
+      const belongsToSlash = (target: EventTarget | null) =>
+        target instanceof Node &&
+        (slashPaletteRef.current?.contains(target) || slashTriggerRef.current?.contains(target));
+      const handleSlashBlur = (event: React.FocusEvent) => {
+        const target = event.relatedTarget;
+        // A native modal makes the palette inert and owns focus temporarily.
+        // Keep the original node mounted so native close can restore it.
+        if (target instanceof Element && target.closest('dialog[open]')) return;
+        if (slashOpen && target && !belongsToSlash(target)) closeSlash();
+      };
+      const canHandleSlashKey = (event: React.KeyboardEvent) =>
+        !event.defaultPrevented && !composingRef.current &&
+        !event.nativeEvent.isComposing && event.keyCode !== 229;
+      const focusSlashOption = (list: HTMLDivElement, item: HTMLButtonElement) => {
+        const top = item.offsetTop;
+        list.scrollTop = Math.max(top + item.offsetHeight - list.clientHeight, Math.min(list.scrollTop, top));
+        item.focus({ preventScroll: true });
+      };
+      const handleSlashSurfaceKeyDown = (event: React.KeyboardEvent) => {
+        if (!slashOpen || !canHandleSlashKey(event)) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeSlash();
+          slashTriggerRef.current?.focus({ preventScroll: true });
+          return;
+        }
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const list = slashListRef.current;
+        const choices = list ? Array.from(list.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)')) : [];
+        const index = choices.findIndex(choice => choice === event.target);
+        if (list && index >= 0) {
+          const count = choices.length;
+          const next = event.key === 'ArrowDown' ? (index + 1) % count
+            : event.key === 'ArrowUp' ? (index + count - 1) % count
+            : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : -1;
+          if (next < 0) return;
+          event.preventDefault();
+          focusSlashOption(list, choices[next]);
+        } else if (event.target === slashTriggerRef.current &&
+            (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+          const item = event.key === 'ArrowDown' ? choices[0] : choices[choices.length - 1];
+          const fallback = slashPaletteRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+          if (list && item) {
+            event.preventDefault();
+            focusSlashOption(list, item);
+          } else if (fallback) {
+            event.preventDefault();
+            fallback.focus({ preventScroll: true });
+          }
+        }
+      };
 
       const handleContextOpenChange = useCallback((open: boolean) => {
         if (open) closeSlash();
@@ -2139,9 +2422,13 @@ const ChatComposer = React.memo(
         upload.targetId === draftKey || (draftKey === '__new__' && upload.startsInNew && !upload.adopted && !upload.detachedDraft)
       ));
       const configBusy = sending || uploadingHere || isRunBusy;
-      const canSend = !(sending || uploadingHere || optionChangePending || (!inputText.trim() && stagedAttachments.length === 0));
+      const canSend = !(sending || composing || uploadingHere || optionChangePending || (!inputText.trim() && stagedAttachments.length === 0));
       const sameStop = Boolean(activeRunId && stopNotice?.runId === activeRunId);
       const canStopRun = isRunBusy && Boolean(activeRunId);
+      // Keep the visual hold on the submitting chat only. The existing
+      // cross-chat request lock and acceptance/stop behavior do not change.
+      const showPendingSend = sending && !canStopRun && pendingDraftKeyRef.current === draftKey &&
+        (draftKey !== '__new__' || pendingSendDraftTokenRef.current === draftResetToken);
       const stopLocked = sameStop && stopNotice?.phase !== 'retry';
       const stopLabel = activeRunQueued ? '待機を取り消す' : '生成を停止';
       const showStopOnly = canStopRun && !hasDraft && !sending;
@@ -2151,8 +2438,12 @@ const ChatComposer = React.memo(
 
       const handleSubmit = async (e?: React.FormEvent) => {
         e?.preventDefault();
-        if (!canSend) return;
+        if (composingRef.current || !canSend) return;
 
+        const input = textareaRef.current;
+        if (input && stagedAttachments.length === 0) {
+          capturePhoneSendOrigin(input, inputText, chatId ?? 'draft');
+        }
         // Dismiss the soft keyboard and show the submitted message
         textareaRef.current?.blur();
         if (
@@ -2162,12 +2453,13 @@ const ChatComposer = React.memo(
         ) {
           document.activeElement.blur();
         }
-        onPromptSubmitting?.();
+        const promptReading = onPromptSubmitting?.(!isRunBusy && !recoveryEventIdRef.current);
 
         const submitDraftKey = currentDraftKeyRef.current;
         const submitDraftResetToken = currentDraftResetTokenRef.current;
         const submitProjectId = submitDraftKey === '__new__' ? draftProjectId ?? undefined : undefined;
         pendingDraftKeyRef.current = submitDraftKey;
+        pendingSendDraftTokenRef.current = submitDraftResetToken;
         const toSendAttachments = stagedAttachments;
         const savedInput = inputText;
         const recoveryEventId = recoveryEventIdRef.current;
@@ -2177,8 +2469,10 @@ const ChatComposer = React.memo(
         stagedAttachmentsRef.current = [];
         setSending(true);
         setUiNotice(null);
+        setExpandedEditorKey(null);
         setInputText('');
         setStagedAttachments([]);
+        setComposerActionsKey(null);
         setContextOpen(false);
         setBrowsingSkills(false);
         setSlashDismissed(false);
@@ -2186,8 +2480,10 @@ const ChatComposer = React.memo(
         try {
           await onSendPrompt(savedInput, toSendAttachments, undefined, recoveryEventId, (chatId) => {
             pendingDraftKeyRef.current = chatId;
+            promptReading?.bindDestination(chatId);
           });
         } catch (err) {
+          promptReading?.abandon();
           if (err instanceof SendOutcomeUnknownError) return;
           const currentKey = currentDraftKeyRef.current;
           const recovered: ComposerDraft = { text: savedInput, attachments: toSendAttachments, recoveryEventId, projectId: submitProjectId };
@@ -2215,6 +2511,7 @@ const ChatComposer = React.memo(
           }
         } finally {
           pendingDraftKeyRef.current = null;
+          pendingSendDraftTokenRef.current = null;
           setSending(false);
         }
       };
@@ -2235,8 +2532,23 @@ const ChatComposer = React.memo(
       };
 
       const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        const pickerSearchShortcut = pickerOpen && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k';
+        // Leave IME defaults alone, but do not route this shortcut to the
+        // app's history overlay while the quick picker covers the composer.
+        if (pickerSearchShortcut) e.stopPropagation();
+        if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
 
+        // Return must not edit or send the covered draft.
+        if (pickerOpen && (e.key === 'Enter' || pickerSearchShortcut)) {
+          e.preventDefault();
+          return;
+        }
+
+        if (composerActionsOpen && e.key === 'Escape') {
+          e.preventDefault();
+          setComposerActionsKey(null);
+          return;
+        }
         if (slashOpen) {
           if (e.key === 'Escape') {
             e.preventDefault();
@@ -2358,28 +2670,180 @@ const ChatComposer = React.memo(
         setStagedAttachments([]);
       };
 
-      const pickerScope = chatId ?? `draft:${draftResetToken}`;
-      const [openPickerScope, setOpenPickerScope] = useState<string | null>(null);
-      const pickerAvailable = effortOptions.length > 0 || modelOptions.length > 0;
-      const showPicker = pickerAvailable || Boolean(currentModelValue || currentEffortValue || chatId);
-      const pickerOpen = pickerAvailable && openPickerScope === pickerScope;
       useEffect(() => {
         setOpenPickerScope(previous => previous === pickerScope && pickerAvailable ? previous : null);
       }, [pickerScope, pickerAvailable]);
       const setPickerOpen = useCallback((next: boolean) => {
+        // Keyboard activation does not run the outside-pointer dismiss handlers.
+        if (next) {
+          closeSlash();
+          setContextOpen(false);
+        }
         setOpenPickerScope(next ? pickerScope : null);
-      }, [pickerScope]);
+      }, [closeSlash, pickerScope]);
       const closedPickerError = pickerOpen ? null : optionChangeError;
       const activeNotice = uiNotice || actionError;
       const isErrorNotice = !uiNotice && Boolean(actionError);
 
+      const desktopLayout = useSyncExternalStore(subscribeComposerLayout, hasDesktopComposerLayout, () => false);
+      const tallThreadEditing = desktopLayout && hasLoadedThreadHistory;
+      const inputId = useId();
+      const composerHelpId = useId();
+      const contextMeasured = Boolean(contextUsage && contextUsage.size > 0);
+      const returnFromContextEscape = useCallback(() => {
+        // A pointer can open this read-only overlay without leaving the draft.
+        // Restore the toolbar only when the editor was not already focused.
+        if (!contextMeasured && document.activeElement !== textareaRef.current) {
+          slashTriggerRef.current?.focus({ preventScroll: true });
+        }
+      }, [contextMeasured]);
+      const composerActionsOpen = composerActionsKey === draftKey && !slashOpen && !contextOpen && !pickerOpen;
+      useEffect(() => { setComposerActionsKey(null); }, [draftKey]);
+      useEffect(() => {
+        if (!composerActionsOpen) return;
+        const dismiss = (event: PointerEvent) => {
+          if (event.target instanceof Node && !slashTriggerRef.current?.contains(event.target) &&
+            !composerActionsPanelRef.current?.contains(event.target)) setComposerActionsKey(null);
+        };
+        document.addEventListener('pointerdown', dismiss, true);
+        return () => document.removeEventListener('pointerdown', dismiss, true);
+      }, [composerActionsOpen]);
+      const [desktopGeometry, setDesktopGeometry] = useState({ wrap: false, canExpand: false, expansionFits: false });
+      const composerOverlayOpen = slashOpen || contextOpen || pickerOpen;
+      // These desktop overlays are already outside the row's normal layout.
+      // A short draft need not move when one opens.
+      const forceStackedComposer = stagedAttachments.length > 0;
+      const editorExpanded = desktopLayout && desktopGeometry.expansionFits && expandedEditorKey === draftKey;
+      const composerDensity = (desktopLayout
+        ? forceStackedComposer || desktopGeometry.wrap || editorExpanded
+        : hasDraft || composerOverlayOpen) ? 'expanded' : 'compact';
+
+      useLayoutEffect(() => {
+        if (!desktopLayout) setExpandedEditorKey(null);
+      }, [desktopLayout]);
+
+      useLayoutEffect(() => {
+        const el = textareaRef.current;
+        const form = el?.form;
+        if (!el || !form) return;
+        const viewport = window.visualViewport;
+        const trailing = form.querySelector<HTMLElement>('.composer-toolbar-right');
+        const dock = form.closest<HTMLElement>('.composer-dock');
+        const toolbar = form.querySelector<HTMLElement>('.composer-toolbar');
+        const chatView = form.closest<HTMLElement>('.chat-view');
+        const resizeTextarea = () => {
+          const viewportHeight = viewport?.height ?? window.innerHeight;
+          if (!desktopLayout) {
+            // Leave software keyboard and mobile composer sizing unchanged.
+            const maxHeight = Math.min(180, Math.max(68, Math.floor(viewportHeight * 0.22)));
+            el.style.height = 'auto';
+            el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
+            return;
+          }
+          const { wrap, contentHeight } = measureDesktopDraft(el, form, forceStackedComposer);
+          const normalHeight = Math.min(192, Math.max(48, Math.floor(viewportHeight - 230)));
+          const welcome = chatView?.dataset.desktopSurface === 'home'
+            ? chatView.querySelector<HTMLElement>('.welcome-empty') : null;
+          // Reserve the full idle title, its surrounding padding and the
+          // bottom spacing of the empty screen. Never tuck it behind chrome.
+          const reserved = welcome ? Math.max(48, welcome.offsetHeight + 34 + Math.min(42, viewportHeight * .05)) : 48;
+          const availableHeight = chatView && dock ? chatView.clientHeight - dock.offsetHeight + el.offsetHeight - reserved
+            : viewportHeight - 140;
+          // Explicit expansion in an existing chat can use more of a tall
+          // window. Keep the home composition, short windows, and the
+          // measured minimum reader strip unchanged.
+          const threadGrowth = tallThreadEditing ? Math.max(0, viewportHeight - 560) / 4 : 0;
+          const expandedHeight = Math.floor(Math.min(viewportHeight * .685 + threadGrowth, availableHeight));
+          const expansionFits = expandedHeight >= normalHeight + 48;
+          const canExpand = expansionFits && contentHeight >= normalHeight - 8;
+          setDesktopGeometry(previous =>
+            previous.wrap === wrap && previous.canExpand === canExpand && previous.expansionFits === expansionFits
+              ? previous : { wrap, canExpand, expansionFits });
+          const expanded = editorExpanded && expansionFits;
+          el.style.height = `${expanded ? expandedHeight : Math.min(contentHeight, normalHeight)}px`;
+          if (expanded && dock && toolbar) {
+            // Keep the in-composer overlays above the existing controls,
+            // even when the full expanded editor is close to the header.
+            const inset = Math.ceil(dock.getBoundingClientRect().bottom - toolbar.getBoundingClientRect().top + 8);
+            dock.style.setProperty('--desktop-editor-popover-bottom', `${inset}px`);
+          } else {
+            dock?.style.removeProperty('--desktop-editor-popover-bottom');
+          }
+        };
+        resizeTextarea();
+        // Sidebar/control widths and attachment/notice heights can change
+        // the typing lane without a window resize.
+        let frame: number | undefined;
+        const seenSizes = new WeakMap<Element, string>();
+        const sizeObserver = desktopLayout && typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(entries => {
+            let changed = false;
+            for (const entry of entries) {
+              const size = entry.target === dock ? String(entry.contentRect.height) : String(entry.contentRect.width);
+              if (seenSizes.get(entry.target) === size) continue;
+              seenSizes.set(entry.target, size);
+              changed = true;
+            }
+            if (!changed || frame !== undefined) return;
+            frame = requestAnimationFrame(() => {
+              frame = undefined;
+              resizeTextarea();
+            });
+          })
+          : null;
+        sizeObserver?.observe(form, { box: 'border-box' });
+        if (trailing) sizeObserver?.observe(trailing);
+        if (dock) sizeObserver?.observe(dock);
+        window.addEventListener('resize', resizeTextarea);
+        viewport?.addEventListener('resize', resizeTextarea);
+        return () => {
+          sizeObserver?.disconnect();
+          if (frame !== undefined) cancelAnimationFrame(frame);
+          window.removeEventListener('resize', resizeTextarea);
+          viewport?.removeEventListener('resize', resizeTextarea);
+        };
+      }, [inputText, desktopLayout, composerDensity, forceStackedComposer, editorExpanded, tallThreadEditing]);
+
+      useLayoutEffect(() => {
+        if (!desktopLayout || !slashOpen || !browsingSkills || editorExpanded) return;
+        const palette = slashPaletteRef.current;
+        const dock = palette?.closest<HTMLElement>('.composer-dock');
+        const view = dock?.closest<HTMLElement>('.chat-view');
+        if (!palette || !dock || !view || view.dataset.desktopSurface !== 'home') return;
+        const viewport = window.visualViewport;
+        const fit = () => {
+          // The above-dock palette ends 2px before the dock. Measure the
+          // actual centered dock rather than budgeting the whole window.
+          const available = Math.max(0, Math.floor(dock.getBoundingClientRect().top - (viewport?.offsetTop ?? 0) - 12));
+          const size = `${available}px`;
+          if (palette.style.getPropertyValue('--desktop-home-skills-height') === size) return;
+          palette.style.setProperty('--desktop-home-skills-height', size);
+          const list = slashListRef.current;
+          const focused = document.activeElement;
+          if (list && focused instanceof HTMLElement && list.contains(focused)) {
+            const top = focused.offsetTop;
+            list.scrollTop = Math.max(top + focused.offsetHeight - list.clientHeight, Math.min(list.scrollTop, top));
+          }
+        };
+        fit();
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+        observer?.observe(dock, { box: 'border-box' });
+        observer?.observe(view, { box: 'border-box' });
+        window.addEventListener('resize', fit);
+        viewport?.addEventListener('resize', fit);
+        viewport?.addEventListener('scroll', fit);
+        return () => {
+          observer?.disconnect();
+          window.removeEventListener('resize', fit);
+          viewport?.removeEventListener('resize', fit);
+          viewport?.removeEventListener('scroll', fit);
+          palette.style.removeProperty('--desktop-home-skills-height');
+        };
+      }, [desktopLayout, slashOpen, browsingSkills, editorExpanded, draftKey]);
+
       return (
         <div className="composer-dock">
-          {jumpToLatest && (
-            <button type="button" className="composer-jump-latest" onClick={jumpToLatest}>
-              <span aria-hidden="true">↓</span> 最新へ
-            </button>
-          )}
+          {jumpToLatest && <ReturnToLatestButton onClick={jumpToLatest} />}
           <div className="composer-inner" ref={composerInnerRef}>
             {stopNotice && (
               <div className="composer-notice composer-stop-state" role="status" data-stop-phase={stopNotice.phase}>
@@ -2561,7 +3025,9 @@ const ChatComposer = React.memo(
             )}
 
             {slashOpen && (
-              <div className="slash-palette" id="composer-skills-menu">
+              <div className="slash-palette" id="composer-skills-menu" ref={slashPaletteRef}
+                data-skills-entry={browsingSkills ? 'actions' : undefined}
+                onKeyDown={handleSlashSurfaceKeyDown} onBlur={handleSlashBlur}>
                 <div className="slash-palette-head">
                   <span className="row-actions">
                     <SparklesIcon size={13} />
@@ -2615,6 +3081,7 @@ const ChatComposer = React.memo(
                         aria-selected={idx === slashActiveIdx}
                         className={`slash-palette-item ${idx === slashActiveIdx ? 'active' : ''}`}
                         onMouseEnter={() => setSlashActiveIdx(idx)}
+                        onFocus={() => setSlashActiveIdx(idx)}
                         onClick={() => acceptSlashCommand(cmd)}
                       >
                         <div className="slash-item-top">
@@ -2639,7 +3106,8 @@ const ChatComposer = React.memo(
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="composer-box">
+            <form onSubmit={handleSubmit} className="composer-box" data-composer-density={composerDensity}
+              data-desktop-editor-expanded={editorExpanded || undefined}>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -2677,15 +3145,20 @@ const ChatComposer = React.memo(
 
               <textarea
                 ref={textareaRef}
+                id={inputId}
                 aria-label="メッセージ"
+                aria-describedby={hasDraft || desktopLayout ? composerHelpId : undefined}
                 rows={1}
                 value={inputText}
                 onChange={(e) => {
                   setInputText(e.target.value);
+                  setComposerActionsKey(null);
                   setBrowsingSkills(false);
                   setContextOpen(false);
                   setSlashDismissed(false);
                 }}
+                onCompositionStart={() => updateComposition(true)}
+                onCompositionEnd={() => updateComposition(false)}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 placeholder={
@@ -2693,54 +3166,118 @@ const ChatComposer = React.memo(
                     ? 'ファイルをアップロード中...'
                     : isRunBusy
                       ? '続けて入力'
-                      : 'メッセージを入力'
+                      : document.documentElement.dataset.deviceClass === 'mobile-touch'
+                        ? 'メッセージ'
+                        : 'メッセージを入力'
                 }
                 disabled={uploadingHere}
               />
 
               <div className="composer-toolbar">
-                <div className="composer-toolbar-left">
-                  <button
-                    type="button"
-                    className="composer-icon-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploading}
-                    title="ファイルを添付（複数・画像ペースト・ドロップ対応）"
-                    aria-label="ファイルを添付"
-                  >
-                    <PlusIcon size={19} />
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`composer-icon-btn ${slashOpen ? 'active' : ''}`}
-                    onPointerDown={(event) => {
+                <div className="composer-toolbar-left chat-shell-composer-actions"
+                  onBlur={event => {
+                    const target = event.relatedTarget;
+                    // Native search temporarily owns focus; keep its underlying
+                    // opener mounted so closing can return actual keyboard control.
+                    if (!composerActionsOpen || !(target instanceof Element) || target.closest('dialog[open]')) return;
+                    if (!event.currentTarget.contains(target)) setComposerActionsKey(null);
+                  }}
+                  onKeyDown={event => {
+                    if (composerActionsOpen && event.key === 'Escape' && canHandleSlashKey(event)) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setComposerActionsKey(null);
+                      slashTriggerRef.current?.focus({ preventScroll: true });
+                    }
+                  }}>
+                  <DesktopComposerHint label="添付とスキル" home={!chatId}
+                    blocked={!desktopLayout || composerActionsOpen || slashOpen || (contextOpen && !contextMeasured) || pickerOpen}>
+                  <button type="button" ref={slashTriggerRef} className={`composer-icon-btn${composerActionsOpen || slashOpen || contextOpen && !contextMeasured ? ' active' : ''}`}
+                    aria-label="添付とスキル"
+                    aria-expanded={composerActionsOpen || slashOpen || contextOpen && !contextMeasured}
+                    aria-controls={composerActionsOpen ? composerActionsId : slashOpen ? 'composer-skills-menu' : undefined}
+                    onKeyDown={handleSlashSurfaceKeyDown} onBlur={handleSlashBlur}
+                    onPointerDown={event => {
                       if (document.activeElement === textareaRef.current) event.preventDefault();
                     }}
                     onClick={() => {
-                      setContextOpen(false);
-                      if (slashOpen) {
-                        closeSlash();
-                      } else {
-                        setBrowsingSkills(true);
-                      }
-                    }}
-                    title="スキル・コマンド一覧"
-                    aria-label="スキル・コマンド一覧"
-                    aria-expanded={slashOpen}
-                    aria-controls={slashOpen ? 'composer-skills-menu' : undefined}
-                  >
-                    <SlashIcon size={16} />
+                      if (slashOpen) closeSlash();
+                      if (contextOpen) setContextOpen(false);
+                      if (pickerOpen) setPickerOpen(false);
+                      setComposerActionsKey(composerActionsOpen || slashOpen || contextOpen && !contextMeasured ? null : draftKey);
+                    }}>
+                    <PlusIcon size={19} />
                   </button>
+                  </DesktopComposerHint>
+                  {(composerActionsOpen || desktopLayout) && (
+                    <div id={composerActionsId} ref={composerActionsPanelRef} className="chat-shell-composer-action-list"
+                      role="group" aria-label="添付とスキル"
+                      data-composer-actions-state={desktopLayout ? (composerActionsOpen ? 'open' : 'closed') : undefined}
+                      inert={desktopLayout && !composerActionsOpen ? true : undefined}
+                      aria-hidden={desktopLayout && !composerActionsOpen ? true : undefined}
+                      onPointerDown={event => {
+                        // Pointer activation keeps a currently focused draft,
+                        // but keyboard activation still focuses the actual row.
+                        if (document.activeElement === textareaRef.current) event.preventDefault();
+                      }}>
+                      <button type="button" disabled={uploading} aria-label="ファイルを添付"
+                        title="複数ファイル、画像ペースト・ドロップに対応"
+                        onClick={() => {
+                          setComposerActionsKey(null);
+                          if (document.activeElement !== textareaRef.current) slashTriggerRef.current?.focus({ preventScroll: true });
+                          fileInputRef.current?.click();
+                        }}>
+                        <FileIcon size={17} className="chat-shell-action-base-icon" />
+                        <span className="chat-shell-action-well" aria-hidden="true"><PaperclipIcon size={18} /></span>
+                        ファイルを添付
+                      </button>
+                      <button type="button" aria-label="スキル・コマンド一覧"
+                        onClick={() => {
+                          setComposerActionsKey(null);
+                          if (document.activeElement !== textareaRef.current) slashTriggerRef.current?.focus({ preventScroll: true });
+                          setBrowsingSkills(true);
+                        }}>
+                        <SlashIcon size={16} className="chat-shell-action-base-icon" />
+                        <span className="chat-shell-action-well" aria-hidden="true"><SparklesIcon size={18} /></span>
+                        スキル・コマンド一覧
+                      </button>
+                      {!contextMeasured && <button type="button" aria-label="コンテキスト利用量（未計測）" onClick={() => {
+                        setComposerActionsKey(null);
+                        if (document.activeElement !== textareaRef.current) slashTriggerRef.current?.focus({ preventScroll: true });
+                        handleContextOpenChange(true);
+                      }}>
+                        <span className="chat-shell-action-well" aria-hidden="true"><GaugeIcon size={18} /></span>
+                        <span className="chat-shell-action-label">コンテキスト利用量 <small>未計測</small></span>
+                      </button>}
+                    </div>
+                  )}
                 </div>
 
                 <div className="composer-toolbar-right">
-                  <ContextUsageControl
-                    contextUsage={contextUsage}
-                    open={contextOpen}
-                    onOpenChange={handleContextOpenChange}
-                  />
-
+                  {desktopLayout && (desktopGeometry.canExpand || editorExpanded) && (
+                    <button
+                      type="button"
+                      className="composer-icon-btn composer-editor-size"
+                      aria-label={editorExpanded ? '入力欄を縮小' : '入力欄を拡大'}
+                      title={editorExpanded ? '入力欄を縮小' : '入力欄を拡大'}
+                      aria-controls={inputId}
+                      aria-expanded={editorExpanded}
+                      onPointerDown={event => {
+                        if (document.activeElement === textareaRef.current) event.preventDefault();
+                      }}
+                      onClick={() => {
+                        setExpandedEditorKey(editorExpanded ? null : draftKey);
+                        textareaRef.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      <svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d={editorExpanded
+                          ? 'M4 4l6 6m0-5v5H5m15 10l-6-6m0 5v-5h5'
+                          : 'M10 10L4 4m0 5V4h5m5 10l6 6m0-5v5h-5'} />
+                      </svg>
+                    </button>
+                  )}
                   {showPicker && (
                     <EffortBar
                       key={pickerScope}
@@ -2754,11 +3291,18 @@ const ChatComposer = React.memo(
                       disabled={configBusy}
                       scopeLabel={chatId ? undefined : '新規チャットの既定'}
                       open={pickerOpen}
+                      composerRef={textareaRef}
+                      composerComposingRef={composingRef}
                       onOpenChange={setPickerOpen}
                       changeError={optionChangeError}
                       onChange={onChangeEffort}
                       onChangeModel={onChangeModel}
                     />
+                  )}
+
+                  {(contextMeasured || contextOpen) && (
+                    <ContextUsageControl contextUsage={contextUsage} open={contextOpen} showTrigger={contextMeasured}
+                      onOpenChange={handleContextOpenChange} onCloseByEscape={returnFromContextEscape} />
                   )}
 
                   {canStopRun && activeRunId && (
@@ -2780,6 +3324,8 @@ const ChatComposer = React.memo(
                     <button
                       type="submit"
                       className={`send-btn ${isFollowupSendMode ? 'followup-btn' : ''}`}
+                      data-empty-draft={!hasDraft || undefined}
+                      data-send-pending={showPendingSend || undefined}
                       disabled={!canSend}
                       title={sendLabel}
                       aria-label={sendLabel}
@@ -2791,19 +3337,15 @@ const ChatComposer = React.memo(
               </div>
             </form>
 
-            {(isFollowupSendMode || hasDraft) && (
+            {isFollowupSendMode && (
               <div className="composer-draft-scope">
-                {isFollowupSendMode && (
-                  <span>{activeRunQueued ? '先に送った依頼は取り消しません。' : '送信しても今の応答は止まりません。'}</span>
-                )}
-                {hasDraft && !isFollowupSendMode && (
-                  <span>{stagedAttachments.length > 1 && `添付 ${stagedAttachments.length}件。 `}下書きはこのタブのみ。別端末には同期されません。</span>
-                )}
+                {activeRunQueued ? '先に送った依頼は取り消しません。' : '送信しても今の応答は止まりません。'}
               </div>
             )}
-            <div className="composer-hint">
-              <span>Enter で送信 / Shift+Enter で改行</span>
-            </div>
+            {(hasDraft || desktopLayout) && <span id={composerHelpId} className="chat-shell-screen-reader-text">
+              {hasDraft && '下書きはこのタブのみ。別端末には同期されません。'}
+              {desktopLayout && 'Enterで送信、Shift+Enterで改行。'}
+            </span>}
           </div>
         </div>
       );
@@ -2814,6 +3356,7 @@ const ChatComposer = React.memo(
 const EMPTY_ELICITATIONS: PendingElicitationRecord[] = [];
 
 export const ChatView: React.FC<ChatViewProps> = React.memo(({
+  transcriptFindOpen = false,
   chat,
   composerChatId,
   draftOwnerId,
@@ -2838,6 +3381,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   draftResetToken = 0,
   deletedDraftChats,
   isDraftChat = false,
+  initialLinkedChatPending = false,
   chatLoadError,
   sessionRestoreError,
   builtinReadinessError,
@@ -2875,6 +3419,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   userId,
   onSaveUiAsArtifact,
 }) => {
+  const desktopLayout = useSyncExternalStore(subscribeComposerLayout, hasDesktopComposerLayout, () => false);
   const openArtifactById = useCallback(
     (artifactId: string) => {
       const hit = artifacts.find((a) => a.id === artifactId);
@@ -2901,6 +3446,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const menuPointerDownRef = useRef(false);
   const releaseTouchCopyGuardRef = useRef<(() => void) | null>(null);
   const copyMenuRef = useRef<HTMLDivElement>(null);
+  const touchCopyPauseRef = useRef(false);
+  const touchCopyReaderRef = useRef<TouchCopyReader | null>(null);
 
   const chatViewRef = useRef<HTMLDivElement>(null);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
@@ -2908,11 +3455,17 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const composerRef = useRef<ChatComposerHandle>(null);
 
   const [readingHistory, setReadingHistory] = useState(false);
+  const [desktopTurnBelow, setDesktopTurnBelow] = useState(false);
+  const desktopTurnReadingRef = useRef<DesktopTurnReading | null>(null);
+  const desktopReadingViewRef = useRef({ chatId: composerChatId, draftResetToken });
+  const desktopReadingFloorRef = useRef<{ top: number; mode: TurnReadingMode } | null>(null);
   const isNearBottomRef = useRef(true);
   const observedScrollRef = useRef<ReturnType<typeof readTranscriptScroll> | null>(null);
   const readerScrollIntentAt = useRef(-Infinity);
   const readerTouch = useRef<{ x: number; y: number } | null>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const latestJumpFrameRef = useRef<number | null>(null);
+  const readerSettleTimerRef = useRef<number | null>(null);
   const prevScrollChatIdRef = useRef(composerChatId);
 
   const artifactsById = useMemo(() => {
@@ -3015,17 +3568,53 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     [pendingElicitations, renderedRunIds]
   );
 
+  const cancelExplicitLatest = useCallback(() => {
+    if (latestJumpFrameRef.current === null) return;
+    window.cancelAnimationFrame(latestJumpFrameRef.current);
+    latestJumpFrameRef.current = null;
+  }, []);
+
+  // The same scroll element is reused across chat changes. Revoke old
+  // animation ownership on commit, before the first frame of the new chat.
+  useLayoutEffect(() => cancelExplicitLatest, [composerChatId, cancelExplicitLatest]);
+
+  const cancelPassiveTailFollow = useCallback(() => {
+    if (scrollRafRef.current === null) return;
+    window.cancelAnimationFrame(scrollRafRef.current);
+    scrollRafRef.current = null;
+  }, []);
+
+  const transcriptFindRef = useRef(false);
+  // A search can release a local phone anchor while its temporary spacer
+  // still makes the reader look like they are following the natural tail.
+  const phoneFindReadHoldRef = useRef<'search' | 'waiting-gap' | null>(null);
   const scheduleScrollToBottom = useCallback(() => {
-    if (!isNearBottomRef.current) return;
+    if (transcriptFindRef.current) return;
+    if (phoneFindReadHoldRef.current === 'waiting-gap') {
+      const el = messagesScrollRef.current;
+      if (el && document.documentElement.dataset.viewportPinned !== 'true' &&
+          el.scrollHeight - el.scrollTop - el.clientHeight > CHAT_TAIL_THRESHOLD_PX) {
+        // There is a real away position now; normal reader state owns it.
+        phoneFindReadHoldRef.current = null;
+        isNearBottomRef.current = false;
+        setReadingHistory(true);
+      }
+      return;
+    }
+    if (desktopTurnReadingRef.current || touchCopyPauseRef.current || !isNearBottomRef.current || readerSettleTimerRef.current !== null || latestJumpFrameRef.current !== null) return;
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
       const el = messagesScrollRef.current;
-      if (!el || !isNearBottomRef.current) return;
-      if (hasFocusedInlineAnswerInput(el)) {
-        // Content arriving below the focused field can move the tail away
-        // without a scroll event. Keep that field anchored and expose the
-        // same explicit way back as when the reader scrolls up voluntarily.
+      if (!el || el.closest('[inert]') || transcriptFindRef.current || phoneFindReadHoldRef.current === 'waiting-gap' || desktopTurnReadingRef.current || touchCopyPauseRef.current || !isNearBottomRef.current || readerSettleTimerRef.current !== null || latestJumpFrameRef.current !== null) return;
+      const focused = el.ownerDocument.activeElement;
+      const hasDesktopReaderFocus = el.ownerDocument.documentElement.dataset.layoutMode === 'desktop'
+        && focused !== el && el.contains(focused);
+      if (hasFocusedInlineAnswerInput(el) || hasDesktopReaderFocus) {
+        // A desktop reader can Tab from a newly anchored turn into an
+        // ordinary link while still near the tail. The anchor hands off,
+        // but passive tail-follow must not move that focused control away.
+        // Typing into an answer still has the existing mobile protection.
         if (el.scrollHeight - el.scrollTop - el.clientHeight > CHAT_TAIL_THRESHOLD_PX) {
           isNearBottomRef.current = false;
           setReadingHistory(true);
@@ -3037,9 +3626,196 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     });
   }, []);
 
+  const clearReaderIntent = useCallback(() => {
+    readerScrollIntentAt.current = -Infinity;
+    if (readerSettleTimerRef.current !== null) {
+      window.clearTimeout(readerSettleTimerRef.current);
+      readerSettleTimerRef.current = null;
+    }
+  }, []);
+
+  const setDesktopReadingSpacer = useCallback((el: HTMLElement, height: number) => {
+    const property = '--desktop-turn-reading-spacer';
+    const previous = el.style.getPropertyValue(property);
+    if (height <= 0) {
+      if (previous) el.style.removeProperty(property);
+      delete el.dataset.turnReadingSpacer;
+    } else {
+      el.dataset.turnReadingSpacer = '';
+      const next = `${Math.ceil(height)}px`;
+      if (previous !== next) el.style.setProperty(property, next);
+    }
+  }, []);
+
+  const releaseDesktopTurnReading = useCallback((removeSpacer: boolean, reconcileReader = false) => {
+    const el = messagesScrollRef.current;
+    const wasReading = Boolean(desktopTurnReadingRef.current);
+    desktopTurnReadingRef.current = null;
+    if (wasReading) setDesktopTurnBelow(false);
+    if (!el) return;
+    delete el.dataset.desktopTurnReading;
+    delete el.dataset.phoneTurnReading;
+    if (removeSpacer || !el.style.getPropertyValue('--desktop-turn-reading-spacer')) {
+      desktopReadingFloorRef.current = null;
+      setDesktopReadingSpacer(el, 0);
+    }
+    if (wasReading) {
+      const current = readTranscriptScroll(el);
+      observedScrollRef.current = current;
+      if (reconcileReader) {
+        const atTail = current.height - current.viewport - current.top <= CHAT_TAIL_THRESHOLD_PX;
+        isNearBottomRef.current = atTail;
+        setReadingHistory(!atTail);
+      }
+    }
+  }, [setDesktopReadingSpacer]);
+
+  const paintDesktopTurnReading = useCallback(() => {
+    if (transcriptFindRef.current) return;
+    const turn = desktopTurnReadingRef.current;
+    const el = messagesScrollRef.current;
+    const rail = messagesRailRef.current;
+    const floor = desktopReadingFloorRef.current;
+    if ((!turn && floor === null) || !el || !rail || el.closest('[inert]')) return;
+    const mode = turn?.mode ?? floor?.mode;
+    const root = document.documentElement;
+    if (mode === 'phone' ? !isPhoneTurnReadingLayout() : root.dataset.layoutMode !== 'desktop') {
+      releaseDesktopTurnReading(true, true);
+      return;
+    }
+    // Let the composer and visual viewport own geometry until the OS has
+    // finished recovering from this send. Resize/viewport observers retry
+    // with real bounds; never use a guessed keyboard-dismissal delay.
+    if (mode === 'phone' && (root.dataset.keyboardOpen === 'true' || root.dataset.viewportPinned === 'true')) return;
+    const focused = el.ownerDocument.activeElement;
+    if (turn && focused !== el && el.contains(focused)) {
+      releaseDesktopTurnReading(false, true);
+      return;
+    }
+    const outer = el.getBoundingClientRect();
+    const { paddingTop, paddingBottom } = getComputedStyle(el);
+    const naturalTail = rail.getBoundingClientRect().bottom - outer.top + el.scrollTop + parseFloat(paddingBottom);
+    if (!turn) {
+      // The reader took over. While material arrives, consume any remaining
+      // slack without pushing their current position or extending the real tail.
+      if (floor === null) return;
+      const remaining = Math.max(0, floor.top + el.clientHeight - naturalTail);
+      setDesktopReadingSpacer(el, remaining);
+      if (remaining === 0) desktopReadingFloorRef.current = null;
+      return;
+    }
+    if (!turn.key) return;
+    const row = rail.querySelector<HTMLElement>(`[data-transcript-message="${CSS.escape(turn.key)}"]`);
+    if (!row) return;
+    const inset = parseFloat(paddingTop);
+    const header = mode === 'phone'
+      ? el.closest('.main-pane')?.querySelector(':scope > .header-bar')?.getBoundingClientRect()
+      : undefined;
+    const readingLine = Math.max(outer.top, header?.height ? header.bottom : outer.top) + inset;
+    const desiredTop = Math.max(0, row.getBoundingClientRect().top + el.scrollTop - readingLine);
+    desktopReadingFloorRef.current = { top: desiredTop, mode: turn.mode };
+    setDesktopReadingSpacer(el, Math.max(0, desiredTop + el.clientHeight - naturalTail));
+    el.scrollTop = desiredTop;
+    const current = readTranscriptScroll(el);
+    observedScrollRef.current = current;
+    setDesktopTurnBelow(current.height - current.top - current.viewport > CHAT_TAIL_THRESHOLD_PX);
+  }, [releaseDesktopTurnReading, setDesktopReadingSpacer]);
+
+  useLayoutEffect(() => {
+    const turn = desktopTurnReadingRef.current;
+    const previous = desktopReadingViewRef.current;
+    const viewChanged = previous.chatId !== composerChatId || previous.draftResetToken !== draftResetToken;
+    if (viewChanged) {
+      phoneFindReadHoldRef.current = null;
+      desktopReadingViewRef.current = { chatId: composerChatId, draftResetToken };
+      // An identified local send may materialize its draft into a new chat.
+      // Other navigation, including starting a new empty draft, revokes it.
+      if (turn && turn.chatId === null && composerChatId !== null &&
+          turn.createdChatId === composerChatId && turn.draftResetToken === draftResetToken) {
+        turn.chatId = composerChatId;
+      } else {
+        releaseDesktopTurnReading(true);
+        return;
+      }
+    }
+    if (!turn || turn.chatId !== composerChatId) return;
+    if (!turn.key) {
+      const mine = messages.find(message => message.role === 'user' && message.optimisticPop &&
+        !turn.priorKeys.has(getMessageKey(message)));
+      if (mine) turn.key = getMessageKey(mine);
+    }
+    if (turn.key) {
+      const index = messages.findIndex(message => getMessageKey(message) === turn.key);
+      if (index < 0 || messages.slice(index + 1).some(message => message.role === 'user')) {
+        releaseDesktopTurnReading(index < 0, true);
+        return;
+      }
+    }
+    paintDesktopTurnReading();
+  }, [composerChatId, draftResetToken, messages, paintDesktopTurnReading, releaseDesktopTurnReading]);
+
+  useLayoutEffect(() => {
+    return () => releaseDesktopTurnReading(true);
+  }, [releaseDesktopTurnReading]);
+
+  const releaseDesktopForReader = useCallback((trusted = true) => {
+    if (trusted && phoneFindReadHoldRef.current === 'waiting-gap') phoneFindReadHoldRef.current = null;
+    const turn = desktopTurnReadingRef.current;
+    if (!turn || (turn.mode === 'phone' && !trusted)) return;
+    // Do not pull a short answer upward by removing the space while it is
+    // required by the current position. Later input/geometry removes it.
+    releaseDesktopTurnReading(false, true);
+  }, [releaseDesktopTurnReading]);
+
+  useLayoutEffect(() => {
+    const wasOpen = transcriptFindRef.current;
+    transcriptFindRef.current = transcriptFindOpen;
+    if (transcriptFindOpen) {
+      cancelExplicitLatest();
+      cancelPassiveTailFollow();
+      // A phone search is an explicit reader action, not a temporary
+      // interruption that should re-anchor to the prompt after closing.
+      if (desktopTurnReadingRef.current?.mode === 'phone') {
+        phoneFindReadHoldRef.current = 'search';
+        releaseDesktopForReader();
+      }
+    } else if (wasOpen && messagesScrollRef.current) {
+      const wasPhoneReading = phoneFindReadHoldRef.current !== null;
+      phoneFindReadHoldRef.current = null;
+      const el = messagesScrollRef.current;
+      if (el.closest('[inert]')) return;
+      if (desktopTurnReadingRef.current) {
+        paintDesktopTurnReading();
+        return;
+      }
+      observedScrollRef.current = readTranscriptScroll(el);
+      const atTail = el.scrollHeight - el.clientHeight - el.scrollTop <= CHAT_TAIL_THRESHOLD_PX;
+      if (wasPhoneReading && atTail) phoneFindReadHoldRef.current = 'waiting-gap';
+      isNearBottomRef.current = !wasPhoneReading && atTail;
+      setReadingHistory(!atTail);
+      scheduleScrollToBottom();
+    }
+  }, [transcriptFindOpen, cancelExplicitLatest, cancelPassiveTailFollow, paintDesktopTurnReading, releaseDesktopForReader,
+    scheduleScrollToBottom]);
+
+  const markReaderIntent = useCallback((rail: HTMLElement) => {
+    cancelExplicitLatest();
+    if (rail.scrollHeight <= rail.clientHeight) return;
+    readerScrollIntentAt.current = performance.now();
+    if (readerSettleTimerRef.current !== null) window.clearTimeout(readerSettleTimerRef.current);
+    // Intent arrives before the browser's scroll event. A queued stream frame
+    // must not write the tail back over a wheel/touch gesture at that boundary.
+    // If no real departure is observed, follow resumes after the gesture ends.
+    readerSettleTimerRef.current = window.setTimeout(() => {
+      readerSettleTimerRef.current = null;
+      scheduleScrollToBottom();
+    }, READER_SCROLL_INTENT_MS);
+  }, [cancelExplicitLatest, scheduleScrollToBottom]);
+
   const handleActivityToggle = useCallback((summary: HTMLElement) => {
     const el = messagesScrollRef.current;
     if (!el) return;
+    cancelExplicitLatest();
     const top = summary.getBoundingClientRect().top;
     // An explicit disclosure interaction takes precedence over a queued
     // tail-follow frame (including ResizeObserver's post-layout frame).
@@ -3054,21 +3830,27 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       isNearBottomRef.current = atTail;
       setReadingHistory(!atTail);
     };
-  }, []);
+  }, [cancelExplicitLatest]);
 
   const interactiveUiContext = useMemo<InteractiveUiContext | undefined>(
     () =>
       chat?.id && userId
         ? {
-            renderDocument: (document, chartRevisions) => (
-              <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
-                <Suspense
-                  fallback={
-                    <div className="rich-inline-pending" role="status">
-                      UIを読み込み中...
-                    </div>
-                  }
-                >
+            renderProgressiveChart: (document, preview) => (
+              <Suspense fallback={null}>
+                <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
+                  <LazyRichInlineBlock document={document} userId={userId} chatId={chat.id}
+                    progressiveChart={preview ? 'preview' : 'committed'} />
+                </RenderBoundary>
+              </Suspense>
+            ),
+            renderDocument: (document, chartRevisions, onCommitted) => (
+              <Suspense
+                fallback={onCommitted ? null : (
+                  <span className="chat-stream-announcement" role="status">表示を読み込み中…</span>
+                )}
+              >
+                <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
                   <TranscriptAnchorContext.Provider value={handleActivityToggle}>
                     <LazyRichInlineBlock
                       document={document}
@@ -3081,8 +3863,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                       onSendChatMessage={sendRichChatMessage}
                     />
                   </TranscriptAnchorContext.Provider>
-                </Suspense>
-              </RenderBoundary>
+                </RenderBoundary>
+                {onCommitted && <RichRendererCommitted onCommitted={onCommitted} />}
+              </Suspense>
             ),
           }
         : undefined,
@@ -3090,7 +3873,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const handlePromptSubmitting = useCallback(() => {
-    readerScrollIntentAt.current = -Infinity;
+    phoneFindReadHoldRef.current = null;
+    cancelExplicitLatest();
+    clearReaderIntent();
     isNearBottomRef.current = true;
     setReadingHistory(false);
     const el = messagesScrollRef.current;
@@ -3099,7 +3884,109 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       observedScrollRef.current = readTranscriptScroll(el);
     }
     scheduleScrollToBottom();
-  }, [scheduleScrollToBottom]);
+  }, [cancelExplicitLatest, clearReaderIntent, scheduleScrollToBottom]);
+
+  const startPromptReading = useCallback((ordinary: boolean) => {
+    const el = messagesScrollRef.current;
+    const desktop = document.documentElement.dataset.layoutMode === 'desktop';
+    // A drafted mobile composer can still submit while Find is visible
+    // without a keyboard. Respect Find's current rail position in that case.
+    if (!desktop && transcriptFindRef.current) return;
+    phoneFindReadHoldRef.current = null;
+    const repeatPhone = !desktop && isPhoneTurnReadingLayout() && !isDraftChat && composerChatId &&
+      chat?.id === composerChatId &&
+      // The local user row intentionally keeps its entrance marker across
+      // its durable replacement. A real completed reply is the stronger
+      // proof that this is a repeat rather than the first pending send.
+      messages.some(message => message.role === 'user' && message.chatId === composerChatId) &&
+      messages.some(message => message.role === 'assistant' && message.status === 'completed' &&
+        message.chatId === composerChatId);
+    if (!el || (!desktop && !repeatPhone) || !ordinary || (chat && chat.id !== composerChatId)) {
+      releaseDesktopTurnReading(true);
+      handlePromptSubmitting();
+      return;
+    }
+    cancelExplicitLatest();
+    cancelPassiveTailFollow();
+    clearReaderIntent();
+    isNearBottomRef.current = false;
+    setReadingHistory(false);
+    setDesktopTurnBelow(false);
+    const mode: TurnReadingMode = desktop ? 'desktop' : 'phone';
+    if (desktop) el.dataset.desktopTurnReading = '';
+    else el.dataset.phoneTurnReading = '';
+    const turn: DesktopTurnReading = { mode, chatId: composerChatId, draftResetToken,
+      priorKeys: new Set(messages.map(getMessageKey)) };
+    desktopTurnReadingRef.current = turn;
+    return {
+      bindDestination: (target: string) => {
+        if (desktopTurnReadingRef.current === turn && turn.chatId === null) turn.createdChatId = target;
+      },
+      abandon: () => {
+        if (desktopTurnReadingRef.current !== turn) return;
+        releaseDesktopTurnReading(true);
+        handlePromptSubmitting();
+      },
+    };
+  }, [cancelExplicitLatest, cancelPassiveTailFollow, chat?.id, clearReaderIntent, composerChatId,
+    draftResetToken, handlePromptSubmitting, isDraftChat, messages, releaseDesktopTurnReading]);
+
+  const returnToLatest = useCallback(() => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    phoneFindReadHoldRef.current = null;
+    releaseDesktopTurnReading(false);
+    el.focus({ preventScroll: true });
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const root = document.documentElement;
+    const phonePortrait = window.matchMedia('(min-width: 375px) and (max-width: 430px) and (orientation: portrait)');
+    const canAnimatePhone = () => root.dataset.layoutMode === 'mobile' &&
+      root.dataset.deviceClass === 'mobile-touch' && root.dataset.viewportPinned !== 'true' && phonePortrait.matches;
+    const desktop = root.dataset.layoutMode === 'desktop';
+    if ((!desktop && !canAnimatePhone()) || reducedMotion.matches) {
+      handlePromptSubmitting();
+      return;
+    }
+    const duration = desktop ? DESKTOP_RETURN_TO_LATEST_MS : PHONE_RETURN_TO_LATEST_MS;
+    if (latestJumpFrameRef.current !== null) return;
+    clearReaderIntent();
+    isNearBottomRef.current = false;
+    const start = performance.now();
+    const from = el.scrollTop;
+    const step = (time: number) => {
+      if (messagesScrollRef.current !== el || !el.isConnected) {
+        latestJumpFrameRef.current = null;
+        return;
+      }
+      if (!desktop && !canAnimatePhone()) {
+        latestJumpFrameRef.current = null;
+        // A layout clamp may have already fired while explicit motion owned
+        // the rail. Reconcile this rail without forcing a different position.
+        const current = readTranscriptScroll(el);
+        observedScrollRef.current = current;
+        const atTail = current.height - current.top - current.viewport <= CHAT_TAIL_THRESHOLD_PX;
+        isNearBottomRef.current = atTail;
+        setReadingHistory(!atTail);
+        return;
+      }
+      const t = Math.max(0, Math.min(1, (time - start) / duration));
+      const end = el.scrollHeight - el.clientHeight;
+      // Use the current tail on each frame, including a responding transcript.
+      // This is only the explicit arrow. Send and passive following stay immediate.
+      if (t >= 1 || reducedMotion.matches || end <= from) {
+        latestJumpFrameRef.current = null;
+        handlePromptSubmitting();
+        return;
+      }
+      const proposed = from + (end - from) * (1 - (1 - t) ** 3);
+      // An accordion or renderer can shrink the transcript in flight. Apart
+      // from the browser clamping to the new end, never travel back up.
+      el.scrollTop = Math.min(end, Math.max(el.scrollTop, proposed));
+      observedScrollRef.current = readTranscriptScroll(el);
+      latestJumpFrameRef.current = window.requestAnimationFrame(step);
+    };
+    latestJumpFrameRef.current = window.requestAnimationFrame(step);
+  }, [clearReaderIntent, handlePromptSubmitting, releaseDesktopTurnReading]);
 
   const handleMessagesScroll = useCallback(() => {
     const el = messagesScrollRef.current;
@@ -3107,8 +3994,27 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     const previous = observedScrollRef.current;
     const current = readTranscriptScroll(el);
     observedScrollRef.current = current;
-    const distance = current.height - current.top - current.viewport;
-    if (distance <= CHAT_TAIL_THRESHOLD_PX) {
+    paintDesktopReadingEdges(el, current);
+    if (transcriptFindRef.current || phoneFindReadHoldRef.current === 'waiting-gap' ||
+        latestJumpFrameRef.current !== null || desktopTurnReadingRef.current) return;
+    let distance = current.height - current.top - current.viewport;
+    const heldSpace = parseFloat(el.style.getPropertyValue('--desktop-turn-reading-spacer'));
+    if (heldSpace > 0 && distance >= heldSpace) {
+      // A departing reader has reached a real position; reclaim space only
+      // when the browser will not have to clamp their current scrollTop.
+      desktopReadingFloorRef.current = null;
+      setDesktopReadingSpacer(el, 0);
+      const updated = readTranscriptScroll(el);
+      distance = updated.height - updated.top - updated.viewport;
+      observedScrollRef.current = updated;
+    }
+    if (touchCopyPauseRef.current) {
+      const reader = touchCopyReaderRef.current;
+      if (reader?.rail === el) observeTouchCopyDeparture(reader, current);
+      return;
+    }
+    if (distance <= CHAT_TAIL_THRESHOLD_PX && !(heldSpace > 0 && previous && current.top < previous.top - 1 &&
+        performance.now() - readerScrollIntentAt.current <= READER_SCROLL_INTENT_MS)) {
       isNearBottomRef.current = true;
       setReadingHistory(false);
     } else if (isNearBottomRef.current && previous &&
@@ -3121,7 +4027,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       isNearBottomRef.current = false;
       setReadingHistory(true);
     }
-  }, [scheduleScrollToBottom]);
+  }, [scheduleScrollToBottom, setDesktopReadingSpacer]);
 
   const lastMsg = messages[messages.length - 1];
   const lastMsgToolSummary = useMemo(
@@ -3137,7 +4043,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       setReadingHistory(false);
       isNearBottomRef.current = true;
       observedScrollRef.current = null;
-      readerScrollIntentAt.current = -Infinity;
+      clearReaderIntent();
       readerTouch.current = null;
     }
     scheduleScrollToBottom();
@@ -3152,6 +4058,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     lastMsgToolSummary,
     pendingPermissions.length,
     pendingElicitations.length,
+    clearReaderIntent,
     scheduleScrollToBottom,
   ]);
 
@@ -3160,7 +4067,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     const railEl = messagesRailRef.current;
     if (!scrollEl || typeof ResizeObserver === 'undefined') return;
 
+    paintDesktopReadingEdges(scrollEl);
     const ro = new ResizeObserver(() => {
+      paintDesktopReadingEdges(scrollEl);
+      paintDesktopTurnReading();
       scheduleScrollToBottom();
     });
     ro.observe(scrollEl);
@@ -3168,24 +4078,33 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
     const onVvResize = () => {
+      paintDesktopTurnReading();
       scheduleScrollToBottom();
     };
     vv?.addEventListener('resize', onVvResize);
+    // useVisualViewport commits these flags in its own animation frame. An
+    // immediate resize handler can still see the previous pinned state.
+    const phoneViewportObserver = new MutationObserver(() => {
+      if (desktopTurnReadingRef.current?.mode === 'phone') paintDesktopTurnReading();
+    });
+    phoneViewportObserver.observe(document.documentElement, {
+      attributes: true, attributeFilter: ['data-keyboard-open', 'data-viewport-pinned'],
+    });
 
     return () => {
       ro.disconnect();
+      phoneViewportObserver.disconnect();
       vv?.removeEventListener('resize', onVvResize);
     };
-  }, [scheduleScrollToBottom]);
+  }, [paintDesktopTurnReading, scheduleScrollToBottom]);
 
   useEffect(() => {
     return () => {
-      if (scrollRafRef.current !== null) {
-        window.cancelAnimationFrame(scrollRafRef.current);
-        scrollRafRef.current = null;
-      }
+      cancelPassiveTailFollow();
+      cancelExplicitLatest();
+      clearReaderIntent();
     };
-  }, []);
+  }, [cancelPassiveTailFollow, cancelExplicitLatest, clearReaderIntent]);
 
   const openAttachmentRef = useCallback(
     (att: AttachmentRef) => {
@@ -3210,11 +4129,59 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     composerRef.current?.showNotice(message);
   }, []);
 
-  useEffect(() => {
-    setLongPressMenu(null);
-  }, [chat?.id]);
+  useLayoutEffect(() => {
+    if (!longPressMenu) return;
+    if (longPressMenu.chatId !== chat?.id || !longPressMenu.source.isConnected ||
+      !messages.some(message => getMessageKey(message) === longPressMenu.messageKey)) {
+      setLongPressMenu(null);
+    }
+  }, [chat?.id, longPressMenu, messages]);
+
+  const noteTouchCopyReaderAction = (trusted: boolean, rail: HTMLElement, upward: boolean) => {
+    const reader = touchCopyReaderRef.current;
+    if (!trusted || reader?.rail !== rail) return;
+    const geometry = readTranscriptScroll(rail);
+    observeTouchCopyDeparture(reader, geometry);
+    reader.interveningReaderAction = true;
+    reader.upwardInput = upward
+      ? { ...geometry, viewportKey: readCopyViewport().key, at: performance.now() }
+      : null;
+  };
+  const restoreTouchCopyReader = useCallback((anchor: TouchCopyReader | null) => {
+    if (!anchor?.resized || anchor.scrollTop === null || anchor.chatId !== chat?.id || anchor.composerChatId !== composerChatId ||
+      anchor.rail !== messagesScrollRef.current || anchor.interveningReaderAction ||
+      anchor.lastReaderIntent !== readerScrollIntentAt.current || readCopyViewport().key !== anchor.viewportKey) return;
+    // Safari can nudge an old reading position after a viewport round trip
+    // while this touch menu is holding follow. Do not carry that drift back
+    // to the normal view or override an intervening deliberate scroll.
+    if (Math.abs(anchor.rail.scrollTop - anchor.scrollTop) > 0.5) {
+      anchor.rail.scrollTop = anchor.scrollTop;
+      observedScrollRef.current = readTranscriptScroll(anchor.rail);
+    }
+  }, [chat?.id, composerChatId]);
 
   const isTouchCopyMenuOpen = longPressMenu?.isTouch === true;
+  useLayoutEffect(() => {
+    if (isTouchCopyMenuOpen || !touchCopyPauseRef.current) return;
+    touchCopyPauseRef.current = false;
+    const anchor = touchCopyReaderRef.current;
+    touchCopyReaderRef.current = null;
+    if (anchor && anchor.chatId === chat?.id && anchor.composerChatId === composerChatId &&
+        anchor.rail === messagesScrollRef.current) {
+      // Dismissal can beat delivery of the final native scroll event.
+      const current = readTranscriptScroll(anchor.rail);
+      observeTouchCopyDeparture(anchor, current);
+      if (anchor.departedTail) {
+        const atTail = current.height - current.top - current.viewport <= CHAT_TAIL_THRESHOLD_PX;
+        isNearBottomRef.current = atTail;
+        setReadingHistory(!atTail);
+      }
+    }
+    restoreTouchCopyReader(anchor);
+    // Resume the pre-existing follow intent, never treat a layout reflow
+    // while the pane was modal as a deliberate scroll away from the tail.
+    scheduleScrollToBottom();
+  }, [chat?.id, composerChatId, isTouchCopyMenuOpen, longPressMenu, restoreTouchCopyReader, scheduleScrollToBottom]);
 
   useLayoutEffect(() => {
     if (!isTouchCopyMenuOpen) return;
@@ -3256,27 +4223,64 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     const scroller = messagesScrollRef.current;
     if (!longPressMenu || !menu || !scroller) return;
 
-    const { source, alignEnd } = longPressMenu;
+    const { source, alignEnd, isTouch } = longPressMenu;
     const viewport = window.visualViewport;
+    // On touch the action must stay where the user saw it, even if the
+    // stream resizes or moves its message. Genuine viewport changes still
+    // use the current transcript/viewport bounds to keep it reachable.
+    const openingTouchRect = isTouch ? source.getBoundingClientRect() : null;
+    let openingTouchPoint: { left: number; top: number } | null = null;
+    const openingTouchFrame = isTouch ? { viewportKey: readCopyViewport().key, frame: scroller.getBoundingClientRect() } : null;
+    let settledTouchFrame: { viewportKey: string; frame: DOMRect } | null = null;
+    let touchGeometryFrame: number | null = null;
     const updatePosition = () => {
-      const rect = source.getBoundingClientRect();
+      const rect = openingTouchRect ?? source.getBoundingClientRect();
       const frame = scroller.getBoundingClientRect();
       const margin = 12;
-      const viewportLeft = viewport?.offsetLeft ?? 0;
-      const viewportTop = viewport?.offsetTop ?? 0;
-      const viewportRight = viewportLeft + (viewport?.width ?? window.innerWidth);
-      const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight);
+      const { left: viewportLeft, top: viewportTop, right: viewportRight, bottom: viewportBottom, key: viewportKey } = readCopyViewport();
+      const reader = touchCopyReaderRef.current;
+      if (isTouch && reader?.rail === scroller) {
+        if (viewportKey !== reader.viewportKey) reader.resized = true;
+        else restoreTouchCopyReader(reader);
+      }
       const left = alignEnd ? rect.right - menu.offsetWidth : rect.left;
       const gap = 8;
       const below = rect.bottom + gap;
       const above = rect.top - menu.offsetHeight - gap;
-      const minTop = Math.max(viewportTop, frame.top) + margin;
-      const maxTop = Math.min(viewportBottom, frame.bottom) - menu.offsetHeight - margin;
+      // Stop/Send can change the rail height without moving the viewport.
+      // A new viewport notification can also arrive before the composer
+      // commits the resized rail. Bound the action immediately, then latch
+      // settled geometry for that viewport; returning to the original
+      // rectangle reuses its original anchor even during that layout gap.
+      const knownFrame = openingTouchFrame?.viewportKey === viewportKey
+        ? openingTouchFrame : settledTouchFrame?.viewportKey === viewportKey ? settledTouchFrame : null;
+      if (isTouch && !knownFrame && touchGeometryFrame === null) {
+        touchGeometryFrame = window.requestAnimationFrame(() => {
+          touchGeometryFrame = window.requestAnimationFrame(() => {
+            touchGeometryFrame = null;
+            if (readCopyViewport().key === viewportKey) {
+              settledTouchFrame = { viewportKey, frame: scroller.getBoundingClientRect() };
+            }
+            updatePosition();
+          });
+        });
+      }
+      const bounds = knownFrame?.frame ?? frame;
+      const minTop = Math.max(viewportTop, bounds.top) + margin;
+      const maxTop = Math.min(viewportBottom, bounds.bottom) - menu.offsetHeight - margin;
       const top = below > maxTop && above >= minTop ? above : below;
-
       const maxLeft = viewportRight - menu.offsetWidth - margin;
-      menu.style.left = `${Math.max(viewportLeft + margin, Math.min(left, maxLeft))}px`;
-      menu.style.top = `${Math.max(minTop, Math.min(top, maxTop))}px`;
+      const clamp = (candidate: { left: number; top: number }) => ({
+        left: Math.max(viewportLeft + margin, Math.min(candidate.left, maxLeft)),
+        top: Math.max(minTop, Math.min(candidate.top, maxTop)),
+      });
+      // First placement can choose above or below the message. After that,
+      // never flip sides due to a one-pixel constraint change: only clamp
+      // the stable action location into the currently usable viewport.
+      const placed = clamp(openingTouchPoint ?? { left, top });
+      if (isTouch && openingTouchPoint === null) openingTouchPoint = placed;
+      menu.style.left = `${placed.left}px`;
+      menu.style.top = `${placed.top}px`;
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -3287,28 +4291,42 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
     updatePosition();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition);
-    observer?.observe(source);
+    if (!isTouch) observer?.observe(source);
     observer?.observe(scroller);
     observer?.observe(menu);
-    scroller.addEventListener('scroll', updatePosition);
+    if (!isTouch) scroller.addEventListener('scroll', updatePosition);
     window.addEventListener('resize', updatePosition);
     window.addEventListener('keydown', onKeyDown);
     viewport?.addEventListener('resize', updatePosition);
     viewport?.addEventListener('scroll', updatePosition);
     return () => {
       observer?.disconnect();
-      scroller.removeEventListener('scroll', updatePosition);
+      if (touchGeometryFrame !== null) window.cancelAnimationFrame(touchGeometryFrame);
+      if (!isTouch) scroller.removeEventListener('scroll', updatePosition);
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('keydown', onKeyDown);
       viewport?.removeEventListener('resize', updatePosition);
       viewport?.removeEventListener('scroll', updatePosition);
     };
-  }, [longPressMenu]);
+  }, [longPressMenu, restoreTouchCopyReader]);
 
   const handleOpenLongPressMenu = useCallback((menu: LongPressMenuState) => {
     menuPointerDownRef.current = false;
+    if (menu.isTouch) {
+      if (desktopTurnReadingRef.current?.mode === 'phone') releaseDesktopForReader();
+      // Revoke pending writes before this state change reaches layout.
+      touchCopyPauseRef.current = true;
+      const rail = messagesScrollRef.current;
+      touchCopyReaderRef.current = rail ? {
+        chatId: menu.chatId, composerChatId, rail, viewportKey: readCopyViewport().key,
+        scrollTop: isNearBottomRef.current ? null : rail.scrollTop, upwardInput: null, departedTail: false,
+        lastReaderIntent: readerScrollIntentAt.current, interveningReaderAction: false, resized: false,
+      } : null;
+      cancelPassiveTailFollow();
+      cancelExplicitLatest();
+    }
     setLongPressMenu(menu);
-  }, []);
+  }, [cancelPassiveTailFollow, cancelExplicitLatest, composerChatId, releaseDesktopForReader]);
 
   const modelOption = useMemo(
     () =>
@@ -3337,10 +4355,25 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const isStaleProjectContext =
     Boolean(chat && project && project.contextVersion > chat.projectContextVersion);
 
+  // A selected ID is set before its detail is loaded. Only a durable row
+  // belonging to the current owner and visible chat qualifies for tall editing.
+  const hasLoadedThreadHistory = Boolean(
+    chat && chat.id === composerChatId && chat.userId === draftOwnerId &&
+    !isDraftChat && !initialLinkedChatPending && !chatLoadError &&
+    messages.some(message => !message.optimisticPop && message.chatId === chat.id && message.userId === chat.userId)
+  );
+
   return (
     <div
       ref={chatViewRef}
       className="chat-view"
+      data-desktop-surface={initialLinkedChatPending || (composerChatId && !isDraftChat) ? 'thread' : 'home'}
+      onFocusCapture={event => {
+        if (desktopTurnReadingRef.current?.mode === 'phone' && event.target instanceof Element &&
+            event.target.matches('textarea, input, [contenteditable]') && event.target.closest('.composer-dock')) {
+          releaseDesktopForReader();
+        }
+      }}
       onDragOver={(e) => {
         e.preventDefault();
         chatViewRef.current?.classList.add('drag-over');
@@ -3400,9 +4433,24 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         className="messages-scroll"
         tabIndex={-1}
         onScroll={handleMessagesScroll}
+        onFocusCapture={(event) => {
+          if (event.target !== event.currentTarget) releaseDesktopForReader();
+        }}
+        onPointerDownCapture={(event) => {
+          cancelExplicitLatest();
+          if (event.target === event.currentTarget || (event.target instanceof Element &&
+              event.target.closest('button, a, input, textarea, select, summary, [contenteditable]'))) {
+            releaseDesktopForReader(event.nativeEvent.isTrusted);
+          }
+        }}
         onWheelCapture={(event) => {
-          if (!event.ctrlKey && !event.shiftKey && event.deltaY < 0 && -event.deltaY > Math.abs(event.deltaX) &&
-            !childCanScrollUp(event.target, event.currentTarget)) readerScrollIntentAt.current = performance.now();
+          if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+          const nested = childCanScrollInDirection(event.target, event.currentTarget, event.deltaY < 0);
+          const upward = event.deltaY < 0 && !nested;
+          noteTouchCopyReaderAction(event.nativeEvent.isTrusted, event.currentTarget, upward);
+          cancelExplicitLatest();
+          if (!nested) releaseDesktopForReader(event.nativeEvent.isTrusted);
+          if (upward) markReaderIntent(event.currentTarget);
         }}
         onTouchStartCapture={(event) => {
           const point = event.touches.length === 1 ? event.touches[0] : null;
@@ -3415,8 +4463,14 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             const dx = Math.abs(point.clientX - prior.x);
             const dy = point.clientY - prior.y;
             if (Math.max(dx, Math.abs(dy)) <= 2) return;
-            if (dy > dx && !childCanScrollUp(event.target, event.currentTarget)) {
-              readerScrollIntentAt.current = performance.now();
+            const towardEarlier = dy > dx;
+            // When the reader moves down a live phone answer, its question
+            // must no longer own re-anchoring on the next streamed chunk.
+            const towardLaterDuringPhoneTurn = -dy > dx && desktopTurnReadingRef.current?.mode === 'phone';
+            if ((towardEarlier || towardLaterDuringPhoneTurn) &&
+                !childCanScrollInDirection(event.target, event.currentTarget, towardEarlier)) {
+              releaseDesktopForReader(event.nativeEvent.isTrusted);
+              if (towardEarlier) markReaderIntent(event.currentTarget);
             }
           }
           readerTouch.current = point ? { x: point.clientX, y: point.clientY } : null;
@@ -3424,9 +4478,16 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onTouchEndCapture={() => { readerTouch.current = null; }}
         onTouchCancelCapture={() => { readerTouch.current = null; }}
         onKeyDownCapture={(event) => {
-          if (event.target === event.currentTarget &&
-            (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey))) {
-            readerScrollIntentAt.current = performance.now();
+          if (event.target !== event.currentTarget) return;
+          const upward = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey);
+          if (['ArrowUp', 'PageUp', 'Home', 'ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) {
+            noteTouchCopyReaderAction(event.nativeEvent.isTrusted, event.currentTarget, upward);
+            releaseDesktopForReader(event.nativeEvent.isTrusted);
+          }
+          if (upward) {
+            markReaderIntent(event.currentTarget);
+          } else if (['ArrowDown', 'PageDown', 'End', 'Escape', ' '].includes(event.key)) {
+            cancelExplicitLatest();
           }
         }}
       >
@@ -3457,7 +4518,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                       </p>
                     )}
                   </>
-                ) : null}
+                ) : <h2>今日は何をしますか？</h2>}
               </div>
             )
           ) : (
@@ -3482,6 +4543,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 msgArtifacts={resolvedArtifactsByMsgId.get(msg.id) ?? EMPTY_ARTIFACTS}
                 isCopyTarget={longPressMenu?.messageKey === getMessageKey(msg)}
                 hapticEnabled={hapticEnabled}
+                desktopLayout={desktopLayout}
                 onOpenArtifact={onOpenArtifact}
                 onOpenAttachment={openAttachmentRef}
                 onPermissionUpdated={onPermissionUpdated}
@@ -3509,6 +4571,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             </div>
           ))}
         </div>
+        <div aria-hidden="true" className="desktop-turn-reading-spacer" />
       </div>
 
       <ChatComposer
@@ -3518,6 +4581,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         ref={composerRef}
         chatId={composerChatId ?? undefined}
         isDraftChat={isDraftChat}
+        hasLoadedThreadHistory={hasLoadedThreadHistory}
         actionError={actionError}
         optionChangeError={optionChangeError}
         onDismissOptionChangeError={onDismissOptionChangeError}
@@ -3561,11 +4625,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onUploadFiles={onUploadFiles}
         onCancelRun={onCancelRun}
         onOpenSkills={onOpenSkills}
-        onPromptSubmitting={handlePromptSubmitting}
-        jumpToLatest={readingHistory ? () => {
-          handlePromptSubmitting();
-          messagesScrollRef.current?.focus({ preventScroll: true });
-        } : undefined}
+        onPromptSubmitting={startPromptReading}
+        jumpToLatest={readingHistory || desktopTurnBelow ? returnToLatest : undefined}
       />
 
       {longPressMenu && typeof document !== 'undefined' &&

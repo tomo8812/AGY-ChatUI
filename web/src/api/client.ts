@@ -256,6 +256,11 @@ export const api = {
   },
 
   getChat: (chatId: string) => apiFetch<ChatDetailResponse>(`/api/chats/${chatId}`),
+  getChatPreview: (chatId: string, signal: AbortSignal) =>
+    apiFetch<{ messages: { role: 'user' | 'assistant'; text: string }[] }>(
+      `/api/chats/${encodeURIComponent(chatId)}/preview`, { signal },
+    ),
+
 
   patchChat: (chatId: string, patch: { title?: string; modelId?: string | null; effortValue?: string | null }) =>
     apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>(`/api/chats/${chatId}`, {

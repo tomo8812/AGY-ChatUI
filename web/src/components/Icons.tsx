@@ -78,6 +78,12 @@ export const SendIcon: React.FC<IconProps> = ({ size = 18, className }) => (
   </svg>
 );
 
+export const ArrowDownIcon: React.FC<IconProps> = ({ size = 18, className }) => (
+  <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.35" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M12 5v14m-6-6 6 6 6-6" />
+  </svg>
+);
+
 export const StopIcon: React.FC<IconProps> = ({ size = 16, className }) => (
   <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className}>
     <rect x="6" y="6" width="12" height="12" rx="2" />
@@ -116,7 +122,7 @@ export const FolderIcon: React.FC<IconProps> = ({ size = 16, className }) => (
 );
 
 export const FileIcon: React.FC<IconProps> = ({ size = 16, className }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+  <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
     <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
     <polyline points="14 2 14 8 20 8" />
   </svg>

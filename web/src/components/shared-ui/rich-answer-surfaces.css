@@ -1,0 +1,380 @@
+/* Presentation only. One surface per authored group rather than a border on
+   every control; actions and state still belong to the declaration. */
+.rich-document {
+  --rich-card-inset: #eeeef1;
+  --rich-card-radius: 17px;
+  --rich-card-space: 15px;
+  --rich-card-quiet: #565862;
+  --rich-control-rest: #ededf0;
+  --rich-field-stroke: #82838c;
+  --rich-control-hover: #e4e4e8;
+  --rich-control-radius: 12px;
+  --rich-chart-grid: #b6b7bf;
+  --rich-track-neutral: #878893;
+  --rich-track-fill: #575966;
+  --rich-track-knob: #24252a;
+  --rich-series1: #2860bf;
+  --rich-series2: #00786d;
+  --rich-series3: #905710;
+  --rich-series4: #7744ae;
+  --rich-series5: #b54465;
+  --rich-series6: #4c6784;
+  position: relative;
+  gap: 14px;
+  line-height: 1.48;
+}
+
+[data-theme='dark'] .rich-document {
+  --rich-card-inset: #262629;
+  --rich-card-quiet: #b8b8bf;
+  --rich-control-rest: #262629;
+  --rich-field-stroke: #808080;
+  --rich-control-hover: #343439;
+  --rich-chart-grid: #565660;
+  --rich-track-neutral: #70717d;
+  --rich-track-fill: #a3a4af;
+  --rich-track-knob: #f8f8fa;
+  --rich-series1: #7baaf5;
+  --rich-series2: #58d8b9;
+  --rich-series3: #efb058;
+  --rich-series4: #c4a2ed;
+  --rich-series5: #fa92a7;
+  --rich-series6: #9bb1c9;
+}
+
+.rich-inline-block { margin-block: 15px; }
+.rich-document-title {
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: -.01em;
+}
+.rich-document .rich-heading { letter-spacing: -.012em; }
+.rich-document .rich-caption,
+.rich-document .rich-note { color: var(--rich-card-quiet); }
+
+.rich-document :is(.rich-panel, .rich-chart-polished, .rich-collapsible),
+.rich-document .rich-kpi:not(.plain),
+.rich-inline-block .rich-node[data-rich-node-type='checklist'],
+.rich-inline-block .rich-document > .rich-node[data-rich-node-type='slider'] {
+  min-inline-size: 0;
+  padding: var(--rich-card-space);
+  border: 1px solid var(--rich-card-edge);
+  border-radius: var(--rich-card-radius);
+  background: var(--rich-card-fill);
+}
+.rich-document .rich-panel { gap: 12px; }
+.rich-document .rich-panel-subtle { background: var(--rich-card-inset); }
+.rich-document .rich-panel-accent { border-color: var(--link-color); }
+.rich-document .rich-card-header {
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+
+/* Inset control rows inherit the nearest authored card instead of drawing
+   separate boxes around each element inside it. */
+.rich-document .rich-panel :is(.rich-chart-polished, .rich-collapsible),
+.rich-document .rich-panel .rich-node[data-rich-node-type='checklist'] {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.rich-document .rich-panel .rich-panel {
+  --rich-card-space: 12px;
+  background: var(--rich-card-inset);
+}
+
+.rich-document .rich-kpi {
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.rich-document .rich-kpi-value {
+  font-size: clamp(22px, 5cqw, 32px);
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+.rich-kpi-value small { color: var(--rich-card-quiet); }
+.rich-document .rich-cell-meta:empty { display: none; }
+
+.rich-document .rich-slider-label { font-weight: 550; }
+.rich-document .rich-slider-value { padding-inline-end: 0; font-weight: 650; }
+.rich-document .rich-range {
+  --rich-range-thumb-ink: var(--rich-track-knob);
+  --rich-range-track-ink: var(--rich-track-neutral);
+  --rich-range-fill-ink: var(--rich-track-fill);
+}
+.rich-document .rich-range:has(input:focus-visible) {
+  --rich-range-thumb-ink: var(--rich-track-knob);
+}
+.rich-document .rich-range-rail { block-size: 6px; }
+.rich-document .rich-slider .rich-number-slider-entry .rich-number-unit-row {
+  border-radius: 10px;
+  background: var(--rich-card-inset);
+}
+.rich-document .rich-slider .rich-number-unit-row:focus-within {
+  background: var(--rich-card-fill);
+}
+
+.rich-document .rich-tabs {
+  border: 0;
+  gap: 3px;
+  margin-block-end: 10px;
+  padding: 3px;
+  background: var(--rich-card-inset);
+  border-radius: 12px;
+}
+.rich-document .rich-tabs button {
+  flex: 0 0 auto;
+  padding-inline: 13px;
+  border: 0;
+  border-radius: 9px;
+}
+.rich-document .rich-tabs button[aria-selected='true'] {
+  background: var(--rich-card-fill);
+  box-shadow: inset 0 0 0 1px var(--rich-card-edge);
+}
+
+.rich-document .rich-checklist-summary,
+.md-body .rich-document .rich-checklist-summary {
+  margin: 0;
+  padding: 0 0 7px;
+  color: var(--rich-card-quiet);
+  font-size: 13px;
+  font-weight: 550;
+}
+.rich-document .rich-list-checklist { gap: 0; }
+.rich-document .rich-checklist-action {
+  padding: 6px 3px;
+  gap: 10px;
+  border-radius: 9px;
+}
+.rich-document .rich-list-checklist .rich-list-row:not(.rich-checklist-action) {
+  align-items: center;
+  gap: 10px;
+  padding: 6px 3px;
+}
+.rich-document .rich-list-checklist :is(.rich-checklist-action input, .rich-checklist-mark) {
+  border-radius: 50%;
+}
+.rich-document .rich-selectable { border-radius: 14px; }
+.rich-document .rich-divider span { background: var(--rich-card-fill); }
+
+.rich-document .rich-collapsible {
+  padding-block: 3px;
+}
+.rich-document .rich-disclosure-toggle {
+  padding-inline: 1px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.rich-document .rich-disclosure-toggle + div:not([hidden]) {
+  border-block-start: 1px solid var(--rich-card-edge);
+  padding-block: 8px 12px;
+  padding-inline: 0;
+}
+.rich-document .rich-collapsible .rich-panel { border-radius: 12px; }
+.rich-document :is(.code-card, .mermaid-card, .rich-audio-player) {
+  background: var(--rich-card-fill);
+  border-color: var(--rich-card-edge);
+  border-radius: var(--rich-card-radius);
+}
+.rich-document .code-card pre { background: var(--rich-card-inset); }
+.rich-document .rich-overlay-panel {
+  border-color: var(--rich-card-edge);
+  border-radius: 14px;
+  background: var(--rich-card-fill);
+}
+.rich-document .rich-table-scroll {
+  border-color: var(--rich-card-edge);
+  border-radius: 13px;
+  background: var(--rich-card-fill);
+}
+.rich-document .rich-table-scroll th { background: var(--rich-card-inset); }
+.rich-document .rich-table-scroll :is(th, td) {
+  border-block-end-color: var(--rich-card-edge);
+}
+.rich-document .rich-table-search input[type='search'] {
+  background: var(--rich-card-inset);
+  border-radius: 12px;
+}
+.rich-document .rich-table-footer { margin-block-start: 5px; }
+.rich-document .rich-copy-feedback,
+.md-body .rich-document .rich-copy-feedback {
+  position: absolute;
+  /* The copy trigger can itself be in a rich popover (local layer 4). */
+  z-index: 5;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 16px);
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--rich-card-edge);
+  border-radius: 11px;
+  background: var(--rich-card-fill);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-primary);
+  font-size: 13px;
+  pointer-events: none;
+}
+.rich-copy-feedback > svg { flex: none; }
+.rich-copy-feedback[data-visually-clipped='true'] { clip-path: inset(50%); }
+
+/* Narrow columns adapt independently of the device screen width. */
+.rich-document .rich-chart-polished {
+  --rich-chart-fill: var(--rich-card-fill);
+  inline-size: 100%;
+}
+.rich-document .rich-panel-subtle .rich-chart-polished { --rich-chart-fill: var(--rich-card-inset); }
+.rich-document .rich-chart-polished > figcaption {
+  margin-block: 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.rich-document .rich-chart-polished .rich-chart-axis-info {
+  color: var(--rich-card-quiet);
+  font-size: 12px;
+}
+.rich-document .rich-chart-polished .rich-chart-readout {
+  margin-block: 5px 7px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--rich-card-inset);
+}
+.rich-document .rich-chart-polished .rich-chart-readout[data-inspecting='false'] {
+  background: transparent;
+}
+.rich-document .rich-chart-readout strong { font-size: 13px; }
+.rich-chart-grid-line { stroke: var(--rich-chart-grid); stroke-width: .7px; }
+.rich-chart-reference text {
+  paint-order: stroke;
+  stroke: var(--rich-chart-fill);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  font-size: 18px;
+}
+.rich-chart-reference:not([class*='rich-tone-']) { color: var(--text-secondary); }
+
+.rich-document .rich-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--rich-card-quiet);
+  line-height: 1.35;
+}
+.rich-document .rich-chart-legend > span {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  column-gap: 5px;
+  row-gap: 0;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.rich-chart-legend > span > i {
+  align-self: start;
+  margin-block-start: 4px;
+}
+.rich-chart-legend > span > i[data-series-type='line'] {
+  inline-size: 13px;
+  block-size: 3px;
+  align-self: center;
+  margin-block-start: 0;
+  border-radius: 3px;
+}
+.rich-chart-legend > span > b {
+  min-inline-size: 0;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.rich-chart-legend > span > small {
+  font-variant-numeric: tabular-nums;
+  font-size: inherit;
+}
+.rich-document [data-chart-shape='circular'] .rich-chart-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 14px;
+}
+.rich-document [data-chart-shape='circular'] .rich-chart-legend > span {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) minmax(0, max-content);
+  align-items: start;
+  gap: 6px;
+}
+.rich-document [data-chart-shape='circular'] .rich-chart-legend > span > small {
+  text-align: end;
+}
+
+@container answer-chart (max-width: 380px) {
+  .rich-document [data-chart-shape='circular'] .rich-chart-legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 480px) {
+  .rich-document :is(.rich-panel, .rich-chart-polished, .rich-collapsible),
+  .rich-document .rich-kpi:not(.plain),
+  .rich-inline-block .rich-node[data-rich-node-type='checklist'],
+  .rich-inline-block .rich-document > .rich-node[data-rich-node-type='slider'] { --rich-card-space: 12px; }
+}
+
+@media (forced-colors: active) {
+  .rich-document, [data-theme='dark'] .rich-document {
+    --rich-track-neutral: GrayText;
+    --rich-track-fill: Highlight;
+    --rich-track-knob: CanvasText;
+    --rich-card-edge: CanvasText;
+    --rich-field-stroke: CanvasText;
+    --rich-card-fill: Canvas;
+    --rich-card-inset: Canvas;
+    --rich-card-quiet: CanvasText;
+    --rich-chart-grid: GrayText;
+  }
+  /* Forced colors follows the system Canvas, even if the app uses the other theme.
+     Apply matching series and semantic paints inside charts only. */
+  .rich-document .rich-chart-polished {
+    --rich-series1: var(--theme-series-light-1);
+    --rich-series2: var(--theme-series-light-2);
+    --rich-series3: var(--theme-series-light-3);
+    --rich-series4: var(--theme-series-light-4);
+    --rich-series5: var(--theme-series-light-5);
+    --rich-series6: var(--theme-series-light-6);
+    --text-primary: var(--theme-light-text-primary);
+    --text-secondary: var(--theme-light-text-secondary);
+    --text-muted: var(--theme-light-text-muted);
+    --link-color: var(--theme-light-link-color);
+    --ok: var(--theme-light-ok);
+    --warn: var(--theme-light-warn);
+    --danger: var(--theme-light-danger);
+  }
+  /* SVG chart paints retain their series colors in forced colors. Keep
+     those same colors on the decorative legend keys; labels stay system-colored. */
+  .rich-document .rich-chart-legend > span > i { forced-color-adjust: none; }
+  .rich-document .rich-tabs button[aria-selected='true'] { outline: 1px solid Highlight; }
+}
+
+@media (forced-colors: active) and (prefers-color-scheme: dark) {
+  .rich-document .rich-chart-polished {
+    --rich-series1: var(--theme-series-dark-1);
+    --rich-series2: var(--theme-series-dark-2);
+    --rich-series3: var(--theme-series-dark-3);
+    --rich-series4: var(--theme-series-dark-4);
+    --rich-series5: var(--theme-series-dark-5);
+    --rich-series6: var(--theme-series-dark-6);
+    --text-primary: var(--theme-dark-text-primary);
+    --text-secondary: var(--theme-dark-text-secondary);
+    --text-muted: var(--theme-dark-text-muted);
+    --link-color: var(--theme-dark-link-color);
+    --ok: var(--theme-dark-ok);
+    --warn: var(--theme-dark-warn);
+    --danger: var(--theme-dark-danger);
+  }
+}

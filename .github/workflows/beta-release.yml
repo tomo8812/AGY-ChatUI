@@ -1,0 +1,159 @@
+name: Dev Beta UI Release
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional independent beta version (X.Y.Z). Empty auto-increments the beta patch version.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-beta-ui-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.identity.outputs.version }}
+      tag: ${{ steps.identity.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Resolve an independent beta version for the exact dev commit
+        id: identity
+        env:
+          EXPLICIT_BETA_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          identity="$(node scripts/package-beta-ui.mjs resolve "$EXPLICIT_BETA_VERSION")"
+          node -e 'const d=JSON.parse(process.argv[1]); console.log("version="+d.version+"\ntag="+d.tag)' "$identity" >> "$GITHUB_OUTPUT"
+      - run: npm ci --workspace=web --include=dev --no-audit --no-fund
+      - run: node --test scripts/package-beta-ui.test.mjs
+      - name: Build the admin-only frontend against the shared stable API
+        env:
+          VITE_BETA_MOUNTED: '1'
+          VITE_BETA_SHARED_BACKEND: '1'
+          VITE_APP_VERSION: ${{ steps.identity.outputs.version }}
+          VITE_APP_COMMIT_SHA: ${{ github.sha }}
+        run: npm --workspace=web run build
+      - name: Build and verify the static beta archive
+        env:
+          BETA_VERSION: ${{ steps.identity.outputs.version }}
+        run: node scripts/package-beta-ui.mjs package web/dist beta-release "$BETA_VERSION" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-beta-ui
+          path: |
+            beta-release/beta-ui.tar.gz
+            beta-release/beta-ui.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/dev'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-beta-ui
+          path: beta-release
+      - name: Require the normal CI run for this exact dev push before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=""
+          for ((attempt=0; attempt<30; attempt++)); do
+            run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci-deploy.yml --event push --branch dev --commit "$GITHUB_SHA" --limit 10 --json databaseId,headSha --jq '.[0] | select(.headSha=="'"$GITHUB_SHA"'") | .databaseId // empty')"
+            if [[ "$run" =~ ^[0-9]+$ ]]; then break; fi
+            sleep 4
+          done
+          [[ "$run" =~ ^[0-9]+$ ]] || { echo "No dev CI run for this exact commit."; exit 1; }
+          timeout 45m gh run watch "$run" --repo "$GITHUB_REPOSITORY" --exit-status --interval 8
+          verified="$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json headSha,headBranch,event,conclusion --jq '[.headSha,.headBranch,.event,.conclusion] | join(" ")')"
+          test "$verified" = "$GITHUB_SHA dev push success"
+      - name: Publish verified, immutable beta prerelease (never Latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA_VERSION: ${{ needs.build.outputs.version }}
+          BETA_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/dev
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$BETA_TAG" = "beta-v$BETA_VERSION"
+          node scripts/package-beta-ui.mjs verify beta-release "$BETA_VERSION" "$GITHUB_SHA"
+
+          ref="refs/tags/$BETA_TAG"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          tag_commit() {
+            local listing
+            listing="$(git ls-remote --tags origin "$ref" "$ref^{}")" || return 1
+            awk -v ref="$ref" '$2==ref { tag=$1 } $2==ref "^{}" { peeled=$1 } END { print (peeled ? peeled : tag) }' <<< "$listing"
+          }
+          checked_release() {
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BETA_TAG" > "$scratch/release.json"
+            node -e '
+              const release=JSON.parse(require("node:fs").readFileSync(process.argv[1]));
+              const names=release.assets.map(asset=>asset.name).sort().join(" ");
+              if (release.tag_name!==process.argv[2] || release.draft || !release.prerelease ||
+                  names!=="beta-ui.tar.gz beta-ui.tar.gz.sha256") process.exit(1);
+            ' "$scratch/release.json" "$BETA_TAG"
+            test "$(tag_commit)" = "$GITHUB_SHA"
+            mkdir "$scratch/download"
+            gh release download "$BETA_TAG" --dir "$scratch/download" \
+              --pattern beta-ui.tar.gz --pattern beta-ui.tar.gz.sha256
+            node scripts/package-beta-ui.mjs verify "$scratch/download" "$BETA_VERSION" "$GITHUB_SHA"
+            test "$(tag_commit)" = "$GITHUB_SHA"
+          }
+          found="$(tag_commit)"
+          if [[ -n "$found" && "$found" != "$GITHUB_SHA" ]]; then
+            echo "Refusing to move an existing beta tag." >&2; exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BETA_TAG" > /dev/null 2> "$scratch/api.err"; then
+            checked_release
+            echo "An immutable release for this exact beta commit already exists."
+            exit 0
+          elif ! grep -qE '\(HTTP 404\)[[:space:]]*$' "$scratch/api.err"; then
+            cat "$scratch/api.err" >&2; exit 1
+          fi
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "$GITHUB_SHA"
+          if [[ -z "$found" ]]; then
+            git push origin "$GITHUB_SHA:$ref"
+          fi
+          test "$(tag_commit)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "$GITHUB_SHA"
+          gh release create "$BETA_TAG" beta-release/beta-ui.tar.gz beta-release/beta-ui.tar.gz.sha256 \
+            --verify-tag --prerelease --latest=false --title "$BETA_TAG" \
+            --notes "Administrator beta UI for /beta/. Shares stable API contract v1. Dev commit: $GITHUB_SHA."
+          checked_release

@@ -161,6 +161,11 @@ export function countDiagramSvgElements(
   return count;
 }
 
+/** Keep admitted and painted categories on the same density budget. */
+export function chartCategoryLabelStep(count: number): number {
+  return Math.max(1, Math.ceil(count / 6));
+}
+
 export interface ChartSvgCountSeries {
   type?: 'line' | 'bar' | 'area' | 'scatter';
   yAxisId?: 'left' | 'right';
@@ -218,11 +223,12 @@ export function countChartSvgElements(params: {
   count += 5 * (hasRightAxis ? 4 : 3);
   // X-axis tick labels (<text>)
   const xLabelsLen = numericX ? (xvals.length <= 1 ? xvals.length : 5) : cat.length;
-  const labelStep = Math.max(1, Math.ceil(xLabelsLen / 8));
+  const labelStep = chartCategoryLabelStep(xLabelsLen);
   count += xLabelsLen > 0 ? Math.ceil(xLabelsLen / labelStep) : 0;
   // <defs><clipPath><rect/></clipPath></defs> + <g clipPath=...>
   count += 4;
 
+  const mixedBars = chartType === 'combo' && series.some(s => s.type === 'bar');
   // Series marks
   for (const s of series) {
     const sType =
@@ -251,6 +257,7 @@ export function countChartSvgElements(params: {
       if (sType !== 'scatter') {
         if (sType === 'area') count += 1; // area <path>
         count += 1; // line <path>
+        if (mixedBars) count += 1; // contrast halo behind the line
       }
       count += validPoints * markCost;
     }

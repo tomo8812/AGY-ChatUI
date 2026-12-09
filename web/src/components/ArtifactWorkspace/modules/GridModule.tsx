@@ -29,6 +29,7 @@ const FORMULA_STATUS:Record<string,string>={
 type GridTile={cells:Map<string,Cell>;rows?:string[][];sourceRows?:number[]};
 type CsvRange={rows:string[][];truncated?:boolean;sourceRows?:number[];truncatedSourceRow?:number};
 const ROWS=50,COLS=20,CELL_WIDTH=112,CELL_HEIGHT=28,HEADER=44;
+const XLSX_ROWS=1_048_576,XLSX_COLS=16_384;
 // Native scroll ranges have engine-specific limits. Compress only the scroll
 // track of very large axes; the visible cells retain their actual pixel size.
 const NATIVE_SCROLL_LIMIT=16_000_000;
@@ -137,7 +138,7 @@ export function GridModule(props:WorkspaceModuleProps){
   const colsChanged=gridAxisChanges(structural,sheet?.id??'', 'col');
   const projectedRows=filter?[]:rowsChanged;
   const projectedCols=filter?[]:colsChanged;
-  const savedRowCount=xlsx?1048576:Math.max(1,csvRows),savedColCount=xlsx?16384:Math.max(1,csvCols);
+  const savedRowCount=xlsx?XLSX_ROWS:Math.max(1,csvRows),savedColCount=xlsx?XLSX_COLS:Math.max(1,csvCols);
   const rowDelta=projectedRows.reduce((delta,change)=>delta+(change.insert?1:-1),0);
   const colDelta=projectedCols.reduce((delta,change)=>delta+(change.insert?1:-1),0);
   let liveCsvRows=Math.max(0,csvRows+rowDelta),liveCsvCols=Math.max(0,csvCols+colDelta);
@@ -201,8 +202,79 @@ export function GridModule(props:WorkspaceModuleProps){
   const readTile=(key:string)=>activeTiles.get(key)??cache.peek(key);
   const [cacheVersion,setCacheVersion]=useState(0),[retry,setRetry]=useState(0);
   const [rangeError,setRangeError]=useState('');
+  const xlsxTileInterest=useRef<((keys:string[],retry:number)=>void)|null>(null);
+  // The owner/revision/sheet/filter cache identifies the source, not the viewport.
+  // Aborting a fetch when scrolling would leave its server conversion running.
+  useLayoutEffect(()=>{
+    if(!xlsx||!sheet||draftSheet)return;
+    const controller=new AbortController(),sourceSheetId=sheet.id;
+    const failures=new Map<string,string>();
+    let desired=new Set<string>();
+    let active=false;
+    let attempt=0;
+    function reportError(){
+      const message=[...desired].map(key=>failures.get(key)).find(Boolean)??'';
+      setRangeError(message);
+    }
+    async function drain(){
+      if(active)return;
+      active=true;
+      try{
+        while(!controller.signal.aborted){
+          const key=[...desired].find(key=>!activeTiles.has(key)&&!failures.has(key));
+          if(key===undefined)return;
+          const stored=cache.get(key);
+          if(stored){
+            activeTiles.set(key,stored);
+            // An offscreen completion can reach the LRU between render and this
+            // new interest commit; notify even though there is no new fetch.
+            setCacheVersion(v=>v+1);
+            continue;
+          }
+          const b=tileBounds(key,XLSX_ROWS,XLSX_COLS),startedAttempt=attempt;
+          try{
+            const result=await workspaceApi.range<{cells:Cell[]}>(artifact.id,{
+              sheetId:sourceSheetId,rangeA1:address(b.row0,b.col0)+':'+address(b.row1,b.col1),evaluate:true,
+            },controller.signal);
+            if(controller.signal.aborted)return;
+            assertRevision(artifact,result);
+            const tile={cells:new Map(result.cells.map(cell=>[cell.address,cell]))};
+            cache.set(key,tile);
+            if(desired.has(key)){
+              activeTiles.set(key,tile);
+              setCacheVersion(v=>v+1);
+            }
+          }catch(error){
+            if(!controller.signal.aborted&&desired.has(key)&&startedAttempt===attempt){
+              failures.set(key,error instanceof Error?error.message:'表を読み込めません。');
+              reportError();
+            }
+          }
+        }
+      }finally{active=false;}
+    }
+    const update=(requested:string[],nextAttempt:number)=>{
+      desired=new Set(requested);
+      if(attempt!==nextAttempt){attempt=nextAttempt;failures.clear();}
+      for(const key of failures.keys())if(!desired.has(key))failures.delete(key);
+      for(const key of activeTiles.keys())if(!desired.has(key))activeTiles.delete(key);
+      reportError();
+      void drain();
+    };
+    xlsxTileInterest.current=update;
+    return()=>{
+      xlsxTileInterest.current=null;
+      controller.abort();
+    };
+  },[xlsx,cache]);
+  useLayoutEffect(()=>{
+    if(!xlsx)return;
+    const update=xlsxTileInterest.current;
+    if(update)update(structure.ready&&keySignature?keySignature.split(','):[],retry);
+    else setRangeError('');
+  },[xlsx,cache,keySignature,retry,structure.ready]);
   useEffect(()=>{
-    if(!sheet||draftSheet||!structure.ready)return;
+    if(xlsx||!sheet||draftSheet||!structure.ready)return;
     const controller=new AbortController();setRangeError('');
     for(const key of activeTiles.keys())if(!keys.includes(key))activeTiles.delete(key);
     void(async()=>{
@@ -212,15 +284,8 @@ export function GridModule(props:WorkspaceModuleProps){
         if(existing){activeTiles.set(key,existing);continue;}
         const b=tileBounds(key,savedRowCount,savedColCount);
         try{
-          let tile:GridTile;
-          if(xlsx){
-            const result=await workspaceApi.range<{cells:Cell[]}>(artifact.id,{sheetId:sheet.id,rangeA1:address(b.row0,b.col0)+':'+address(b.row1,b.col1),evaluate:true},controller.signal);
-            assertRevision(artifact,result);
-            tile={cells:new Map(result.cells.map(cell=>[cell.address,cell]))};
-          }else {
-            const {rows,sourceRows}=await csvTile(artifact,b.row0,b.row1,b.col0,b.col1,controller.signal,filter);
-            tile={cells:new Map(),rows,sourceRows};
-          }
+          const {rows,sourceRows}=await csvTile(artifact,b.row0,b.row1,b.col0,b.col1,controller.signal,filter);
+          const tile:GridTile={cells:new Map(),rows,sourceRows};
           if(controller.signal.aborted)return;
           cache.set(key,tile);
           activeTiles.set(key,tile);
@@ -229,7 +294,7 @@ export function GridModule(props:WorkspaceModuleProps){
       }
     })();
     return()=>controller.abort();
-  },[cache,keySignature,retry,structure.ready,savedRowCount,savedColCount]);
+  },[xlsx,cache,keySignature,retry,structure.ready,savedRowCount,savedColCount]);
   const tile=(r:number,c:number)=>{
     const key=baseTileKey(r,c);
     return key===null?undefined:readTile(key);

@@ -2,11 +2,12 @@ import { channelApiPath } from '../utils/channel';
 import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
 import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
+import { splitMarkdownWithDeclarativeUi, type DeclarativeUiSegment } from '../../../shared/rich-declarative-parser';
 import type { RichDocumentV1 } from '../../../shared/rich-schema';
 import type { ArtifactRecord, MessageRecord } from '../types';
 import {
@@ -19,8 +20,12 @@ import {
   subscribeArtifactUpdates,
 } from '../utils/viewerCache';
 import { CheckIcon, CopyIcon, DownloadIcon } from './Icons';
+import { MarkdownMermaidFullscreen, useMarkdownMermaidFullscreen } from './MarkdownMermaidFullscreen';
+import { useMarkdownParagraphMotion } from './useMarkdownParagraphMotion';
 import { UnifiedViewerZoomShell } from './UnifiedViewerZoomShell';
+import { useHorizontalScrollRegion } from '../hooks/useHorizontalScrollRegion';
 import './shared-ui/chart/rich-figures.css';
+import './shared-ui/rich-pending.css';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { deferStreamingTableTail } from '../utils/streamingMarkdown';
 import { isValidHttpUrl, validateRichMermaidCode } from './shared-ui/RichExprEvaluator';
@@ -92,6 +97,10 @@ const REHYPE_PLUGINS = [rehypeKatex, rehypeUniqueHeadingIds];
 
 let mermaidRenderSeq = 0;
 let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
+// Keep the chart entry lifecycle aligned with the CSS that draws it. If the
+// user rotates or disables motion, expose the settled chart once; returning
+// to the earlier mode must not replay the entry or hide an available footer.
+const CHART_ENTRY_MEDIA = '(prefers-reduced-motion: no-preference) and (forced-colors: none) and (orientation: portrait)';
 
 /** Strict rich rendering must not share a cached result with ordinary chat diagrams. */
 function enqueueMermaid<T>(task: () => Promise<T>): Promise<T> {
@@ -190,10 +199,13 @@ export const MermaidBlock: React.FC<{
   streaming?: boolean;
   zoomable?: boolean;
   awaitingFence?: boolean;
+  copyable?: boolean;
   strictRich?: boolean;
   richSvgAccounting?: RichSvgAccountingHook;
+  allowFullscreen?: boolean;
+  answerCompleted?: boolean;
 }> = React.memo(
-  ({ code, streaming = false, zoomable = false, awaitingFence = false, strictRich = false, richSvgAccounting }) => {
+  ({ code, streaming = false, zoomable = false, awaitingFence = false, copyable = true, strictRich = false, richSvgAccounting, allowFullscreen = false, answerCompleted = false }) => {
     const uid = useId().replace(/:/g, '_');
     const trimmed = code.trim();
     const theme = useSyncExternalStore(subscribeTheme, getEffectiveTheme);
@@ -374,10 +386,14 @@ export const MermaidBlock: React.FC<{
       : null;
     const sourceVisible = !awaitingFence && (failed || showSource);
     const diagramVisible = Boolean(diagram) && !sourceVisible;
+    const fullscreen = useMarkdownMermaidFullscreen(
+      allowFullscreen && zoomable && !strictRich, code,
+      answerCompleted && diagramVisible && !failed && !awaitingFence && !streaming, updatePending,
+    );
     const switchName = sourceVisible ? '図を表示' : 'ソース';
     const copyName = copied ? 'コピー済' : 'コピー';
     const toolbar = <div className="mermaid-toolbar-author">
-      <span className="mermaid-toolbar-title">Mermaid 図</span>
+      <span className="mermaid-toolbar-title">Mermaid<span className="mermaid-toolbar-title-suffix"> 図</span></span>
       {!awaitingFence && <div className="mermaid-author-tools">
         {!failed && diagram && <button type="button" className="mermaid-tool" aria-expanded={sourceVisible}
           aria-controls={uid + '-mermaid-source'} aria-label={switchName} title={switchName}
@@ -386,9 +402,15 @@ export const MermaidBlock: React.FC<{
             <path d={sourceVisible ? 'M5 6h5v5H5zm9 7h5v5h-5zm-4-4h3v6h1' : 'm9 6-6 6 6 6m6-12 6 6-6 6'} />
           </svg>
         </button>}
-        <button type="button" className="mermaid-tool" aria-label={copyName} title={copyName} onClick={handleCopy}>
+        {fullscreen.supported && <button type="button" className="mermaid-tool markdown-mermaid-fullscreen-open"
+          aria-haspopup="dialog" aria-disabled={fullscreen.openingDisabled || undefined} aria-label="図を全画面表示" title="図を全画面表示" onClick={fullscreen.open}>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24">
+            <path d="M9 4H4v5m11-5h5v5m0 6v5h-5M4 15v5h5" />
+          </svg>
+        </button>}
+        {copyable && !streaming && <button type="button" className="mermaid-tool" aria-label={copyName} title={copyName} onClick={handleCopy}>
           <span aria-hidden="true">{copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />}</span>
-        </button>
+        </button>}
       </div>}
     </div>;
     const notices = <>
@@ -400,23 +422,33 @@ export const MermaidBlock: React.FC<{
       <div id={uid + '-mermaid-source'} hidden={!sourceVisible}>
         {!awaitingFence && <pre className="code-pre"><code>{code}</code></pre>}
       </div>
-      {!diagram && !sourceVisible && !renderError && <div className="mermaid-loading muted-sm" role="status">
-        {awaitingFence ? '図の内容を生成中…' : '図を描画中…'}
-      </div>}
-      {diagramVisible && updatePending && <div className="mermaid-loading muted-sm" role="status">図を更新中…</div>}
+      {!diagram && !sourceVisible && !renderError && (
+        awaitingFence
+          ? <span className="mermaid-status-text" role="status">図の内容を受信中</span>
+          : <div className="mermaid-first-paint" role="status">
+              <span className="mermaid-status-text">図を描画中</span>
+              <span className="mermaid-first-paint-spinner" aria-hidden="true" />
+            </div>
+      )}
+      {diagramVisible && updatePending && <span className="mermaid-status-text" role="status">図を更新中</span>}
     </>;
     return <div className={'rich-block mermaid-card' + (strictRich ? ' mermaid-card-strict' : '')}>
       {zoomable
         ? <UnifiedViewerZoomShell resetKey={uid} contentKey={renderedCacheKeyRef.current ?? ''}
           scrollClassName="mermaid-zoom-scroll" fitLabel="幅に合わせる" dragPanMode="direct"
-          mermaidToolbar={{ surfaceHidden: !diagramVisible }} toolbarLeft={toolbar} controlsTop={notices}>
-          {diagram}
+          ownsMessageGestures mermaidToolbar={{ surfaceHidden: !diagramVisible }} toolbarLeft={toolbar} controlsTop={notices}>
+          {fullscreen.host
+            ? <div ref={fullscreen.inlineRef} style={{ blockSize: fullscreen.active?.inlineHeight }}>
+                {createPortal(diagram, fullscreen.host)}
+              </div>
+            : diagram}
         </UnifiedViewerZoomShell>
         : <>
           <div className="mermaid-toolbar" role="group" aria-label="図の操作">{toolbar}</div>
           {notices}
           {diagram && <div hidden={!diagramVisible} aria-label="Mermaid の図" role="group">{diagram}</div>}
         </>}
+      {fullscreen.active && <MarkdownMermaidFullscreen mode={fullscreen.active.mode} code={code} diagramRef={fullscreen.fullRef} onClose={fullscreen.close} />}
     </div>;
   }
 );
@@ -455,6 +487,10 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
       return '';
     }, [language, normalized, streaming]);
 
+    const codeScroll = useHorizontalScrollRegion<HTMLPreElement>('コードのスクロール領域');
+    // Inline <code> doesn't fire ResizeObserver when its text changes width.
+    useLayoutEffect(codeScroll.measure, [codeScroll.measure, wrapped, normalized, highlightedHtml]);
+
     const handleCopy = useCallback(() => copy(normalized, 'source'), [normalized, copy]);
 
     const handleDownload = useCallback(() => {
@@ -486,7 +522,7 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
             <button type="button" className="chip-btn" onClick={handleDownload} title="ファイルとして保存" aria-label="コードをファイルとして保存">
               <DownloadIcon size={13} />
             </button>
-            {copyable && <button type="button" className="chip-btn" onClick={handleCopy}>
+            {copyable && !streaming && <button type="button" className="chip-btn" onClick={handleCopy}>
               {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
               <span>{copied ? 'コピー済' : 'コピー'}</span>
             </button>}
@@ -494,7 +530,7 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
         </div>
         <MarkdownCopyFailure failed={copyFailed} />
         {!collapsed && (
-          <pre className={`code-pre hljs ${wrapped ? 'wrapped' : ''}`}>
+          <pre {...codeScroll.scrollProps} className={`code-pre hljs ${wrapped ? 'wrapped' : ''}`}>
             {highlightedHtml ? <code dangerouslySetInnerHTML={{ __html: highlightedHtml }} /> : <code>{normalized}</code>}
           </pre>
         )}
@@ -523,6 +559,7 @@ function tableCellText(cell: Element, format: 'md' | 'csv'): string {
 
 const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => {
   const tableRef = useRef<HTMLTableElement>(null);
+  const tableScroll = useHorizontalScrollRegion<HTMLDivElement>('表のスクロール領域');
   const { copied: copiedMode, copy, copyFailed } = useMarkdownCopy<'md' | 'csv'>();
 
   const extractRows = (format: 'md' | 'csv'): string[][] => {
@@ -574,7 +611,7 @@ const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ chi
         </div>
       </div>
       <MarkdownCopyFailure failed={copyFailed} />
-      <div className="md-table-scroll">
+      <div {...tableScroll.scrollProps} className="md-table-scroll" data-message-scroll-axes="x">
         <table ref={tableRef}>{children}</table>
       </div>
     </div>
@@ -835,14 +872,274 @@ const WorkspaceImage: React.FC<{
 });
 
 export interface InteractiveUiContext {
-  renderDocument: (document: RichDocumentV1, chartRevisions?: readonly RichDocumentV1[]) => React.ReactNode;
+  renderDocument: (document: RichDocumentV1, chartRevisions?: readonly RichDocumentV1[], onCommitted?: () => void) => React.ReactNode;
+  renderProgressiveChart?: (document: RichDocumentV1, preview: boolean) => React.ReactNode;
+}
+
+type PendingMemo = NonNullable<NonNullable<Extract<DeclarativeUiSegment, { kind: 'ui_pending' }>['cardPreview']>['memo']>;
+
+function PendingRichCard({ title, receiving = false, memo }: { title: string; receiving?: boolean; memo?: PendingMemo }) {
+  return (
+    <div className="rich-pending-card" role="status" data-rich-pending="true"
+      data-rich-card-stage={receiving ? 'receiving' : 'loading-renderer'}
+      data-rich-memo-embedded={memo?.embedded}
+      data-rich-memo-preview={memo ? (memo.count === undefined ? 'field' : 'count') : undefined}>
+      <div className="rich-pending-card-frame">
+        <div className="rich-card-header"><strong>{title}</strong></div>
+        {memo && <div className="rich-pending-memo" aria-hidden="true">
+          <div className="field">
+            {memo.label}
+            <div className="rich-pending-memo-paper">{memo.placeholder}</div>
+          </div>
+          {memo.count !== undefined && <div className="rich-pending-memo-count">{memo.count}</div>}
+        </div>}
+        <span className="chat-stream-announcement">表示を準備中…</span>
+      </div>
+    </div>
+  );
+}
+
+function PendingRichChart({ title, receiving, statefulScope, live }: { title: string; receiving: boolean; statefulScope: boolean; live: boolean }) {
+  return (
+    <div className="rich-pending-chart" role="status" data-rich-pending="true"
+      data-rich-chart-stateful={statefulScope || undefined} data-rich-chart-live={live || undefined}
+      data-rich-chart-stage={receiving ? 'receiving' : 'loading-renderer'}>
+      <div className="rich-pending-chart-plot">
+        <div className="rich-pending-chart-title">{title}</div>
+        <div aria-hidden="true" className="rich-pending-chart-frame" />
+      </div>
+    </div>
+  );
+}
+
+type TitledUiSegment = Extract<DeclarativeUiSegment, { kind: 'ui_pending' | 'ui' }>;
+
+function TitledRichSlot({ segment, title, preview, streaming, streamedInView, renderDocument }: {
+  segment: TitledUiSegment;
+  title: string;
+  preview: 'card' | 'chart';
+  streaming: boolean;
+  streamedInView: boolean;
+  renderDocument: InteractiveUiContext['renderDocument'];
+}) {
+  const committedKey = segment.kind === 'ui' ? segment.key : null;
+  const [paintedKey, setPaintedKey] = useState<string | null>(null);
+  const [entrance, setEntrance] = useState<{ key: string; start: number; end: number } | null>(null);
+  const [flowKey, setFlowKey] = useState<string | null>(null);
+  const ready = committedKey !== null && paintedKey === committedKey;
+  const activeEntrance = ready && entrance?.key === committedKey ? entrance : null;
+  const sawLiveChart = useRef(preview === 'chart' && streamedInView);
+  useLayoutEffect(() => {
+    if (preview === 'chart' && streaming && !ready) sawLiveChart.current = true;
+  }, [preview, streaming, ready]);
+  const markCommitted = useCallback(() => {
+    if (committedKey !== null) setPaintedKey(committedKey);
+  }, [committedKey]);
+
+  const stagedRenderer = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (preview !== 'chart' || committedKey === null || ready) return;
+    const staged = stagedRenderer.current;
+    if (!staged) return;
+    // The inline renderer and its chart are separate lazy boundaries. The
+    // outer mount does not mean the first chart has painted its caption.
+    const showChartOrFallback = () => {
+      const firstChart = staged.querySelector('[data-rich-node-type="chart"]');
+      const caption = firstChart?.querySelector('figure.rich-chart > figcaption');
+      const failed = staged.querySelector(
+        ':scope > [data-rich-fallback], :scope > [role="note"], :scope > .rich-inline-block > .error-box[role="alert"]',
+      );
+      if (caption?.textContent === title || failed) {
+        observer.disconnect();
+        const inline = staged.querySelector<HTMLElement>(':scope > .rich-inline-block');
+        const reserve = staged.previousElementSibling;
+        if (!failed && sawLiveChart.current && inline && reserve?.matches('.rich-pending-chart') &&
+            inline.querySelector('[data-chart-restore="true"] [data-chart-phone-frame="true"]') &&
+            window.matchMedia(CHART_ENTRY_MEDIA).matches) {
+          setEntrance({ key: committedKey, start: reserve.getBoundingClientRect().height,
+            end: inline.getBoundingClientRect().height });
+          setFlowKey(committedKey);
+        }
+        sawLiveChart.current = false;
+        markCommitted();
+      }
+    };
+    const observer = new MutationObserver(showChartOrFallback);
+    observer.observe(staged, { childList: true, subtree: true });
+    showChartOrFallback();
+    return () => observer.disconnect();
+  }, [preview, committedKey, ready, title, markCommitted]);
+
+  // This cleans up visual-only selectors so newly added marks never replay
+  // the entrance. It doesn't extend streaming or gate the model response.
+  useLayoutEffect(() => {
+    if (!activeEntrance) return;
+    const media = window.matchMedia(CHART_ENTRY_MEDIA);
+    const clear = () => setEntrance(value => value?.key === committedKey ? null : value);
+    if (!media.matches) {
+      clear();
+      return;
+    }
+    const interrupted = () => {
+      // WebKit can retain backwards fill on SVG/control descendants after
+      // the media rule stops matching. Cancel only this slot's entry effects.
+      if (typeof CSSAnimation !== 'undefined') {
+        for (const effect of stagedRenderer.current?.getAnimations?.({ subtree: true }) ?? []) {
+          if (effect instanceof CSSAnimation && /^rich-chart-(flow|hit|layer|control|surface)-enter$/.test(effect.animationName)) {
+            effect.cancel();
+          }
+        }
+      }
+      clear();
+    };
+    const deadline = window.setTimeout(clear, 1455);
+    media.addEventListener('change', interrupted);
+    return () => {
+      window.clearTimeout(deadline);
+      media.removeEventListener('change', interrupted);
+    };
+  }, [activeEntrance, committedKey]);
+
+  // Keep a single real title in the committed tree across the parser and
+  // lazy-renderer boundary. A Suspense fallback can be delayed by a render
+  // that starts mounting it; the old title must not disappear meanwhile.
+  return <>
+    {!ready && (preview === 'chart'
+      ? <PendingRichChart title={title} receiving={segment.kind === 'ui_pending'}
+        live={streaming || sawLiveChart.current} statefulScope={segment.chartPreview?.statefulScope ?? false} />
+      : <PendingRichCard title={title} receiving={segment.kind === 'ui_pending'} memo={segment.cardPreview?.memo} />)}
+    {segment.kind === 'ui' && (
+      <div key={segment.key} ref={stagedRenderer} className="rich-titled-renderer-slot" data-rich-staging={!ready ? '' : undefined}
+        data-rich-titled-card={preview === 'card' || undefined}
+        data-rich-memo-embedded={segment.cardPreview?.memo?.embedded}
+        data-rich-memo-slot={segment.cardPreview?.memo ? (segment.cardPreview.memo.count === undefined ? 'field' : 'count') : undefined}
+        data-rich-chart-flow={ready && flowKey === committedKey ? '' : undefined}
+        data-rich-chart-entering={activeEntrance ? '' : undefined}
+        style={activeEntrance ? {
+          '--chart-enter-from': `${activeEntrance.start}px`, '--chart-enter-to': `${activeEntrance.end}px`,
+        } as React.CSSProperties : undefined}
+        onFocusCapture={activeEntrance ? () => setEntrance(null) : undefined}
+        onClickCapture={activeEntrance ? event => {
+          // Touch may activate a button without focusing it. End the first
+          // paint before the new keyed bar can inherit its entry delay.
+          if (event.target instanceof Element && event.target.closest('button.rich-widget-action')) setEntrance(null);
+        } : undefined}
+        inert={!ready} aria-hidden={!ready || undefined}>
+        {renderDocument(segment.document, segment.chartRevisions, preview === 'card' ? markCommitted : undefined)}
+      </div>
+    )}
+  </>;
+}
+
+/** Keep one caption across a streaming shell and the real lazy plot.
+ * Prefix widgets are visual only. Root close, not any delay/animation,
+ * makes the completely validated local controls usable. */
+function ProgressiveChartSlot({ segment, streamedInView, render }: {
+  segment: TitledUiSegment; streamedInView: boolean;
+  render: NonNullable<InteractiveUiContext['renderProgressiveChart']>;
+}) {
+  const metadata = segment.progressiveChart!;
+  const preview = segment.kind === 'ui_pending';
+  const doc = preview ? metadata.document : segment.document;
+  const liveMount = useRef(preview || streamedInView).current;
+  const [painted, setPainted] = useState(!liveMount);
+  const flow = useRef<HTMLDivElement>(null);
+  const staged = useRef<HTMLDivElement>(null);
+  const reserve = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef<number | undefined>(undefined);
+  const growth = useRef<Animation | undefined>(undefined);
+  useLayoutEffect(() => {
+    const shell = staged.current;
+    if (!doc || !shell || painted) return;
+    const commitIfPaintable = () => {
+      if (shell.querySelector('figure.rich-chart > figcaption') ||
+          (!preview && shell.querySelector('[data-rich-fallback], [role="alert"], [role="note"]'))) {
+        observer.disconnect();
+        previousHeight.current = reserve.current?.getBoundingClientRect().height;
+        setPainted(true);
+      }
+    };
+    const observer = new MutationObserver(commitIfPaintable);
+    observer.observe(shell, { childList: true, subtree: true });
+    commitIfPaintable();
+    return () => observer.disconnect();
+  }, [doc, preview, painted]);
+  useLayoutEffect(() => {
+    const shell = flow.current;
+    if (!shell || !painted) return;
+    const rendered = staged.current?.querySelector<HTMLElement>(':scope > .rich-inline-block');
+    if (!rendered) return;
+    const media = window.matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)');
+    const stop = () => {
+      growth.current?.cancel();
+      growth.current = undefined;
+      delete shell.dataset.progressiveChartGrowing;
+    };
+    const advance = () => {
+      const end = rendered.getBoundingClientRect().height;
+      const previous = previousHeight.current;
+      previousHeight.current = end;
+      if (!liveMount || previous === undefined || Math.abs(end - previous) < 1) return;
+      const start = growth.current ? shell.getBoundingClientRect().height : previous;
+      stop();
+      // This affects only the flow box's visual size. A close/stop must not
+      // maintain a clip over activated controls, and reduced motion paints
+      // the final size without waiting even if the preference flips mid-entry.
+      if (!preview || !media.matches || Math.abs(end - start) < 1 || !shell.animate) return;
+      shell.dataset.progressiveChartGrowing = '';
+      const animation = shell.animate({ height: [`${start}px`, `${end}px`] },
+        { duration: 205, easing: 'cubic-bezier(.22,.4,.38,1)', fill: 'both' });
+      growth.current = animation;
+      animation.onfinish = () => { if (growth.current === animation) stop(); };
+    };
+    if (!preview) {
+      stop();
+      return;
+    }
+    advance();
+    // Natural size can change without an ACP chunk: a lazy renderer, line
+    // wrap, font or viewport update. Observe the inner flow, not the clip.
+    let frame: number | undefined;
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        advance();
+      });
+    });
+    observer.observe(rendered);
+    const onMedia = () => { if (!media.matches) stop(); };
+    media.addEventListener('change', onMedia);
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      media.removeEventListener('change', onMedia);
+    };
+  }, [doc, painted, preview, liveMount]);
+  useLayoutEffect(() => () => growth.current?.cancel(), []);
+  // Retain one flow box while the reserve and the width-matched renderer
+  // exchange paint. Their margins must not participate in that exchange.
+  return <div ref={flow} className="rich-progressive-chart-slot"
+      data-rich-staging={!painted ? '' : undefined} data-progressive-chart-live={liveMount || undefined}
+      data-progressive-chart-preview={preview || undefined}>
+    {!painted && <div ref={reserve} className="rich-progressive-chart-reserve">
+      <PendingRichChart title={metadata.title} receiving={preview} statefulScope live={liveMount} />
+    </div>}
+    {doc && <div ref={staged} className="rich-progressive-chart-renderer"
+      data-progressive-chart-measuring={!painted ? '' : undefined}
+      inert={preview || !painted} aria-hidden={preview || !painted || undefined}>
+      {render(doc, preview)}
+    </div>}
+  </div>;
 }
 
 interface MarkdownRenderContextValue {
   strictRich?: boolean;
+  allowMermaidFullscreen?: boolean;
   chatId?: string;
   messageStatus?: MessageRecord['status'];
   markdownSource?: string;
+  streamParagraphSegment?: number;
   artifactContext?: MarkdownArtifactContext;
   richSvgAccounting?: RichSvgAccountingHook;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
@@ -856,7 +1153,7 @@ const MarkdownRenderContext = React.createContext<MarkdownRenderContextValue>({
 const MarkdownPre: React.FC<{ children?: React.ReactNode; node?: { position?: {
   start: { offset?: number }; end: { offset?: number };
 }} }> = React.memo(({ children, node }) => {
-  const { messageStatus, markdownSource, strictRich, richSvgAccounting } = useContext(MarkdownRenderContext);
+  const { chatId, messageStatus, markdownSource, strictRich, richSvgAccounting, allowMermaidFullscreen } = useContext(MarkdownRenderContext);
   const preId = useId();
   const first = Array.isArray(children) ? children[0] : children;
   if (React.isValidElement<{ className?: string; children?: React.ReactNode }>(first)) {
@@ -865,6 +1162,9 @@ const MarkdownPre: React.FC<{ children?: React.ReactNode; node?: { position?: {
     const lang = langMatch ? langMatch[1] : '';
     const rawCode = extractReactText(first.props.children);
     const isStreaming = messageStatus === 'streaming';
+    // A closed fence can render before the turn ends; export actions still
+    // follow the actual answer lifecycle, independently of fence completeness.
+    const canCopy = !isStreaming && messageStatus !== 'queued';
     if (lang.toLowerCase() === 'mermaid') {
       const scopedAccounting = richSvgAccounting
         ? { ...richSvgAccounting, scopePath: `${richSvgAccounting.scopePath}:mmd:${preId}` }
@@ -878,10 +1178,12 @@ const MarkdownPre: React.FC<{ children?: React.ReactNode; node?: { position?: {
       const closed=Boolean(fence&&lines!.length>1&&trailing.length>=fence[1].length&&
         Array.from(trailing).every(ch=>ch===fence[1][0]));
       const awaitingFence=isStreaming&&Boolean(fence)&&!closed;
-      return <MermaidBlock code={rawCode} streaming={awaitingFence} awaitingFence={awaitingFence}
-        zoomable={!strictRich} strictRich={strictRich} richSvgAccounting={scopedAccounting} />;
+      return <MermaidBlock key={allowMermaidFullscreen ? chatId : undefined}
+        code={rawCode} streaming={awaitingFence} awaitingFence={awaitingFence} copyable={canCopy}
+        zoomable={!strictRich} strictRich={strictRich} richSvgAccounting={scopedAccounting}
+        allowFullscreen={allowMermaidFullscreen} answerCompleted={messageStatus === 'completed'} />;
     }
-    return <CodeBlock language={lang} code={rawCode} streaming={isStreaming} />;
+    return <CodeBlock language={lang} code={rawCode} streaming={isStreaming} copyable={canCopy} />;
   }
   return <pre className="code-pre">{children}</pre>;
 });
@@ -979,8 +1281,16 @@ const MarkdownImage: React.FC<{ src?: string; alt?: string }> = React.memo(({ sr
   );
 });
 
+const MarkdownParagraph: NonNullable<Components['p']> = ({ node, ...props }) => {
+  const { streamParagraphSegment } = useContext(MarkdownRenderContext);
+  const offset = node?.position?.start.offset;
+  return <p {...props} data-stream-paragraph-origin={streamParagraphSegment !== undefined && offset !== undefined
+    ? `${streamParagraphSegment}:${offset}` : undefined} />;
+};
+
 // Hoisted module-level component map so React never unmounts nested viewers (images, code, mermaid) across parent re-renders
 const MARKDOWN_COMPONENTS: Components = {
+  p: MarkdownParagraph,
   pre: MarkdownPre,
   code: MarkdownCode as Components['code'],
   table: CopyableTable as Components['table'],
@@ -990,7 +1300,10 @@ const MARKDOWN_COMPONENTS: Components = {
 };
 
 export interface MarkdownContentProps {
+  streamedInView?: boolean;
+  animateLiveParagraphs?: boolean;
   strictRich?: boolean;
+  allowMermaidFullscreen?: boolean;
   content: string;
   chatId?: string;
   messageStatus?: MessageRecord['status'];
@@ -1072,7 +1385,7 @@ function createStrictRichMathSvgRehypePlugin(hook?: RichSvgAccountingHook) {
 }
 
 export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
-  ({ content, chatId, messageStatus, artifactContext, richSvgAccounting, interactiveUi, onOpenArtifact, onResolveError, strictRich = false }) => {
+  ({ content, chatId, messageStatus, streamedInView = false, artifactContext, richSvgAccounting, interactiveUi, onOpenArtifact, onResolveError, strictRich = false, allowMermaidFullscreen, animateLiveParagraphs = false }) => {
     const handleWorkspaceHref = useOpenFileReference({ chatId, artifactContext, onOpenArtifact, onResolveError });
     const accountingInstance = richSvgAccounting?.accounting;
     const mathScopePath = strictRich && richSvgAccounting ? `${richSvgAccounting.scopePath}:math` : undefined;
@@ -1104,6 +1417,9 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
     );
 
     const isStreaming = messageStatus === 'streaming';
+    const body = useRef<HTMLDivElement>(null);
+    const canAnimateParagraphs = animateLiveParagraphs && !strictRich;
+    useMarkdownParagraphMotion(body, content, canAnimateParagraphs, isStreaming, chatId);
     const segments = useMemo(
       () =>
         !strictRich && interactiveUi
@@ -1121,8 +1437,9 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
         onOpenArtifact,
         onWorkspaceHref: handleWorkspaceHref,
         strictRich,
+        allowMermaidFullscreen,
       }),
-      [chatId, messageStatus, artifactContext, richSvgAccounting, onOpenArtifact, handleWorkspaceHref, strictRich]
+      [chatId, messageStatus, artifactContext, richSvgAccounting, onOpenArtifact, handleWorkspaceHref, strictRich, allowMermaidFullscreen]
     );
 
     const urlTransform = strictRich
@@ -1134,12 +1451,13 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
     const renderSegments = segments ?? [{ kind: 'markdown' as const, text: content }];
 
     return (
-      <div className="md-body">
+      <div className="md-body" ref={body}>
         <MarkdownRenderContext.Provider value={contextValue}>
           {renderSegments.map((seg, idx) => {
             if (seg.kind === 'markdown') {
               return (
-                <MarkdownRenderContext.Provider key={`md_${idx}`} value={{...contextValue,markdownSource:seg.text}}>
+                <MarkdownRenderContext.Provider key={`md_${idx}`} value={{...contextValue, markdownSource: seg.text,
+                  streamParagraphSegment: canAnimateParagraphs ? idx : undefined}}>
                   <ReactMarkdown
                     skipHtml={strictRich}
                     urlTransform={urlTransform}
@@ -1152,12 +1470,24 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
                 </MarkdownRenderContext.Provider>
               );
             }
+            if ((seg.kind === 'ui' || seg.kind === 'ui_pending') && seg.progressiveChart &&
+                interactiveUi!.renderProgressiveChart) {
+              return <ProgressiveChartSlot key={`progressive-chart-${idx}`} segment={seg}
+                streamedInView={streamedInView || isStreaming} render={interactiveUi!.renderProgressiveChart} />;
+            }
+            if ((seg.kind === 'ui' || seg.kind === 'ui_pending') && seg.cardPreview) {
+              return <TitledRichSlot key={`titled-rich-${idx}`} segment={seg} preview="card" title={seg.cardPreview.title}
+                streaming={isStreaming} streamedInView={streamedInView || isStreaming} renderDocument={interactiveUi!.renderDocument} />;
+            }
+            if ((seg.kind === 'ui' || seg.kind === 'ui_pending') && seg.chartPreview) {
+              return <TitledRichSlot key={`titled-chart-${idx}`} segment={seg} preview="chart"
+                streaming={isStreaming} title={seg.chartPreview.title} streamedInView={streamedInView || isStreaming} renderDocument={interactiveUi!.renderDocument} />;
+            }
             if (seg.kind === 'ui_pending') {
-              return (
-                <div key={seg.key} className="rich-inline-pending" role="status" data-rich-pending="true">
-                  UIを構築中...
-                </div>
-              );
+              // Do not show source, expose unfinished actions, or draw a
+              // status card before we know what is being generated. Keep an
+              // inert tail marker so the text caret isn't drawn under it.
+              return <span key={seg.key} hidden aria-hidden="true" data-rich-pending="true" />;
             }
             if (seg.kind === 'ui_invalid') {
               return (

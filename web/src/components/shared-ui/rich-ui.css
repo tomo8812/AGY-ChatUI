@@ -121,6 +121,7 @@
 .rich-range{
   grid-area:range;
   --rich-range-thumb:22px;
+  --rich-range-thumb-height:14px;
   --rich-range-fill-ink:var(--control-active-edge);
   --rich-range-track-ink:var(--field-border);
   --rich-range-track-ink:color-mix(in srgb,var(--text-secondary) 61%,var(--bg-surface));
@@ -165,30 +166,41 @@
 }
 .rich-document .rich-range input[type='range']:active{cursor:grabbing}
 .rich-range input::-webkit-slider-runnable-track{
-  block-size:var(--rich-range-thumb);
+  block-size:var(--rich-range-thumb-height);
   border:0;
   background:transparent;
 }
-/* The 22px native thumb remains easy to grab. Paint a narrow pill inside it
-   instead of another ring around the entire hit target. */
+/* Rail begins and ends at the two native thumb centers. */
 .rich-range input::-webkit-slider-thumb{
   appearance:none;
   -webkit-appearance:none;
   inline-size:var(--rich-range-thumb);
-  block-size:var(--rich-range-thumb);
+  block-size:var(--rich-range-thumb-height);
   border:0;
-  background:
-    radial-gradient(circle,var(--rich-range-thumb-ink) 6px,transparent 6.2px) center top / 12px 12px no-repeat,
-    linear-gradient(var(--rich-range-thumb-ink),var(--rich-range-thumb-ink)) center / 12px 10px no-repeat,
-    radial-gradient(circle,var(--rich-range-thumb-ink) 6px,transparent 6.2px) center bottom / 12px 12px no-repeat;
+  border-radius:999px;
+  background:var(--rich-range-thumb-ink);
 }
 .rich-document .rich-range input[type='range']:focus-visible{outline:none;box-shadow:none}
 .rich-range:has(input:focus-visible){--rich-range-thumb-ink:var(--focus-ring,var(--link-color))}
 .rich-range:has(input:focus-visible) .rich-range-rail{outline:1px solid var(--focus-ring,var(--link-color));outline-offset:4px}
 .rich-document .rich-range input[type='range']:disabled{cursor:default}
 @media (pointer:coarse){
-  .rich-range{block-size:44px}
+  .rich-range{block-size:44px;--rich-range-thumb:36px;--rich-range-thumb-height:24px}
   .rich-document .rich-slider .rich-number-slider-entry .rich-number-unit-row input{min-block-size:44px}
+}
+/* Enlarge only the painted thumb. Changing the native thumb dimensions would
+   move the reachable end centers away from the fill rail. */
+@media (pointer:coarse) and (forced-colors:none){
+  .rich-range[data-touch-pressed='true'] input[type='range']:not(:disabled)::-webkit-slider-thumb{
+    transform:scale(1.42,1.25);
+    background:color-mix(in srgb,var(--rich-range-thumb-ink) 82%,transparent);
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rich-range-thumb-ink) 48%,transparent);
+  }
+}
+@media (pointer:coarse) and (forced-colors:none) and (prefers-reduced-motion:no-preference){
+  .rich-range input[type='range']::-webkit-slider-thumb{
+    transition:transform 115ms cubic-bezier(.2,.72,.26,1),background-color 115ms ease-out,box-shadow 115ms ease-out;
+  }
 }
 @media (forced-colors:active){
   .rich-range{
@@ -273,7 +285,6 @@
 
 /* Declarative inline interactive UI container (no forced outer card frame) */
 .rich-inline-block{margin:12px 0;max-width:100%;min-width:0}
-.rich-inline-pending{margin:10px 0;padding:8px 12px;border-radius:8px;background:var(--bg-subtle,rgba(128,128,128,0.08));color:var(--text-muted);font-size:12.5px;display:inline-flex;align-items:center;gap:8px}
 .rich-inline-fallback{margin:8px 0;padding:6px 10px;border-radius:8px;background:var(--bg-subtle,rgba(128,128,128,0.08));color:var(--text-muted);font-size:12px}
 .rich-inline-fallback-label{display:inline-flex;align-items:center;gap:6px}
 
@@ -301,3 +312,648 @@
 .rich-chart svg:focus-visible{outline:2px solid var(--focus-ring,var(--accent));outline-offset:2px;border-radius:6px}
 .rich-chart svg [data-chart-active="true"]{stroke:currentColor;stroke-width:2px;paint-order:stroke fill}
 .rich-chart-reference{pointer-events:none}
+
+/* In a reply, layout groups continue the prose rather than nesting dashboard
+   cards. Authored cards/variants and bounded widgets retain their surfaces. */
+.rich-inline-block .rich-document .rich-node[data-rich-node-type='container'] > .rich-panel-default,
+.rich-inline-block .rich-document .rich-node[data-rich-node-type='checklist'],
+.rich-inline-block .rich-document > .rich-node[data-rich-node-type='slider'],
+.rich-inline-block .rich-document .rich-node > .rich-collapsible,
+.rich-inline-block .rich-document .rich-node > .rich-chart-polished {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.rich-inline-block .rich-document { --rich-reply-surface: var(--bg-canvas); }
+.rich-inline-block .rich-document .rich-panel { --rich-reply-surface: var(--rich-card-fill); }
+.rich-inline-block .rich-document .rich-panel-subtle,
+.rich-inline-block .rich-document .rich-panel .rich-panel { --rich-reply-surface: var(--rich-card-inset); }
+.rich-inline-block .rich-document .rich-node[data-rich-node-type='container'] > .rich-panel-default {
+  --rich-reply-surface: inherit;
+}
+.rich-inline-block .rich-document .rich-node > .rich-chart-polished {
+  --rich-chart-fill: var(--rich-reply-surface);
+}
+.rich-inline-block .rich-document .rich-node > .rich-chart-polished > svg {
+  margin-inline: auto;
+}
+
+/* Match ordinary answer actions to a single understated pill system.
+   Primary and danger variants retain their existing semantic color. */
+.rich-inline-block .rich-document :is(.rich-widget-action,.rich-chart-page-controls button) {
+  min-block-size: var(--rich-touch);
+  padding-inline: 14px;
+  border-radius: 999px;
+}
+.rich-inline-block .rich-document .rich-chart-page-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-block-start: 8px;
+}
+.rich-inline-block .rich-document .rich-chart-page-controls button {
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--rich-control-rest);
+  border: 1px solid transparent;
+}
+.rich-inline-block .rich-document .rich-chart-page-controls button:hover:not(:disabled) {
+  background: var(--rich-control-hover);
+}
+.rich-inline-block .rich-document .rich-chart-page-controls button:disabled { opacity: .48; }
+@media (forced-colors: active) {
+  .rich-inline-block .rich-document { --rich-reply-surface: Canvas; }
+  .rich-inline-block .rich-document .rich-chart-page-controls button { border-color: ButtonText; }
+}
+
+/* A plain chart and its own actions share one response surface.
+   Narrow or explicitly authored layouts keep their independent semantics. */
+.rich-inline-block .rich-document[data-chart-actions="true"] > .rich-node > :is(.rich-stack,.rich-panel-default) {
+  --rich-reply-surface: var(--ios-elevated, var(--bg-subtle));
+  --rich-chart-fill: var(--rich-reply-surface);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px 10px;
+  padding: 15px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--rich-reply-surface);
+}
+.rich-inline-block .rich-document[data-chart-actions="true"] > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='chart'] {
+  grid-column: 1 / -1;
+  padding-block-end: 6px;
+}
+.rich-inline-block .rich-document[data-chart-actions="true"] figure.rich-chart {
+  width: min(100%, var(--rich-inline-plot-max, 520px));
+  margin-inline: auto;
+  --rich-chart-fill: var(--rich-reply-surface);
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.rich-inline-block .rich-document[data-chart-actions="true"] > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] {
+  grid-column: auto;
+  min-inline-size: 0;
+}
+.rich-inline-block .rich-document[data-chart-actions="true"] > .rich-node > :is(.rich-stack,.rich-panel-default):not(:has(> [data-rich-node-type='button'] ~ [data-rich-node-type='button'])) > [data-rich-node-type='button'] {
+  grid-column: 1 / -1;
+}
+.rich-inline-block .rich-document[data-chart-actions="true"] [data-rich-node-type='button'] > .rich-widget-action {
+  inline-size: 100%;
+  min-block-size: max(36px, var(--rich-touch));
+  white-space: normal;
+}
+@media (forced-colors: active) {
+  .rich-inline-block .rich-document[data-chart-actions="true"] > .rich-node > :is(.rich-stack,.rich-panel-default) {
+    --rich-reply-surface: Canvas;
+    border-color: ButtonText;
+  }
+}
+
+.rich-inline-block .rich-document[data-chart-actions="true"] .rich-widget-action.btn-secondary {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--text-primary) 14%, transparent);
+}
+.rich-inline-block .rich-document[data-chart-actions="true"] .rich-widget-action.btn-secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+/* A chart's update is distinct from its explicitly paired undo. Only
+   unstyled built-ins with matching state get this visual hierarchy. */
+@media (forced-colors: none) {
+  .rich-inline-block .rich-document[data-chart-restore="true"] > .rich-node
+    > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(2) > .rich-widget-action {
+    background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+    border-color: color-mix(in srgb, var(--text-primary) 22%, transparent);
+  }
+  .rich-inline-block .rich-document[data-chart-restore="true"] > .rich-node
+    > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(3) > .rich-widget-action {
+    border-color: transparent;
+    color: var(--text-secondary);
+  }
+}
+
+/* On a phone the ordinary update/restore pair is one full-width stack.
+   Preserve the larger interactive target around the smaller painted pill. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-inline-block .rich-document[data-chart-restore="true"]
+  > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] {
+  grid-column: 1 / -1;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-inline-block .rich-document[data-chart-restore="true"]
+  > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] > .rich-widget-action {
+  min-block-size: max(44px, var(--rich-touch));
+}
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-inline-block .rich-document[data-chart-restore="true"]
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] > .rich-widget-action.btn-secondary {
+    position: relative;
+    isolation: isolate;
+    border-color: transparent;
+    background: transparent;
+    color: var(--chart-action-text, var(--text-primary));
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-inline-block .rich-document[data-chart-restore="true"]
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] > .rich-widget-action::before {
+    content: '';
+    position: absolute;
+    inset: 3px -1px;
+    z-index: -1;
+    border: 1px solid var(--chart-action-edge, color-mix(in srgb, var(--text-primary) 24%, transparent));
+    background: var(--chart-action-fill, transparent);
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-inline-block .rich-document[data-chart-restore="true"]
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(2) > .rich-widget-action {
+    --chart-action-edge: transparent;
+    --chart-action-fill: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-inline-block .rich-document[data-chart-restore="true"]
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(2) > .rich-widget-action:not(:disabled) {
+    --chart-action-fill: var(--text-primary);
+    --chart-action-text: var(--bg-canvas);
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-inline-block .rich-document[data-chart-restore="true"]
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(2) > .rich-widget-action:active:not(:disabled) {
+    --chart-action-fill: color-mix(in srgb, var(--text-primary) 84%, var(--bg-canvas));
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-inline-block .rich-document[data-chart-restore="true"]
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(3) > .rich-widget-action:active:not(:disabled) {
+    --chart-action-fill: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  }
+}
+
+html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-chart-actions="true"]
+  > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] {
+  width: min(100%, 250px);
+}
+html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-chart-actions="true"]
+  > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(even) { justify-self: end; }
+html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-chart-actions="true"]
+  > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:last-child:nth-child(2) { justify-self: center; }
+
+/* Desktop's local update/restore pair is one balanced row, not two
+   abbreviated chips. The flat parser stack supplies an inline default
+   gap of 12px; replace only its column gap for this recognized local pair. */
+html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-chart-restore="true"]
+  > .rich-node > :is(.rich-stack,.rich-panel-default) {
+  column-gap: 8px !important;
+  padding-inline: 12px;
+}
+html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-chart-restore="true"] > .rich-node
+  > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] { width: 100%; }
+
+@media (forced-colors: none) {
+  html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-chart-restore="true"] > .rich-node
+    > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] > .rich-widget-action {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-primary);
+    border-radius: 999px;
+    transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease;
+  }
+  html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-chart-restore="true"] > .rich-node
+    > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] > .rich-widget-action:not(:disabled):hover {
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  }
+  html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-chart-restore="true"] > .rich-node
+    > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] > .rich-widget-action:not(:disabled):active {
+    background: color-mix(in srgb, var(--text-primary) 11%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-chart-restore="true"] > .rich-node
+    > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] > .rich-widget-action { transition: none; }
+}
+
+/* Narrative parts of an interactive answer should read in the same rhythm as
+   the surrounding transcript, not at control/dashboard density. Keep compact
+   labels, metadata and all input dimensions on their own scales. */
+.rich-inline-block .rich-document {
+  --rich-prose-size: 1rem;
+  --rich-prose-leading: 1.5;
+  --rich-prose-subheading: 1.1875rem;
+}
+html[data-layout-mode='desktop'] .rich-inline-block .rich-document {
+  --rich-prose-leading: 1.62;
+  --rich-prose-subheading: 1.125rem;
+}
+.rich-inline-block .rich-document :is(.rich-text, .rich-quote, .rich-emphasis) {
+  font-size: var(--rich-prose-size);
+  line-height: var(--rich-prose-leading);
+}
+.rich-inline-block .rich-document .rich-text {
+  white-space: pre-line;
+}
+.rich-inline-block .rich-document .rich-node > .rich-heading {
+  margin-block: 0;
+  line-height: 1.3;
+  font-weight: 650;
+}
+.rich-inline-block .rich-document .rich-node > h1.rich-heading { font-size: 1.375rem; }
+.rich-inline-block .rich-document .rich-node > h2.rich-heading { font-size: 1.25rem; }
+.rich-inline-block .rich-document .rich-node > h3.rich-heading {
+  font-size: var(--rich-prose-subheading);
+}
+.rich-inline-block .rich-document .rich-node > h4.rich-heading { font-size: var(--rich-prose-size); }
+.rich-inline-block .rich-document .rich-node > .rich-quote {
+  padding-block: 0;
+  padding-inline: 13px 0;
+  border-inline-start-width: 2px;
+}
+.rich-inline-block .rich-document .rich-node[data-rich-node-type='markdown'] > .md-body {
+  font-size: var(--rich-prose-size);
+  line-height: var(--rich-prose-leading);
+}
+.rich-inline-block .rich-document .rich-node > .rich-list {
+  margin-block: 0;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+.rich-inline-block .rich-document .rich-list :is(.rich-list-copy,.rich-list-description) {
+  overflow-wrap: anywhere;
+}
+.rich-inline-block .rich-document .rich-list .rich-list-description {
+  margin-block-start: 2px;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+/* A simple local calculator reads as one panel, not a stack of dashboard
+   widgets. Plot labels, pointer ownership and authored controls stay intact. */
+.rich-inline-block .rich-document[data-simulator-surface='true']
+  > .rich-node > .rich-panel-default {
+  --rich-reply-surface: var(--rich-card-fill);
+  padding: var(--rich-card-space);
+  gap: 12px;
+  border: 1px solid var(--rich-card-edge);
+  border-radius: var(--rich-card-radius);
+  background: var(--rich-reply-surface);
+}
+.rich-inline-block .rich-document[data-simulator-surface='true']
+  > .rich-node > .rich-panel-default > [data-rich-node-type='heading'] > .rich-heading {
+  margin: 0;
+}
+.rich-inline-block .rich-document[data-simulator-surface='true']
+  > .rich-node > .rich-panel-default > [data-rich-node-type='button'] > .rich-widget-action {
+  width: 100%;
+  min-height: max(38px, var(--rich-touch));
+  white-space: normal;
+}
+@media (forced-colors: none) {
+  .rich-inline-block .rich-document[data-simulator-surface='true'] .rich-widget-action.btn-secondary {
+    background: transparent;
+    border-color: color-mix(in srgb, var(--text-primary) 19%, transparent);
+  }
+  .rich-inline-block .rich-document[data-simulator-surface='true'] .rich-widget-action.btn-secondary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  }
+}
+@media (forced-colors: active) {
+  .rich-inline-block .rich-document[data-simulator-surface='true'] > .rich-node > .rich-panel-default {
+    --rich-reply-surface: Canvas;
+    border-color: ButtonText;
+  }
+}
+
+/* In the phone chart keep the button's touch area independent from its
+   painted edge; the reference places the two visible pills 52px apart. */
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-document[data-chart-restore='true'] > .rich-node > :is(.rich-stack,.rich-panel-default) {
+    /* The parser's default stack emits gap inline. Explicit custom
+       layouts do not enter the chart-restore presentation. */
+    row-gap: 8px !important;
+    border-color: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-document[data-chart-restore='true'] > .rich-node > :is(.rich-stack,.rich-panel-default) {
+    --rich-reply-surface: #1a1a1a;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-document[data-chart-restore='true']
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(3) > .rich-widget-action:not(:disabled) {
+    --chart-action-edge: color-mix(in srgb, var(--text-primary) 21%, transparent);
+  }
+}
+@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-document[data-chart-restore='true'] .rich-widget-action::before {
+    transition: background-color 110ms ease-out, border-color 110ms ease-out;
+  }
+}
+
+/* Preserve the overall card height as the finished drawing gets more air
+   before the tools: six pixels move from under the pills to before them. */
+@media (forced-colors: none) and (orientation: portrait) {
+  .rich-inline-block .rich-document[data-chart-restore='true'] > .rich-node
+    > :is(.rich-stack,.rich-panel-default):has(> [data-rich-node-type='chart'] .rich-chart[data-chart-phone-frame='true']) {
+    padding-block-end: 9px;
+  }
+  .rich-inline-block .rich-document[data-chart-restore='true'] > .rich-node
+    > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='chart']:has(.rich-chart[data-chart-phone-frame='true']) {
+    padding-block-end: 12px;
+  }
+}
+
+@media (forced-colors: none) and (orientation: portrait) {
+  .rich-inline-block .rich-document[data-chart-restore='true']:has(.rich-chart[data-chart-phone-frame='true'])
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(2)
+    > .rich-widget-action:has(> .rich-button-icon) {
+    column-gap: 11px;
+  }
+}
+
+/* Native dark chart pills have separately painted idle and unavailable
+   surfaces; using global disabled opacity also fades the outline. */
+@media (forced-colors: none) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-document[data-chart-restore='true']:has(.rich-chart[data-chart-phone-frame='true'])
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button'] > .rich-widget-action:disabled {
+    --chart-action-text: #535353;
+    opacity: 1;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-document[data-chart-restore='true']:has(.rich-chart[data-chart-phone-frame='true'])
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(2) > .rich-widget-action:not(:disabled,:active) {
+    --chart-action-fill: #f1f1f1;
+    --chart-action-text: #0f0f0f;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-document[data-chart-restore='true']:has(.rich-chart[data-chart-phone-frame='true'])
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(2) > .rich-widget-action:disabled {
+    --chart-action-fill: #232323;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-document[data-chart-restore='true']:has(.rich-chart[data-chart-phone-frame='true'])
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(3) > .rich-widget-action {
+    --chart-action-edge: #4a4a4a;
+    --chart-action-text: #fff;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-document[data-chart-restore='true']:has(.rich-chart[data-chart-phone-frame='true'])
+    > .rich-node > :is(.rich-stack,.rich-panel-default) > [data-rich-node-type='button']:nth-child(3) > .rich-widget-action:disabled {
+    --chart-action-edge: #252525;
+    --chart-action-text: #535353;
+  }
+}
+
+/* The slider and metrics are authored content. They occupy the same card
+   as the plot and the actions, and are not rendered for an ordinary chart. */
+.rich-inline-block .rich-document[data-progressive-chart] {
+  --chart-progressive-ink: var(--text-primary);
+  --chart-progressive-muted: var(--text-secondary);
+  --chart-progressive-surface: var(--ios-elevated, var(--bg-subtle));
+}
+.rich-inline-block .rich-document[data-progressive-chart] > .rich-node > .rich-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0fr);
+  align-items: start;
+  gap: 9px 0 !important; /* only the parser-owned stack, not authored layout */
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: var(--chart-progressive-surface);
+}
+.rich-inline-block .rich-document[data-progressive-chart] > .rich-node > .rich-stack > .rich-node {
+  min-inline-size: 0;
+  grid-column: 1 / -1;
+}
+.rich-inline-block .rich-document[data-progressive-chart] > .rich-node > .rich-stack >
+  [data-rich-node-type='button'] { grid-column: auto; }
+.rich-inline-block .rich-document[data-progressive-chart] > .rich-node >
+  .rich-stack:has(> [data-rich-node-type='button'] ~ [data-rich-node-type='button']) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 6px !important;
+}
+.rich-inline-block .rich-document[data-progressive-chart] figure.rich-chart {
+  position: relative;
+  margin: 0 auto;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  width: min(100%, var(--rich-inline-plot-max, 520px));
+}
+.rich-inline-block .rich-document[data-progressive-chart] .rich-chart > figcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block: 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.rich-progressive-chart-count {
+  flex: none;
+  color: var(--chart-progressive-muted);
+  font-size: 11px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+/* The same real SVG has a keyboard/pointer value inspector after commit.
+   Its idle hint does not displace the drawing during generation. */
+.rich-document[data-progressive-chart] .rich-chart-readout[data-inspecting='false'] {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  min-block-size: 0;
+  min-height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  padding: 0;
+  border: 0;
+}
+.rich-document[data-progressive-chart] .rich-chart-readout[data-inspecting='true'] {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 27px;
+  inset-inline-end: 0;
+  max-inline-size: 100%;
+  min-block-size: 25px;
+  min-height: 25px;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--chart-progressive-surface);
+}
+.rich-document[data-progressive-chart] .rich-divider { margin: 0; }
+.rich-document[data-progressive-chart] .rich-slider { row-gap: 11px; }
+.rich-document[data-progressive-chart] .rich-slider-label,
+.rich-document[data-progressive-chart] .rich-caption {
+  color: var(--chart-progressive-muted);
+  font-size: 12px;
+}
+.rich-document[data-progressive-chart] .rich-slider-value {
+  color: var(--chart-progressive-ink);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.rich-inline-block .rich-document[data-progressive-chart] .rich-widget-action {
+  inline-size: 100%;
+  white-space: normal;
+  min-block-size: 44px;
+  line-height: 1.3;
+}
+@media (forced-colors: none) {
+  html[data-theme='dark'] .rich-inline-block .rich-document[data-progressive-chart] {
+    --chart-progressive-surface: #191919;
+  }
+  .rich-document[data-progressive-chart] [data-rich-node-type='button'] > .rich-widget-action {
+    position: relative;
+    isolation: isolate;
+    background: transparent;
+    border-color: transparent;
+    color: var(--chart-progressive-ink);
+  }
+  .rich-document[data-progressive-chart] [data-rich-node-type='button'] > .rich-widget-action::before {
+    content: '';
+    position: absolute;
+    inset: 4px 0 5px;
+    z-index: -1;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 22%, transparent);
+    border-radius: inherit;
+    background: transparent;
+    pointer-events: none;
+  }
+  .rich-document[data-progressive-chart] [data-rich-node-type='button']:not([data-rich-node-type='button'] ~ *) > .rich-widget-action:not(:disabled) {
+    color: var(--bg-canvas);
+  }
+  .rich-document[data-progressive-chart] [data-rich-node-type='button']:not([data-rich-node-type='button'] ~ *) > .rich-widget-action:not(:disabled)::before {
+    background: var(--chart-progressive-ink);
+    border-color: transparent;
+  }
+  html[data-theme='dark'] .rich-document[data-progressive-chart] [data-rich-node-type='button']:not([data-rich-node-type='button'] ~ *) > .rich-widget-action:not(:disabled)::before {
+    background: #efefef;
+  }
+  .rich-document[data-progressive-chart] [data-rich-node-type='button'] > .rich-widget-action:not(:disabled):active {
+    opacity: .78;
+  }
+}
+@media (forced-colors: none) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-document[data-progressive-chart] .rich-chart > figcaption {
+    font-size: 16px;
+    margin-block-end: 27px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-document[data-progressive-chart] .rich-chart {
+    padding-block-end: 12px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-document[data-progressive-chart] .rich-divider {
+    margin-block-end: 12px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-document[data-progressive-chart]
+    .rich-chart-polished[data-chart-default-ink='true']:has(.rich-chart-direct-value) {
+    --inline-bars-ink: #487bd7;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-document[data-progressive-chart] .rich-chart
+    rect[data-chart-bar-cap='top'] { scale: .73 1; }
+
+}
+/* The painted track reaches the card's content edges, but the real
+   range and its fill still end at the native thumb's exact centers. */
+@media (pointer: coarse) and (forced-colors: none) {
+  .rich-document[data-progressive-chart] .rich-range {
+    --progressive-track-inset: 2px;
+    --progressive-track-start: calc(var(--rich-range-thumb) / 2 - var(--progressive-track-inset));
+    --progressive-track-direction: to right;
+    &:dir(rtl) { --progressive-track-direction: to left; }
+    &::before {
+      content: '';
+      position: absolute;
+      inset-inline: var(--progressive-track-inset);
+      inset-block-start: 50%;
+      block-size: 6px;
+      border-radius: 999px;
+      transform: translateY(-50%);
+      pointer-events: none;
+      background: linear-gradient(var(--progressive-track-direction),
+        var(--rich-range-fill-ink) var(--progressive-track-start),
+        var(--rich-range-track-ink) var(--progressive-track-start));
+    }
+    & .rich-range-rail { background: transparent; }
+    &:has(input:focus-visible) {
+      &::before { outline: 1px solid var(--focus-ring,var(--link-color)); outline-offset: 4px; }
+      & .rich-range-rail { outline: none; }
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .rich-progressive-chart-slot[data-progressive-chart-preview] .rich-document[data-progressive-chart] > .rich-node > .rich-stack {
+    transition: grid-template-columns 205ms cubic-bezier(.2,.75,.3,1), column-gap 205ms cubic-bezier(.2,.75,.3,1);
+  }
+  .rich-progressive-chart-slot[data-progressive-chart-preview] .rich-document[data-progressive-chart] > .rich-node > .rich-stack >
+    [data-rich-node-type='button'] {
+    overflow: clip;
+    & > .rich-widget-action { white-space: nowrap; }
+  }
+  .rich-progressive-chart-slot[data-progressive-chart-live] .rich-document[data-progressive-chart] > .rich-node > .rich-stack >
+    .rich-node:not([data-rich-node-type='chart']) { animation: rich-chart-layer-enter 130ms ease-out both; }
+  /* Split the controls' own paint, not the DSL or the model's lifecycle.
+     All ranges are real native inputs, still inert until their scope closes. */
+  .rich-progressive-chart-slot[data-progressive-chart-preview] .rich-slider-value {
+    animation: rich-chart-layer-enter 85ms 35ms ease-out both;
+  }
+  .rich-progressive-chart-slot[data-progressive-chart-preview] .rich-slider .rich-range {
+    animation: rich-chart-layer-enter 120ms 90ms ease-out both;
+  }
+  /* Key the plot's short entrance to its own visible mount. Measuring a
+     hidden lazy renderer, or receiving a neighboring divider or slider,
+     must neither consume nor cancel its first visible frames. */
+  .rich-progressive-chart-slot[data-progressive-chart-preview]:not([data-rich-staging]) .rich-chart-grid-line {
+    animation: rich-chart-layer-enter 85ms ease-out both;
+    &[data-chart-guide-entry='1'] { animation-delay: 10ms; }
+    &[data-chart-guide-entry='2'] { animation-delay: 20ms; }
+    &[data-chart-guide-entry='3'] { animation-delay: 30ms; }
+    &[data-chart-guide-entry='4'] { animation-delay: 40ms; }
+  }
+  .rich-progressive-chart-slot[data-progressive-chart-preview]:not([data-rich-staging]) .rich-chart-tick:not([data-chart-tick-category]) {
+    animation: rich-chart-layer-enter 75ms 35ms ease-out both;
+  }
+  .rich-progressive-chart-slot[data-progressive-chart-preview]:not([data-rich-staging]) [data-rich-chart-mark='bar'] {
+    animation: rich-chart-layer-enter 55ms 85ms ease-out both;
+  }
+  .rich-progressive-chart-slot[data-progressive-chart-preview]:not([data-rich-staging]) .rich-chart-direct-value[data-paint-ready='true'][opacity='1'] {
+    animation: rich-chart-layer-enter 75ms 112ms ease-out both;
+  }
+  .rich-progressive-chart-slot[data-progressive-chart-preview]:not([data-rich-staging]) .rich-chart-tick[data-chart-tick-category] {
+    animation: rich-chart-layer-enter 65ms 140ms ease-out both;
+  }
+}
+
+html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-progressive-chart] > .rich-node > .rich-stack {
+  padding: 12px;
+  border-radius: 16px;
+}
+html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-progressive-chart] > .rich-node >
+  .rich-stack:has(> [data-rich-node-type='button'] ~ [data-rich-node-type='button']) {
+  column-gap: 8px !important;
+}
+@media (forced-colors: none) {
+  /* Reset both layers and the ink together: legacy phone fill uses a
+     white foreground, which cannot survive alone on the desktop canvas. */
+  html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-progressive-chart] > .rich-node >
+    .rich-stack > [data-rich-node-type='button'] > .rich-widget-action {
+    min-block-size: 36px;
+    padding-block: 6px;
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-primary);
+    border-radius: 999px;
+  }
+  html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-progressive-chart] > .rich-node >
+    .rich-stack > [data-rich-node-type='button'] > .rich-widget-action::before {
+    content: none;
+  }
+  html[data-layout-mode='desktop'] .rich-inline-block .rich-document[data-progressive-chart] > .rich-node >
+    .rich-stack > [data-rich-node-type='button'] > .rich-widget-action:not(:disabled):hover {
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  }
+}

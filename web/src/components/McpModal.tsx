@@ -2159,7 +2159,7 @@ export const McpModal: React.FC<McpModalProps> = ({
   }
 
   return (
-    <ModalDialog label={modalTitle} size="modal-xl" onClose={onClose ?? (() => {})}>
+    <ModalDialog label={modalTitle} surface="workspace" size="modal-xl" onClose={onClose ?? (() => {})}>
       {content}
     </ModalDialog>
   );

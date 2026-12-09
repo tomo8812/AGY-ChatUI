@@ -1,0 +1,129 @@
+/* Native-touch expanded model surfaces. The keyboard-owned quick picker and
+   desktop popover retain their own geometry and focus behavior. */
+.effort-native-model-content { display: contents; }
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-backdrop[data-native-model-sheet='true'] {
+  padding: 12px 8px max(8px, env(safe-area-inset-bottom));
+  background: rgb(0 0 0 / 28%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-backdrop[data-native-model-sheet='true'] .effort-overlay-stage {
+  width: 100%;
+  max-width: 450px;
+  overflow: visible;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-backdrop[data-native-model-sheet='true']
+:is(.effort-mobile-effort-view, .effort-mobile-model-card) {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 8px 16px 16px;
+  border-radius: 30px;
+  background: var(--ios-elevated);
+}
+.effort-native-model-heading {
+  display: grid;
+  justify-items: center;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 18px;
+}
+.effort-native-model-handle {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 5px;
+  border-radius: 999px;
+  background: var(--text-muted);
+  opacity: .6;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-backdrop[data-native-model-sheet='true'] .effort-native-model-content {
+  display: grid;
+  max-height: min(46dvh, max(68px, calc(var(--app-vh, 100dvh) - 108px)));
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  text-align: center;
+  padding: 8px 10px 10px;
+  border-radius: 18px;
+  background: var(--ios-neutral-fill);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .effort-overlay-backdrop[data-native-model-sheet='true'] .effort-overlay-label-row {
+  margin: 0;
+  min-height: 44px;
+  padding-inline: 8px;
+  border-bottom: 1px solid var(--ios-paper-edge);
+  border-radius: 10px 10px 0 0;
+}
+.effort-native-model-done {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--text-primary);
+  color: var(--ios-canvas, var(--bg-canvas));
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.effort-native-model-done:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.effort-native-model-done:active { opacity: .78; }
+.effort-native-model-child {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  margin-inline: auto;
+  bottom: calc(100% - 94px);
+  width: min(246px, calc(100% - 28px));
+  max-height: max(100px, min(54dvh, calc(var(--app-vh, 100dvh) - 144px)));
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ios-paper-edge);
+  border-radius: 20px;
+  background: var(--ios-elevated);
+  box-shadow: 0 9px 22px rgb(0 0 0 / 22%);
+}
+.effort-native-model-child > .effort-mobile-back-btn { width: 100%; text-align: start; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .effort-overlay-backdrop[data-native-model-sheet='true']
+  .effort-mobile-model-card > .effort-model-list {
+  max-height: min(48dvh, max(60px, calc(var(--app-vh, 100dvh) - 120px)));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.effort-native-model-retiring {
+  position: fixed;
+  z-index: 85;
+  box-sizing: border-box;
+  padding-top: 8px;
+  border: 1px solid var(--ios-paper-edge);
+  border-radius: 30px;
+  background: var(--ios-elevated);
+  pointer-events: none;
+  transform-origin: bottom center;
+  animation: effort-native-model-retire 230ms cubic-bezier(.4,0,.35,1) both;
+}
+.effort-native-model-retiring .effort-native-model-done { position: absolute; opacity: .72; }
+@keyframes effort-native-model-retire {
+  from { opacity: .95; transform: translateY(0) scaleY(1); }
+  to { opacity: 0; transform: translateY(55%) scaleY(.75); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .effort-native-model-child { animation: effortViewIn 145ms cubic-bezier(.2,.85,.3,1) both; }
+}
+@media (max-height: 460px) and (orientation: landscape) {
+  .effort-native-model-child {
+    bottom: calc(100% - 82px);
+    max-height: min(47dvh, calc(var(--app-vh, 100dvh) - 110px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .effort-native-model-retiring { display: none; }
+}

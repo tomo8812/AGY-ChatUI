@@ -1,5 +1,5 @@
 import { ModalDialog } from './ModalDialog';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ApiError, api, type AgyAgentMode } from '../api/client';
 import type {
   AgyLoginFlowState,
@@ -10,7 +10,6 @@ import type {
 } from '../types';
 import {
   HAPTIC_META,
-  isAppleTouchHapticsFallback,
   isVibrationApiSupported,
   triggerHaptic,
 } from '../utils/haptics';
@@ -27,9 +26,11 @@ import {
   unsubscribePushOnDevice,
 } from '../utils/notifications';
 import { AgyOnboarding } from './AgyOnboarding';
-import { CloseIcon } from './Icons';
+import { ChevronIcon, CloseIcon, GaugeIcon, PlugIcon, SettingsIcon } from './Icons';
 import { ToggleSwitch } from './ToggleSwitch';
 import './account-controls.css';
+import './settings-ios.css';
+import './settings-web.css';
 
 const AGENT_MODE_OPTIONS: { value: AgyAgentMode; label: string }[] = [
   { value: 'auto', label: 'Auto' },
@@ -37,6 +38,128 @@ const AGENT_MODE_OPTIONS: { value: AgyAgentMode; label: string }[] = [
   { value: 'accept-edits', label: 'Accept Edits' },
   { value: 'plan', label: 'Plan' },
 ];
+
+type SettingsPage = 'home' | 'appearance' | 'connect' | 'sessions' | 'about';
+
+const SETTINGS_TITLES: Record<SettingsPage, string> = {
+  home: '設定',
+  appearance: '表示と通知',
+  connect: 'Antigravity 連携',
+  sessions: 'Webアカウントと端末',
+  about: '診断・バージョン',
+};
+
+const WEB_SETTINGS_PAGES = [
+  { page: 'appearance', icon: SettingsIcon },
+  { page: 'connect', icon: PlugIcon },
+  { page: 'sessions', icon: null },
+  { page: 'about', icon: GaugeIcon },
+] as const;
+
+const isDesktopLayout = () => document.documentElement.dataset.layoutMode === 'desktop';
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
+const MOBILE_DISMISS_MS = 330;
+const PANE_SLIDE_MS = 300;
+
+// This attribute is paint-only; the native button still owns tap, focus,
+// cancellation and the existing navigation click.
+function clearSettingsHeaderPress(event: React.PointerEvent<HTMLButtonElement>) {
+  const button = event.currentTarget;
+  if (button.dataset.settingsHeaderPressed === String(event.pointerId)) delete button.dataset.settingsHeaderPressed;
+}
+
+const settingsHeaderPress = {
+  onPointerDown(event: React.PointerEvent<HTMLButtonElement>) {
+    const button = event.currentTarget;
+    if (event.pointerType === 'touch' && event.isPrimary && event.button === 0 && !button.disabled) {
+      button.dataset.settingsHeaderPressed = String(event.pointerId);
+    }
+  },
+  onPointerMove(event: React.PointerEvent<HTMLButtonElement>) {
+    const button = event.currentTarget;
+    if (button.dataset.settingsHeaderPressed !== String(event.pointerId)) return;
+    const rect = button.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+      clearSettingsHeaderPress(event);
+    }
+  },
+  onPointerUp: clearSettingsHeaderPress,
+  onPointerCancel: clearSettingsHeaderPress,
+  onLostPointerCapture: clearSettingsHeaderPress,
+  onPointerLeave: clearSettingsHeaderPress,
+};
+
+function canMoveMobileSettings() {
+  const { layoutMode, deviceClass } = document.documentElement.dataset;
+  return layoutMode === 'mobile' && deviceClass === 'mobile-touch' &&
+    !window.matchMedia(REDUCED_MOTION).matches;
+}
+
+function subscribeLayoutMode(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode'] });
+  return () => observer.disconnect();
+}
+
+interface PaneVisual {
+  offset: number;
+  opacity: number;
+}
+
+interface PaneMove {
+  from: SettingsPage;
+  to: SettingsPage;
+  fromVisual: PaneVisual;
+  toVisual: PaneVisual;
+  back: boolean;
+}
+
+function SettingsPane({ id, active, leaving, exiting, activeRef, children }: {
+  id: SettingsPage;
+  active: boolean;
+  leaving: boolean;
+  exiting: boolean;
+  activeRef: React.Ref<HTMLDivElement>;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`modal-body settings-ios-pane${active ? ' settings-ios-body' : ''}`}
+      ref={active ? activeRef : undefined}
+      data-settings-page={id}
+      data-settings-pane={active ? 'active' : leaving ? 'leaving' : undefined}
+      hidden={!active && !leaving}
+      inert={!active || exiting}
+      aria-hidden={!active || undefined}>
+      <div className="settings-ios-pages">{children}</div>
+    </div>
+  );
+}
+
+const THEMES = [
+  { value: 'system', label: 'システム' },
+  { value: 'light', label: 'ライト' },
+  { value: 'dark', label: 'ダーク' },
+] as const;
+
+type ThemeAfterimage = {
+  style: React.CSSProperties;
+  rows: Array<{ label: string; selected: boolean; style: React.CSSProperties }>;
+  scrollTop: number;
+};
+
+type PendingThemeAfterimage = {
+  owner: string;
+  from: UserPreferences['theme'];
+  target: UserPreferences['theme'];
+  effectiveBefore: string | undefined;
+  paneTop: number;
+  visual: ThemeAfterimage;
+};
+
+function canPaintThemeAfterimage() {
+  return canMoveMobileSettings() && !window.matchMedia('(forced-colors: active)').matches;
+}
+
 
 interface AppInfoMeta {
   version: string;
@@ -74,6 +197,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onLogout,
   onOpenMcp,
 }) => {
+  const desktop = useSyncExternalStore(subscribeLayoutMode, isDesktopLayout);
+  const accountNameId = useId();
+  const connectionLabelId = useId();
+  const [page, setPage] = useState<SettingsPage>(() => desktop ? 'appearance' : 'home');
+  const visiblePage = desktop && page === 'home' ? 'appearance' : page;
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [themeAfterimage, setThemeAfterimage] = useState<ThemeAfterimage | null>(null);
+  const pendingThemeAfterimage = useRef<PendingThemeAfterimage | null>(null);
+  const [exiting, setExiting] = useState(false);
+  const [paneMove, setPaneMove] = useState<PaneMove | null>(null);
+  const exitAnimation = useRef<Animation | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const liveHeader = useRef<HTMLElement>(null);
+  const departingHeader = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const paneDeckRef = useRef<HTMLDivElement>(null);
+  const homeScroll = useRef(0);
+  const homeTrigger = useRef<HTMLButtonElement | null>(null);
+  const pendingPageFocus = useRef(false);
+  const themePickerRef = useRef<HTMLDivElement>(null);
+  const themeTriggerRef = useRef<HTMLButtonElement>(null);
+  const themeListRef = useRef<HTMLDivElement>(null);
   const [showReauth, setShowReauth] = useState(false);
   const [busy, setBusy] = useState(false);
   const [logoutMode, setLogoutMode] = useState<'current' | 'all' | null>(null);
@@ -93,7 +238,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [adminMsg, setAdminMsg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string | null>(null);
   const [agentMode, setAgentMode] = useState<string | null | undefined>(undefined);
   const [agentModeLoading, setAgentModeLoading] = useState(true);
   const [agentModeSaving, setAgentModeSaving] = useState(false);
@@ -165,20 +311,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handlePrefChange = async (
-    patch: Partial<
-      Pick<UserPreferences, 'theme' | 'notifyOnResponse' | 'hapticFeedback'>
-    >
+    patch: Pick<UserPreferences, 'theme'> | Pick<UserPreferences, 'hapticFeedback'>
   ) => {
-    if ('theme' in patch) setThemeError(null);
-    if ('hapticFeedback' in patch) setHapticError(null);
+    const setError = 'theme' in patch ? setThemeError : setHapticError;
+    setError(null);
     try {
       const res = await api.updatePreferences(patch);
       onUpdatePreferences(res.preferences);
+      return true;
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : '設定更新に失敗しました。';
-      if ('theme' in patch) setThemeError(msg);
-      else if ('hapticFeedback' in patch) setHapticError(msg);
-      else setError(msg);
+      setError(err instanceof ApiError ? err.message : '設定更新に失敗しました。');
+      return false;
     }
   };
 
@@ -369,13 +512,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return;
     }
     setBusy(true);
-    setError(null);
+    setConnectError(null);
     try {
       const res = await api.disconnectAgy();
       onUpdateAgy({ profile: res.profile });
       onClose();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '解除に失敗しました。');
+      setConnectError(err instanceof ApiError ? err.message : '解除に失敗しました。');
     } finally {
       setBusy(false);
     }
@@ -402,7 +545,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleAdminCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdminMsg(null);
-    setError(null);
+    setAdminError(null);
     setBusy(true);
     try {
       const res = await api.register({ username: newUsername.trim(), password: newPassword });
@@ -410,7 +553,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNewUsername('');
       setNewPassword('');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'ユーザー作成に失敗しました。');
+      setAdminError(err instanceof ApiError ? err.message : 'ユーザー作成に失敗しました。');
     } finally {
       setBusy(false);
     }
@@ -421,233 +564,627 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     (!isNotificationSupported() || Notification.permission !== 'granted' || (isPushSupported() && !deviceSubscribed));
 
   const selectedAgentMode = AGENT_MODE_OPTIONS.find((option) => option.value === agentMode)?.value;
+  const themeLabel = THEMES.find(({ value }) => value === preferences.theme)?.label ?? 'システム';
+  const agyLabel = agyProfile?.accountLabel || (agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証');
+
+  const activePaneMove = !desktop && paneMove?.to === visiblePage ? paneMove : null;
+
+  const navigate = (next: SettingsPage, origin?: HTMLButtonElement) => {
+    if (logoutMode || exitAnimation.current || visiblePage === next) return;
+    if (visiblePage === 'home') {
+      homeScroll.current = scrollRef.current?.scrollTop ?? 0;
+      homeTrigger.current = origin ?? null;
+    }
+    const deck = paneDeckRef.current;
+    const activePane = scrollRef.current;
+    if ((visiblePage === 'home' || next === 'home') && deck && activePane &&
+        typeof activePane.animate === 'function' && canMoveMobileSettings()) {
+      const back = next === 'home';
+      const { left, width } = deck.getBoundingClientRect();
+      const inFlight = deck.querySelector<HTMLElement>('[data-settings-page="' + next + '"]:not([hidden])');
+      const read = (pane: HTMLElement): PaneVisual => ({
+        offset: (pane.getBoundingClientRect().left - left) / Math.max(1, width),
+        opacity: Number(getComputedStyle(pane).opacity),
+      });
+      // Capture both current positions before another move cancels their
+      // animations. A quick back reverses the motion instead of jumping.
+      setPaneMove({
+        from: visiblePage, to: next, back,
+        fromVisual: read(activePane),
+        toVisual: inFlight ? read(inFlight) : back
+          ? { offset: -.29, opacity: .68 } : { offset: 1, opacity: 1 },
+      });
+    } else setPaneMove(null);
+    setThemeOpen(false);
+    pendingThemeAfterimage.current = null;
+    setThemeAfterimage(null);
+    pendingPageFocus.current = true;
+    setPage(next);
+  };
+
+  useLayoutEffect(() => {
+    // Start at the name of the settings hierarchy rather than highlighting X.
+    headingRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  useLayoutEffect(() => {
+    const motion = window.matchMedia(REDUCED_MOTION);
+    const forced = window.matchMedia('(forced-colors: active)');
+    const clearThemePaint = () => {
+      pendingThemeAfterimage.current = null;
+      setThemeAfterimage(null);
+    };
+    const finishForReducedMotion = () => {
+      if (motion.matches) {
+        exitAnimation.current?.finish();
+        setPaneMove(null);
+        clearThemePaint();
+      }
+    };
+    motion.addEventListener('change', finishForReducedMotion);
+    forced.addEventListener('change', clearThemePaint);
+    return () => {
+      motion.removeEventListener('change', finishForReducedMotion);
+      forced.removeEventListener('change', clearThemePaint);
+      pendingThemeAfterimage.current = null;
+      const animation = exitAnimation.current;
+      exitAnimation.current = null;
+      animation?.cancel();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (desktop) {
+      exitAnimation.current?.finish();
+      setPaneMove(null);
+      pendingThemeAfterimage.current = null;
+      setThemeAfterimage(null);
+    }
+  }, [desktop]);
+
+  useLayoutEffect(() => {
+    if (!activePaneMove) return;
+    const live = scrollRef.current;
+    const leaving = paneDeckRef.current?.querySelector<HTMLElement>('[data-settings-pane="leaving"]');
+    if (!live || !leaving) return;
+    const options: KeyframeAnimationOptions = {
+      duration: PANE_SLIDE_MS, easing: 'cubic-bezier(.3, .56, .22, 1)', fill: 'both',
+    };
+    const at = ({ offset, opacity }: PaneVisual) => ({ transform: 'translateX(' + offset * 100 + '%)', opacity });
+    const leave = [
+      at(activePaneMove.fromVisual),
+      activePaneMove.back ? at({ offset: 1, opacity: 1 }) : at({ offset: -.29, opacity: .68 }),
+    ];
+    const enter = [at(activePaneMove.toVisual), at({ offset: 0, opacity: 1 })];
+    const animations = [leaving.animate(leave, options), live.animate(enter, options)];
+    // Keep the real active heading/actions (with the browser focus still
+    // attached) on the same trajectory as their panel. The outgoing heading
+    // is decorative, like a snapshot, with no controls or accessible names.
+    if (liveHeader.current && departingHeader.current) {
+      animations.push(departingHeader.current.animate(leave, options), liveHeader.current.animate(enter, options));
+    }
+    void Promise.all(animations.map(animation => animation.finished)).then(
+      () => setPaneMove(current => current === activePaneMove ? null : current),
+      () => { /* Cancelled by a reversal, viewport change or unmount. */ },
+    );
+    return () => animations.forEach(animation => animation.cancel());
+  }, [activePaneMove]);
+
+  useLayoutEffect(() => {
+    if (desktop && page === 'home') setPage('appearance');
+    if (!pendingPageFocus.current) {
+      // Resize swaps the navigation controls, not the panel/form. Retain
+      // focus inside the panel, or recover it if the focused control was removed.
+      const dialog = headingRef.current?.closest('dialog');
+      const focused = document.activeElement;
+      if (dialog && (focused === dialog || !dialog.contains(focused))) {
+        headingRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    pendingPageFocus.current = false;
+    if (scrollRef.current) scrollRef.current.scrollTop = visiblePage === 'home' ? homeScroll.current : 0;
+    if (visiblePage === 'home' && homeTrigger.current?.isConnected) {
+      homeTrigger.current.focus({ preventScroll: true });
+    } else {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, [desktop, page, visiblePage]);
+
+  const closeTheme = () => {
+    setThemeOpen(false);
+    themeTriggerRef.current?.focus({ preventScroll: true });
+  };
+
+  const openTheme = () => {
+    pendingThemeAfterimage.current = null;
+    setThemeAfterimage(null);
+    setThemeOpen(true);
+  };
+
+  const chooseTheme = (value: UserPreferences['theme']) => {
+    pendingThemeAfterimage.current = null;
+    if (value !== preferences.theme && themePickerRef.current && themeListRef.current && canPaintThemeAfterimage()) {
+      const list = themeListRef.current;
+      const base = themePickerRef.current.getBoundingClientRect();
+      const { x, y, width, height } = list.getBoundingClientRect();
+      if (width > 0 && height > 0) {
+        // Freeze the fading layer in the current palette before the real
+        // settings result repaints the document. It has no actual options.
+        const css = getComputedStyle(list);
+        const rows = Array.from(list.querySelectorAll('button')).map(row => {
+          const color = getComputedStyle(row);
+          return {
+            label: row.lastElementChild?.textContent ?? '',
+            selected: row.getAttribute('aria-selected') === 'true',
+            style: { color: color.color, backgroundColor: color.backgroundColor, fontWeight: color.fontWeight },
+          };
+        });
+        pendingThemeAfterimage.current = {
+          owner: user.id, from: preferences.theme, target: value,
+          effectiveBefore: document.documentElement.dataset.theme, paneTop: scrollRef.current?.scrollTop ?? 0,
+          visual: { rows, scrollTop: list.scrollTop,
+            style: { left: x - base.x, top: y - base.y, width, height, boxShadow: css.boxShadow,
+              backgroundColor: css.backgroundColor, borderColor: css.borderColor, color: css.color } },
+        };
+      }
+    }
+    closeTheme();
+    if (value !== preferences.theme) {
+      const pending = pendingThemeAfterimage.current;
+      void handlePrefChange({ theme: value }).then(ok => {
+        if (!ok && pendingThemeAfterimage.current === pending) pendingThemeAfterimage.current = null;
+      });
+    }
+  };
+
+  useLayoutEffect(() => {
+    const pending = pendingThemeAfterimage.current;
+    if (!pending) return;
+    if (pending.owner !== user.id || visiblePage !== 'appearance' || exiting || themeOpen || !canPaintThemeAfterimage()) {
+      pendingThemeAfterimage.current = null;
+      return;
+    }
+    if (preferences.theme === pending.from) return;
+    pendingThemeAfterimage.current = null;
+    const nextEffective = preferences.theme === 'system'
+      ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : preferences.theme;
+    if (preferences.theme === pending.target && pending.effectiveBefore !== nextEffective &&
+        Math.abs((scrollRef.current?.scrollTop ?? 0) - pending.paneTop) < 1) {
+      // The local response or its real-time update already committed the
+      // target preference. Paint the old palette in this same render, not
+      // during the network wait. A slow save cannot spend the animation.
+      setThemeAfterimage(pending.visual);
+    }
+  }, [preferences.theme, user.id, visiblePage, exiting, themeOpen]);
+
+  useLayoutEffect(() => {
+    if (!themeOpen) return;
+    themeListRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
+  }, [themeOpen]);
+
+  useEffect(() => {
+    if (!themeOpen) return;
+    const onOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !themePickerRef.current?.contains(event.target)) setThemeOpen(false);
+    };
+    document.addEventListener('pointerdown', onOutside);
+    return () => document.removeEventListener('pointerdown', onOutside);
+  }, [themeOpen]);
+
+  const onThemeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeTheme();
+      return;
+    }
+    if (event.key === 'Tab') {
+      // All choices are reachable with arrows. Let Tab keep its natural place
+      // in the overall dialog rather than trapping it at the end of the list.
+      closeTheme();
+      return;
+    }
+    const choices = Array.from(themeListRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
+    const current = choices.indexOf(document.activeElement as HTMLButtonElement);
+    let next: number;
+    switch (event.key) {
+      case 'ArrowDown': next = (current + 1) % choices.length; break;
+      case 'ArrowUp': next = (current - 1 + choices.length) % choices.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = choices.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    const option = choices[next];
+    if (!option) return;
+    option.focus({ preventScroll: true });
+    option.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
+
+  const backOrClose = () => {
+    if (logoutMode || exitAnimation.current) return;
+    pendingThemeAfterimage.current = null;
+    setThemeAfterimage(null);
+    if (themeOpen) closeTheme();
+    else if (!desktop && page !== 'home') navigate('home');
+    else {
+      const heading = headingRef.current;
+      const card = heading?.closest<HTMLElement>('.settings-ios');
+      const dialog = card?.closest('dialog');
+      if (!heading || !card || !dialog || !canMoveMobileSettings() || typeof card.animate !== 'function') {
+        onClose();
+        return;
+      }
+
+      // Reversing an opening sheet starts from its current position, not a
+      // fully presented frame. Keep the native dialog modal until it exits.
+      const rect = card.getBoundingClientRect();
+      const from = Math.max(0, rect.top - dialog.getBoundingClientRect().top);
+      const remaining = rect.height - from;
+      if (remaining <= 1) {
+        onClose();
+        return;
+      }
+      const animation = card.animate([
+        { transform: 'translateY(' + from + 'px)' },
+        { transform: 'translateY(100%)' },
+      ], {
+        duration: Math.max(90, MOBILE_DISMISS_MS * remaining / rect.height),
+        easing: 'cubic-bezier(.24, .07, .14, .7)',
+        fill: 'forwards',
+      });
+      exitAnimation.current = animation;
+      setExiting(true);
+      heading.focus({ preventScroll: true });
+      const finish = () => {
+        if (exitAnimation.current !== animation) return;
+        exitAnimation.current = null;
+        onClose();
+      };
+      void animation.finished.then(finish, finish);
+    }
+  };
+
+  const pane = (id: SettingsPage) => ({
+    id, active: visiblePage === id, leaving: activePaneMove?.from === id,
+    exiting, activeRef: scrollRef,
+  });
 
   return (
-    <ModalDialog label="設定" size="modal-md" onClose={() => { if (!logoutMode) onClose(); }}>
-        <div className="modal-head">
-          <h3>設定</h3>
-          <button type="button" className="icon-btn" onClick={onClose} disabled={Boolean(logoutMode)} aria-label="閉じる">
-            <CloseIcon size={18} />
+    <ModalDialog label="設定" size="modal-md settings-ios" onClose={backOrClose}>
+      {desktop && (
+        <aside className="settings-web-rail">
+          <button type="button" className="settings-web-close" aria-label="閉じる"
+            onClick={onClose} disabled={Boolean(logoutMode)}>
+            <span aria-hidden="true"><CloseIcon size={18} /></span>
           </button>
+          <nav className="settings-web-nav" aria-label="設定項目">
+            {WEB_SETTINGS_PAGES.map(({ page: item, icon: Icon }) => (
+              <button type="button" key={item} aria-current={visiblePage === item ? 'page' : undefined}
+                disabled={Boolean(logoutMode)} onClick={() => navigate(item)}>
+                <span aria-hidden="true">{Icon ? <Icon size={17} /> : (
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="8" r="3.5" /><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1" />
+                  </svg>
+                )}</span>
+                {SETTINGS_TITLES[item]}
+              </button>
+            ))}
+          </nav>
+        </aside>
+      )}
+      {activePaneMove && (
+        <div ref={departingHeader} className="modal-head settings-ios-header settings-ios-header-ghost"
+          data-settings-header-motion="leaving" data-settings-header-direction={activePaneMove.back ? 'back' : 'forward'}
+          aria-hidden="true" inert>
+          <span className="settings-ios-header-button"><span>
+            {activePaneMove.from === 'home' ? <CloseIcon size={18} /> : <ChevronIcon dir="left" size={18} />}
+          </span></span>
+          <h3>{SETTINGS_TITLES[activePaneMove.from]}</h3>
+          {activePaneMove.from === 'home' && <span className="settings-ios-header-button settings-ios-header-end"><span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
+              <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>
+            </svg>
+          </span></span>}
         </div>
+      )}
+      <header ref={liveHeader} className="modal-head settings-ios-header settings-ios-header-live"
+        data-settings-header-motion={activePaneMove ? 'active' : undefined}
+        data-settings-header-direction={activePaneMove ? activePaneMove.back ? 'back' : 'forward' : undefined}
+        data-settings-exiting={exiting ? '' : undefined}>
+        {!desktop && (page === 'home' ? (
+          <button type="button" className="settings-ios-header-button" {...settingsHeaderPress} onClick={backOrClose}
+            disabled={Boolean(logoutMode) || exiting} aria-label="閉じる">
+            <span aria-hidden="true"><CloseIcon size={18} /></span>
+          </button>
+        ) : (
+          <button type="button" className="settings-ios-header-button" {...settingsHeaderPress} onClick={() => navigate('home')}
+            disabled={Boolean(logoutMode) || exiting} aria-label="設定一覧に戻る">
+            <span aria-hidden="true"><ChevronIcon dir="left" size={18} /></span>
+          </button>
+        ))}
+        <h3 ref={headingRef} tabIndex={-1}>{SETTINGS_TITLES[visiblePage]}</h3>
+        {!desktop && <button type="button" className="settings-ios-header-button settings-ios-header-end" {...settingsHeaderPress}
+          hidden={page !== 'home'} disabled={Boolean(logoutMode) || exiting} aria-label={SETTINGS_TITLES.about}
+          onClick={event => navigate('about', event.currentTarget)}>
+          <span aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
+              <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>
+            </svg>
+          </span>
+        </button>}
+      </header>
 
-        <div className="modal-body account-settings">
-          <div className="account-settings-overview">
-            <div><span>Webアカウント</span><strong>{user.displayName}</strong></div>
-            <div><span>Antigravity</span><strong>{agyProfile?.accountLabel || (agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証')}</strong></div>
-          </div>
-          <section className="account-settings-group" aria-labelledby="account-settings-appearance">
-            <h4 id="account-settings-appearance">表示と通知</h4>
-          <section className="settings-section">
-            <h4>外観テーマ</h4>
-            <div className="segmented-tabs">
-              {(['system', 'light', 'dark'] as const).map((t) => (
-                <button
-                  key={t}
-                  aria-pressed={preferences.theme === t}
-                  type="button"
-                  className={preferences.theme === t ? 'seg-btn active' : 'seg-btn'}
-                  onClick={() => handlePrefChange({ theme: t })}
-                >
-                  {t === 'system' ? 'システム' : t === 'light' ? 'ライト' : 'ダーク'}
-                </button>
-              ))}
+      <div className="settings-ios-pane-deck" ref={paneDeckRef}
+        data-settings-pane-move={activePaneMove ? activePaneMove.back ? 'back' : 'forward' : undefined}>
+        <SettingsPane {...pane('home')}>
+          <nav className="settings-ios-home" aria-label="設定項目">
+            <div className="settings-native-group" role="group" aria-label="アカウントと接続">
+              <button type="button" className="settings-native-row" aria-label={SETTINGS_TITLES.sessions}
+                aria-describedby={accountNameId} onClick={event => navigate('sessions', event.currentTarget)}>
+                <span className="settings-ios-avatar" aria-hidden="true">{Array.from(user.displayName.trim() || user.username)[0]}</span>
+                <span>Webアカウント</span>
+                <span className="settings-native-value" id={accountNameId} dir="auto">{user.displayName || user.username}</span>
+                <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
+              </button>
+              <button type="button" className="settings-native-row" aria-label={SETTINGS_TITLES.connect}
+                aria-describedby={connectionLabelId} onClick={event => navigate('connect', event.currentTarget)}>
+                <span className="settings-ios-row-icon" aria-hidden="true"><PlugIcon size={17} /></span>
+                <span>{SETTINGS_TITLES.connect}</span>
+                <span className="settings-native-value" id={connectionLabelId} dir="auto">{agyLabel}</span>
+                <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
+              </button>
             </div>
-            {themeError && <div className="error-box" role="alert" style={{ marginTop: 8 }}>{themeError}</div>}
-          </section>
+            <div className="settings-native-group">
+              <button type="button" className="settings-native-row settings-native-row-feature" aria-label={SETTINGS_TITLES.appearance}
+                onClick={event => navigate('appearance', event.currentTarget)}>
+                <span className="settings-ios-row-icon" aria-hidden="true"><SettingsIcon size={19} /></span>
+                <span className="settings-ios-row-copy"><strong>{SETTINGS_TITLES.appearance}</strong><small>外観・通知・触覚フィードバック</small></span>
+                <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
+              </button>
+            </div>
+          </nav>
 
-          <section className="settings-section">
-            <h4>通知</h4>
-            <ToggleSwitch
-              checked={preferences.notifyOnResponse}
-              disabled={notifBusy}
-              label="応答が終了したら通知する"
-              onChange={(next) => void handleToggleNotification(next)}
-            />
-
-            {preferences.notifyOnResponse && (
-              <div className="notif-meta-row">
-                <span className="muted-xs">
-                  {deviceSubscribed
-                    ? `この端末はサーバーにPush登録済み（登録端末: ${Math.max(1, subCount)}台）`
-                    : isNotificationSupported() && Notification.permission === 'granted' && isPushSupported()
-                      ? 'この端末のWeb Push登録が未完了です（「この端末で許可」を押してください）'
-                      : isNotificationSupported() && Notification.permission === 'granted'
-                        ? 'この端末のブラウザ通知が有効です（Web Push非対応）'
-                        : 'この端末での通知許可が未完了です'}
-                </span>
-                <div className="row-actions">
-                  {needsDeviceActivation && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      onClick={() => void handleEnablePushOnThisDevice()}
-                      disabled={notifBusy}
-                    >
-                      この端末で許可
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    onClick={() => void handleTestNotification()}
-                    disabled={notifBusy}
-                  >
-                    テスト通知
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div role="status">{notifStatusMsg && <div className="success-box">{notifStatusMsg}</div>}</div>
-            {notifError && <div className="error-box" role="alert" style={{ marginTop: 8 }}>{notifError}</div>}
-          </section>
-
-          <details className="settings-section">
-            <summary>バイブレーション / 触覚フィードバック</summary>
-            <ToggleSwitch
-              checked={preferences.hapticFeedback}
-              label="生成停止時に振動でフィードバックする"
-              onChange={(next) => void handlePrefChange({ hapticFeedback: next })}
-            />
-            {hapticError && <div className="error-box" role="alert" style={{ marginTop: 8 }}>{hapticError}</div>}
-
-            {preferences.hapticFeedback && isVibrationApiSupported() && (
-              <div className="haptic-pattern-grid">
-                {HAPTIC_META.map((item) => (
-                  <div key={item.type} className="haptic-pattern-row">
-                    <div>
-                      <div className="haptic-pattern-title">
-                        <span>{item.label}</span>
-                        <span className="haptic-pattern-badge">{item.patternLabel}</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      onClick={() => triggerHaptic(item.type, true)}
-                    >
-                      試す
-                    </button>
+        </SettingsPane>
+        <SettingsPane {...pane('appearance')}>
+          <section className="settings-ios-stack" aria-label={SETTINGS_TITLES.appearance}>
+            <section className="settings-section settings-ios-theme">
+              <div className="settings-ios-theme-picker" ref={themePickerRef}>
+                <button type="button" className="settings-ios-theme-trigger" ref={themeTriggerRef}
+                  aria-label={'外観テーマ: ' + themeLabel} aria-haspopup="listbox"
+                  aria-expanded={themeOpen} aria-controls={themeOpen ? 'settings-ios-theme-options' : undefined}
+                  onClick={() => { if (themeOpen) closeTheme(); else openTheme(); }}
+                  onKeyDown={(event) => {
+                    if (!themeOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                      event.preventDefault();
+                      openTheme();
+                    }
+                  }}>
+                  <span>外観テーマ</span>
+                  <span className="settings-ios-theme-value">{themeLabel}<span aria-hidden="true"><ChevronIcon size={14} /></span></span>
+                </button>
+                {themeOpen && (
+                  <div id="settings-ios-theme-options" className="settings-ios-theme-options" role="listbox"
+                    aria-label="外観テーマの選択肢" ref={themeListRef} onKeyDown={onThemeKeyDown}>
+                    {THEMES.map(({ value, label }) => (
+                      <button key={value} type="button" role="option" tabIndex={-1} aria-selected={preferences.theme === value}
+                        onClick={() => chooseTheme(value)}>
+                        <span aria-hidden="true">{preferences.theme === value ? '✓' : ''}</span>
+                        <span>{label}</span>
+                      </button>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
-          </details>
-
-          </section>
-          <section className="account-settings-group" aria-labelledby="account-settings-connect">
-            <h4 id="account-settings-connect">Antigravity 連携</h4>
-          <details className="settings-section">
-            <summary>Antigravity アカウント連携</summary>
-            <div className="settings-kv">
-              <div>
-                <div className="kv-label">Antigravity の認証</div>
-                <div className="kv-value">
-                  <span
-                    className={`status-dot ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`}
-                  />
-                  <span>
-                    {agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証'}
-                    {agyProfile?.accountLabel ? ` — ${agyProfile.accountLabel}` : ''}
-                  </span>
-                </div>
-                {agyProfile?.authMethod && (
-                  <div className="muted-xs">方式: {agyProfile.authMethod === 'oauth-personal' ? 'Google アカウント'
-                    : agyProfile.authMethod === 'gemini-api-key' ? 'Gemini API キー' : agyProfile.authMethod}</div>
+                )}
+                {themeAfterimage && !themeOpen && (
+                  <div className="settings-ios-theme-options settings-ios-theme-afterimage" style={themeAfterimage.style}
+                    aria-hidden="true" inert onAnimationEnd={event => {
+                      if (event.target === event.currentTarget) setThemeAfterimage(null);
+                    }}>
+                    <div style={{ transform: `translateY(-${themeAfterimage.scrollTop}px)` }}>
+                      {themeAfterimage.rows.map(row => (
+                        <span className="settings-ios-theme-visual-row" key={row.label} style={row.style}>
+                          <span>{row.selected ? '✓' : ''}</span><span>{row.label}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
-              <div className="row-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setShowReauth(true)}
-                  disabled={busy}
-                >
-                  アカウント切替 / 再認証
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger-outline btn-sm"
-                  onClick={handleDisconnect}
-                  disabled={busy}
-                >
-                  連携解除
-                </button>
-              </div>
-            </div>
-          </details>
+              {themeError && <div className="error-box" role="alert">{themeError}</div>}
+            </section>
 
-          <section className="settings-section">
-            <h4><label htmlFor="agy-agent-mode">Antigravity エージェントモード</label></h4>
-            <select
-              id="agy-agent-mode"
-              className="compact-select"
-              value={selectedAgentMode ?? 'current'}
-              disabled={agentModeLoading || agentModeSaving}
-              aria-describedby="agy-agent-mode-hint"
-              onChange={(e) => void handleAgentModeChange(e.target.value)}
-            >
-              {selectedAgentMode === undefined && (
-                <option value="current" disabled>
-                  {agentMode === undefined
-                    ? (agentModeLoading ? '読み込み中…' : '現在の値を取得できませんでした')
-                    : (agentMode === null ? 'CLI の既定モード' : agentMode)}
-                </option>
-              )}
-              {AGENT_MODE_OPTIONS.map(({ value, label }) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
-            <div id="agy-agent-mode-hint" className="muted-xs">
-              {agentMode === null && (
-                <div>プロファイルに明示指定がないため、Antigravity が実行モードを決めます。</div>
-              )}
-              <div>Antigravity が対応するモードは、新しい ACP セッションに反映されます。</div>
+            <div className="settings-ios-switch-group">
+              <section className="settings-section settings-ios-switch-card">
+                <ToggleSwitch
+                  checked={preferences.notifyOnResponse}
+                  disabled={notifBusy}
+                  label="応答が終了したら通知する"
+                  onChange={(next) => void handleToggleNotification(next)}
+                />
+
+                {preferences.notifyOnResponse && (
+                  <div className="notif-meta-row">
+                    <span className="muted-xs">
+                      {deviceSubscribed
+                        ? `この端末はサーバーにPush登録済み（登録端末: ${Math.max(1, subCount)}台）`
+                        : isNotificationSupported() && Notification.permission === 'granted' && isPushSupported()
+                          ? 'この端末のWeb Push登録が未完了です（「この端末で許可」を押してください）'
+                          : isNotificationSupported() && Notification.permission === 'granted'
+                            ? 'この端末のブラウザ通知が有効です（Web Push非対応）'
+                            : 'この端末での通知許可が未完了です'}
+                    </span>
+                    <div className="row-actions">
+                      {needsDeviceActivation && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          onClick={() => void handleEnablePushOnThisDevice()}
+                          disabled={notifBusy}
+                        >
+                          この端末で許可
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => void handleTestNotification()}
+                        disabled={notifBusy}
+                      >
+                        テスト通知
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div role="status">{notifStatusMsg && <div className="success-box">{notifStatusMsg}</div>}</div>
+                {notifError && <div className="error-box" role="alert" style={{ marginTop: 8 }}>{notifError}</div>}
+              </section>
+
+              <section className="settings-section settings-ios-switch-card">
+                <ToggleSwitch
+                  checked={preferences.hapticFeedback}
+                  label="触覚フィードバック"
+                  ariaLabel="生成停止時に振動でフィードバックする"
+                  description="生成を停止したとき"
+                  onChange={(next) => void handlePrefChange({ hapticFeedback: next })}
+                />
+                {hapticError && <div className="error-box" role="alert" style={{ marginTop: 8 }}>{hapticError}</div>}
+
+                {preferences.hapticFeedback && isVibrationApiSupported() && (
+                  <details className="settings-ios-haptic-patterns">
+                    <summary>振動パターンを試す</summary>
+                    <div className="haptic-pattern-grid">
+                      {HAPTIC_META.map((item) => (
+                        <div key={item.type} className="haptic-pattern-row">
+                          <div className="haptic-pattern-title">
+                            <span>{item.label}</span>
+                            <span className="haptic-pattern-badge">{item.patternLabel}</span>
+                          </div>
+                          <button type="button" className="btn btn-secondary btn-xs" onClick={() => triggerHaptic(item.type, true)}>
+                            試す
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </section>
             </div>
-            {agentModeError && <div className="error-box" role="alert">{agentModeError}</div>}
           </section>
-
-            {user.role === 'admin' && onOpenMcp && (
-                <section className="settings-section">
-                  <h4>MCP サーバー</h4>
-                  <p className="muted-xs" style={{ marginBottom: 10 }}>
-                    チャットで利用する外部ツールやサーバーを接続・管理します。
-                  </p>
+        </SettingsPane>
+        <SettingsPane {...pane('connect')}>
+          <section className="settings-ios-stack" aria-label={SETTINGS_TITLES.connect}>
+            <details className="settings-section">
+              <summary>Antigravity アカウント連携</summary>
+              <div className="settings-kv">
+                <div>
+                  <div className="kv-label">Antigravity の認証</div>
+                  <div className="kv-value">
+                    <span
+                      className={`status-dot ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`}
+                    />
+                    <span>
+                      {agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証'}
+                      {agyProfile?.accountLabel ? ` — ${agyProfile.accountLabel}` : ''}
+                    </span>
+                  </div>
+                  {agyProfile?.authMethod && (
+                    <div className="muted-xs">方式: {agyProfile.authMethod === 'oauth-personal' ? 'Google アカウント'
+                      : agyProfile.authMethod === 'gemini-api-key' ? 'Gemini API キー' : agyProfile.authMethod}</div>
+                  )}
+                </div>
+                <div className="row-actions">
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      onClose();
-                      onOpenMcp();
-                    }}
+                    onClick={() => setShowReauth(true)}
+                    disabled={busy}
                   >
-                    MCP 設定を開く
+                    アカウント切替 / 再認証
                   </button>
-                </section>
-              )}
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline btn-sm"
+                    onClick={handleDisconnect}
+                    disabled={busy}
+                  >
+                    連携解除
+                  </button>
+                </div>
+              </div>
+              {connectError && <div className="error-box" role="alert">{connectError}</div>}
+            </details>
 
+            <section className="settings-section settings-agent-mode">
+              <h4><label htmlFor="agy-agent-mode">Antigravity エージェントモード</label></h4>
+              <select
+                id="agy-agent-mode"
+                className="compact-select"
+                value={selectedAgentMode ?? 'current'}
+                disabled={agentModeLoading || agentModeSaving}
+                aria-describedby="agy-agent-mode-hint"
+                onChange={(e) => void handleAgentModeChange(e.target.value)}
+              >
+                {selectedAgentMode === undefined && (
+                  <option value="current" disabled>
+                    {agentMode === undefined
+                      ? (agentModeLoading ? '読み込み中…' : '現在の値を取得できませんでした')
+                      : (agentMode === null ? 'CLI の既定モード' : agentMode)}
+                  </option>
+                )}
+                {AGENT_MODE_OPTIONS.map(({ value, label }) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+              <div id="agy-agent-mode-hint" className="muted-xs">
+                {agentMode === null && (
+                  <div>プロファイルに明示指定がないため、Antigravity が実行モードを決めます。</div>
+                )}
+                <div>Antigravity が対応するモードは、新しい ACP セッションに反映されます。</div>
+              </div>
+              {agentModeError && <div className="error-box" role="alert">{agentModeError}</div>}
+            </section>
+
+            {user.role === 'admin' && onOpenMcp && (
+              <section className="settings-section">
+                <h4>MCP サーバー</h4>
+                <p className="muted-xs" style={{ marginBottom: 10 }}>
+                  チャットで利用する外部ツールやサーバーを接続・管理します。
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    onClose();
+                    onOpenMcp();
+                  }}
+                >
+                  MCP 設定を開く
+                </button>
+              </section>
+            )}
           </section>
-          <section className="account-settings-group" aria-labelledby="account-settings-sessions">
-            <h4 id="account-settings-sessions">Webアカウントと端末</h4>
-          <details className="settings-section">
-            <summary>Web セッション ({user.username})</summary>
-            <p className="account-settings-hint">
-              「ログアウト」はこの端末だけです。「全端末からログアウト」はこの端末と別の端末のWebセッションを終了します。Antigravity の連携やチャット履歴は解除しません。
-            </p>
-            <div className="row-actions">
-              <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(logoutMode)}
-                onClick={() => void handleLogout(false)}>ログアウト</button>
-              <button type="button" className="btn btn-danger-outline btn-sm" disabled={Boolean(logoutMode)}
-                onClick={() => void handleLogout(true)}>全端末からログアウト</button>
-            </div>
-            {logoutMode && <p role="status">{logoutMode === 'all' ? '全端末のログアウトを確認しています…' : 'この端末からログアウトしています…'}</p>}
-            {logoutError && <div className="error-box" role="alert">{logoutError}</div>}
-          </details>
+        </SettingsPane>
+        <SettingsPane {...pane('sessions')}>
+          <section className="settings-ios-stack" aria-label={SETTINGS_TITLES.sessions}>
+            <details className="settings-section">
+              <summary>Web セッション ({user.username})</summary>
+              <p className="account-settings-hint">
+                「ログアウト」はこの端末だけです。「全端末からログアウト」はこの端末と別の端末のWebセッションを終了します。Antigravity の連携やチャット履歴は解除しません。
+              </p>
+              <div className="row-actions">
+                <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(logoutMode)}
+                  onClick={() => void handleLogout(false)}>ログアウト</button>
+                <button type="button" className="btn btn-danger-outline btn-sm" disabled={Boolean(logoutMode)}
+                  onClick={() => void handleLogout(true)}>全端末からログアウト</button>
+              </div>
+              {logoutMode && <p role="status">{logoutMode === 'all' ? '全端末のログアウトを確認しています…' : 'この端末からログアウトしています…'}</p>}
+              {logoutError && <div className="error-box" role="alert">{logoutError}</div>}
+            </details>
 
-          {user.role === 'admin' && (
-            <>
-
+            {user.role === 'admin' && (
               <details className="settings-section">
                 <summary>ユーザー追加（管理者機能）</summary>
                 <form onSubmit={handleAdminCreateUser} className="inline-admin-form">
@@ -674,78 +1211,77 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </form>
                 {adminMsg && <div className="success-box">{adminMsg}</div>}
+                {adminError && <div className="error-box" role="alert">{adminError}</div>}
               </details>
-            </>
-          )}
-
+            )}
           </section>
-          <section className="account-settings-group" aria-labelledby="account-settings-about">
-            <h4 id="account-settings-about">診断・バージョン</h4>
-          {sandbox && (
+        </SettingsPane>
+        <SettingsPane {...pane('about')}>
+          <section className="settings-ios-stack" aria-label={SETTINGS_TITLES.about}>
+            {sandbox && (
+              <details className="settings-section">
+                <summary>実行環境サンドボックス</summary>
+                <div className="settings-kv">
+                  <div>
+                    <div className="kv-value">
+                      <span className={`status-dot ${sandbox.active ? 'ok' : 'warn'}`} />
+                      <span>
+                        {sandbox.active
+                          ? '有効 — 作業フォルダとチャット別実行環境を隔離'
+                          : sandbox.backend === 'mock'
+                            ? 'モックモード（非隔離・未保証）'
+                            : sandbox.mode === 'off'
+                              ? '無効（非隔離・未保証）'
+                              : '未有効化（非隔離・未保証）'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                {!sandbox.active && (
+                  <div className="notif-meta-row">
+                    <div className="muted-xs">
+                      <div>
+                        {sandbox.reason ??
+                          '非隔離モードのため、共通ベースの読み取り専用保護およびチャット単位のパッケージ差分・プロセス隔離は保証されません。'}
+                      </div>
+                      {sandbox.remediation && (
+                        <div style={{ marginTop: 4 }}>{sandbox.remediation}</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </details>
+            )}
+
             <details className="settings-section">
-              <summary>実行環境サンドボックス</summary>
+              <summary>バージョン情報</summary>
               <div className="settings-kv">
                 <div>
                   <div className="kv-value">
-                    <span className={`status-dot ${sandbox.active ? 'ok' : 'warn'}`} />
                     <span>
-                      {sandbox.active
-                        ? '有効 — 作業フォルダとチャット別実行環境を隔離'
-                        : sandbox.backend === 'mock'
-                          ? 'モックモード（非隔離・未保証）'
-                          : sandbox.mode === 'off'
-                            ? '無効（非隔離・未保証）'
-                            : '未有効化（非隔離・未保証）'}
+                      v
+                      {appInfo?.version ||
+                        (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0')}
                     </span>
-                  </div>
-                </div>
-              </div>
-              {!sandbox.active && (
-                <div className="notif-meta-row">
-                  <div className="muted-xs">
-                    <div>
-                      {sandbox.reason ??
-                        '非隔離モードのため、共通ベースの読み取り専用保護およびチャット単位のパッケージ差分・プロセス隔離は保証されません。'}
-                    </div>
-                    {sandbox.remediation && (
-                      <div style={{ marginTop: 4 }}>{sandbox.remediation}</div>
+                    {(appInfo?.shortSha ||
+                      (typeof __APP_COMMIT_SHA__ !== 'undefined' && __APP_COMMIT_SHA__)) && (
+                      <span className="muted-xs" style={{ marginLeft: 8 }}>
+                        ({appInfo?.shortSha || __APP_COMMIT_SHA__})
+                      </span>
                     )}
                   </div>
-                </div>
-              )}
-            </details>
-          )}
-
-          <details className="settings-section">
-            <summary>バージョン情報</summary>
-            <div className="settings-kv">
-              <div>
-                <div className="kv-value">
-                  <span>
-                    v
-                    {appInfo?.version ||
-                      (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0')}
-                  </span>
-                  {(appInfo?.shortSha ||
-                    (typeof __APP_COMMIT_SHA__ !== 'undefined' && __APP_COMMIT_SHA__)) && (
-                    <span className="muted-xs" style={{ marginLeft: 8 }}>
-                      ({appInfo?.shortSha || __APP_COMMIT_SHA__})
-                    </span>
-                  )}
-                </div>
-                <div className="muted-xs" style={{ marginTop: 2 }}>
-                  {appInfo?.buildId ? `Build ID: ${appInfo.buildId}` : '開発ビルド'}
-                  {appInfo?.builtAt
-                    ? ` • ${new Date(appInfo.builtAt).toLocaleString('ja-JP')}`
-                    : ''}
+                  <div className="muted-xs" style={{ marginTop: 2 }}>
+                    {appInfo?.buildId ? `Build ID: ${appInfo.buildId}` : '開発ビルド'}
+                    {appInfo?.builtAt
+                      ? ` • ${new Date(appInfo.builtAt).toLocaleString('ja-JP')}`
+                      : ''}
+                  </div>
                 </div>
               </div>
-            </div>
-          </details>
-
+            </details>
           </section>
-          {error && <div className="error-box" role="alert">{error}</div>}
-        </div>
+        </SettingsPane>
+      </div>
       {showReauth && (
         <ModalDialog label="Antigravity に接続" size="modal-md" onClose={() => setShowReauth(false)}>
           <AgyOnboarding

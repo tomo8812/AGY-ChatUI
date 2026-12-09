@@ -1,0 +1,40 @@
+/* On supported iPhones the connected reader scrolls beneath the top controls.
+   Keep the header in flow so that the composer and other overlays do not move.
+   Equal and opposite offsets preserve both the first and the final message
+   positions, and preserve the reading anchor when a status banner appears. */
+@media (min-width: 375px) and (max-width: 430px) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .main-pane[data-transcript-header='floating']:not(:has(> .content-stage > .chat-view > .stale-banner)) {
+    --transcript-header-overlap: var(--transcript-header-block-size, 0px);
+
+    > .chat-shell-header {
+      /* Softly cover just the very top (including its safe area), rather than
+         painting an opaque bar behind the otherwise independent controls. */
+      background: linear-gradient(
+        to bottom,
+        var(--ios-canvas) env(safe-area-inset-top, 0px),
+        transparent calc(env(safe-area-inset-top, 0px) + 28px)
+      );
+      pointer-events: none;
+    }
+
+    > .chat-shell-header :is(
+      .header-left > .circle-icon-btn,
+      .header-right :is(.pill-btn, .header-chat-tools-trigger, .header-chat-tools, .account-quota-panel)
+    ) {
+      pointer-events: auto;
+    }
+
+    > .content-stage {
+      margin-block-start: calc(-1 * var(--transcript-header-overlap));
+    }
+
+    > .content-stage > .chat-view > .messages-scroll {
+      scroll-padding-block-start: var(--transcript-header-overlap);
+    }
+
+    > .content-stage > .chat-view > .messages-scroll > .messages-rail {
+      margin-block-start: var(--transcript-header-overlap);
+    }
+  }
+}

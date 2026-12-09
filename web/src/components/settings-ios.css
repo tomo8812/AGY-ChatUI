@@ -1,0 +1,544 @@
+/* The settings hierarchy is a single scrollable pane below a stable header.
+   Keep these surfaces local so other dialogs, controls and theme tokens do not move. */
+.modal-card.settings-ios {
+  --settings-canvas: #f5f5f7;
+  --settings-card: #fff;
+  --settings-rule: #e8e8ec;
+  --settings-press: #eaeaf0;
+  --settings-glyph-surface: #eeeef3;
+  --settings-profile-mark: #0f6957;
+  --settings-profile-ink: #fff;
+  --settings-rail: 14px;
+  --settings-card-radius: 24px;
+  --settings-header-height: 62px;
+  position: relative;
+  inline-size: 100%;
+  max-inline-size: 526px;
+  block-size: min(740px, calc(var(--app-vh, 100dvh) - 32px));
+  max-block-size: calc(var(--app-vh, 100dvh) - 32px);
+  border-radius: 24px;
+  background: var(--settings-canvas);
+}
+
+[data-theme='dark'] .modal-card.settings-ios {
+  --settings-canvas: #080808;
+  --settings-card: #202022;
+  --settings-rule: #343437;
+  --settings-press: #303034;
+  --settings-glyph-surface: #262629;
+  --settings-profile-mark: #146d5a;
+}
+
+.modal-card.settings-ios .settings-ios-header {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  min-block-size: var(--settings-header-height);
+  align-content: center;
+  gap: 8px;
+  padding: 4px var(--settings-rail);
+  border-block-end: 1px solid transparent;
+  background: var(--settings-canvas);
+}
+
+.settings-ios-header h3 {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: 16px;
+  line-height: 1.22;
+  font-weight: 680;
+  letter-spacing: .01em;
+}
+
+.settings-ios-header h3:focus { outline: none; }
+
+.settings-ios-header-end { justify-self: end; }
+
+.settings-ios-header-button {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.settings-ios-header-button > span {
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  background: var(--settings-glyph-surface);
+}
+
+.settings-ios-header-button:disabled { opacity: .45; }
+
+.settings-ios .settings-ios-pane {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable both-edges;
+  padding: 8px var(--settings-rail) calc(22px + env(safe-area-inset-bottom, 0px));
+}
+
+.settings-ios-pages {
+  inline-size: 100%;
+  max-inline-size: 468px;
+  margin-inline: auto;
+  min-inline-size: 0;
+}
+
+.settings-ios-pane-deck { display: contents; }
+.settings-ios-pane[hidden] { display: none; }
+.settings-ios-home, .settings-ios-stack { min-inline-size: 0; }
+.settings-ios-home { display: grid; gap: 15px; }
+
+.settings-native-group {
+  border: 1px solid var(--settings-rule);
+  border-radius: var(--settings-card-radius);
+  background: var(--settings-card);
+  overflow: clip;
+}
+
+.settings-native-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) minmax(0, 37%) 14px;
+  gap: 8px;
+  align-items: center;
+  inline-size: 100%;
+  min-block-size: 53px;
+  padding: 8px 13px;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  color: var(--text-primary);
+  font-size: 15px;
+}
+.settings-native-row + .settings-native-row::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 46px;
+  border-block-start: 1px solid var(--settings-rule);
+}
+.settings-native-row .settings-ios-avatar { inline-size: 25px; font-size: 13px; }
+.settings-native-value {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: end;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.settings-native-row-feature { grid-template-columns: 25px minmax(0, 1fr) 14px; min-block-size: 67px; }
+.settings-ios-header-button[hidden] { display: none; }
+.settings-ios-row-icon,
+.settings-ios-chevron,
+.settings-ios-avatar { display: grid; place-items: center; }
+.settings-ios-row-icon, .settings-ios-chevron { color: var(--text-secondary); }
+
+.settings-ios-avatar {
+  aspect-ratio: 1;
+  inline-size: 39px;
+  border-radius: 50%;
+  background: var(--settings-profile-mark);
+  color: var(--settings-profile-ink);
+  font-weight: 650;
+}
+
+.settings-ios-row-copy {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.settings-ios-row-copy > strong {
+  font-size: 15px;
+  line-height: 1.32;
+  font-weight: 610;
+  overflow-wrap: anywhere;
+}
+
+.settings-ios-row-copy > small {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-ios-stack {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  animation: settings-ios-enter 180ms cubic-bezier(.22, .75, .24, 1) both;
+}
+
+@keyframes settings-ios-enter {
+  from { opacity: .45; transform: translateX(9px); }
+  to { opacity: 1; transform: none; }
+}
+
+.settings-ios :is(.settings-ios-stack, .settings-ios-switch-group) > .settings-section {
+  margin: 0;
+  padding: 11px 14px;
+  min-inline-size: 0;
+  border: 1px solid var(--settings-rule);
+  border-radius: var(--settings-card-radius);
+  background: var(--settings-card);
+}
+
+/* Keep other layouts' independent rows. Only the native mobile settings
+   surface paints these two related, already-existing preferences as one. */
+.settings-ios-switch-group { display: contents; }
+.settings-ios .settings-ios-switch-group > .settings-ios-switch-card { padding-block: 4px; }
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios .settings-ios-switch-group {
+  display: grid;
+  min-inline-size: 0;
+  margin-block-start: 4px;
+  border: 1px solid var(--settings-rule);
+  border-radius: var(--settings-card-radius);
+  background: var(--settings-card);
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios-switch-group > .settings-ios-switch-card {
+  position: relative;
+  padding: 5px 14px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios-switch-card + .settings-ios-switch-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 14px auto;
+  border-block-start: 1px solid var(--settings-rule);
+  pointer-events: none;
+}
+.settings-ios .settings-ios-stack > details.settings-section { padding-block: 0; }
+.settings-ios .settings-ios-stack > details[open].settings-section { padding-block-end: 13px; }
+.settings-ios .settings-section h4 {
+  margin-block: 1px 5px;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.settings-ios details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-block-size: 52px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-ios details > summary::-webkit-details-marker { display: none; }
+.settings-ios details > summary::after {
+  content: '';
+  flex: none;
+  margin-inline-end: 4px;
+  inline-size: 7px;
+  block-size: 7px;
+  border: solid var(--text-secondary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+
+.settings-ios details[open] > summary::after { transform: rotate(45deg); }
+.settings-ios details[open] > summary + * { margin-block-start: 5px; }
+
+.settings-ios .settings-kv { gap: 8px 12px; overflow-wrap: anywhere; }
+.settings-ios .kv-value { gap: 4px; }
+.settings-ios .settings-kv .row-actions, .settings-ios .notif-meta-row .row-actions {
+  flex-wrap: wrap;
+}
+
+.settings-ios .settings-section .muted-xs,
+.settings-ios .account-settings-hint {
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.settings-ios .settings-section .error-box,
+.settings-ios .settings-section .success-box { margin-block-start: 8px; }
+
+.settings-ios .settings-ios-haptic-patterns {
+  margin-block-start: 7px;
+  padding-block-start: 3px;
+  border-block-start: 1px solid var(--settings-rule);
+}
+.settings-ios .settings-ios-haptic-patterns > summary { min-block-size: 44px; color: var(--text-secondary); }
+
+.settings-ios .toggle-setting-row { min-block-size: 44px; }
+.settings-ios .toggle-setting-text { min-block-size: 44px; justify-content: center; }
+/* The visible device switch has the 24px rail, while the actual button is 44px tall. */
+.settings-ios .toggle-switch {
+  block-size: 44px;
+  border-block: 10px solid transparent;
+  background-clip: padding-box;
+}
+
+.settings-ios .settings-section .compact-select { min-block-size: 44px; margin-block: 4px 8px; max-inline-size: 100%; }
+.settings-ios .settings-section .btn { min-block-size: 44px; }
+.settings-ios .inline-admin-form input { min-block-size: 44px; min-inline-size: min(100%, 140px); }
+
+.settings-ios .settings-ios-stack > .settings-ios-theme { padding: 0; }
+.settings-ios .settings-ios-theme > .error-box { margin: 0 12px 12px; }
+
+.settings-ios-theme-picker { position: relative; }
+
+.settings-ios-theme-trigger {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-block-size: 54px;
+  inline-size: 100%;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: calc(var(--settings-card-radius) - 1px);
+  background: transparent;
+  text-align: start;
+  color: var(--text-primary);
+  font-size: 15px;
+}
+.settings-ios-theme-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.settings-ios-theme-value > span { display: grid; }
+
+.settings-ios-theme-options {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% - 3px);
+  inset-inline-end: 9px;
+  inline-size: min(232px, calc(100% - 18px));
+  max-block-size: min(148px, max(48px, calc(var(--app-vh, 100dvh) - var(--settings-header-height) - 100px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--settings-rule);
+  border-radius: 16px;
+  background: var(--settings-card);
+  box-shadow: var(--shadow-lg);
+}
+
+.settings-ios-theme-options > button,
+.settings-ios-theme-visual-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  text-align: start;
+  min-block-size: 44px;
+  inline-size: 100%;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+.settings-ios-theme-options > button[aria-selected='true'] { font-weight: 650; }
+
+/* Paint only the previous palette over a changing settings surface. The
+   interactive list is already gone, so no old option can absorb a tap. */
+.settings-ios-theme-afterimage {
+  inset-inline-end: auto;
+  max-block-size: none;
+  max-inline-size: none;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: right top;
+  animation: settings-ios-theme-afterimage 230ms cubic-bezier(.2, .55, .35, 1) both;
+}
+@keyframes settings-ios-theme-afterimage {
+  from { opacity: .84; transform: none; }
+  38% { opacity: .54; transform: translateY(-2px) scale(.97); }
+  66% { opacity: .26; transform: translateY(-5px) scale(.86); }
+  to { opacity: 0; transform: translateY(-9px) scale(.57); }
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .settings-ios-theme-afterimage { display: none; animation: none; }
+}
+
+
+.settings-ios button:focus-visible,
+.settings-ios details > summary:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--link-color));
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .settings-native-row:hover,
+  .settings-ios-theme-trigger:hover,
+  .settings-ios-theme-options > button:hover { background: var(--settings-press); }
+  .settings-ios-header-button:hover > span { background: var(--settings-press); }
+}
+
+/* Lift only the iPhone header button's painted circle while it is pressed.
+   The hit target, keyboard focus ring and pane/sheet motion stay unchanged. */
+@media (hover: none) and (pointer: coarse) and (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .settings-ios-header-live > button.settings-ios-header-button[data-settings-header-pressed]:not(:disabled) > span {
+    background: light-dark(#d6d6db, #727275);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-ios-stack { animation: none; }
+}
+
+html[data-layout-mode='mobile'] .modal-card.settings-ios,
+html[data-layout-mode='mobile'][data-keyboard-open='true'] .modal-card.settings-ios {
+  --settings-header-height: 58px;
+  --settings-rail: max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  block-size: var(--app-vh, 100dvh);
+  max-block-size: var(--app-vh, 100dvh);
+  max-inline-size: none;
+  border: 0;
+  border-radius: 0;
+}
+
+html[data-layout-mode='mobile'] .settings-ios .settings-ios-header,
+html[data-layout-mode='mobile'][data-keyboard-open='true'] .settings-ios .settings-ios-header {
+  min-block-size: calc(var(--settings-header-height) + env(safe-area-inset-top, 0px));
+  padding-block-start: calc(4px + env(safe-area-inset-top, 0px));
+  padding-block-end: 4px;
+  padding-inline: var(--settings-rail);
+}
+
+html[data-layout-mode='mobile'] .settings-ios .settings-ios-header-button > span {
+  inline-size: 42px;
+  block-size: 42px;
+}
+
+/* The iPhone surface enters over the existing page and uncovers it as the
+   card leaves. Keep clipping and hit testing on the stationary native dialog. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .native-dialog:has(> .settings-ios) {
+  /* A hidden overflow area can still be scrolled by native dialog focus
+     while the heading enters. The stationary frame must never scroll. */
+  overflow: clip;
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .native-dialog:has(> .settings-ios)::backdrop {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .modal-card.settings-ios:not(:has(> [data-settings-exiting])) {
+    animation: settings-ios-sheet-in 380ms cubic-bezier(.32, .6, .28, .97) backwards;
+  }
+}
+
+@keyframes settings-ios-sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: none; }
+}
+
+/* Two existing panes share a viewport only while the hierarchy moves. The
+   background pane travels a shorter distance than the category above it. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios-pane-deck {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  flex: 1;
+  min-block-size: 0;
+  overflow: clip;
+  isolation: isolate;
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios-pane {
+  grid-area: 1 / 1;
+  background: var(--settings-canvas);
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios-stack {
+  animation: none;
+}
+
+.settings-ios-pane-deck[data-settings-pane-move='forward'] > [data-settings-pane='active'],
+.settings-ios-pane-deck[data-settings-pane-move='back'] > [data-settings-pane='leaving'] {
+  z-index: 1;
+  box-shadow: -12px 0 24px rgb(0 0 0 / 18%);
+}
+
+
+/* For an iPhone touch surface, match the two grouped settings cards and its overlay. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .modal-card.settings-ios {
+  --settings-canvas: #fcfcfc;
+  --settings-card-radius: 27px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark'] .modal-card.settings-ios {
+  --settings-canvas: #000;
+  --settings-card: #1e1e1e;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-keyboard-open='true']) .modal-card.settings-ios {
+  --settings-header-height: 70px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios-home { gap: 30px; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios-pane:is([data-settings-page='home'],[data-settings-page='appearance']) {
+  padding-block-start: clamp(8px, 4dvh, 22px);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios-theme-options {
+  inset-block-start: 12px;
+  inset-inline-end: 8px;
+  inline-size: min(244px, calc(100% - 16px));
+  border-radius: 23px;
+}
+
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios .toggle-switch {
+  inline-size: 62px;
+  block-size: 44px;
+  border-block-width: 8px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios .toggle-switch-thumb {
+  inline-size: 36px;
+  block-size: 24px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios .toggle-switch.is-on .toggle-switch-thumb {
+  transform: translateX(22px);
+}
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios .toggle-switch {
+    /* Keep the iPhone green while preserving white-knob contrast in both themes. */
+    --setting-switch-on: #138446;
+    --setting-switch-on-edge: #299e47;
+  }
+}
+
+
+.modal-card.settings-ios .settings-ios-header-live { position: relative; }
+.modal-card.settings-ios .settings-ios-header-ghost {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+}
+.settings-ios-header-live[data-settings-header-direction='forward'],
+.settings-ios-header-ghost[data-settings-header-direction='back'] {
+  z-index: 2;
+  box-shadow: -8px 0 18px rgb(0 0 0 / 14%);
+}
+.settings-ios-header-live[data-settings-header-direction='back'],
+.settings-ios-header-ghost[data-settings-header-direction='forward'] {
+  z-index: 1;
+}

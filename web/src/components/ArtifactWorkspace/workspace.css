@@ -1,5 +1,8 @@
 .artifact-workspace-modal{width:min(96vw,1500px)!important;max-width:none!important;height:min(92dvh,1200px);max-height:92dvh!important;padding:0!important;overflow:hidden!important}
 .artifact-workspace{height:100%;display:flex;flex-direction:column;min-width:0;min-height:0;position:relative;background:var(--bg-surface)}
+/* Theme-dependent ink and fill must switch together, especially while a
+   document is open. Keep press/disabled opacity motion, not a palette fade. */
+.artifact-workspace .btn { transition-property: opacity; }
 .workspace-header{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--border);padding:8px 12px;min-height:50px;flex:none;min-width:0}
 .workspace-filename{min-width:0;flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .workspace-modes{display:inline-flex;align-items:center;flex:none;background:var(--bg-subtle);border:1px solid var(--border);border-radius:8px;padding:2px;gap:2px}

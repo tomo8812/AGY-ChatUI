@@ -1,0 +1,64 @@
+/* The reference dark binary track slides a decorative selected surface.
+   The native radio is still the sole source of checked state and focus. */
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  html[data-layout-mode='desktop'][data-theme='dark'] .rich-inline-block .segmented > .rich-option-list:has(> label:nth-child(2):last-child) {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    inline-size: 100%;
+    padding: 2px 0;
+    gap: 2px;
+    border-radius: 999px;
+    background: transparent;
+  }
+
+  html[data-layout-mode='desktop'][data-theme='dark'] .rich-inline-block .segmented > .rich-option-list:has(> label:nth-child(2):last-child) > label {
+    z-index: 1;
+    min-block-size: 32px;
+    padding-inline: 8px;
+    border-radius: 999px;
+    background: transparent;
+    box-shadow: none;
+    transition: color 150ms, opacity 150ms, background-color 150ms;
+  }
+
+  html[data-layout-mode='desktop'][data-theme='dark'] .rich-inline-block .segmented > .rich-option-list:has(> label:nth-child(2):last-child)
+    > label:not(:has(input:disabled)) {
+    color: #8f8f8f;
+  }
+
+  html[data-layout-mode='desktop'][data-theme='dark'] .rich-inline-block .segmented > .rich-option-list:has(> label:nth-child(2):last-child)
+    > label.selected:not(:has(input:disabled)) {
+    color: #fff;
+  }
+
+  html[data-layout-mode='desktop'][data-theme='dark'] .rich-inline-block .segmented > .rich-option-list:has(> label:nth-child(2):last-child):where(:has(> label.selected))::before {
+    content: '';
+    position: absolute;
+    z-index: 0;
+    inset-block: 2px;
+    inset-inline-start: 0;
+    width: calc((100% - 2px) / 2);
+    background: #2a2a2a;
+    border-radius: 999px;
+    pointer-events: none;
+    transform: translateX(0);
+    transition: width 300ms cubic-bezier(.19, 1, .22, 1), transform 300ms cubic-bezier(.19, 1, .22, 1);
+  }
+
+  html[data-layout-mode='desktop'][data-theme='dark'] .rich-inline-block .segmented > .rich-option-list:has(> label:nth-child(2):last-child.selected)::before {
+    transform: translateX(calc(100% + 2px));
+  }
+
+  html[data-layout-mode='desktop'][data-theme='dark'] .rich-inline-block .segmented > .rich-option-list:dir(rtl):has(> label:nth-child(2):last-child.selected)::before {
+    transform: translateX(calc(-100% - 2px));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html[data-layout-mode='desktop'][data-theme='dark'] .rich-inline-block .segmented > .rich-option-list:has(> label:nth-child(2):last-child)::before,
+    html[data-layout-mode='desktop'][data-theme='dark'] .rich-inline-block .segmented > .rich-option-list:has(> label:nth-child(2):last-child) > label {
+      transition: none;
+    }
+  }
+}

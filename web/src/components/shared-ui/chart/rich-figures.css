@@ -91,7 +91,6 @@
 
 @container answer-chart (max-width: 400px) {
   .rich-chart-polished .rich-chart-tick { font-size: 22px; }
-  .rich-chart-polished [data-chart-tick-alternate='true'] { display: none; }
 }
 
 /* Only diagram viewers in an answer, never the file or PDF viewer. */
@@ -287,4 +286,137 @@
 
 .rich-chart-polished rect[data-chart-bar-cap='bottom'] {
   clip-path: inset(-1px round 0 0 14px 14px) fill-box;
+}
+
+.rich-chart-direct-value { display: none; }
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-direct-value {
+    display: inline;
+    font-size: 20px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    fill: var(--text-primary);
+  }
+}
+
+/* These are the existing direct labels of small, simple local charts.
+   Desktop now paints them too; axes and spoken inspection remain intact. */
+@media (forced-colors: none) {
+  html[data-layout-mode='desktop'] .rich-inline-block .rich-chart-direct-value {
+    display: inline;
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    fill: var(--text-primary);
+  }
+  html[data-layout-mode='desktop'] .rich-inline-block .rich-chart-polished:has(.rich-chart-direct-value)
+    rect[data-chart-bar-cap='top'] {
+    clip-path: inset(-1px round 6px 6px 0 0) fill-box;
+  }
+  html[data-layout-mode='desktop'][data-theme='light'] .rich-inline-block
+    .rich-chart-polished[data-chart-default-ink='true']:has(.rich-chart-direct-value) {
+    --rich-series1: #2878d0;
+  }
+}
+
+/* Visual finish for the compact inline chart with its own direct values.
+   Keep axis steps, authored palettes and the rest of the chart family intact. */
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished:has(.rich-chart-direct-value) {
+    --inline-bars-ink: #2867bd;
+    --inline-bars-guide: #d1d6df;
+    --inline-bars-baseline: #b7bfce;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-chart-polished:has(.rich-chart-direct-value) {
+    --inline-bars-ink: #3b7cd7;
+    --inline-bars-guide: #373737;
+    --inline-bars-baseline: #444;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished[data-chart-default-ink='true']:has(.rich-chart-direct-value) {
+    --rich-series1: var(--inline-bars-ink);
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished:has(.rich-chart-direct-value) .rich-chart-grid-line {
+    stroke: var(--inline-bars-guide);
+    stroke-width: .65px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished:has(.rich-chart-direct-value) .rich-chart-grid-line[data-chart-baseline='true'] {
+    stroke: var(--inline-bars-baseline);
+    stroke-width: .85px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished:has(.rich-chart-direct-value) rect[data-chart-bar-cap='top'] {
+    transform-box: fill-box;
+    transform-origin: center;
+    scale: .84 1;
+    clip-path: inset(-1px round 9px) fill-box;
+  }
+}
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished:has(.rich-chart-direct-value) .rich-chart-tick {
+    fill: var(--text-secondary);
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished:has(.rich-chart-direct-value) .rich-chart-tick[data-chart-tick-category] {
+    fill: var(--text-primary);
+  }
+}
+
+/* Values already printed on the bars do not need a second visual hint
+   at rest. The SVG still describes it to assistive technology, keyboard
+   focus reveals it, and active value inspection keeps its reserved slot. */
+@media (forced-colors: none) {
+  .rich-inline-block .rich-document .rich-chart-polished[data-chart-phone-frame='true'] > figcaption {
+    font-size: 16px;
+  }
+  /* Move the drawing up without cutting off the labels above tall bars.
+     The phone viewBox reserves the recycled space beneath category names. */
+  .rich-inline-block .rich-document .rich-chart-polished[data-chart-phone-frame='true'] > .rich-chart-readout {
+    margin-block: 2px 3px;
+  }
+  .rich-chart-polished[data-chart-phone-frame='true']:not(:has(svg:focus-visible))
+    .rich-chart-readout[data-inspecting='false'] .rich-chart-readout-hint {
+    opacity: 0;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished[data-chart-phone-frame='true'] rect[data-chart-bar-cap='top'] {
+    scale: .80 1;
+    clip-path: inset(0 round 10px) fill-box;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished[data-chart-phone-frame='true'] .rich-chart-direct-value {
+    font-size: 23px;
+  }
+  /* The highest value may paint into the reserved padding of the readout.
+     Keep the SVG layout, plot scales and mark hit areas unchanged. */
+  .rich-inline-block .rich-chart-polished[data-chart-phone-frame='true'] > svg {
+    overflow: visible;
+  }
+  html[data-theme='dark'][data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-inline-block .rich-chart-polished[data-chart-phone-frame='true']:has(.rich-chart-direct-value)
+    .rich-chart-tick:not([data-chart-tick-category]) {
+    fill: #888;
+  }
+}
+
+/* The dark recording paints the zero line and the other guides with
+   the same one-pixel material. Preserve the light chart's own palette. */
+html[data-theme='dark'][data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .rich-inline-block .rich-chart-polished[data-chart-phone-frame='true']:has(.rich-chart-direct-value) .rich-chart-grid-line {
+  stroke: #313131;
+  stroke-width: 1px;
+}
+
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  html[data-layout-mode='desktop'][data-theme='light'] .rich-inline-block
+    .rich-chart-polished:has(.rich-chart-direct-value) .rich-chart-grid-line {
+    stroke: rgb(13 13 13 / .1);
+    stroke-width: 1px;
+  }
 }

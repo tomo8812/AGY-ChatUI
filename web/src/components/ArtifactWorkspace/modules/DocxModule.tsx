@@ -42,6 +42,16 @@ const headingStyle=(level:number)=>level?{fontSize:Math.max(1,1.5-(level-1)*0.07
 
 const CHUNK_SIZE=60;
 
+// Preserve identity on a no-op: the chunk error map also drives the load effect.
+function pruneChunks<T>(previous:Map<number,T>,keep:(index:number)=>boolean){
+  let pruned:Map<number,T>|undefined;
+  for(const index of previous.keys()){
+    if(keep(index))continue;
+    (pruned??=new Map(previous)).delete(index);
+  }
+  return pruned??previous;
+}
+
 interface WordChunkProps {
   index:number;
   count:number;
@@ -82,8 +92,9 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   const pdfCap=capabilities?.operations.find(op=>op.operation==='export:pdf');
   const canRender=pdfCap?.availability==='supported'||pdfCap?.availability==='partial';
   const [outlineOpen,setOutlineOpen]=useState(false);
-  const jumpBlock=useRef<number|null>(null);
+  const [pendingReveal,setPendingReveal]=useState<{index:number;revisionKey:string;mode:typeof mode}|null>(null);
   const canvas=useRef<HTMLElement>(null);
+  const appliedJump=useRef<typeof jumpTarget>(undefined);
   const [selected,setSelected]=useState<number|null>(null);
   const activeEditor=useRef<Editor|null>(null);
   const imageInput=useRef<HTMLInputElement>(null);
@@ -130,13 +141,16 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   const activeChunks=loaded.revisionKey===revisionKey?loaded.chunks:undefined;
   const activeChunkErrors=chunkErrors.revisionKey===revisionKey?chunkErrors.errors:undefined;
   const retryChunk=useCallback((index:number)=>{
+    // The reader explicitly retried the selected heading's chunk. After
+    // the failure banner is replaced, reveal the heading itself again.
+    if(selected!==null&&selectedChunk===index)setPendingReveal({index:selected,revisionKey,mode});
     setChunkErrors(previous=>{
       const errors=new Map(previous.revisionKey===revisionKey?previous.errors:undefined);
       errors.delete(index);
       return {revisionKey,errors};
     });
     setChunkRetryTick(tick=>tick+1);
-  },[revisionKey]);
+  },[revisionKey,mode,selected,selectedChunk]);
   const onVisibility=useCallback((index:number,visible:boolean)=>{
     setVisibleChunks(current=>{
       if(current.has(index)===visible)return current;
@@ -152,18 +166,19 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   },[revisionKey]);
   useEffect(()=>{
     const current=requests.current;
+    const keep=(index:number)=>displayed&&retained.has(index)&&index<totalChunks;
     for(const [index,controller] of current){
-      if(!displayed||!retained.has(index)||index>=totalChunks){controller.abort();current.delete(index)}
+      if(!keep(index)){controller.abort();current.delete(index)}
     }
     setLoaded(previous=>{
-      const chunks=new Map(previous.revisionKey===revisionKey?previous.chunks:undefined);
-      for(const index of chunks.keys())if(!displayed||!retained.has(index)||index>=totalChunks)chunks.delete(index);
-      return {revisionKey,chunks};
+      if(previous.revisionKey!==revisionKey)return {revisionKey,chunks:new Map()};
+      const chunks=pruneChunks(previous.chunks,keep);
+      return chunks===previous.chunks?previous:{revisionKey,chunks};
     });
     setChunkErrors(previous=>{
-      const errors=new Map(previous.revisionKey===revisionKey?previous.errors:undefined);
-      for(const index of errors.keys())if(!displayed||!retained.has(index)||index>=totalChunks)errors.delete(index);
-      return {revisionKey,errors};
+      if(previous.revisionKey!==revisionKey)return {revisionKey,errors:new Map()};
+      const errors=pruneChunks(previous.errors,keep);
+      return errors===previous.errors?previous:{revisionKey,errors};
     });
     if(!displayed||!resource.ready)return;
     const currentArtifact=latest.current.artifact;
@@ -171,6 +186,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       if(index<=0||index>=totalChunks||current.has(index)||activeChunkErrors?.has(index))continue;
       const publish=(blocks:WordBlock[])=>{
         setLoaded(previous=>{
+          if(previous.revisionKey===revisionKey&&previous.chunks.get(index)===blocks)return previous;
           const chunks=new Map(previous.revisionKey===revisionKey?previous.chunks:undefined);
           chunks.set(index,blocks);
           return {revisionKey,chunks};
@@ -206,18 +222,63 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     }
   },[retained,totalChunks,revisionKey,resource.ready,displayed,cache,activeChunkErrors,chunkRetryTick]);
 
-  const revealHeading=useCallback((index:number)=>{
-    const element=canvas.current?.querySelector<HTMLElement>('[data-word-block="'+index+'"]');
-    if(!element)return false;
-    element.scrollIntoView({block:'nearest'});
-    return true;
-  },[]);
-
-  useEffect(()=>{
-    if(resource.ready&&jumpBlock.current!==null&&revealHeading(jumpBlock.current)){
-      jumpBlock.current=null;
+  React.useLayoutEffect(()=>{
+    if(!pendingReveal)return;
+    if(pendingReveal.revisionKey!==revisionKey||pendingReveal.mode!==mode){
+      setPendingReveal(current=>current===pendingReveal?null:current);
+      return;
     }
-  },[resource.ready,resource.data,activeChunks,revealHeading]);
+    if(!displayed||!resource.ready||outlineOpen)return;
+    const article=canvas.current;
+    const surface=article?.closest<HTMLElement>('[data-viewer-zoom-surface]');
+    if(!article||!surface)return;
+    const {index}=pendingReveal;
+    const chunk=Math.floor(index/CHUNK_SIZE);
+    const selector='[data-word-block="'+index+'"]';
+    const findTarget=()=>article.querySelector<HTMLElement>(selector)
+      ?? (activeChunkErrors?.has(chunk)?article.querySelector<HTMLElement>('[data-word-chunk="'+chunk+'"]'):null);
+    let frame=0,checked=0,visibleFrames=0;
+    const finish=()=>{
+      cancelAnimationFrame(frame);
+      setPendingReveal(current=>current===pendingReveal?null:current);
+    };
+    const isScrollKey=(event:KeyboardEvent)=>{
+      if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))finish();
+    };
+    const step=()=>{
+      const target=findTarget();
+      // Selection retains the target chunk while it loads. Wait for its real
+      // paragraph (or retry banner), not the provisional scroll offset.
+      if(!target)return;
+      const viewport=surface.getBoundingClientRect(),bounds=target.getBoundingClientRect();
+      const top=viewport.top+surface.clientTop;
+      const bottom=top+surface.clientHeight;
+      const readStart=Math.min(bounds.bottom,bounds.top+24);
+      const visible=bounds.top>=top-1&&readStart<=bottom+1;
+      if(visible){visibleFrames++}
+      else{
+        visibleFrames=0;
+        // Move only this viewer. scrollIntoView can also move its modal
+        // ancestors on mobile, and estimated chunk heights can still settle.
+        const goal=surface.scrollTop+bounds.top-top-Math.max(0,(surface.clientHeight-48)/3);
+        surface.scrollTop=Math.max(0,Math.min(goal,surface.scrollHeight-surface.clientHeight));
+      }
+      if(++checked>=8||visibleFrames>=3){finish();return}
+      frame=requestAnimationFrame(step);
+    };
+    surface.addEventListener('pointerdown',finish,{passive:true});
+    surface.addEventListener('wheel',finish,{passive:true});
+    surface.addEventListener('touchmove',finish,{passive:true});
+    surface.addEventListener('keydown',isScrollKey);
+    frame=requestAnimationFrame(step);
+    return()=>{
+      cancelAnimationFrame(frame);
+      surface.removeEventListener('pointerdown',finish);
+      surface.removeEventListener('wheel',finish);
+      surface.removeEventListener('touchmove',finish);
+      surface.removeEventListener('keydown',isScrollKey);
+    };
+  },[pendingReveal,revisionKey,mode,displayed,outlineOpen,resource.ready,resource.data,activeChunks,activeChunkErrors]);
 
   const selectedBlocks=selectedChunk===0?resource.data?.blocks:activeChunks?.get(selectedChunk);
   const block=selectedBlocks?.find(block=>block.blockIndex===selected);
@@ -308,7 +369,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   </>;
 
   const outlineButton=<button type="button" className="btn btn-secondary btn-xs" aria-expanded={outlineOpen}
-    onClick={()=>setOutlineOpen(open=>!open)}>見出し一覧</button>;
+    onClick={()=>{setPendingReveal(null);setOutlineOpen(open=>!open)}}>見出し一覧</button>;
   const secondary=mode==='edit'?<>
     {outlineButton}
     <select aria-label="見出しレベル" disabled={!editableSelection||!can('docx.set_paragraph_style')}
@@ -353,18 +414,17 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     activeEditor.current=null;
     setActiveAddition(null);
     setSelected(index);
-    if(!revealHeading(index)){
-      jumpBlock.current=index;
-      const targetChunk=Math.floor(index/CHUNK_SIZE);
-      canvas.current?.querySelector<HTMLElement>('[data-word-chunk="'+targetChunk+'"]')?.scrollIntoView({block:'nearest'});
-    }
+    setPendingReveal({index,revisionKey,mode});
   };
   React.useLayoutEffect(()=>{
     const index=jumpTarget?.range?.resolvedBlockIndex;
-    if(resource.ready&&typeof index==='number'&&index>=0&&index<blockCount)revealBlock(index);
+    if(jumpTarget&&appliedJump.current!==jumpTarget&&resource.ready&&typeof index==='number'&&index>=0&&index<blockCount){
+      appliedJump.current=jumpTarget;
+      revealBlock(index);
+    }
   },[jumpTarget,resource.ready,blockCount]);
   const outline=outlineOpen&&<nav className="workspace-source-outline" aria-label="文書の見出し">
-    {resource.data?.headings?.length?resource.data.headings.map(heading=><button type="button" key={heading.blockIndex}
+    {resource.data?.headings?.length?resource.data.headings.map(heading=><button type="button" key={heading.blockIndex} disabled={!resource.ready}
       style={{paddingInlineStart:heading.level*8}} onClick={()=>{
         revealBlock(heading.blockIndex);setOutlineOpen(false);
       }}>{heading.text}</button>):<span className="muted-xs">見出しがありません。</span>}
@@ -403,7 +463,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       data-list-marker={list?listMarker:undefined}
       style={headingStyle(headingLevel)}
       className={'workspace-word-block '+(active?'selected ':'')+(headingLevel?'word-heading ':'')+(list?'word-list':'')}
-      onClick={()=>{if(selected!==b.blockIndex)activeEditor.current=null;setActiveAddition(null);setSelected(b.blockIndex)}}
+      onClick={()=>{setPendingReveal(null);if(selected!==b.blockIndex)activeEditor.current=null;setActiveAddition(null);setSelected(b.blockIndex)}}
     >
       {b.type==='p'?editable?<WordParagraphEditor label={'段落 '+(b.blockIndex+1)} runs={runs} readOnly={locked} onFocus={ed=>{activeEditor.current=ed;setActiveAddition(null);setSelected(b.blockIndex)}} onChange={next=>{
         if(artifact.revision===undefined||locked)return;
@@ -449,7 +509,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     );
   }
 
-  return <UnifiedViewerZoomShell resetKey={artifact.id+':docx'} controlsTop={<>{mode==='view'&&canRender&&<div className="workspace-toolbar"><button className="btn btn-secondary btn-xs" type="button" onClick={()=>setReading('page')}>ページ表示</button></div>}{toolbar}{outline}</>}>
+  return <UnifiedViewerZoomShell resetKey={artifact.id+':docx'} controlsTop={<>{mode==='view'&&canRender&&<div className="workspace-toolbar"><button className="btn btn-secondary btn-xs" type="button" onClick={()=>{setPendingReveal(null);setReading('page')}}>ページ表示</button></div>}{toolbar}{outline}</>}>
     {imageError&&<p role="alert">{imageError}</p>}
     {pin.pinError&&mode==='pin'&&<TargetInspectionErrorBanner message={pin.pinError} onRetry={()=>{if(block)void pinParagraph(block)}} onDismiss={pin.clearPinError}/>}
     {resource.error&&<TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry}/>}

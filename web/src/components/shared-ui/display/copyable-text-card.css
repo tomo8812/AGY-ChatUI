@@ -1,0 +1,120 @@
+/* One localized document surface. Both actions retain their original handlers. */
+.rich-inline-block .rich-document .rich-copyable-text {
+  gap: 4px;
+  border-radius: 17px;
+  padding: 13px 15px 6px;
+}
+.rich-copyable-text-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-inline-size: 0;
+  flex: 1 1 12ch;
+}
+.rich-copyable-text-title > svg { flex: none; }
+.rich-copyable-text-title > div { min-inline-size: 0; }
+.rich-copyable-text-title strong {
+  display: block;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.rich-copyable-text-title small {
+  display: block;
+  margin-block-start: 2px;
+  color: var(--text-secondary);
+  font-size: .76rem;
+  font-variant-numeric: tabular-nums;
+}
+.rich-inline-block .rich-document .rich-copyable-text .rich-card-header .rich-widget-action {
+  position: relative;
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 12px;
+}
+.rich-copyable-text .rich-card-header .rich-widget-action::before {
+  content: '';
+  position: absolute;
+  inset: 7px 0;
+  pointer-events: none;
+  border: 1px solid var(--rich-card-edge);
+  border-radius: inherit;
+}
+.rich-inline-block .rich-document .rich-copyable-text .rich-collapsible {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rich-inline-block .rich-document .rich-copyable-text .rich-disclosure-toggle {
+  order: 1;
+  align-self: center;
+  justify-content: center;
+  inline-size: auto;
+  max-inline-size: 100%;
+  padding-inline: 10px;
+  font-size: .875rem;
+  font-weight: 500;
+  text-align: center;
+  color: var(--text-secondary);
+}
+.rich-copyable-text .rich-disclosure-toggle[aria-expanded='false'] > svg { rotate: 90deg; }
+.rich-copyable-text .rich-disclosure-toggle[aria-expanded='true'] > svg { rotate: 180deg; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-copyable-text-title strong {
+  font-size: 16px;
+  line-height: 1.35;
+}
+@media (hover: none) {
+  .rich-inline-block .rich-document .rich-copyable-text .rich-disclosure-toggle:hover:not(:disabled),
+  .rich-inline-block .rich-document .rich-copyable-text .rich-card-header .rich-widget-action:hover:not(:disabled) {
+    background: transparent;
+  }
+}
+@media (hover: hover) {
+  .rich-copyable-text .rich-card-header .rich-widget-action:hover::before {
+    border-color: var(--text-secondary);
+  }
+}
+.rich-inline-block .rich-document .rich-copyable-text .rich-disclosure-toggle + div:not([hidden]) {
+  padding-block: 14px 2px;
+  border-color: var(--rich-card-edge);
+}
+.rich-inline-block .rich-document .rich-copyable-text .rich-collapsible .rich-text {
+  font-size: .9375rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+@media (forced-colors: active) {
+  .rich-copyable-text .rich-card-header .rich-widget-action::before {
+    border-color: ButtonText;
+  }
+}
+
+/* The disclosure keeps its normal transcript and focus geometry. Only
+   the literal, noninteractive prompt payload reveals into that space. */
+@keyframes rich-copyable-text-reveal {
+  from { clip-path: inset(0 0 100% 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rich-copyable-text .rich-disclosure-toggle[aria-expanded='true'] + div:not([hidden]) > .rich-visibility-scope {
+    animation: rich-copyable-text-reveal 320ms cubic-bezier(.2, .7, .2, 1);
+  }
+}
+
+/* Align the small painted copy pill with the title, without reducing the
+   surrounding hit area or changing what any copy action writes. */
+@media (forced-colors: none) {
+  .rich-inline-block .rich-document .rich-copyable-text .rich-card-header {
+    align-items: center;
+    column-gap: 10px;
+  }
+  .rich-copyable-text .rich-card-header .rich-widget-action::before {
+    inset-block: max(4px, calc((var(--rich-touch) - 28px) / 2));
+    border-color: color-mix(in srgb, var(--text-primary) 21%, transparent);
+  }
+  .rich-copyable-text .rich-card-header .rich-widget-action:active:not(:disabled)::before {
+    background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  }
+  .rich-copyable-text .rich-disclosure-toggle:active:not(:disabled) {
+    color: var(--text-primary);
+  }
+}

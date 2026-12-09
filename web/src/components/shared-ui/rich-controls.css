@@ -498,3 +498,38 @@
   background: var(--rich-control-hover);
   color: var(--text-primary);
 }
+
+/* Answer checklists use quiet monochrome completion on iPhone. The row
+   remains the full native-label hit target; standalone checkboxes and
+   toggles keep their own affordances. */
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-document .rich-list-checklist > li > .rich-list-row
+    > :is(input[type='checkbox'], .rich-checklist-mark) {
+    --control-outline: #707070;
+    --control-active-fill: #eaeaea;
+    --control-active-edge: #eaeaea;
+    --control-active-mark: #0f0f0f;
+    inline-size: 20px;
+    block-size: 20px;
+    flex: 0 0 20px;
+    border-radius: 50%;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-list-checklist .rich-list-row[data-checked='true'] .rich-list-copy > strong {
+    color: #a6a6a6;
+    text-decoration-line: line-through;
+    text-decoration-thickness: 1px;
+  }
+}
+
+/* A resting touch slider in a dark answer reads as a recessed leading
+   track, not as a bright progress bar. Keep the keyboard-focus colors and
+   the existing thumb, rail geometry and normal mobile hit area unchanged. */
+@media (pointer: coarse) and (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-inline-block .rich-document .rich-range:not([data-disabled='true']):not(:has(input:focus-visible)) {
+    --rich-range-track-ink: #707070;
+    --rich-range-fill-ink: #575757;
+  }
+}

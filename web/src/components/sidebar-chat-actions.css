@@ -1,0 +1,159 @@
+@import './sidebar-native-drawer.css';
+
+/* iPhone drawer row actions; desktop retains its inline controls. */
+.chat-row-actions-trigger {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-muted);
+}
+.chat-row-actions-trigger:is(:focus-visible, :active, [aria-expanded='true']) {
+  background: var(--ios-neutral-fill);
+  color: var(--text-primary);
+}
+.chat-row-actions-trigger[aria-busy='true'] { cursor: progress; }
+.chat-row-actions-spinner {
+  inline-size: 14px;
+  block-size: 14px;
+  border: 1.5px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-row-actions-spinner { animation: chat-delete-spin 800ms linear infinite; }
+}
+
+.chat-row-actions-dialog {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  width: 192px;
+  border: 1px solid var(--ios-paper-edge);
+  border-radius: 16px;
+  background: var(--ios-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+}
+.chat-row-actions-dialog::backdrop { background: rgb(0 0 0 / 10%); }
+.chat-row-actions-content:focus { outline: none; }
+.chat-row-actions-content button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  text-align: start;
+}
+.chat-row-actions-content button + button { border-top: 1px solid var(--ios-paper-edge); }
+.chat-row-actions-content button:is(:active, :focus-visible) {
+  background: var(--ios-neutral-fill);
+  outline-offset: -3px;
+}
+.chat-row-actions-content svg { flex: none; }
+.chat-row-actions-content .chat-row-actions-delete { color: var(--danger); }
+
+/* Touch hold previews the thread without replacing the history surface. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .chat-item-main {
+  -webkit-touch-callout: none;
+}
+.sidebar.sidebar-native-drawer .chat-item:is(.chat-item-previewed, :has(.chat-item-main[data-history-holding='true'])) {
+  background: var(--ios-neutral-fill);
+}
+.chat-row-actions-preview-dialog {
+  left: calc(var(--preview-viewport-left, 0px) + 16px);
+  top: calc(var(--preview-viewport-top, 0px) + var(--preview-viewport-height, 100dvh) * .092);
+  width: calc(var(--preview-viewport-width, 100vw) - 32px);
+  max-height: calc(var(--preview-viewport-height, 100dvh) * .84);
+  display: block;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+.chat-row-actions-preview-dialog:not([open]) { display: none; }
+.chat-row-actions-preview-dialog::backdrop { pointer-events: auto; background: transparent; }
+/* Render dimming on the same top-layer paint as the preview, while the native
+   backdrop still owns the click target and the browser manages modal focus. */
+.chat-row-preview-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 24%);
+  pointer-events: none;
+}
+.chat-row-preview-stack {
+  position: relative;
+  display: grid;
+  opacity: 1;
+  transform-origin: left center;
+  gap: min(16px, 2dvh);
+}
+.chat-row-actions-preview-dialog[data-closing='true'] :is(.chat-row-preview, .chat-row-actions-content) {
+  pointer-events: none;
+}
+.chat-row-preview,
+.chat-row-actions-preview-dialog .chat-row-actions-content {
+  pointer-events: auto;
+  overflow: hidden;
+  border: 1px solid var(--ios-paper-edge);
+  border-radius: 20px;
+  color: var(--text-primary);
+}
+.chat-row-preview {
+  block-size: min(390px, calc(var(--preview-viewport-height, 100dvh) * .46));
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  background: var(--ios-canvas);
+  box-shadow: 0 8px 30px rgb(0 0 0 / 20%);
+}
+.chat-row-preview-messages {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 14px 15px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.chat-row-preview-message,
+.chat-row-preview-status {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-row-preview-status { color: var(--text-muted); }
+.chat-row-preview-message.is-user {
+  align-self: end;
+  max-inline-size: 84%;
+  padding: 8px 13px;
+  border-radius: 18px;
+  background: var(--ios-neutral-fill);
+}
+.chat-row-actions-preview-dialog .chat-row-actions-content {
+  width: min(248px, 100%);
+  background: var(--ios-elevated);
+  /* Avoid recomputing a live blur during the short entry and exit. */
+  background: color-mix(in srgb, var(--ios-elevated) 93%, transparent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+}
+.chat-row-actions-preview-dialog .chat-row-actions-content button {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+}

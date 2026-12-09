@@ -1,0 +1,381 @@
+/* Available before the lazy RichRenderer chunk. Keep the pending card's
+   heading and background aligned with the eventual validated card. */
+:is(.rich-document, .rich-pending-card) {
+  --rich-card-fill: #f6f6f8;
+  --rich-card-edge: #e5e5e9;
+}
+
+[data-theme='dark'] :is(.rich-document, .rich-pending-card) {
+  --rich-card-fill: #1c1c1e;
+  --rich-card-edge: #303035;
+}
+
+.rich-card-header strong {
+  flex: 1 1 7rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+@media (pointer: coarse) {
+  .rich-card-header strong { font-size: 18px; }
+}
+
+.rich-pending-card {
+  container-type: inline-size;
+  margin-block: 15px;
+  min-inline-size: 0;
+  line-height: 1.55;
+}
+
+.rich-pending-card-frame {
+  border: 1px solid var(--rich-card-edge);
+  border-radius: 14px;
+  padding: clamp(12px, 3cqw, 18px);
+  background: var(--rich-card-fill);
+  color: var(--text-primary);
+}
+
+.rich-pending-card-frame .rich-card-header { display: flex; }
+
+@keyframes rich-pending-card-enter {
+  from { opacity: .86; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rich-pending-card[data-rich-card-stage='receiving'] .rich-pending-card-frame {
+    animation: rich-pending-card-enter 160ms ease-out both;
+  }
+}
+
+/* The staged title remains the sole accessible card until commit. Keep
+   real width during staging so controls such as an offscreen selected tab
+   can perform their first layout measurement before becoming actionable. */
+.md-body:has(> .rich-titled-renderer-slot[data-rich-staging]) { position: relative; }
+.rich-titled-renderer-slot[data-rich-staging] {
+  position: absolute;
+  inset-inline: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* Desktop also stages at the real inline width: keep layout measurable
+   without adding unseen height or a false end-of-answer to the scroll rail. */
+html[data-layout-mode='desktop'] .rich-titled-renderer-slot[data-rich-staging] {
+  block-size: 0;
+  margin-block: 0;
+  overflow: clip;
+}
+.rich-titled-renderer-slot:not([data-rich-staging]) { display: contents; }
+.md-body > .rich-titled-renderer-slot:first-child > .rich-inline-block { margin-block-start: 0; }
+.md-body > .rich-titled-renderer-slot:last-child > .rich-inline-block,
+.md-body > .rich-pending-card:has(+ .rich-titled-renderer-slot[data-rich-staging]:last-child) { margin-block-end: 0; }
+
+/* Inline plot reserve is decorative: no implied scale, marks, or controls. */
+.rich-pending-chart {
+  min-inline-size: 0;
+  margin-block: 15px;
+  color: var(--text-primary);
+}
+.rich-pending-chart[data-rich-chart-stateful] {
+  --rich-pending-chart-fill: var(--ios-elevated, var(--bg-subtle));
+  box-sizing: border-box;
+  padding: 15px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--rich-pending-chart-fill);
+}
+.rich-pending-chart[data-rich-chart-stateful] .rich-pending-chart-plot {
+  inline-size: min(100%, var(--rich-inline-plot-max, 520px));
+  margin-inline: auto;
+}
+@media (forced-colors: active) {
+  .rich-pending-chart[data-rich-chart-stateful] {
+    background: Canvas;
+    border-color: ButtonText;
+  }
+}
+.rich-pending-chart-title {
+  margin-block: 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.rich-pending-chart-frame {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-block-size: 400px;
+  aspect-ratio: 640 / 310;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle, transparent);
+  pointer-events: none;
+}
+/* A live chart starts on its own title surface. No second inset
+   skeleton while the model is still producing the document. */
+.rich-pending-chart[data-rich-chart-live] .rich-pending-chart-frame {
+  block-size: 0;
+  border: 0;
+  background: transparent;
+}
+.md-body > .rich-pending-chart:first-child { margin-block-start: 0; }
+.md-body > .rich-pending-chart:last-child,
+.md-body > .rich-pending-chart:has(+ .rich-titled-renderer-slot[data-rich-staging]:last-child) { margin-block-end: 0; }
+
+/* The hidden chart measures at full width, but is not transcript content
+   until the plot commits. Its absolute subtree must not create a false tail. */
+@media (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-pending-chart + .rich-titled-renderer-slot[data-rich-staging] {
+    block-size: 0;
+    margin-block: 0;
+    overflow: clip;
+  }
+}
+
+@media (forced-colors: none) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-pending-chart[data-rich-chart-stateful] .rich-pending-chart-title {
+    font-size: 16px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark']
+    .rich-pending-chart[data-rich-chart-stateful] {
+    --rich-pending-chart-fill: #1a1a1a;
+  }
+  /* The first stage is the caption on the chart's own surface, not a
+     second inset panel hinting at a chart that hasn't been validated. */
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-pending-chart[data-rich-chart-stateful] .rich-pending-chart-frame {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    aspect-ratio: 604 / 421;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .rich-pending-chart[data-rich-chart-stateful][data-rich-chart-live] .rich-pending-chart-frame {
+    block-size: 0;
+  }
+}
+
+@keyframes rich-chart-layer-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes rich-chart-control-enter {
+  from { opacity: 0; visibility: hidden; }
+  to { opacity: 1; visibility: visible; }
+}
+
+@keyframes rich-chart-hit-enter {
+  from { pointer-events: none; }
+  to { pointer-events: auto; }
+}
+
+@keyframes rich-chart-surface-enter {
+  0%, 76% { inset-block-end: 104px; }
+  83%, 90% { inset-block-end: 52px; }
+  100% { inset-block-end: -1px; }
+}
+
+@keyframes rich-chart-flow-enter {
+  0% { max-block-size: var(--chart-enter-from); }
+  16%, 76% { max-block-size: max(var(--chart-enter-from), calc(var(--chart-enter-to) - 104px)); }
+  83%, 90% { max-block-size: max(var(--chart-enter-from), calc(var(--chart-enter-to) - 52px)); }
+  100% { max-block-size: var(--chart-enter-to); }
+}
+
+@media (forced-colors: none) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] [data-rich-chart-flow] {
+    /* Keep the same flow box after the reveal. In WebKit, removing it
+       with display:contents can briefly reset an already scrolled rail. */
+    display: flow-root;
+    margin-block: 15px;
+    &:first-child { margin-block-start: 0; }
+    &:last-child { margin-block-end: 0; }
+    & > .rich-inline-block { margin-block: 0; }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] [data-rich-chart-entering] {
+    /* Grow the scroll rail with the drawing instead of committing its
+       final height on the first frame. */
+    overflow: clip;
+    animation: rich-chart-flow-enter 1365ms ease-out both;
+    & .rich-chart > svg { animation: rich-chart-hit-enter 1ms 520ms step-end both; }
+    & .rich-chart-grid-line { animation: rich-chart-layer-enter 145ms ease-out both; }
+    & .rich-chart-tick:not([data-chart-tick-category]) { animation: rich-chart-layer-enter 140ms 175ms ease-out both; }
+    & [data-rich-chart-mark='bar'] { animation: rich-chart-layer-enter 1ms 520ms step-end both; }
+    & .rich-chart-direct-value[data-paint-ready='true'][opacity='1'] { animation: rich-chart-layer-enter 1ms 725ms step-end both; }
+    & .rich-chart-tick[data-chart-tick-category] { animation: rich-chart-layer-enter 1ms 930ms step-end both; }
+    & [data-rich-node-type='button']:nth-child(2) { animation: rich-chart-control-enter 115ms 1080ms ease-out both; }
+    & [data-rich-node-type='button']:nth-child(3) { animation: rich-chart-control-enter 115ms 1250ms ease-out both; }
+    & .rich-document[data-chart-actions='true'] > .rich-node > :is(.rich-stack,.rich-panel-default) {
+      position: relative;
+      isolation: isolate;
+      background: transparent;
+      border-color: transparent;
+      &::before {
+        content: '';
+        position: absolute;
+        z-index: -1;
+        pointer-events: none;
+        inset: -1px;
+        border: 1px solid var(--border);
+        border-radius: inherit;
+        background: var(--rich-reply-surface);
+        animation: rich-chart-surface-enter 1365ms ease-out both;
+      }
+    }
+  }
+}
+
+/* An authored progressive chart shares one flow box with its final panel.
+   The prefix grows when validated siblings arrive, not on a timer. */
+.rich-progressive-chart-slot {
+  position: relative;
+  display: flow-root;
+  margin-block: 15px;
+
+  &:first-child { margin-block-start: 0; }
+  &:last-child { margin-block-end: 0; }
+}
+/* Keep mobile transcript spacing between blocks, never inside the handoff. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .rich-progressive-chart-slot {
+  &:not(:first-child) { margin-block-start: 14px; }
+  &:not(:last-child) { margin-block-end: 6px; }
+}
+.rich-progressive-chart-reserve > .rich-pending-chart,
+.rich-progressive-chart-renderer > .rich-inline-block { margin-block: 0; }
+.rich-progressive-chart-renderer[data-progressive-chart-measuring] {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  block-size: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: clip;
+}
+.rich-progressive-chart-slot[data-progressive-chart-growing] {
+  overflow: clip;
+  border-radius: 15px;
+}
+.rich-progressive-chart-reserve .rich-pending-chart[data-rich-chart-stateful] {
+  border-radius: 15px;
+  padding: 13px;
+}
+.rich-progressive-chart-reserve .rich-pending-chart-title { margin-block-end: 0; }
+
+@media (forced-colors: none) {
+  html[data-theme='dark'] .rich-progressive-chart-reserve .rich-pending-chart[data-rich-chart-stateful] {
+    --rich-pending-chart-fill: #191919;
+  }
+}
+
+/* Paint established local memo metadata; this paper is not an input. The
+   real validated RichTextInput becomes the sole owner at the existing commit. */
+.rich-pending-card[data-rich-memo-preview]:not([data-rich-memo-embedded]) .rich-pending-card-frame {
+  border-radius: 17px;
+  padding: 15px;
+}
+.rich-pending-memo {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 12px;
+  line-height: 1.48;
+}
+.rich-pending-memo-paper {
+  box-sizing: border-box;
+  block-size: calc(4 * 1.48em + 20px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-weight: 400;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .rich-pending-memo > .field,
+  .rich-pending-memo-count { animation: rich-pending-card-enter 170ms ease-out both; }
+}
+
+/* Give the title-only plot and the resolved desktop chart one origin. */
+html[data-layout-mode='desktop'] { --rich-inline-plot-max: 742px; }
+
+html[data-layout-mode='desktop'] .md-body > .rich-pending-chart[data-rich-chart-stateful] {
+  padding-inline: 12px;
+}
+
+/* These measurements apply to the literal titled-card handoff only, not
+   model-specific pasted widgets, authored variants or phone input. */
+html[data-layout-mode='desktop'] {
+  & .rich-pending-card-frame,
+  & .rich-titled-renderer-slot[data-rich-titled-card] .rich-document > .rich-node[data-rich-node-type='card'] > .rich-panel-default,
+  & .rich-titled-renderer-slot[data-rich-titled-card] .rich-document > .rich-node > .rich-stack > .rich-node[data-rich-node-type='card']:first-child > .rich-panel-default {
+    padding: 12px;
+    border-radius: 16px;
+  }
+
+  & .rich-pending-memo {
+    gap: 12px;
+    line-height: 1.55;
+  }
+  & .rich-pending-memo-paper,
+  & .rich-titled-renderer-slot[data-rich-memo-slot] .rich-document
+    > .rich-node[data-rich-node-type='card'] > .rich-panel-default > [data-rich-node-type='textarea']:nth-child(2) textarea,
+  & .rich-titled-renderer-slot[data-rich-memo-slot] .rich-document
+    > .rich-node > .rich-stack > .rich-node[data-rich-node-type='card']:first-child > .rich-panel-default > [data-rich-node-type='textarea']:nth-child(2) textarea {
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-block-size: var(--rich-memo-min, 136px);
+    max-block-size: min(320px, 52dvh);
+    padding: 7px 11px;
+    border-radius: 10px;
+    line-height: 20px;
+  }
+  & :is(.rich-pending-card, .rich-titled-renderer-slot)[data-rich-memo-embedded] { --rich-memo-min: 80px; }
+  & .rich-pending-memo-paper { block-size: var(--rich-memo-min, 136px); }
+  & .rich-titled-renderer-slot[data-rich-memo-slot] .rich-document
+    > .rich-node[data-rich-node-type='card'] > .rich-panel-default > [data-rich-node-type='textarea']:nth-child(2) textarea,
+  & .rich-titled-renderer-slot[data-rich-memo-slot] .rich-document
+    > .rich-node > .rich-stack > .rich-node[data-rich-node-type='card']:first-child > .rich-panel-default > [data-rich-node-type='textarea']:nth-child(2) textarea {
+    field-sizing: content;
+  }
+  & .rich-pending-memo-count,
+  & .rich-titled-renderer-slot[data-rich-memo-slot='count'] .rich-document
+    > .rich-node[data-rich-node-type='card'] > .rich-panel-default > [data-rich-node-type='text']:nth-child(3) .rich-text,
+  & .rich-titled-renderer-slot[data-rich-memo-slot='count'] .rich-document
+    > .rich-node > .rich-stack > .rich-node[data-rich-node-type='card']:first-child > .rich-panel-default > [data-rich-node-type='text']:nth-child(3) .rich-text {
+    text-align: end;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+}
+@media (forced-colors: none) {
+  html[data-layout-mode='desktop'][data-theme='dark'] {
+    & .rich-pending-memo-paper,
+    & .rich-titled-renderer-slot[data-rich-memo-slot] .rich-document
+        > .rich-node[data-rich-node-type='card'] > .rich-panel-default > [data-rich-node-type='textarea']:nth-child(2) textarea,
+    & .rich-titled-renderer-slot[data-rich-memo-slot] .rich-document
+        > .rich-node > .rich-stack > .rich-node[data-rich-node-type='card']:first-child > .rich-panel-default > [data-rich-node-type='textarea']:nth-child(2) textarea {
+      border-color: rgb(255 255 255 / .25);
+      background: transparent;
+      &:focus { border-color: rgb(255 255 255 / .5); }
+    }
+  }
+}
+
+/* Additional metadata for composite forms is a desktop presentation.
+   Keep the previous phone behavior (title until the complete card). */
+html:not([data-layout-mode='desktop']) .rich-pending-card[data-rich-memo-embedded] .rich-pending-memo {
+  display: none;
+}
+
+html[data-layout-mode='desktop'] .rich-progressive-chart-reserve .rich-pending-chart[data-rich-chart-stateful] {
+  padding: 12px;
+  border-radius: 16px;
+}

@@ -1071,7 +1071,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
   }
 
   return (
-    <ModalDialog label={modalTitle} size="modal-xl" onClose={onClose ?? (() => {})}>
+    <ModalDialog label={modalTitle} surface="workspace" size="modal-xl" onClose={onClose ?? (() => {})}>
       {content}
     </ModalDialog>
   );

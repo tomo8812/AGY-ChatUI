@@ -59,10 +59,16 @@ const RICH_VALUE_PROPS = new Set([
   'artifactId', 'alt', 'caption', 'ariaLabel', 'badge',
 ]);
 
+type DeclarativeMemoPreview = { label: string; placeholder?: string; count?: string; embedded?: true };
+type DeclarativeCardPreview = { title: string; memo?: DeclarativeMemoPreview };
+type DeclarativeChartPreview = { title: string; statefulScope?: true };
+type ProgressiveChartPreview = { title: string; document?: RichDocumentV1 };
+
+
 export type DeclarativeUiSegment =
   | { kind: 'markdown'; text: string }
-  | { kind: 'ui'; raw: string; document: RichDocumentV1; key: string; chartRevisions?: RichDocumentV1[] }
-  | { kind: 'ui_pending'; raw: string; key: string }
+  | { kind: 'ui'; raw: string; document: RichDocumentV1; key: string; chartRevisions?: RichDocumentV1[]; cardPreview?: DeclarativeCardPreview; chartPreview?: DeclarativeChartPreview; progressiveChart?: ProgressiveChartPreview }
+  | { kind: 'ui_pending'; raw: string; key: string; cardPreview?: DeclarativeCardPreview; chartPreview?: DeclarativeChartPreview; progressiveChart?: ProgressiveChartPreview }
   | { kind: 'ui_invalid'; raw: string; error: string; key: string };
 
 export interface SplitDeclarativeUiOptions {
@@ -391,19 +397,19 @@ function matchUiTagStart(src: string, pos: number): string | null {
 
 /**
  * Scans from `start` (pointing at `<ui` or `<ui:<name>`) to the end of the balanced UI block.
- * Returns `{ end }` if complete, or `null` if incomplete (unclosed).
+ * Returns boundaries if complete, or `null` if incomplete (unclosed).
  */
 function scanDeclarativeUiBlock(
   src: string,
   start: number,
   recovery?: { atEof: boolean; boundary?: number }
-): { end: number } | null {
+): { end: number; openingEnd: number } | null {
   const rootTag = matchUiTagStart(src, start);
   if (!rootTag) return null;
 
   const openInfo = scanOpeningTagEnd(src, start);
   if (!openInfo) return null;
-  if (openInfo.selfClosing) return { end: openInfo.end };
+  if (openInfo.selfClosing) return { end: openInfo.end, openingEnd: openInfo.end };
 
   // Raw-text leaf component: scan directly for `</ui:<name>>`
   const subName = rootTag.startsWith('ui:') ? rootTag.slice(3) : '';
@@ -411,7 +417,7 @@ function scanDeclarativeUiBlock(
     const closeToken = `</${rootTag}>`;
     const closeIdx = src.indexOf(closeToken, openInfo.end);
     if (closeIdx < 0) return null;
-    return { end: closeIdx + closeToken.length };
+    return { end: closeIdx + closeToken.length, openingEnd: openInfo.end };
   }
 
   const stack: string[] = [rootTag];
@@ -505,7 +511,7 @@ function scanDeclarativeUiBlock(
     i++;
   }
 
-  return stack.length === 0 ? { end: i } : null;
+  return stack.length === 0 ? { end: i, openingEnd: openInfo.end } : null;
 }
 
 /**
@@ -547,7 +553,7 @@ class TagTreeParser {
     while (this.pos < this.src.length && /\s/.test(this.src[this.pos])) this.pos++;
   }
 
-  private parseElement(): ParsedTagElement {
+  parseOpening(): { tagName: string; attrs: Record<string, unknown>; selfClosing: boolean } {
     const tagName = matchUiTagStart(this.src, this.pos);
     if (!tagName) {
       throw new Error(`Expected <ui> or <ui:*> tag at offset ${this.pos}`);
@@ -558,12 +564,18 @@ class TagTreeParser {
 
     if (this.src[this.pos] === '/' && this.src[this.pos + 1] === '>') {
       this.pos += 2;
-      return { tagName, attrs, children: [] };
+      return { tagName, attrs, selfClosing: true };
     }
     if (this.src[this.pos] !== '>') {
       throw new Error(`Expected '>' or '/>' to close <${tagName}> at offset ${this.pos}`);
     }
     this.pos++; // '>'
+    return { tagName, attrs, selfClosing: false };
+  }
+
+  private parseElement(): ParsedTagElement {
+    const { tagName, attrs, selfClosing } = this.parseOpening();
+    if (selfClosing) return { tagName, attrs, children: [] };
 
     const subName = tagName.startsWith('ui:') ? tagName.slice(3) : '';
     if (subName && subName in RAW_TEXT_BODY_PROP) {
@@ -934,6 +946,284 @@ export function parseDeclarativeUiBlock(raw: string): ParseDeclarativeUiResult |
       ok: false,
       error: err instanceof Error ? err.message : 'Invalid declarative UI syntax',
     };
+  }
+}
+
+/* Expose presentation metadata for a bounded, empty local memo only. The
+ * first field must itself have arrived in full and be parsed as a textarea;
+ * no incomplete AST, dispatch or expression evaluator reaches the preview. */
+function localMemoFieldPreview(
+  rootAttrs: Record<string, unknown>, card: string, cardOpeningEnd: number,
+): DeclarativeMemoPreview | undefined {
+  const state = rootAttrs.state;
+  if (Object.keys(rootAttrs).some(key => key !== 'state') || !state || typeof state !== 'object' || Array.isArray(state)) return;
+  const keys = Object.keys(state);
+  if (keys.length === 0 || keys.length > 24) return;
+  const remaining = card.slice(cardOpeningEnd).trimStart();
+  if (matchUiTagStart(remaining, 0) !== 'ui:textarea') return;
+  const fieldEnd = scanOpeningTagEnd(remaining, 0);
+  if (!fieldEnd?.selfClosing) return;
+  const field = new TagTreeParser(remaining.slice(0, fieldEnd.end)).parseOpening().attrs;
+  const bind = field.bind;
+  // Other local keys may belong to later controls. They are not evaluated,
+  // exposed or considered a source for this field preview.
+  if (typeof bind !== 'string' || !/^[A-Za-z_]\w*$/.test(bind) ||
+      !Object.hasOwn(state, bind) || (state as Record<string, unknown>)[bind] !== '') return;
+  const literalLabel = (value: unknown, limit: number): value is string =>
+    typeof value === 'string' && value.length <= limit && !/[<>\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value);
+  if (Object.keys(field).some(key => !['id', 'label', 'bind', 'placeholder', 'maxLength'].includes(key)) ||
+      !literalLabel(field.label, 120) || !field.label.trim() ||
+      field.placeholder !== undefined && !literalLabel(field.placeholder, 120) ||
+      field.maxLength !== undefined && (
+        typeof field.maxLength !== 'number' || !Number.isInteger(field.maxLength) || field.maxLength < 1 || field.maxLength > 50000
+      )) return;
+  const memo: DeclarativeMemoPreview = {
+    label: field.label,
+    ...(typeof field.placeholder === 'string' ? { placeholder: field.placeholder } : {}),
+    ...(keys.length > 1 && { embedded: true }),
+  };
+  const next = remaining.slice(fieldEnd.end).trimStart();
+  if (matchUiTagStart(next, 0) !== 'ui:text') return memo;
+  const countEnd = scanOpeningTagEnd(next, 0);
+  if (!countEnd?.selfClosing) return memo;
+  try {
+    const count = new TagTreeParser(next.slice(0, countEnd.end)).parseOpening().attrs;
+    if (Object.keys(count).some(key => !['id', 'content'].includes(key))) return memo;
+    const data = count.content;
+    if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).some(key => key !== 'expr')) return memo;
+    const expression = (data as Record<string, unknown>).expr;
+    if (typeof expression !== 'string') return memo;
+    const recognized = /^(['"])([^'"\\]{1,24})\1\s*\+\s*length\(\s*\$state\.([A-Za-z_]\w*)\s*\)$/.exec(expression.trim());
+    if (recognized?.[3] === bind && literalLabel(recognized[2], 24)) memo.count = recognized[2] + '0';
+  } catch {
+    // A malformed or more general count cannot replace the valid field paint.
+  }
+  return memo;
+}
+
+/** An incomplete scope is never rendered or evaluated. Expose only the
+ * literal title of a known default card at its first visible position. */
+function cardHeadingPreview(raw: string, rootOpeningEnd: number): DeclarativeCardPreview | undefined {
+  const maxOpeningLength = 4096;
+  if (rootOpeningEnd > maxOpeningLength) return;
+  try {
+    let opening = new TagTreeParser(raw.slice(0, rootOpeningEnd)).parseOpening();
+    let memo: DeclarativeMemoPreview | undefined;
+    if (opening.tagName === 'ui') {
+      // A document title or conditional layout would move this preview away
+      // from the final card header; in those cases use the ordinary status.
+      if (Object.entries(opening.attrs).some(([key, value]) => {
+        if (key === 'state' || key === 'computed') return typeof value !== 'object' || value === null || Array.isArray(value);
+        if (key === 'sources' || key === 'referencedArtifactIds') return !Array.isArray(value);
+        return true;
+      })) return;
+      const firstChild = raw.slice(rootOpeningEnd, rootOpeningEnd + maxOpeningLength).trimStart();
+      if (matchUiTagStart(firstChild, 0) !== 'ui:card') return;
+      const childOpening = scanOpeningTagEnd(firstChild, 0);
+      if (!childOpening) return;
+      const rootAttrs = opening.attrs;
+      opening = new TagTreeParser(firstChild.slice(0, childOpening.end)).parseOpening();
+      try { memo = localMemoFieldPreview(rootAttrs, firstChild, childOpening.end); }
+      catch { /* A bad child leaves the ordinary literal heading. */ }
+    }
+    if (opening.tagName !== 'ui:card' || Object.keys(opening.attrs).some(key => !['title', 'id'].includes(key))) return;
+    const title = opening.attrs.title;
+    if (typeof title === 'string' && title.trim() && title.length <= 120 && !/[<\x00-\x1f\x7f]/.test(title)) {
+      return { title, ...(memo && { memo }) };
+    }
+  } catch {
+    // Syntax/validation failures continue through the ordinary splitter.
+  }
+}
+
+/** A complete first chart can supply its bounded literal caption while its
+ * parent stream is still open. This is presentation metadata, not a partial
+ * RichDocument: controls, plotted values and expressions are never evaluated
+ * here. A committed layout still needs the exact chart-and-actions shape. */
+function chartHeadingPreview(raw: string, rootOpeningEnd: number, streamingPending = false): DeclarativeChartPreview | undefined {
+  const maxPreviewLength = 4096;
+  const syntax = streamingPending ? raw.slice(0, maxPreviewLength) : raw;
+  if (rootOpeningEnd > maxPreviewLength ||
+      (!streamingPending && syntax.length - (syntax.endsWith('>') ? 1 : 0) > maxPreviewLength) ||
+      matchUiTagStart(syntax, 0) !== 'ui') return;
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  try {
+    const scope = new TagTreeParser(syntax.slice(0, rootOpeningEnd)).parseOpening();
+    const state = record(scope.attrs.state);
+    if (!state || Object.keys(scope.attrs).some(key => key !== 'state')) return;
+    let remaining = syntax.slice(rootOpeningEnd).trimStart();
+    const take = (tag: string) => {
+      if (matchUiTagStart(remaining, 0) !== tag) return;
+      const opening = scanOpeningTagEnd(remaining, 0);
+      if (!opening?.selfClosing) return;
+      const { attrs } = new TagTreeParser(remaining.slice(0, opening.end)).parseOpening();
+      remaining = remaining.slice(opening.end).trimStart();
+      return attrs;
+    };
+    const chart = take('ui:chart');
+    if (!chart || chart.chartType !== 'bar' || (chart.legend !== undefined && chart.legend !== 'none') ||
+        Object.keys(chart).some(key => !['id', 'title', 'chartType', 'legend', 'categories', 'series'].includes(key)) ||
+        !Array.isArray(chart.series) || chart.series.length !== 1) return;
+    const title = chart.title;
+    if (typeof title !== 'string' || title !== title.trim() || !title.length || title.length > 120 ||
+        /[<>\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(title)) return;
+    const data = record(record(chart.series[0])?.data);
+    if (streamingPending) {
+      const match = typeof data?.expr === 'string' ? /^\$state\.([A-Za-z_]\w*)$/.exec(data.expr) : null;
+      const initial = match && Object.hasOwn(state, match[1]) ? state[match[1]] : undefined;
+      if (!Array.isArray(initial) || !initial.length) return;
+      return { title, statefulScope: true };
+    }
+
+    const add = take('ui:button');
+    const reset = take('ui:button');
+    if (!add || !reset || !/^<\/ui(?:\s*>|\s*)$/.test(remaining)) return;
+    if ([add, reset].some(button =>
+      Object.keys(button).some(key => !['id', 'label', 'icon', 'disabledWhen', 'onClick'].includes(key)) ||
+      !Array.isArray(button.onClick) || button.onClick.length !== 1)) return;
+    const update = record((add.onClick as unknown[])[0]);
+    const restore = record((reset.onClick as unknown[])[0]);
+    const key = update?.key;
+    const initial = typeof key === 'string' && Object.hasOwn(state, key) ? state[key] : undefined;
+    if (typeof key !== 'string' || !/^[A-Za-z_]\w*$/.test(key) ||
+        !Array.isArray(initial) || !initial.length ||
+        data?.expr !== '$state.' + key || update?.type !== 'set_state' || typeof update.valueExpr !== 'string' ||
+        restore?.type !== 'reset_state' ||
+        (restore.keys !== undefined && (!Array.isArray(restore.keys) || restore.keys.length !== 1 || restore.keys[0] !== key))) return;
+    return { title, statefulScope: true };
+  } catch {
+    // Invalid input is handled by the ordinary parser/renderer, not previewed.
+  }
+}
+
+/** Expose an early title only from the leading quoted attributes of an
+ *  explicitly selected bar chart. Complex remainder is never parsed here. */
+function progressiveLiteralTitle(source: string): string | undefined {
+  let rest = source.replace(/^<ui:chart\s+/, '');
+  if (rest === source) return;
+  const values: Partial<Record<'id' | 'chartType' | 'title', string>> = {};
+  for (let count = 0; count < 3; count++) {
+    const start = /^(id|chartType|title)\s*=\s*(["'])/.exec(rest);
+    if (!start) break;
+    const key = start[1] as keyof typeof values;
+    if (Object.hasOwn(values, key)) return;
+    const quote = start[2];
+    rest = rest.slice(start[0].length);
+    let end = 0;
+    for (; end < rest.length && rest[end] !== quote; end++) {
+      if (rest[end] === '\\') {
+        if (end + 1 === rest.length) break;
+        end++;
+      }
+    }
+    const closed = rest[end] === quote;
+    if (!closed && key !== 'title') break;
+    values[key] = unescapeAttrString(rest.slice(0, end));
+    if (!closed) break;
+    rest = rest.slice(end + 1).trimStart();
+  }
+  return values.chartType === 'bar' ? values.title : undefined;
+}
+
+/** Progressive presentation is opt-in and limited to one flat local chart
+ *  layout. These are bounded prefixes of the authored source, not recovered
+ *  Markdown, synthetic actions or executed partial expressions. The browser
+ *  still validates each candidate as a complete RichDocument before drawing. */
+function progressiveChartPreview(raw: string, rootOpeningEnd: number, complete: boolean): ProgressiveChartPreview | undefined {
+  const analysisLimit = 4096;
+  if (rootOpeningEnd > analysisLimit || (complete && raw.length > analysisLimit) ||
+      matchUiTagStart(raw, 0) !== 'ui') return;
+  // Once a long token consumes the preview budget, do not withdraw the
+  // earlier completed rows. Freeze the bounded read-only prefix until close.
+  if (!complete && raw.length > analysisLimit) raw = raw.slice(0, analysisLimit);
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  const titleSafe = (title: string) => title.length <= 120 && title.trim() &&
+    !/[<>\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(title);
+  const patterns: readonly (readonly string[])[] = [
+    ['chart', 'button', 'button', 'caption'],
+    ['chart', 'slider', 'button', 'button', 'caption'],
+    ['chart', 'divider', 'slider', 'button', 'button', 'caption'],
+  ];
+  try {
+    const opening = new TagTreeParser(raw.slice(0, rootOpeningEnd)).parseOpening();
+    if (opening.attrs.preview !== 'progressive-chart' ||
+      Object.keys(opening.attrs).some(key => !['preview', 'state', 'computed'].includes(key))) return;
+    const state = record(opening.attrs.state);
+    if (!state || (opening.attrs.computed !== undefined && !record(opening.attrs.computed))) return;
+    const nodes: Array<{ type: string; attrs: Record<string, unknown> }> = [];
+    let end = rootOpeningEnd;
+    for (;;) {
+      const rest = raw.slice(end);
+      const remaining = rest.trimStart();
+      if (!remaining || /^<\/ui(?:[\t\r\n ]*>?)?$/.test(remaining)) break;
+      const type = matchUiTagStart(remaining, 0);
+      if (!type) {
+        if (!complete && /^<(?:\/u?i?|u?i?:?)?$/.test(remaining)) break;
+        return;
+      }
+      const expected = patterns.filter(pattern => nodes.every((node, i) => pattern[i] === node.type))
+        .flatMap(pattern => pattern[nodes.length] ? ['<ui:' + pattern[nodes.length]] : []);
+      // The last name can itself straddle wire chunks. A known prefix keeps
+      // all previously completed siblings, but not a completed unknown tag.
+      if (!complete && expected.some(tag => tag.startsWith(remaining))) break;
+      if (!expected.includes('<' + type)) return;
+      const child = scanOpeningTagEnd(remaining, 0);
+      if (!child) {
+        if (complete) return;
+        if (nodes.length === 0) {
+          // The authored first properties identify the chart and its literal
+          // title even while the quote is still being written. Do not show
+          // partial escapes, expressions or any of the remaining attributes.
+          const title = progressiveLiteralTitle(remaining);
+          return title && titleSafe(title) ? { title } : undefined;
+        }
+        break;
+      }
+      if (!child.selfClosing) return;
+      const { attrs } = new TagTreeParser(remaining.slice(0, child.end)).parseOpening();
+      if (attrs.visibleWhen !== undefined || attrs.repeat !== undefined || attrs.layout !== undefined ||
+          attrs.variant !== undefined) return;
+      nodes.push({ type: type.slice(3), attrs });
+      end += rest.length - remaining.length + child.end;
+    }
+    const chart = nodes[0]?.attrs;
+    const title = chart?.title;
+    if (typeof title !== 'string' || !titleSafe(title) || chart.chartType !== 'bar' ||
+        chart.legend !== undefined && chart.legend !== 'none' ||
+        Object.keys(chart).some(key => !['id', 'title', 'chartType', 'legend', 'categories', 'series', 'yAxis'].includes(key)) ||
+        !Array.isArray(chart.series) || chart.series.length !== 1) return;
+    const series = record(chart.series[0]);
+    const axis = record(chart.yAxis);
+    if (!series || Object.keys(series).some(key => !['key', 'label', 'data', 'colorToken'].includes(key)) ||
+        chart.yAxis !== undefined && (!axis || Object.keys(axis).some(key => !['min', 'max', 'type'].includes(key)) ||
+          axis.min !== 0 || typeof axis.max !== 'number' || !Number.isFinite(axis.max) || axis.max <= 0 ||
+          (axis.type !== undefined && axis.type !== 'number'))) return;
+    const data = record(series.data)?.expr;
+    const rowsKey = typeof data === 'string' ? /^\$state\.([A-Za-z_]\w*)$/.exec(data)?.[1] : undefined;
+    const initial = rowsKey && Object.hasOwn(state, rowsKey) ? state[rowsKey] : undefined;
+    if (!rowsKey || !Array.isArray(initial) || initial.length < 2 || initial.length > 6) return;
+    const buttons = nodes.filter(node => node.type === 'button');
+    if (complete && (buttons.length !== 2 || !/^<\/ui\s*>$/.test(raw.slice(end).trim()))) return;
+    const slider = nodes.find(node => node.type === 'slider')?.attrs;
+    if (slider && (typeof slider.bind !== 'string' || slider.bind === rowsKey || !Object.hasOwn(state, slider.bind) ||
+      typeof state[slider.bind] !== 'number' || slider.onChange !== undefined || slider.exactInput)) return;
+    for (const [index, button] of buttons.entries()) {
+      const actions = button.attrs.onClick;
+      if (!Array.isArray(actions) || actions.length !== 1) return;
+      const action = record(actions[0]);
+      if (index === 0 ? action?.type !== 'set_state' || action.key !== rowsKey || typeof action.valueExpr !== 'string' :
+        action?.type !== 'reset_state' || (action.keys !== undefined &&
+          (!Array.isArray(action.keys) || !action.keys.includes(rowsKey)))) return;
+    }
+    // Close only the already-complete prefix. A non-emitted sibling is not
+    // implied, and no unclosed control is normalized into an action.
+    const parsed = parseDeclarativeUiBlock(raw.slice(0, end) + '</ui>');
+    if (!parsed.ok) return;
+    return { title, document: parsed.document };
+  } catch {
+    return;
   }
 }
 
@@ -1315,7 +1605,11 @@ export function splitMarkdownWithDeclarativeUi(
 
           if (isStreaming && recovery.boundary === undefined && !brokenOpening) {
             const raw = markdown.slice(i);
-            segments.push({ kind: 'ui_pending', raw, key: `ui_pending_${uiIndex++}` });
+            const cardPreview = openTag ? cardHeadingPreview(raw, openTag.end - i) : undefined;
+            const progressiveChart = openTag && !cardPreview ? progressiveChartPreview(raw, openTag.end - i, false) : undefined;
+            const chartPreview = openTag && !cardPreview && !progressiveChart ? chartHeadingPreview(raw, openTag.end - i, true) : undefined;
+            segments.push({ kind: 'ui_pending', raw, key: `ui_pending_${uiIndex++}`,
+              ...(cardPreview && { cardPreview }), ...(chartPreview && { chartPreview }), ...(progressiveChart && { progressiveChart }) });
             mdStart = markdown.length;
             i = markdown.length;
             break;
@@ -1357,11 +1651,17 @@ export function splitMarkdownWithDeclarativeUi(
           }
           uiIndex++;
         } else if (parsed.ok) {
+          const cardPreview = cardHeadingPreview(raw, scanned.openingEnd - i);
+          const progressiveChart = !cardPreview ? progressiveChartPreview(raw, scanned.openingEnd - i, true) : undefined;
+          const chartPreview = !cardPreview && !progressiveChart ? chartHeadingPreview(raw, scanned.openingEnd - i) : undefined;
           segments.push({
             kind: 'ui',
             raw,
             document: parsed.document,
             key: hashSegmentKey(uiIndex++, raw),
+            ...(cardPreview && { cardPreview }),
+            ...(chartPreview && { chartPreview }),
+            ...(progressiveChart && { progressiveChart: { title: progressiveChart.title } }),
           });
         } else {
           segments.push({

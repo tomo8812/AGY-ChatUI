@@ -1,0 +1,18 @@
+/* Keep the hit box's one-pixel border reserved. The selected card adds
+   another pixel inside that box, not a layout resize or a new action. */
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  html[data-layout-mode='desktop'][data-theme='light'] .rich-inline-block
+    [data-rich-node-type='selectable_card'] > .rich-selectable {
+    border-color: rgb(0 0 0 / 10%);
+    background-color: #fcfcfc;
+    box-shadow: none;
+    transition: none;
+  }
+
+  html[data-layout-mode='desktop'][data-theme='light'] .rich-inline-block
+    [data-rich-node-type='selectable_card'] > .rich-selectable.selected {
+    border-color: #3985d6;
+    background-color: #eee;
+    box-shadow: inset 0 0 0 1px #3985d6;
+  }
+}

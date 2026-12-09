@@ -22,6 +22,8 @@ export interface UnifiedViewerZoomShellProps {
   toolbarLeft?: React.ReactNode;
   /** Opt-in Mermaid chrome: merge author controls with compact icon zoom controls. */
   mermaidToolbar?: { surfaceHidden: boolean };
+  /** An inline interactive diagram handles touch itself rather than opening message actions. */
+  ownsMessageGestures?: boolean;
   /** Optional app controls/banners rendered ABOVE the zoomable content surface (never zoomed) */
   controlsTop?: React.ReactNode;
   /** Optional app controls/pagination rendered BELOW the zoomable content surface (never zoomed) */
@@ -50,6 +52,7 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
   fitLabel,
   toolbarLeft,
   mermaidToolbar,
+  ownsMessageGestures = false,
   controlsTop,
   controlsBottom,
   dragPanMode = 'modifier-or-surface',
@@ -349,6 +352,7 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
         style={containerSize.height > 0 ? ({ '--viewer-viewport-height': `${containerSize.height}px` } as React.CSSProperties) : undefined}
         className={`viewer-zoom-scroll content-zoom-surface${scrollClassName ? ` ${scrollClassName}` : ''}${showGrabCursor ? ' is-pannable' : ''}${isPanning ? ' is-panning' : ''}`}
         data-viewer-zoom-surface="true"
+        data-message-gesture-owner={ownsMessageGestures && !surfaceHidden ? 'zoom-viewer' : undefined}
         data-zoom-scale={Math.round(scale * 100)}
         data-fit-mode={isDefault ? 'auto' : 'manual'}
       >

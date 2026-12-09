@@ -141,3 +141,190 @@
 
 .sidebar .sidebar-recent-chats { margin-top: 0; }
 .sidebar-recent-chats > .chat-group-label { margin: 0; }
+
+.history-search-close > svg, .history-search-empty { display: none; }
+
+/* On iPhone, the persistent field follows the measured viewport like the
+   chat composer. Results never resize or push that field behind the IME. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-dialog {
+  inset: var(--app-vv-top, 0px) 0 auto;
+  width: 100%;
+  max-width: none;
+  height: var(--app-vh, 100dvh);
+  max-height: none;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+  background: var(--ios-canvas, var(--bg-canvas));
+}
+
+/* Native modal/focus is already active: only its paint crosses over the
+   drawer. Geometry and initial focus stay independent of that paint. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-dialog[open]:not([data-closing]) {
+    animation: history-search-background-in 140ms ease-out backwards;
+  }
+}
+@keyframes history-search-background-in {
+  from {
+    background-color: color-mix(in srgb, var(--ios-canvas, var(--bg-canvas)) 60%, transparent);
+  }
+  to { background-color: var(--ios-canvas, var(--bg-canvas)); }
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  column-gap: 7px;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  padding: calc(10px + env(safe-area-inset-top)) 12px
+    max(6px, calc(8px + env(safe-area-inset-bottom) - var(--app-vv-contraction, 0px)));
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-heading { display: contents; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-heading h2,
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-close > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-close {
+  grid-area: 2 / 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  background: var(--ios-neutral-fill, var(--bg-subtle));
+  color: var(--text-primary);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-close > svg { display: block; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-field {
+  grid-area: 2 / 1;
+  /* The 44px Clear target must not grow the row by 2px once results arrive. */
+  min-height: 46px;
+  border-radius: 999px;
+  border-color: var(--ios-paper-edge, var(--border));
+  background: var(--ios-elevated, var(--bg-surface));
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-field:focus-within {
+  outline: none;
+  border-color: var(--ios-paper-edge, var(--border-strong));
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-field:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-field:has(:focus-visible) {
+    outline-color: var(--ios-composer-focus-edge, var(--focus-ring));
+  }
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-results {
+  grid-area: 1 / 1 / 2 / 3;
+  margin: 0 0 7px;
+  scrollbar-gutter: auto;
+}
+.history-search-section-label {
+  padding: 7px 8px 4px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 620;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-empty {
+  display: grid;
+  place-items: end center;
+  min-height: 45%;
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-empty + .history-search-message {
+  justify-content: center;
+}
+.history-search-result-glyph, .history-search-loading { display: none; }
+.history-search-announce-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-result {
+  align-items: center;
+  gap: 12px;
+  min-block-size: 58px;
+  padding: 8px;
+  border-radius: 12px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-result[aria-current='page'] {
+  background: var(--ios-neutral-fill, var(--bg-subtle));
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-result-glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 12px;
+  background: var(--ios-neutral-fill, var(--bg-subtle));
+  color: var(--text-primary);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-result-title {
+  font-size: 15px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-snippet {
+  font-size: 13px;
+  -webkit-line-clamp: 1;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-result time {
+  position: absolute;
+  clip-path: inset(50%);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-loading {
+  display: grid;
+  padding-inline: 7px;
+}
+.history-search-loading-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0,1fr);
+  gap: 12px;
+  align-items: center;
+  min-block-size: 58px;
+}
+.history-search-loading-row i {
+  display: block;
+  block-size: 40px;
+  border-radius: 12px;
+  background: var(--ios-neutral-fill, var(--bg-subtle));
+}
+.history-search-loading-row b { display: grid; gap: 6px; }
+.history-search-loading-row b > i { block-size: 10px; inline-size: 65%; border-radius: 6px; }
+.history-search-loading-row b > i + i { inline-size: 86%; }
+
+/* The drawer reappears while the search paint retires. The dialog stays in
+   the native top layer so the background is not clickable mid-transition. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-dialog[open][data-closing='true'] {
+    animation: history-search-dismiss 160ms ease-in both;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .history-search-dialog[open][data-closing='true']::backdrop {
+    animation: history-search-dim-dismiss 160ms ease-in both;
+  }
+}
+
+@keyframes history-search-dismiss {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes history-search-dim-dismiss {
+  from { background-color: rgb(0 0 0 / 40%); }
+  to { background-color: transparent; }
+}

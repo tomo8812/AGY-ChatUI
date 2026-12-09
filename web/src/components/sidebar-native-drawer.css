@@ -1,0 +1,28 @@
+/* Keep the mobile project entry to one quiet, clearly named action. */
+.sidebar.sidebar-native-drawer .sidebar-project-section-add.is-duplicated,
+.sidebar.sidebar-native-drawer .sidebar-project-empty-explainer {
+  display: none;
+}
+.sidebar.sidebar-native-drawer .sidebar-project-empty-short { display: inline; }
+
+.sidebar.sidebar-native-drawer .sidebar-empty-action {
+  min-block-size: 44px;
+  padding: 8px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.sidebar.sidebar-native-drawer .sidebar-empty-action:is(:active, :focus-visible) {
+  background: var(--ios-neutral-fill);
+}
+
+/* Current history is a neutral surface, while focus still gets the separate
+   outline and forced-colors can still mark the current row explicitly. */
+@media (forced-colors: none) {
+  .sidebar.sidebar-native-drawer .chat-item.active {
+    background-color: var(--ios-neutral-fill);
+    box-shadow: none;
+  }
+}

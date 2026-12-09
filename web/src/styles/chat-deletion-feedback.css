@@ -1,0 +1,50 @@
+.chat-deletion-feedback {
+  position: fixed;
+  z-index: 65;
+  /* This floating region follows the actual top toolbar without taking
+     height from the transcript or its scroll container. */
+  inset: calc(var(--app-vv-top, 0px) + var(--chat-deletion-header-height, 56px) + 6px) 12px auto;
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+
+.chat-deletion-feedback-surface {
+  box-sizing: border-box;
+  max-inline-size: min(100%, 420px);
+  padding: 8px 13px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+}
+
+.chat-deletion-feedback-surface[data-chat-deletion-feedback='error'] {
+  border-color: var(--danger);
+}
+
+/* An open action menu or native modal takes visual precedence. Keep the
+   live region mounted and let the notice return if it is still current. */
+html:has(dialog:modal) .chat-deletion-feedback-surface,
+.app-shell:has(.header-bar .popover-panel, .header-bar .header-chat-tools[data-open='true']) .chat-deletion-feedback-surface {
+  opacity: 0;
+}
+
+.chat-item-actions .chat-delete-spinner {
+  inline-size: 13px;
+  block-size: 13px;
+  border: 1.5px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+
+.chat-item-actions [aria-busy='true'] { cursor: progress; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-item-actions .chat-delete-spinner { animation: chat-delete-spin 800ms linear infinite; }
+}
+
+@keyframes chat-delete-spin { to { transform: rotate(1turn); } }

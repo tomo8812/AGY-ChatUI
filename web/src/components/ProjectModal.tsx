@@ -187,6 +187,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
   return (
     <ModalDialog
+      surface="workspace"
       label={currentProject ? 'プロジェクト設定' : '新しいプロジェクト'}
       size={currentProject ? 'modal-xl project-settings-modal' : 'modal-lg'}
       onClose={requestClose}

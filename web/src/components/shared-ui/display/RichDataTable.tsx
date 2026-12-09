@@ -185,7 +185,7 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
       <span className="rich-table-hint-icon" aria-hidden="true"><ChevronIcon size={12} dir="left" /><ChevronIcon size={12} dir="right" /></span>
       横にスクロールすると全列を表示できます
     </div>}
-    <div className="rich-table-scroll" ref={scroll} tabIndex={scrollable ? 0 : undefined}
+    <div className="rich-table-scroll" data-message-scroll-axes="both" ref={scroll} tabIndex={scrollable ? 0 : undefined}
       role={scrollable ? 'region' : undefined} aria-label={scrollable ? '表のスクロール領域' : undefined}
       aria-describedby={hasHorizontalOverflow ? scrollHintId : undefined}>
       <table className={virtual ? 'rich-virtual-table' : undefined} aria-rowcount={visibleRows.length + 1}

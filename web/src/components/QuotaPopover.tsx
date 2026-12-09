@@ -83,7 +83,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
         </p>}
         {failure && <div className="error-box quota-error" role="alert">{failure}</div>}
         {!grouped.length ? (
-          !failure && <div className="quota-unavailable">利用枠は未確認</div>
+          !failure && <div className="quota-unavailable">{refreshing ? '取得中…' : '利用枠は未確認'}</div>
         ) : (
           <>
             {!modelIsSavedOnly && !matched.length && <p className="quota-unknown-note">選択モデルの枠は未確認</p>}
@@ -107,7 +107,8 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
                         <div className="quota-item-head">
                           <span className="quota-window-label">{windowLabel !== name ? windowLabel : '残量'}</span>
                           {scope && <span className="quota-scope-tag">{scopeLabel(scope)}</span>}
-                          <strong className={percent !== null && bucket.status === 'limited' ? 'quota-pct danger' : 'quota-pct'}>
+                          <strong data-quota-value={percent === null ? 'unknown' : 'known'}
+                            className={percent !== null && bucket.status === 'limited' ? 'quota-pct danger' : 'quota-pct'}>
                             {percent !== null ? `${percent}%` : passed ? '回復後未確認' : '未確認'}
                           </strong>
                         </div>

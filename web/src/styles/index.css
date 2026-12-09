@@ -1328,12 +1328,13 @@ pre {
   color: var(--text-secondary);
 }
 
-.streaming-placeholder {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13.5px;
-  color: var(--text-muted);
+.chat-stream-announcement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .stream-cursor {
@@ -1725,6 +1726,31 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   gap: 4px;
   margin-top: 2px;
 }
+/* Model completion and first paint are independent. Keep the footer's
+   footprint while a newly produced action chart is drawing; its Copy is
+   not focusable/clickable while hidden. Both matching phases use one CSS
+   animation, so a late renderer cannot re-hide an already available Copy.
+   Fail open even if the renderer never paints. History and error/cancel
+   rows do not opt in. This does not change composer stop/send state. */
+@keyframes chat-chart-copy-fail-open {
+  from { visibility: hidden; }
+  to { visibility: visible; }
+}
+
+.assistant-body:has(> .assistant-markdown > .md-body >
+  :is(.rich-pending-chart[data-rich-chart-live][data-rich-chart-stateful][data-rich-chart-stage='loading-renderer'],
+    .rich-progressive-chart-slot[data-progressive-chart-live][data-rich-staging]))
+  > .msg-actions[data-chart-copy-defer] {
+  animation: chat-chart-copy-fail-open 2100ms steps(1, end) both;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .assistant-body:has(> .assistant-markdown > .md-body > [data-rich-chart-entering])
+    > .msg-actions[data-chart-copy-defer] {
+    animation: chat-chart-copy-fail-open 2100ms steps(1, end) both;
+  }
+}
 .msg-action-icon-btn {
   flex-shrink: 0;
   width: 28px;
@@ -1750,8 +1776,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   color: var(--ok);
 }
 
-.user-bubble,
-.assistant-body {
+.user-bubble {
   transition: scale 170ms cubic-bezier(0.2, 0.72, 0.3, 1);
 }
 :root.is-touch-copy-menu-open,
@@ -1773,12 +1798,6 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   z-index: 96;
   scale: 1.025;
   pointer-events: none;
-}
-.assistant-body.is-copy-target {
-  transform-origin: bottom left;
-  background: var(--bg-canvas);
-  border-radius: 8px;
-  box-shadow: 0 0 0 5px var(--bg-canvas);
 }
 .msg-context-backdrop {
   position: fixed;
@@ -2239,8 +2258,8 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 .effort-trigger-btn:disabled {
   cursor: not-allowed;
 }
-/* The setting is read-only during a turn, but its value is still useful. */
-.effort-trigger-btn:disabled > :not(.effort-trigger-level) {
+/* Keep the level and its confirmation state legible during a turn. */
+.effort-trigger-btn:disabled > :not(.effort-trigger-level, .effort-trigger-status) {
   opacity: 0.55;
 }
 .effort-dial-fixed {
@@ -2259,14 +2278,17 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   text-align: left;
 }
 
-.effort-trigger-level {
+.effort-trigger-level,
+.effort-trigger-status {
   flex: 0 0 auto;
-  max-width: 10em;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-primary);
   font-weight: 600;
+}
+.effort-trigger-level:not(.effort-trigger-status) {
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .effort-trigger-btn > .effort-level-chevron {
   flex-shrink: 0;
@@ -2965,6 +2987,11 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   overflow-x: auto;
   background: var(--bg-surface);
 }
+:is(.md-table-scroll, .code-pre):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .md-table-scroll table {
   width: 100%;
   border-collapse: collapse;
@@ -3064,7 +3091,34 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 .mermaid-card-strict svg[aria-roledescription="classDiagram"] marker:is(.aggregation,.extension) :is(path,polygon) {
   fill: transparent; /* Preserve the UML distinction from filled composition. */
 }
-.mermaid-warn,.mermaid-loading { padding: 8px 12px; color: var(--text-secondary); }
+.mermaid-warn { padding: 8px 12px; color: var(--text-secondary); }
+/* Keep announcements in the eagerly loaded shell stylesheet: the first
+   streamed fence and lazy Mermaid import must never flash status text. */
+.mermaid-card .mermaid-status-text {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.mermaid-first-paint {
+  display: grid;
+  place-items: center;
+  min-block-size: 42px;
+  color: var(--text-secondary);
+}
+.mermaid-first-paint-spinner {
+  box-sizing: border-box;
+  inline-size: 14px;
+  block-size: 14px;
+  border: 1.5px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mermaid-first-paint-spinner { animation: spin .85s linear infinite; }
+}
 .mermaid-card [hidden] { display: none !important; }
 
 /* Modals & Artifact Viewer */
@@ -3176,6 +3230,11 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 }
 
 .toggle-switch {
+  --setting-switch-track: #61666c;
+  --setting-switch-edge: #61666c;
+  --setting-switch-on: #147744;
+  --setting-switch-on-edge: #147744;
+  --setting-switch-knob: #ffffff;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -3185,14 +3244,21 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   padding: 2px;
   border: none;
   border-radius: 999px;
-  background: var(--control-rest);
-  box-shadow: inset 0 0 0 1px var(--control-outline);
+  background: var(--setting-switch-track);
+  box-shadow: inset 0 0 0 1px var(--setting-switch-edge);
   transition: background-color 180ms ease;
   cursor: pointer;
 }
+[data-theme='dark'] .toggle-switch {
+  --setting-switch-track: #414348;
+  --setting-switch-edge: #767b82;
+  --setting-switch-on: #1a7c46;
+  --setting-switch-on-edge: #459765;
+}
+
 .toggle-switch.is-on {
-  background: var(--control-active-fill);
-  box-shadow: inset 0 0 0 1px var(--control-active-edge);
+  background: var(--setting-switch-on);
+  box-shadow: inset 0 0 0 1px var(--setting-switch-on-edge);
 }
 .toggle-switch:disabled {
   opacity: 0.55;
@@ -3206,14 +3272,25 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   width: 20px;
   height: 20px;
   border-radius: 999px;
-  background: var(--control-rest-mark);
+  background: var(--setting-switch-knob);
   transform: translateX(0);
   transition: transform 180ms cubic-bezier(0.2, 0.85, 0.3, 1);
   pointer-events: none;
 }
 .toggle-switch.is-on .toggle-switch-thumb {
   transform: translateX(20px);
-  background: var(--control-active-mark);
+}
+
+@media (forced-colors: active) {
+  .toggle-switch, [data-theme='dark'] .toggle-switch {
+    forced-color-adjust: none;
+    --setting-switch-track: ButtonFace;
+    --setting-switch-edge: ButtonText;
+    --setting-switch-on: Highlight;
+    --setting-switch-on-edge: Highlight;
+    --setting-switch-knob: ButtonText;
+  }
+  .toggle-switch.is-on { --setting-switch-knob: HighlightText; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3847,12 +3924,12 @@ html[data-layout-mode='mobile'] .mobile-only {
     --composer-inline-padding: 10px;
     padding: 6px var(--composer-inline-padding) calc(10px + env(safe-area-inset-bottom));
   }
-  html[data-layout-mode='mobile'][data-keyboard-open='true'] .app-shell {
+  html[data-layout-mode='mobile'][data-viewport-pinned='true'] .app-shell {
     position: fixed;
     inset: var(--app-vv-top, 0px) 0 auto;
   }
-  html[data-layout-mode='mobile'][data-keyboard-open='true'] .composer-dock {
-    padding-bottom: 6px;
+  html[data-layout-mode='mobile'][data-viewport-pinned='true'] .composer-dock {
+    padding-bottom: max(6px, calc(10px + env(safe-area-inset-bottom) - var(--app-vv-contraction, 0px)));
   }
   html[data-layout-mode='mobile'] .slash-palette-list {
     max-height: min(210px, calc(var(--app-vh, 100dvh) * 0.42));

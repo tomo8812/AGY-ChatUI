@@ -38,6 +38,7 @@ type Geometry = readonly number[];
 function useGeometry<Element extends SVGElement, G extends Geometry>(
   target: G, entry: G | undefined, motion: boolean,
   draw: (element: Element, coords: G) => void,
+  hasCompanion = false,
 ) {
   const ref = useRef<Element | null>(null);
   const previous = useRef<G | undefined>(undefined);
@@ -66,9 +67,9 @@ function useGeometry<Element extends SVGElement, G extends Geometry>(
       render(coords);
       return true;
     });
-    // The tuples are fixed-size and the top-level draw functions are stable.
-    // Only target coordinates or changing motion preference should retarget.
-  }, [motion, ...target]);
+    // Targets are fixed-size. The optional companion uses a stable
+    // per-chart ref; when it appears/disappears, synchronize at re-target.
+  }, [motion, hasCompanion, ...target]);
   return ref;
 }
 
@@ -77,10 +78,14 @@ const rectAttrs = ['x', 'y', 'width', 'height'] as const;
 function drawBar(element: SVGRectElement, coords: RectGeometry) {
   rectAttrs.forEach((attr, i) => element.setAttribute(attr, String(coords[i])));
 }
-export function MotionBar({ coords, enter, motion, ...rest }: React.SVGProps<SVGRectElement> & {
-  coords: RectGeometry; enter?: RectGeometry; motion: boolean;
+export function MotionBar({ coords, enter, motion, onGeometry, ...rest }: React.SVGProps<SVGRectElement> & {
+  coords: RectGeometry; enter?: RectGeometry; motion: boolean; onGeometry?: (coords: RectGeometry) => void;
 }) {
-  const ref = useGeometry(coords, enter, motion, drawBar);
+  const ref = useGeometry<SVGRectElement, RectGeometry>(
+    coords, enter, motion,
+    onGeometry ? (rect, position) => { drawBar(rect, position); onGeometry(position); } : drawBar,
+    Boolean(onGeometry),
+  );
   return <rect ref={ref} x={coords[0]} y={coords[1]} width={coords[2]} height={coords[3]} {...rest} />;
 }
 
@@ -98,14 +103,19 @@ export function MotionSlice({ coords, enter, motion, ...rest }: React.SVGProps<S
   return <path ref={ref} d={slice(coords)} {...rest} />;
 }
 
-type TickGeometry = readonly [x: number, y: number];
-function drawTick(element: SVGTextElement, [x, y]: TickGeometry) {
+type TickGeometry = readonly [x: number, y: number, alpha: number];
+function drawTick(element: SVGTextElement, [x, y, alpha]: TickGeometry) {
   element.setAttribute('x', String(x));
   element.setAttribute('y', String(y));
+  // New categories become readable with their bars, rather than painting
+  // over labels that have not yet moved out of their previous slots.
+  element.setAttribute('opacity', String(alpha ** 2));
 }
-export function MotionTick({ coords, motion, ...rest }: React.SVGProps<SVGTextElement> & {
-  coords: TickGeometry; motion: boolean;
+export function MotionTick({ coords, motion, arrive, ...rest }: React.SVGProps<SVGTextElement> & {
+  coords: readonly [number, number]; motion: boolean; arrive?: boolean;
 }) {
-  const ref = useGeometry(coords, undefined, motion, drawTick);
-  return <text ref={ref} x={coords[0]} y={coords[1]} {...rest} />;
+  const target: TickGeometry = [coords[0], coords[1], 1];
+  const entry: TickGeometry | undefined = arrive ? [coords[0], coords[1], 0] : undefined;
+  const ref = useGeometry(target, entry, motion, drawTick);
+  return <text ref={ref} x={coords[0]} y={coords[1]} textAnchor="middle" {...rest} />;
 }

@@ -15,12 +15,15 @@ const ArtifactWorkspace = React.lazy(() =>
   import('./components/ArtifactWorkspace').then((m) => ({ default: m.ArtifactWorkspace }))
 );
 import { ChatView } from './components/ChatView';
+import { MobileWorkspaceBar } from './components/MobileWorkspaceBar';
 import { ModalDialog } from './components/ModalDialog';
 import { RenderBoundary } from './components/RenderBoundary';
 import { HeaderBar } from './components/HeaderBar';
+import { captureTranscriptFindAnchor, TranscriptFind } from './components/TranscriptFind';
 import { ProjectModal } from './components/ProjectModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import './styles/chat-deletion-feedback.css';
 import { SkillsModal } from './components/SkillsModal';
 import { McpModal } from './components/McpModal';
 import { triggerHaptic } from './utils/haptics';
@@ -88,7 +91,8 @@ function applyThemeToDocument(theme: 'system' | 'light' | 'dark'): void {
   document.documentElement.dataset.theme = effective;
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    const canvas = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
+    const tokens = getComputedStyle(document.documentElement);
+    const canvas = tokens.getPropertyValue('--ios-canvas').trim() || tokens.getPropertyValue('--bg-canvas').trim();
     if (canvas) metaTheme.setAttribute('content', canvas);
   }
 }
@@ -109,6 +113,66 @@ function mergeDeltaText(existing: string, offset: number, chunk: string): { next
 }
 
 type LiveMessage = MessageRecord & { deltaGap?: true; optimisticPop?: true };
+
+type ChatDeletionTarget = { ownerId: string; chatId: string; title: string };
+type ChatDeletionAttempt = ChatDeletionTarget & { trigger: HTMLButtonElement; removed: boolean };
+type ChatDeletionNotice = { ownerId: string; chatId: string; kind: 'info' | 'error' | 'uncertain'; text: string };
+
+function ChatDeletionFeedback({ notice, pendingText, drawerOpen }: {
+  notice: ChatDeletionNotice | null;
+  pendingText: string | null;
+  drawerOpen: boolean;
+}) {
+  const regionRef = useRef<HTMLDivElement>(null);
+  const visible = Boolean(notice || pendingText);
+
+  useLayoutEffect(() => {
+    const region = regionRef.current;
+    if (!visible || !region) return;
+    const shell = region.closest('.app-shell');
+    const header = shell?.querySelector('.header-bar');
+    const drawer = shell?.querySelector('#main-sidebar');
+    const drawerScroll = drawer?.querySelector('.sidebar-scroll');
+    if (!header) return;
+
+    const place = () => {
+      const headerHeight = header.getBoundingClientRect().height;
+      let drawerControlsHeight = 0;
+      if (drawerOpen && drawer && drawerScroll && document.documentElement.dataset.layoutMode === 'mobile') {
+        // Leave the drawer's top controls unobscured. Its footer lives after
+        // the independently scrolling list and isn't part of the top inset.
+        drawerControlsHeight = drawerScroll.getBoundingClientRect().top - drawer.getBoundingClientRect().top;
+      }
+      region.style.setProperty('--chat-deletion-header-height', `${Math.ceil(Math.max(headerHeight, drawerControlsHeight))}px`);
+    };
+
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(header);
+    if (drawerOpen && drawer && drawerScroll) {
+      observer.observe(drawer);
+      observer.observe(drawerScroll);
+    }
+    window.addEventListener('resize', place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+    };
+  }, [visible, drawerOpen]);
+
+  return (
+    <div ref={regionRef} className="chat-deletion-feedback" aria-live="polite" aria-atomic="true">
+      {visible && <div className="chat-deletion-feedback-surface"
+        data-chat-deletion-feedback={notice?.kind ?? 'pending'}>
+        {notice?.text}
+        {notice && pendingText && <br />}
+        {pendingText}
+      </div>}
+    </div>
+  );
+}
+
+const chatDeletionKey = (ownerId: string, chatId: string) => JSON.stringify([ownerId, chatId]);
 
 function upsertMessage(messages: LiveMessage[], incoming: MessageRecord): LiveMessage[] {
   const idx = messages.findIndex(
@@ -132,6 +196,13 @@ function upsertMessage(messages: LiveMessage[], incoming: MessageRecord): LiveMe
   return copy;
 }
 
+const betaReleaseTag = typeof document !== 'undefined'
+  ? document.querySelector<HTMLMetaElement>('meta[name="agy-beta-release"]')?.content
+  : undefined;
+const betaReleaseLabel = /^beta-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/.test(betaReleaseTag ?? '')
+  ? `ベータ版 ${betaReleaseTag!.slice(5)}`
+  : 'ベータ版';
+
 export const App: React.FC = () => {
   const [bootstrapping, setBootstrapping] = useState(true);
   const [bootstrapFailed, setBootstrapFailed] = useState(false);
@@ -154,6 +225,14 @@ export const App: React.FC = () => {
   const [chats, setChats] = useState<ChatRecord[]>([]);
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [findForChat, setFindForChat] = useState<string | null>(null);
+  const transcriptStage = useRef<HTMLDivElement>(null);
+  const findScroller = useCallback(() => transcriptStage.current?.querySelector<HTMLElement>('.messages-scroll') ?? null, []);
+  const findAnchor = useRef<ReturnType<typeof captureTranscriptFindAnchor>>(null);
+  useLayoutEffect(() => {
+    findAnchor.current = null;
+    setFindForChat(null);
+  }, [activeChatId, user?.id]);
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
   const [draftCreatedChat, setDraftCreatedChat] = useState<ChatRecord | null>(null);
   const [draftResetToken, setDraftResetToken] = useState(0);
@@ -278,6 +357,15 @@ export const App: React.FC = () => {
     deletedDraftChatsRef.current = deleted;
     setDeletedDraftChatsByOwner(deleted);
   }, [publishRecoveryQueue]);
+  const acceptOwnerChatList = useCallback((ownerId: string, records: ChatRecord[]) => {
+    if (userIdRef.current !== ownerId || records.some(chat => chat.userId !== ownerId)) return;
+    setChats(previous => {
+      if (userIdRef.current !== ownerId) return previous;
+      const removed = deletedDraftChatsRef.current.get(ownerId);
+      // The list may have been read before the durable deletion arrived.
+      return removed ? records.filter(chat => !removed.has(chat.id)) : records;
+    });
+  }, []);
   const queueRecoveredDraft = useCallback((ownerId: string, chatId: string, draft: ComposerDraft) => {
     if (deletedDraftChatsRef.current.get(ownerId)?.has(chatId) || !hasDraftContent(draft)) return;
     const waiting = getRecoveryQueues(ownerId)[chatId] ?? [];
@@ -413,6 +501,54 @@ export const App: React.FC = () => {
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
   const [wsClientId, setWsClientId] = useState<string>('local');
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
+  const [mobileHubOpen, setMobileHubOpen] = useState(false);
+  const handleMobileHubChange = useCallback((open: boolean) => {
+    if (open) {
+      // The tools surface hides the transcript. Retire Find rather than
+      // mounting it again against an old numeric position on return.
+      findAnchor.current = null;
+      setFindForChat(null);
+    }
+    setMobileHubOpen(open);
+  }, []);
+  useLayoutEffect(() => { setMobileHubOpen(false); }, [user?.id]);
+  useEffect(() => {
+    if (!mobileHubOpen) return;
+    const root = document.documentElement;
+    const check = () => {
+      if (root.dataset.layoutMode !== 'mobile' || root.dataset.deviceClass !== 'mobile-touch') {
+        setMobileHubOpen(false);
+      }
+    };
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(root, { attributes: true, attributeFilter: ['data-layout-mode', 'data-device-class'] });
+    return () => observer.disconnect();
+  }, [mobileHubOpen]);
+  const sidebarMobileOpenRef = useRef(false);
+  sidebarMobileOpenRef.current = sidebarMobileOpen;
+  const deletingChatRef = useRef(new Map<string, ChatDeletionAttempt>());
+  const [pendingChatDeletions, setPendingChatDeletions] = useState<ReadonlyMap<string, ChatDeletionTarget>>(new Map());
+  const [chatDeletionNotice, setChatDeletionNotice] = useState<ChatDeletionNotice | null>(null);
+  const ownerPendingChatDeletions = useMemo(() => [...pendingChatDeletions.values()]
+    .filter(target => target.ownerId === user?.id), [pendingChatDeletions, user?.id]);
+  const pendingChatDeletionIds = useMemo(() => new Set(ownerPendingChatDeletions.map(target => target.chatId)),
+    [ownerPendingChatDeletions]);
+  const stopShowingChatDeletion = useCallback((key: string) => {
+    setPendingChatDeletions(previous => {
+      if (!previous.has(key)) return previous;
+      const next = new Map(previous);
+      next.delete(key);
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    if (!chatDeletionNotice) return;
+    const timeout = window.setTimeout(() => {
+      setChatDeletionNotice(current => current === chatDeletionNotice ? null : current);
+    }, chatDeletionNotice.kind === 'info' ? 3500 : 7000);
+    return () => window.clearTimeout(timeout);
+  }, [chatDeletionNotice]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [skillsModalScope, setSkillsModalScope] = useState<'global' | 'workspace' | null>(null);
   const [mcpModalMode, setMcpModalMode] = useState<'global' | 'chat' | null>(null);
@@ -702,6 +838,7 @@ export const App: React.FC = () => {
 
   const loadWorkspaceLists = useCallback(async () => {
     const ownerId = userIdRef.current;
+    if (!ownerId) return;
     const scope = quotaScopeRef.current;
     const [chatsRes, projRes, quotaRes] = await Promise.all([
       api.listChats(),
@@ -710,7 +847,7 @@ export const App: React.FC = () => {
     ]);
     if (userIdRef.current !== ownerId || quotaRes.quota.userId !== ownerId ||
       chatsRes.chats.some(chat => chat.userId !== ownerId)) return;
-    setChats(chatsRes.chats);
+    acceptOwnerChatList(ownerId, chatsRes.chats);
     setProjects(projRes.projects);
     if (scope === quotaScopeRef.current) showQuota(quotaRes.quota);
     if (
@@ -719,7 +856,7 @@ export const App: React.FC = () => {
     ) {
       void triggerQuotaRefresh(true, 10_000);
     }
-  }, [triggerQuotaRefresh, showQuota]);
+  }, [acceptOwnerChatList, triggerQuotaRefresh, showQuota]);
 
   const loadChatDetail = useCallback(async (chatId: string) => {
     const ownerId = userIdRef.current;
@@ -842,18 +979,19 @@ export const App: React.FC = () => {
 
   useVisualViewport();
 
-  // Theme sync
-  useEffect(() => {
-    applyThemeToDocument(preferences?.theme ?? 'system');
+  // Apply the known presentation before the current surface paints.
+  useLayoutEffect(() => {
+    const theme = user && preferences?.userId === user.id ? preferences.theme : 'system';
+    applyThemeToDocument(theme);
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => {
-      if ((preferences?.theme ?? 'system') === 'system') {
+      if (theme === 'system') {
         applyThemeToDocument('system');
       }
     };
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-  }, [preferences?.theme]);
+  }, [user?.id, preferences?.userId, preferences?.theme]);
 
   // Initial bootstrap
   useEffect(() => {
@@ -948,6 +1086,7 @@ export const App: React.FC = () => {
   const updateWaitReasons = [
     (hasComposerDraft || hasRecoveredDrafts) && '未送信の下書き',
     hasUnsettledPrompt && '送信結果の確認',
+    ownerPendingChatDeletions.length > 0 && 'チャットの削除結果の確認',
     (hasProjectWork || hasWorkspaceWork) && '編集中のファイルやプロジェクト',
     activeRun && '処理中の回答',
     (settingsOpen || skillsModalScope || mcpModalMode) && '開いている設定',
@@ -957,6 +1096,7 @@ export const App: React.FC = () => {
     !hasComposerDraft &&
     !hasRecoveredDrafts &&
     !hasUnsettledPrompt &&
+    ownerPendingChatDeletions.length === 0 &&
     !hasProjectWork &&
     !hasWorkspaceWork &&
     !settingsOpen &&
@@ -1052,6 +1192,7 @@ export const App: React.FC = () => {
         setDraftProjectId(null);
         setActiveChatId(chatId);
         setSidebarMobileOpen(false);
+        setMobileHubOpen(false);
       }
     };
     window.addEventListener('agy:open-chat', onOpenChat);
@@ -1065,6 +1206,7 @@ export const App: React.FC = () => {
       setDraftProjectId(null);
       setActiveChatId(nextChatId || null);
       setSidebarMobileOpen(false);
+      setMobileHubOpen(false);
     };
     window.addEventListener('popstate', onPopState);
 
@@ -1076,6 +1218,7 @@ export const App: React.FC = () => {
         setDraftProjectId(null);
         setActiveChatId(event.data.chatId);
         setSidebarMobileOpen(false);
+        setMobileHubOpen(false);
       } else if (event.data && event.data.type === 'PUSH_RECEIVED' && typeof event.data.tag === 'string') {
         if (receivedPushTagsRef.current.size > 200) {
           receivedPushTagsRef.current.clear();
@@ -1233,6 +1376,56 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timeout);
   }, [hasDeltaGap, activeChatId, loadChatDetail]);
 
+  const reconcileRemovedChat = useCallback((ownerId: string, chatId: string, wasAbsent = false) => {
+    if (userIdRef.current !== ownerId) return;
+    const key = chatDeletionKey(ownerId, chatId);
+    const attempt = deletingChatRef.current.get(key);
+    const firstObservedAttempt = attempt && !attempt.removed;
+    if (attempt) attempt.removed = true;
+    stopShowingChatDeletion(key);
+
+    const deletingSelectedChat = activeChatIdRef.current === chatId;
+    const closeHistory = Boolean(firstObservedAttempt && deletingSelectedChat && sidebarMobileOpenRef.current);
+    const activeElement = document.activeElement;
+    const restoreFocus = Boolean(firstObservedAttempt && (
+      activeElement === attempt?.trigger ||
+      (closeHistory && (activeElement === document.body || activeElement?.closest('#main-sidebar')))
+    ));
+
+    markPendingPromptChatUnavailable(ownerId, chatId);
+    forgetDeletedChatDrafts(chatId, ownerId);
+    setBuiltinReadinessErrorForChat(chatId, null);
+    invalidateChatViewerCache(chatId);
+    setViewerArtifact(current => current?.chatId === chatId ? null : current);
+    setChats(previous => previous.filter(chat => chat.id !== chatId));
+    setDraftCreatedChat(previous => previous?.id === chatId ? null : previous);
+    if (deletingSelectedChat) {
+      chatSwitchSeqRef.current += 1;
+      activeChatIdRef.current = null;
+      setActiveChatId(current => current === chatId ? null : current);
+      if (closeHistory) setSidebarMobileOpen(false);
+    }
+    setChatDeletionNotice(current => {
+      const settlesPreviousNotice = current?.ownerId === ownerId && current.chatId === chatId && current.kind !== 'info';
+      if (!firstObservedAttempt && !settlesPreviousNotice) return current;
+      return {
+        ownerId, chatId, kind: 'info',
+        text: wasAbsent ? 'このチャットはすでにありません。' : 'チャットが削除されました。',
+      };
+    });
+    if (restoreFocus) {
+      const expectedSelection = activeChatIdRef.current;
+      window.requestAnimationFrame(() => {
+        if (userIdRef.current !== ownerId || activeChatIdRef.current !== expectedSelection ||
+            (document.activeElement !== document.body && document.activeElement !== activeElement)) return;
+        const fallback = document.querySelector<HTMLElement>(closeHistory
+          ? '.header-bar button[aria-controls="main-sidebar"]'
+          : '#main-sidebar .sidebar-new-chat-top');
+        if (fallback?.getClientRects().length) fallback.focus({ preventScroll: true });
+      });
+    }
+  }, [markPendingPromptChatUnavailable, forgetDeletedChatDrafts, setBuiltinReadinessErrorForChat, stopShowingChatDeletion]);
+
   const handleDurableEvent = useCallback((evt: SyncEventEnvelope) => {
     if (evt.userId !== userIdRef.current) return;
     const p = evt.payload;
@@ -1375,17 +1568,7 @@ export const App: React.FC = () => {
       }
       case 'chat.deleted': {
         const chatId = p.chatId as string | undefined;
-        if (chatId) {
-          const ownerId = userIdRef.current;
-          if (ownerId === evt.userId) markPendingPromptChatUnavailable(ownerId, chatId);
-          forgetDeletedChatDrafts(chatId, evt.userId);
-          setBuiltinReadinessErrorForChat(chatId, null);
-          invalidateChatViewerCache(chatId);
-          setViewerArtifact((cur) => (cur?.chatId === chatId ? null : cur));
-          setChats((prev) => prev.filter((c) => c.id !== chatId));
-          setDraftCreatedChat((prev) => (prev && prev.id === chatId ? null : prev));
-          if (curChatId === chatId) setActiveChatId(null);
-        }
+        if (chatId) reconcileRemovedChat(evt.userId, chatId);
         break;
       }
       case 'message.created': {
@@ -1783,7 +1966,7 @@ export const App: React.FC = () => {
         break;
       }
     }
-  }, [queueRecoveredDraft, forgetDeletedChatDrafts, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, observeBuiltinReadinessEvent, confirmStoppedRun, showQuota, applyAgyProfile, acceptPreferences, publishNativeOptions]);
+  }, [queueRecoveredDraft, reconcileRemovedChat, triggerQuotaRefresh, loadSkillsList, notifyDesktopWithPushFallback, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, observeBuiltinReadinessEvent, confirmStoppedRun, showQuota, applyAgyProfile, acceptPreferences, publishNativeOptions]);
 
   const handleEphemeralEvent = useCallback(
     (evt: Extract<WsIncomingMessage, { kind: 'ephemeral' }>['event']) => {
@@ -1917,7 +2100,7 @@ export const App: React.FC = () => {
           onAuthLost();
           throw new Error('SYNC_OWNER_CHANGED');
         }
-        setChats(snapshot.chats);
+        acceptOwnerChatList(expectedOwnerId, snapshot.chats);
         setProjects(snapshot.projects);
         applyAgyProfile(snapshot.agyProfile);
         acceptPreferences(snapshot.preferences);
@@ -1931,6 +2114,7 @@ export const App: React.FC = () => {
           byChat.set(artifact.chatId, group);
         }
         for (const chat of snapshot.chats) {
+          if (chat.userId !== expectedOwnerId || deletedDraftChatsRef.current.get(expectedOwnerId)?.has(chat.id)) continue;
           invalidateChatViewerCache(chat.id);
           seedChatArtifacts(chat.id, byChat.get(chat.id) ?? []);
         }
@@ -1993,7 +2177,7 @@ export const App: React.FC = () => {
       client.stop();
       if (wsRef.current === client) wsRef.current = null;
     };
-  }, [user?.id, loadSkillsList, handleDurableEvent, handleEphemeralEvent, publishNativeOptions, notifyDetectedBuild, setBuiltinReadinessErrorForChat, clearStopRequests, showQuota, applyAgyProfile, reconcileStoppedRun, acceptPreferences]);
+  }, [user?.id, loadSkillsList, handleDurableEvent, handleEphemeralEvent, publishNativeOptions, notifyDetectedBuild, setBuiltinReadinessErrorForChat, clearStopRequests, showQuota, applyAgyProfile, reconcileStoppedRun, acceptPreferences, acceptOwnerChatList]);
 
   const recentStop = activeChatId ? stopRequests.notices.get(activeChatId) : undefined;
   const stopSettled = recentStop &&
@@ -2663,6 +2847,11 @@ export const App: React.FC = () => {
 
   const handleSelectChat = useCallback(
     (id: string) => {
+      const ownerId = userIdRef.current;
+      if (ownerId && deletedDraftChatsRef.current.get(ownerId)?.has(id)) {
+        setChatDeletionNotice({ ownerId, chatId: id, kind: 'info', text: 'このチャットはすでにありません。' });
+        return;
+      }
       chatSwitchSeqRef.current += 1;
       if (draftCreatedChatRef.current?.id !== id) {
         cleanupEmptyDraftChat();
@@ -2670,6 +2859,7 @@ export const App: React.FC = () => {
       setActionError(null);
       setChatLoadError(null);
       setDraftProjectId(null);
+      activeChatIdRef.current = id;
       setActiveChatId(id);
     },
     [cleanupEmptyDraftChat]
@@ -2681,22 +2871,76 @@ export const App: React.FC = () => {
     setDraftCreatedChat((prev) => (prev && prev.id === chatId ? { ...prev, ...res.chat } : prev));
   }, []);
 
-  const handleDeleteChat = useCallback(async (chatId: string) => {
+  const handleDeleteChat = useCallback(async (chatId: string, trigger: HTMLButtonElement) => {
     const ownerId = userIdRef.current;
-    await api.deleteChat(chatId);
-    if (ownerId) markPendingPromptChatUnavailable(ownerId, chatId);
-    forgetDeletedChatDrafts(chatId, ownerId);
-    if (userIdRef.current !== ownerId) return;
-    invalidateChatViewerCache(chatId);
-    setViewerArtifact((cur) => (cur?.chatId === chatId ? null : cur));
-    setChats((prev) => prev.filter((c) => c.id !== chatId));
-    setDraftCreatedChat((prev) => (prev && prev.id === chatId ? null : prev));
-    if (activeChatIdRef.current === chatId) {
-      chatSwitchSeqRef.current += 1;
-      activeChatIdRef.current = null;
-      setActiveChatId(null);
+    if (!ownerId) return;
+    const key = chatDeletionKey(ownerId, chatId);
+    if (deletingChatRef.current.has(key)) return;
+    const target = chatsRef.current.find(chat => chat.id === chatId);
+    if (!target || deletedDraftChatsRef.current.get(ownerId)?.has(chatId)) {
+      setChatDeletionNotice({ ownerId, chatId, kind: 'info', text: 'このチャットはすでにありません。' });
+      return;
     }
-  }, [forgetDeletedChatDrafts]);
+
+    const pending: ChatDeletionTarget = { ownerId, chatId, title: target.title };
+    const attempt: ChatDeletionAttempt = { ...pending, trigger, removed: false };
+    deletingChatRef.current.set(key, attempt);
+    canReloadNowRef.current = false;
+    setPendingChatDeletions(previous => new Map(previous).set(key, pending));
+    setChatDeletionNotice(null);
+    try {
+      const result = await api.deleteChat(chatId);
+      if (result?.ok !== true) throw new Error('Deletion was not confirmed');
+      reconcileRemovedChat(ownerId, chatId);
+    } catch (error) {
+      if (userIdRef.current !== ownerId || attempt.removed) return;
+      const alreadyInProgress = error instanceof ApiError && error.status === 409 && error.code === 'CHAT_DELETING';
+      if (error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND') {
+        reconcileRemovedChat(ownerId, chatId, true);
+      } else if (error instanceof ApiError && (error.status === 403 || (error.status === 409 && !alreadyInProgress))) {
+        setChatDeletionNotice({
+          ownerId, chatId, kind: 'error',
+          text: `「${attempt.title}」を削除できませんでした。履歴からもう一度お試しください。`,
+        });
+      } else {
+        const unconfirmedText = `「${attempt.title}」の削除結果を確認できませんでした。履歴をご確認ください。`;
+        setChatDeletionNotice({
+          ownerId, chatId, kind: 'uncertain',
+          text: alreadyInProgress ? `「${attempt.title}」は削除処理中です。` : unconfirmedText,
+        });
+        // A transport/5xx response can follow a committed removal. A single
+        // read of the existing owner-scoped snapshot can settle absence without
+        // sending another DELETE or asking AGY to prepare a session.
+        const check = new AbortController();
+        const timeout = window.setTimeout(() => check.abort(), 5000);
+        try {
+          // CHAT_DELETING is the server's existing same-target lock. Let
+          // the earlier deletion announce its result before checking once.
+          if (alreadyInProgress) await new Promise<void>(resolve => window.setTimeout(resolve, 2200));
+          if (check.signal.aborted || attempt.removed || userIdRef.current !== ownerId) return;
+          const snapshot = await api.getSyncSnapshot(chatId, check.signal);
+          if (!check.signal.aborted && userIdRef.current === ownerId && !attempt.removed &&
+              snapshot.preferences.userId === ownerId &&
+              (!snapshot.agyProfile || snapshot.agyProfile.userId === ownerId) &&
+              snapshot.activeChatDetail === null && snapshot.chats.every(chat => chat.userId === ownerId && chat.id !== chatId)) {
+            reconcileRemovedChat(ownerId, chatId, true);
+          }
+        } catch {
+          // Keep the outcome unconfirmed; a durable event can still settle it.
+        } finally {
+          window.clearTimeout(timeout);
+        }
+        if (alreadyInProgress && !attempt.removed && userIdRef.current === ownerId) {
+          setChatDeletionNotice(current => current?.ownerId === ownerId && current.chatId === chatId
+            ? { ...current, text: unconfirmedText }
+            : current);
+        }
+      }
+    } finally {
+      deletingChatRef.current.delete(key);
+      stopShowingChatDeletion(key);
+    }
+  }, [reconcileRemovedChat, stopShowingChatDeletion]);
 
   const handleSyncProject = useCallback(async () => {
     const curChat = activeChatRef.current;
@@ -2805,6 +3049,7 @@ export const App: React.FC = () => {
     setChats([]);
     setProjects([]);
     setSettingsOpen(false);
+    setMobileHubOpen(false);
     if (mountedBeta) {
       window.location.assign('/');
       return;
@@ -2905,8 +3150,21 @@ export const App: React.FC = () => {
     );
   }
 
+  const ownerDeletionNotice = chatDeletionNotice?.ownerId === user.id ? chatDeletionNotice : null;
+  const otherPendingDeletions = ownerPendingChatDeletions.filter(target => target.chatId !== ownerDeletionNotice?.chatId);
+  const pendingDeletionText = otherPendingDeletions.length > 1
+    ? `${otherPendingDeletions.length}件のチャットを削除中…`
+    : otherPendingDeletions.length === 1 ? `「${otherPendingDeletions[0].title}」を削除中…` : null;
+  // The requested conversation owns its presentation while the actual route
+  // hydrates. This flag never selects a session or provides a draft owner.
+  const initialLinkedChatPending = urlHydratedUserIdRef.current !== user.id &&
+    Boolean(new URLSearchParams(window.location.search).get('chatId'));
+
+  const findOpen = Boolean(activeChat && activeChat.id === activeChatId && findForChat === activeChatId && !mobileHubOpen);
+
   return (
     <div className="app-shell">
+      <ChatDeletionFeedback notice={ownerDeletionNotice} pendingText={pendingDeletionText} drawerOpen={sidebarMobileOpen} />
       <Sidebar
         openMobile={sidebarMobileOpen}
         user={user}
@@ -2920,24 +3178,43 @@ export const App: React.FC = () => {
         onSelectChat={handleSelectChat}
         onRenameChat={handleRenameChat}
         onDeleteChat={handleDeleteChat}
+        pendingChatDeletionIds={pendingChatDeletionIds}
+        deletedChatIds={deletedDraftChats}
         onOpenProjectModal={handleOpenProjectModal}
         onOpenSkills={handleOpenSkills}
         onOpenMcp={user.role === 'admin' ? handleOpenMcp : undefined}
         onOpenSettings={handleOpenSettings}
       />
 
-      <main className="main-pane">
+      <main
+        className="main-pane"
+        data-workspace-page={mobileHubOpen ? 'tools' : undefined}
+        data-transcript-header={activeChat && messages.length > 0 && !pendingUpdateBuild && !mountedBeta
+          ? 'floating' : undefined}
+      >
         <HeaderBar
+          suspended={mobileHubOpen}
           activeChat={activeChat}
+          toolsScope={activeChatId ? `chat:${activeChatId}` : `draft:${draftResetToken}`}
           selectedModelId={selectedModelId}
           modelIsSavedOnly={modelIsSavedOnly}
-          agyProfile={agyProfile}
           quota={quota}
           quotaRefreshing={quotaRefreshing}
           quotaError={quotaError}
           wsStatus={wsStatus}
           onOpenSidebar={handleOpenSidebar}
           onNewChat={handleHeaderNewChat}
+          onOpenTranscriptFind={activeChat && activeChat.id === activeChatId
+            ? () => {
+              // Opening Find can release ChatView's mobile reading anchor.
+              // Capture the originating rail first, before either commit.
+              findAnchor.current = captureTranscriptFindAnchor(findScroller());
+              setFindForChat(activeChatId);
+            } : undefined}
+          transcriptFind={findOpen
+            ? <TranscriptFind key={activeChatId} scroller={findScroller} initialAnchor={findAnchor.current}
+                onClose={() => { findAnchor.current = null; setFindForChat(null); }} />
+            : undefined}
           onOpenChatSkills={handleOpenChatSkills}
           onOpenChatMcp={user.role === 'admin' ? handleOpenChatMcp : undefined}
           onRefreshQuota={handleRefreshQuota}
@@ -2946,7 +3223,7 @@ export const App: React.FC = () => {
 
         {mountedBeta && (
           <div className="update-banner" aria-label="現在はベータ版">
-            <span>ベータ版</span>
+            <span>{betaReleaseLabel}</span>
             <a className="btn btn-secondary btn-xs" href={stableUiPath(activeChatId)}>通常版に戻る</a>
           </div>
         )}
@@ -2964,9 +3241,10 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <div className="content-stage">
+        <div ref={transcriptStage} className="content-stage" inert={mobileHubOpen}>
           <ChatView
             chat={activeChat}
+            transcriptFindOpen={findOpen}
             composerChatId={activeChatId}
             draftOwnerId={user?.id}
             draftProjectId={draftProjectId}
@@ -2989,6 +3267,7 @@ export const App: React.FC = () => {
             draftResetToken={draftResetToken}
             deletedDraftChats={deletedDraftChats}
             isDraftChat={Boolean(draftCreatedChat && activeChat?.id === draftCreatedChat.id)}
+            initialLinkedChatPending={initialLinkedChatPending}
             chatLoadError={chatLoadError}
             sessionRestoreError={activeChatId ? (sessionRestoreErrorsByChat[activeChatId] ?? null) : null}
             builtinReadinessError={activeChatId ? (builtinReadinessErrorsByChat[activeChatId] ?? null) : userBuiltinReadinessError}
@@ -3029,6 +3308,19 @@ export const App: React.FC = () => {
           />
 
         </div>
+        <MobileWorkspaceBar
+          hubOpen={mobileHubOpen}
+          onHubChange={handleMobileHubChange}
+          atHome={!activeChatId && !draftProjectId}
+          projects={projects}
+          onNewChat={handleHeaderNewChat}
+          onNewProjectChat={handleNewChatForProject}
+          onEditProject={handleOpenProjectModal}
+          onNewProject={() => handleOpenProjectModal(null)}
+          onOpenSettings={handleOpenSettings}
+          onOpenSkills={handleOpenSkills}
+          onOpenMcp={user.role === 'admin' ? handleOpenMcp : undefined}
+        />
       </main>
 
       {settingsOpen && preferences && (
@@ -3040,7 +3332,30 @@ export const App: React.FC = () => {
           agyMode={bootstrapMeta.agyMode}
           sandbox={sandboxStatus}
           appInfo={appBuildInfo}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            // A request started in this dialog may finish after account switch.
+            // Only its current owner can dismiss the active settings surface.
+            if (user.id !== userIdRef.current) return;
+            setSettingsOpen(false);
+            // Native dialogs restore the original opener if it still exists.
+            // A responsive navigation change can hide it while Settings is open.
+            requestAnimationFrame(() => {
+              if (user.id !== userIdRef.current || document.querySelector('dialog[open]')) return;
+              const isVisible = (target: HTMLElement) => {
+                const rect = target.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
+                  rect.left < window.innerWidth && rect.top < window.innerHeight &&
+                  getComputedStyle(target).visibility === 'visible';
+              };
+              const focused = document.activeElement;
+              if (focused instanceof HTMLElement && focused !== document.body &&
+                  focused !== document.documentElement && isVisible(focused)) return;
+              const layout = document.documentElement.dataset.layoutMode === 'mobile' ? 'mobile' : 'desktop';
+              const fallback = document.querySelector<HTMLButtonElement>('[data-settings-focus-return="' + layout + '"]');
+              if (!fallback || fallback.disabled || !isVisible(fallback)) return;
+              fallback?.focus({ preventScroll: true });
+            });
+          }}
           onUpdatePreferences={(next) => { if (next.userId === userIdRef.current) acceptPreferences(next); }}
           onUpdateAgy={({ profile, loginFlow: nextFlow }) => {
             if (profile.userId !== userIdRef.current) return;
@@ -3071,6 +3386,7 @@ export const App: React.FC = () => {
             void loadSkillsList(effectiveProjectIdRef.current, activeChatIdRef.current);
           }}
           onInsertSlashCommand={(slug) => {
+            setMobileHubOpen(false);
             setExternalDraftCommand({ slug, token: Date.now() });
           }}
         />
@@ -3098,6 +3414,7 @@ export const App: React.FC = () => {
             setProjects((prev) => prev.filter((p) => p.id !== projectId));
           }}
           onStartChatInProject={(projectId) => {
+            setMobileHubOpen(false);
             handleStartDraftChat(projectId);
           }}
           onSkillsChanged={() => {
@@ -3123,11 +3440,12 @@ export const App: React.FC = () => {
         >
           <Suspense
             fallback={
-              <div className="modal-backdrop">
-                <div className="modal-card modal-md" style={{ padding: 24, textAlign: 'center' }}>
-                  ビューアを読込中...
+              <ModalDialog label="ビューアを読み込み中" size="modal-md" onClose={handleCloseViewer}>
+                <div style={{ padding: 24, textAlign: 'center' }}>
+                  <p role="status">ビューアを読込中...</p>
+                  <button type="button" className="btn btn-secondary" onClick={handleCloseViewer}>閉じる</button>
                 </div>
-              </div>
+              </ModalDialog>
             }
           >
             <ArtifactWorkspace

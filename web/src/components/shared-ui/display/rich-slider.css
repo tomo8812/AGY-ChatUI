@@ -9,3 +9,48 @@
   grid-area: feedback;
   line-height: 1.4;
 }
+
+/* The plain mouse-operated track observed on ChatGPT Web. Keep the
+   native hit box, value, focus and step rules. Exact-entry, static and
+   high-contrast controls keep their own appearance. */
+@supports selector(input::-webkit-slider-thumb) {
+  @media (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+    html[data-layout-mode='desktop'][data-device-class='desktop']:is([data-theme='light'],[data-theme='dark'])
+      .rich-inline-block .rich-slider:not(.rich-slider-editable) .rich-range:not([data-disabled='true']) {
+      --rich-range-thumb: 20px;
+      --rich-range-thumb-height: 20px;
+      --rich-range-track-ink: rgb(0 0 0 / .04);
+      --rich-range-thumb-ink: #fff;
+      --rich-web-thumb-shadow: rgb(0 0 0 / .08);
+
+      & .rich-range-rail { inset-inline: 0; block-size: 24px; }
+      & .rich-range-fill { opacity: 0; }
+      &:has(input:focus-visible) .rich-range-rail {
+        outline: 2px solid #527be6;
+        outline-offset: 3px;
+      }
+      & input[type='range'] {
+        inline-size: calc(100% - 4px);
+        margin-inline: 2px;
+      }
+      & input[type='range']::-webkit-slider-thumb {
+        box-sizing: border-box;
+        border: 1px solid rgb(0 0 0 / .1);
+        box-shadow: 0 1px 2px var(--rich-web-thumb-shadow);
+      }
+    }
+
+    html[data-layout-mode='desktop'][data-device-class='desktop'][data-theme='dark']
+      .rich-inline-block .rich-slider:not(.rich-slider-editable) .rich-range:not([data-disabled='true']) {
+      --rich-range-track-ink: rgb(255 255 255 / .06);
+      --rich-web-thumb-shadow: rgb(0 0 0 / .12);
+
+      &:has(input:focus-visible) .rich-range-rail { outline-color: #0285ff; }
+
+      @media (prefers-reduced-motion: no-preference) {
+        & input[type='range']::-webkit-slider-thumb { transition: transform 150ms ease; }
+        & input[type='range']:hover::-webkit-slider-thumb { transform: scale(1.05); }
+      }
+    }
+  }
+}

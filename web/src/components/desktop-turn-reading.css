@@ -1,0 +1,32 @@
+/* Only a locally submitted desktop turn may own this transcript position.
+   The spacer buys just enough room to place its question at the reading top. */
+.desktop-turn-reading-spacer {
+  display: none;
+}
+
+html[data-layout-mode='desktop'] .desktop-turn-reading-spacer {
+  display: block;
+  block-size: var(--desktop-turn-reading-spacer, 0px);
+  pointer-events: none;
+  overflow-anchor: none;
+}
+
+html[data-layout-mode='desktop'] .messages-scroll[data-desktop-turn-reading] {
+  overflow-anchor: none;
+}
+
+/* A repeated local phone send can anchor its own question under the
+   floating header. This space belongs to the transcript, not the composer. */
+@media (min-width: 375px) and (max-width: 430px) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .messages-scroll[data-turn-reading-spacer] > .desktop-turn-reading-spacer {
+    display: block;
+    block-size: var(--desktop-turn-reading-spacer, 0px);
+    pointer-events: none;
+    overflow-anchor: none;
+  }
+
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-scroll[data-phone-turn-reading] {
+    overflow-anchor: none;
+  }
+}
