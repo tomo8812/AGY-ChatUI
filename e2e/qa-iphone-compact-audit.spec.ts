@@ -107,7 +107,7 @@ for (const [width, height] of [[375, 812], [390, 844], [430, 932]]) {
       await page.keyboard.insertText('次の行');
       await expect(input(page)).toHaveValue('変換中の日本語\n次の行');
       expect(app.ctx.db.listMessages(userId, chatId)).toHaveLength(0);
-      const attachBox = await testHit(btn(page, 'ファイルを添付'));
+      const attachBox = await testHit(btn(page, '添付とスキル'));
       const sendBox = await testHit(btn(page, '送信'));
       console.log('COMPACT', JSON.stringify({ width, attachBox, sendBox }));
       expect(Math.abs(attachBox.y - sendBox.y)).toBeLessThan(2);
@@ -128,7 +128,8 @@ for (const [width, height] of [[375, 812], [390, 844], [430, 932]]) {
       await input(page).fill('[ACCEPTANCE_CHAT_STREAM] First answer stays active');
       await btn(page, '送信').tap();
       await setKeyboard(page, fullHeight, 0);
-      await expect(page.locator('.assistant-markdown .stream-cursor')).toBeVisible();
+      await expect(page.locator('.assistant-markdown .md-body')).not.toBeEmpty();
+      await expect(btn(page, '生成を停止')).toBeEnabled();
       await input(page).tap();
       await setKeyboard(page, 350, 63);
       await input(page).fill('Distinct follow-up');

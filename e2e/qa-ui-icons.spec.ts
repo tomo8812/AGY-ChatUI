@@ -1,3 +1,4 @@
+import { chatRowAction } from './helpers/chatRowActions';
 import { expect, test, type Locator } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -6,11 +7,11 @@ test('familiar navigation and composer symbols keep names and work by click or t
   const userName = 'qa_ui_icons';
   const mobile = info.project.name === 'iphone-webkit';
   const act = (button: Locator) => mobile ? button.tap() : button.click();
-  const icon = async (button: Locator, shape = 'path') => {
+  const icon = async (button: Locator, shape = 'path', selector = 'svg', decorativeWrapper = false) => {
     await expect(button).toBeVisible();
-    const svg = button.locator('svg').first();
+    const svg = button.locator(selector).first();
     await expect(svg).toBeVisible();
-    await expect(svg).toHaveAttribute('aria-hidden', 'true');
+    await expect(decorativeWrapper ? svg.locator('..') : svg).toHaveAttribute('aria-hidden', 'true');
     await expect(svg.locator(shape).first()).toBeVisible();
   };
   try {
@@ -24,12 +25,12 @@ test('familiar navigation and composer symbols keep names and work by click or t
     const open = page.getByRole('button', { name: 'メニューを開く', exact: true });
     const close = aside.getByRole('button', { name: 'サイドバーを閉じる', exact: true });
     if (mobile) {
-      await icon(open, 'rect');
+      await icon(open);
       await expect(open).toHaveAttribute('aria-controls', 'main-sidebar');
       await act(open);
-      await icon(close, 'rect');
+      await icon(close);
       await expect(close).toHaveAttribute('aria-controls', 'main-sidebar');
-      const openingMark = await open.locator('svg path').getAttribute('d');
+      const openingMark = await open.locator('svg.chat-shell-ios-menu path').getAttribute('d');
       expect(await close.locator('svg path').getAttribute('d')).toBe(openingMark);
       await act(close);
       await expect(aside).not.toHaveClass(/\bopen\b/);
@@ -49,6 +50,12 @@ test('familiar navigation and composer symbols keep names and work by click or t
     if (mobile && !(await aside.evaluate(el => el.classList.contains('open')))) await act(open);
 
     const project = aside.getByRole('button', { name: 'プロジェクトを作成', exact: true });
+    await expect(project).toHaveCount(1);
+    if (mobile) {
+      await expect(project).toHaveClass(/\bsidebar-empty-action\b/);
+      await expect(project).toHaveCSS('border-top-style', 'none');
+      await expect(aside.getByRole('button', { name: '共有指示・資料をまとめる', exact: true })).toHaveCount(0);
+    }
     await icon(project);
     await act(project);
     const projectDialog = page.getByRole('dialog', { name: '新しいプロジェクト', exact: true });
@@ -56,7 +63,7 @@ test('familiar navigation and composer symbols keep names and work by click or t
     await act(projectDialog.getByRole('button', { name: '閉じる', exact: true }));
     await expect(projectDialog).toHaveCount(0);
     if (mobile && !(await aside.evaluate(el => el.classList.contains('open')))) await act(open);
-    await icon(aside.getByRole('button', { name: '共有指示・資料をまとめる', exact: true }));
+    await expect(project).toHaveCount(1);
 
     const newChat = aside.getByRole('button', { name: '新規チャット', exact: true });
     await icon(newChat);
@@ -64,8 +71,11 @@ test('familiar navigation and composer symbols keep names and work by click or t
     await act(newChat);
     if (mobile) await expect(aside).not.toHaveClass(/\bopen\b/);
     const composer = page.getByRole('textbox', { name: 'メッセージ', exact: true });
+    const plus = page.getByRole('button',{name:'添付とスキル',exact:true});
+    await icon(plus);
+    await act(plus);
     const attach = page.getByRole('button', { name: 'ファイルを添付', exact: true });
-    await icon(attach);
+    await icon(attach, 'path', mobile ? '.chat-shell-action-well svg' : 'svg.chat-shell-action-base-icon', mobile);
     const chooser = page.waitForEvent('filechooser');
     const created = page.waitForResponse(r => r.request().method() === 'POST' && /\/api\/chats$/.test(new URL(r.url()).pathname));
     await act(attach);
@@ -105,8 +115,8 @@ test('familiar navigation and composer symbols keep names and work by click or t
     if (mobile) await act(open);
     const title = app.ctx.db.getChat(userId, chat.id)!.title;
     const row = aside.locator('.chat-item').filter({ hasText: title });
-    if (!mobile) await row.hover();
-    const rename = row.getByRole('button', { name: `「${title}」の名前を変更`, exact: true });
+    if (mobile) await icon(row.locator('.chat-row-actions-trigger'), 'circle');
+    const rename = await chatRowAction(page, row, title, 'rename', mobile ? 'tap' : 'click');
     await icon(rename);
     await act(rename);
     const titleInput = aside.getByRole('textbox', { name: '新しいチャット名' });

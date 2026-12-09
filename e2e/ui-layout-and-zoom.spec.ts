@@ -83,6 +83,35 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         );
       }
 
+      if (isIphoneProject) {
+        // The preview fixture has no native socket connection. Its status
+        // must be readable without covering the controls or the transcript.
+        const header = page.locator('.header-bar');
+        const badge = header.locator('.sync-badge[role="status"]');
+        const quota = header.locator('.quota-anchor .pill-btn');
+        const transcript = page.locator('.messages-scroll');
+        await expect(badge).toBeVisible();
+        await expect(badge).toHaveCSS('pointer-events', 'none');
+        const [headerBox, statusBox, quotaBox] = await Promise.all(
+          [header, badge, quota].map(locator => locator.boundingBox()));
+        const s = statusBox!, q = quotaBox!, h = headerBox!;
+        const intersects = s.x < q.x + q.width - 1 && q.x < s.x + s.width - 1 &&
+          s.y < q.y + q.height - 1 && q.y < s.y + s.height - 1;
+        expect(intersects).toBe(false);
+        expect(s.y).toBeGreaterThanOrEqual(h.y - 1);
+        expect(s.y + s.height).toBeLessThanOrEqual(h.y + h.height + 1);
+        // A floating reader header can share the transcript's scrollport,
+        // but its content must start below the header/status hit area.
+        const previousTop = await transcript.evaluate(element => {
+          const top = element.scrollTop;
+          element.scrollTop = 0;
+          return top;
+        });
+        await expect.poll(async () => (await transcript.locator('.msg-row').first().boundingBox())?.y ?? -1)
+          .toBeGreaterThanOrEqual(s.y + s.height - 1);
+        await transcript.evaluate((element, top) => { element.scrollTop = top; }, previousTop);
+      }
+
       // 2. Chat screen initial layout audit & absence of obsolete custom chat text zoom
       await assertNoLayoutViolations(page, { screen: 'chat-initial', viewport: vpLabel });
       await expect(page.locator('.chat-zoom-pill')).toHaveCount(0);
@@ -618,10 +647,18 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
       // 9. Quota popover, Skills modal, MCP modal, Settings modal (on representative tightest & widest viewports)
       if (vp.width === 375 || vp.width === 1280 || vp.width === 1920) {
         // Quota popover
-        await page.locator('.header-center .pill-btn').click();
-        await page.locator('.popover-panel').waitFor({ state: 'visible' });
+        const quotaTrigger = page.locator('.chat-shell-header .quota-anchor .pill-btn');
+        const quotaPanel = page.getByRole('dialog', { name: '利用枠とアカウント状態' });
+        await quotaTrigger.click();
+        await expect(quotaPanel).toBeVisible();
+        const panel = (await quotaPanel.boundingBox())!;
+        const trigger = (await quotaTrigger.boundingBox())!;
+        expect(panel.x).toBeGreaterThanOrEqual(0);
+        expect(panel.x + panel.width).toBeLessThanOrEqual(vp.width + 1);
+        expect(panel.y).toBeGreaterThanOrEqual(trigger.y + trigger.height - 1);
+        expect(panel.y + panel.height).toBeLessThanOrEqual(vp.height + 1);
         await assertNoLayoutViolations(page, { screen: 'quota-popover', viewport: vpLabel });
-        await page.locator('.header-center .pill-btn').click();
+        await quotaTrigger.click();
 
         // Mobile sidebar drawer on iPhone
         if (isIphoneProject) {
@@ -632,7 +669,19 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
 
         // Settings modal
         await page.locator('.sidebar .sidebar-avatar-btn').click();
-        await page.locator('.modal-card').waitFor({ state: 'visible' });
+        const settingsCard = page.locator('.modal-card');
+        await settingsCard.waitFor({ state: 'visible' });
+        // The mobile sheet begins offscreen. A visible box is not necessarily
+        // in its settled position; motion itself has independent actor coverage.
+        const settingsEntryAnimations = await settingsCard.evaluate(async element => {
+          const active = element.getAnimations().filter(animation =>
+            animation.playState !== 'finished' && animation.effect?.getTiming().iterations !== Infinity);
+          await Promise.all(active.map(animation => animation.finished));
+          return active.length;
+        });
+        await testInfo.attach('settings-entry-animation-count', {
+          body: String(settingsEntryAnimations), contentType: 'text/plain',
+        });
         await assertNoLayoutViolations(page, {
           screen: 'settings-modal',
           viewport: vpLabel,
@@ -641,11 +690,13 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         await closeActiveModal(page);
 
         if (isIphoneProject && (await page.locator('.sidebar-backdrop').isVisible().catch(() => false))) {
-          await page.locator('.sidebar-backdrop').click({ position: { x: 350, y: 20 } });
+          await page.locator('.sidebar.open').getByRole('button', { name: 'サイドバーを閉じる', exact: true }).tap();
           await page.locator('.sidebar.open').waitFor({ state: 'hidden' });
         }
 
         // Chat Skills modal
+        const chatTools = page.getByRole('button', { name: 'チャット操作', exact: true });
+        if (await chatTools.isVisible()) await chatTools.click();
         await page.locator('button[aria-label="このチャットのスキル"]').click();
         await page.locator('.modal-card').waitFor({ state: 'visible' });
         await assertNoLayoutViolations(page, {
@@ -656,6 +707,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         await closeActiveModal(page);
 
         // Chat MCP modal
+        if (await chatTools.isVisible()) await chatTools.click();
         await page.locator('button[aria-label="このチャットのMCP（管理者）"]').click();
         await page.locator('.modal-card').waitFor({ state: 'visible' });
         await expect(page.getByText('内蔵の成果物ツールは常に提供されます。', { exact: false })).toBeVisible();

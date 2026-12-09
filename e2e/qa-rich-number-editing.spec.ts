@@ -381,6 +381,9 @@ test('rich slider keeps its inline value, endpoints, and focus in light and dark
     else await unit.click();
     await expect(field).toBeFocused();
 
+    // Endpoint geometry follows the visual thumb center: the 36px touch
+    // thumb deliberately differs from the 22px mouse/keyboard decoration.
+    const expectedThumbInset = await page.evaluate(() => matchMedia('(pointer: coarse)').matches) ? 18 : 11;
     for (const theme of ['light', 'dark']) {
       await page.locator('html').evaluate((node, mode) => { node.dataset.theme = mode; }, theme);
       for (const [key, expected] of [['Home', '0'], ['End', '100']] as const) {
@@ -394,8 +397,8 @@ test('rich slider keeps its inline value, endpoints, and focus in light and dark
           return { ratio: fill.width / rail.width, inset: [rail.left - frame.left, frame.right - rail.right] };
         });
         expect(geometry.ratio).toBeCloseTo(Number(expected) / 100, 3);
-        expect(geometry.inset[0]).toBeCloseTo(11, 1);
-        expect(geometry.inset[1]).toBeCloseTo(11, 1);
+        expect(geometry.inset[0]).toBeCloseTo(expectedThumbInset, 1);
+        expect(geometry.inset[1]).toBeCloseTo(expectedThumbInset, 1);
       }
       // The native range and visible outline survive the move from the range
       // to the inline field; the new layout does not swap their tab order.
@@ -430,12 +433,15 @@ test('the compact numeric stepper centers its unit and keeps full-size touch tar
     expect(rects.controls.width).toBeLessThanOrEqual(155);
     expect(rects.face.width).toBe(36);
     expect(rects.face.height).toBe(36);
+    const desktopRail = await page.locator('html').evaluate(root => root.dataset.layoutMode === 'desktop' &&
+      matchMedia('(hover: hover) and (pointer: fine) and (forced-colors: none)').matches);
     for (const face of await stepper.locator('.rich-number-step-face').all()) {
       await expect(face).toHaveCSS('border-radius', '50%');
-      await expect(face).toHaveCSS('border-top-width', '1px');
+      await expect(face).toHaveCSS('border-top-width', desktopRail ? '0px' : '1px');
     }
     await expect(stepper.locator('.rich-number-controls')).toHaveCSS('border-top-width', '0px');
-    expect(rects.controls.left - rects.widget.left).toBeCloseTo(rects.widget.right - rects.controls.right, 0);
+    if (desktopRail) expect(rects.widget.right - rects.controls.right).toBeCloseTo(0, 0);
+    else expect(rects.controls.left - rects.widget.left).toBeCloseTo(rects.widget.right - rects.controls.right, 0);
     expect(rects.controls.left - rects.widget.left).toBeGreaterThan(12);
     expect(rects.plus.width).toBeCloseTo(rects.minus.width, 1);
     const leftInset = rects.minus.left - rects.controls.left;

@@ -40,7 +40,6 @@ test('a failed stop shows uncertainty, checks the same run, then stops without s
     await expect(stop).toBeVisible();
     const chatId=new URL(page.url()).searchParams.get('chatId')!;
     const run=app.ctx.db.getActiveRunForChat(account.userId,chatId)!;
-    await expect(page.locator('.assistant-markdown .stream-cursor')).toHaveCount(1);
     const partial = '[' + username.slice(0, 17);
     await expect(page.locator('.assistant-markdown')).toContainText(partial);
     const stopEndpoint='**/api/chats/*/runs/*/cancel';

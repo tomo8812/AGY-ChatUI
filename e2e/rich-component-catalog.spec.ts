@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { RichDocumentV1, RichNode, RichAction } from '../shared/rich-schema';
+import { DECLARATIVE_UI_NODE_TYPES } from '../shared/rich-declarative-parser';
 
 const text=(id:string,content:string):RichNode=>({id,type:'text',content});
 const options=[{value:'a',label:'First'},{value:'b',label:'Second'}];
@@ -67,6 +68,20 @@ const children:RichNode[]=[
 const document:RichDocumentV1={schemaVersion:1,title:'Review checklist',sources:[{id:'source',name:'Measurements'}],
   state:{number:2,entry:'Initial',memo:'Original memo',checked:false,choice:'a',date:'2026-11-04',draft:'Draft',node:''},
   root:{id:'root',type:'stack',direction:'col',children}};
+
+test('the browser catalog includes every declared renderer family', ({}, info) => {
+  test.skip(info.project.name !== 'pc-chromium');
+  const covered = new Set<string>();
+  const visit = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) { for (const child of value) visit(child); return; }
+    const node = value as Record<string, unknown>;
+    if (typeof node.type === 'string' && DECLARATIVE_UI_NODE_TYPES.has(node.type as RichNode['type'])) covered.add(node.type);
+    for (const child of Object.values(node)) visit(child);
+  };
+  visit(document.root);
+  expect([...covered].sort()).toEqual([...DECLARATIVE_UI_NODE_TYPES].sort());
+});
 
 test('browser renders the rich UI node catalog and runs each explicit action',async({page},info)=>{
   test.skip(info.project.name!=='pc-chromium');

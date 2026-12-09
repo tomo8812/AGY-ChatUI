@@ -189,7 +189,7 @@ export async function auditPageLayout(page: Page, options: AuditOptions): Promis
     const groupSelectors = [
       '.header-bar',
       '.header-left',
-      '.header-center',
+      '.chat-shell-header .quota-anchor',
       '.header-right',
       '.modal-head-actions',
       '.pdf-viewer-toolbar',
@@ -204,11 +204,16 @@ export async function auditPageLayout(page: Page, options: AuditOptions): Promis
 
     const strictSingleRowGroups = new Set([
       '.header-left',
-      '.header-center',
+      '.chat-shell-header .quota-anchor',
       '.header-right',
       '.pdf-toolbar-group',
       '.chat-zoom-pill',
     ]);
+
+    // display:contents wrappers have no box; their descendants participate
+    // directly in the parent's layout and still need overlap checks.
+    const boxChildren = (parent: Element): Element[] => Array.from(parent.children).flatMap((child) =>
+      getComputedStyle(child).display === 'contents' ? boxChildren(child) : [child]);
 
     for (const sel of groupSelectors) {
       const containers = Array.from(document.querySelectorAll(sel));
@@ -217,7 +222,7 @@ export async function auditPageLayout(page: Page, options: AuditOptions): Promis
         const cRect = container.getBoundingClientRect();
         if (cRect.right < 0 || cRect.left > vw) continue;
 
-        const children = Array.from(container.children).filter(isVisible);
+        const children = boxChildren(container).filter(isVisible);
         for (let i = 0; i < children.length; i += 1) {
           const a = children[i].getBoundingClientRect();
           for (let j = i + 1; j < children.length; j += 1) {
@@ -234,16 +239,19 @@ export async function auditPageLayout(page: Page, options: AuditOptions): Promis
           }
         }
 
-        if (strictSingleRowGroups.has(sel) && children.length >= 2) {
+        // Positioned menus still participate in the overlap checks above,
+        // but their intentionally separate overlay surface is not a wrapped row.
+        const rowChildren = children.filter(child => !['absolute', 'fixed'].includes(getComputedStyle(child).position));
+        if (strictSingleRowGroups.has(sel) && rowChildren.length >= 2) {
           const firstCenterY =
-            children[0].getBoundingClientRect().top + children[0].getBoundingClientRect().height / 2;
-          for (let i = 1; i < children.length; i += 1) {
-            const r = children[i].getBoundingClientRect();
+            rowChildren[0].getBoundingClientRect().top + rowChildren[0].getBoundingClientRect().height / 2;
+          for (let i = 1; i < rowChildren.length; i += 1) {
+            const r = rowChildren[i].getBoundingClientRect();
             const cy = r.top + r.height / 2;
             if (Math.abs(cy - firstCenterY) > 10) {
               violations.push({
                 rule: 'control-group-alignment',
-                element: `${sel} -> ${describeEl(children[i])}`,
+                element: `${sel} -> ${describeEl(rowChildren[i])}`,
                 detail: `Wrapped onto another row inside single-row group (centerY delta=${Math.round(Math.abs(cy - firstCenterY))}px)`,
               });
             }

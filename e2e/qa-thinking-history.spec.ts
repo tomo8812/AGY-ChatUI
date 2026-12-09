@@ -11,7 +11,7 @@ async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: bo
       app.ctx.db.createMessage({
         id: 'history-user', userId: account.userId, chatId, role: 'user',
         status: 'completed', createdAt: Date.now() - 50,
-        contentText: Array.from({length: 32}, (_, i) => '手順を確認してください ' + (i + 1)).join('\n'),
+        contentText: Array.from({length: 42}, (_, i) => '手順を確認してください ' + (i + 1)).join('\n'),
       });
       app.ctx.db.createMessage({
         id: 'history-assistant', userId: account.userId, chatId, role: 'assistant',

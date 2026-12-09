@@ -171,7 +171,13 @@ test('[R01] progressively updates bar and pie charts without exposing ACP declar
     await expect(charts.first().locator('svg')).not.toContainText('水');
     await gate('revise');
     await expect(charts.first().locator('svg')).toContainText('水');
-    await expect(charts.last()).toContainText('水');
+    // An off-screen heavy chart preserves its last rendered frame and
+    // stops subscribing. Bringing it into view must reveal the new slice
+    // while generation is still paused at the next gate.
+    const pie = charts.last();
+    await pie.scrollIntoViewIfNeeded();
+    await expect(pie.locator('[data-rich-chart-mark="slice"]')).toHaveCount(3);
+    await expect(pie).toContainText('水');
     await expect(charts).toHaveCount(2);
     expect(await charts.first().evaluate((figure, old) => figure === old, chartBefore)).toBe(true);
     await expect(streamButton).toBeVisible();

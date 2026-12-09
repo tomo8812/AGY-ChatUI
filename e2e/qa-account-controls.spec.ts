@@ -1,3 +1,4 @@
+import { openFreshDraft } from './helpers/chatShellActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy, TestApiClient } from '../server/tests/helpers/test-harness.js';
 import type { AgyLoginFlowState, ParsedSessionOptions, QuotaBucket } from '../web/src/types.js';
@@ -137,9 +138,13 @@ test('an unconfirmed all-device logout leaves settings visible and says it did n
     }
     await page.getByRole('button', { name: '設定を開く' }).click();
     const settings = page.getByRole('dialog', { name: '設定', exact: true });
-    await expect(settings.getByRole('region', { name: '表示と通知', exact: true })).toBeVisible();
-    await expect(settings.getByRole('region', { name: 'Antigravity 連携', exact: true })).toBeVisible();
-    await expect(settings.getByRole('region', { name: '診断・バージョン', exact: true })).toBeVisible();
+    for (const name of ['表示と通知', 'Antigravity 連携', '診断・バージョン']) {
+      await settings.getByRole('button', { name, exact: true }).click();
+      await expect(settings.getByRole('region', { name, exact: true })).toBeVisible();
+      const back = settings.getByRole('button', { name: '設定一覧に戻る', exact: true });
+      if (await back.isVisible()) await back.click();
+    }
+    await settings.getByRole('button', { name: 'Webアカウントと端末', exact: true }).click();
     const account = settings.getByRole('region', { name: 'Webアカウントと端末', exact: true });
     await account.getByText(`Web セッション (${username})`, { exact: true }).click();
     await expect(account).toContainText('この端末だけ');
@@ -321,7 +326,7 @@ test('a delayed default-model verification failure stays with the new-chat picke
 
     const failure = '既定のモデルを保存しました。利用できるか確認できませんでした。';
     await expect(page.getByText(failure, { exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: '新しいチャット', exact: true }).click();
+    await openFreshDraft(page);
     await expect(page.locator('.composer-dock').getByRole('alert').getByText(failure, { exact: true })).toBeVisible();
     await expect(page.getByText(failure, { exact: true })).toHaveCount(1);
   } finally {
@@ -575,7 +580,7 @@ test('opening a chat loads its history without reverting a newer config notifica
       if (isMobile) await page.getByRole('button', {name:'メニューを開く',exact:true}).click();
     };
     await openSidebar();
-    await sidebar.locator('.sidebar-new-chat-pill').click();
+    await sidebar.getByRole('button', { name: '新規チャット', exact: true }).click();
     await expect(page).not.toHaveURL(new RegExp(chatId));
     const gate = new Promise<void>(resolve => {release=resolve;});
     let held = false;

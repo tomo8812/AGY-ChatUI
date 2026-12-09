@@ -51,14 +51,22 @@ test('history searches owned titles and Japanese message text and opens the orig
     const trigger = await openViaSidebar(page, hasTouch);
     const dialog = dialogFor(page);
     const query = queryIn(dialog);
-    await expect(dialog.getByRole('status')).toHaveText('最近のチャット');
+    await expect(dialog.getByRole('status')).toHaveText(hasTouch ? 'チャットを検索' : '最近のチャット');
     await expect(dialog.getByRole('button', { name: '検索を閉じる' })).toHaveText('閉じる');
     if (hasTouch) {
       const bounds = (await dialog.boundingBox())!;
-      expect(bounds.x).toBeGreaterThanOrEqual(8);
-      expect(bounds.x + bounds.width).toBeLessThanOrEqual(367);
+      // Mobile search is a full-screen route now. Its controls, not the
+      // dialog frame, keep a tappable gutter inside the handset.
+      expect(bounds.x).toBeCloseTo(0, 0);
+      expect(bounds.width).toBeCloseTo(375, 0);
+      const entry = (await query.boundingBox())!;
+      const close = (await dialog.getByRole('button', { name: '検索を閉じる' }).boundingBox())!;
+      expect(entry.x).toBeGreaterThanOrEqual(8);
+      expect(close.x + close.width).toBeLessThanOrEqual(367);
+      expect(entry.y).toBeGreaterThan(bounds.height * .75);
     }
-    await expect(dialog.getByRole('button', { name: /旅の計画/ })).toBeVisible();
+    if (hasTouch) await expect(dialog.locator('[data-history-result]')).toHaveCount(0);
+    else await expect(dialog.getByRole('button', { name: /旅の計画/ })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
@@ -168,7 +176,7 @@ test('history ignores older search responses and retries a failure without dropp
       await expect(dialog.getByRole('status')).toHaveText('一致するチャットがありません');
       await dialog.getByRole('button', { name: '検索をクリア', exact: true }).click();
       await expect(field).toBeEmpty();
-      await expect(dialog.getByRole('status')).toHaveText('最近のチャット');
+      await expect(dialog.getByRole('status')).toHaveText(hasTouch ? 'チャットを検索' : '最近のチャット');
     } finally { releaseOld(); }
   } finally {
     await app.cleanup();

@@ -57,11 +57,19 @@ for (const mode of ['dark', 'light'] as const) {
       if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
       await page.locator('.sidebar').getByRole('button', { name: '設定を開く', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '設定', exact: true });
-      const theme = dialog.getByRole('button', { name: mode === 'dark' ? 'ダーク' : 'ライト', exact: true });
-      await theme.click();
+      await dialog.getByRole('button', { name: '表示と通知', exact: true }).click();
+      const themeName = mode === 'dark' ? 'ダーク' : 'ライト';
+      const menu = dialog.getByRole('button', { name: /^外観テーマ:/ });
+      await menu.click();
+      await dialog.getByRole('option', { name: themeName, exact: true }).click();
       await expect(page.locator('html')).toHaveAttribute('data-theme', mode);
-      await expect(theme).toHaveAttribute('aria-pressed', 'true');
-      await dialog.getByText('バイブレーション / 触覚フィードバック', { exact: true }).click();
+      await expect(menu).toHaveAccessibleName('外観テーマ: ' + themeName);
+      await menu.click();
+      const theme = dialog.getByRole('option', { name: themeName, exact: true });
+      await expect(theme).toHaveAttribute('aria-selected', 'true');
+      const pickerSurface = await background(dialog.getByRole('listbox', { name: '外観テーマの選択肢' }));
+      expect(contrast(await color(theme), pickerSurface)).toBeGreaterThan(4.5);
+      await theme.press('Escape');
       const setting = dialog.getByRole('switch', { name: '生成停止時に振動でフィードバックする', exact: true });
       const thumb = setting.locator('.toggle-switch-thumb');
       if (await setting.getAttribute('aria-checked') === 'true') await setting.click();
@@ -80,24 +88,56 @@ for (const mode of ['dark', 'light'] as const) {
       expect(contrast(onTrack, onThumb)).toBeGreaterThan(4.5);
       expect(contrast(offTrack, offThumb)).toBeGreaterThan(4.5);
       expect(onTrack).not.toBe(offTrack);
-      expect(contrast(await color(theme), await background(theme))).toBeGreaterThan(4.5);
+      expect(onThumb).toBe(offThumb);
+      const [onR, onG, onB] = onTrack.match(/\d+/g)!.slice(0, 3).map(Number);
+      expect(onG - Math.max(onR, onB)).toBeGreaterThan(25);
       const panelSurface = await background(dialog.locator('.modal-card'));
       const edge = await setting.evaluate(el => getComputedStyle(el).boxShadow.match(/rgba?\([^)]*\)/)?.[0] ?? '');
       expect(contrast(edge, panelSurface)).toBeGreaterThan(3);
+      if (!isMobile && mode === 'dark') {
+        await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+        const systemColors = await setting.evaluate(el => {
+          const colors = ['ButtonFace', 'ButtonText', 'Highlight', 'HighlightText'] as const;
+          const probe = document.createElement('span');
+          probe.style.cssText = 'position:absolute;width:0;height:0;pointer-events:none;forced-color-adjust:none';
+          el.parentElement!.append(probe);
+          try {
+            return Object.fromEntries(colors.map(name => {
+              probe.style.backgroundColor = name;
+              return [name, getComputedStyle(probe).backgroundColor];
+            }));
+          } finally { probe.remove(); }
+        });
+        await setting.press('Space');
+        await expect(setting).toHaveAttribute('aria-checked', 'false');
+        await expect(setting).toHaveCSS('background-color', systemColors.ButtonFace);
+        await expect(thumb).toHaveCSS('background-color', systemColors.ButtonText);
+        await setting.press('Space');
+        await expect(setting).toHaveAttribute('aria-checked', 'true');
+        await expect(setting).toHaveCSS('background-color', systemColors.Highlight);
+        await expect(thumb).toHaveCSS('background-color', systemColors.HighlightText);
+        await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'reduce' });
+      }
+      if (isMobile) await dialog.getByRole('button', { name: '設定一覧に戻る', exact: true }).click();
       await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
       if (isMobile) await page.getByRole('button', { name: 'サイドバーを閉じる', exact: true }).click();
 
       const rich = page.locator('.rich-document');
+      const desktopInline = await rich.evaluate(el => Boolean(el.closest('.rich-inline-block')) &&
+        document.documentElement.dataset.layoutMode === 'desktop' &&
+        matchMedia('(hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference)').matches);
       const richToggle = rich.getByRole('switch', { name: 'プレビュー' });
       await richToggle.click();
       await expect(richToggle).toBeChecked();
-      expect(await background(richToggle)).toBe(onTrack);
-      expect(await richToggle.evaluate(el => getComputedStyle(el, '::before').backgroundColor)).toBe(onThumb);
+      const selectedTrack = await background(richToggle);
+      const selectedMark = await richToggle.evaluate(el => getComputedStyle(el, '::before').backgroundColor);
+      expect(contrast(selectedTrack, selectedMark)).toBeGreaterThan(4.5);
+      expect(selectedTrack).not.toBe(onTrack);
       const checkbox = rich.getByRole('checkbox', { name: '候補を含める' });
       await checkbox.click();
       await expect(checkbox).toBeChecked();
-      expect(await background(checkbox)).toBe(onTrack);
-      expect(await checkbox.evaluate(el => getComputedStyle(el, '::before').borderBottomColor)).toBe(onThumb);
+      expect(await background(checkbox)).toBe(selectedTrack);
+      expect(await checkbox.evaluate(el => getComputedStyle(el, '::before').borderBottomColor)).toBe(selectedMark);
       const radio = rich.getByRole('radio', { name: '優先' });
       await radio.click();
       await expect(radio).toBeChecked();
@@ -107,15 +147,36 @@ for (const mode of ['dark', 'light'] as const) {
       const segment = rich.getByRole('radio', { name: '今回' });
       await segment.click();
       const label = segment.locator('..');
-      expect(contrast(await color(label), await background(label))).toBeGreaterThan(4.5);
+      const segmentSurface = desktopInline && mode === 'dark'
+        ? await label.locator('..').evaluate(el => getComputedStyle(el, '::before').backgroundColor)
+        : await background(label);
+      if (desktopInline && mode === 'dark') expect(segmentSurface).toBe('rgb(42, 42, 42)');
+      expect(contrast(await color(label), segmentSurface)).toBeGreaterThan(4.5);
       expect(await background(rich.locator('.rich-range-fill'))).not.toBe(await background(rich.locator('.rich-range-rail')));
-      expect(await background(rich.locator('.rich-checklist-mark'))).toBe(onTrack);
+      const checklistMark = rich.locator('.rich-checklist-mark');
+      const checklistFill = await background(checklistMark);
+      if (isMobile && mode === 'dark') {
+        // iPhone dark answer checklists deliberately use a neutral completion mark.
+        const channels = checklistFill.match(/\d+/g)!.slice(0, 3);
+        expect(new Set(channels).size).toBe(1);
+        expect(checklistFill).not.toBe(selectedTrack);
+        expect(contrast(checklistFill, await color(checklistMark))).toBeGreaterThan(4.5);
+        await expect(rich.locator('.rich-list-row[data-checked="true"] .rich-list-copy > strong'))
+          .toHaveCSS('text-decoration-line', 'line-through');
+      } else if (desktopInline && mode === 'light') {
+        // The reference desktop checklist uses a neutral mark; standalone
+        // switches and checkboxes above still share the existing blue tone.
+        expect(checklistFill).toBe('rgb(24, 24, 24)');
+        expect(contrast(checklistFill, await color(checklistMark))).toBeGreaterThan(4.5);
+      } else {
+        expect(checklistFill).toBe(selectedTrack);
+      }
       await rich.screenshot({ path: info.outputPath(`answer-${mode}.png`), animations: 'disabled' });
 
       await page.locator('.effort-trigger-btn').click();
       const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
-      expect(await background(effort.locator('.effort-pill-fill'))).toBe(onTrack);
-      expect(await background(effort.locator('.effort-pill-thumb'))).toBe(onThumb);
+      expect(await background(effort.locator('.effort-pill-fill'))).toBe(selectedTrack);
+      expect(await background(effort.locator('.effort-pill-thumb'))).toBe(selectedMark);
       await page.keyboard.press('Escape');
       await expect(effort).toBeHidden();
 
@@ -133,8 +194,8 @@ for (const mode of ['dark', 'light'] as const) {
       const question = page.getByRole('region', { name: 'エージェントからの質問' });
       const indicator = question.getByRole('switch', { name: 'Strictモード' }).locator('.question-choice-indicator');
       await expect(indicator).toBeVisible();
-      expect(await background(indicator)).toBe(onTrack);
-      expect(await color(indicator)).toBe(onThumb);
+      expect(await background(indicator)).toBe(selectedTrack);
+      expect(await color(indicator)).toBe(selectedMark);
       expect(contrast(await color(indicator), await background(indicator))).toBeGreaterThan(4.5);
       if (!isMobile && mode === 'dark') {
         await page.emulateMedia({ forcedColors: 'active' });

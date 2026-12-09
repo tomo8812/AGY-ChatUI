@@ -1,3 +1,4 @@
+import { chatRowAction } from './helpers/chatRowActions';
 import { expect, test, type Locator } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -52,7 +53,7 @@ test('recent chats are easy to reach without pushing Projects out of view, and o
     await expect(sidebar.locator('.chat-item-main[aria-current="page"]')).toHaveCount(1);
     await expect(row(9)).not.toHaveAttribute('aria-current', /.+/);
 
-    const rename = sidebar.getByRole('button', { name: '「会話 8」の名前を変更', exact: true });
+    const rename = await chatRowAction(page, sidebar.locator('.chat-item').filter({has: page.getByRole('button', {name: '会話 8', exact:true})}), '会話 8', 'rename', hasTouch ? 'tap' : 'click');
     await act(rename);
     const editor = sidebar.getByRole('textbox', { name: '新しいチャット名', exact: true });
     await editor.fill('名前を更新した会話');
@@ -83,7 +84,7 @@ test('a chat becoming recent in another tab does not move the active title edito
     if (hasTouch) await page.getByRole('button', { name: 'メニューを開く', exact: true }).tap();
     const recent = page.getByRole('region', { name: '最近のチャット', exact: true });
     await expect(recent.locator('.chat-item-main')).toHaveText(['連絡事項 5','連絡事項 4','連絡事項 3','連絡事項 2']);
-    const rename = recent.getByRole('button', { name: '「連絡事項 2」の名前を変更', exact: true });
+    const rename = await chatRowAction(page, recent.locator('.chat-item').filter({has: page.getByRole('button', {name:'連絡事項 2',exact:true})}), '連絡事項 2', 'rename', hasTouch ? 'tap' : 'click');
     if (hasTouch) await rename.tap(); else await rename.click();
     const editor = recent.getByRole('textbox', { name: '新しいチャット名', exact: true });
     await editor.fill('見直し中の連絡事項');

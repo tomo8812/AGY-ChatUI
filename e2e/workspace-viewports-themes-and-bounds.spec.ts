@@ -1,3 +1,4 @@
+import { openFreshDraft } from './helpers/chatShellActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import crypto from 'node:crypto';
 import { strToU8, zipSync } from 'fflate';
@@ -13,12 +14,15 @@ import { assertNoLayoutViolations, auditContrastWcagAA, formatViolations } from 
 
 const PC_VIEWPORTS = [
   { name: 'PC-1280x720', width: 1280, height: 720 },
+  { name: 'PC-1440x900', width: 1440, height: 900 },
+  { name: 'PC-1600x900', width: 1600, height: 900 },
   { name: 'PC-1920x1080', width: 1920, height: 1080 },
   { name: 'PC-2560x1440', width: 2560, height: 1440 },
 ] as const;
 
 const IPHONE_VIEWPORTS = [
   { name: 'iPhone-375x812', width: 375, height: 812 },
+  { name: 'iPhone-390x844', width: 390, height: 844 },
   { name: 'iPhone-430x932', width: 430, height: 932 },
 ] as const;
 
@@ -101,6 +105,7 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
   test.setTimeout(360_000);
   const isMobileProject = info.project.name === 'iphone-webkit';
   const viewports = isMobileProject ? IPHONE_VIEWPORTS : PC_VIEWPORTS;
+  expect(viewports.length, 'G04 must retain the documented device matrix').toBe(isMobileProject ? 3 : 5);
 
   const server = await createTestServer({ installDocRuntime: 'off' });
   try {
@@ -754,11 +759,8 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
           }
         }
       };
-      const newChatBtn = page.getByRole('button', { name: /新しいチャット|New chat/i }).first();
-      if (await newChatBtn.isVisible()) {
-        await newChatBtn.click();
-        await expect(page.locator('.rich-block-card')).toHaveCount(0, { timeout: 10_000 });
-      }
+      await openFreshDraft(page);
+      await expect(page.locator('.rich-block-card')).toHaveCount(0, { timeout: 10_000 });
       const settledSnap = await measureBrowserMetrics(true);
       if (settledSnap) {
         passSettledMetrics.push(settledSnap);
@@ -852,6 +854,7 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       { filename: 'tone.wav' },
       { filename: 'blob.bin' },
     ];
+    const auditedCombinations = new Set<string>();
 
     for (const fmt of formatChecks) {
       // Open at the tightest viewport for this device class
@@ -866,6 +869,17 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       expect(await page.locator('.viewer-modal').count()).toBe(0);
       if (fmt.viewerKind === 'pdf') {
         await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
+      } else if (fmt.viewerKind === 'image' || fmt.viewerKind === 'svg') {
+        // The dialog mounts before its lazy viewer module; measure the real
+        // decoded preview, not the temporary loading placeholder.
+        const surface = dialog.locator('.viewer-zoom-scroll');
+        await expect(surface).toBeVisible({ timeout: 15_000 });
+        const image = surface.locator('img.media-zoom-img');
+        await expect(image).toBeVisible({ timeout: 15_000 });
+        await expect.poll(
+          () => image.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0),
+          { timeout: 15_000 },
+        ).toBe(true);
       }
 
       for (const vp of viewports) {
@@ -888,12 +902,18 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
             });
             expect(wsContrastViolations, formatViolations(wsContrastViolations)).toEqual([]);
           }
+          auditedCombinations.add(`${fmt.filename} : ${vp.name} : ${theme}`);
         }
       }
 
       await page.keyboard.press('Escape');
       await page.locator('.artifact-workspace').waitFor({ state: 'hidden', timeout: 5_000 });
     }
+    expect(auditedCombinations.size, 'G04 must actually audit every format, viewport, and theme').toBe(isMobileProject ? 84 : 140);
+    await info.attach('g04-completed-layout-combinations', {
+      body: JSON.stringify([...auditedCombinations]),
+      contentType: 'application/json',
+    });
   } finally {
     await server.cleanup();
   }

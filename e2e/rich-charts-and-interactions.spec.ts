@@ -222,7 +222,7 @@ test('keeps two stacked axes selectable and exposes all missing point sources an
   await missing.locator('summary').click();
   await missing.getByRole('button', { name: '次へ' }).click();
   await expect(missing.getByText(/Missing 101.*Updated report.*2026-11-25.*2026-11-26/)).toBeVisible();
-  const editor = page.locator('[data-rich-node-id="draft"]').getByRole('textbox', { name: 'ソース' });
+  const editor = page.locator('[data-rich-node-id="draft"]').getByRole('textbox', { name: 'Draft', exact: true });
   await expect(editor).toContainText('const a = 1;');
   await editor.fill('const b = 2;');
   await expect(page.locator('[data-rich-node-id="echo"]')).toHaveText('const b = 2;');

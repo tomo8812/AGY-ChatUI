@@ -367,7 +367,13 @@ for (const vp of VIEWPORTS) {
     await page.getByRole('button', { name: 'Appendix Section' }).click();
     await expect(page.locator('[data-word-block="95"]')).toBeInViewport();
     await expect(page.locator('[data-word-block="0"]')).toHaveCount(0);
-    await page.locator('.viewer-zoom-scroll').evaluate(el=>{el.scrollTop=0});
+    const docScroll = page.locator('.viewer-zoom-scroll');
+    // Mobile WebKit's driver does not emit wheel gestures. Let the real
+    // heading reveal settle past its frame budget before scrolling back.
+    await docScroll.evaluate(async element => {
+      for (let i = 0; i < 10; i++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      element.scrollTop = 0;
+    });
     await expect(page.locator('[data-word-block="0"]')).toBeInViewport();
     await expect(page.locator('[data-word-block="95"]')).toHaveClass(/selected/);
     await assertNoHorizontalOverflow(page);

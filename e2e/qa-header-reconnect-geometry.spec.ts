@@ -12,7 +12,11 @@ test('reconnecting with a known quota does not obscure existing iPhone header ac
      resetAt:new Date(Date.now()+60000).toISOString(),status:'ok'},
    ],rawSummary:null,errorMessage:null,
   }}}));
-  await page.routeWebSocket(url=>url.pathname==='/api/ws',ws=>ws.close({code:1001,reason:'offline test'}));
+  let allowReconnect = false;
+  await page.routeWebSocket(url=>url.pathname==='/api/ws',ws=>{
+   if (allowReconnect) ws.connectToServer();
+   else void ws.close({code:1001,reason:'offline test'});
+  });
   await page.goto(app.baseUrl);
   await page.getByLabel('ユーザー名').fill('header_geo');
   await page.getByLabel('パスワード').fill('password123');
@@ -25,20 +29,43 @@ test('reconnecting with a known quota does not obscure existing iPhone header ac
   await expect(popover).toContainText('72%');
   await page.keyboard.press('Escape');
   await expect(quota).toContainText('72%');
-  for (const width of [375,390,430]) {
+  for (const width of [320,375,390,430]) {
    await page.setViewportSize({width,height:812});
    const z=await header.evaluate(root=>{
-    const geom=(selector:string)=>{const b=root.querySelector(selector)!.getBoundingClientRect();return {left:b.left,right:b.right};};
-    const l=geom('.header-left'),r=geom('.header-right'),c=geom('.header-center'),q=geom('.quota-anchor');
-    const mini=getComputedStyle(root.querySelector('.pill-mini-bar')!).display;
-    return {opLeft:c.left-l.right,opRight:r.left-q.right,mini};
+    const geom=(selector:string)=>root.querySelector(selector)!.getBoundingClientRect();
+    const l=geom('.header-left'),q=geom('.quota-anchor'),s=geom('.sync-badge');
+    const buttons = ['.quota-anchor > button', '.header-chat-tools-trigger'].map(selector => root.querySelector(selector)!);
+    const c=buttons[1].getBoundingClientRect();
+    const transcript=root.parentElement!.querySelector('.messages-scroll')!.getBoundingClientRect();
+    const hit = buttons.map(button => {
+      const area=button.getBoundingClientRect();
+      return button.contains(root.ownerDocument.elementFromPoint(area.x + area.width/2, area.y + area.height/2));
+    });
+    return {opLeft:q.left-l.right,opRight:c.left-q.right,mini:root.querySelector('.pill-mini-bar') !== null,hit,
+     statusHits:[s.left-l.right,q.left-s.right], statusHeight:s.height,
+     statusInsideRow:s.top>=Math.min(l.top,q.top)-1 && s.bottom<=Math.max(l.bottom,q.bottom)+1,
+     statusBottom:s.bottom,headerBottom:root.getBoundingClientRect().bottom,transcriptTop:transcript.top};
    });
    expect(z.opLeft).toBeGreaterThanOrEqual(0);
    expect(z.opRight).toBeGreaterThanOrEqual(0);
-   expect(z.mini).toBe('none');
+   expect(z.mini).toBe(false);
+   expect(z.hit).toEqual([true,true]);
+   expect(z.statusHeight).toBeGreaterThan(0);
+   expect(z.statusInsideRow).toBe(true);
+   expect(z.statusHits[0]).toBeGreaterThanOrEqual(0);
+   expect(z.statusHits[1]).toBeGreaterThanOrEqual(0);
+   expect(z.statusBottom).toBeLessThanOrEqual(z.headerBottom + 1);
+   expect(z.statusBottom).toBeLessThanOrEqual(z.transcriptTop + 1);
   }
   await page.setViewportSize({width:375,height:812});
   await header.screenshot({path:info.outputPath('header-quota-reconnect.png'),scale:'css'});
+  const offlineHeight = (await header.boundingBox())!.height;
+  const quotaY = (await quota.boundingBox())!.y;
+  allowReconnect = true;
+  await expect(header.locator('.sync-badge')).toHaveCount(0,{timeout:30_000});
+  expect((await header.boundingBox())!.height).toBeCloseTo(offlineHeight,0);
+  expect((await quota.boundingBox())!.y).toBeCloseTo(quotaY,0);
+  await expect(quota).toContainText('72%');
   const nav=header.getByRole('button',{name:'メニューを開く'});
   await nav.tap();
   await expect(page.getByRole('button',{name:'履歴を検索',exact:true})).toBeVisible();

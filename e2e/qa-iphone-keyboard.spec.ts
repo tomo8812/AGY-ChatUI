@@ -76,12 +76,23 @@ test('iPhone composer follows the panned keyboard viewport, keeps Return as newl
     await expect(input).toBeFocused();
     await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
     await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(full, 0);
+    await setVisibleViewport(page, full - 60, 14);
+    await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+    await expect.poll(async () => (await geometry(page)).top).toBeCloseTo(14, 0);
+    await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(full - 46, 0);
     await page.keyboard.insertText('最初の行');
     await setVisibleViewport(page, compact, top);
     await expect(root).toHaveAttribute('data-keyboard-open', 'true');
     await expect.poll(async () => (await geometry(page)).top).toBeCloseTo(top, 0);
     await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(top + compact, 0);
     expect((await geometry(page)).sendBottom).toBeLessThanOrEqual(top + compact);
+    // Kana candidate strip and caret panning can change height and origin
+    // in the same physical keyboard session.
+    for (const [height, offset] of [[380, 48], [420, 68]]) {
+      await setVisibleViewport(page, height, offset);
+      await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(height + offset, 0);
+      expect((await geometry(page)).sendBottom).toBeLessThanOrEqual(height + offset);
+    }
 
     await input.press('Enter');
     await page.keyboard.insertText('次の行');
@@ -94,8 +105,23 @@ test('iPhone composer follows the panned keyboard viewport, keeps Return as newl
     await page.waitForTimeout(100);
     await expect(root).toHaveAttribute('data-keyboard-open', 'true');
     await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(top + compact, 0);
+    let sendBottom = (await geometry(page)).sendBottom!;
+    const firstSendBottom = sendBottom;
+    for (const [height, offset] of [[full - 210, 33], [full - 95, 10], [full - 38, 0], [full - 10, 0]]) {
+      await setVisibleViewport(page, height, offset);
+      await expect(root).toHaveAttribute('data-keyboard-open', 'true');
+      await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(height + offset, 0);
+      const actual = (await geometry(page)).sendBottom!;
+      // The last movement can be taken up by the bottom navigation.
+      // The composer may settle, but it must never move backwards.
+      expect(actual).toBeGreaterThanOrEqual(sendBottom);
+      expect(actual).toBeLessThanOrEqual(height + offset);
+      sendBottom = actual;
+    }
+    expect(sendBottom).toBeGreaterThan(firstSendBottom + 140);
     await setVisibleViewport(page, full, 0);
     await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+    expect(Math.abs((await geometry(page)).sendBottom! - sendBottom)).toBeLessThanOrEqual(4);
     await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(full, 0);
     await expect(input).toHaveValue('最初の行\n次の行');
 
@@ -111,6 +137,49 @@ test('iPhone composer follows the panned keyboard viewport, keeps Return as newl
     await setVisibleViewport(page, full, 0);
     await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
     await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(full, 0);
+  });
+});
+
+test('attachment commands stay visible and operable above a panned iPhone keyboard', async ({ page }, info) => {
+  test.skip(info.project.name !== 'iphone-webkit', 'Uses iPhone touch events with modeled VisualViewport keyboard signals.');
+  await installViewportSignal(page);
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await withChat(page, async (app, userId) => {
+    const input = composer(page);
+    const original = '日本語の下書きを保つ';
+    await input.fill(original);
+    await input.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(2, 6, 'backward'));
+    const root = page.locator('html');
+    const attach = page.getByRole('button', { name: '添付とスキル', exact: true });
+    const panel = page.getByRole('group', { name: '添付とスキル', exact: true });
+    const fixedViewport = { height: 310, top: 54 };
+    await setVisibleViewport(page, fixedViewport.height, fixedViewport.top);
+    await expect(root).toHaveAttribute('data-keyboard-open', 'true');
+    await attach.tap();
+    const frame = await panel.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      const rows = [...node.querySelectorAll('button')].map(row => {
+        const rect = row.getBoundingClientRect();
+        return { height: rect.height, hit: row.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) };
+      });
+      return { top: box.top, bottom: box.bottom, width: box.width, rows };
+    });
+    expect(frame.top).toBeGreaterThanOrEqual(fixedViewport.top);
+    expect(frame.bottom).toBeLessThanOrEqual(fixedViewport.top + fixedViewport.height);
+    expect(frame.width).toBe(278);
+    expect(frame.rows).toHaveLength(3);
+    expect(frame.rows.every(row => row.height >= 44 && row.hit)).toBe(true);
+    const file = page.waitForEvent('filechooser');
+    await panel.getByRole('button', { name: 'ファイルを添付', exact: true }).tap();
+    await (await file).setFiles([]);
+    await expect(panel).toHaveCount(0);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(original);
+    expect(await input.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd, node.selectionDirection]))
+      .toEqual([2, 6, 'backward']);
+    expect(app.ctx.db.listChats(userId)).toHaveLength(0);
+    await info.attach('attachment-with-keyboard-frame', { body: JSON.stringify(frame), contentType: 'application/json' });
+    await page.screenshot({ path: info.outputPath('attachment-keyboard-return.png') });
   });
 });
 
@@ -248,7 +317,8 @@ for (const position of ['history', 'tail'] as const) {
       await field.press('Enter');
       await page.keyboard.insertText('次の行');
       await expect(field).toHaveValue('入力中\n次の行');
-      await expect(composer(page)).toHaveValue('');
+      await expect(page.locator('.composer-dock')).toBeHidden();
+      await expect(page.locator('.composer-box textarea')).toHaveValue('');
       expect(app.ctx.db.listMessages(userId, chatId)).toHaveLength(11 + afterCount);
 
       await field.blur();
@@ -289,7 +359,14 @@ test('reconnecting while the iPhone keyboard is open keeps unsent text, attachme
     const input = composer(page);
     const scroller = page.locator('.messages-scroll');
     const readY = () => scroller.evaluate(el => el.scrollTop);
-    await scroller.evaluate(el => el.scrollTo(0, Math.max(0, el.scrollTop - 160)));
+    // This test starts with history already laid out and a genuine departure
+    // from the tail. Scrolling before initial tail-follow ran could read zero
+    // and never create a reader position in the first place.
+    await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThanOrEqual(3);
+    await expect.poll(readY).toBeGreaterThan(160);
+    await scroller.evaluate(el => el.scrollTo(0, el.scrollTop - 160));
+    await expect(page.getByRole('button', { name: '最新へ', exact: true })).toBeVisible();
     const anchor = await readY();
     await input.tap();
     await page.keyboard.insertText(marker);
@@ -394,5 +471,242 @@ test('typing in a previous answer stays anchored during a new stream and returns
     await expect(composer(page)).toHaveValue('');
     await expect(field).toHaveValue('動作確認\nメモを保持');
     expect(app.ctx.db.listMessages(userId, chatId)).toHaveLength(12);
+  });
+});
+
+for (const sameFrame of [false, true]) test(
+  'dismissing iPhone input during keyboard opening without a snap (' + (sameFrame ? 'resize and blur in one frame' : 'after visible movement') + ')',
+  async ({ page }, info) => {
+  test.skip(info.project.name !== 'iphone-webkit', 'iPhone visual viewport and touch');
+  await installViewportSignal(page);
+  await withChat(page, async () => {
+    const full = await page.evaluate(() => window.innerHeight);
+    const input = composer(page);
+    const root = page.locator('html');
+    // The browser chrome can change with no text input or keyboard.
+    await setVisibleViewport(page, full - 56, 0);
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await expect(root).not.toHaveAttribute('data-viewport-pinned', 'true');
+    await setVisibleViewport(page, full, 0);
+    await input.tap();
+    await expect(input).toBeFocused();
+    if (sameFrame) {
+      await input.evaluate((el, height) => {
+        const detail = { height, top: 14 };
+        window.dispatchEvent(new CustomEvent('qa-visible-viewport', { detail }));
+        (el as HTMLElement).blur();
+      }, full - 88);
+    } else {
+      for (const [drop, offset] of [[26, 7], [88, 14]]) {
+        await setVisibleViewport(page, full - drop, offset);
+        await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(full - drop + offset, 0);
+        await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+      }
+      await input.blur();
+    }
+    const frames = await page.evaluate(async () => {
+      const dock = document.querySelector('.composer-dock')!;
+      const positions: number[] = [];
+      for (let i = 0; i < 7; i++) {
+        await new Promise<void>(done => requestAnimationFrame(() => done()));
+        positions.push(dock.getBoundingClientRect().bottom);
+      }
+      return positions;
+    });
+    await info.attach('first-seven-unfocused-frames', { body: JSON.stringify({ full, expected: full - 74, frames }), contentType: 'application/json' });
+    expect(Math.max(...frames.map(y => Math.abs(y - (full - 74))))).toBeLessThanOrEqual(1);
+    await expect(root).toHaveAttribute('data-viewport-pinned', 'true');
+    await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+    for (const [drop, offset] of [[43, 10], [10, 0], [0, 0]]) {
+      await setVisibleViewport(page, full - drop, offset);
+      await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(full - drop + offset, 0);
+    }
+    await expect(root).not.toHaveAttribute('data-viewport-pinned', 'true');
+    await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+  });
+});
+
+test('iPhone browser chrome resizing visual and layout together does not leave the bottom navigation hidden after blur', async ({ page }, info) => {
+  test.skip(info.project.name !== 'iphone-webkit', 'iPhone visual viewport and touch');
+  await withChat(page, async () => {
+    const root = page.locator('html');
+    const input = composer(page);
+    const navigation = page.locator('.ios-workspace-bar');
+    const original = page.viewportSize()!;
+    await expect(navigation).toBeVisible();
+    await input.tap();
+    await expect(input).toBeFocused();
+    await page.setViewportSize({ width: original.width, height: original.height - 56 });
+    await expect.poll(() => page.evaluate(() => ({
+      layout: window.innerHeight, visual: Math.round(window.visualViewport!.height),
+    }))).toEqual({ layout: original.height - 56, visual: original.height - 56 });
+    // Let a focused frame observe the new matching measurements before blur.
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await input.blur();
+    await expect(root).not.toHaveAttribute('data-viewport-pinned', 'true');
+    await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+    await expect(navigation).toBeVisible();
+    await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(original.height - 56, 0);
+  });
+});
+
+test('a confirmed answer-local keyboard yields the dock without losing either editor or the selected file', async ({ page }, info) => {
+  test.skip(info.project.name !== 'iphone-webkit', 'Portrait iPhone geometry; visual viewport/keyboard is emulated');
+  await installViewportSignal(page);
+  await withChat(page, async (app, userId, client) => {
+    const made = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: '回答だけを編集する' });
+    expect(made.status).toBe(201);
+    const chatId = made.data.chat.id;
+    const other = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: '移動先の確認' });
+    expect(other.status).toBe(201);
+    const otherId = other.data.chat.id;
+    app.ctx.db.createMessage({ userId, chatId: otherId, id: 'other-visible-row', role: 'assistant',
+      status: 'completed', contentText: 'こちらには回答のメモ欄がありません。' });
+    const now = Date.now();
+    for (let i = 0; i < 25; i++) {
+      app.ctx.db.createMessage({ userId, chatId, id: 'memo-line-' + i, role: i === 9 ? 'assistant' : 'user', status: 'completed',
+        contentText: i === 9 ? '<ui state={{note:""}}><ui:textarea bind="note" label="回答だけのメモ" /></ui>'
+          : `資料 ${i}。読んでいた場所を閉じたあとにも確かめます。`, createdAt: now + i });
+    }
+    await page.goto(app.baseUrl + '/?chatId=' + chatId);
+    const field = page.getByRole('textbox', { name: '回答だけのメモ', exact: true });
+    const visibleComposer = composer(page);
+    const draftDom = page.locator('.composer-box textarea');
+    const dock = page.locator('.composer-dock');
+    const root = page.locator('html');
+    const scroller = page.locator('.messages-scroll');
+    const before = app.ctx.db.listMessages(userId, chatId).length;
+    await expect(field).toBeAttached();
+    await visibleComposer.fill('グローバルな未送信メモ');
+    await page.locator('.composer-box input[type=file]').setInputFiles({
+      name: '送らない資料.txt', mimeType: 'text/plain', buffer: Buffer.from('編集の試験用です。'),
+    });
+    const chip = page.getByRole('button', { name: '送らない資料.txt を添付から除外', exact: true });
+    await expect(chip).toBeVisible();
+    await visibleComposer.blur();
+    const full = await page.evaluate(() => window.innerHeight);
+    await field.evaluate(el => {
+      const rail = el.closest('.messages-scroll')!;
+      rail.scrollBy(0, el.getBoundingClientRect().top - rail.getBoundingClientRect().top - 88);
+    });
+    await expect(field).toBeInViewport();
+    await field.tap();
+    await expect(field).toBeFocused();
+    const anchor = await scroller.evaluate(el => el.scrollTop);
+    const sameNodes = () => page.evaluate(() => {
+      const w = window as Window & { qaDock?: Element | null; qaMemo?: Element | null };
+      return w.qaDock === document.querySelector('.composer-box textarea')
+        && w.qaMemo === document.querySelector('.rich-document textarea');
+    });
+    await page.evaluate(() => {
+      const w = window as Window & { qaDock?: Element | null; qaMemo?: Element | null };
+      w.qaDock = document.querySelector('.composer-box textarea');
+      w.qaMemo = document.activeElement;
+    });
+    // A modest viewport change can simply be browser chrome. Don't hide
+    // the global dock before the existing hook detects the keyboard.
+    await setVisibleViewport(page, full - 70, 12);
+    await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+    await expect(dock).toBeVisible();
+    // A resize and tap-away can arrive in one frame before a session was
+    // ever confirmed. This must not paint a hidden-dock frame.
+    await field.evaluate((el, height) => {
+      window.dispatchEvent(new CustomEvent('qa-visible-viewport', { detail: { height, top: 15 } }));
+      (el as HTMLTextAreaElement).blur();
+    }, full - 150);
+    await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+    await expect(dock).toBeVisible();
+    await setVisibleViewport(page, full, 0);
+    await expect(root).not.toHaveAttribute('data-viewport-pinned', 'true');
+    await field.tap();
+    await expect(field).toBeFocused();
+    await setVisibleViewport(page, 418, 55);
+    await expect(root).toHaveAttribute('data-keyboard-open', 'true');
+    const confirmed = await dock.evaluate(el => ({
+      display: getComputedStyle(el).display, rects: el.getClientRects().length,
+      renderedHeight: el.getBoundingClientRect().height,
+    }));
+    await info.attach('confirmed-answer-keyboard-dock', { body: JSON.stringify(confirmed), contentType: 'application/json' });
+    await expect(dock).toBeHidden();
+    expect(confirmed.rects).toBe(0);
+    await page.screenshot({ path: info.outputPath('confirmed-inline-keyboard.png'), scale: 'css' });
+    await expect(visibleComposer).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '送信', exact: true })).toHaveCount(0);
+    await expect(draftDom).toHaveValue('グローバルな未送信メモ');
+    await expect(field).toBeFocused();
+    await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeCloseTo(anchor, 0);
+
+    await page.keyboard.insertText('今日のメモ');
+    await field.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(1, 3));
+    await setVisibleViewport(page, 394, 62);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('今日のメモ');
+    await expect.poll(() => field.evaluate(el => [(el as HTMLTextAreaElement).selectionStart,
+      (el as HTMLTextAreaElement).selectionEnd])).toEqual([1, 3]);
+    await expect(dock).toBeHidden();
+    // Capture the actual rendered dock on successive frames after blur.
+    // No frame in the confirmed session can briefly bring it back.
+    const observer = await page.evaluateHandle(() => {
+      const dock = document.querySelector('.composer-dock')!;
+      const root = document.documentElement;
+      const frames: Array<{ keyboard: boolean; dockRects: number }> = [];
+      let id = 0;
+      const sample = () => {
+        frames.push({ keyboard: root.dataset.keyboardOpen === 'true', dockRects: dock.getClientRects().length });
+        id = requestAnimationFrame(sample);
+      };
+      id = requestAnimationFrame(sample);
+      return () => { cancelAnimationFrame(id); return frames; };
+    });
+    // Focusout before restoration must not insert the full dock during the
+    // still-contracted keyboard dismissal frames.
+    await field.blur();
+    await setVisibleViewport(page, full - 54, 8);
+    await expect(root).toHaveAttribute('data-keyboard-open', 'true');
+    await expect(dock).toBeHidden();
+    await setVisibleViewport(page, full, 0);
+    await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+    await expect(dock).toBeVisible();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    const frames = await observer.evaluate(stop => stop());
+    await observer.dispose();
+    await info.attach('inline-keyboard-dock-release-frames', {
+      body: JSON.stringify(frames), contentType: 'application/json',
+    });
+    expect(frames.filter(f => f.keyboard).length).toBeGreaterThanOrEqual(2);
+    expect(frames.every(f => f.dockRects === (f.keyboard ? 0 : 1))).toBe(true);
+    await expect(visibleComposer).toHaveValue('グローバルな未送信メモ');
+    await expect(chip).toBeVisible();
+    await expect(field).toHaveValue('今日のメモ');
+    expect(await sameNodes()).toBe(true);
+    await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeCloseTo(anchor, 0);
+    expect(app.ctx.db.listMessages(userId, chatId)).toHaveLength(before);
+
+    // Real drawer/route navigation while the visible viewport is still
+    // contracted: only the source rail has an owner marker, never the new one.
+    await field.tap();
+    await setVisibleViewport(page, 418, 55);
+    await expect(dock).toBeHidden();
+    await expect(field).toHaveAttribute('data-inline-answer-keyboard', 'true');
+    await page.getByRole('button', { name: 'メニューを開く', exact: true }).tap();
+    await page.locator('#main-sidebar').getByRole('button', { name: '移動先の確認', exact: true }).tap();
+    await expect(page.getByText('こちらには回答のメモ欄がありません。', { exact: true })).toBeVisible();
+    await expect(root).toHaveAttribute('data-keyboard-open', 'true');
+    await expect(field).toHaveCount(0);
+    await expect(dock).toBeVisible();
+    await expect(visibleComposer).toHaveValue('');
+    expect(app.ctx.db.listMessages(userId, chatId)).toHaveLength(before);
+    expect(app.ctx.db.listMessages(userId, otherId)).toHaveLength(1);
+    await setVisibleViewport(page, full, 0);
+    await expect(root).not.toHaveAttribute('data-keyboard-open', 'true');
+    await page.getByRole('button', { name: 'メニューを開く', exact: true }).tap();
+    await page.locator('#main-sidebar').getByRole('button', { name: '回答だけを編集する', exact: true }).tap();
+    await expect(visibleComposer).toHaveValue('グローバルな未送信メモ');
+    await expect(chip).toBeVisible();
+    // Explicit chat navigation remounts the rich renderer. View-local answer
+    // edits are guarded above, across keyboard close while the same node is
+    // mounted; this navigation check is for durable chat drafts/attachments.
+    await expect(field).toBeAttached();
+    expect(app.ctx.db.listMessages(userId, chatId)).toHaveLength(before);
   });
 });

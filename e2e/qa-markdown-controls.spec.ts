@@ -330,7 +330,7 @@ test('stopping an incomplete chart never reveals its multiline source, including
     world.seed(id, intro + partial, 'streaming');
     await openChat(page, world.baseUrl, world.chatId);
     const answer = page.locator('.assistant-markdown');
-    await expect(answer.locator('[data-rich-pending]')).toBeVisible();
+    await expect(answer.locator('[data-rich-pending]')).toBeAttached();
     await expect(answer).not.toContainText('categories=');
     world.update(id, intro + partial, 'cancelled');
     await expect(answer.locator('[data-rich-fallback]')).toBeVisible();
@@ -344,13 +344,14 @@ test('stopping an incomplete chart never reveals its multiline source, including
     await introText.scrollIntoViewIfNeeded();
     const origin = (await introText.boundingBox())!;
     await introText.dispatchEvent('pointerdown', {
-      pointerId: 41, pointerType: 'touch', clientX: origin.x + 18, clientY: origin.y + 5, bubbles: true,
+      pointerId: 41, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: origin.x + 18, clientY: origin.y + 5, bubbles: true,
     });
     const menu = page.getByRole('menu', { name: 'メッセージ操作' });
-    await expect(menu).toBeVisible();
-    await menu.getByRole('menuitem', { name: 'コピーする' }).click();
-    const copiedFromMenu = await page.evaluate(() => (window as unknown as { qaCopiedAnswer: { text: string } }).qaCopiedAnswer.text);
-    expect(copiedFromMenu).toBe(clipboard);
+    await page.waitForTimeout(550);
+    await expect(menu).toHaveCount(0);
+    await introText.dispatchEvent('pointerup', { pointerId: 41, pointerType: 'touch', bubbles: true });
+    const copiedByHold = await page.evaluate(() => (window as unknown as { qaCopiedAnswer: { text: string } }).qaCopiedAnswer.text);
+    expect(copiedByHold).toBe('');
     await page.reload();
     await expect(answer.locator('[data-rich-fallback]')).toBeVisible();
     await expect(answer).not.toContainText('categories=');
@@ -359,8 +360,17 @@ test('stopping an incomplete chart never reveals its multiline source, including
 
 test('Mermaid streams only after its own fence and zooms the diagram without scaling the controls', async ({ page }, info) => {
   if (info.project.name === 'iphone-webkit') await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ colorScheme: 'dark' });
   const world = await setup();
+  let releaseRenderer!: () => void;
+  let rendererRequested = false;
+  const hold = new Promise<void>(resolve => { releaseRenderer = resolve; });
   try {
+    await page.route(/\/assets\/mermaid\.core-[^/]+\.js$/, async route => {
+      rendererRequested = true;
+      await hold;
+      await route.continue();
+    });
     await page.addInitScript(() => {
       const state: ClipboardFixture = { mode: 'normal', writes: [] };
       Object.defineProperty(window, 'qaClipboard', { value: state });
@@ -373,23 +383,52 @@ test('Mermaid streams only after its own fence and zooms the diagram without sca
     const partial = fence + 'mermaid\nflowchart LR\nA[開始] --> B[終了]\n';
     const id = 'mermaid-pending-test';
     world.seed(id, '説明。\n\n' + partial, 'streaming');
-    await openChat(page, world.baseUrl, world.chatId);
+    await page.context().addCookies(world.client.cookieHeader.split('; ').map(cookie => {
+      const separator = cookie.indexOf('=');
+      return { name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: world.baseUrl };
+    }));
+    await page.goto(world.baseUrl + '/?chatId=' + world.chatId);
     const card = page.locator('.mermaid-card');
-    await expect(card.getByRole('status')).toHaveText('図の内容を生成中…');
-    await expect(card.locator('.mermaid-svg-wrap svg, pre')).toHaveCount(0);
+    await expect(card.getByText('Mermaid 図', { exact: true })).toBeVisible();
+    const pending = card.getByRole('status');
+    await expect(pending).toHaveText('図の内容を受信中');
+    await expect(pending).toHaveCSS('clip-path', 'inset(50%)');
+    await expect(card.locator('.mermaid-first-paint, .mermaid-svg-wrap svg, pre')).toHaveCount(0);
+    expect(rendererRequested).toBe(false);
     await expect(card.getByRole('button', { name: /ソース|コピー/ })).toHaveCount(0);
     world.update(id, '説明。\n\n' + partial + fence + '\n\n後続の回答を生成中です。', 'streaming');
+    await expect.poll(() => rendererRequested).toBe(true);
+    const loader = card.locator('.mermaid-first-paint');
+    const spinner = loader.locator('.mermaid-first-paint-spinner');
+    await expect(loader).toBeVisible();
+    await expect(loader.getByText('図を描画中', { exact: true })).toHaveCSS('clip-path', 'inset(50%)');
+    await expect(spinner).toBeVisible();
+    await expect(spinner).toHaveAttribute('aria-hidden', 'true');
+    const shellBox = (await loader.boundingBox())!;
+    const spinnerBox = (await spinner.boundingBox())!;
+    expect(shellBox.height).toBeLessThanOrEqual(48);
+    await expect(spinner).toHaveCSS('width', '14px');
+    await expect(spinner).toHaveCSS('height', '14px');
+    expect(spinnerBox.x + spinnerBox.width / 2).toBeCloseTo(shellBox.x + shellBox.width / 2, 0);
+    expect(spinnerBox.y + spinnerBox.height / 2).toBeCloseTo(shellBox.y + shellBox.height / 2, 0);
+    await expect(card.locator('pre')).toBeHidden();
+    await card.screenshot({ path: info.outputPath('mermaid-closed-fence-loader.png'), animations: 'disabled' });
+    releaseRenderer();
     const svg = card.locator('.mermaid-svg-wrap svg');
     await expect(svg.locator('text').filter({hasText:'終了'}).first()).toBeVisible();
     await expect(svg.locator('text').filter({hasText:'開始'}).first()).toBeVisible();
     await expect(svg.locator('foreignObject')).toHaveCount(0);
+    await expect(loader).toHaveCount(0);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     const zoom = card.locator('[data-viewer-zoom-surface]');
     const copy = card.getByRole('button',{name:'コピー',exact:true});
-    const toolbarWidth=(await copy.boundingBox())!.width;
+    await expect(copy).toHaveCount(0);
+    const sourceControl = card.getByRole('button', { name: 'ソース', exact: true });
+    const toolbarWidth=(await sourceControl.boundingBox())!.width;
     const toolbar = card.getByRole('group', { name: '図の操作', exact: true });
     await expect(toolbar).toHaveCount(1);
     const zoomIn = toolbar.getByRole('button', { name: '拡大', exact: true });
-    const controls = await Promise.all(['ソース', 'コピー', '幅に合わせる', '縮小', '拡大'].map(name =>
+    const controls = await Promise.all(['ソース', '幅に合わせる', '縮小', '拡大'].map(name =>
       toolbar.getByRole('button', { name, exact: true }).boundingBox()));
     const top = controls[0]!.y;
     for (const control of controls) {
@@ -403,7 +442,7 @@ test('Mermaid streams only after its own fence and zooms the diagram without sca
     }
     await zoomIn.click();
     await expect.poll(async()=>Number(await zoom.getAttribute('data-zoom-scale'))).toBeGreaterThan(100);
-    expect((await copy.boundingBox())!.width).toBeCloseTo(toolbarWidth,0);
+    expect((await sourceControl.boundingBox())!.width).toBeCloseTo(toolbarWidth,0);
     const left = await zoom.evaluate(el => {
       el.scrollLeft = Math.min(30, el.scrollWidth - el.clientWidth);
       return el.scrollLeft;
@@ -411,7 +450,7 @@ test('Mermaid streams only after its own fence and zooms the diagram without sca
     expect(left).toBeGreaterThan(0);
     await card.getByRole('button',{name:'ソース',exact:true}).click();
     await expect(card.locator('pre')).toContainText('A[開始] --> B[終了]');
-    await expect(copy).toBeVisible();
+    await expect(copy).toHaveCount(0);
     await expect(zoomIn).toBeHidden();
     await card.getByRole('button',{name:'図を表示',exact:true}).click();
     await expect(svg).toBeVisible();
@@ -434,7 +473,21 @@ test('Mermaid streams only after its own fence and zooms the diagram without sca
     await expect(svg).toBeVisible();
     await expect(card.getByRole('button', { name: 'ソース', exact: true })).toBeVisible();
     await expect(card.locator('pre')).toBeHidden();
-  } finally { await world.cleanup(); }
+    await expect(copy).toBeVisible();
+    const full = card.getByRole('button', { name: '図を全画面表示', exact: true });
+    if (info.project.name === 'iphone-webkit') await full.tap();
+    else await full.click();
+    const dialog = page.getByRole('dialog', { name: 'Mermaid 図の全画面表示' });
+    await expect(dialog.locator('.mermaid-svg-wrap svg')).toBeVisible();
+    const exit = dialog.getByRole('button', { name: '全画面を閉じる', exact: true });
+    if (info.project.name === 'iphone-webkit') await exit.tap();
+    else await exit.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(svg).toBeVisible();
+  } finally {
+    releaseRenderer();
+    await world.cleanup();
+  }
 });
 
 test('declarative Mermaid has readable labels in both themes without relaxing SVG sanitization', async ({page}, info) => {
@@ -714,7 +767,15 @@ test('answer figures center within their own column without centering their text
 
 test('whole-answer copy explains blocked clipboard and supports retry without exposing the widget source', async ({ page }, info) => {
   const world = await setup();
+  let releaseInline!: () => void;
+  const inlineGate = new Promise<void>(resolve => { releaseInline = resolve; });
   try {
+    // Prove copy remains available while the unrelated widget is still
+    // waiting on its lazy chunk. Both live-region roles may coexist.
+    await page.route(/\/assets\/RichInlineBlock-[^/]+\.js$/, async route => {
+      await inlineGate;
+      await route.continue();
+    });
     await page.addInitScript(() => {
       const state: ClipboardFixture = { mode: 'deny', writes: [] };
       Object.defineProperty(window, 'qaAnswerClipboard', { value: state });
@@ -728,7 +789,11 @@ test('whole-answer copy explains blocked clipboard and supports retry without ex
     });
     world.seed('whole-answer-clipboard', '前の説明です。\n\n<ui:stat label="件数" value={3} />\n\n後の説明です。');
     await openChat(page, world.baseUrl, world.chatId);
-    const copy = page.getByRole('button', { name: '回答をコピー', exact: true });
+    const answer = page.locator('.msg-row.assistant');
+    const loading = answer.getByRole('status').filter({ hasText: '表示を読み込み中' });
+    await expect(loading).toBeAttached();
+    await expect(loading).toHaveCSS('clip-path', 'inset(50%)');
+    const copy = answer.getByRole('button', { name: '回答をコピー', exact: true });
     const activate = async () => {
       if (info.project.name === 'iphone-webkit') {
         await copy.tap();
@@ -742,13 +807,17 @@ test('whole-answer copy explains blocked clipboard and supports retry without ex
     const alert = page.getByRole('alert').filter({ hasText: '回答をクリップボードにコピーできませんでした' });
     await expect(alert).toBeVisible({ timeout: 3000 });
     await expect(alert).toContainText('本文を選択');
-    await expect(copy).not.toHaveAttribute('title', 'コピー済');
+    await expect(copy).not.toHaveClass(/\bcopied\b/);
     await page.evaluate(() => {
       (window as unknown as { qaAnswerClipboard: ClipboardFixture }).qaAnswerClipboard.mode = 'normal';
     });
     await activate();
     await expect(alert).toHaveCount(0);
-    await expect(copy).toHaveAttribute('title', 'コピー済');
+    await expect(copy).toHaveClass(/\bcopied\b/);
+    await expect(answer.getByRole('status').filter({ hasText: /^回答をコピーしました。$/ })).toHaveCount(1);
+    await expect(loading).toBeAttached();
+    await expect(loading).toHaveCSS('clip-path', 'inset(50%)');
+    if (info.project.name === 'iphone-webkit') await expect(copy).toHaveAttribute('title', 'コピー済');
     const writes = await page.evaluate(() => (window as unknown as { qaAnswerClipboard: ClipboardFixture }).qaAnswerClipboard.writes);
     expect(writes).toHaveLength(1);
     expect(writes[0]).toMatch(/^前の説明です。\s+［インタラクティブUI］\s+後の説明です。$/);
@@ -758,7 +827,7 @@ test('whole-answer copy explains blocked clipboard and supports retry without ex
   }
 });
 
-test('long-press copy reports failure beside its own message and leaves the next gesture available', async ({ page }, info) => {
+test('prompt-menu and answer-footer copy failures stay beside their own messages', async ({ page }, info) => {
   const world = await setup();
   try {
     await page.addInitScript(() => {
@@ -788,7 +857,7 @@ test('long-press copy reports failure beside its own message and leaves the next
       await origin.scrollIntoViewIfNeeded();
       const rect = (await origin.boundingBox())!;
       await origin.dispatchEvent('pointerdown', {
-        pointerId: 45, pointerType: 'touch', clientX: rect.x + 8, clientY: rect.y + rect.height / 2,
+        pointerId: 45, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: rect.x + 8, clientY: rect.y + rect.height / 2,
         bubbles: true,
       });
       await expect(menu).toBeVisible();
@@ -801,14 +870,14 @@ test('long-press copy reports failure beside its own message and leaves the next
     await holdAndCopy(question);
     await expect(questionRow.getByRole('alert')).toContainText('メッセージをクリップボードにコピーできませんでした', { timeout: 3000 });
     await expect(answerRow.getByRole('alert')).toHaveCount(0);
-    await holdAndCopy(answer);
+    await answerRow.getByRole('button', { name: '回答をコピー', exact: true }).click();
     await expect(answerRow.getByRole('alert')).toContainText('回答をクリップボードにコピーできませんでした');
     await page.evaluate(() => {
       (window as unknown as { qaMenuClipboard: ClipboardFixture }).qaMenuClipboard.mode = 'normal';
     });
     await holdAndCopy(question);
     await expect(questionRow.getByRole('alert')).toHaveCount(0);
-    await holdAndCopy(answer);
+    await answerRow.getByRole('button', { name: '回答をコピー', exact: true }).click();
     await expect(answerRow.getByRole('alert')).toHaveCount(0);
     const values = await page.evaluate(() => (window as unknown as { qaMenuClipboard: ClipboardFixture }).qaMenuClipboard.writes);
     expect(values).toEqual(['元の質問を再利用します。', expect.stringMatching(/^回答の説明です。\s+［インタラクティブUI］$/)]);

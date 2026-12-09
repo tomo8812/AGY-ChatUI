@@ -40,6 +40,189 @@ const chartFigure = (page: Page, name = '応答時間') => page.locator('figure.
 const readout = (chart: Locator) => chart.getByLabel('グラフの値', { exact: true });
 const chartMark = (chart: Locator, name: string) => chart.locator(`[data-rich-chart-mark][aria-label*="${name}"]`);
 
+test('an answer-local Add button fits a fourth bar and Reset restores all three', async ({ page, hasTouch }, info) => {
+  const initial = [{ x: 'A', y: 20 }, { x: 'B', y: 40 }, { x: 'C', y: 60 }];
+  const raw = [
+    '<ui state={' + JSON.stringify({ values: initial, expanded: [...initial, { x: 'D', y: 35 }] }) + '}>',
+    '<ui:chart title="項目ごとの値" chartType="bar" series={[{key:"values",label:"値",data:{expr:"$state.values"}}]} />',
+    '<ui:button label="項目を追加" onClick={[{type:"set_state",key:"values",valueExpr:"$state.expanded"}]} />',
+    '<ui:button label="リセット" onClick={[{type:"reset_state",keys:["values"]}]} />',
+    '</ui>',
+  ].join('\n');
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+  await scene(page, raw, async () => {
+    const chart = chartFigure(page, '項目ごとの値');
+    const marks = chart.locator('[data-rich-chart-mark="bar"]');
+    const add = page.getByRole('button', { name: '項目を追加', exact: true });
+    const reset = page.getByRole('button', { name: 'リセット', exact: true });
+    const snapshot = () => marks.evaluateAll(elements => elements.map(el => {
+      const { x, width } = el.getBoundingClientRect();
+      return { x, width, label: el.getAttribute('aria-label') };
+    }));
+    const invoke = (target: Locator) => hasTouch ? target.tap() : target.click();
+    const writes: string[] = [];
+    const noteWrite = (request: import('@playwright/test').Request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith('/api/chats/') && !['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
+        writes.push(pathname);
+      }
+    };
+    page.on('request', noteWrite);
+    try {
+      await expect(marks).toHaveCount(3);
+      await expect(add).toBeVisible();
+      await chart.scrollIntoViewIfNeeded();
+      const firstMark = await marks.first().elementHandle();
+      const before = await snapshot();
+      expect(before.map(item => item.label)).toEqual(['値 · A · 20', '値 · B · 40', '値 · C · 60']);
+      await chart.screenshot({ path: info.outputPath('03-items-before.png') });
+      if (!hasTouch) {
+        await chart.evaluate(node => {
+          const samples: Array<{bars:number; widths:number[]}> = [];
+          let f = 0;
+          const onFrame = () => {
+            const bars = [...node.querySelectorAll<SVGRectElement>('[data-rich-chart-mark="bar"]')];
+            samples.push({bars: bars.length, widths:bars.map(bar => bar.width.baseVal.value)});
+            f = requestAnimationFrame(onFrame);
+          };
+          f = requestAnimationFrame(onFrame);
+          Object.assign(node, { readActionFrames: () => { cancelAnimationFrame(f); return samples; } });
+        });
+      }
+      await invoke(add);
+      await expect(marks).toHaveCount(4);
+      if (!hasTouch) {
+        const frames = await chart.evaluate(async node => {
+          for (let i = 0; i < 8; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+          return (node as Element & {readActionFrames:()=>Array<{bars:number;widths:number[]}>}).readActionFrames();
+        });
+        const four = frames.filter(frame => frame.bars === 4);
+        expect(four.length).toBeGreaterThan(1);
+        expect(four[0].widths.every(width => width > 0)).toBeTruthy();
+        expect(new Set(four.map(frame => JSON.stringify(frame.widths))).size).toBe(1);
+        await info.attach('pc-add-operation-frames', { body:JSON.stringify(frames), contentType:'application/json' });
+      }
+      await expect.poll(async () => {
+        const [first, ...rest] = await snapshot();
+        return first.width < before[0].width - 1 && rest.every((mark, i) =>
+          mark.width > 0 && mark.x >= [first, ...rest][i].x + [first, ...rest][i].width - 0.5);
+      }).toBe(true);
+      const expanded = await snapshot();
+      const box = (await chart.boundingBox())!;
+      expect(expanded[0].x).toBeGreaterThanOrEqual(box.x - 1);
+      expect(expanded[3].x + expanded[3].width).toBeLessThanOrEqual(box.x + box.width + 1);
+      expect(expanded.map(item => item.label)).toEqual([...before.map(item => item.label), '値 · D · 35']);
+      expect(await marks.first().evaluate((first, previous) => first === previous, firstMark)).toBe(true);
+      await expect(chart.locator('svg')).toBeVisible();
+      for (const label of ['A', 'B', 'C', 'D']) {
+        await expect(chart.locator('svg text').getByText(label, { exact: true })).toBeVisible();
+      }
+      await chart.screenshot({ path: info.outputPath('04-items-added.png') });
+      await invoke(marks.nth(3));
+      await expect(readout(chart)).toContainText('35');
+      await invoke(reset);
+      await expect(marks).toHaveCount(3);
+      await expect.poll(async () => Math.abs((await snapshot())[0].width - before[0].width)).toBeLessThan(1);
+      await expect(readout(chart)).not.toContainText('35');
+      expect(await marks.first().evaluate((first, previous) => first === previous, firstMark)).toBe(true);
+      expect(writes).toEqual([]);
+      await chart.screenshot({ path: info.outputPath('03-items-reset.png') });
+    } finally {
+      page.off('request', noteWrite);
+    }
+  });
+});
+
+test('the phone chart stacks its authored add and reset without inventing availability', async ({ page, hasTouch }, info) => {
+  const initial = [{ x: 'A', y: 20 }, { x: 'B', y: 40 }, { x: 'C', y: 60 }];
+  const added = 'length($state.values) == 4';
+  const raw = [
+    '<ui state={' + JSON.stringify({ values: initial, expanded: [...initial, { x: 'D', y: 35 }] }) + '}>',
+    '<ui:chart title="縦棒グラフ" chartType="bar" series={[{key:"values",label:"値",data:{expr:"$state.values"}}]} />',
+    '<ui:button label={{expr:' + JSON.stringify(added + ' ? "追加済み（D = 35）" : "項目を追加"') + '}} icon="plus" disabledWhen="' + added +
+      '" onClick={[{type:"set_state",key:"values",valueExpr:"$state.expanded"}]} />',
+    '<ui:button label="リセット" disabledWhen="length($state.values) == 3" onClick={[{type:"reset_state",keys:["values"]}]} />',
+    '</ui>',
+  ].join('\n');
+  const invoke = (button: Locator) => hasTouch ? button.tap() : button.click();
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  await scene(page, raw, async () => {
+    const group = page.locator('.rich-document[data-chart-restore="true"]');
+    const add = group.getByRole('button', {name:'項目を追加',exact:true});
+    const done = group.getByRole('button', {name:'追加済み（D = 35）',exact:true});
+    const reset = group.getByRole('button', {name:'リセット',exact:true});
+    const marks = group.locator('[data-rich-chart-mark="bar"]');
+    const paint = (button: Locator) => button.evaluate(el => {
+      const css = getComputedStyle(el);
+      const pill = getComputedStyle(el, '::before');
+      return {ink:css.color, opacity:css.opacity, content:pill.content, fill:pill.backgroundColor, height:pill.height, edge:pill.borderTopColor};
+    });
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({colorScheme,reducedMotion:'reduce'});
+      await expect(page.locator('html')).toHaveAttribute('data-theme',colorScheme);
+      await expect(add).toBeEnabled();
+      await expect(reset).toBeDisabled();
+      await expect(marks).toHaveCount(3);
+      const before = await paint(add);
+      const addBox = (await add.boundingBox())!;
+      const resetBox = (await reset.boundingBox())!;
+      const cardBox = (await group.boundingBox())!;
+      if (hasTouch) {
+        expect(addBox.width).toBeGreaterThan(cardBox.width * .87);
+        expect(addBox.width).toBeCloseTo(resetBox.width,0);
+        expect(addBox.x).toBeCloseTo(resetBox.x,0);
+        expect(resetBox.y - addBox.y - addBox.height).toBeGreaterThanOrEqual(6);
+        expect(Math.min(addBox.height,resetBox.height)).toBeGreaterThanOrEqual(44);
+        expect(parseFloat(before.height)).toBeCloseTo(addBox.height - 8,0);
+        expect(before.ink).not.toBe(before.fill);
+        await expect(group.locator('.rich-chart-legend')).toHaveCount(0);
+        if (colorScheme === 'dark') {
+          expect(before).toMatchObject({ink:'rgb(15, 15, 15)', fill:'rgb(241, 241, 241)'});
+          expect(await paint(reset)).toMatchObject({ink:'rgb(83, 83, 83)', edge:'rgb(37, 37, 37)', opacity:'1'});
+        }
+      } else {
+        expect(addBox.x).toBeLessThan(resetBox.x);
+        expect(addBox.y).toBeCloseTo(resetBox.y,0);
+        expect(before.content).toBe('none');
+        expect(addBox.width).toBeCloseTo(resetBox.width, 0);
+        expect(Math.abs(resetBox.x - addBox.x - addBox.width - 8)).toBeLessThan(.5);
+        expect(Math.abs(addBox.x - cardBox.x - 13)).toBeLessThan(.5);
+        expect(Math.abs(cardBox.x + cardBox.width - resetBox.x - resetBox.width - 13)).toBeLessThan(.5);
+        await expect(add).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(add).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+        await expect(add).toHaveCSS('transition-duration', '0s');
+        const values = group.locator('text.rich-chart-direct-value[opacity="1"]');
+        await expect(values).toHaveText(['20', '40', '60']);
+        await expect(values.first()).toBeVisible();
+        if (colorScheme === 'light') {
+          await expect(marks.first()).toHaveCSS('fill', 'rgb(40, 120, 208)');
+          const guide = group.locator('.rich-chart-grid-line').first();
+          await expect(guide).toHaveCSS('stroke-width', '1px');
+          await expect(guide).toHaveCSS('stroke', 'rgba(13, 13, 13, 0.1)');
+        }
+      }
+      await group.screenshot({path:info.outputPath('chart-actions-' + colorScheme + '-before.png')});
+      await invoke(add);
+      await expect(done).toBeDisabled();
+      await expect(reset).toBeEnabled();
+      await expect(marks).toHaveCount(4);
+      if (hasTouch) {
+        expect((await paint(done)).fill).not.toBe(before.fill);
+        expect((await paint(reset)).edge).not.toBe('rgba(0, 0, 0, 0)');
+        if (colorScheme === 'dark') {
+          expect(await paint(done)).toMatchObject({ink:'rgb(83, 83, 83)', fill:'rgb(35, 35, 35)', opacity:'1'});
+          expect(await paint(reset)).toMatchObject({edge:'rgb(74, 74, 74)'});
+        }
+      }
+      await group.screenshot({path:info.outputPath('chart-actions-' + colorScheme + '-expanded.png')});
+      await invoke(reset);
+      await expect(add).toBeEnabled();
+      await expect(reset).toBeDisabled();
+      await expect(marks).toHaveCount(3);
+    }
+  });
+});
+
 test('chart explains itself and exact values stay above the plot on mouse, touch, and arrows', async ({ page }, info) => {
   const mobile = info.project.name === 'iphone-webkit';
   await scene(page, staticChart, async () => {
@@ -438,4 +621,192 @@ test('streamed actionable chart retains the same focus and safely rehomes it whe
     await expect(away).toBeFocused();
     await expect(chart.locator('[data-chart-order][tabindex="0"]')).toHaveCount(1);
   }, true);
+});
+
+test('overlapping decorative area and reference paint do not swallow a direct bar selection', async ({ page, isMobile }) => {
+  const raw = '<ui state={{ chosen:null, actions:0 }}>' +
+    '<ui:chart chartType="combo" title="領域が重なる図" selectedPointBind="chosen" ' +
+    'onPointSelect={[{type:"increment_state",key:"actions"}]} ' +
+    'categories={["月","火"]} referenceLines={[{axis:"y",value:7,label:"基準"}]} ' +
+    'series={[{key:"target",type:"area",label:"予測",data:[12,12]},{key:"sales",type:"bar",label:"実績",data:[10,10]}]} />' +
+    '<ui:text id="picked" content={$state.chosen ? $state.chosen.seriesKey + " · " + $state.actions : "未選択"} />' +
+    '</ui>';
+  await scene(page, raw, async () => {
+    const chart = chartFigure(page, '領域が重なる図');
+    const bar = chart.locator('[data-rich-chart-mark="bar"]').first();
+    await bar.scrollIntoViewIfNeeded();
+    const point = await chart.evaluate(figure => {
+      const area = figure.querySelector<SVGPathElement>('.rich-chart-series-area')!;
+      const line = figure.querySelector<SVGLineElement>('.rich-chart-reference line')!;
+      const matrix = area.getScreenCTM()!;
+      const markBox = figure.querySelector('[data-rich-chart-mark="bar"]')!.getBoundingClientRect();
+      const referenceY = new DOMPoint(0, line.y1.baseVal.value).matrixTransform(line.getScreenCTM()!).y;
+      for (let x = markBox.right - 3; x > markBox.left + 3; x--) {
+        if (referenceY <= markBox.top + 3 || referenceY >= markBox.bottom - 3) continue;
+        if (!area.isPointInFill(new DOMPoint(x, referenceY).matrixTransform(matrix.inverse()))) continue;
+        return { x, y: referenceY, hit: document.elementFromPoint(x, referenceY)?.getAttribute('data-rich-chart-mark') };
+      }
+      return null;
+    });
+    expect(point?.hit).toBe('bar');
+    const picked = page.locator('[data-rich-node-id="picked"]');
+    await expect(picked).toHaveText('未選択');
+    if (isMobile) await page.touchscreen.tap(point!.x, point!.y);
+    else await page.mouse.click(point!.x, point!.y);
+    await expect(picked).toHaveText('sales · 1');
+  });
+});
+
+test('compact inline bars use a quiet axis and reference paint without overriding authored inks', async ({page, hasTouch}, info) => {
+  const rows = [{x:'A',y:20},{x:'B',y:40},{x:'C',y:60}];
+  const state = JSON.stringify({ rows, next:[...rows,{x:'D',y:35}] });
+  const graph = (token:string) => [
+    '<ui state={' +state+ '}>',
+    '<ui:chart title="縦棒グラフ" legend="none" chartType="bar" series={[{key:"values",label:"値",data:{expr:"$state.rows"}' + token + '}]} />',
+    '<ui:button label="項目を追加" icon="plus" onClick={[{type:"set_state",key:"rows",valueExpr:"$state.next"}]} />',
+    '<ui:button label="リセット" onClick={[{type:"reset_state",keys:["rows"]}]} />',
+    '</ui>',
+  ].join('\n');
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  await scene(page,'同じデータで、表示を比べます。\n\n'+graph('')+'\n\n'+graph(',colorToken:"series2"'),async()=>{
+    const chart=page.locator('figure.rich-chart').first();
+    const explicit=page.locator('figure.rich-chart').nth(1);
+    const bars=chart.locator('[data-rich-chart-mark="bar"]');
+    const paint=()=>chart.evaluate(el=>{
+      const line=el.querySelector<SVGLineElement>('.rich-chart-grid-line:not([data-chart-baseline])')!;
+      const base=el.querySelector<SVGLineElement>('[data-chart-baseline]');
+      const bar=el.querySelector<SVGRectElement>('rect[data-chart-bar-cap="top"]')!;
+      const style=getComputedStyle(bar), axis=getComputedStyle(line);
+      return { width:axis.strokeWidth, ink:style.fill, cap:style.clipPath, scale:style.scale, baseline:base ? getComputedStyle(base).strokeWidth : null };
+    });
+    await expect(bars).toHaveCount(3);
+    if(hasTouch) {
+      for(const [theme,ink] of [['dark','rgb(59, 124, 215)'],['light','rgb(40, 103, 189)']] as const){
+        await page.emulateMedia({colorScheme:theme,reducedMotion:'reduce'});
+        await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+        const values=await paint();
+        expect(values).toMatchObject({width:theme==='dark'?'1px':'0.65px',ink,scale:'0.8 1',baseline:theme==='dark'?'1px':'0.85px'});
+        expect(values.cap).toContain('round 10px');
+        const group=chart.locator('xpath=ancestor::*[@data-chart-restore][1]');
+        const add=group.getByRole('button',{name:'項目を追加'});
+        const reset=group.getByRole('button',{name:'リセット'});
+        const a=(await add.boundingBox())!, b=(await reset.boundingBox())!;
+        expect(a.height).toBeGreaterThanOrEqual(44);
+        expect(b.y-a.y).toBeCloseTo(52,0);
+        await add.tap();
+        await expect(bars).toHaveCount(4);
+        await chart.screenshot({path:info.outputPath('finished-'+theme+'.png')});
+        await reset.tap();
+        await expect(bars).toHaveCount(3);
+        await expect(explicit.locator('[data-rich-chart-mark]').first()).not.toHaveCSS('fill',ink);
+      }
+    }else{
+      expect(await paint()).toMatchObject({width:'0.7px',scale:'none'});
+    }
+  });
+});
+
+test('phone chart preserves its inspection and paints contiguous Append and Reset in one frame', async ({page,hasTouch},info)=>{
+  test.skip(!hasTouch,'Portrait touch inline chart');
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'no-preference'});
+  const initial=[{x:'A',y:20},{x:'B',y:40},{x:'C',y:60}];
+  const block=(title:string,extra:string,seriesLabel='値')=>[
+    '<ui state={'+JSON.stringify({values:initial,next:[...initial,{x:'D',y:35}]})+'}>',
+    '<ui:chart chartType="bar" title="'+title+'" '+extra+' series={[{key:"value",label:'+JSON.stringify(seriesLabel)+',data:{expr:"$state.values"}}]} />',
+    '<ui:button label="項目を追加" onClick={[{type:"set_state",key:"values",valueExpr:"$state.next"}]} />',
+    '<ui:button label="リセット" onClick={[{type:"reset_state",keys:["values"]}]} />','</ui>',
+  ].join('\n');
+  await scene(page,[
+    block('縦棒',''), block('指定の高さ','heightPx={145}'), block('指定の凡例','legend="bottom"'),
+    block('意味のある系列','','売上'),
+  ].join('\n\n'),async()=>{
+    const chart=chartFigure(page,'縦棒');
+    const authored=chartFigure(page,'指定の高さ');
+    await expect(chart).toHaveAttribute('data-chart-phone-frame','true');
+    await expect(authored).not.toHaveAttribute('data-chart-phone-frame');
+    await expect(chart.locator('.rich-chart-legend')).toHaveCount(0);
+    await expect(chartFigure(page,'指定の凡例').locator('.rich-chart-legend')).toHaveText('値');
+    await expect(chartFigure(page,'意味のある系列').locator('.rich-chart-legend')).toHaveText('売上');
+    const svg=chart.locator('svg');
+    const mark=chart.locator('[data-rich-chart-mark="bar"]');
+    const group=chart.locator('xpath=ancestor::*[@data-chart-restore][1]');
+    const infoRow=readout(chart);
+    const hint=chart.locator('.rich-chart-readout-hint');
+    await expect(hint).toHaveCSS('opacity','0');
+    expect(await svg.getAttribute('aria-describedby')).toBe(await infoRow.getAttribute('id'));
+    const localTop=() => svg.evaluate(el =>
+      el.getBoundingClientRect().top - el.closest('figure')!.getBoundingClientRect().top);
+    const firstTop=await localTop();
+    const guides=await chart.locator('.rich-chart-grid-line').evaluateAll((lines)=>{
+      const boxes=lines.map(el=>el.getBoundingClientRect());
+      return {width:boxes[0].width,height:Math.max(...boxes.map(x=>x.y))-Math.min(...boxes.map(x=>x.y))};
+    });
+    expect(guides.width).toBeGreaterThan(270);
+    expect(guides.width).toBeLessThan(279);
+    expect(guides.height).toBeGreaterThan(175);
+    expect(guides.height).toBeLessThan(186);
+    await expect(chart.locator('svg text.rich-chart-tick:not([data-chart-tick-category])')).toHaveText(['0','10','20','30','40','50','60']);
+    const labelsAreUnclipped = () => svg.evaluate(el => {
+      const viewport=el.getBoundingClientRect();
+      const figure=el.closest('figure')!.getBoundingClientRect();
+      const canPaintIntoReadoutReserve=getComputedStyle(el).overflowY==='visible';
+      return Array.from(el.querySelectorAll('text.rich-chart-direct-value, [data-chart-tick-category]')).every(mark => {
+        const ink=mark.getBoundingClientRect();
+        // High bar labels may paint slightly into the card's reserved
+        // space above the SVG. Category labels still belong in its frame.
+        const top=mark.classList.contains('rich-chart-direct-value') && canPaintIntoReadoutReserve
+          ? figure.top : viewport.top;
+        return ink.top >= top - 0.25 && ink.bottom <= viewport.bottom + 0.25 &&
+          ink.left >= viewport.left - 0.25 && ink.right <= viewport.right + 0.25;
+      });
+    });
+    expect(await labelsAreUnclipped()).toBe(true);
+    await group.screenshot({path:info.outputPath('phone-plain-chart.png'),scale:'device'});
+    const capture=async(count:number)=>{
+      await chart.evaluate((el,wanted)=>{
+        const trace=el as Element & {__firstChartCommit?:number[][]};
+        delete trace.__firstChartCommit;
+        const obs=new MutationObserver(()=>{
+          const bars=[...el.querySelectorAll<SVGRectElement>('rect[data-rich-chart-mark="bar"]')];
+          if(bars.length!==wanted)return;
+          trace.__firstChartCommit=bars.map(n=>[n.x.baseVal.value,n.width.baseVal.value,n.y.baseVal.value,n.height.baseVal.value]);
+          obs.disconnect();
+        });
+        obs.observe(el,{childList:true,subtree:true,attributes:true,attributeFilter:['width']});
+        setTimeout(()=>obs.disconnect(),2500);
+      },count);
+    };
+    const sameFrame=async(count:number)=>{
+      await expect(mark).toHaveCount(count);
+      const shapes=await chart.evaluate(el=>{
+        const first=(el as Element & {__firstChartCommit?:number[][]}).__firstChartCommit;
+        const last=[...el.querySelectorAll<SVGRectElement>('rect[data-rich-chart-mark="bar"]')].map(n=>[n.x.baseVal.value,n.width.baseVal.value,n.y.baseVal.value,n.height.baseVal.value]);
+        return {first,last};
+      });
+      expect(shapes.first).toEqual(shapes.last);
+      expect(shapes.first?.every(row=>row[1]>35)).toBe(true);
+    };
+    await capture(4);
+    await group.getByRole('button',{name:'項目を追加'}).tap();
+    await sameFrame(4);
+    expect(await labelsAreUnclipped()).toBe(true);
+    await mark.last().tap();
+    await expect(infoRow).toContainText('35');
+    expect(await localTop()).toBeCloseTo(firstTop,0);
+    await svg.press('Escape');
+    await expect(hint).toHaveCSS('opacity','1');
+    await svg.press('End');
+    await expect(infoRow).toContainText('35');
+    await capture(3);
+    await group.getByRole('button',{name:'リセット'}).tap();
+    await sameFrame(3);
+    await expect(infoRow).not.toContainText('35');
+    await page.setViewportSize({width:844,height:390});
+    await expect(chart).not.toHaveAttribute('data-chart-phone-frame');
+    await page.setViewportSize({width:390,height:844});
+    await expect(chart).toHaveAttribute('data-chart-phone-frame','true');
+    await expect(mark).toHaveCount(3);
+    await expect(svg).toHaveAttribute('viewBox','0 0 604 421');
+  });
 });

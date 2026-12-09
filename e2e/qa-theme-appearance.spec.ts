@@ -13,11 +13,14 @@ function rgb(value: string): RGB {
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-function contrast(foreground: string, background: string) {
-  const light = (value: string) => rgb(value)
+function light(value: string) {
+  return rgb(value)
     .map(component => component / 255)
     .map(component => component <= .04045 ? component / 12.92 : ((component + .055) / 1.055) ** 2.4)
     .reduce((sum, component, i) => sum + component * [0.2126, 0.7152, 0.0722][i], 0);
+}
+
+function contrast(foreground: string, background: string) {
   const fg = light(foreground);
   const bg = light(background);
   return (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05);
@@ -41,10 +44,14 @@ async function selectTheme(page: Page, mode: Theme) {
   }
   await page.getByRole('button', { name: '設定を開く', exact: true }).click();
   const settings = page.getByRole('dialog', { name: '設定', exact: true });
-  const theme = settings.getByRole('button', { name: mode === 'light' ? 'ライト' : 'ダーク', exact: true });
-  await theme.click();
-  await expect(theme).toHaveAttribute('aria-pressed', 'true');
+  await settings.getByRole('button', { name: '表示と通知', exact: true }).click();
+  const name = mode === 'light' ? 'ライト' : 'ダーク';
+  await settings.getByRole('button', { name: /^外観テーマ:/ }).click();
+  await settings.getByRole('option', { name, exact: true }).click();
+  await expect(settings.getByRole('button', { name: '外観テーマ: ' + name, exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', mode);
+  const back = settings.getByRole('button', { name: '設定一覧に戻る', exact: true });
+  if (await back.isVisible()) await back.click();
   await settings.getByRole('button', { name: '閉じる', exact: true }).click();
   await expect(settings).toHaveCount(0);
   if (await page.locator('.sidebar.open').isVisible()) {
@@ -120,10 +127,28 @@ test('light and dark share readable app and widget tokens, with stable UI state'
 
       const chrome = await colors(header);
       const body = await colors(page.locator('body'));
+      const [layoutMode, deviceClass] = await page.locator('html').evaluate(root => [root.dataset.layoutMode, root.dataset.deviceClass]);
+      const iosPresentation = layoutMode === 'mobile' && deviceClass === 'mobile-touch';
+      const canvas = iosPresentation ? await colors(page.locator('.main-pane')) : body;
       const composerHint = await page.locator('.composer-box textarea').evaluate(input => {
         const hint = getComputedStyle(input, '::placeholder');
+        const surface = getComputedStyle(input.closest('.composer-box')!).backgroundColor;
+        const canvas = window.document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const pixel = canvas.getContext('2d', { willReadFrequently: true })!;
+        // The dock can now pass a little of the content underneath. Exercise
+        // actual browser compositing against both luminance extremes rather
+        // than interpreting a transparent CSS value as an opaque RGB triplet.
+        const over = (background: string) => {
+          pixel.fillStyle = background;
+          pixel.fillRect(0, 0, 1, 1);
+          pixel.fillStyle = surface;
+          pixel.fillRect(0, 0, 1, 1);
+          const [red, green, blue] = pixel.getImageData(0, 0, 1, 1).data;
+          return `rgb(${red}, ${green}, ${blue})`;
+        };
         return {
-          fg: hint.color, bg: getComputedStyle(input.closest('.composer-box')!).backgroundColor,
+          fg: hint.color, bg: surface, overBlack: over('#000'), overWhite: over('#fff'),
           opacity: Number(hint.opacity),
         };
       });
@@ -142,10 +167,25 @@ test('light and dark share readable app and widget tokens, with stable UI state'
         };
       });
       expect(style.scheme).toBe(mode);
-      expect(rgb(chrome.bg)).toEqual(rgb(body.bg));
-      expect(rgb(body.bg)).toEqual(mode === 'light' ? [255, 255, 255] : [32, 32, 32]);
+      const expectedBody = layoutMode === 'desktop'
+        ? (mode === 'light' ? [252, 252, 252] : [0, 0, 0])
+        : (mode === 'light' ? [255, 255, 255] : [32, 32, 32]);
+      expect(rgb(body.bg)).toEqual(expectedBody);
+      const expectedCanvas = iosPresentation
+        ? (mode === 'light' ? [250, 250, 250] : [0, 0, 0])
+        : expectedBody;
+      expect(rgb(canvas.bg)).toEqual(expectedCanvas);
+      // On the touch layout the translucent header floats over main-pane,
+      // not the base document's different background behind that pane.
+      expect(rgb(chrome.bg)).toEqual(expectedCanvas);
       expect(composerHint.opacity).toBe(1);
-      for (const item of [body, composerHint, textBubble, fieldColors, buttonColors, badge, warning, selectedTab]) {
+      const hintLuminance = light(composerHint.fg);
+      const backgroundBounds = [light(composerHint.overBlack), light(composerHint.overWhite)];
+      const leastHintContrast = hintLuminance >= backgroundBounds[0] && hintLuminance <= backgroundBounds[1]
+        ? 1 : Math.min(contrast(composerHint.fg, composerHint.overBlack), contrast(composerHint.fg, composerHint.overWhite));
+      expect(leastHintContrast).toBeGreaterThanOrEqual(4.5);
+      if (iosPresentation) expect(composerHint.overBlack).not.toBe(composerHint.overWhite);
+      for (const item of [body, canvas, textBubble, fieldColors, buttonColors, badge, warning, selectedTab]) {
         expect(contrast(item.fg, item.bg)).toBeGreaterThanOrEqual(4.5);
       }
       expect(contrast(fieldColors.border, fieldColors.bg)).toBeGreaterThanOrEqual(3);
@@ -169,7 +209,7 @@ test('light and dark share readable app and widget tokens, with stable UI state'
       await expect(action).toHaveCSS('outline-style', 'solid');
       await expect(action).toHaveCSS('outline-width', '2px');
       expect(contrast((await colors(action)).focus, panel.bg)).toBeGreaterThanOrEqual(3);
-      measurements[mode] = { body, composerHint, textBubble, fieldColors, buttonColors, badge, warning, selectedTab, chartFills, ...style };
+      measurements[mode] = { body, canvas, composerHint: { ...composerHint, leastContrast: leastHintContrast }, textBubble, fieldColors, buttonColors, badge, warning, selectedTab, chartFills, ...style };
       await page.screenshot({ path: info.outputPath('chatui-' + mode + '.png'), animations: 'disabled' });
       await document.getByRole('tab', { name: '補足' }).click();
     }

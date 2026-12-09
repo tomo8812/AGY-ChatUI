@@ -83,6 +83,65 @@ test('checklist feedback and inline navigation stay in the answer', async ({ pag
   } finally { await app.cleanup(); }
 });
 
+test('phone dark checklist paints completion without changing its hit target or metadata', async ({ page, hasTouch }, info) => {
+  test.skip(!hasTouch, 'Native-inspired phone checklist presentation');
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  const app=await createTestServer({ installDocRuntime:'off' });
+  try {
+    const {client,userId}=await registerAndSeedAgy(app,'qa_dark_check_finish');
+    const made=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'準備を確認'});
+    const chatId=made.data.chat.id;
+    const content=[
+      '<ui state={{ done:[], option:false }}>',
+      '<ui:checklist id="proof" bindKey="done" items={[{id:"papers", title:"資料を確認", description:"原稿と照らし合わせる", meta:"提出前"}]} />',
+      '<ui:checkbox bind="option" label="別の設定" />',
+      '<ui:button label="リセット" onClick={[{type:"reset_state",keys:["done"]}]} />',
+      '</ui>',
+    ].join('\n');
+    app.ctx.db.createMessage({userId,chatId,id:'qa-phone-list',role:'assistant',contentText:content,status:'completed'});
+    await page.goto(new URL('/?chatId='+chatId, app.baseUrl).href);
+    await page.getByLabel('ユーザー名').fill('qa_dark_check_finish');
+    await page.getByLabel('パスワード').fill('password123');
+    await page.getByRole('button',{name:'ログイン',exact:true}).click();
+    const list=page.locator('[data-rich-node-id="proof"]');
+    const check=list.getByRole('checkbox',{name:'資料を確認'});
+    const title=list.getByText('資料を確認',{exact:true});
+    const detail=list.getByText('原稿と照らし合わせる');
+    const meta=list.getByText('提出前');
+    const separate=page.getByRole('checkbox',{name:'別の設定'});
+    await expect(check).not.toBeChecked();
+    await expect(check).toHaveCSS('width','20px');
+    await expect(check).toHaveCSS('border-top-color','rgb(112, 112, 112)');
+    await expect(separate).toHaveCSS('width','18px');
+    await expect(list.getByRole('status')).toHaveText('1件中 0件完了');
+    const row=check.locator('xpath=..');
+    const size=(await row.boundingBox())!;
+    expect(size.height).toBeGreaterThanOrEqual(44);
+    // Press the end of the native label, outside the painted disc.
+    await row.tap({position:{x:size.width-8,y:size.height/2}});
+    await expect(check).toBeChecked();
+    await expect(check).toHaveCSS('background-color','rgb(234, 234, 234)');
+    await expect(title).toHaveCSS('text-decoration-line','line-through');
+    await expect(detail).toHaveCSS('text-decoration-line','none');
+    await expect(meta).toHaveCSS('text-decoration-line','none');
+    await expect(check).toHaveAccessibleDescription('原稿と照らし合わせる');
+    await expect(list.getByRole('status')).toHaveText('1件中 1件完了');
+    await expect(list.getByRole('progressbar')).toHaveCount(0);
+    expect((await row.boundingBox())!.height).toBeCloseTo(size.height,0);
+    await list.screenshot({path:info.outputPath('phone-checklist-completion.png'),scale:'device'});
+    await page.getByRole('button',{name:'リセット',exact:true}).tap();
+    await expect(check).not.toBeChecked();
+    await expect(title).toHaveCSS('text-decoration-line','none');
+    await expect(list.getByRole('status')).toHaveText('1件中 0件完了');
+    await check.press('Space');
+    await expect(check).toBeChecked();
+    await page.emulateMedia({colorScheme:'light'});
+    await expect(title).toHaveCSS('text-decoration-line','none');
+    await expect(check).toHaveCSS('width','18px');
+  } finally { await app.cleanup(); }
+});
+
 test('an invalid nested form does not block the independent outer submission', async ({page}) => {
   const app = await createTestServer({installDocRuntime:'off'});
   try {

@@ -112,3 +112,41 @@ test('exact entry does not submit or normalize an off-grid bound value until exp
     await expect(state).toHaveText('現在: 6 / 変更: 1 / 適用: 6');
   });
 });
+
+test('the visual rail and native thumb share both reachable end positions', async ({page,isMobile},info) => {
+  await page.emulateMedia({colorScheme:'light',forcedColors:'none'});
+  await withRange(page,false,async () => {
+    const root=page.locator('[data-rich-node-id="amount-range"] .rich-range');
+    const slider=root.getByRole('slider');
+    const metrics=await root.evaluate(el => {
+      const wrapper=el.getBoundingClientRect();
+      const range=el.querySelector('input')!.getBoundingClientRect();
+      const rail=el.querySelector('.rich-range-rail')!.getBoundingClientRect();
+      const style=getComputedStyle(el);
+      return {left:rail.left-range.left,right:range.right-rail.right,thumb:parseFloat(style.getPropertyValue('--rich-range-thumb')),
+        visualHeight:parseFloat(style.getPropertyValue('--rich-range-thumb-height')),tapHeight:wrapper.height};
+    });
+    // The light PC reference draws the full shell. Mobile still draws the
+    // fill rail between native thumb centers.
+    expect(metrics.left).toBeCloseTo(isMobile ? metrics.thumb/2 : -2, 0);
+    expect(metrics.right).toBeCloseTo(isMobile ? metrics.thumb/2 : -2, 0);
+    expect(metrics.thumb).toBe(isMobile ? 36 : 20);
+    expect(metrics.visualHeight).toBe(isMobile ? 24 : 20);
+    if (isMobile) expect(metrics.tapHeight).toBeGreaterThanOrEqual(44);
+    else {
+      expect(metrics.tapHeight).toBe(36);
+      await expect(root.locator('.rich-range-rail')).toHaveCSS('height', '24px');
+      await expect(root.locator('.rich-range-fill')).toHaveCSS('opacity', '0');
+    }
+    const box=(await slider.boundingBox())!;
+    const y=box.y+box.height/2;
+    if(isMobile) await page.touchscreen.tap(box.x+2,y); else await page.mouse.click(box.x+2,y);
+    await expect(slider).toHaveValue('0');
+    await expect(root.locator('.rich-range-fill')).toHaveCSS('width','0px');
+    if(isMobile) await page.touchscreen.tap(box.x+box.width-2,y); else await page.mouse.click(box.x+box.width-2,y);
+    // max=10 and step=3 deliberately cannot select 10 on the native grid.
+    await expect(slider).toHaveValue('9');
+    await expect(root.locator('.rich-range-fill')).toBeVisible();
+    await info.attach('range-metrics',{body:JSON.stringify(metrics),contentType:'application/json'});
+  });
+});
