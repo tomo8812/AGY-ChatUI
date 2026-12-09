@@ -151,29 +151,68 @@ try_prebuilt_release_update() {
   if [[ -n "${token}" ]]; then
     local release_json="${tmp_dir}/release.json"
     local parsed_release="" api_url="https://api.github.com/repos/${gh_repo}/releases"
-    if [[ "${RELEASE_TAG}" == "auto" ]]; then api_url+="?per_page=30"; else api_url+="/tags/${RELEASE_TAG}"; fi
-    if lookup_release_file -H "Authorization: Bearer ${token}" \
-      -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
-      "${api_url}" -o "${release_json}"; then
-      :
-    else
-      lookup_status=$?
-      if [[ "${lookup_status}" -eq 1 && "${RELEASE_TAG}" != "auto" ]]; then
-        return 1
+    local -a pages=()
+    if [[ "${RELEASE_TAG}" == "auto" ]]; then
+      # A burst of dev prereleases can hide stable releases on later pages.
+      # Keep selecting by SemVer across all pages, not by publication order.
+      local page count url exhausted=0
+      for ((page=1; page<=20; page++)); do
+        release_json="${tmp_dir}/releases-${page}.json"
+        url="${api_url}?per_page=30"
+        if [[ "${page}" -gt 1 ]]; then url+="&page=${page}"; fi
+        if ! lookup_release_file -H "Authorization: Bearer ${token}" \
+          -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+          "${url}" -o "${release_json}"; then
+          echo "[auto-update] ERROR: Authenticated release lookup failed." >&2
+          return 2
+        fi
+        count="$(python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert isinstance(data,list) and len(data)<=30; print(len(data))' "${release_json}")" || return 2
+        pages+=("${release_json}")
+        if [[ "${count}" -lt 30 ]]; then exhausted=1; break; fi
+      done
+      if [[ "${exhausted}" -ne 1 ]]; then
+        # GitHub's official Latest endpoint excludes draft and prerelease
+        # entries. It remains available even after many years of dev releases.
+        release_json="${tmp_dir}/stable-latest.json"
+        if ! lookup_release_file -H "Authorization: Bearer ${token}" \
+          -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+          "${api_url}/latest" -o "${release_json}"; then
+          echo "[auto-update] ERROR: Stable lookup after the release page limit failed." >&2
+          return 2
+        fi
+        # Normalize to the same page shape and reject non-stable data.
+        python3 -c 'import json,re,sys; d=json.load(open(sys.argv[1])); assert isinstance(d,dict) and d.get("draft") is False and d.get("prerelease") is False and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",d.get("tag_name","")); print(json.dumps([d]))' \
+          "${release_json}" >"${release_json}.page" || return 2
+        pages+=("${release_json}.page")
       fi
-      echo "[auto-update] ERROR: Authenticated release lookup failed." >&2
-      return 2
+    else
+      if lookup_release_file -H "Authorization: Bearer ${token}" \
+        -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+        "${api_url}/tags/${RELEASE_TAG}" -o "${release_json}"; then
+        pages+=("${release_json}")
+      else
+        lookup_status=$?
+        if [[ "${lookup_status}" -eq 1 ]]; then return 1; fi
+        echo "[auto-update] ERROR: Authenticated release lookup failed." >&2
+        return 2
+      fi
     fi
 
     parsed_release="$(python3 -c '
 import json, re, sys
-data = json.load(open(sys.argv[1]))
-pinned = sys.argv[2] != "auto"
-if (pinned and not isinstance(data, dict)) or (not pinned and not isinstance(data, list)):
-    raise ValueError("Unexpected release metadata")
+pinned = sys.argv[1] != "auto"
+documents = [json.load(open(f)) for f in sys.argv[2:]]
+if pinned:
+    if len(documents) != 1 or not isinstance(documents[0], dict):
+        raise ValueError("Unexpected pinned release metadata")
+    data = documents
+else:
+    if any(not isinstance(page, list) for page in documents):
+        raise ValueError("Unexpected release listing metadata")
+    data = [item for page in documents for item in page]
 req = ("BUILD_INFO.json", "antigravity-chat-bundle.tar.gz", "antigravity-chat-bundle.tar.gz.sha256")
 candidates = []
-for rel in ([data] if pinned else data):
+for rel in data:
     if rel.get("draft") or rel.get("prerelease"):
         continue
     tag = str(rel.get("tag_name") or "")
@@ -186,7 +225,7 @@ for rel in ([data] if pinned else data):
 if candidates:
     _, tag, u0, u1, u2 = max(candidates)
     print(tag, u0, u1, u2, sep="\n")
-' "${release_json}" "${RELEASE_TAG}")" || return 2
+' "${RELEASE_TAG}" "${pages[@]}")" || return 2
     mapfile -t release_fields <<< "${parsed_release}"
     selected_tag="${release_fields[0]:-}"
     info_url="${release_fields[1]:-}"
@@ -827,7 +866,43 @@ restart_service_if_cli_updated() {
   exit "${exit_code}"
 }
 
+# Beta packages have a separate version line and never replace the stable runtime.
+# The helper may appear after a successful stable update in the same timer run.
+run_beta_ui_update() (
+  local helper="${APP_DIR}/deploy/update-beta-ui.sh" repo owner
+  [[ -f "${helper}" ]] || return 0
+  is_truthy "${BETA_UI_AUTO_UPDATE:-true}" || return 0
+  repo="$(infer_github_repo)" || return 0
+  [[ -d "${DATA_ROOT}" ]] || return 0
+  export GITHUB_READ_TOKEN CURL_BIN
+  if [[ "$(id -u)" -eq 0 ]]; then
+    # Persistent data belongs to the service user; do not write there as root.
+    owner="$(stat -c '%U' "${DATA_ROOT}")"
+    if [[ "${owner}" != "${APP_USER}" || "${owner}" == root ]]; then
+      echo "[beta-update] Skipping: DATA_ROOT is not owned by the service user." >&2
+      return 0
+    fi
+    runuser -u "${owner}" -- bash "${helper}" "${repo}" "${DATA_ROOT}/beta-ui-releases"
+  else
+    bash "${helper}" "${repo}" "${DATA_ROOT}/beta-ui-releases"
+  fi
+)
+
 trap restart_service_if_cli_updated EXIT
 
+update_beta_without_affecting_stable() {
+  if ! run_beta_ui_update; then
+    echo "[beta-update] Retained current beta UI; stable update result unchanged." >&2
+  fi
+}
+
 update_agy_cli
-run_app_update
+# If the beta helper is already installed, a failed stable update must not
+# prevent checking the independent beta lane. Otherwise try after bootstrap.
+if [[ -f "${APP_DIR}/deploy/update-beta-ui.sh" ]]; then
+  update_beta_without_affecting_stable
+  run_app_update
+else
+  run_app_update
+  update_beta_without_affecting_stable
+fi

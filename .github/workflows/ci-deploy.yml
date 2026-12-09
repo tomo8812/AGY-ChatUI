@@ -176,7 +176,7 @@ jobs:
 
       - name: Run automated test suite and verify server acceptance
         run: |
-          node --test scripts/check-acceptance-report.test.mjs scripts/check-deployment-workflow.test.mjs scripts/test-apply-bundle.mjs scripts/test-auto-update-activation.mjs scripts/test-runtime-release-publication.mjs
+          node --test scripts/check-acceptance-report.test.mjs scripts/check-deployment-workflow.test.mjs scripts/test-apply-bundle.mjs scripts/test-auto-update-activation.mjs scripts/test-runtime-release-publication.mjs scripts/test-beta-auto-update.mjs
           ARTIFACT_DOC_PYTHON="$HOME/.cache/agy-doc-venv/bin/python" npm --workspace=server test -- \
             --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/agy-server-tests.json"
           node scripts/check-acceptance-report.mjs server "$RUNNER_TEMP/agy-server-tests.json"

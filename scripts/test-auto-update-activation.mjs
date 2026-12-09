@@ -164,8 +164,12 @@ if (url.startsWith('https://api.github.com/repos/fixture/release/')) {
   if (mode === 'unavailable' && !list) { process.stdout.write('404'); process.exit(22); }
   const assets = ['BUILD_INFO.json','antigravity-chat-bundle.tar.gz.sha256','antigravity-chat-bundle.tar.gz'].map(name =>
     ({name, url: 'https://downloads.invalid/' + name}));
-  const release = {tag_name: 'v1.1.0', assets};
-  fs.writeFileSync(dest, JSON.stringify(list ? (mode === 'unavailable' ? [] : [release]) : release));
+  const release = {tag_name: 'v1.1.0', assets, draft:false, prerelease:false};
+  if (list && (mode === 'beta-pages-saturated' || (mode === 'many-beta-before-stable' && !new URL(url).searchParams.has('page')))) {
+    fs.writeFileSync(dest, JSON.stringify(Array.from({length:30}, (_, i) => ({
+      tag_name: 'beta-v1.0.' + i, prerelease: true, draft: false, assets: [],
+    }))));
+  } else fs.writeFileSync(dest, JSON.stringify(list ? (mode === 'unavailable' ? [] : [release]) : release));
 } else if (url.startsWith('https://downloads.invalid/')) {
   const file = url.slice('https://downloads.invalid/'.length);
   if ((mode === 'metadata-download-fail' && file === 'BUILD_INFO.json') ||
@@ -273,6 +277,28 @@ test('a selected release activates successfully before advancing the checkout', 
   assert.match(f.trace(), /^apply .*--runtime-only$/m);
   assert.match(f.trace(), /^source previous source$/m);
   assert.match(f.trace(), /^health .*next-release/m);
+  assert.doesNotMatch(f.trace(), /^git-build$/m);
+});
+
+test('authenticated stable discovery finds the normal release after a full page of dev beta prereleases', (t) => {
+  const f = fixture(t);
+  const run = f.update('many-beta-before-stable');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(f.head(), f.after);
+  assert.deepEqual(f.run(), f.next);
+  assert.match(f.trace(), /releases\?per_page=30$/m);
+  assert.match(f.trace(), /releases\?per_page=30&page=2/);
+  assert.doesNotMatch(f.trace(), /^git-build$/m);
+});
+
+test('a saturated beta release listing still uses the official Latest stable endpoint', (t) => {
+  const f = fixture(t);
+  const run = f.update('beta-pages-saturated');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(f.head(), f.after);
+  assert.deepEqual(f.run(), f.next);
+  assert.match(f.trace(), /releases\?per_page=30&page=20/);
+  assert.match(f.trace(), /releases\/latest/);
   assert.doesNotMatch(f.trace(), /^git-build$/m);
 });
 

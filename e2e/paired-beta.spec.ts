@@ -28,6 +28,8 @@ async function logout(page: Page) {
   await openSidebar(page);
   await page.getByRole('button', { name: '設定を開く', exact: true }).click();
   const settings = page.getByRole('dialog', { name: '設定', exact: true });
+  const accounts = settings.getByRole('button', { name: 'Webアカウントと端末', exact: true });
+  if (await accounts.isVisible()) await accounts.click();
   await settings.getByText(/^Web セッション \(/).click();
   await settings.getByRole('button', { name: 'ログアウト', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Antigravity Chat', exact: true })).toBeVisible();
@@ -130,9 +132,9 @@ test('same-port beta reuses existing admin login, AGY profile, chat, attachments
     expect(requestPaths.some(url => url.startsWith('/beta/api'))).toBe(false);
     expect(fs.existsSync(path.join(app.dataRoot, 'paired-beta'))).toBe(false);
 
-    await expect(page.getByRole('button', { name: '送信', exact: true })).toBeVisible();
     const betaDraft = 'Unsent draft composed in beta';
     await composer(page).fill(betaDraft);
+    await expect(page.getByRole('button', { name: '送信', exact: true })).toBeVisible();
     const leave = page.getByRole('link', { name: '通常版に戻る', exact: true });
     await expect(leave).toHaveAttribute('href', '/?chatId=' + encodeURIComponent(chatId!));
     await leave.click();
@@ -321,5 +323,38 @@ test('a legacy service worker blocks the switch link and cannot cache a direct b
     await context.close();
     await app.cleanup();
     fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('the same desktop chat visibly changes when switching to the packaged beta UI', async ({ page, isMobile }) => {
+  test.skip(!betaWebDist || isMobile, 'requires the actual compiled beta and desktop pointer presentation');
+  const app = await createTestServer({ pairedBetaWebDist: path.resolve(betaWebDist!), installDocRuntime: 'off' });
+  try {
+    const { client, userId } = await registerAndSeedAgy(app, 'blueprint-beta-pc');
+    const res = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: '同じチャットのUI比較' });
+    const chatId = res.data.chat.id;
+    app.ctx.db.createMessage({
+      id: 'shared-beta-slider-preview', chatId, userId, role: 'assistant', status: 'completed',
+      contentText: '<ui state={{"amount":50}}><ui:slider id="amount" bind="amount" label="予算" min={0} max={100} step={1} unit="万円" /></ui>',
+    });
+    await page.context().addCookies(client.cookieHeader.split('; ').map(cookie => {
+      const i = cookie.indexOf('=');
+      return { url: app.baseUrl, name: cookie.slice(0, i), value: cookie.slice(i + 1) };
+    }));
+    await page.goto(app.baseUrl + '/?chatId=' + chatId);
+    const rail = page.locator('[data-rich-node-id="amount"] .rich-range-rail');
+    await expect(rail).toBeVisible();
+    const stable = await rail.evaluate(element => element.getBoundingClientRect().height);
+    await page.getByRole('link', { name: 'ベータ版を試す' }).click();
+    await expect(page).toHaveURL(app.baseUrl + '/beta/?chatId=' + chatId);
+    await expect(rail).toBeVisible();
+    const beta = await rail.evaluate(element => element.getBoundingClientRect().height);
+    expect(beta).toBeGreaterThan(stable);
+    await page.getByRole('link', { name: '通常版に戻る' }).click();
+    await expect(page).toHaveURL(app.baseUrl + '/?chatId=' + chatId);
+    await expect(rail).toBeVisible();
+    expect(await rail.evaluate(element => element.getBoundingClientRect().height)).toBe(stable);
+  } finally {
+    await app.cleanup();
   }
 });

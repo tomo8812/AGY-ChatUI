@@ -120,3 +120,49 @@ it('never reads or migrates legacy beta data when serving the frontend-only beta
   expect(fs.readdirSync(root)).toEqual(['preview.sqlite']);
   expect(fs.readFileSync(legacy)).toEqual(fixture);
 });
+
+it('activates independently released beta UI after startup without changing stable runtime, keeps previous assets, and fails closed', async () => {
+  const app = await launch('missing');
+  const { client: admin } = await signIn(app, 'beta-release-admin');
+  const { client: ordinary } = await signIn(app, 'beta-release-user');
+  const initialHealth = (await admin.request('GET', '/api/health')).data;
+  const updateRoot = path.join(app.dataRoot, 'beta-ui-releases');
+  const active = path.join(updateRoot, 'active.json');
+  const install = (version: string, apiVersion = 1) => {
+    const tag = 'beta-v' + version;
+    const dir = path.join(updateRoot, 'releases', tag);
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'BUILD_INFO.json'), JSON.stringify({ channel: 'beta', apiVersion, version, tag, commitSha: 'a'.repeat(40) }));
+    fs.writeFileSync(path.join(dir, 'index.html'), `<html><head><title>${tag}</title><script src="/beta/assets/${tag}.js"></script></head></html>`);
+    fs.writeFileSync(path.join(dir, 'assets', tag + '.js'), `export const version = '${tag}';`);
+    return tag;
+  };
+  const activate = (current: string, previous: string | null) => {
+    fs.writeFileSync(active + '.tmp', JSON.stringify({ current, previous }));
+    fs.renameSync(active + '.tmp', active);
+  };
+  expect((await admin.request('GET', '/api/auth/bootstrap')).data.betaAvailable).not.toBe(true);
+  expect((await admin.request('GET', '/beta/')).status).toBe(404);
+  const old = install('1.0.0');
+  activate(old, null);
+  expect((await admin.request('GET', '/api/auth/bootstrap')).data.betaAvailable).toBe(true);
+  expect(await admin.request('GET', '/beta/version.json')).toMatchObject({ status: 200, data: { tag: old, apiVersion: 1 } });
+  expect((await ordinary.request('GET', '/beta/version.json')).status).toBe(403);
+  expect((await ordinary.request('GET', `/beta/assets/${old}.js`)).status).toBe(403);
+  const latest = install('1.0.1');
+  activate(latest, old);
+  const applied = await admin.request<string>('GET', '/beta/');
+  expect(applied.status).toBe(200);
+  expect(applied.data).toContain(`name="agy-beta-release" content="${latest}"`);
+  expect(applied.headers.get('vary')).toBe('*');
+  expect((await admin.request('GET', `/beta/assets/${old}.js`)).status).toBe(200);
+  expect((await admin.request('GET', `/beta/assets/${latest}.js`)).status).toBe(200);
+  const incompatible = install('1.0.2', 9);
+  activate(incompatible, latest);
+  expect((await admin.request('GET', '/beta/version.json')).data).toMatchObject({ tag: latest });
+  expect((await admin.request('GET', `/beta/assets/${incompatible}.js`)).status).toBe(404);
+  expect((await admin.request<string>('GET', '/')).data).toContain('main-root');
+  const finalHealth = (await admin.request('GET', '/api/health')).data;
+  expect(finalHealth).toMatchObject({ buildId: initialHealth.buildId, version: initialHealth.version, shortSha: initialHealth.shortSha });
+  expect(fs.existsSync(path.join(app.dataRoot, 'paired-beta'))).toBe(false);
+});
