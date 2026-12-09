@@ -1,3 +1,4 @@
+import { expectIdleComposer } from './helpers/chatShellActions.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -674,7 +675,7 @@ test('approval shows complete arguments and keeps controls aligned across narrow
     }
     expect(posts).toEqual([]);
     await reject();
-    await expect(page.getByRole('button', { name: '送信', exact: true })).toBeVisible();
+    await expectIdleComposer(page);
     await page.setViewportSize({ width: 320, height: 844 });
     await send(page, '長い引数の確認 [APPROVAL_LAYOUT_INPUT] [MCP_PERMISSION]');
     const args = card.getByLabel('実行内容');
@@ -778,7 +779,7 @@ test('MCP approval keeps raw identifiers even when they disagree with the title'
     await card.getByRole('button', { name: '拒否', exact: true }).click();
     expect((await receipt).request().postDataJSON()).toEqual({ optionId: 'reject_once', clientId: expect.any(String) });
     await expect(card).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '送信', exact: true })).toBeVisible();
+    await expectIdleComposer(page);
 
     await send(page, '不一致の確認 [APPROVAL_UNCERTAIN_LABEL] [MCP_PERMISSION]');
     await expect(card.getByText('known_mcp: safe_fetch', { exact: true })).toBeVisible();
@@ -863,7 +864,7 @@ test('[C04] observed native file and command inputs remain readable without inve
       await card.getByRole('button', { name: 'Deny', exact: true }).click();
       expect((await receipt).request().postDataJSON()).toEqual({ optionId: 'observed-deny', clientId: expect.any(String) });
       await expect(card).toHaveCount(0);
-      await expect(page.getByRole('button', { name: '送信', exact: true })).toBeVisible();
+      await expectIdleComposer(page);
     }
   } finally { await server.cleanup(); }
 });
@@ -896,7 +897,7 @@ test('command approval preserves the command and unknown fields with or without 
       await card.getByRole('button', { name: '拒否', exact: true }).click();
       expect((await receipt).request().postDataJSON()).toEqual({ optionId: 'command-deny', clientId: expect.any(String) });
       await expect(card).toHaveCount(0);
-      await expect(page.getByRole('button', { name: '送信', exact: true })).toBeVisible();
+      await expectIdleComposer(page);
     }
   } finally { await server.cleanup(); }
 });

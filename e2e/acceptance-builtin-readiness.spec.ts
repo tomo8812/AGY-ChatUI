@@ -174,7 +174,7 @@ readiness('[B01] failed built-in startup preserves draft through real-time recov
     // hello. Wait for it to render before asserting absence (no timing sleep).
     const afterHello = 'Readiness chat after synchronized reload';
     expect((await world.client.request('PATCH', `/api/chats/${chat.id}`, { title: afterHello })).status).toBe(200);
-    await expect(page.locator('.header-title-fallback')).toHaveText(afterHello);
+    await expect(page.locator('.header-title-fallback')).toHaveAttribute('title', afterHello);
     await expect(undelivered).toHaveCount(1);
     await expect(undelivered).toHaveText(/未送信/);
     await expect(composer(page)).toHaveValue('');

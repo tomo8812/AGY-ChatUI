@@ -50,7 +50,7 @@ test('[R01] renders streamed ACP declarations, requires confirmation for effects
     await page.getByRole('button', { name: '送信', exact: true }).click();
     const rich = page.locator('[data-rich-inline="true"]');
     await expect(page.getByText('Review the proposed note.', { exact: true })).toBeVisible();
-    await expect(page.locator('[data-rich-pending="true"]')).toBeVisible();
+    await expect(page.locator('[data-rich-pending="true"]')).toBeAttached();
     await expect(rich).toHaveCount(0);
 
     await fs.writeFile(path.join(chat.workspaceDir, '.r01-continue'), '');
@@ -60,7 +60,7 @@ test('[R01] renders streamed ACP declarations, requires confirmation for effects
     await page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     }));
-    await expect(page.locator('[data-rich-pending="true"]')).toBeVisible();
+    await expect(page.locator('[data-rich-pending="true"]')).toBeAttached();
     await expect(page.locator('[data-rich-fallback]')).toHaveCount(0);
     await expect(rich).toHaveCount(0);
     await expect(page.getByLabel('Proposal', { exact: true })).toHaveCount(0);
@@ -146,7 +146,6 @@ test('[R01] progressively updates bar and pie charts without exposing ACP declar
     const chatId = creation.data.chat.id;
     const { workspaceDir } = server.ctx.db.getChat(userId, chatId)!;
     const gate = (stage: string) => fs.writeFile(path.join(workspaceDir, '.chart-' + stage), '');
-    const arrival = (selector: string) => expect(page.locator(selector)).toBeVisible();
     const chatUrl = new URL(server.baseUrl);
     chatUrl.searchParams.set('chatId', chatId);
     await page.goto(chatUrl.href);
@@ -160,14 +159,14 @@ test('[R01] progressively updates bar and pie charts without exposing ACP declar
     const charts = answer.locator('figure.rich-chart');
     const pending = '#root [data-rich-pending="true"]';
     const streamButton = page.getByRole('button', { name: /^(生成を停止|待機を取り消す)$/ });
-    await arrival(pending);
+    await expect(page.locator(pending)).toBeAttached();
     await expect(answer).not.toContainText('<');
     await gate('first');
     await expect(charts).toHaveCount(2);
     await expect(charts.first().locator('svg')).toContainText('火');
     const chartBefore = await charts.first().elementHandle();
     await gate('partial');
-    await arrival(pending);
+    await expect(page.locator(pending)).toBeAttached();
     await expect(answer).not.toContainText('streamKey');
     await expect(charts.first().locator('svg')).not.toContainText('水');
     await gate('revise');

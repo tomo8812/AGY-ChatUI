@@ -1,3 +1,5 @@
+import { chatRowAction } from './helpers/chatRowActions';
+import { expectIdleComposer, openFreshDraft } from './helpers/chatShellActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -58,9 +60,7 @@ async function selectChat(page: Page, title: string) {
 async function rename(page: Page, title: string, next: string, key: 'Enter' | 'Escape' = 'Enter') {
   await showHistory(page);
   const row = chatRow(page, title);
-  // The touch drawer shows row actions persistently; pointer layouts also reveal them on hover.
-  if (!(await toggleSidebar(page).isVisible())) await row.hover();
-  await row.getByRole('button', { name: `「${title}」の名前を変更`, exact: true }).click();
+  await (await chatRowAction(page, row, title, 'rename')).click();
   const editor = history(page).locator('.chat-rename-input');
   await editor.fill(next);
   await editor.press(key);
@@ -75,12 +75,12 @@ function selectedId(page: Page) {
 
 async function sendFresh(page: Page, body: string) {
   await hideHistory(page);
-  await page.getByRole('button', { name: '新しいチャット', exact: true }).click();
+  await openFreshDraft(page);
   await input(page).fill(body);
   await sendButton(page).click();
   await expect(messageRow(page, body)).toHaveCount(1);
   await expect(page.locator('.assistant-markdown').filter({ hasText: body })).toBeVisible();
-  await expect(sendButton(page)).toBeVisible();
+  await expectIdleComposer(page);
   await expect(page).toHaveURL(/\?chatId=/);
   return selectedId(page);
 }
@@ -189,7 +189,9 @@ lifecycle('[C10] composer presents slash commands, respects multiline entry, sto
   const stop = page.getByRole('button', { name: /^(生成を停止|待機を取り消す)$/ });
   const tactileStop = page.locator('input[switch][aria-label="生成・キューを停止"]');
   await expect.poll(async () => (await tactileStop.isVisible()) || (await stop.isVisible())).toBe(true);
-  await expect(page.locator('.assistant-markdown .stream-cursor')).toHaveCount(1);
+  const answers = page.locator('.assistant-markdown');
+  await expect(answers).toHaveCount(2);
+  await expect(answers.last()).toContainText(/\S/);
   await expect.poll(() => world.ctx.db.listMessages(world.userId, chatId).find(
     (message) => message.role === 'user' && message.contentText.startsWith('[ACCEPTANCE_CHAT_STREAM]')
   )?.contentText.trimEnd()).toBe(body);
@@ -211,7 +213,7 @@ lifecycle('[C10] composer presents slash commands, respects multiline entry, sto
 async function deleteFromHistory(page: Page, title: string, confirm: boolean) {
   await showHistory(page);
   const row = chatRow(page, title);
-  if (!(await toggleSidebar(page).isVisible())) await row.hover();
+  const remove = await chatRowAction(page, row, title, 'delete');
   const dialog = page.waitForEvent('dialog');
   await Promise.all([
     dialog.then(async (prompt) => {
@@ -220,7 +222,7 @@ async function deleteFromHistory(page: Page, title: string, confirm: boolean) {
       if (confirm) await prompt.accept();
       else await prompt.dismiss();
     }),
-    row.getByRole('button', { name: `「${title}」を削除`, exact: true }).click(),
+    remove.click(),
   ]);
 }
 

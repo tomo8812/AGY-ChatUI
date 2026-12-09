@@ -1,3 +1,4 @@
+import { chooseComposerAction } from './helpers/chatShellActions.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,6 +63,8 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
       fs.writeFileSync(path.join(profile.profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME), JSON.stringify({ disabled: ['docx'] }));
     });
     const openSkills = async () => {
+      const chatTools = page.getByRole('button', { name: 'チャット操作', exact: true });
+      if (await chatTools.isVisible()) await chatTools.click();
       await page.getByRole('button', { name: 'このチャットのスキル', exact: true }).click();
       const modal = page.getByRole('dialog', { name: 'このチャットのスキル', exact: true });
       await expect(modal).toBeVisible();
@@ -135,10 +138,8 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
     await expect(modal.getByText('このスコープにスキルはまだありません')).toBeVisible();
     await modal.getByRole('button', { name: '閉じる', exact: true }).click();
 
-    if ((page.viewportSize()?.width ?? 1280) < 700 && !await page.locator('.sidebar.open').isVisible()) {
-      await page.getByRole('button', { name: 'メニューを開く' }).click();
-    }
-    await page.getByRole('button', { name: /^スキル管理/ }).click();
+    await chooseComposerAction(page,'スキル・コマンド一覧');
+    await page.locator('.slash-palette').getByRole('button', { name: 'スキル管理', exact: true }).click();
     const global = page.getByRole('dialog', { name: 'スキル管理（グローバル）', exact: true });
     const builtin = global.locator('.skill-list-card').filter({ has: page.getByText('/docx', { exact: true }) });
     await expect(builtin).toBeVisible();
@@ -167,6 +168,8 @@ test('[K02] corrects invalid MCP import, discovers a real local tool, and persis
   try {
     const { selected, other, openChat } = await setup(page, server, 'config_mcp');
     const openMcp = async () => {
+      const chatTools = page.getByRole('button', { name: 'チャット操作', exact: true });
+      if (await chatTools.isVisible()) await chatTools.click();
       await page.getByRole('button', { name: 'このチャットのMCP（管理者）', exact: true }).click();
       const modal = page.getByRole('dialog');
       await expect(modal.getByRole('button', { name: 'JSON 取込', exact: true })).toBeVisible();

@@ -1,3 +1,5 @@
+import { chatRowAction } from './helpers/chatRowActions';
+import { openFreshDraft } from './helpers/chatShellActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -25,11 +27,7 @@ async function openChat(page: Page, url: string) {
 }
 
 async function startOrdinaryChat(page: Page) {
-  const header = page.locator('.header-bar').getByRole('button', { name: '新しいチャット', exact: true });
-  if (await header.isVisible()) return header.click();
-  const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true });
-  if (await toggle.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await toggle.click();
-  await page.locator('.sidebar').getByRole('button', { name: /^(新規チャット|新しいチャット)$/ }).click();
+  await openFreshDraft(page);
 }
 
 type ChatFixture = Awaited<ReturnType<typeof createTestServer>> &
@@ -150,7 +148,7 @@ scenario('[C01] product chat streams, joins another tab, sends next turn, and re
     await expect.poll(() => chunks.length).toBeGreaterThan(1);
     await expect.poll(() => chunks.join('')).toContain(filename);
     await expect(tab.locator('.assistant-markdown').filter({ hasText: first })).toContainText(filename);
-    await expect(tab.locator('.assistant-markdown .stream-cursor')).toHaveCount(0);
+    await expect(tab.getByRole('button', { name: '生成を停止', exact: true })).toHaveCount(0);
 
     await composer(tab).fill(second);
     await send(tab).click();
@@ -182,7 +180,7 @@ for (const outcome of ['send', 'clear', 'reject'] as const) {
     await send(page).click();
     await expect.poll(() => chat.ctx.db.listMessages(chat.userId, chat.chatId).map(({ status }) => status))
       .toEqual(['completed', 'completed']);
-    await expect(page.locator('.header-title-fallback')).toHaveText('Chat acceptance');
+    await expect(page.locator('.header-title-fallback')).toHaveAttribute('title', 'Chat acceptance');
     const a = await createRecoveryDraft(chat, 'Recovered A');
     const b = await createRecoveryDraft(chat, 'Recovered B');
     emitRecoverable(chat, a);
@@ -476,7 +474,13 @@ scenario('[C13] deleting the chat in another tab retains the unresolved request 
   await page.route(`**/api/chats/${chat.chatId}/messages/*/receipt`, (route) => route.abort('failed'));
   const original = 'C13 deleted chat original\n' + 'retained in full '.repeat(10);
   await composer(page).fill(original);
+  // WebKit's editor can materialize the final inserted space as U+00A0.
+  // The recovery must preserve what the browser actually held, not rewrite
+  // intentional whitespace to match the automation input string.
+  const committed = await composer(page).inputValue();
+  expect([original, original.slice(0, -1) + '\u00a0']).toContain(committed);
   await upload(page, 'deleted-target.txt');
+  await expect(composer(page)).toHaveValue(committed);
   await send(page).click();
   await expect(retrySamePrompt(page)).toBeVisible();
 
@@ -490,26 +494,29 @@ scenario('[C13] deleting the chat in another tab retains the unresolved request 
     }
     const title = chat.ctx.db.getChat(chat.userId, chat.chatId)!.title;
     const row = sidebar.locator('.chat-item').filter({ has: other.getByRole('button', { name: title, exact: true }) });
-    if (!(await toggle.isVisible())) await row.hover();
+    const remove = await chatRowAction(other, row, title, 'delete');
     await Promise.all([
       other.waitForEvent('dialog').then((dialog) => dialog.accept()),
-      row.getByRole('button', { name: `「${title}」を削除`, exact: true }).click(),
+      remove.click(),
     ]);
     await expect.poll(() => chat.ctx.db.getChat(chat.userId, chat.chatId) ?? null).toBeNull();
     await page.bringToFront();
     const recovered = page.getByRole('textbox', { name: '再試行できない依頼の本文' });
     // The WebSocket deletion should transition without user-triggered Retry or reload.
-    await expect(recovered).toHaveValue(original);
+    await expect(recovered).toHaveValue(committed);
     await expect(retrySamePrompt(page)).toHaveCount(0);
     await expect(unconfirmedPrompt(page)).toContainText('deleted-target.txt');
     await expect(composer(page)).toHaveValue('');
     await page.reload();
-    await expect(recovered).toHaveValue(original);
+    await expect(recovered).toHaveValue(committed);
     await page.getByRole('button', { name: 'この依頼を破棄', exact: true }).click();
     await expect(unconfirmedPrompt(page)).toHaveCount(0);
     await page.reload();
     await expect(unconfirmedPrompt(page)).toHaveCount(0);
     expect(posts).toHaveLength(2);
+    expect(posts[0].text).toBe(committed);
+    expect(posts[1]).toEqual(posts[0]);
+    expect(posts[0].attachmentIds).toHaveLength(1);
   } finally {
     await other.close();
   }
@@ -605,10 +612,10 @@ scenario('[C14] unsent text and attachment survive reload, and confirmed send cl
     }
     const title = chat.ctx.db.getChat(chat.userId, chat.chatId)!.title;
     const row = sidebar.locator('.chat-item').filter({ has: otherTab.getByRole('button', { name: title, exact: true }) });
-    if (!(await toggle.isVisible())) await row.hover();
+    const remove = await chatRowAction(otherTab, row, title, 'delete');
     await Promise.all([
       otherTab.waitForEvent('dialog').then((dialog) => dialog.accept()),
-      row.getByRole('button', { name: `「${title}」を削除`, exact: true }).click(),
+      remove.click(),
     ]);
     await page.bringToFront();
     await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeNull();
@@ -627,6 +634,7 @@ async function signOut(page: Page) {
   if (await sidebar.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await sidebar.click();
   await page.getByRole('button', { name: '設定を開く', exact: true }).click();
   const settings = page.getByRole('dialog', { name: '設定', exact: true });
+  await settings.getByRole('button', { name: 'Webアカウントと端末', exact: true }).click();
   await settings.getByText(/^Web セッション \(/).click();
   await settings.getByRole('button', { name: 'ログアウト', exact: true }).click();
   await expect(page.getByLabel('ユーザー名')).toBeVisible();
@@ -688,7 +696,7 @@ scenario('[C14] cancelling a partial streamed answer keeps its content and cance
   await composer(page).fill('[ACCEPTANCE_CHAT_STREAM] Keep this interrupted answer');
   await send(page).click();
   const response = page.locator('.msg-row.assistant').filter({ has: page.locator('.assistant-markdown') });
-  await expect(response.locator('.stream-cursor')).toBeVisible();
+  await expect(response.locator('.assistant-markdown .md-body')).not.toBeEmpty();
   const partial = (await response.locator('.assistant-markdown').innerText()).trim();
   expect(partial).not.toBe('');
   const toggle = page.locator('input[switch][aria-label="生成・キューを停止"]');
