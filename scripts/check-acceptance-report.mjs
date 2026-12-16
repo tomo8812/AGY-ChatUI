@@ -63,6 +63,7 @@ export const requiredSubcases = {
     R01: [
       'renders streamed ACP declarations, requires confirmation for effects, and reopens the saved answer',
       'progressively updates bar and pie charts without exposing ACP declarations',
+      'keeps a streamed time-series line in place through an invalid revision and reload',
     ],
     A01: [
       'source and grid: chat link, edit, save, reopen, and download the same revision',
