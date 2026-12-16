@@ -1,4 +1,5 @@
-export async function copyTextToClipboard(text: string): Promise<boolean> {
+export async function copyTextToClipboard(text: string, stillAllowed?: () => boolean): Promise<boolean> {
+  if (stillAllowed && !stillAllowed()) return false;
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
@@ -7,6 +8,7 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
       // Some browsers expose the API while denying clipboard access.
     }
   }
+  if (stillAllowed && !stillAllowed()) return false;
   if (typeof document === 'undefined') return false;
   const field = document.createElement('textarea');
   field.value = text;

@@ -1,0 +1,57 @@
+.header-thread-rename {
+  max-width: 400px;
+  border-radius: 24px;
+  max-height: calc(var(--app-vh, 100dvh) - 24px);
+  overflow: auto;
+}
+.header-thread-rename .modal-body {
+  display: grid;
+  gap: 8px;
+}
+.header-thread-rename input,
+.header-thread-rename .modal-foot button {
+  min-height: 44px;
+}
+.header-thread-rename input {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  padding: 8px 12px;
+  font: 400 16px var(--font-sans);
+}
+.header-thread-rename input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.header-thread-rename .modal-foot {
+  display: flex;
+  justify-content: end;
+  gap: 8px;
+  padding: 0 18px 14px;
+}
+.header-thread-rename [aria-disabled='true'] { opacity: .65; }
+
+.chat-shell-header .header-chat-tools .header-thread-delete {
+  color: var(--danger, #c53030);
+}
+.header-thread-notice {
+  position: absolute;
+  z-index: 40;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-end: 0;
+  padding: 7px 10px;
+  inline-size: max-content;
+  max-inline-size: min(230px, 65vw);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  pointer-events: none;
+}
+.header-thread-notice[data-error] { color: var(--danger, #c53030); }
+
+.chat-shell-header .header-chat-tools:has(> .header-thread-rename-trigger) {
+  max-block-size: max(120px, calc(var(--app-vh, 100dvh) - var(--transcript-header-block-size, 56px) - 14px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

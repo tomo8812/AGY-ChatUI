@@ -569,7 +569,7 @@ function runAcpServer(): void {
 
       // R01: ordinary ACP response chunks. Per-chat test gates let Playwright
       // verify the incomplete and rendered streaming states deterministically.
-      if (['[ACCEPTANCE_RICH_STREAM]', '[ACCEPTANCE_CHART_STREAM]'].includes(promptText)) {
+      if (['[ACCEPTANCE_RICH_STREAM]', '[ACCEPTANCE_CHART_STREAM]', '[ACCEPTANCE_LINE_STREAM]'].includes(promptText)) {
         const sendText = (text: string) => sendUpdate({
           sessionId: state.id,
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
@@ -600,6 +600,27 @@ function runAcpServer(): void {
           await sendText(revision.slice(-3) + '\n\n' + chart('pie', ['月', '火', '水'], [20, 15, 30]));
           if (!await waitForGate('.chart-finish')) return { stopReason: 'cancelled' as const };
           await sendText('\n\n確認できた分は以上です。');
+          return { stopReason: 'end_turn' as const };
+        }
+        if (promptText === '[ACCEPTANCE_LINE_STREAM]') {
+          const line = (title: string, values: Array<{ x: string; y: number | string }>) =>
+            '<ui:chart id="line-trend" chartType="line" streamKey="observation-trend" title="' + title + '" ' +
+            'xAxis={{"type":"time","label":"観測日","format":"%m/%d"}} yAxis={{"label":"観測数","unit":"件"}} ' +
+            'series={[{"key":"count","label":"件数","data":' + JSON.stringify(values) + '}]} />';
+          const points = [{ x: '2026-12-13', y: 10 }, { x: '2026-12-14', y: 20 }];
+          const next = [points[0], { x: '2026-12-14', y: 22 }, { x: '2026-12-15', y: 30 }];
+          const revision = line('日別の観測数', next);
+          await sendText('途中までに確認できた観測数です。\n\n');
+          if (!await waitForGate('.line-first')) return { stopReason: 'cancelled' as const };
+          await sendText(line('日別の観測数', points) + '\n\n');
+          if (!await waitForGate('.line-partial')) return { stopReason: 'cancelled' as const };
+          await sendText(revision.slice(0, -2));
+          if (!await waitForGate('.line-revise')) return { stopReason: 'cancelled' as const };
+          await sendText(revision.slice(-2) + '\n\n');
+          if (!await waitForGate('.line-invalid')) return { stopReason: 'cancelled' as const };
+          await sendText(line('採用しない観測値', [next[0], { x: '2026-12-14', y: '未確定' }]));
+          if (!await waitForGate('.line-finish')) return { stopReason: 'cancelled' as const };
+          await sendText('\n\n確認できた観測は以上です。');
           return { stopReason: 'end_turn' as const };
         }
         await sendText('Review the proposed note.\n\n<ui state={{"draft":"Initial proposal"}}>\n<ui:stack id="r01-root" direction="col">\n');

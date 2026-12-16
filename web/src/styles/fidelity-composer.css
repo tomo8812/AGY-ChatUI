@@ -1,0 +1,272 @@
+/* Composer media and dock polish. The visual viewport still drives the
+   keyboard transition so no CSS translation competes with the native IME. */
+.composer-box > .att-chip-row.staged {
+  --draft-photo-size: clamp(56px, calc(var(--app-vh, 100dvh) * .16), 96px);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  max-block-size: none;
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 1px 2px 4px;
+  scrollbar-width: thin;
+}
+
+.composer-box .att-chip.staged-item {
+  flex: none;
+  max-inline-size: min(240px, 80%);
+  min-block-size: 40px;
+  gap: 7px;
+  overflow: hidden;
+}
+
+.composer-box .att-chip.staged-item[data-draft-attachment-kind="photo"] {
+  position: relative;
+  inline-size: var(--draft-photo-size);
+  block-size: var(--draft-photo-size);
+  max-inline-size: none;
+  display: block;
+  padding: 0;
+  border-radius: 16px;
+}
+
+.draft-attachment-thumbnail {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.composer-box .staged-item[data-draft-attachment-kind="photo"] > .draft-attachment-name {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  clip-path: inset(50%);
+}
+
+.composer-box .staged-item[data-draft-attachment-kind="photo"] > .draft-attachment-remove {
+  position: absolute;
+  inset: 0 0 auto auto;
+  display: grid;
+  place-items: start end;
+  padding: 4px;
+  min-inline-size: 34px;
+  min-block-size: 34px;
+  background: transparent;
+}
+
+.draft-attachment-remove-disc {
+  display: grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+}
+
+[data-draft-attachment-kind="photo"] .draft-attachment-remove-disc {
+  color: white;
+  background: rgb(14 14 14 / .73);
+}
+
+html[data-layout-mode="mobile"][data-device-class="mobile-touch"] .composer-box > .att-chip-row.staged {
+  --draft-photo-size: clamp(56px, calc(var(--app-vh, 100dvh) * .17), 120px);
+  scrollbar-width: none;
+}
+
+html[data-layout-mode="mobile"][data-device-class="mobile-touch"]
+  .composer-box .att-chip.staged-item[data-draft-attachment-kind="photo"] {
+  border-radius: 20px;
+}
+
+html[data-layout-mode="mobile"][data-device-class="mobile-touch"][data-viewport-pinned="true"]
+  .chat-shell-composer-action-list .composer-media-picker-action {
+  /* Keep all existing commands immediately reachable with the keyboard open;
+     the general native picker remains available without dismissing the draft. */
+  display: none;
+}
+
+@supports (backdrop-filter: blur(10px)) {
+  html[data-layout-mode="mobile"][data-device-class="mobile-touch"] .chat-shell-composer-action-list {
+    background: color-mix(in srgb, var(--ios-action-card) 92%, transparent);
+    backdrop-filter: blur(16px) saturate(1.08);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-layout-mode="mobile"][data-device-class="mobile-touch"] .chat-shell-composer-action-list {
+    background: var(--ios-action-card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-box :is(.send-btn, .stop-btn) > svg { animation: composer-action-appear 180ms ease-out; }
+  .composer-box .att-chip.staged-item { animation: composer-draft-attach-appear 180ms ease-out; }
+}
+
+@keyframes composer-action-appear {
+  from { opacity: .55; transform: scale(.83); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes composer-draft-attach-appear {
+  from { opacity: .2; }
+  to { opacity: 1; }
+}
+
+@media (forced-colors: active) {
+  [data-draft-attachment-kind="photo"] .draft-attachment-remove-disc {
+    color: ButtonText;
+    background: ButtonFace;
+    border: 1px solid ButtonText;
+  }
+}
+
+/* Long phone drafts: keep the original textarea focused both in the
+   normal composer and in its full-view state. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-box[data-phone-editor] {
+  position: relative;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .composer-box[data-phone-editor] textarea {
+  padding-inline-end: 44px;
+  font-size: 17px;
+  line-height: 24px;
+}
+html[data-layout-mode='mobile'] .composer-box[data-phone-editor='expanded'] textarea {
+  max-height: none;
+}
+html[data-layout-mode='mobile'] .composer-box[data-phone-editor] .composer-editor-size {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 1px;
+  width: 44px;
+  height: 44px;
+  color: var(--text-secondary);
+  touch-action: manipulation;
+}
+
+
+/* Cover the available phone viewport without moving the textarea into a
+   second page. Match the native full viewer: collapse at top, send below. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] {
+  .main-pane:has(.composer-dock[data-phone-full-editor]) > :is(.chat-shell-header, .ios-workspace-bar),
+  .chat-view:has(> .composer-dock[data-phone-full-editor]) > :not(.composer-dock) {
+    visibility: hidden;
+  }
+  .chat-view > .composer-dock[data-phone-full-editor] {
+    position: fixed;
+    inset: 0 0 auto;
+    width: 100%;
+    height: var(--app-vh, 100dvh);
+    z-index: 60;
+    background: var(--ios-canvas);
+    padding: calc(env(safe-area-inset-top) + 8px) 16px max(16px, env(safe-area-inset-bottom));
+  }
+  .composer-dock[data-phone-full-editor] .composer-inner {
+    height: 100%;
+    max-height: none;
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+  }
+  .composer-dock[data-phone-full-editor] .composer-box[data-phone-editor='expanded'] {
+    flex: 1;
+    min-height: 0;
+    position: static;
+    padding: 50px 0 0;
+    border: 0;
+    border-radius: 0;
+    outline: 0;
+    background: var(--ios-canvas);
+  }
+  .composer-dock[data-phone-full-editor] .composer-box[data-phone-editor='expanded'] > textarea {
+    flex: 1;
+    min-height: 0;
+    padding: 4px 2px;
+  }
+  .composer-dock[data-phone-full-editor] .composer-toolbar-left,
+  .composer-dock[data-phone-full-editor] .composer-toolbar-right > :not(.composer-editor-size, .haptic-btn-shell, .send-btn, .stop-btn),
+  .composer-dock[data-phone-full-editor] .composer-hint {
+    display: none;
+  }
+  .composer-dock[data-phone-full-editor] .composer-toolbar,
+  .composer-dock[data-phone-full-editor] .composer-toolbar-right {
+    justify-content: flex-end;
+  }
+  .composer-dock[data-phone-full-editor] .composer-editor-size {
+    inset: calc(env(safe-area-inset-top) + 8px) 16px auto auto;
+    background: var(--ios-elevated);
+    border: 1px solid var(--ios-paper-edge);
+    border-radius: 50%;
+  }
+}
+
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-viewport-pinned='true']
+  .chat-view > .composer-dock[data-phone-full-editor] {
+  inset-block-start: var(--app-vv-top, 0px);
+  padding-block-end: 8px;
+}
+
+/* Native iPhone directions: an empty home starts with the entry above the
+   tools, while an idle thread still uses its short one-row capsule. This
+   only changes paint/placement; the same form and textarea survive typing,
+   native keyboard pinning, drafts and chat switches. */
+@media (min-width: 375px) and (max-width: 430px) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true'])
+    .chat-view[data-desktop-surface='home'] .composer-box[data-composer-density='compact'] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+    grid-template-areas: "text text" "leading trailing";
+    column-gap: 8px;
+    row-gap: 3px;
+    margin-inline: 0;
+    padding: 7px 7px 5px;
+    border-radius: 27px;
+    background: var(--phone-home-composer-fill, #f2f2f2);
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark'] {
+    --phone-home-composer-fill: #1f1f1f;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true'])
+    .chat-view[data-desktop-surface='home'] .composer-box[data-composer-density='compact'] textarea {
+    min-block-size: 30px;
+    padding-inline: 9px;
+    line-height: 1.4;
+    font-size: 17px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true'])
+    .chat-view[data-desktop-surface='home'] .composer-box[data-composer-density='compact'] textarea::placeholder {
+    color: var(--text-secondary);
+    font-size: 17px;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true'])
+    .chat-view[data-desktop-surface='home'] .composer-box[data-composer-density='compact'] .composer-toolbar-right {
+    max-inline-size: min(60vw, 244px);
+  }
+}
+/* Lower the idle general Home card without turning it into a modal. The
+   toolbar keeps its tab order, native pickers and original dismiss button. */
+@media (min-width: 375px) and (max-width: 430px) and (min-height: 650px) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']):not([data-keyboard-open='true'])
+    .chat-view[data-desktop-surface='home']:has(> .messages-scroll .welcome-empty[data-welcome-kind='chat']):not(:has(> .composer-dock .composer-notice))
+    > .composer-dock:not([data-phone-full-editor])
+    .composer-box[data-composer-density='compact']:not([data-composer-has-text]):not(:has(textarea:focus, .staged-item))
+    .chat-shell-composer-action-list {
+    inset-inline-start: max(6px, env(safe-area-inset-left, 0px));
+    /* The resting dock includes the visible nav + 5px dock padding +
+       6px composer edge + 44px trigger. Leave 4px above the trigger. */
+    inset-block-end: calc(var(--ios-visible-nav) + 59px);
+    /* The Home heading is centered in the area above the dock. Limit the
+       card to the lower half's clearance and let extra rows scroll. */
+    max-block-size: min(var(--composer-popover-max-height),
+      max(0px, calc(var(--app-vh, 100dvh) * .5 - var(--ios-visible-nav) - 33px - env(safe-area-inset-top, 0px))));
+  }
+}
+
+@media (forced-colors: active) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] {
+    --phone-home-composer-fill: Canvas;
+  }
+}

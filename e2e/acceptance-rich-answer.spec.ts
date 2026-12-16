@@ -192,3 +192,143 @@ test('[R01] progressively updates bar and pie charts without exposing ACP declar
     await server.cleanup();
   }
 });
+
+test('[R01] keeps a streamed time-series line in place through an invalid revision and reload', async ({ page, hasTouch }, info) => {
+  const server = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const client = new TestApiClient(server.baseUrl);
+    const username = 'r01_line';
+    const password = 'password123';
+    const registration = await client.request<{ user: { id: string } }>('POST', '/api/auth/register', {
+      username, displayName: 'Line QA', password,
+    });
+    expect(registration.status).toBe(201);
+    const { id: userId } = registration.data.user;
+    seedAuthenticatedMockProfile(server.ctx, userId);
+    const creation = await client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Line acceptance' });
+    expect(creation.status).toBe(201);
+    const { id: chatId } = creation.data.chat;
+    const { workspaceDir } = server.ctx.db.getChat(userId, chatId)!;
+    const gate = (stage: 'first' | 'partial' | 'revise' | 'invalid' | 'finish') =>
+      fs.writeFile(path.join(workspaceDir, '.line-' + stage), '');
+    const chatUrl = new URL(server.baseUrl);
+    const messagePath = '/api/chats/' + chatId + '/messages';
+    const prompt = '[ACCEPTANCE_LINE_STREAM]';
+    chatUrl.searchParams.set('chatId', chatId);
+    await page.goto(chatUrl.href);
+    await page.getByLabel('ユーザー名').fill(username);
+    await page.getByLabel('パスワード').fill(password);
+    const loaded = page.waitForResponse(response => response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === '/api/chats/' + chatId);
+    await page.getByRole('button', { name: 'ログイン' }).click();
+    expect((await loaded).ok()).toBe(true);
+
+    // Track browser-initiated writes after setup, including the one user send.
+    const writes: string[] = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      const method = request.method();
+      if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return;
+      // Account startup may refresh its independent quota cache on reload.
+      if (url.origin === chatUrl.origin && method === 'POST' && url.pathname === '/api/quota/refresh') return;
+      writes.push(method + ' ' + url.pathname);
+    });
+    await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill(prompt);
+    await page.getByRole('button', { name: '送信', exact: true }).click();
+    const answer = page.locator('.assistant-markdown');
+    const figure = answer.locator('figure.rich-chart');
+    const plot = figure.locator('svg');
+    const points = plot.locator('[data-rich-chart-mark="dot"]');
+    const pathForCount = plot.locator('[data-chart-series-line="count"]');
+    const pending = answer.locator('[data-rich-pending="true"]');
+    const readout = figure.getByLabel('グラフの値');
+    const axes = figure.getByLabel('軸と単位');
+    const fallback = answer.getByText('グラフを更新できなかったため、直前の表示を残しています。');
+    const expectTitleAndAxes = async () => {
+      await expect(figure).toHaveAccessibleName('日別の観測数');
+      await expect(axes).toContainText('横軸 観測日');
+      await expect(axes).toContainText('縦軸 観測数 (件)');
+    };
+    const expectNoSource = async () => {
+      await expect(answer).not.toContainText(/<ui:chart|streamKey|series=|xAxis=/);
+    };
+    const tapSecondPoint = async () => {
+      // An edge point may share its pixel with a grid line. A real tap
+      // still reaches the SVG's nearby-point handler even if the grid wins.
+      const bounds = await points.nth(1).boundingBox();
+      expect(bounds).not.toBeNull();
+      await page.touchscreen.tap(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
+    };
+
+    await expect(answer.getByText('途中までに確認できた観測数です。', { exact: true })).toBeVisible();
+    await expect(figure).toHaveCount(0);
+    await gate('first');
+    await expect(figure).toHaveCount(1);
+    await figure.scrollIntoViewIfNeeded();
+    await expectTitleAndAxes();
+    await expect(points).toHaveCount(2);
+    await expect(pathForCount).toHaveCount(1);
+    const initialFigure = await figure.elementHandle();
+    if (hasTouch) await tapSecondPoint(); else await plot.press('End');
+    await expect(readout).toContainText('件数 · 12/14');
+    await expect(readout).toContainText('20 件');
+    await expectNoSource();
+
+    await gate('partial');
+    await expect(pending).toBeAttached();
+    await expect(figure).toHaveCount(1);
+    await expect(points).toHaveCount(2);
+    await expect(readout).toContainText('20 件');
+    await expectNoSource();
+
+    await gate('revise');
+    await expect(pending).toHaveCount(0);
+    await expect(figure).toHaveCount(1);
+    await expect(points).toHaveCount(3);
+    expect(await figure.evaluate((element, initial) => element === initial, initialFigure)).toBe(true);
+    await expect(pathForCount).toHaveCount(1);
+    await expect(readout).toContainText('件数 · 12/14');
+    await expect(readout).toContainText('22 件');
+    await expectTitleAndAxes();
+    await expectNoSource();
+
+    await gate('invalid');
+    await expect(fallback).toBeVisible();
+    await expect(figure).toHaveCount(1);
+    await expect(points).toHaveCount(3);
+    expect(await figure.evaluate((element, initial) => element === initial, initialFigure)).toBe(true);
+    await expect(readout).toContainText('22 件');
+    await expect(answer).not.toContainText('採用しない観測値');
+    await expectNoSource();
+
+    await gate('finish');
+    await expect(answer.getByText('確認できた観測は以上です。', { exact: true })).toBeVisible();
+    const messages = () => server.ctx.db.listMessages(userId, chatId);
+    await expect.poll(() => messages().find(message => message.role === 'assistant')?.status).toBe('completed');
+    await expect(figure).toHaveCount(1);
+    await expect(points).toHaveCount(3);
+    await expect(readout).toContainText('22 件');
+    await initialFigure.dispose();
+
+    await page.reload();
+    await expect(figure).toHaveCount(1);
+    await figure.scrollIntoViewIfNeeded();
+    await expectTitleAndAxes();
+    await expect(points).toHaveCount(3);
+    if (hasTouch) await tapSecondPoint();
+    else {
+      await plot.press('Home');
+      await plot.press('ArrowRight');
+    }
+    await expect(readout).toContainText('件数 · 12/14');
+    await expect(readout).toContainText('22 件');
+    await expect(fallback).toBeVisible();
+    await expectNoSource();
+    expect(messages().filter(message => message.role === 'user').map(message => message.contentText)).toEqual([prompt]);
+    expect(server.ctx.db.listArtifactsForChat(userId, chatId)).toHaveLength(0);
+    expect(writes).toEqual(['POST ' + messagePath]);
+    await figure.screenshot({ path: info.outputPath('streamed-time-series-line.png'), animations: 'disabled' });
+  } finally {
+    await server.cleanup();
+  }
+});

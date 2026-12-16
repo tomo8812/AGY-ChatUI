@@ -158,7 +158,7 @@ test('attachment commands stay visible and operable above a panned iPhone keyboa
     await attach.tap();
     const frame = await panel.evaluate(node => {
       const box = node.getBoundingClientRect();
-      const rows = [...node.querySelectorAll('button')].map(row => {
+      const rows = [...node.querySelectorAll('button')].filter(row => row.getClientRects().length > 0).map(row => {
         const rect = row.getBoundingClientRect();
         return { height: rect.height, hit: row.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) };
       });
@@ -292,7 +292,10 @@ for (const position of ['history', 'tail'] as const) {
         // Bring the field just above the bottom composer, leaving later history.
         await field.evaluate(el => {
           const scrollHost = el.closest('.messages-scroll')!;
-          scrollHost.scrollBy(0, el.getBoundingClientRect().bottom - scrollHost.getBoundingClientRect().bottom + 16);
+          // WebKit truncates fractional scrollBy deltas. Round the target position
+          // instead, keeping the same half-pixel assertion for the initial inset.
+          const offset = el.getBoundingClientRect().bottom - scrollHost.getBoundingClientRect().bottom + 16;
+          scrollHost.scrollTo(0, Math.round(scrollHost.scrollTop + offset));
         });
         await expect.poll(async () => (await fieldBounds()).belowRail).toBeCloseTo(16, 0);
       } else {
@@ -708,5 +711,32 @@ test('a confirmed answer-local keyboard yields the dock without losing either ed
     // mounted; this navigation check is for durable chat drafts/attachments.
     await expect(field).toBeAttached();
     expect(app.ctx.db.listMessages(userId, chatId)).toHaveLength(before);
+  });
+});
+
+test('expanded draft follows keyboard pan and keeps edit and send inside the visible viewport', async ({ page }, info) => {
+  test.skip(info.project.name !== 'iphone-webkit', 'Requires mobile WebKit');
+  await installViewportSignal(page);
+  await withChat(page, async (app, userId) => {
+    const input = composer(page);
+    const earlier = '日本語の長い下書きです。\n'.repeat(24);
+    await input.fill(earlier);
+    await page.getByRole('button', { name: '入力欄を拡大' }).tap();
+    await expect(page.locator('.composer-dock')).toHaveAttribute('data-phone-full-editor', 'true');
+    for (const [height, top] of [[420, 60], [260, 46], [375, 24]]) {
+      await setVisibleViewport(page, height, top);
+      await expect.poll(async () => (await geometry(page)).dockBottom).toBeCloseTo(height + top, 0);
+      expect((await geometry(page)).sendBottom).toBeLessThanOrEqual(height + top);
+      await expect(input).toBeFocused();
+    }
+    await input.fill('短くした');
+    await expect(page.getByRole('button', { name: '入力欄を縮小' })).toBeVisible();
+    await input.press('Enter');
+    await page.keyboard.insertText('二行目');
+    await expect(input).toHaveValue('短くした\n二行目');
+    await input.press('Escape');
+    await expect(page.locator('.composer-dock')).not.toHaveAttribute('data-phone-full-editor', 'true');
+    await expect(input).toHaveValue('短くした\n二行目');
+    expect(app.ctx.db.listChats(userId)).toHaveLength(0);
   });
 });

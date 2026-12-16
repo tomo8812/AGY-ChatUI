@@ -1,3 +1,5 @@
+import { ProjectBadge } from './ProjectBadge';
+import { CatalogSearch, catalogMatch } from './CatalogSearch';
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ProjectRecord } from '../types';
 import { FolderIcon, PlusIcon, PlugIcon, SettingsIcon, SparklesIcon } from './Icons';
@@ -5,6 +7,8 @@ import { FolderIcon, PlusIcon, PlugIcon, SettingsIcon, SparklesIcon } from './Ic
 type Props = {
   atHome: boolean;
   hubOpen: boolean;
+  projectOpen: boolean;
+  onProjectChange: (open: boolean) => void;
   onHubChange: (open: boolean) => void;
   projects: readonly ProjectRecord[];
   onNewChat: () => void;
@@ -17,9 +21,12 @@ type Props = {
 };
 
 export function MobileWorkspaceBar({
-  atHome, hubOpen, onHubChange, projects, onNewChat, onNewProjectChat, onEditProject, onNewProject, onOpenSettings, onOpenSkills, onOpenMcp,
+  atHome, hubOpen, onHubChange, projectOpen, onProjectChange, projects, onNewChat, onNewProjectChat, onEditProject, onNewProject, onOpenSettings, onOpenSkills, onOpenMcp,
 }: Props) {
-  const [projectOpen, setProjectOpen] = useState(false);
+  const [projectQuery, setProjectQuery] = useState('');
+  const matchingProjects = projectOpen
+    ? projects.filter(project => catalogMatch(projectQuery, project.name, project.description))
+    : [];
   const closeButton = useRef<HTMLButtonElement>(null);
   const projectButton = useRef<HTMLButtonElement>(null);
   const hubButton = useRef<HTMLButtonElement>(null);
@@ -37,7 +44,19 @@ export function MobileWorkspaceBar({
 
   useLayoutEffect(() => {
     const el = dialog.current;
-    if (!projectOpen || !el) return;
+    if (!projectOpen) {
+      setProjectQuery('');
+      return;
+    }
+    if (!el) return;
+    // A native modal left behind by a pointer/layout change makes the desktop inert.
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      if (root.dataset.layoutMode !== 'mobile' || root.dataset.deviceClass !== 'mobile-touch') {
+        onProjectChange(false);
+      }
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['data-layout-mode', 'data-device-class'] });
     el.showModal();
     closeButton.current?.focus({ preventScroll: true });
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -55,6 +74,7 @@ export function MobileWorkspaceBar({
     };
     preference.addEventListener('change', applyPreference);
     return () => {
+      observer.disconnect();
       preference.removeEventListener('change', applyPreference);
       const motion = projectMotion.current;
       projectMotion.current = null;
@@ -62,7 +82,7 @@ export function MobileWorkspaceBar({
       projectClosing.current = false;
       if (el.open) el.close();
     };
-  }, [projectOpen]);
+  }, [projectOpen, onProjectChange]);
 
   useLayoutEffect(() => {
     if (hubOpen) {
@@ -80,7 +100,7 @@ export function MobileWorkspaceBar({
 
   const closeProject = () => {
     dialog.current?.close();
-    setProjectOpen(false);
+    onProjectChange(false);
     projectButton.current?.focus({ preventScroll: true });
   };
   const backFromProject = () => {
@@ -106,6 +126,13 @@ export function MobileWorkspaceBar({
   const chooseProject = (action: () => void) => {
     if (projectClosing.current) return;
     closeProject();
+    action();
+  };
+  const showProjectEditor = (event: React.MouseEvent<HTMLButtonElement>, action: () => void) => {
+    if (projectClosing.current) return;
+    // Stack the editor above this native modal. Closing it restores the
+    // exact row/plus button and leaves the user's list filter intact.
+    event.currentTarget.focus({ preventScroll: true });
     action();
   };
   const rememberChatFocus = () => {
@@ -136,7 +163,7 @@ export function MobileWorkspaceBar({
         <button ref={projectButton} type="button" className="ios-workspace-action ios-workspace-tab"
           aria-label="プロジェクトを開く" aria-haspopup="dialog"
           aria-expanded={projectOpen} aria-controls={projectOpen ? projectId : undefined}
-          onClick={() => setProjectOpen(true)}>
+          onClick={() => onProjectChange(true)}>
           <FolderIcon size={20} />
         </button>
         <button ref={hubButton} type="button" className="ios-workspace-action ios-workspace-tab"
@@ -191,29 +218,36 @@ export function MobileWorkspaceBar({
                   </svg>
                 </button>
                 <h2 id={projectName}>プロジェクト</h2>
-                <button className="ios-workspace-action" aria-label="新しいプロジェクト" type="button" onClick={() => chooseProject(onNewProject)}>
+                <button className="ios-workspace-action" aria-label="新しいプロジェクト" type="button" onClick={event => showProjectEditor(event, onNewProject)}>
                   <PlusIcon size={19} />
                 </button>
               </header>
-              {projects.length === 0 ? <p className="ios-workspace-project-empty">プロジェクトはまだありません</p>
+              {projects.length === 0 ? <div className="ios-workspace-project-empty">
+                <span className="ios-workspace-project-icon"><FolderIcon size={18} aria-hidden="true"/></span>
+                <strong>プロジェクトはまだありません</strong>
+                <span>チャット、資料、共有指示をひとつにまとめられます。</span>
+                <button type="button" className="btn btn-primary" onClick={event => showProjectEditor(event, onNewProject)}>プロジェクトを作成</button>
+              </div> : matchingProjects.length === 0
+                ? <p className="ios-workspace-project-empty" role="status">一致するプロジェクトはありません</p>
                 : <ul className="ios-workspace-projects">
-                  {projects.map(project => (
+                  {matchingProjects.map(project => (
                     <li key={project.id}>
                       <button type="button" className="ios-workspace-project-main"
                         aria-label={project.name + 'で新規チャット'} onClick={() => chooseProject(() => {
                           if (hubOpen) onHubChange(false);
                           onNewProjectChat(project.id);
                         })}>
-                        <span className="ios-workspace-project-icon" aria-hidden="true"><FolderIcon size={23} /></span>
+                        <ProjectBadge className="ios-workspace-project-icon" appearance={project.appearance} size={23}/>
                         <span className="ios-workspace-project-text">{project.name}</span>
                       </button>
                       <button type="button" className="ios-workspace-action"
-                        aria-label={project.name + 'を編集'} onClick={() => chooseProject(() => onEditProject(project))}>
+                        aria-label={project.name + 'を編集'} onClick={event => showProjectEditor(event, () => onEditProject(project))}>
                         <SettingsIcon size={17} />
                       </button>
                     </li>
                   ))}
                 </ul>}
+              <CatalogSearch label="プロジェクトを検索" value={projectQuery} onChange={setProjectQuery} />
             </div>
           </div>
         </dialog>

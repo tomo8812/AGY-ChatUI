@@ -1,5 +1,11 @@
+import { isRichClockInput } from '../../../shared/rich-schema.js';
+import { richHistogram } from './rich-histogram.js';
+import { richAllocateWhole } from './rich-allocation.js';
+
 export const RICH_MAX_EXPR_LENGTH = 4_096;
 export const RICH_MAX_AST_STEPS = 100_000;
+const CLOCK_DAY_MINUTES = 24 * 60;
+export const RICH_MAX_CLOCK_OFFSET_MINUTES = 7 * CLOCK_DAY_MINUTES;
 
 export class RichExprError extends Error {
   public readonly statusCode: number;
@@ -72,6 +78,9 @@ export const RICH_PERMITTED_FUNCTIONS = [
   'formatNumber',
   'formatCurrency',
   'formatPercent',
+  'clockOffset',
+  'histogram',
+  'allocateWhole',
   'coalesce',
   'isNull',
 ] as const;
@@ -755,6 +764,24 @@ function invokePureFn(name: string, args: unknown[], budget: RichEvalBudget, ctx
       const digits = args[1] !== undefined ? Math.max(0, Math.min(6, Math.trunc(toNum(args[1])))) : 1;
       return `${(val * 100).toFixed(digits)}%`;
     }
+    case 'clockOffset': {
+      const [start, minutes] = args;
+      if (args.length !== 2 || !isRichClockInput(start) || start === '' ||
+          typeof minutes !== 'number' || !Number.isSafeInteger(minutes) ||
+          Math.abs(minutes) > RICH_MAX_CLOCK_OFFSET_MINUTES) return null;
+      // Minutes relative to day 0, not a date, timer, or timezone conversion.
+      const base = Number(start.slice(0, 2)) * 60 + Number(start.slice(3));
+      const total = base + minutes;
+      const day = Math.floor(total / CLOCK_DAY_MINUTES);
+      const local = total - day * CLOCK_DAY_MINUTES;
+      const hh = String(Math.floor(local / 60)).padStart(2, '0');
+      const mm = String(local % 60).padStart(2, '0');
+      return hh + ':' + mm + (day === 0 ? '' : ' (' + (day > 0 ? '+' : '') + day + 'd)');
+    }
+    case 'histogram':
+      return richHistogram(args, () => tick(budget));
+    case 'allocateWhole':
+      return richAllocateWhole(args, () => tick(budget));
     case 'coalesce': {
       for (const a of args) {
         if (a !== null && a !== undefined) return a;

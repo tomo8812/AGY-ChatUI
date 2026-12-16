@@ -1,4 +1,5 @@
 import { isRichExpressionValue, richCollectionIsValid, visitRichNodeStaticFields, visitRichNodeValues } from './rich-node-contract.js';
+import { isRichClockInput, isRichPlot3DPoints, isRichPlot3DEdges, richComparisonRowId } from '../../../shared/rich-schema.js';
 import { isRichChartPoint, resolveRichChartPoint } from '../../../shared/rich-chart-display.js';
 import { countChartSvgElements, countDiagramSvgElements, countSvgSceneElement } from '../../../shared/rich-svg-accounting.js';
 import { validateRichMarkdownContent, validateRichMermaidCode } from '../../../shared/rich-content-validation.js';
@@ -103,6 +104,8 @@ const ALLOWED_NODE_TYPES = new Set<string>([
   'data_table',
   'source_attribution',
   // diagram
+  'map',
+  'plot_3d',
   'mermaid',
   'svg_scene',
   'node_edge_diagram',
@@ -122,11 +125,14 @@ const ALLOWED_NODE_TYPES = new Set<string>([
   'select',
   'segmented',
   'date_input',
+  'time_input',
   'tabs',
   'collapsible',
   'popover',
   'tooltip',
   'form',
+  'timer',
+  'flashcard',
   // media/doc
   'editable_draft',
   'code_block',
@@ -855,6 +861,33 @@ export function validateRichDocument(
         if (node.onPointSelect !== undefined) checkActionsStatic(node.onPointSelect, `${p}.onPointSelect`, false, false);
         break;
       }
+      case 'timer': {
+        if (node.completedBind !== undefined) {
+          checkBind(node.completedBind, `${p}.completedBind`, false);
+          if (typeof node.completedBind !== 'string' || typeof initialState[node.completedBind] !== 'boolean') {
+            issues.push({ code: 'RICH_INVALID_SCHEMA', path: `${p}.completedBind`,
+              message: 'Timer completion must bind to a declared boolean state value.', severity: 'error' });
+          }
+        }
+        break;
+      }
+      case 'map': {
+        checkRichValueStatic(node.markers, `${p}.markers`);
+        if (node.selectedPointBind !== undefined) checkBind(node.selectedPointBind, `${p}.selectedPointBind`, false);
+        if (node.onPointSelect !== undefined) checkActionsStatic(node.onPointSelect, `${p}.onPointSelect`, false, false);
+        break;
+      }
+      case 'plot_3d': {
+        if (node.selectedPointBind !== undefined) {
+          checkBind(node.selectedPointBind, `${p}.selectedPointBind`, false);
+          if (typeof node.selectedPointBind !== 'string' || typeof initialState[node.selectedPointBind] !== 'number') {
+            issues.push({ code: 'RICH_INVALID_SCHEMA', path: `${p}.selectedPointBind`,
+              message: 'Plot selection must bind to a declared number state value.', severity: 'error' });
+          }
+        }
+        if (node.onPointSelect !== undefined) checkActionsStatic(node.onPointSelect, `${p}.onPointSelect`, false, false);
+        break;
+      }
       case 'data_table': {
         checkRichValueStatic(node.rows, `${p}.rows`);
         if (node.selectedRowBind !== undefined) checkBind(node.selectedRowBind, `${p}.selectedRowBind`, false);
@@ -915,6 +948,15 @@ export function validateRichDocument(
       case 'toggle':
       case 'date_input': {
         checkBind(node.bind, `${p}.bind`, true);
+        if (node.onChange !== undefined) checkActionsStatic(node.onChange, `${p}.onChange`, false, false);
+        break;
+      }
+      case 'time_input': {
+        checkBind(node.bind, `${p}.bind`, true);
+        if (typeof node.bind === 'string' && declaredStateKeys.has(node.bind) && !isRichClockInput(initialState[node.bind])) {
+          issues.push({ code: 'RICH_INVALID_SCHEMA', path: `${p}.bind`,
+            message: 'Time input requires a declared HH:mm string or an empty string.', severity: 'error' });
+        }
         if (node.onChange !== undefined) checkActionsStatic(node.onChange, `${p}.onChange`, false, false);
         break;
       }
@@ -1874,9 +1916,33 @@ export function evaluateRichDynamicState(
             referenceLineValues,
           })
         );
+      } else if (node.type === 'map') {
+        checkExpandedArray(evalField(node.markers), p + '.markers');
+      } else if (node.type === 'plot_3d') {
+        const points = checkExpandedArray(evalField(node.points), p + '.points');
+        const edges = node.segments === undefined ? [] : checkExpandedArray(evalField(node.segments), p + '.segments');
+        if (!isRichPlot3DPoints(points) || !isRichPlot3DEdges(edges, points.length)) {
+          throw new RichExprError('RICH_INVALID_SCHEMA', 'Invalid point or endpoint in ' + p);
+        }
+        countExpandedSvg(11 + points.length + edges.length);
+      } else if (node.type === 'time_input') {
+        if (!isRichClockInput(ctx.state[node.bind])) {
+          throw new RichExprError('RICH_INVALID_SCHEMA', 'Expected HH:mm or an empty time string at ' + p + '.bind');
+        }
       } else if (node.type === 'data_table') {
-        if (!richCollectionIsValid(node.type, checkExpandedArray(evalField(node.rows), p + '.rows', Math.max(1, node.columns?.length ?? 1)), registeredSource)) {
+        const rows = checkExpandedArray(evalField(node.rows), p + '.rows', Math.max(1, node.columns?.length ?? 1));
+        if (!richCollectionIsValid(node.type, rows, registeredSource)) {
           throw new RichExprError('RICH_INVALID_SCHEMA', 'Invalid table cell at ' + p);
+        }
+        if (node.compareBy !== undefined) {
+          const ids = new Set<string>();
+          for (const row of rows) {
+            const id = richComparisonRowId(row, node.compareBy);
+            if (id === undefined || ids.has(id)) {
+              throw new RichExprError('RICH_INVALID_SCHEMA', 'Compare rows require unique, stable IDs at ' + p);
+            }
+            ids.add(id);
+          }
         }
       } else if (node.type === 'node_edge_diagram') {
         const vertices = checkExpandedArray(evalField(node.nodes), p + '.nodes');

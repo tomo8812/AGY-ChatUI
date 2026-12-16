@@ -1,3 +1,5 @@
+import VoiceAttachment, { supportsVoiceAttachment } from './VoiceAttachment';
+import { formatAnswerCopy } from '../utils/chatExport';
 import { CHAT_TAIL_THRESHOLD_PX } from '../utils/transcriptScroll';
 import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
@@ -10,7 +12,11 @@ import React, { lazy, Suspense, useCallback, useEffect, useId, useImperativeHand
 import { createPortal } from 'react-dom';
 import { ReturnToLatestButton } from './ReturnToLatestButton';
 import { DesktopComposerHint } from './DesktopComposerHint';
+import { DraftAttachmentTray, SentAttachment } from './DraftAttachmentTray';
 import { AnswerCopyButton } from './AnswerCopyButton';
+import { AnswerActions, MessageTextOptions } from './AnswerActions';
+import { ConversationReadAloudScope, ConversationReadAloudPlayer } from './ConversationReadAloud';
+import { AnswerFeedbackScope } from './AnswerFeedback';
 import { ApiError, api } from '../api/client';
 import { isBuiltinReadinessCode } from '../utils/builtinReadiness';
 import { hasFocusedInlineAnswerInput } from '../hooks/useVisualViewport';
@@ -37,6 +43,7 @@ import type {
 } from '../types';
 import { getMessageActivity } from '../utils/messageActivity';
 import { EffortBar } from './EffortBar';
+import { DesktopPromptStarters } from './DesktopPromptStarters';
 import {
   CheckIcon,
   ChevronIcon,
@@ -45,6 +52,7 @@ import {
   CopyIcon,
   FileIcon,
   GaugeIcon,
+  PencilIcon,
   PaperclipIcon,
   FolderIcon,
   PlusIcon,
@@ -97,6 +105,13 @@ function isPhoneTurnReadingLayout() {
     (window.visualViewport?.scale ?? 1) <= 1.02;
 }
 
+function canRestorePrompt(message: MessageRecord) {
+  // The optimistic placeholder also uses status=completed, but it is not yet
+  // a committed prompt and an uncertain send already has its own retry lane.
+  return message.role === 'user' && message.status === 'completed' &&
+    !message.id.startsWith('optimistic-') && Boolean(message.contentText.trim());
+}
+
 function getMessageKey(message: MessageRecord): string {
   return message.clientMessageId ? `cm:${message.clientMessageId}` : message.id;
 }
@@ -120,6 +135,7 @@ const STOP_FEEDBACK: Record<StopNotice['phase'], string> = {
 
 interface ChatViewProps {
   transcriptFindOpen?: boolean;
+  readAloudSuspended?: boolean;
   chat: ChatRecord | null;
   // Empty chats can be selected before they appear in the sidebar records.
   composerChatId: string | null;
@@ -250,6 +266,8 @@ function observeTouchCopyDeparture(reader: TouchCopyReader, current: ReturnType<
 
 interface LongPressMenuState {
   copy: () => Promise<void>;
+  restore?: () => void;
+  readPrompt?: () => string;
   messageKey: string;
   chatId: string | undefined;
   source: HTMLElement;
@@ -458,8 +476,8 @@ const ToolActivity: React.FC<FileLinkProps & { tools: ToolCallItem[]; onActivity
         captureAnchor(event.currentTarget);
         setOpen(!open);
       }}>
-        {active ? <span className="owui-tool-spinner" aria-hidden="true" /> : <Icon size={15} />}
-        <span className="truncate" title={active?.title}>
+        <Icon size={15} />
+        <span className="truncate" data-live-activity={active ? '' : undefined} title={active?.title}>
           {active ? `実行中 · ${active.subagentLabel || active.title}` : toolSummary(tools)}
         </span>
         <ChevronIcon size={13} dir="right" className="activity-chevron" />
@@ -533,15 +551,13 @@ const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[]; onAct
               }}
               aria-expanded={hasDetails ? isOpen : undefined}
             >
-              {isRunning ? (
-                <span className="owui-tool-spinner" aria-hidden="true" />
-              ) : isFailed ? (
+              {isFailed ? (
                 <CloseIcon size={13} className="owui-tool-icon-fail" />
               ) : (
                 <Icon size={14} className="owui-tool-icon-ok" />
               )}
               {subagent && <span className="owui-subagent-tag">Subagent</span>}
-              <span className="owui-tool-title truncate" title={displayTitle}>
+              <span className="owui-tool-title truncate" data-live-activity={isRunning ? '' : undefined} title={displayTitle}>
                 {isRunning ? `実行中: ${displayTitle}` : displayTitle}
               </span>
               {tc.subagentState && tc.subagentState !== 'idle' && (
@@ -1375,6 +1391,7 @@ const MessageRow: React.FC<{
   onElicitationUpdated: (elicit: PendingElicitationRecord) => void;
   onResolveError: (msg: string) => void;
   onOpenLongPressMenu: (menu: LongPressMenuState) => void;
+  onRestorePrompt: (chatId: string, messageKey: string) => void;
   onActivityToggle: TranscriptAnchor;
   holdLiveProgress: boolean;
   interactiveUi?: InteractiveUiContext;
@@ -1397,6 +1414,7 @@ const MessageRow: React.FC<{
     onElicitationUpdated,
     onResolveError,
     onOpenLongPressMenu,
+    onRestorePrompt,
     onActivityToggle,
     holdLiveProgress,
     interactiveUi,
@@ -1449,7 +1467,9 @@ const MessageRow: React.FC<{
       ? (holdLiveProgress ? lastShownProgress.current ?? latestProgress : latestProgress)
       : undefined;
     useLayoutEffect(() => { lastShownProgress.current = shownProgress; }, [shownProgress]);
-    const activityLabel = syncNotice ? '作業の履歴' : isWorking ? '作業中' : '作業の履歴';
+    const runningTool = isWorking ? msg.toolCalls.findLast(toolIsActive) : undefined;
+    const workingTitle = runningTool?.subagentLabel || runningTool?.title;
+    const activityLabel = isWorking ? (workingTitle ? '作業中 · ' + workingTitle : '作業中') : '作業の履歴';
     const messageKey = getMessageKey(msg);
     const isUserMessage = msg.role === 'user';
     const userBubbleRef = useRef<HTMLDivElement>(null);
@@ -1481,20 +1501,10 @@ const MessageRow: React.FC<{
       setIsTouchPress(false);
     }, [clearLongPress]);
 
-    const formatAssistantCopy = useCallback((text: string) => {
-      if (!interactiveUi) return text;
-      const parts = splitMarkdownWithDeclarativeUi(text, { isStreaming: msg.status === 'streaming' });
-      if (parts.every(part => part.kind === 'markdown')) return text;
-      return parts.map(part => {
-        if (part.kind === 'markdown') return part.text;
-        if (part.kind === 'ui') return part.chartRevisions ? '\n\n［グラフ］\n\n' : '\n\n［インタラクティブUI］\n\n';
-        return '';
-      }).join('').trim();
-    }, [interactiveUi, msg.status]);
-
     const copyText = isUserMessage ? msg.contentText : answer;
-    const readCopyText = useCallback(() => isUserMessage ? copyText : formatAssistantCopy(copyText),
-      [copyText, formatAssistantCopy, isUserMessage]);
+    const readCopyText = useCallback(() => isUserMessage || !interactiveUi ? copyText
+      : formatAnswerCopy(copyText, msg.status === 'streaming'),
+      [copyText, interactiveUi, isUserMessage, msg.status]);
     const committedCopy = useRef<{ chatId: string | undefined; messageKey: string; read: () => string } | null>(null);
     useLayoutEffect(() => {
       committedCopy.current = { chatId, messageKey, read: readCopyText };
@@ -1518,7 +1528,7 @@ const MessageRow: React.FC<{
       const ok = await copyTextToClipboard(text);
       if (attempt !== messageCopyAttemptRef.current) return;
       setMessageCopyStatus(ok ? 'copied' : 'failed');
-      if (ok) messageCopyTimerRef.current = window.setTimeout(() => setMessageCopyStatus('idle'), 1600);
+      if (ok) messageCopyTimerRef.current = window.setTimeout(() => setMessageCopyStatus('idle'), 1200);
     }, []);
 
     const copyStatusAnnouncement = (
@@ -1533,6 +1543,24 @@ const MessageRow: React.FC<{
     );
 
     const hasCopyText = Boolean(copyText.trim());
+    const restore = useMemo(() => chatId && msg.chatId === chatId && canRestorePrompt(msg)
+      ? () => onRestorePrompt(chatId, messageKey) : undefined, [chatId, msg, messageKey, onRestorePrompt]);
+    const openPromptMenu = useCallback((source: HTMLElement, isTouch: boolean) => {
+      if (!readSameMessageCopy(source).trim()) return;
+      onOpenLongPressMenu({
+        copy: async () => {
+          const visibleCopy = readSameMessageCopy(source);
+          if (visibleCopy.trim()) await copyMessage(visibleCopy);
+        },
+        restore,
+        readPrompt: restore ? () => readSameMessageCopy(source) : undefined,
+        chatId,
+        messageKey,
+        source,
+        alignEnd: true,
+        isTouch,
+      });
+    }, [chatId, copyMessage, messageKey, onOpenLongPressMenu, readSameMessageCopy, restore]);
     const longPressHandlers = useMemo(
       () => ({
         onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
@@ -1571,19 +1599,7 @@ const MessageRow: React.FC<{
               return;
             }
             suppressContextUntilRef.current = Date.now() + 500;
-            onOpenLongPressMenu({
-              // The prompt may be reconciled after sending. Resolve the same
-              // rendered message at selection time, never a replacement row.
-              copy: async () => {
-                const visibleCopy = readSameMessageCopy(source);
-                if (visibleCopy.trim()) await copyMessage(visibleCopy);
-              },
-              chatId,
-              messageKey,
-              source,
-              alignEnd: isUserMessage,
-              isTouch,
-            });
+            openPromptMenu(source, isTouch);
           }, 420);
         },
         onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
@@ -1602,10 +1618,17 @@ const MessageRow: React.FC<{
           const isTouchMenu =
             longPressStartRef.current?.isTouch ||
             ('pointerType' in e.nativeEvent && e.nativeEvent.pointerType === 'touch');
-          if (isTouchMenu || Date.now() < suppressContextUntilRef.current) e.preventDefault();
+          if (isTouchMenu || Date.now() < suppressContextUntilRef.current) {
+            e.preventDefault();
+            return;
+          }
+          if (desktopLayout && !window.getSelection()?.toString().trim()) {
+            e.preventDefault();
+            openPromptMenu(e.currentTarget, false);
+          }
         },
       }),
-      [chatId, clearLongPress, copyMessage, finishLongPress, hasCopyText, isUserMessage, messageKey, onOpenLongPressMenu, readSameMessageCopy]
+      [clearLongPress, desktopLayout, finishLongPress, hasCopyText, isUserMessage, openPromptMenu, readSameMessageCopy]
     );
 
     if (isUserMessage) {
@@ -1613,21 +1636,28 @@ const MessageRow: React.FC<{
         <div className="msg-row user" data-transcript-message={messageKey}>
           <div
             ref={userBubbleRef}
+            tabIndex={restore ? 0 : undefined}
+            aria-keyshortcuts={restore ? 'Shift+F10' : undefined}
+            onKeyDown={event => {
+              if (!restore || event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat ||
+                  !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+              if (event.target !== event.currentTarget && !(event.target instanceof Element && event.target.closest('.prompt-draft-trigger'))) return;
+              event.preventDefault();
+              openPromptMenu(event.currentTarget, false);
+            }}
             className={`user-bubble${isTouchPress ? ' is-touch-copy-press' : ''}${msg.optimisticPop ? ' pop-in' : ''}${isCopyTarget ? ' is-copy-target' : ''}`}
             {...longPressHandlers}
           >
+            {desktopLayout && restore && (
+              <button type="button" className="prompt-draft-trigger" aria-label="本文を下書きに追加"
+                title="本文を下書きに追加（送信しません）" onClick={restore}>
+                <PencilIcon size={17} />
+              </button>
+            )}
             {msg.attachments.length > 0 && (
               <div className="att-chip-row">
                 {msg.attachments.map((att) => (
-                  <button
-                    key={att.artifactId}
-                    type="button"
-                    className="att-chip"
-                    onClick={() => onOpenAttachment(att)}
-                  >
-                    <FileIcon size={13} />
-                    <span>{att.filename}</span>
-                  </button>
+                  <SentAttachment key={att.artifactId} attachment={att} onOpen={onOpenAttachment} />
                 ))}
               </div>
             )}
@@ -1668,8 +1698,9 @@ const MessageRow: React.FC<{
                 setActivityOpen(!activityOpen);
                 if (!activityOpen) setActivityWasOpened(true);
               }}>
-                {isWorking ? <span className="owui-tool-spinner" aria-hidden="true" /> : <SparklesIcon size={15} />}
-                <span className="activity-summary-label">{activityLabel}{failedTool ? '（失敗した操作あり）' : ''}</span>
+                <span className="activity-summary-label truncate" data-live-activity={isWorking ? '' : undefined}
+                  title={workingTitle}>{activityLabel}</span>
+                {failedTool && <span className="activity-failure-note">（失敗した操作あり）</span>}
                 <ChevronIcon size={13} dir="right" className="activity-chevron" />
               </summary>
               {activityWasOpened && <div className="activity-timeline">
@@ -1822,13 +1853,17 @@ const MessageRow: React.FC<{
           )}
 
           {hasCopyText && msg.status !== 'streaming' && msg.status !== 'queued' && (
-            <div className="msg-actions" data-chart-copy-defer={msg.status === 'completed' ? '' : undefined}>
+            <div className="msg-actions" role="group" aria-label="回答の操作"
+              data-live-footer={streamedInView && msg.status === 'completed' ? '' : undefined}
+              data-chart-copy-defer={msg.status === 'completed' ? '' : undefined}>
               <AnswerCopyButton desktop={desktopLayout} status={messageCopyStatus}
                 onCopy={() => {
                   const visibleCopy = readCopyText();
                   if (visibleCopy.trim()) void copyMessage(visibleCopy);
                 }}
               />
+              <AnswerActions key={messageKey} readText={readCopyText} messageId={msg.id} ownerId={msg.userId} chatId={msg.chatId}
+                feedbackEnabled={msg.status === 'completed' && msg.chatId === chatId && !msg.id.startsWith('optimistic-')} />
               {copyFailure}
             </div>
           )}
@@ -1840,6 +1875,7 @@ const MessageRow: React.FC<{
 );
 
 interface ChatComposerHandle {
+  appendPrompt: (expectedChatId: string, text: string) => void;
   addFiles: (files: File[]) => void;
   showNotice: (msg: string) => void;
   focus: () => void;
@@ -1858,6 +1894,7 @@ interface ChatComposerProps {
   chatId?: string;
   isDraftChat?: boolean;
   hasLoadedThreadHistory: boolean;
+  showHomeStarters?: boolean;
   actionError?: string | null;
   optionChangeError?: string;
   onDismissOptionChangeError?: () => void;
@@ -1883,6 +1920,7 @@ interface ChatComposerProps {
   isRunBusy: boolean;
   activeRunId: string | null;
   activeRunQueued: boolean;
+  allowDesktopEscapeStop: boolean;
   stopNotice?: StopNotice;
   onCheckStopStatus?: (runId: string) => void;
   draftResetToken: number;
@@ -1903,6 +1941,18 @@ interface ChatComposerProps {
   onOpenSkills?: () => void;
   jumpToLatest?: () => void;
   onPromptSubmitting?: (ordinary: boolean) => void | PromptReadingLease;
+}
+
+// Swift's String.count counts graphemes, not UTF-16 units. Stop at the
+// threshold even for a large paste; avoid allocating a second full draft.
+const draftGraphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
+function isLongMobileDraft(text: string) {
+  if (text.length <= 180) return false;
+  let count = 0;
+  for (const _ of draftGraphemes?.segment(text) ?? text) {
+    if (++count > 180) return true;
+  }
+  return false;
 }
 
 interface DesktopDraftMeasurement {
@@ -1976,6 +2026,7 @@ const ChatComposer = React.memo(
         draftProjectId,
         isDraftChat = false,
         hasLoadedThreadHistory,
+        showHomeStarters,
         actionError,
         optionChangeError,
         onDismissOptionChangeError,
@@ -2001,6 +2052,7 @@ const ChatComposer = React.memo(
         isRunBusy,
         activeRunId,
         activeRunQueued,
+        allowDesktopEscapeStop,
         stopNotice,
         onCheckStopStatus,
         draftResetToken,
@@ -2052,6 +2104,8 @@ const ChatComposer = React.memo(
       const pickerOpen = pickerAvailable && openPickerScope === pickerScope;
 
       const fileInputRef = useRef<HTMLInputElement>(null);
+      const photoInputRef = useRef<HTMLInputElement>(null);
+      const cameraInputRef = useRef<HTMLInputElement>(null);
       const textareaRef = useRef<HTMLTextAreaElement>(null);
       const composerInnerRef = useRef<HTMLDivElement>(null);
       const slashListRef = useRef<HTMLDivElement>(null);
@@ -2240,11 +2294,11 @@ const ChatComposer = React.memo(
       }, [draftKey, draftProjectId, inputText, stagedAttachments, sending, uploading, deletedDraftChats, onDraftChange, saveDraft]);
 
       const handleFilesSelected = useCallback(
-        async (files: File[]) => {
-          if (files.length === 0) return;
+        async (files: File[], onTarget?: (chatId: string) => void) => {
+          if (files.length === 0) return false;
           if (pendingUploadRef.current) {
             setUiNotice('添付処理が完了してから追加してください。');
-            return;
+            return false;
           }
           const startKey = currentDraftKeyRef.current;
           const operation: PendingComposerUpload = { startsInNew: startKey === '__new__' };
@@ -2254,11 +2308,12 @@ const ChatComposer = React.memo(
           try {
             const { chatId, attachments: uploaded } = await onUploadFiles(files, (chatId) => {
               operation.targetId = chatId;
+              onTarget?.(chatId);
               if (operation.detachedDraft && !deletedDraftChatsRef.current?.has(chatId)) {
                 saveDraft(chatId, operation.detachedDraft);
               }
             });
-            if (deletedDraftChatsRef.current?.has(chatId)) return;
+            if (deletedDraftChatsRef.current?.has(chatId)) return false;
             if (currentDraftKeyRef.current === chatId) {
               setStagedAttachments((prev) => [...prev, ...uploaded]);
             } else {
@@ -2273,6 +2328,7 @@ const ChatComposer = React.memo(
                 saveDraft(chatId, { ...saved, attachments: [...saved.attachments, ...uploaded] });
               }
             }
+            return uploaded.length > 0;
           } catch (err) {
             if (operation.detachedDraft && !operation.targetId && hasComposerDraft(operation.detachedDraft)) {
               if (currentDraftKeyRef.current !== startKey && !draftsByChatRef.current.has(startKey)) {
@@ -2282,6 +2338,7 @@ const ChatComposer = React.memo(
               }
             }
             setUiNotice(err instanceof ApiError ? err.message : 'ファイル添付に失敗しました。');
+            return false;
           } finally {
             pendingUploadRef.current = null;
             setUploading(false);
@@ -2295,6 +2352,31 @@ const ChatComposer = React.memo(
         () => ({
           addFiles: (files: File[]) => {
             void handleFilesSelected(files);
+          },
+          appendPrompt: (expectedChatId, text) => {
+            if (currentDraftKeyRef.current !== expectedChatId || deletedDraftChatsRef.current?.has(expectedChatId)) return;
+            if (pendingDraftKeyRef.current || pendingUploadRef.current || composingRef.current) {
+              setUiNotice('入力・送信・添付の処理が終わってから、もう一度お試しください。');
+              return;
+            }
+            const previous = inputTextRef.current;
+            const next = previous ? previous + '\n\n' + text : text;
+            // The send endpoint accepts at most 100,000 UTF-16 units. Do not
+            // truncate an existing draft or create a draft it cannot send.
+            if (next.length > 100_000) {
+              setUiNotice('下書きが10万文字を超えるため、本文を追加できませんでした。');
+              return;
+            }
+            inputTextRef.current = next;
+            setInputText(next);
+            setComposerActionsKey(null);
+            setContextOpen(false);
+            setBrowsingSkills(false);
+            setSlashDismissed(true);
+            setUiNotice('本文を下書きに追加しました。まだ送信されていません。');
+            // Keep the native keyboard under the user's control on iPhone.
+            // On desktop the added text is immediately editable.
+            if (hasDesktopComposerLayout()) textareaRef.current?.focus({ preventScroll: true });
           },
           showNotice: (msg: string) => {
             setUiNotice(msg);
@@ -2431,6 +2513,10 @@ const ChatComposer = React.memo(
         (draftKey !== '__new__' || pendingSendDraftTokenRef.current === draftResetToken);
       const stopLocked = sameStop && stopNotice?.phase !== 'retry';
       const stopLabel = activeRunQueued ? '待機を取り消す' : '生成を停止';
+      const stopDisplayedRun = () => {
+        if (canStopRun && activeRunId && !stopLocked) void onCancelRun(activeRunId);
+      };
+
       const showStopOnly = canStopRun && !hasDraft && !sending;
       const isFollowupSendMode = isRunBusy && (hasDraft || sending);
       const sendLabel = optionChangePending ? 'モデル・思考レベルを変更中'
@@ -2580,6 +2666,29 @@ const ChatComposer = React.memo(
           }
         }
 
+        if (e.key === 'Escape' && expandedEditorKey === draftKey &&
+            document.documentElement.dataset.deviceClass === 'mobile-touch') {
+          e.preventDefault();
+          setExpandedEditorKey(null);
+          return;
+        }
+        if (e.key === 'Escape') {
+          // An explicit key in the desktop composer may use the same native
+          // stop command as its button. Do not intercept an overlay, a queued
+          // or permission-blocked turn, or an Escape from another surface.
+          if (!desktopLayout || !allowDesktopEscapeStop || !canStopRun || stopLocked || sending ||
+              contextOpen || pickerOpen || expandedEditorKey === draftKey || e.defaultPrevented || e.repeat ||
+              e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+              document.activeElement !== e.currentTarget || e.currentTarget.selectionStart !== e.currentTarget.selectionEnd) return;
+          const covered = Array.from(document.querySelectorAll<HTMLElement>(
+            'dialog[open], [role="dialog"], [role="menu"], .transcript-find',
+          )).some(surface => surface.getClientRects().length > 0 && getComputedStyle(surface).visibility !== 'hidden');
+          if (covered) return;
+          e.preventDefault();
+          e.stopPropagation();
+          stopDisplayedRun();
+          return;
+        }
         if (e.key !== 'Enter') return;
         const isMobileTouch = document.documentElement.dataset.deviceClass === 'mobile-touch';
         if (isMobileTouch) return;
@@ -2710,17 +2819,77 @@ const ChatComposer = React.memo(
       }, [composerActionsOpen]);
       const [desktopGeometry, setDesktopGeometry] = useState({ wrap: false, canExpand: false, expansionFits: false });
       const composerOverlayOpen = slashOpen || contextOpen || pickerOpen;
+      const mobileMediaPicker = !desktopLayout && document.documentElement.dataset.deviceClass === 'mobile-touch';
+      // A system picker can outlive the draft that opened it (history
+      // navigation, cross-tab deletion, a project switch, or a new draft).
+      const attachmentScope = useMemo(() => ({ ownerId, draftKey, draftProjectId, draftResetToken }),
+        [ownerId, draftKey, draftProjectId, draftResetToken]);
+      const liveAttachmentScope = useRef(attachmentScope);
+      useLayoutEffect(() => { liveAttachmentScope.current = attachmentScope; }, [attachmentScope]);
+      const [voiceScope, setVoiceScope] = useState<typeof attachmentScope>();
+      const voiceUploadTarget = useRef<{ scope: typeof attachmentScope; chatId: string } | undefined>(undefined);
+      const adoptedVoiceDraft = Boolean(voiceScope && isDraftChat && voiceScope.draftKey === '__new__' &&
+        voiceUploadTarget.current?.scope === voiceScope && voiceUploadTarget.current.chatId === draftKey &&
+        voiceScope.ownerId === ownerId && voiceScope.draftResetToken === draftResetToken);
+      const voiceIsCurrent = Boolean(voiceScope && !deletedDraftChats?.has(draftKey) &&
+        (voiceScope === attachmentScope || adoptedVoiceDraft));
+      useLayoutEffect(() => {
+        if (!voiceScope) return;
+        if (!voiceIsCurrent) setVoiceScope(undefined);
+        else if (adoptedVoiceDraft) {
+          // Existing first-file flow creates an ID for this very draft. Keep
+          // the recording available if the upload fails after that adoption.
+          voiceUploadTarget.current = undefined;
+          setVoiceScope(attachmentScope);
+        }
+      }, [voiceScope, voiceIsCurrent, adoptedVoiceDraft, attachmentScope]);
+      const attachmentPickers = useRef(new WeakMap<HTMLInputElement, typeof attachmentScope>());
+      const openNativeAttachmentPicker = (input: HTMLInputElement | null) => {
+        if (!input) return;
+        attachmentPickers.current.set(input, attachmentScope);
+        setComposerActionsKey(null);
+        if (document.activeElement !== textareaRef.current) slashTriggerRef.current?.focus({ preventScroll: true });
+        input.click();
+      };
+      const onNativeAttachmentSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const input = event.currentTarget;
+        const original = attachmentPickers.current.get(input);
+        attachmentPickers.current.delete(input);
+        const files = Array.from(input.files ?? []);
+        input.value = '';
+        if (!files.length) return;
+        if ((original && original !== attachmentScope) || (!original && input !== fileInputRef.current) ||
+            deletedDraftChatsRef.current?.has(draftKey)) {
+          setUiNotice('添付先が変わったため、ファイルを追加しませんでした。添付先を確認し、もう一度選択してください。');
+          return;
+        }
+        void handleFilesSelected(files);
+      };
       // These desktop overlays are already outside the row's normal layout.
       // A short draft need not move when one opens.
       const forceStackedComposer = stagedAttachments.length > 0;
-      const editorExpanded = desktopLayout && desktopGeometry.expansionFits && expandedEditorKey === draftKey;
+      const [phoneRoom, setPhoneRoom] = useState(false);
+      const phoneAllowsEditor = mobileMediaPicker && !forceStackedComposer && !composerOverlayOpen;
+      const phoneCandidate = useMemo(() => phoneAllowsEditor && isLongMobileDraft(inputText),
+        [phoneAllowsEditor, inputText]);
+      const phoneCanExpand = phoneCandidate && phoneRoom;
+      const editorExpanded = (desktopLayout ? desktopGeometry.expansionFits : phoneAllowsEditor) &&
+        expandedEditorKey === draftKey;
+      const [phoneTextFocused, setPhoneTextFocused] = useState(false);
+      // A hardware keyboard may focus the editor without shrinking VisualViewport.
+      // Switch the same editor to its typing layout, not a second textarea.
+      const phoneThreadTyping = mobileMediaPicker && Boolean(chatId) && !isDraftChat && !uploadingHere && phoneTextFocused;
       const composerDensity = (desktopLayout
         ? forceStackedComposer || desktopGeometry.wrap || editorExpanded
-        : hasDraft || composerOverlayOpen) ? 'expanded' : 'compact';
+        : hasDraft || composerOverlayOpen || phoneThreadTyping) ? 'expanded' : 'compact';
 
       useLayoutEffect(() => {
-        if (!desktopLayout) setExpandedEditorKey(null);
-      }, [desktopLayout]);
+        setPhoneTextFocused(mobileMediaPicker && !uploadingHere && document.activeElement === textareaRef.current);
+      }, [mobileMediaPicker, uploadingHere]);
+      useLayoutEffect(() => setExpandedEditorKey(null), [desktopLayout]);
+      useLayoutEffect(() => {
+        if (!desktopLayout && !phoneAllowsEditor) setExpandedEditorKey(null);
+      }, [desktopLayout, phoneAllowsEditor]);
 
       useLayoutEffect(() => {
         const el = textareaRef.current;
@@ -2734,10 +2903,16 @@ const ChatComposer = React.memo(
         const resizeTextarea = () => {
           const viewportHeight = viewport?.height ?? window.innerHeight;
           if (!desktopLayout) {
-            // Leave software keyboard and mobile composer sizing unchanged.
-            const maxHeight = Math.min(180, Math.max(68, Math.floor(viewportHeight * 0.22)));
-            el.style.height = 'auto';
-            el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
+            const normalHeight = Math.min(180, Math.max(68, Math.floor(viewportHeight * 0.22)));
+            // Expanded phone layout uses flex in the current visual viewport.
+            // No portal or replacement textarea; keep native composition and selection.
+            setPhoneRoom(viewportHeight >= 230);
+            if (editorExpanded) {
+              el.style.height = '';
+            } else {
+              el.style.height = 'auto';
+              el.style.height = `${Math.min(el.scrollHeight, normalHeight)}px`;
+            }
             return;
           }
           const { wrap, contentHeight } = measureDesktopDraft(el, form, forceStackedComposer);
@@ -2775,7 +2950,7 @@ const ChatComposer = React.memo(
         // the typing lane without a window resize.
         let frame: number | undefined;
         const seenSizes = new WeakMap<Element, string>();
-        const sizeObserver = desktopLayout && typeof ResizeObserver !== 'undefined'
+        const sizeObserver = (desktopLayout || phoneCandidate) && typeof ResizeObserver !== 'undefined'
           ? new ResizeObserver(entries => {
             let changed = false;
             for (const entry of entries) {
@@ -2802,7 +2977,7 @@ const ChatComposer = React.memo(
           window.removeEventListener('resize', resizeTextarea);
           viewport?.removeEventListener('resize', resizeTextarea);
         };
-      }, [inputText, desktopLayout, composerDensity, forceStackedComposer, editorExpanded, tallThreadEditing]);
+      }, [inputText, desktopLayout, composerDensity, forceStackedComposer, editorExpanded, tallThreadEditing, phoneCandidate, phoneCanExpand]);
 
       useLayoutEffect(() => {
         if (!desktopLayout || !slashOpen || !browsingSkills || editorExpanded) return;
@@ -2842,8 +3017,8 @@ const ChatComposer = React.memo(
       }, [desktopLayout, slashOpen, browsingSkills, editorExpanded, draftKey]);
 
       return (
-        <div className="composer-dock">
-          {jumpToLatest && <ReturnToLatestButton onClick={jumpToLatest} />}
+        <div className="composer-dock" data-phone-full-editor={!desktopLayout && editorExpanded || undefined}>
+          {jumpToLatest && (desktopLayout || !editorExpanded) && <ReturnToLatestButton onClick={jumpToLatest} />}
           <div className="composer-inner" ref={composerInnerRef}>
             {stopNotice && (
               <div className="composer-notice composer-stop-state" role="status" data-stop-phase={stopNotice.phase}>
@@ -3106,42 +3281,29 @@ const ChatComposer = React.memo(
               </div>
             )}
 
+            {voiceScope && voiceIsCurrent && (
+              <VoiceAttachment onClose={() => setVoiceScope(undefined)} onAttach={file => {
+                const scope = liveAttachmentScope.current;
+                if (scope !== attachmentScope || deletedDraftChatsRef.current?.has(scope.draftKey) ||
+                    pendingDraftKeyRef.current || pendingUploadRef.current || composingRef.current) return Promise.resolve(false);
+                return handleFilesSelected([file], targetId => { voiceUploadTarget.current = { scope: voiceScope, chatId: targetId }; });
+              }} />
+            )}
+            {mobileMediaPicker && (
+              <>
+                <input ref={cameraInputRef} type="file" accept="image/*" capture="environment"
+                  hidden onChange={onNativeAttachmentSelect} />
+                <input ref={photoInputRef} type="file" accept="image/*,video/*" multiple
+                  hidden onChange={onNativeAttachmentSelect} />
+              </>
+            )}
             <form onSubmit={handleSubmit} className="composer-box" data-composer-density={composerDensity}
-              data-desktop-editor-expanded={editorExpanded || undefined}>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                hidden
-                onChange={(e) => {
-                  const list = Array.from(e.target.files ?? []);
-                  e.target.value = '';
-                  void handleFilesSelected(list);
-                }}
-              />
-
-              {stagedAttachments.length > 0 && (
-                <div className="att-chip-row staged" role="group" aria-label="送信前の添付ファイル">
-                  {stagedAttachments.map((att) => (
-                    <div key={att.artifactId} className="att-chip staged-item">
-                      <FileIcon size={13} />
-                      <span title={att.filename}>{att.filename}</span>
-                      <button
-                        type="button"
-                        className="icon-btn-sm"
-                        onClick={() =>
-                          setStagedAttachments((prev) =>
-                            prev.filter((a) => a.artifactId !== att.artifactId)
-                          )
-                        }
-                        aria-label={`${att.filename} を添付から除外`}
-                      >
-                        <CloseIcon size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              data-composer-has-text={inputText.length > 0 || undefined}
+              data-desktop-editor-expanded={(desktopLayout && editorExpanded) || undefined}
+              data-phone-editor={!desktopLayout && (phoneCanExpand || editorExpanded) ? (editorExpanded ? 'expanded' : 'ready') : undefined}>
+              <input ref={fileInputRef} type="file" multiple hidden onChange={onNativeAttachmentSelect} />
+              <DraftAttachmentTray attachments={stagedAttachments}
+                onRemove={id => setStagedAttachments(prev => prev.filter(attachment => attachment.artifactId !== id))} />
 
               <textarea
                 ref={textareaRef}
@@ -3150,6 +3312,8 @@ const ChatComposer = React.memo(
                 aria-describedby={hasDraft || desktopLayout ? composerHelpId : undefined}
                 rows={1}
                 value={inputText}
+                onFocus={() => { if (mobileMediaPicker) setPhoneTextFocused(true); }}
+                onBlur={() => { if (mobileMediaPicker) setPhoneTextFocused(false); }}
                 onChange={(e) => {
                   setInputText(e.target.value);
                   setComposerActionsKey(null);
@@ -3220,17 +3384,55 @@ const ChatComposer = React.memo(
                         // but keyboard activation still focuses the actual row.
                         if (document.activeElement === textareaRef.current) event.preventDefault();
                       }}>
+                      {mobileMediaPicker && <>
+                        <button className="composer-media-picker-action" type="button" disabled={uploading}
+                          onClick={() => openNativeAttachmentPicker(cameraInputRef.current)}>
+                          <span className="chat-shell-action-well" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                              strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M5 7h3l2-2h4l2 2h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" />
+                              <circle cx="12" cy="13" r="3.3" />
+                            </svg>
+                          </span>
+                          カメラ
+                        </button>
+                        <button className="composer-media-picker-action" type="button" disabled={uploading}
+                          onClick={() => openNativeAttachmentPicker(photoInputRef.current)}>
+                          <span className="chat-shell-action-well" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                              strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                              <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+                              <circle cx="9" cy="9.5" r="1.3" />
+                              <path d="m4 17 4-3.5 3 2.5 5-5 4.5 4.5" />
+                            </svg>
+                          </span>
+                          写真とビデオ
+                        </button>
+                      </>}
                       <button type="button" disabled={uploading} aria-label="ファイルを添付"
                         title="複数ファイル、画像ペースト・ドロップに対応"
-                        onClick={() => {
-                          setComposerActionsKey(null);
-                          if (document.activeElement !== textareaRef.current) slashTriggerRef.current?.focus({ preventScroll: true });
-                          fileInputRef.current?.click();
-                        }}>
+                        onClick={() => openNativeAttachmentPicker(fileInputRef.current)}>
                         <FileIcon size={17} className="chat-shell-action-base-icon" />
                         <span className="chat-shell-action-well" aria-hidden="true"><PaperclipIcon size={18} /></span>
                         ファイルを添付
                       </button>
+                      {supportsVoiceAttachment() && <button type="button" disabled={uploading || sending}
+                        aria-label="録音を添付" aria-haspopup="dialog" onClick={() => {
+                          if (deletedDraftChatsRef.current?.has(draftKey) || pendingDraftKeyRef.current || pendingUploadRef.current) return;
+                          textareaRef.current?.blur();
+                          slashTriggerRef.current?.focus({ preventScroll: true });
+                          setComposerActionsKey(null);
+                          voiceUploadTarget.current = undefined;
+                          setVoiceScope(attachmentScope);
+                        }}>
+                        <span className="chat-shell-action-well" aria-hidden="true">
+                          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                            <rect x="9" y="2" width="6" height="13" rx="3"/>
+                            <path d="M5 10a7 7 0 0 0 14 0M12 17v4m-3 0h6"/>
+                          </svg>
+                        </span>
+                        録音を添付
+                      </button>}
                       <button type="button" aria-label="スキル・コマンド一覧"
                         onClick={() => {
                           setComposerActionsKey(null);
@@ -3254,7 +3456,7 @@ const ChatComposer = React.memo(
                 </div>
 
                 <div className="composer-toolbar-right">
-                  {desktopLayout && (desktopGeometry.canExpand || editorExpanded) && (
+                  {(desktopLayout ? desktopGeometry.canExpand || editorExpanded : phoneCanExpand || editorExpanded) && (
                     <button
                       type="button"
                       className="composer-icon-btn composer-editor-size"
@@ -3310,10 +3512,11 @@ const ChatComposer = React.memo(
                       <button
                         type="button"
                         className="stop-btn"
-                        onClick={() => void onCancelRun(activeRunId)}
+                        onClick={stopDisplayedRun}
                         disabled={stopLocked}
-                        title={stopLabel}
+                        title={desktopLayout && allowDesktopEscapeStop ? stopLabel + '（入力欄でEsc）' : stopLabel}
                         aria-label={stopLabel}
+                        aria-keyshortcuts={desktopLayout && allowDesktopEscapeStop && !stopLocked ? 'Escape' : undefined}
                       >
                         <StopIcon size={14} />
                       </button>
@@ -3336,6 +3539,16 @@ const ChatComposer = React.memo(
                 </div>
               </div>
             </form>
+            {desktopLayout && showHomeStarters && inputText.length === 0 && !hasDraft &&
+              !activeNotice && !composerOverlayOpen && !composerActionsOpen &&
+              !configBusy && !composing && !pendingPrompts?.length && !recoveredDrafts.length &&
+              <DesktopPromptStarters onChoose={text => {
+                if (inputTextRef.current.length || stagedAttachmentsRef.current.length ||
+                  composingRef.current || pendingDraftKeyRef.current || pendingUploadRef.current) return;
+                inputTextRef.current = text;
+                setInputText(text);
+                textareaRef.current?.focus({ preventScroll: true });
+              }} />}
 
             {isFollowupSendMode && (
               <div className="composer-draft-scope">
@@ -3355,8 +3568,16 @@ const ChatComposer = React.memo(
 
 const EMPTY_ELICITATIONS: PendingElicitationRecord[] = [];
 
+// React also bubbles events from portals. Only accept unclaimed file
+// drops within the physical conversation, never through a modal surface.
+function isComposerFileDrag(event: React.DragEvent<HTMLDivElement>) {
+  return !event.defaultPrevented && event.target instanceof Node && event.currentTarget.contains(event.target) &&
+    event.dataTransfer.types.includes('Files') && !document.querySelector('dialog[open]');
+}
+
 export const ChatView: React.FC<ChatViewProps> = React.memo(({
   transcriptFindOpen = false,
+  readAloudSuspended = false,
   chat,
   composerChatId,
   draftOwnerId,
@@ -3443,6 +3664,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [syncingProj, setSyncingProj] = useState(false);
   const [projectSyncError, setProjectSyncError] = useState<{ chatId: string; message: string } | null>(null);
   const [longPressMenu, setLongPressMenu] = useState<LongPressMenuState | null>(null);
+  const [promptInspection, setPromptInspection] = useState<{
+    panel: 'select' | 'share'; text: string; chatId: string; ownerId: string; messageKey: string; source: HTMLElement;
+  }>();
   const menuPointerDownRef = useRef(false);
   const releaseTouchCopyGuardRef = useRef<(() => void) | null>(null);
   const copyMenuRef = useRef<HTMLDivElement>(null);
@@ -3847,7 +4071,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             renderDocument: (document, chartRevisions, onCommitted) => (
               <Suspense
                 fallback={onCommitted ? null : (
-                  <span className="chat-stream-announcement" role="status">表示を読み込み中…</span>
+                  <span className="chat-stream-announcement" data-rich-loading="" role="status">表示を読み込み中…</span>
                 )}
               >
                 <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
@@ -4106,6 +4330,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     };
   }, [cancelPassiveTailFollow, cancelExplicitLatest, clearReaderIntent]);
 
+  const attachmentViewerScope = useMemo(() => ({ owner: draftOwnerId, chat: composerChatId }), [draftOwnerId, composerChatId]);
+  const latestAttachmentViewerScope = useRef(attachmentViewerScope);
+  latestAttachmentViewerScope.current = attachmentViewerScope;
   const openAttachmentRef = useCallback(
     (att: AttachmentRef) => {
       const found = artifactsByIdRef.current.get(att.artifactId);
@@ -4113,20 +4340,35 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onOpenArtifact(found);
         return;
       }
+      const stillOpen = () => latestAttachmentViewerScope.current === attachmentViewerScope;
       void api
         .getArtifact(att.artifactId)
-        .then((res) => {
-          onOpenArtifact(res.artifact);
-        })
+        .then((res) => { if (stillOpen()) onOpenArtifact(res.artifact); })
         .catch(() => {
-          composerRef.current?.showNotice('ファイルが見つかりませんでした。');
+          if (stillOpen()) composerRef.current?.showNotice('ファイルが見つかりませんでした。');
         });
     },
-    [onOpenArtifact]
+    [onOpenArtifact, attachmentViewerScope]
   );
 
   const handleResolveError = useCallback((message: string) => {
     composerRef.current?.showNotice(message);
+  }, []);
+
+  const handleRestorePrompt = useCallback((expectedChatId: string, key: string) => {
+    if (expectedChatId !== chat?.id || expectedChatId !== composerChatId || !draftOwnerId) return;
+    const prompt = messages.find(message => getMessageKey(message) === key);
+    if (prompt && prompt.chatId === expectedChatId && prompt.userId === draftOwnerId && canRestorePrompt(prompt)) {
+      composerRef.current?.appendPrompt(expectedChatId, prompt.contentText);
+    }
+  }, [chat?.id, composerChatId, draftOwnerId, messages]);
+
+  // Resolve the command against the current committed render, not the old
+  // message closure captured when the popup was first opened.
+  const restorePromptRef = useRef(handleRestorePrompt);
+  useLayoutEffect(() => { restorePromptRef.current = handleRestorePrompt; }, [handleRestorePrompt]);
+  const restorePrompt = useCallback((expectedChatId: string, key: string) => {
+    restorePromptRef.current(expectedChatId, key);
   }, []);
 
   useLayoutEffect(() => {
@@ -4136,6 +4378,27 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       setLongPressMenu(null);
     }
   }, [chat?.id, longPressMenu, messages]);
+
+  const inspectablePrompt = promptInspection && promptInspection.chatId === composerChatId &&
+    promptInspection.chatId === chat?.id && promptInspection.ownerId === draftOwnerId && promptInspection.source.isConnected &&
+    messages.some(message => message.chatId === promptInspection.chatId && message.userId === promptInspection.ownerId &&
+      getMessageKey(message) === promptInspection.messageKey && canRestorePrompt(message));
+  useLayoutEffect(() => {
+    if (promptInspection && !inspectablePrompt) setPromptInspection(undefined);
+  }, [promptInspection, inspectablePrompt]);
+
+  const openPromptInspection = (menu: LongPressMenuState, panel: 'select' | 'share') => {
+    if (!draftOwnerId || !menu.chatId || menu.chatId !== composerChatId || menu.chatId !== chat?.id ||
+        !menu.readPrompt || !menu.source.isConnected) return;
+    const message = messages.find(message => getMessageKey(message) === menu.messageKey);
+    if (!message || message.chatId !== menu.chatId || message.userId !== draftOwnerId || !canRestorePrompt(message)) return;
+    const text = menu.readPrompt();
+    if (!text.trim()) return;
+    releaseTouchCopyGuardRef.current?.();
+    menu.source.focus({ preventScroll: true });
+    setLongPressMenu(null);
+    setPromptInspection({ panel, text, chatId: menu.chatId, ownerId: draftOwnerId, messageKey: menu.messageKey, source: menu.source });
+  };
 
   const noteTouchCopyReaderAction = (trusted: boolean, rail: HTMLElement, upward: boolean) => {
     const reader = touchCopyReaderRef.current;
@@ -4246,7 +4509,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       const left = alignEnd ? rect.right - menu.offsetWidth : rect.left;
       const gap = 8;
       const below = rect.bottom + gap;
-      const above = rect.top - menu.offsetHeight - gap;
       // Stop/Send can change the rail height without moving the viewport.
       // A new viewport notification can also arrive before the composer
       // commits the resized rail. Bound the action immediately, then latch
@@ -4267,8 +4529,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       }
       const bounds = knownFrame?.frame ?? frame;
       const minTop = Math.max(viewportTop, bounds.top) + margin;
-      const maxTop = Math.min(viewportBottom, bounds.bottom) - menu.offsetHeight - margin;
-      const top = below > maxTop && above >= minTop ? above : below;
+      const lowerEdge = Math.min(viewportBottom, bounds.bottom) - margin;
+      const heightLimit = Math.max(44, Math.floor(lowerEdge - minTop)) + 'px';
+      if (menu.style.maxHeight !== heightLimit) menu.style.maxHeight = heightLimit;
+      const maxTop = lowerEdge - menu.offsetHeight;
+      const fitAbove = rect.top - menu.offsetHeight - gap;
+      const top = below > maxTop && fitAbove >= minTop ? fitAbove : below;
       const maxLeft = viewportRight - menu.offsetWidth - margin;
       const clamp = (candidate: { left: number; top: number }) => ({
         left: Math.max(viewportLeft + margin, Math.min(candidate.left, maxLeft)),
@@ -4286,10 +4552,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       if (e.key === 'Escape') {
         e.preventDefault();
         setLongPressMenu(null);
+        if (!isTouch) (source.querySelector<HTMLButtonElement>('.prompt-draft-trigger') ?? source).focus({ preventScroll: true });
       }
     };
 
     updatePosition();
+    if (!isTouch) menu.querySelector<HTMLButtonElement>('[role=menuitem]')?.focus({ preventScroll: true });
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition);
     if (!isTouch) observer?.observe(source);
     observer?.observe(scroller);
@@ -4363,11 +4631,22 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     messages.some(message => !message.optimisticPop && message.chatId === chat.id && message.userId === chat.userId)
   );
 
+  // This marker only selects the phone's idle presentation. A waiting
+  // approval, stop/recovery notice or project must retain the full tool lane.
+  const idleThreadComposer = hasLoadedThreadHistory && !chat?.projectId && !project &&
+    !isRunBusy && !pendingPermissions.length && !pendingElicitations?.length && !pendingPrompts?.length &&
+    !stopNotice && !sessionRestoreError && !builtinReadinessError && !sessionRecoveryBusy;
+
+  const readAloudChatId = !readAloudSuspended && chat && chat.id === composerChatId && chat.userId === userId &&
+    !isDraftChat && !initialLinkedChatPending && !chatLoadError && !deletedDraftChats?.has(chat.id) ? chat.id : undefined;
+
   return (
+    <ConversationReadAloudScope ownerId={userId} chatId={readAloudChatId} messages={messages}>
     <div
       ref={chatViewRef}
       className="chat-view"
       data-desktop-surface={initialLinkedChatPending || (composerChatId && !isDraftChat) ? 'thread' : 'home'}
+      data-idle-thread-composer={idleThreadComposer || undefined}
       onFocusCapture={event => {
         if (desktopTurnReadingRef.current?.mode === 'phone' && event.target instanceof Element &&
             event.target.matches('textarea, input, [contenteditable]') && event.target.closest('.composer-dock')) {
@@ -4375,6 +4654,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         }
       }}
       onDragOver={(e) => {
+        if (!isComposerFileDrag(e)) return;
         e.preventDefault();
         chatViewRef.current?.classList.add('drag-over');
       }}
@@ -4385,8 +4665,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         }
       }}
       onDrop={(e) => {
-        e.preventDefault();
         chatViewRef.current?.classList.remove('drag-over');
+        if (!isComposerFileDrag(e)) return;
+        e.preventDefault();
         const files = Array.from(e.dataTransfer.files ?? []);
         if (files.length > 0) composerRef.current?.addFiles(files);
       }}
@@ -4428,6 +4709,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         </div>
       )}
 
+      <ConversationReadAloudPlayer />
       <div
         ref={messagesScrollRef}
         className="messages-scroll"
@@ -4508,7 +4790,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           )}
           {messages.length === 0 ? (
             chatLoadError ? null : (
-              <div className="welcome-empty">
+              <div className="welcome-empty" data-welcome-kind={project ? 'project' : 'chat'}>
                 {project ? (
                   <>
                     <h2>{project.name}</h2>
@@ -4522,39 +4804,42 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               </div>
             )
           ) : (
-            messages.map((msg) => (
-              <MessageRow
-                key={getMessageKey(msg)}
-                msg={msg}
-                chatId={chat?.id}
-                clientId={clientId}
-                syncNotice={wsStatus !== 'connected' && msg.runId === activeRun?.id &&
-                  (msg.status === 'streaming' || msg.status === 'queued')
-                  ? (wsStatus === 'synchronizing' ? '同期中' : '通信待ち') : undefined}
-                queuePosition={
-                  msg.status === 'queued' &&
-                  activeRun?.id === msg.runId &&
-                  activeRun.queuePosition > 0
-                    ? activeRun.queuePosition
-                    : null
-                }
-                msgPerms={msg.runId ? (pendingPermsByRunId.get(msg.runId) ?? EMPTY_PERMS) : EMPTY_PERMS}
-                msgElicitations={msg.runId ? (pendingElicitationsByRunId.get(msg.runId) ?? EMPTY_ELICITATIONS) : EMPTY_ELICITATIONS}
-                msgArtifacts={resolvedArtifactsByMsgId.get(msg.id) ?? EMPTY_ARTIFACTS}
-                isCopyTarget={longPressMenu?.messageKey === getMessageKey(msg)}
-                hapticEnabled={hapticEnabled}
-                desktopLayout={desktopLayout}
-                onOpenArtifact={onOpenArtifact}
-                onOpenAttachment={openAttachmentRef}
-                onPermissionUpdated={onPermissionUpdated}
-                onElicitationUpdated={onElicitationUpdated}
-                onResolveError={handleResolveError}
-                onActivityToggle={handleActivityToggle}
-                holdLiveProgress={readingHistory && msg === lastMsg}
-                onOpenLongPressMenu={handleOpenLongPressMenu}
-                interactiveUi={interactiveUiContext}
-              />
-            ))
+            <AnswerFeedbackScope ownerId={chat?.userId === draftOwnerId ? draftOwnerId : undefined} chatId={chat?.id}>
+              {messages.map((msg) => (
+                <MessageRow
+                  key={getMessageKey(msg)}
+                  msg={msg}
+                  chatId={chat?.id}
+                  clientId={clientId}
+                  syncNotice={wsStatus !== 'connected' && msg.runId === activeRun?.id &&
+                    (msg.status === 'streaming' || msg.status === 'queued')
+                    ? (wsStatus === 'synchronizing' ? '同期中' : '通信待ち') : undefined}
+                  queuePosition={
+                    msg.status === 'queued' &&
+                    activeRun?.id === msg.runId &&
+                    activeRun.queuePosition > 0
+                      ? activeRun.queuePosition
+                      : null
+                  }
+                  msgPerms={msg.runId ? (pendingPermsByRunId.get(msg.runId) ?? EMPTY_PERMS) : EMPTY_PERMS}
+                  msgElicitations={msg.runId ? (pendingElicitationsByRunId.get(msg.runId) ?? EMPTY_ELICITATIONS) : EMPTY_ELICITATIONS}
+                  msgArtifacts={resolvedArtifactsByMsgId.get(msg.id) ?? EMPTY_ARTIFACTS}
+                  isCopyTarget={longPressMenu?.messageKey === getMessageKey(msg)}
+                  hapticEnabled={hapticEnabled}
+                  desktopLayout={desktopLayout}
+                  onOpenArtifact={onOpenArtifact}
+                  onOpenAttachment={openAttachmentRef}
+                  onPermissionUpdated={onPermissionUpdated}
+                  onElicitationUpdated={onElicitationUpdated}
+                  onResolveError={handleResolveError}
+                  onActivityToggle={handleActivityToggle}
+                  holdLiveProgress={readingHistory && msg === lastMsg}
+                  onOpenLongPressMenu={handleOpenLongPressMenu}
+                  onRestorePrompt={restorePrompt}
+                  interactiveUi={interactiveUiContext}
+                />
+              ))}
+            </AnswerFeedbackScope>
           )}
           {unmatchedPermissions.map((perm) => (
             <div key={perm.id} className="msg-row assistant">
@@ -4582,6 +4867,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         chatId={composerChatId ?? undefined}
         isDraftChat={isDraftChat}
         hasLoadedThreadHistory={hasLoadedThreadHistory}
+        showHomeStarters={!initialLinkedChatPending && !composerChatId && !draftProjectId &&
+          messages.length === 0 && !chatLoadError && !sessionRestoreError && !builtinReadinessError}
         actionError={actionError}
         optionChangeError={optionChangeError}
         onDismissOptionChangeError={onDismissOptionChangeError}
@@ -4607,6 +4894,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         isRunBusy={isRunBusy}
         activeRunId={activeRun?.id ?? null}
         activeRunQueued={activeRun?.status === 'queued'}
+        allowDesktopEscapeStop={activeRun?.status === 'running' && activeRun.chatId === composerChatId &&
+          !pendingPermissions.some(item => item.chatId === composerChatId && item.status === 'pending') &&
+          !pendingElicitations.some(item => item.chatId === composerChatId && item.status === 'pending')}
         stopNotice={stopNotice}
         onCheckStopStatus={onCheckStopStatus}
         draftResetToken={draftResetToken}
@@ -4629,6 +4919,16 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         jumpToLatest={readingHistory || desktopTurnBelow ? returnToLatest : undefined}
       />
 
+      {promptInspection && inspectablePrompt && <MessageTextOptions subject="prompt" initial={promptInspection.panel}
+        text={promptInspection.text} close={() => {
+          const target = promptInspection.source;
+          setPromptInspection(undefined);
+          requestAnimationFrame(() => {
+            if (target.isConnected && !target.closest('[inert]') && !document.querySelector('dialog[open]') &&
+                (document.activeElement === document.body || document.activeElement === target)) target.focus({ preventScroll: true });
+          });
+        }} />}
+
       {longPressMenu && typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -4646,7 +4946,20 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             onContextMenu={(e) => e.preventDefault()}
           >
             <div className="msg-context-backdrop" onClick={() => setLongPressMenu(null)} />
-            <div ref={copyMenuRef} className="msg-context-menu" role="menu" aria-label="メッセージ操作">
+            <div ref={copyMenuRef} className="msg-context-menu" role="menu" aria-label="メッセージ操作"
+              onKeyDown={event => {
+                const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]'));
+                const index = items.findIndex(item => item === document.activeElement);
+                if (event.key === 'Tab') {
+                  setLongPressMenu(null);
+                  return;
+                }
+                if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+                  : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                items[nextIndex]?.focus();
+              }}>
               <button
                 type="button"
                 role="menuitem"
@@ -4662,10 +4975,36 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 <CopyIcon size={15} />
                 <span>コピーする</span>
               </button>
+              {longPressMenu.restore && <button type="button" role="menuitem" className="msg-context-item"
+                onClick={() => {
+                  releaseTouchCopyGuardRef.current?.();
+                  setLongPressMenu(null);
+                  longPressMenu.restore?.();
+                }}>
+                <PencilIcon size={16}/>
+                <span>本文を下書きに追加</span>
+              </button>}
+              {longPressMenu.readPrompt && <>
+                <button type="button" role="menuitem" className="msg-context-item"
+                  onClick={() => openPromptInspection(longPressMenu, 'select')}>
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 7V4h18v3M12 4v16m-4 0h8" /></svg>
+                  <span>テキストを選択</span>
+                </button>
+                <button type="button" role="menuitem" className="msg-context-item"
+                  onClick={() => openPromptInspection(longPressMenu, 'share')}>
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M8 9H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-2M12 14V2m-4 4 4-4 4 4" />
+                  </svg>
+                  <span>メッセージを共有</span>
+                </button>
+              </>}
             </div>
           </div>,
           document.body
         )}
     </div>
+    </ConversationReadAloudScope>
   );
 });

@@ -1,18 +1,36 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import type { WsConnectionStatus } from '../api/ws';
 import type {
   ChatRecord,
   QuotaSnapshotRecord,
 } from '../types';
-import { ComposeIcon, GaugeIcon, PlugIcon, SearchIcon, SidebarPanelIcon, SparklesIcon } from './Icons';
+import { ComposeIcon, DownloadIcon, GaugeIcon, PlugIcon, SearchIcon, SidebarPanelIcon, SparklesIcon } from './Icons';
 import { QuotaPopover } from './QuotaPopover';
+import { DesktopAccountControls } from './DesktopAccountControls';
+import { DesktopChatLink } from './DesktopChatLink';
+import { HeaderThreadActions, type HeaderThreadManagement } from './HeaderThreadActions';
 import type { TranscriptFind } from './TranscriptFind';
 import { quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
 
 const findReturnMedia = '(prefers-reduced-motion: no-preference) and (forced-colors: none)';
 
+function subscribeToHeaderLayout(changed: () => void) {
+  const observer = new MutationObserver(changed);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode', 'data-device-class'] });
+  return () => observer.disconnect();
+}
+
+function hasPhoneThreadActions() {
+  const { layoutMode, deviceClass } = document.documentElement.dataset;
+  return layoutMode === 'mobile' && deviceClass === 'mobile-touch';
+}
+
+
 interface HeaderBarProps {
+  modelSlotRef?: React.Ref<HTMLDivElement>;
+  hasSavedThread?: boolean;
+  desktopAccount?: Omit<React.ComponentProps<typeof DesktopAccountControls>, 'closeOtherMenus'>;
   suspended?: boolean;
   activeChat: ChatRecord | null;
   toolsScope: string;
@@ -23,9 +41,15 @@ interface HeaderBarProps {
   quotaError?: string | null;
   wsStatus: WsConnectionStatus;
   onOpenSidebar: () => void;
+  sidebarMobileOpen: boolean;
+  desktopSidebarCollapsed: boolean;
+  onToggleDesktopSidebar: () => void;
+  onOpenHistory: () => void;
   onNewChat: () => void;
   onOpenTranscriptFind?: () => void;
+  conversationManagement?: HeaderThreadManagement;
   transcriptFind?: React.ReactNode;
+  onExportChat?: () => void;
   onOpenChatSkills?: () => void;
   onOpenChatMcp?: () => void;
   onRefreshQuota: () => void;
@@ -33,6 +57,9 @@ interface HeaderBarProps {
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
+  modelSlotRef,
+  hasSavedThread,
+  desktopAccount,
   suspended = false,
   activeChat,
   toolsScope,
@@ -43,14 +70,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   quotaError,
   wsStatus,
   onOpenSidebar,
+  sidebarMobileOpen,
+  desktopSidebarCollapsed,
+  onToggleDesktopSidebar,
+  onOpenHistory,
   onNewChat,
   onOpenTranscriptFind,
+  conversationManagement,
   transcriptFind,
+  onExportChat,
   onOpenChatSkills,
   onOpenChatMcp,
   onRefreshQuota,
   onOpenQuotaPopover,
 }) => {
+  const phoneThreadActions = useSyncExternalStore(subscribeToHeaderLayout, hasPhoneThreadActions, () => false);
   const headerRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const header = headerRef.current;
@@ -176,6 +210,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   const quotaAnchorRef = useRef<HTMLDivElement>(null);
   const quotaTriggerRef = useRef<HTMLButtonElement>(null);
   const quotaPanelId = React.useId();
+  const focusQuotaOnOpen = useRef(false);
   const [quotaTime, setQuotaTime] = useState(Date.now);
 
   useEffect(() => {
@@ -186,8 +221,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
 
   const closeQuota = () => {
     setQuotaOpen(false);
-    quotaTriggerRef.current?.focus();
+    const isMobileThread = Boolean(activeChat && document.documentElement.dataset.layoutMode === 'mobile' &&
+      document.documentElement.dataset.deviceClass === 'mobile-touch');
+    (isMobileThread ? toolsTrigger : quotaTriggerRef).current?.focus();
   };
+
+  useLayoutEffect(() => {
+    if (!quotaOpen || !focusQuotaOnOpen.current) return;
+    focusQuotaOnOpen.current = false;
+    document.getElementById(quotaPanelId)?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+  }, [quotaOpen, quotaPanelId]);
 
   useEffect(() => {
     if (!quotaOpen) return;
@@ -198,8 +241,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setQuotaOpen(false);
-        quotaTriggerRef.current?.focus();
+        closeQuota();
       }
     };
     window.addEventListener('pointerdown', onPointerDown);
@@ -208,7 +250,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [quotaOpen]);
+  }, [quotaOpen, activeChat]);
 
   const matchedBuckets = quotaModelBuckets(quota, selectedModelId);
   const single = matchedBuckets.length === 1 ? matchedBuckets[0] : null;
@@ -230,6 +272,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   return (
     <header ref={headerRef} inert={suspended} className="header-bar chat-shell-header"
       data-find-transfer={departing || undefined} data-find-return={returningFind || undefined}
+      data-active-chat={Boolean(activeChat)}
       onPointerDownCapture={returningFind ? () => setFindReturnScope(null) : undefined}
       onKeyDownCapture={returningFind ? () => setFindReturnScope(null) : undefined}>
       <div className="header-left">
@@ -239,6 +282,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           onClick={onOpenSidebar}
           data-settings-focus-return="mobile"
           aria-label="メニューを開く"
+          aria-expanded={sidebarMobileOpen}
           aria-controls="main-sidebar"
           title="サイドバーを開く"
         >
@@ -248,6 +292,25 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           </svg><SidebarPanelIcon className="chat-shell-panel" size={19} />
         </button>
 
+        <button type="button" className="circle-icon-btn desktop-sidebar-toggle"
+          onClick={event => { event.currentTarget.focus({ preventScroll: true }); onToggleDesktopSidebar(); }}
+          data-settings-focus-return="desktop-sidebar" aria-controls="main-sidebar" aria-expanded={!desktopSidebarCollapsed}
+          title={desktopSidebarCollapsed ? 'デスクトップのサイドバーを展開' : 'デスクトップのサイドバーを折りたたむ'}
+          aria-label={desktopSidebarCollapsed ? 'デスクトップのサイドバーを展開' : 'デスクトップのサイドバーを折りたたむ'}>
+          <SidebarPanelIcon size={18} />
+        </button>
+        {desktopSidebarCollapsed && <>
+          <button type="button" className="circle-icon-btn header-navigation-shortcut"
+            aria-label="新規チャット" title="新規チャット" onClick={onNewChat}>
+            <ComposeIcon size={18} />
+          </button>
+          <button type="button" className="circle-icon-btn header-navigation-shortcut header-history-search"
+            aria-label="チャットを検索" title="チャットを検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K"
+            onClick={event => { event.currentTarget.focus({ preventScroll: true }); onOpenHistory(); }}>
+            <SearchIcon size={18} />
+          </button>
+        </>}
+        <div ref={modelSlotRef} className="header-model-slot" />
         <div className="header-title-fallback truncate" title={activeChat?.title}>
           Antigravity
         </div>
@@ -266,6 +329,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           if (event.target === event.currentTarget && event.animationName === 'chat-find-right-shell-return') setFindReturnScope(null);
         } : undefined}
         style={departing && findTransfer ? { top: findTransfer.top, right: findTransfer.right, width: findTransfer.width } : undefined}>
+        {hasSavedThread && activeChat && <DesktopChatLink key={activeChat.id} chatId={activeChat.id} />}
         <div className="quota-anchor" ref={quotaAnchorRef}>
           <button
             type="button"
@@ -307,6 +371,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           )}
         </div>
 
+        {activeChat && <button type="button" className="circle-icon-btn header-ios-new-chat"
+          onClick={() => { setQuotaOpen(false); setToolsForChat(null); onNewChat(); }}
+          aria-label="新しいチャット" title="新しいチャットを開始">
+          <ComposeIcon size={20} />
+        </button>}
         <div className="header-chat-tools-anchor" ref={toolsAnchor}>
             <button type="button" className="circle-icon-btn header-chat-tools-trigger" ref={toolsTrigger}
               aria-label="チャット操作" aria-controls={toolsId} aria-expanded={toolsOpen}
@@ -324,11 +393,31 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
               onClick={() => chooseTool(onNewChat)} aria-label="新しいチャット" title="新しいチャットを開始">
               <ComposeIcon size={17} /><span className="header-chat-tool-label">新しいチャット</span>
             </button>
+            {activeChat && <button type="button" className="circle-icon-btn header-ios-quota-menu"
+              onClick={() => {
+                setToolsForChat(null);
+                focusQuotaOnOpen.current = true;
+                setQuotaOpen(true);
+                onOpenQuotaPopover?.();
+              }} aria-haspopup="dialog" aria-expanded={quotaOpen} aria-controls={quotaOpen ? quotaPanelId : undefined}
+              title="利用枠を表示">
+              <GaugeIcon size={16} /><span className="header-chat-tool-label">{quotaPillText}</span>
+            </button>}
             {onOpenTranscriptFind && (
               <button type="button" className="circle-icon-btn"
                 aria-label="このチャット内を検索" onClick={() => openFindFromTools(onOpenTranscriptFind)}>
                 <SearchIcon size={16} /><span className="header-chat-tool-label">チャット内を検索</span>
               </button>
+            )}
+            {onExportChat && (
+              <button type="button" className="circle-icon-btn" aria-haspopup="dialog"
+                aria-label="会話の本文を書き出す" onClick={() => chooseTool(onExportChat)}>
+                <DownloadIcon size={16}/><span className="header-chat-tool-label">会話の本文を書き出す</span>
+              </button>
+            )}
+            {phoneThreadActions && conversationManagement && !suspended && !transcriptFind && (
+              <HeaderThreadActions key={conversationManagement.scope} actions={conversationManagement}
+                choose={chooseTool} anchor={toolsAnchor} trigger={toolsTrigger} />
             )}
             {onOpenChatSkills && (
               <button
@@ -356,6 +445,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
             )}
           </div>
         </div>
+        {!suspended && !transcriptFind && desktopAccount &&
+          <DesktopAccountControls key={desktopAccount.user.id} {...desktopAccount}
+            closeOtherMenus={() => { setQuotaOpen(false); setToolsForChat(null); }} />}
       </div>
     </header>
   );

@@ -27,10 +27,13 @@ test('familiar navigation and composer symbols keep names and work by click or t
     if (mobile) {
       await icon(open);
       await expect(open).toHaveAttribute('aria-controls', 'main-sidebar');
+      // The open drawer makes the application behind it inert. Read the
+      // trigger while it is still exposed to assistive technology.
+      const openingMark = await open.locator('svg.chat-shell-ios-menu path').getAttribute('d');
+      expect(openingMark).toBeTruthy();
       await act(open);
       await icon(close);
       await expect(close).toHaveAttribute('aria-controls', 'main-sidebar');
-      const openingMark = await open.locator('svg.chat-shell-ios-menu path').getAttribute('d');
       expect(await close.locator('svg path').getAttribute('d')).toBe(openingMark);
       await act(close);
       await expect(aside).not.toHaveClass(/\bopen\b/);

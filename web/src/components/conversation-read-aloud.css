@@ -1,0 +1,46 @@
+.conversation-read-aloud {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  inline-size: min(740px, calc(100% - 24px));
+  margin: 8px auto 4px;
+  padding: 6px 10px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+.conversation-read-aloud-label { min-inline-size: 0; overflow-wrap: anywhere; }
+.conversation-read-aloud-label :is(h3, p) { margin: 0; }
+.conversation-read-aloud-label h3 { font-size: 13px; }
+.conversation-read-aloud-label p { font-size: 12px; color: var(--text-secondary); }
+.conversation-read-aloud-label p[role='alert'] { color: var(--danger); }
+.conversation-read-aloud > button {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  flex: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .conversation-read-aloud {
+  border-radius: 25px;
+  background: var(--ios-elevated);
+  border-color: var(--ios-paper-edge);
+}
+@media (min-width: 375px) and (max-width: 430px) and (orientation: portrait) {
+  /* The normal rail underlaps the floating header. The player now occupies
+     that boundary, so compensate once on the player instead of on the rail. */
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+    .main-pane[data-transcript-header='floating'] > .content-stage:has(> .chat-view > .conversation-read-aloud) {
+    --read-aloud-header-inset: var(--transcript-header-overlap, 0px);
+
+    > .chat-view {
+      --transcript-header-overlap: 0px;
+    }
+    > .chat-view > .conversation-read-aloud {
+      margin-block-start: calc(var(--read-aloud-header-inset) + 8px);
+    }
+  }
+}

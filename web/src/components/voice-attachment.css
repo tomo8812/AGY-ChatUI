@@ -1,0 +1,12 @@
+.modal-card.voice-attachment {
+  max-width: 460px;
+  padding: 16px 18px max(16px, env(safe-area-inset-bottom));
+  gap: 9px;
+  overflow: auto;
+}
+.voice-attachment header { display: flex; align-items: center; justify-content: space-between; }
+.voice-attachment h3,.voice-attachment p { margin: 0; }
+.voice-attachment p { color: var(--text-secondary); font-size: 14px; line-height: 1.55; }
+.voice-attachment .voice-recording-status { color: var(--danger); font-weight: 650; }
+.voice-attachment audio { width: 100%; }
+.voice-attachment button { min-height: 44px; }

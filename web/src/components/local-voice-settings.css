@@ -1,0 +1,36 @@
+.local-voice-settings > p { margin: 0 0 8px; }
+.local-voice-controls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: end;
+  margin-block: 4px 10px;
+}
+.local-voice-field {
+  display: grid;
+  flex: 1 1 220px;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.local-voice-controls button,
+.local-voice-controls select { min-height: 44px; }
+.local-voice-controls select {
+  min-width: 0;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  font: 400 16px var(--font-sans);
+}
+.local-voice-controls select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .local-voice-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .local-voice-controls button {
+  justify-self: start;
+}

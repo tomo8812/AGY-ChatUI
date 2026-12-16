@@ -1,4 +1,6 @@
 import { chooseComposerAction, composerActions, openFreshDraft } from './helpers/chatShellActions.js';
+import { dispatchTouchPinch } from './helpers/layoutAudit.js';
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy, type TestApiClient } from '../server/tests/helpers/test-harness.js';
 
@@ -6,6 +8,11 @@ const input = (page: Page) => page.getByRole('textbox', { name: 'メッセージ
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const chip = (page: Page, file: string) => button(page, `${file} を添付から除外`);
 const send = (page: Page) => button(page, '送信');
+
+const ONE_PIXEL_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwz78OAAJeAX6CKqDeAAAAAElFTkSuQmCC',
+  'base64',
+);
 
 const actor = test.extend<{ world: Awaited<ReturnType<typeof createTestServer>> & { userId: string; client: TestApiClient } }>({
   world: async ({ page }, use) => {
@@ -22,6 +29,97 @@ const actor = test.extend<{ world: Awaited<ReturnType<typeof createTestServer>> 
       await server.cleanup();
     }
   },
+});
+
+actor('photo attachment loads an authenticated preview in the draft and can be removed before sending', async ({ page, world }) => {
+  const field = input(page);
+  await field.fill('この下書きは保持される');
+  await page.locator('.composer-box input[type=file]').setInputFiles({
+    name: 'attachment-photo.png', mimeType: 'image/png', buffer: ONE_PIXEL_PNG,
+  });
+  const remove = chip(page, 'attachment-photo.png');
+  await expect(remove).toBeVisible();
+  const image = page.locator('.draft-attachment-thumbnail');
+  await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(1);
+  const src = await image.getAttribute('src');
+  expect(src).toMatch(/^\/api\/files\/[^/]+\/revisions\/1\/content$/);
+  await remove.click();
+  await expect(image).toHaveCount(0);
+  await expect(remove).toHaveCount(0);
+  await expect(field).toHaveValue('この下書きは保持される');
+  const chatId = new URL(page.url()).searchParams.get('chatId')!;
+  expect(world.ctx.db.listMessages(world.userId, chatId)).toHaveLength(0);
+});
+
+actor('sent photos use pinned upload thumbnails; other files stay accessible outside the text', async ({ page, world }, info) => {
+  const form = page.locator('.composer-box input[type=file]');
+  const file = '確認資料'.repeat(14) + '.txt';
+  await form.setInputFiles([
+    { name: 'sample.png', mimeType: 'image/png', buffer: ONE_PIXEL_PNG },
+    { name: file, mimeType: 'text/plain', buffer: Buffer.from('fixture') },
+  ]);
+  await expect(chip(page, 'sample.png')).toBeVisible();
+  await expect(chip(page, file)).toBeVisible();
+  await input(page).fill('内容を確認してください。');
+  await send(page).click();
+  const row = page.locator('.msg-row.user');
+  const photo = row.getByRole('button', { name: 'sample.png', exact: true }).locator('img');
+  await expect.poll(() => photo.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(1);
+  await expect(photo).toHaveAttribute('src', /^\/api\/files\/[^/]+\/revisions\/1\/content$/);
+  const chatId = new URL(page.url()).searchParams.get('chatId')!;
+  await expect.poll(() => world.ctx.db.listMessages(world.userId, chatId).find(m => m.role === 'user')?.attachments.length).toBe(2);
+  await page.screenshot({ path: info.outputPath('sent-photo.png'), animations: 'disabled' });
+  const document = row.getByRole('button', { name: file, exact: true });
+  await expect(document).toBeVisible();
+  const text = row.locator('.user-text');
+  expect((await document.boundingBox())!.y).toBeLessThan((await text.boundingBox())!.y);
+  expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+});
+
+actor('iPhone camera and photo rows open distinct native pickers without submitting the draft', async ({ page, world }, info) => {
+  test.skip(info.project.name !== 'iphone-webkit', 'Native media picks are presented on the iPhone layout');
+  const field = input(page);
+  await field.fill('写真を送る前の下書き');
+  await field.blur();
+  const panel = page.getByRole('group', { name: '添付とスキル', exact: true });
+  await composerActions(page).tap();
+  const camera = page.waitForEvent('filechooser');
+  await panel.getByRole('button', { name: 'カメラ', exact: true }).tap();
+  const cameraChooser = await camera;
+  expect(await cameraChooser.element().getAttribute('capture')).toBe('environment');
+  expect(cameraChooser.isMultiple()).toBe(false);
+  await cameraChooser.setFiles([]);
+  await composerActions(page).tap();
+  const library = page.waitForEvent('filechooser');
+  await panel.getByRole('button', { name: '写真とビデオ', exact: true }).tap();
+  const libraryChooser = await library;
+  expect(await libraryChooser.element().getAttribute('accept')).toBe('image/*,video/*');
+  expect(libraryChooser.isMultiple()).toBe(true);
+  await libraryChooser.setFiles({ name: 'camera-roll.png', mimeType: 'image/png', buffer: ONE_PIXEL_PNG });
+  await expect(chip(page, 'camera-roll.png')).toBeVisible();
+  await expect(field).toHaveValue('写真を送る前の下書き');
+  const chatId = new URL(page.url()).searchParams.get('chatId')!;
+  expect(world.ctx.db.listMessages(world.userId, chatId)).toHaveLength(0);
+});
+
+actor('returning from a native photo picker never uploads to a replacement draft', async ({ page, world }, info) => {
+  test.skip(info.project.name !== 'iphone-webkit', 'Native picker on iPhone only');
+  const uploads: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/attachments')) uploads.push(request.url());
+  });
+  await input(page).fill('既存の下書き');
+  await input(page).blur();
+  await composerActions(page).tap();
+  const picker = page.waitForEvent('filechooser');
+  await button(page, '写真とビデオ').tap();
+  const chooser = await picker;
+  await openFreshDraft(page);
+  await expect(input(page)).toHaveValue('');
+  await chooser.setFiles({ name: 'never-upload.png', mimeType: 'image/png', buffer: ONE_PIXEL_PNG });
+  await expect(page.getByText(/添付先が変わったため/)).toBeVisible();
+  expect(uploads).toEqual([]);
+  await expect(page.locator('.att-chip.staged-item')).toHaveCount(0);
 });
 
 async function assertFullHitSize(control: Locator) {
@@ -369,4 +467,124 @@ actor('desktop Enter closes attachment actions on an existing chat before HTTP a
   await expect(page.locator('.msg-row.user')).toContainText(draft);
   await expect.poll(() => world.ctx.db.listMessages(world.userId, id)
     .filter(message => message.role === 'user').map(message => message.contentText)).toEqual([draft]);
+});
+
+
+actor('iPhone opens a pinned photo in full view without rewriting the attachment', async ({ page, world }, info) => {
+  test.skip(info.project.name !== 'iphone-webkit');
+  const file = 'photo-original.png';
+  const portrait = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAABgAAAAwCAIAAACE6i30AAAANUlEQVR4nGNQPpRLFcQwatCoQaMGjRo0atCoQYPAIIXEe1RBowaNGjRq0KhBowaNGjQIDAIAknMOmy5IolEAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await page.locator('.composer-box input[type=file]').setInputFiles({
+    name: file, mimeType: 'image/png', buffer: portrait,
+  });
+  await expect(chip(page, file)).toBeVisible();
+  await input(page).fill('添付の画像を確認します。');
+  await send(page).tap();
+  const photo = page.locator('.msg-row.user').getByRole('button', { name: file, exact: true });
+  await expect(photo.locator('img')).toBeVisible();
+  const src = await photo.locator('img').getAttribute('src');
+  const chatId = new URL(page.url()).searchParams.get('chatId')!;
+  const before = world.ctx.db.listMessages(world.userId, chatId).find(m => m.role === 'user')!;
+  const operations: string[] = [];
+  page.on('request', request => {
+    if (!['GET','HEAD'].includes(request.method())) operations.push(new URL(request.url()).pathname);
+  });
+
+  await photo.tap();
+  const viewer = page.getByRole('dialog', { name: '画像の全画面プレビュー' });
+  const image = viewer.getByRole('img', { name: file });
+  await expect(image).toHaveAttribute('src', src!);
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight])).toEqual([24, 48]);
+  const card = viewer.locator('.phone-photo-viewer');
+  await expect(card).toHaveCSS('background-color','rgb(9, 9, 9)');
+  await expect.poll(async () => (await card.boundingBox())?.height).toBeCloseTo(page.viewportSize()!.height, 0);
+  const frame = viewer.locator('.phone-photo-frame');
+  const surface = viewer.locator('[data-viewer-zoom-surface]');
+  const originalImage = await image.elementHandle();
+  const originalSurface = await surface.elementHandle();
+  const frameBox = (await frame.boundingBox())!;
+  await expect.poll(() => surface.boundingBox()).toEqual(frameBox);
+  await expect.poll(() => image.boundingBox()).toEqual(frameBox);
+  await expect(image).toHaveCSS('object-fit', 'contain');
+  await expect(image).toHaveCSS('object-position', '50% 50%');
+  await expect(viewer.getByRole('button', { name: '画像を閉じる', exact: true })).toBeFocused();
+
+  const zoom = viewer.locator('.pdf-scale-indicator');
+  await expect(zoom).toHaveText('100%');
+  await viewer.getByRole('button',{name:'拡大',exact:true}).tap();
+  await expect(zoom).not.toHaveText('100%');
+  const scale = await surface.getAttribute('data-zoom-scale');
+  const scroll = () => surface.evaluate(el => [el.scrollLeft, el.scrollTop]);
+  await surface.evaluate(el => el.scrollTo(Math.min(el.scrollWidth - el.clientWidth, 24), Math.min(el.scrollHeight - el.clientHeight, 32)));
+  const beforeToggle = await scroll();
+  expect(beforeToggle[0]).toBeGreaterThan(0);
+  expect(beforeToggle[1]).toBeGreaterThan(0);
+  const tapImageCenter = () => page.touchscreen.tap(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height / 2);
+  await tapImageCenter();
+  await expect(frame).toHaveAttribute('data-controls-visible', 'false');
+  await expect(viewer.getByRole('button', { name: '画面に合わせる', exact: true })).toHaveCount(0);
+  await expect(viewer.getByRole('link', { name: 'アップロード時の画像を保存', exact: true })).toHaveCount(0);
+  const reveal = viewer.getByRole('button', { name: '画像の操作を表示', exact: true });
+  await expect(reveal).toBeFocused();
+  await page.keyboard.press('Tab');
+  expect(await frame.evaluate(el => {
+    const focused = document.activeElement;
+    return Boolean(el.contains(focused) && !focused?.classList.contains('phone-photo-toggle'));
+  })).toBe(false);
+  await reveal.focus();
+  await page.keyboard.press('Enter');
+  await expect(frame).toHaveAttribute('data-controls-visible', 'true');
+  await expect(surface).toHaveAttribute('data-zoom-scale', scale!);
+  await expect.poll(() => surface.boundingBox()).toEqual(frameBox);
+  expect(await scroll()).toEqual(beforeToggle);
+  expect(await page.evaluate(({ node, scroller }) => node === document.querySelector('.phone-photo-stage img') &&
+    scroller === document.querySelector('.phone-photo-viewer [data-viewer-zoom-surface]'),
+  { node: originalImage, scroller: originalSurface })).toBe(true);
+
+  await viewer.getByRole('button',{name:'画面に合わせる',exact:true}).tap();
+  await expect(zoom).toHaveText('100%');
+  await expect.poll(scroll).toEqual([0, 0]);
+  // The pinch helper verifies the TouchEvent zoom path; PointerEvents are
+  // dispatched separately because WebKit does not derive them from synthetic touches.
+  const finger = (pointerId: number, isPrimary: boolean) => ({ pointerType: 'touch', pointerId, isPrimary, button: 0 });
+  await image.dispatchEvent('pointerdown', finger(1, true));
+  await image.dispatchEvent('pointerdown', finger(2, false));
+  await dispatchTouchPinch(page, '.phone-photo-stage img', 30, 48);
+  await image.dispatchEvent('pointerup', finger(1, true));
+  await image.dispatchEvent('pointerup', finger(2, false));
+  await expect(surface).toHaveAttribute('data-zoom-scale', '160');
+  await expect(frame).toHaveAttribute('data-controls-visible', 'true');
+  await viewer.getByRole('button',{name:'画面に合わせる',exact:true}).tap();
+  await expect(zoom).toHaveText('100%');
+
+  await viewer.getByRole('button', { name: '縮小', exact: true }).tap();
+  await expect(zoom).not.toHaveText('100%');
+  await tapImageCenter();
+  await expect(frame).toHaveAttribute('data-controls-visible', 'false');
+  const stageBox = (await surface.locator('.viewer-zoom-stage').boundingBox())!;
+  expect(stageBox.x).toBeGreaterThan(frameBox.x + 2);
+  await page.touchscreen.tap((frameBox.x + stageBox.x) / 2, frameBox.y + frameBox.height / 2);
+  await expect(frame).toHaveAttribute('data-controls-visible', 'true');
+  await viewer.getByRole('button',{name:'画面に合わせる',exact:true}).tap();
+  await expect(zoom).toHaveText('100%');
+  const grab = page.waitForEvent('download');
+  await viewer.getByRole('link',{name:'アップロード時の画像を保存'}).tap();
+  const download = await grab;
+  expect(download.suggestedFilename()).toBe(file);
+  expect(await readFile((await download.path())!)).toEqual(portrait);
+  await tapImageCenter();
+  await expect(frame).toHaveAttribute('data-controls-visible', 'false');
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await expect(photo).toBeFocused();
+  expect(operations).toEqual([]);
+  expect(world.ctx.db.listMessages(world.userId, chatId).find(m => m.role === 'user')).toEqual(before);
+
+  await photo.tap();
+  await viewer.getByRole('button',{name:'ワークスペースで開く'}).tap();
+  await expect(viewer).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: file, exact: true })).toBeVisible();
 });

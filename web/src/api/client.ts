@@ -1,3 +1,6 @@
+import type { ProjectAppearance } from '../../../shared/project-appearance';
+import type { AnswerFeedbackInput, AnswerFeedbackList, AnswerFeedbackSave } from '../../../shared/answer-feedback';
+import type { ArtifactLibraryKind, ArtifactLibraryResponse, ArtifactLibraryScope } from '../../../shared/artifact-library';
 import { channelApiPath, sharedBetaBackend } from '../utils/channel';
 import { isBuiltinReadinessCode } from '../utils/builtinReadiness';
 import type {
@@ -201,10 +204,10 @@ export const api = {
   // Projects
   listProjects: () => apiFetch<{ projects: ProjectRecord[] }>('/api/projects'),
 
-  createProject: (payload: { name: string; description?: string; instructions?: string }) =>
+  createProject: (payload: { name: string; description?: string; instructions?: string; appearance?: ProjectAppearance | null }) =>
     apiFetch<{ project: ProjectRecord }>('/api/projects', { method: 'POST', body: payload }),
 
-  updateProject: (projectId: string, patch: { name?: string; description?: string; instructions?: string }) =>
+  updateProject: (projectId: string, patch: { name?: string; description?: string; instructions?: string; appearance?: ProjectAppearance | null }) =>
     apiFetch<{ project: ProjectRecord }>(`/api/projects/${projectId}`, { method: 'PATCH', body: patch }),
 
   deleteProject: (projectId: string) =>
@@ -255,6 +258,14 @@ export const api = {
     }
   },
 
+  listAnswerFeedback: (chatId: string, signal: AbortSignal) =>
+    apiFetch<AnswerFeedbackList>(`/api/chats/${encodeURIComponent(chatId)}/answer-feedback`, { signal, cache: 'no-store' }),
+
+  saveAnswerFeedback: (chatId: string, messageId: string, input: AnswerFeedbackInput) =>
+    apiFetch<AnswerFeedbackSave>(`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/feedback`, {
+      method: 'PUT', body: input,
+    }),
+
   getChat: (chatId: string) => apiFetch<ChatDetailResponse>(`/api/chats/${chatId}`),
   getChatPreview: (chatId: string, signal: AbortSignal) =>
     apiFetch<{ messages: { role: 'user' | 'assistant'; text: string }[] }>(
@@ -266,6 +277,24 @@ export const api = {
     apiFetch<{ chat: ChatRecord; sessionOptions: ParsedSessionOptions | null }>(`/api/chats/${chatId}`, {
       method: 'PATCH',
       body: patch,
+    }),
+
+  archiveChat: (chatId: string, archived: boolean) =>
+    apiFetch<{ chat: ChatRecord }>(`/api/chats/${encodeURIComponent(chatId)}/archive`, {
+      method: 'PATCH',
+      body: { archived },
+    }),
+
+  archiveChats: (chatIds: readonly string[]) =>
+    apiFetch<{ chats: ChatRecord[] }>('/api/chats/archive-batch', {
+      method: 'POST',
+      body: { chatIds },
+    }),
+
+  pinChat: (chatId: string, pinned: boolean) =>
+    apiFetch<{ chat: ChatRecord }>(`/api/chats/${encodeURIComponent(chatId)}/pin`, {
+      method: 'PATCH',
+      body: { pinned },
     }),
 
   deleteChat: (chatId: string) =>
@@ -354,6 +383,16 @@ export const api = {
     ),
 
   // Artifacts
+  listArtifactLibrary: (params: { search?: string; scope?: ArtifactLibraryScope; kind?: ArtifactLibraryKind; cursor?: string | null } = {}, signal?: AbortSignal) => {
+    const query = new URLSearchParams();
+    if (params.search) query.set('search', params.search);
+    if (params.scope) query.set('scope', params.scope);
+    if (params.kind === 'image') query.set('kind', params.kind);
+    if (params.cursor) query.set('cursor', params.cursor);
+    const suffix = query.toString();
+    return apiFetch<ArtifactLibraryResponse>('/api/files' + (suffix ? '?' + suffix : ''), { signal });
+  },
+
   resolveLink: (chatId: string, reference: string) =>
     apiFetch<{ artifact: ArtifactRecord; previewUrl: string; downloadUrl: string }>(
       `/api/chats/${chatId}/resolve-link`,

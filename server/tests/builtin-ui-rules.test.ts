@@ -16,11 +16,11 @@ import {
 import { ensureUserDirs } from '../src/files/workspace.js';
 
 describe('Built-in Global Rules for Declarative Interactive UI', () => {
-  it('has trigger: always_on frontmatter and covers all 56 components, 9 actions, and functions from SSOT', () => {
+  it('has trigger: always_on frontmatter and covers all 61 components, 9 actions, and functions from SSOT', () => {
     const md = buildBuiltinUiRulesMarkdown();
     expect(md).toMatch(/^---\r?\ntrigger:\s*always_on\r?\n---/);
 
-    expect(RICH_ALL_NODE_TYPES).toHaveLength(56);
+    expect(RICH_ALL_NODE_TYPES).toHaveLength(61);
     for (const nodeType of RICH_ALL_NODE_TYPES) {
       expect(md, `Built-in UI rules must document component "${nodeType}"`).toContain(nodeType);
     }

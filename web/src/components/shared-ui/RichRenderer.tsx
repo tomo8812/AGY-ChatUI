@@ -3,7 +3,7 @@ import { useRichTheme } from './useRichTheme';
 import React, { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import DOMPurify from 'dompurify';
 import katex from 'katex';
-import type { RichDocumentV1, RichNode, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
+import type { RichDocumentV1, RichNode, RichMapMarker, RichPlot3DEdge, RichPlot3DPoint, RichLayoutProps, RichAction, RichStateAction, RichSourceEntry, RichCellObject, RichPrimitive } from '../../../../shared/rich-schema';
 import { countEmbeddedSvgElementsInMarkup } from '../../../../shared/rich-svg-accounting';
 import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
@@ -20,6 +20,8 @@ import { RichTextInput, isRichTextImePending } from './display/RichTextInput';
 import { RichNumberInput } from './display/RichNumberInput';
 import { RichSlider } from './display/RichSlider';
 import { RichAudioPlayer } from './display/RichAudioPlayer';
+import { isRichClockInput, isRichMapMarkers, isRichPlot3DEdges, isRichPlot3DPoints, isRichTimerDuration } from '../../../../shared/rich-schema';
+import { RichCountdown, RichFlashcard } from './display/RichStudyWidgets';
 import { copyableTextCardLength } from './display/copyableTextCard';
 import './rich-ui.css';
 import './chart/rich-figures.css';
@@ -224,6 +226,8 @@ const NodeEdgeDiagram=lazy(()=>import('./diagram/NodeEdgeDiagram').then(({render
     return renderNodeEdgeDiagram(node,c,cycle,select,prefix);
   },
 })));
+const RichMap=lazy(()=>import('./diagram/RichMap'));
+const RichPlot3D=lazy(()=>import('./diagram/RichPlot3D'));
 const RichDataTable=lazy(()=>import('./display/RichDataTable').then(m=>({default:m.RichDataTable})));
 
 type ArtifactHost = Omit<RichActionHost,'authorizeArtifact'>;
@@ -325,7 +329,7 @@ function RichCarousel({width,indicators,children}:{width:number;indicators?:bool
   };
   return <div>
     <div ref={track} className="rich-carousel" style={{'--rich-carousel-width':width+'px'} as CSSProperties}
-      role={overflow?"group":undefined} aria-label={overflow?"横に移動できる項目":undefined} tabIndex={overflow?0:undefined} onScroll={update}
+      role={overflow?"group":undefined} aria-roledescription={overflow?"カルーセル":undefined} aria-label={overflow?"横に移動できる項目":undefined} tabIndex={overflow?0:undefined} onScroll={update}
       onKeyDown={event=>{
         if(!overflow||event.target!==event.currentTarget||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
         const next=event.key==='ArrowLeft'?activePosition-1:event.key==='ArrowRight'?activePosition+1:
@@ -335,12 +339,12 @@ function RichCarousel({width,indicators,children}:{width:number;indicators?:bool
         goTo(next);
       }}>{children}</div>
     {indicators!==false&&overflow&&<div className="rich-carousel-navigation">
-      <button type="button" className="btn btn-secondary btn-xs" aria-label="前の項目" aria-disabled={activePosition===0} onClick={()=>goTo(activePosition-1)}>‹</button>
+      <button type="button" className="btn btn-secondary btn-xs" aria-label="前の項目" aria-disabled={activePosition===0} onClick={()=>goTo(activePosition-1)}><ChevronIcon size={16} dir="left" aria-hidden="true"/></button>
       <div className="rich-carousel-indicators" role="group" aria-label="カルーセルの項目">{state.stops.map((index,position)=><button
         key={index} type="button" aria-label={`項目 ${index+1}`} data-index={index} aria-current={state.active===index?'true':undefined}
         onClick={()=>goTo(position)}/>)}</div>
       <span className="rich-carousel-count" role="status" aria-label="表示位置">{activePosition+1} / {state.stops.length}</span>
-      <button type="button" className="btn btn-secondary btn-xs" aria-label="次の項目" aria-disabled={activePosition===lastPosition} onClick={()=>goTo(activePosition+1)}>›</button>
+      <button type="button" className="btn btn-secondary btn-xs" aria-label="次の項目" aria-disabled={activePosition===lastPosition} onClick={()=>goTo(activePosition+1)}><ChevronIcon size={16} dir="right" aria-hidden="true"/></button>
     </div>}
   </div>;
 }
@@ -586,7 +590,7 @@ export function richNodeProjection(node:RichNode):string[]{
   const visit=(value:unknown,field:string)=>{
     if(typeof value==='string'){
       if(field==='expr'||field.endsWith('Expr')||field.endsWith('When'))expressionKeys(value,keys);
-      else if(['bind','bindKey','selectedRowBind','selectedNodeBind','selectedPointBind'].includes(field))keys.add('state:'+value);
+      else if(['bind','bindKey','selectedRowBind','selectedNodeBind','selectedPointBind','completedBind'].includes(field))keys.add('state:'+value);
     }else if(Array.isArray(value))value.forEach(v=>visit(v,''));
     else if(value&&typeof value==='object')Object.entries(value).forEach(([k,v])=>visit(v,k));
   };
@@ -722,7 +726,7 @@ interface NodeProps {
   popoverTrigger?: RichPopoverTrigger;
 }
 
-const heavyNodes = new Set(['chart', 'svg_scene', 'node_edge_diagram', 'mermaid', 'data_table']);
+const heavyNodes = new Set(['map', 'plot_3d', 'chart', 'svg_scene', 'node_edge_diagram', 'mermaid', 'data_table']);
 const RichNodeView = React.memo(function RichNodeView(props: NodeProps) {
   const { node, repeat = true } = props;
   if (repeat && node.repeat) return <RichRepeatView {...props}/>;
@@ -876,6 +880,24 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
       }
       case 'responsive_box':body=<div className="rich-responsive-box">{children(node.children)}</div>;break;
       case 'scroll_area':body=<div className="rich-scroll-area" style={{maxHeight:finiteBound(node.maxHeightPx,80,1200,400),overflowX:node.axis==='y'?'hidden':'auto',overflowY:node.axis==='x'?'hidden':'auto'}}>{children(node.children)}</div>;break;
+      case 'timer': {
+        const seconds = v(node.durationSeconds);
+        if (!isRichTimerDuration(seconds)) throw Error('タイマーの秒数は1〜86400の整数にしてください。');
+        const bind=node.completedBind;
+        body=<RichCountdown durationSeconds={seconds} label={label(v(node.label)) || label(v(node.ariaLabel)) || 'タイマー'}
+          onCompletionChange={bind && !environment.readOnly ? value => {
+            if (store.getStateValue(bind) !== value) change(bind,value);
+          } : undefined} />;
+        break;
+      }
+      case 'flashcard': {
+        const front = v(node.front), back = v(node.back);
+        if (typeof front !== 'string' || !front.trim() || typeof back !== 'string' || !back.trim()) {
+          throw Error('カードの表と裏にテキストを指定してください。');
+        }
+        body=<RichFlashcard key={JSON.stringify([front,back])} front={front} back={back} hint={label(v(node.hint))} label={label(v(node.ariaLabel))} />;
+        break;
+      }
       case 'carousel':body=<RichCarousel width={finiteBound(node.itemMinWidthPx,120,500,220)} indicators={node.showIndicators}>{children(node.children)}</RichCarousel>;break;
       case 'divider':body=<div role="separator" className={'rich-divider '+(node.orientation==='vertical'?'vertical':'')}>{node.label&&<span>{label(v(node.label))}</span>}</div>;break;
       case 'spacer':body=<div aria-hidden="true" style={{height:space[node.size]}}/>;break;
@@ -925,6 +947,32 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
           })}{children(node.children)}</Tag>
         </>;break;
       }
+      case 'map': {
+        const markers=safeArray<RichMapMarker>(v(node.markers), cycle);
+        if (!isRichMapMarkers(markers)) {
+          body=<p className="muted-sm" role="status">表示できる地点がありません。</p>;
+          break;
+        }
+        const value=node.selectedPointBind ? read(node.selectedPointBind) : undefined;
+        body=<RichMap key={JSON.stringify(markers)} title={label(v(node.title))} markers={markers} route={node.route}
+          selected={node.selectedPointBind ? (typeof value==='number' ? value : -1) : undefined}
+          onSelect={(index)=>select(node.selectedPointBind,index,node.onPointSelect,{...c,item:markers[index],index})}/>;
+        break;
+      }
+      case 'plot_3d': {
+        const points=safeArray<RichPlot3DPoint>(v(node.points),cycle);
+        const edges=node.segments===undefined ? [] : safeArray<RichPlot3DEdge>(v(node.segments),cycle);
+        if (!isRichPlot3DPoints(points) || !isRichPlot3DEdges(edges,points.length)) {
+          body=<p className="muted-sm" role="status">表示できる3次元データがありません。</p>;
+          break;
+        }
+        addSvgElements(cycle, 11 + points.length + edges.length);
+        const value=node.selectedPointBind ? read(node.selectedPointBind) : undefined;
+        body=<RichPlot3D key={JSON.stringify([points,edges])} title={label(v(node.title))} points={points} edges={edges}
+          selected={node.selectedPointBind ? (typeof value==='number' && Number.isInteger(value) ? value : -1) : undefined}
+          onSelect={index=>select(node.selectedPointBind,index,node.onPointSelect,{...c,item:points[index],index})}/>;
+        break;
+      }
       case 'data_table':{
         const rows=safeArray<Record<string,RichPrimitive|RichCellObject>>(v(node.rows),cycle,Math.max(1,node.columns?.length??1));
         const value=node.selectedRowBind?read(node.selectedRowBind):undefined;
@@ -970,6 +1018,19 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
           multiline={node.type==='textarea'} label={label(v(node.label))} placeholder={node.placeholder}
           maxLength={node.maxLength??50000} onCommit={value=>change(node.bind,value,node.onChange)}/>;
         break;
+      case 'time_input': {
+        const fieldLabel=label(v(node.label)).trim() || '時刻';
+        const time=read(node.bind);
+        body=<label className="field rich-clock-field">
+          <span>{fieldLabel}</span>
+          <input type="time" step={60} value={isRichClockInput(time) ? time : ''}
+            onChange={event=>{
+              const value=event.currentTarget.value;
+              if (isRichClockInput(value)) change(node.bind,value,node.onChange);
+            }}/>
+        </label>;
+        break;
+      }
       case 'date_input':
         body=<label className="field">{label(v(node.label))}<input type="date" min={node.min} max={node.max}
           value={label(read(node.bind))} onChange={event=>change(node.bind,event.target.value,node.onChange)}/></label>;

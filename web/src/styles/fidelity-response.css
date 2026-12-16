@@ -1,0 +1,414 @@
+/* Conversation only. Keep text metrics out of embedded applications and document viewers. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .messages-rail {
+  --ios-transcript-accent: #eff3ff;
+  --ios-transcript-ink: #184bd3;
+  --answer-code-surface: #f4f4f5;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark'] .messages-rail {
+  --ios-transcript-accent: #04055f;
+  --ios-transcript-ink: #fff;
+  --answer-code-surface: #2a2a2c;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .user-bubble {
+  font-size: 17px;
+  line-height: 1.2;
+  padding: 11px 16px;
+  border-radius: 22px;
+  max-width: calc(100% - 38px);
+  min-width: 0;
+}
+.messages-rail .user-text { overflow-wrap: anywhere; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .user-bubble.pop-in {
+  animation: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .assistant-markdown {
+  font-size: 17px;
+  line-height: 1.47;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .assistant-markdown > .md-body {
+  & > p:not(:first-child) { margin-top: 16px; }
+  & > p:not(:last-child) { margin-bottom: 16px; }
+  & > :is(h2, h3) {
+    margin-block: 24px 8px;
+    font-weight: 600;
+    font-size: 19px;
+    line-height: 1.3;
+    letter-spacing: -.2px;
+  }
+  & > h3 { font-size: 17px; line-height: 1.35; letter-spacing: normal; }
+  & > :is(ul, ol) { margin-block: 12px; padding-inline-start: 1.3em; }
+  & > ol > li::marker { font-weight: 600; }
+  & > :is(ul, ol) > li + li { margin-top: 8px; }
+  & > hr { margin-block: 20px; }
+  & > :is(h2, h3, ul, ol, hr):first-child { margin-top: 0; }
+  & > :is(h2, h3, ul, ol, hr):last-child { margin-bottom: 0; }
+  & > :is(p, ul, ol) .inline-code {
+    background: var(--answer-code-surface);
+    font-size: 15px;
+    padding-inline: 4px;
+  }
+  & > .code-card {
+    border-radius: 12px;
+    background: var(--answer-code-surface);
+  }
+  & > .code-card .code-pre {
+    background: var(--answer-code-surface);
+    padding: 12px;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  & > p:only-child > img.md-inline-img:only-child { border-radius: 20px; }
+}
+
+html[data-layout-mode='desktop'] .user-bubble:not(:has(> .att-chip-row)) {
+  border-radius: 18px;
+  max-width: min(78%, 620px);
+  font-size: 16px;
+  line-height: 1.65;
+}
+html[data-layout-mode='desktop'] .assistant-markdown { line-height: 1.7; }
+html[data-layout-mode='desktop'] .assistant-markdown > .md-body {
+  & > p:not(:last-child) { margin-bottom: 12px; }
+  & > :is(ul, ol) { padding-inline-start: 22px; }
+  & > :is(ul, ol) > li + li { margin-top: 4px; }
+  & > .code-card .code-pre { padding: 14px 16px; line-height: 1.6; }
+}
+html[data-layout-mode='desktop'][data-device-class='desktop']
+  .assistant-markdown[data-transcript-find-body] > .md-body > .code-card {
+  border-radius: 12px;
+}
+
+/* A single dot while the response is entirely empty. Once AGY supplies activity
+   or text, that content replaces it. No artificial updates or detached caret. */
+.assistant-body > .chat-stream-announcement[role='status'] {
+  position: static;
+  inline-size: 11px;
+  block-size: 11px;
+  margin-block: 8px;
+  background: currentColor;
+  border-radius: 50%;
+  clip-path: none;
+  font-size: 0;
+}
+.messages-rail .activity-summary {
+  gap: 5px;
+  min-height: 32px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+.messages-rail .activity-summary:hover { color: var(--text-primary); }
+.activity-summary-label { min-width: 0; }
+.activity-failure-note { color: var(--danger); font-size: 13px; flex: none; }
+.messages-rail .activity-timeline {
+  gap: 12px;
+  padding-block: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.messages-rail .activity-tools > .owui-tools-list {
+  margin-inline: 6px 0;
+  padding-inline-start: 11px;
+  overscroll-behavior: contain;
+}
+.messages-rail .owui-tool-head { min-height: 30px; font-weight: 400; }
+.messages-rail .owui-tool-body { min-width: 0; overflow-wrap: anywhere; }
+.messages-rail .owui-tool-head .muted-xs { flex-shrink: 0; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .messages-rail :is(.owui-tool-head, .activity-summary) {
+  min-height: 44px;
+  font-size: 16px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .messages-rail .message-progress-region[data-quiet-preview] {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .message-progress-region[data-quiet-preview] .message-activity { max-inline-size: 100%; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .messages-rail .message-progress-region[data-quiet-preview] .activity-summary {
+  display: flex;
+  inline-size: fit-content;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .messages-rail .message-progress-region[data-quiet-preview] .activity-summary-label {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .messages-rail .message-progress-region[data-quiet-preview] .activity-current-preview {
+  align-self: stretch;
+  font-size: 15px;
+  line-height: 1.47;
+}
+
+/* A lazy block above the footer can move every target mid-tap. Reserve
+   the extra actions, leaving the existing text-copy button available. */
+.messages-rail .assistant-body:has([data-rich-loading]) > .msg-actions > .answer-extra-action {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The delayed chart footer owns its visibility animation. Animate child
+   buttons instead so the reveal never competes with that lifecycle. */
+.messages-rail .assistant-body > .msg-actions {
+  gap: 0;
+  flex-wrap: wrap;
+}
+.messages-rail .msg-actions > [role='alert'] { flex-basis: 100%; overflow-wrap: anywhere; }
+.messages-rail .msg-actions .msg-action-icon-btn[aria-pressed='true'] {
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+}
+html[data-layout-mode='desktop'] .assistant-body > .msg-actions > .msg-action-icon-btn {
+  margin-inline-start: 0;
+  inline-size: 34px;
+  border-radius: 8px;
+}
+html[data-layout-mode='desktop'] .assistant-body > .msg-actions > .msg-action-icon-btn:first-child {
+  margin-inline-start: -8px;
+}
+html[data-layout-mode='desktop'] .assistant-body > .msg-actions > .msg-action-icon-btn > svg {
+  width: 17px;
+  height: 17px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .messages-rail .assistant-body > .msg-actions > .msg-action-icon-btn > svg {
+  width: 19px;
+  height: 19px;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .messages-rail [data-live-activity] {
+    background-image: linear-gradient(105deg, var(--text-muted) 32%, var(--text-primary) 50%, var(--text-muted) 68%);
+    background-size: 260% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: agy-activity-light 1600ms linear infinite;
+  }
+  .messages-rail .activity-chevron { transition: rotate 180ms ease; }
+  .messages-rail .msg-actions[data-live-footer] > button {
+    animation: agy-response-actions 250ms cubic-bezier(.4, 0, .2, 1);
+  }
+  .messages-rail .msg-actions > button:active > svg { transform: scale(.92); }
+  .messages-rail .msg-actions > button > svg { transition: transform 120ms ease; }
+  .messages-rail .msg-actions > .copied > svg { animation: agy-response-actions 180ms ease; }
+}
+@keyframes agy-activity-light { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+@keyframes agy-response-actions { from { opacity: 0; transform: translateY(4px); } }
+
+/* The options panel lives in the native dialog top layer, not in a scroll
+   container. Selection/copy operates on just this response. */
+.modal-card.answer-options {
+  max-width: 420px;
+  border-radius: 24px;
+  overflow: auto;
+  padding: 12px;
+  gap: 3px;
+}
+.answer-options-heading { display: flex; align-items: center; justify-content: space-between; padding-inline-start: 12px; }
+.answer-options-heading h3 { font-size: 17px; margin: 0; font-weight: 600; }
+.answer-options button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  border: none;
+  background: transparent;
+  border-radius: 12px;
+  color: var(--text-primary);
+  padding: 10px 12px;
+  font-size: 16px;
+}
+.answer-options-heading button { justify-content: center; width: 44px; }
+.answer-options button:hover, .answer-options button:active { background: var(--bg-hover); }
+.answer-options button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.answer-options textarea {
+  padding: 12px;
+  margin: 6px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  resize: none;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  height: min(40dvh, 320px);
+  min-height: 90px;
+  overflow-wrap: anywhere;
+}
+.answer-options [role='status'] { color: var(--text-secondary); font-size: 14px; padding: 8px 12px; }
+html[data-layout-mode='mobile'] .native-dialog:has(> .answer-options) {
+  padding: 0;
+  align-items: flex-end;
+}
+html[data-layout-mode='mobile'] .modal-card.answer-options {
+  padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  border-radius: 26px 26px 0 0;
+  max-width: none;
+}
+@media (forced-colors: active) {
+  .assistant-body > .chat-stream-announcement[role='status'] { background: CanvasText; forced-color-adjust: none; }
+  .messages-rail .msg-actions > button[aria-pressed='true'] { outline: 2px solid Highlight; outline-offset: -4px; }
+}
+
+/* Keep uploaded media/file controls outside the right-aligned prompt bubble. */
+html[data-layout-mode] .messages-rail .user-bubble:has(> .att-chip-row) {
+  background: transparent;
+  align-items: flex-end;
+  color: var(--text-primary);
+  padding: 0;
+  min-width: 0;
+}
+.user-bubble > .att-chip-row {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 8px;
+}
+.user-bubble > .att-chip-row .att-chip {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  padding: 12px;
+  font-size: 13px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+.user-bubble > .att-chip-row .att-chip > svg { flex: none; }
+.user-bubble > .att-chip-row .att-chip > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-bubble > .att-chip-row .att-chip:has(> img) {
+  border-radius: 22px;
+  border: none;
+  padding: 0;
+  overflow: hidden;
+}
+.user-bubble > .att-chip-row .att-chip > img {
+  display: block;
+  inline-size: 185px;
+  max-inline-size: 100%;
+  min-block-size: 80px;
+  max-block-size: 260px;
+  object-fit: cover;
+}
+.user-bubble > .att-chip-row + .user-text {
+  background: var(--bg-user-bubble);
+  padding: 10px 16px;
+  border-radius: 18px;
+  max-width: 100%;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .user-bubble > .att-chip-row {
+  flex-direction: column;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .user-bubble > .att-chip-row + .user-text {
+  background: var(--ios-transcript-accent);
+  color: var(--ios-transcript-ink);
+  padding-block: 11px;
+  border-radius: 22px;
+}
+
+/* Reuse a recorded prompt without rewriting the existing conversation. The
+   desktop action has a stable hit area and remains keyboard-discoverable. */
+html[data-layout-mode='desktop'] .user-bubble:has(.prompt-draft-trigger) { position: relative; }
+.prompt-draft-trigger {
+  position: absolute;
+  inset-inline-end: 100%;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  background: transparent;
+  opacity: 0;
+}
+.user-bubble:is(:hover, :focus-within) .prompt-draft-trigger { opacity: 1; }
+.prompt-draft-trigger:hover { background: var(--bg-subtle); }
+.prompt-draft-trigger:focus-visible, .msg-context-item:focus-visible {
+  outline: 2px solid var(--focus-ring, currentColor);
+  outline-offset: -2px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .msg-context-item { min-block-size: 44px; }
+
+.conversation-export { display: grid; gap: 12px; }
+.conversation-export > p { margin: 0; line-height: 1.5; }
+.conversation-export > textarea {
+  min-width: 0;
+  width: 100%;
+  min-height: min(240px, 30vh);
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+.conversation-export .row-actions { flex-wrap: wrap; }
+.conversation-export .row-actions button { min-height: 44px; }
+
+/* The iPhone's explicit selection view is a reader, not a short action
+   sheet. Keep the same native read-only textarea and selection operations. */
+.answer-options-done { display: none; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .modal-card.answer-options.answer-options--select {
+  block-size: var(--app-vh, 100dvh);
+  max-block-size: var(--app-vh, 100dvh);
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  padding: env(safe-area-inset-top) max(14px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  overflow: hidden;
+  background: var(--ios-canvas, var(--bg-surface));
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .answer-options--select .answer-options-heading {
+  min-block-size: 50px;
+  padding-inline: 0 2px;
+  flex: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .answer-options--select .answer-options-heading button {
+  inline-size: auto;
+  padding-inline: 14px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .answer-options--select .answer-options-heading button svg {
+  display: none;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .answer-options--select .answer-options-done { display: inline; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .answer-options--select textarea {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 6px 20px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  height: auto;
+  width: 100%;
+  background: transparent;
+  font-size: 17px;
+  line-height: 1.58;
+  overscroll-behavior: contain;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .answer-options--select > button {
+  flex: none;
+  align-self: flex-end;
+  background: var(--ios-neutral-fill, var(--bg-subtle));
+  border-radius: 999px;
+}
+.user-bubble[aria-keyshortcuts]:focus-visible {
+  outline: 2px solid var(--focus-ring, currentColor);
+  outline-offset: 3px;
+}
+.msg-context-menu { overflow-y: auto; overscroll-behavior: contain; }
