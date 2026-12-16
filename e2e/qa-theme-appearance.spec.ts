@@ -168,11 +168,11 @@ test('light and dark share readable app and widget tokens, with stable UI state'
       });
       expect(style.scheme).toBe(mode);
       const expectedBody = layoutMode === 'desktop'
-        ? (mode === 'light' ? [252, 252, 252] : [0, 0, 0])
+        ? (mode === 'light' ? [255, 255, 255] : [33, 33, 33])
         : (mode === 'light' ? [255, 255, 255] : [32, 32, 32]);
       expect(rgb(body.bg)).toEqual(expectedBody);
       const expectedCanvas = iosPresentation
-        ? (mode === 'light' ? [250, 250, 250] : [0, 0, 0])
+        ? (mode === 'light' ? [255, 255, 255] : [0, 0, 0])
         : expectedBody;
       expect(rgb(canvas.bg)).toEqual(expectedCanvas);
       // On the touch layout the translucent header floats over main-pane,

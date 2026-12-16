@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { projectGlyphs, projectTones } from '../../../shared/project-appearance.js';
 import { ArtifactError, isArtifactError } from '../artifacts/errors.js';
 import { sanitizeFileName } from '../files/workspace.js';
 import type { AcpClientManager } from '../acp/client-manager.js';
@@ -13,16 +14,23 @@ export interface ProjectRouteDeps extends RouteDeps {
   acp?: AcpClientManager;
 }
 
+const appearanceSchema = z.object({
+  glyph: z.enum(projectGlyphs),
+  tone: z.enum(projectTones),
+}).strict().nullable().optional();
+
 const createProjectSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().max(500).optional(),
   instructions: z.string().max(16000).optional(),
+  appearance: appearanceSchema,
 });
 
 const patchProjectSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   description: z.string().max(500).optional(),
   instructions: z.string().max(16000).optional(),
+  appearance: appearanceSchema,
 });
 
 export async function registerProjectRoutes(app: FastifyInstance, deps: ProjectRouteDeps): Promise<void> {
@@ -55,6 +63,7 @@ export async function registerProjectRoutes(app: FastifyInstance, deps: ProjectR
       name: parsed.data.name,
       description: parsed.data.description ?? '',
       instructions: parsed.data.instructions ?? '',
+      appearance: parsed.data.appearance,
       storageDir,
     });
     const full = { ...project, files: [] };

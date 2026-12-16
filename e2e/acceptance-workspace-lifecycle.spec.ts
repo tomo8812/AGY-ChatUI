@@ -51,7 +51,7 @@ async function createProject(page: Page, name: string) {
   await page.getByRole('button', { name: 'プロジェクトを作成', exact: true }).click();
   const create = page.getByRole('dialog', { name: '新しいプロジェクト', exact: true });
   await expect(create.getByRole('button', { name: 'プロジェクトを作成', exact: true })).toBeDisabled();
-  await create.getByLabel('プロジェクト名').fill(name);
+  await create.getByRole('textbox', { name: 'プロジェクト名', exact: true }).fill(name);
   const [response] = await Promise.all([
     page.waitForResponse(res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/projects'),
     create.getByRole('button', { name: 'プロジェクトを作成', exact: true }).click(),

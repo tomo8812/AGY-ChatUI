@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { MAX_CHAT_ARCHIVE_BATCH } from '../../../shared/chat-archive.js';
 import {
   AttachmentPrepareError,
   SessionResetConflictError,
@@ -19,6 +20,7 @@ import { resolveArtifactFile } from '../files/link-resolver.js';
 import { sanitizeFileName } from '../files/workspace.js';
 import type { AttachmentRef } from '../types.js';
 import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
+import { registerAnswerFeedbackRoutes } from './answer-feedback.js';
 
 export interface ChatRouteDeps extends RouteDeps {
   acp: AcpClientManager;
@@ -38,6 +40,13 @@ const patchChatSchema = z.object({
   modelId: z.string().nullable().optional(),
   effortValue: z.string().nullable().optional(),
 });
+
+const archiveChatSchema = z.object({ archived: z.boolean() }).strict();
+const archiveChatsSchema = z.object({
+  chatIds: z.array(z.string().min(1).max(128).refine(id => !/[^A-Za-z0-9_-]/.test(id)))
+    .min(1).max(MAX_CHAT_ARCHIVE_BATCH).refine(ids => new Set(ids).size === ids.length),
+}).strict();
+const pinChatSchema = z.object({ pinned: z.boolean() }).strict();
 
 const sendMessageSchema = z.object({
   text: z.string().max(100_000),
@@ -67,6 +76,7 @@ const elicitationActionSchema = z.object({
 
 export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDeps): Promise<void> {
   const { config, db, hub, acp, scheduler, skillService, artifactService } = deps;
+  registerAnswerFeedbackRoutes(app, deps);
 
   const ensureAgyAuthenticated = (userId: string) => {
     const prof = db.getAgyProfile(userId);
@@ -419,6 +429,64 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     }
 
     return { chat: updated, sessionOptions };
+  });
+
+  app.post('/api/chats/archive-batch', { bodyLimit: 64 * 1024 }, async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const parsed = archiveChatsSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT', message: '入力値が不正です。' });
+
+    const notFound = () => reply.code(404).send({
+      error: 'NOT_FOUND', message: '対象にできない会話が含まれています。会話一覧を確認して選び直してください。',
+    });
+    const { chatIds } = parsed.data;
+    // The deletion fence, transaction and committed event handoff are synchronous
+    // here. Never reveal which ID was absent, foreign, unsent or being deleted.
+    if (chatIds.some(chatId => scheduler.isChatDeleting(chatId))) return notFound();
+    const result = db.archiveChats(session.user.id, chatIds);
+    if (!result) return notFound();
+    for (const event of result.events) hub.broadcastPersistedEvent(event);
+    return { chats: result.chats };
+  });
+
+  app.patch('/api/chats/:chatId/archive', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { chatId } = req.params as { chatId: string };
+    const userId = session.user.id;
+    // Check ownership before testing mutable state so a foreign caller cannot
+    // detect chats through the deletion guard or durable event stream.
+    if (!db.getChat(userId, chatId)) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
+    if (scheduler.isChatDeleting(chatId)) {
+      return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
+    }
+    const parsed = archiveChatSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT', message: '入力値が不正です。' });
+    const result = db.setChatArchived(userId, chatId, parsed.data.archived);
+    if (!result) return reply.code(404).send({ error: 'NOT_FOUND', message: '履歴にあるチャットが見つかりません。' });
+    if (result.changed) {
+      hub.emitDurable({ userId, type: 'chat.updated', chatId, payload: { chat: result.chat } });
+    }
+    return reply.header('Cache-Control', 'no-store').send({ chat: result.chat });
+  });
+
+  app.patch('/api/chats/:chatId/pin', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    const { chatId } = req.params as { chatId: string };
+    const userId = session.user.id;
+    if (!db.getChat(userId, chatId)) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
+    if (scheduler.isChatDeleting(chatId)) {
+      return reply.code(409).send({ error: 'CHAT_DELETING', message: 'このチャットは削除処理中です。' });
+    }
+    const parsed = pinChatSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'INVALID_INPUT', message: '入力値が不正です。' });
+    const result = db.setChatPinned(userId, chatId, parsed.data.pinned);
+    if (!result) return reply.code(404).send({ error: 'NOT_FOUND', message: '履歴にあるチャットが見つかりません。' });
+    if (result.changed) hub.emitDurable({ userId, type: 'chat.updated', chatId, payload: { chat: result.chat } });
+    return reply.header('Cache-Control', 'no-store').send({ chat: result.chat });
   });
 
   app.delete('/api/chats/:chatId', async (req, reply) => {

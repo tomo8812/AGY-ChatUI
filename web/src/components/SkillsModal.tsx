@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CatalogSearch, catalogMatch, useCatalogRequest } from './CatalogSearch';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type {
   ProjectRecord,
@@ -162,7 +163,10 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
       ? (lockedScope === 'project' ? activeProjectId : (selectedProjectId || activeProjectId || null))
       : activeProjectId;
 
+  const beginRequest = useCatalogRequest(JSON.stringify([effectiveProjectId, activeProjectId, activeChatId]));
   const refreshSkills = useCallback(async () => {
+    const isCurrent = beginRequest();
+    if (!isCurrent) return null;
     setLoadingList(true);
     setListError(null);
     try {
@@ -170,17 +174,20 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
         projectId: effectiveProjectId || activeProjectId || null,
         chatId: activeChatId,
       });
+      if (!isCurrent()) return null;
       setSkillsData(res);
       return res;
     } catch (err) {
+      if (!isCurrent()) return null;
       setListError(err instanceof ApiError ? err.message : 'スキル一覧の読込に失敗しました。');
       return null;
     } finally {
-      setLoadingList(false);
+      if (isCurrent()) setLoadingList(false);
     }
-  }, [effectiveProjectId, activeProjectId, activeChatId]);
+  }, [effectiveProjectId, activeProjectId, activeChatId, beginRequest]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setSkillsData(null);
     void refreshSkills();
   }, [refreshSkills]);
 
@@ -201,13 +208,18 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     });
   }, [skillsData, scope]);
 
+  const [skillQuery, setSkillQuery] = useState('');
+  useEffect(() => { setSkillQuery(''); }, [scope, effectiveProjectId, activeChatId]);
+  const matches = useMemo(() => currentList.filter(item =>
+    catalogMatch(skillQuery, item.name, item.slug, item.description)), [currentList, skillQuery]);
+
   const builtinList = useMemo(
-    () => currentList.filter((item) => item.origin === 'builtin'),
-    [currentList]
+    () => matches.filter((item) => item.origin === 'builtin'),
+    [matches]
   );
   const customList = useMemo(
-    () => currentList.filter((item) => item.origin !== 'builtin'),
-    [currentList]
+    () => matches.filter((item) => item.origin !== 'builtin'),
+    [matches]
   );
 
   const openNewDraft = () => {
@@ -676,6 +688,9 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
               </button>
             </div>
 
+            {canUseCurrentScope && currentList.length > 0 && !listError && (
+              <CatalogSearch label="スキルを検索" value={skillQuery} onChange={setSkillQuery} />
+            )}
             {!canUseCurrentScope ? (
               <div className="empty-box muted-sm" style={{ margin: 12 }}>
                 {scope === 'project'
@@ -703,6 +718,8 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
                   <div className="empty-box muted-xs" style={{ marginBottom: 12 }}>
                     このスコープにスキルはまだありません
                   </div>
+                ) : !listError && matches.length === 0 ? (
+                  <div className="catalog-no-results" role="status">一致するスキルはありません</div>
                 ) : currentList.length > 0 ? (
                   <div className="skills-items">
                     {builtinList.length > 0 && (

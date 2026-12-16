@@ -1,6 +1,6 @@
 @import './sidebar-native-drawer.css';
 
-/* iPhone drawer row actions; desktop retains its inline controls. */
+/* Shared conversation overflow; the native drawer adds its preview layer. */
 .chat-row-actions-trigger {
   display: grid;
   place-items: center;
@@ -14,7 +14,7 @@
   color: var(--text-muted);
 }
 .chat-row-actions-trigger:is(:focus-visible, :active, [aria-expanded='true']) {
-  background: var(--ios-neutral-fill);
+  background: var(--ios-neutral-fill, var(--bg-hover));
   color: var(--text-primary);
 }
 .chat-row-actions-trigger[aria-busy='true'] { cursor: progress; }
@@ -36,9 +36,9 @@
   padding: 0;
   box-sizing: border-box;
   width: 192px;
-  border: 1px solid var(--ios-paper-edge);
+  border: 1px solid var(--ios-paper-edge, var(--border));
   border-radius: 16px;
-  background: var(--ios-elevated);
+  background: var(--ios-elevated, var(--bg-surface));
   color: var(--text-primary);
   box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
 }
@@ -59,9 +59,9 @@
   font-size: 15px;
   text-align: start;
 }
-.chat-row-actions-content button + button { border-top: 1px solid var(--ios-paper-edge); }
+.chat-row-actions-content button + button { border-top: 1px solid var(--ios-paper-edge, var(--border)); }
 .chat-row-actions-content button:is(:active, :focus-visible) {
-  background: var(--ios-neutral-fill);
+  background: var(--ios-neutral-fill, var(--bg-hover));
   outline-offset: -3px;
 }
 .chat-row-actions-content svg { flex: none; }

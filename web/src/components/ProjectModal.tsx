@@ -1,9 +1,11 @@
 import { channelApiPath } from '../utils/channel';
+import { isProjectAppearance, type ProjectAppearance } from '../../../shared/project-appearance';
+import { ProjectBadge, ProjectBadgePicker, projectAppearanceLabel } from './ProjectBadge';
 import { ModalDialog } from './ModalDialog';
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type { ArtifactRecord, ProjectRecord } from '../types';
-import { CloseIcon, DownloadIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
+import { ChevronIcon, CloseIcon, DownloadIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
 import { McpModal } from './McpModal';
 import { SkillsModal } from './SkillsModal';
 
@@ -39,18 +41,26 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [name, setName] = useState(project?.name ?? '');
   const [description, setDescription] = useState(project?.description ?? '');
   const [instructions, setInstructions] = useState(project?.instructions ?? '');
+  const [appearance, setAppearance] = useState<ProjectAppearance | null>(() =>
+    isProjectAppearance(project?.appearance) ? project.appearance : null);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const extraFieldsId = useId();
+  const [showCreationDetails, setShowCreationDetails] = useState(false);
 
+  const oldAppearance = currentProject?.appearance ?? null;
+  const changedAppearance = appearance?.glyph !== oldAppearance?.glyph || appearance?.tone !== oldAppearance?.tone;
   const dirty =
+    changedAppearance ||
     name.trim() !== (currentProject?.name ?? '') ||
     description.trim() !== (currentProject?.description ?? '') ||
     instructions !== (currentProject?.instructions ?? '');
   // The embedded configuration editors own their forms, so don't reload while
   // an editor tab is open even when the base project fields are clean.
-  const blocksReload = busy || dirty || activeTab === 'skills' || activeTab === 'mcp';
+  const blocksReload = busy || dirty || appearanceOpen || activeTab === 'skills' || activeTab === 'mcp';
   useLayoutEffect(() => {
     onUnsavedWorkChange?.(blocksReload);
   }, [blocksReload, onUnsavedWorkChange]);
@@ -76,20 +86,28 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           name: name.trim(),
           description: description.trim(),
           instructions,
+          ...(appearance ? { appearance } : {}),
         });
         onSaved(res.project);
         onStartChatInProject?.(res.project.id);
         onClose();
         return;
       } else {
-        const res = await api.updateProject(currentProject.id, {
-          name: name.trim(),
-          description: description.trim(),
-          instructions,
-        });
+        // Do not resubmit the snapshot of unrelated fields. Another tab
+        // may have updated the shared instructions while this picker was open.
+        const patch = {
+          ...(name.trim() !== currentProject.name ? { name: name.trim() } : {}),
+          ...(description.trim() !== currentProject.description ? { description: description.trim() } : {}),
+          ...(instructions !== currentProject.instructions ? { instructions } : {}),
+          ...(changedAppearance ? { appearance } : {}),
+        };
+        if (Object.keys(patch).length === 0) return;
+        const res = await api.updateProject(currentProject.id, patch);
         setCurrentProject(res.project);
         onSaved(res.project);
-        setStatusNote('保存しました。既存のプロジェクト内チャットには「最新化」通知が表示されます。');
+        setAppearance(isProjectAppearance(res.project.appearance) ? res.project.appearance : null);
+        setStatusNote(res.project.contextVersion > currentProject.contextVersion
+          ? '保存しました。既存のプロジェクト内チャットには「最新化」通知が表示されます。' : '保存しました。');
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '保存に失敗しました。');
@@ -189,7 +207,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     <ModalDialog
       surface="workspace"
       label={currentProject ? 'プロジェクト設定' : '新しいプロジェクト'}
-      size={currentProject ? 'modal-xl project-settings-modal' : 'modal-lg'}
+      size={currentProject ? 'modal-xl project-settings-modal' : 'modal-lg project-create-modal'}
       onClose={requestClose}
     >
       <div className="modal-head project-modal-head">
@@ -265,18 +283,52 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       ) : (
         <div className="modal-body stack-gap">
           {(!currentProject || activeTab === 'general') && (
-            <form onSubmit={handleSave} className="stack-gap">
-              <label className="field">
+            <form onSubmit={handleSave} className="stack-gap project-main-form">
+              {!currentProject && <p className="project-create-phone-copy">チャット、資料、共有指示をひとつにまとめられます。</p>}
+              <div className="project-main-identity">
+                <button type="button" className="project-badge-trigger" aria-label="プロジェクトのアイコンと色を変更"
+                  title="アイコンと色" aria-haspopup="dialog" aria-describedby={extraFieldsId + '-badge'} disabled={busy} onClick={event => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    setAppearanceOpen(true);
+                  }}>
+                  <ProjectBadge appearance={appearance} size={22}/>
+                </button>
+                <span className="project-badge-current" id={extraFieldsId + '-badge'}>{projectAppearanceLabel(appearance)}</span>
+              <label className="field project-main-name">
                 <span>プロジェクト名</span>
                 <input
                   type="text"
                   value={name}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
+                      event.preventDefault();
+                    }
+                  }}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="例: Webアプリ開発 / 資格試験対策"
                   required
                 />
               </label>
+              </div>
 
+              {!currentProject && <>
+                <div className="project-create-phone-suggestions" role="group" aria-label="プロジェクト名の候補">
+                  {['学習', '執筆', '開発'].map(suggestion => (
+                    <button type="button" className="btn btn-ghost btn-xs" key={suggestion}
+                      disabled={busy || name.trim() !== ''}
+                      onClick={() => {
+                        if (name.trim() !== '') return;
+                        setName(suggestion);
+                      }}>{suggestion}</button>
+                  ))}
+                </div>
+                <button type="button" className="project-create-phone-details"
+                  aria-expanded={showCreationDetails} aria-controls={extraFieldsId}
+                  onClick={() => setShowCreationDetails(!showCreationDetails)}>
+                  <ChevronIcon size={16} dir={showCreationDetails ? 'up' : 'down'} /> 説明・共有指示（任意）
+                </button>
+              </>}
+              <div className="stack-gap project-main-details" id={extraFieldsId} data-expanded={showCreationDetails}>
               <label className="field">
                 <span>説明（任意）</span>
                 <input
@@ -297,7 +349,9 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                 />
               </label>
 
-              <div className="row-between">
+              </div>
+              {!currentProject && error && <div className="error-box" role="alert">{error}</div>}
+              <div className="row-between project-main-submit">
                 <div>
                   {currentProject && (
                     <button
@@ -409,13 +463,18 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               {statusNote}
             </div>
           )}
-          {error && (
+          {currentProject && error && (
             <div className="error-box" role="alert">
               {error}
             </div>
           )}
         </div>
       )}
+      {appearanceOpen && <ProjectBadgePicker appearance={appearance}
+        onClose={() => setAppearanceOpen(false)} onApply={value => {
+          setAppearance(value);
+          setAppearanceOpen(false);
+        }}/>}
     </ModalDialog>
   );
 };

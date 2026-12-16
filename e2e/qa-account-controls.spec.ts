@@ -726,7 +726,8 @@ test('partial native configuration shows only the current chat’s saved fallbac
     await expect(page.getByText('部分通知の調査 の履歴', {exact:true})).toBeVisible();
     const trigger = page.locator('.effort-trigger-btn');
     await expect(trigger).toHaveAccessibleName(/gemini-2.5-pro（保存値・未確認）.*思考: 高（保存値・未確認）/i);
-    const quota = page.getByTitle('アカウント別の利用枠を確認', {exact:true});
+    if (isMobile) await page.getByRole('button', { name: 'チャット操作', exact: true }).tap();
+    const quota = page.getByTitle(isMobile ? '利用枠を表示' : 'アカウント別の利用枠を確認', {exact:true});
     await expect(quota).toHaveText('利用枠');
     await quota.click();
     const quotaDialog = page.getByRole('dialog', {name:'利用枠とアカウント状態'});

@@ -1,0 +1,32 @@
+.rich-plot-3d { min-width: 0; overflow: hidden; border-radius: 19px; border: 1px solid var(--border); background: var(--bg-surface); }
+.rich-plot-3d > strong { display: block; padding: 13px 12px 8px; font-size: 16px; }
+.rich-plot-stage { height: 260px; overflow: hidden; background: var(--bg-subtle); }
+.rich-plot-stage[data-rotating] { touch-action: none; cursor: grab; }
+.rich-plot-stage[data-rotating]:active { cursor: grabbing; }
+.rich-plot-stage:focus-visible { outline: 2px solid var(--link-color); outline-offset: -2px; }
+.rich-plot-stage svg { display: block; width: 100%; height: 100%; }
+.rich-plot-axis line { stroke: var(--text-secondary); stroke-width: 1; }
+.rich-plot-axis text,.rich-plot-selected { fill: var(--text-primary); font-size: 12px; }
+.rich-plot-edge { stroke: var(--text-secondary); stroke-width: 1.15; }
+.rich-plot-point { fill: var(--link-color); stroke: var(--bg-surface); stroke-width: 1.5; cursor: pointer; }
+.rich-plot-point[data-active] { fill: var(--text-primary); stroke-width: 2; }
+.rich-plot-actions,.rich-plot-options { display: flex; gap: 6px; padding: 8px 12px; }
+.rich-plot-actions { flex-wrap: wrap; }
+.rich-plot-options { overflow-x: auto; }
+.rich-plot-3d button {
+  flex: none;
+  min-inline-size: 44px;
+  min-height: 44px;
+  padding: 4px 9px;
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 13px;
+}
+.rich-plot-options button { max-width: 86%; overflow:hidden; text-overflow:ellipsis; }
+.rich-plot-3d button[aria-pressed=true] { border-color: var(--text-primary); background: var(--bg-subtle); }
+.rich-plot-3d button:disabled { opacity: .45; }
+.rich-plot-info { padding: 0 12px; color: var(--text-secondary); overflow-wrap: anywhere; font-size: 13px; }

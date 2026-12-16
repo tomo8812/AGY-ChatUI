@@ -368,7 +368,7 @@
   line-height: 1.2;
 }
 
-.rich-document .field:not(.rich-number-input) :is(input[type='text'], textarea, select, input[type='date']) {
+.rich-document .field:not(.rich-number-input) :is(input[type='text'], textarea, select, input[type='date'], input[type='time']) {
   min-block-size: var(--rich-touch);
   border-radius: var(--rich-control-radius);
   border-color: var(--rich-field-stroke);

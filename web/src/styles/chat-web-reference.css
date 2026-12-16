@@ -4,7 +4,6 @@ html[data-layout-mode='desktop'] {
   --web-rail-width: 768px;
   --web-gutter: clamp(16px, 3vw, 36px);
   --web-sidebar-width: 260px;
-  --web-sidebar-collapsed-width: 56px;
   --web-chrome-edge: rgb(0 0 0 / 10%);
   --web-sidebar-divider: rgb(0 0 0 / 8%);
   --web-editor-focus-edge: #7a7a7a;
@@ -667,33 +666,24 @@ html[data-layout-mode='desktop'] .composer-box :is(.composer-icon-btn, .context-
   outline-offset: -2px;
 }
 
+/* Desktop reference: a writing line above a dedicated toolbar in both
+   Home and an open chat. Keep the same form, draft and input node. */
 html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) minmax(0, max-content);
-  grid-template-areas: 'leading input trailing';
-  column-gap: 2px;
-  align-items: center;
-  padding: 3px;
+  gap: 4px;
+  padding: 10px 12px 8px;
 }
 
 html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] textarea {
-  grid-area: input;
+  /* The off-screen draft probe uses compact typography too. */
   padding-block: 0;
 }
 
-html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] .composer-toolbar {
-  display: contents;
+html[data-layout-mode='desktop'] .composer-box .composer-toolbar {
+  flex-wrap: nowrap;
 }
 
-html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] .composer-toolbar-left {
-  grid-area: leading;
-  gap: 0;
-}
-
-html[data-layout-mode='desktop'] .composer-box[data-composer-density='compact'] .composer-toolbar-right {
-  grid-area: trailing;
-  max-width: min(31vw, 260px);
-  gap: 3px;
+html[data-layout-mode='desktop'] .composer-box .composer-toolbar-right {
+  min-inline-size: 0;
 }
 
 /* Balance available empty-state space above and below the message prompt
@@ -768,34 +758,18 @@ html[data-layout-mode='desktop'] .chat-view[data-desktop-surface='home']:has(.we
   }
 }
 
-.desktop-sidebar-toggle { display: none; }
-html[data-layout-mode='desktop'] .desktop-sidebar-toggle {
+.desktop-sidebar-toggle, .header-navigation-shortcut { display: none; }
+html[data-layout-mode='desktop'] .header-left :is(.desktop-sidebar-toggle,.header-navigation-shortcut) {
   display: inline-grid;
   place-items: center;
+  flex: 0 0 44px;
   width: 44px;
   height: 44px;
   border: 0;
   border-radius: 12px;
   background: transparent;
 }
-html[data-layout-mode='desktop'] .desktop-sidebar-toggle:hover {
+html[data-layout-mode='desktop'] .header-left :is(.desktop-sidebar-toggle,.header-navigation-shortcut):is(:hover,:focus-visible) {
   background: var(--bg-hover);
 }
-html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] {
-  width: var(--web-sidebar-collapsed-width);
-}
-html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] :is(.sidebar-top,.sidebar-footer) {
-  justify-content: center;
-  padding-inline: 0;
-}
-html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] :is(.sidebar-brand,.sidebar-scroll,.sidebar-new-chat-top > span,.sidebar-history-trigger .sidebar-nav-left > span) {
-  display: none;
-}
-html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] :is(.sidebar-new-chat-top,.sidebar-history-trigger) {
-  width: 44px;
-  min-height: 44px;
-  margin: 0 auto;
-  padding: 0;
-  justify-content: center;
-}
-html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] .sidebar-footer { margin-block-start: auto; }
+html[data-layout-mode='desktop'] .sidebar[data-desktop-collapsed='true'] { display: none; }

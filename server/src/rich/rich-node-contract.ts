@@ -1,5 +1,5 @@
 import { isRichChartCoordinate, isRichChartPoint, richChartAxisPosition } from '../../../shared/rich-chart-display.js';
-import type { RichNode } from '../../../shared/rich-schema.js';
+import { isRichMapMarkers, isRichPlot3DPoints, isRichPlot3DEdges, isRichTimerDuration, type RichNode } from '../../../shared/rich-schema.js';
 
 type Check = (value: unknown) => boolean;
 type Fields = Record<string, Check>;
@@ -67,8 +67,16 @@ const contracts: Record<RichNode['type'], NodeContract> = {
   stat, kpi_card: stat,
   progress: { values: { value: number }, optional: { showPercent: boolean, tone }, optionalValues: { max: number, label: string } },
   list, checklist: list, steps: list, timeline: list,
-  data_table: { required: { columns: columns }, values: { rows: Array.isArray }, optional: { sortable: boolean, searchable: boolean, pageSize: integer } },
+  data_table: { required: { columns: columns }, values: { rows: Array.isArray }, optional: { sortable: boolean, searchable: boolean, pageSize: integer, compareBy: value => typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(value) } },
   source_attribution: { optional: { sourceIds: array(nonEmpty), compact: boolean } },
+  map: {
+    values: { markers: isRichMapMarkers },
+    optional: { route: boolean }, optionalValues: { title: string },
+  },
+  plot_3d: {
+    values: { points: isRichPlot3DPoints },
+    optionalValues: { segments: isRichPlot3DEdges, title: string },
+  },
   mermaid: { values: { code: string }, optional: { zoomable: boolean } },
   svg_scene: { required: { viewBox: string, elements: Array.isArray }, optional: {
     aspectRatio: string, interactiveRole: oneOf('diagram', 'wireframe', 'interactive'), zoomable: boolean,
@@ -83,10 +91,13 @@ const contracts: Record<RichNode['type'], NodeContract> = {
   checkbox: toggle, toggle,
   radio_group: choices, select: choices, segmented: choices,
   date_input: { required: bound, optional: { min: string, max: string }, optionalValues: activeText },
+  time_input: { required: bound, optionalValues: activeText },
   tabs: { required: { items: Array.isArray }, optional: bound },
   collapsible: { required: children, values: { title: string }, optional: { bind: nonEmpty, defaultOpen: boolean } },
   popover: overlay, tooltip: overlay,
   form: { required: children },
+  timer: { values: { durationSeconds: isRichTimerDuration }, optional: { completedBind: nonEmpty }, optionalValues: activeText },
+  flashcard: { values: { front: nonEmpty, back: nonEmpty }, optionalValues: { hint: string } },
   editable_draft: { required: bound, optional: { format: oneOf('text', 'markdown', 'code'), language: string }, optionalValues: activeText },
   code_block: { values: { code: string }, optional: { language: string, copyable: boolean } },
   diff_block: { values: { oldText: string, newText: string }, optional: { language: string } },

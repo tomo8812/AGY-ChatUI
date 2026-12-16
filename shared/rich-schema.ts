@@ -138,6 +138,13 @@ export type RichLayoutNode =
     });
 
 // 2. Display components
+export function richComparisonRowId(row: Record<string, unknown>, key: string): string | undefined {
+  if (!Object.hasOwn(row, key)) return;
+  const value = row[key];
+  if (typeof value === 'string' && value.trim() && value.length <= 128) return 's:' + value;
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return 'n:' + value;
+}
+
 export type RichCellObject = {
   value: RichPrimitive;
   missingReason?: string;
@@ -232,6 +239,8 @@ export type RichDisplayNode =
       sortable?: boolean;
       searchable?: boolean;
       pageSize?: number;
+      /** Opt in to comparing up to three rows, using this stable cell as a unique row key. */
+      compareBy?: string;
       selectedRowBind?: string;
       onRowSelect?: RichStateAction[];
     })
@@ -324,7 +333,55 @@ export interface RichSvgElement {
   children?: RichSvgElement[];
 }
 
+export type RichMapMarker = { lat: number; lng: number; label: string; category?: string };
+
+// Validate the initial document and every state-derived render identically.
+export function isRichMapMarkers(value: unknown): value is RichMapMarker[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= 64 &&
+    value.every(point => point && typeof point === 'object' && !Array.isArray(point) &&
+      typeof point.lat === 'number' && Math.abs(point.lat) <= 90 &&
+      typeof point.lng === 'number' && Math.abs(point.lng) <= 180 &&
+      typeof point.label === 'string' && point.label.trim().length > 0 && point.label.length <= 160 &&
+      (point.category === undefined || typeof point.category === 'string' && point.category.trim().length > 0 && point.category.length <= 48) &&
+      Object.keys(point).every(field => ['label', 'lat', 'lng', 'category'].includes(field)));
+}
+
+export type RichPlot3DPoint = { x: number; y: number; z: number; label?: string };
+export type RichPlot3DEdge = { from: number; to: number };
+
+const plotCoordinate = (n: unknown) => typeof n === 'number' && Math.abs(n) <= 1e9;
+export function isRichPlot3DPoints(value: unknown): value is RichPlot3DPoint[] {
+  return Array.isArray(value) && value.length >= 1 && value.length <= 128 &&
+    Array.from(value).every(p => p && typeof p === 'object' && !Array.isArray(p) &&
+      plotCoordinate(p.x) && plotCoordinate(p.y) && plotCoordinate(p.z) &&
+      (p.label === undefined || typeof p.label === 'string' && p.label.trim().length > 0 && p.label.length <= 100) &&
+      Object.keys(p).every(k => k === 'x' || k === 'y' || k === 'z' || k === 'label'));
+}
+
+export function isRichPlot3DEdges(value: unknown, pointCount = 128): value is RichPlot3DEdge[] {
+  const i = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < pointCount;
+  return Array.isArray(value) && value.length <= 256 &&
+    Array.from(value).every(e => e && typeof e === 'object' && !Array.isArray(e) &&
+      i(e.from) && i(e.to) && e.from !== e.to && Object.keys(e).every(k => k === 'from' || k === 'to'));
+}
+
 export type RichDiagramNode =
+  | (RichNodeBase & {
+      type: 'plot_3d';
+      points: RichValue<RichPlot3DPoint[]>;
+      segments?: RichValue<RichPlot3DEdge[]>;
+      title?: RichValue<string>;
+      selectedPointBind?: string;
+      onPointSelect?: RichStateAction[];
+    })
+  | (RichNodeBase & {
+      type: 'map';
+      markers: RichValue<RichMapMarker[]>;
+      title?: RichValue<string>;
+      route?: boolean;
+      selectedPointBind?: string;
+      onPointSelect?: RichStateAction[];
+    })
   | (RichNodeBase & {
       type: 'mermaid';
       code: RichValue<string>;
@@ -426,7 +483,29 @@ export type RichChartNode = RichNodeBase & {
 };
 
 // 5. Control components
+export const RICH_TIMER_MAX_SECONDS = 24 * 60 * 60;
+// Clock controls represent wall-clock labels, not dates or timestamps.
+export function isRichClockInput(value: unknown): value is string {
+  return typeof value === 'string' && (value === '' || /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value));
+}
+
+export function isRichTimerDuration(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= RICH_TIMER_MAX_SECONDS;
+}
+
 export type RichControlNode =
+  | (RichNodeBase & {
+      type: 'timer';
+      durationSeconds: RichValue<number>;
+      label?: RichValue<string>;
+      completedBind?: string;
+    })
+  | (RichNodeBase & {
+      type: 'flashcard';
+      front: RichValue<string>;
+      back: RichValue<string>;
+      hint?: RichValue<string>;
+    })
   | (RichNodeBase & {
       type: 'button';
       label: RichValue<string>;
@@ -477,6 +556,12 @@ export type RichControlNode =
       label?: RichValue<string>;
       min?: string;
       max?: string;
+      onChange?: RichStateAction[];
+    })
+  | (RichNodeBase & {
+      type: 'time_input';
+      bind: string;
+      label?: RichValue<string>;
       onChange?: RichStateAction[];
     })
   | (RichNodeBase & {

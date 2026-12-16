@@ -1,12 +1,26 @@
+import { ProjectBadge } from './ProjectBadge';
+import { BatchArchivePanel } from './BatchArchivePanel';
+import './sidebar-pinned.css';
+import { PinnedChatDialog } from './PinnedChatDialog';
+import { useMobileDrawerFocus } from '../hooks/useMobileDrawerFocus';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
+import { ModalDialog } from './ModalDialog';
+import ActiveChatList, { activeChatStatus } from './ActiveChatList';
+import { confirmConversationDelete } from '../utils/confirmConversationDelete';
+import { ArtifactLibraryDialog } from './ArtifactLibraryDialog';
+import type { WsConnectionStatus } from '../api/ws';
 import { sharedBetaBackend } from '../utils/channel';
 import './sidebar-history-search.css';
 import './sidebar-chat-actions.css';
-import type { AgyProfile, ChatRecord, ProjectRecord, WebUser } from '../types';
+import type { AgyProfile, ArtifactRecord, ChatRecord, ProjectRecord, WebUser } from '../types';
 import {
+  ArchiveGlyph,
+  PushpinIcon,
+  ChevronIcon,
   CloseIcon,
   ComposeIcon,
+  FileIcon,
   FolderIcon,
   PencilIcon,
   PlugIcon,
@@ -32,9 +46,30 @@ const searchDelayMs = 180;
 // Keep the frequent path first without putting the entire archive ahead of Projects.
 const visibleRecentChatCount = 4;
 
+
+
+
 function sidebarLayout() {
   const {layoutMode,deviceClass} = document.documentElement.dataset;
   return layoutMode === 'mobile' && deviceClass === 'mobile-touch';
+}
+
+function desktopSidebarLayout() {
+  return document.documentElement.dataset.layoutMode === 'desktop';
+}
+
+function accountInitials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
+  const letters = (text: string) => segmenter
+    ? Array.from(segmenter.segment(text), ({ segment }) => segment)
+    : Array.from(text);
+  if (words.length > 1) return (letters(words[0])[0] + letters(words.at(-1)!)[0]).toLocaleUpperCase();
+  return (letters(words[0] ?? '').slice(0, 2).join('') || '?').toUpperCase();
+}
+
+function historyShortcutLabel() {
+  return /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
 }
 
 function observeSidebarLayout(notify: () => void) {
@@ -186,6 +221,20 @@ function HistorySearchDialog({ chats, deletedChatIds, activeChatId, nativeDrawer
         selection.input.selectionStart !== null &&
         selection.input.value === selection.value) {
       selection.input.setSelectionRange(selection.start, selection.end, selection.direction);
+    }
+    // Resizing can hide the opener without dismissing the modal. In that
+    // case select a currently visible way to reopen search or navigation.
+    const owner = dialogRef.current?.ownerDocument;
+    if (owner && (owner.activeElement === owner.body || owner.activeElement === owner.documentElement)) {
+      const desktop = owner.documentElement.dataset.layoutMode === 'desktop';
+      const selector = desktop ? '.header-history-search, .sidebar-history-trigger, .desktop-sidebar-toggle'
+        : '.sidebar-history-trigger, .header-bar .mobile-only[aria-controls="main-sidebar"]';
+      Array.from(owner.querySelectorAll<HTMLButtonElement>(selector)).find(button => {
+        if (button.disabled || button.closest('[inert]')) return false;
+        const rect = button.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
+          rect.left < window.innerWidth && rect.top < window.innerHeight && getComputedStyle(button).visibility === 'visible';
+      })?.focus({ preventScroll: true });
     }
     onClose();
   };
@@ -371,8 +420,13 @@ function positionChatActions(dialog: HTMLDialogElement, trigger: HTMLButtonEleme
 
 interface SidebarProps {
   openMobile: boolean;
+  desktopCollapsed: boolean;
+  historySearchOpen: boolean;
+  onOpenHistory: () => void;
+  onCloseHistory: () => void;
   user: WebUser;
   agyProfile: AgyProfile | null;
+  connection: WsConnectionStatus;
   chats: ChatRecord[];
   projects: ProjectRecord[];
   activeChatId: string | null;
@@ -381,6 +435,11 @@ interface SidebarProps {
   onNewChat: (projectId?: string | null) => void;
   onSelectChat: (chatId: string) => void;
   onRenameChat: (chatId: string, title: string) => void;
+  onArchiveChat: (chatId: string, archived: boolean) => Promise<boolean>;
+  onArchiveChats: (chatIds: readonly string[]) => Promise<boolean>;
+  onPinChat: (chatId: string, pinned: boolean) => Promise<boolean>;
+  onOpenProjects: () => void;
+  onOpenArtifact: (artifact: ArtifactRecord) => void;
   onDeleteChat: (chatId: string, trigger: HTMLButtonElement) => void;
   pendingChatDeletionIds: ReadonlySet<string>;
   deletedChatIds?: ReadonlySet<string>;
@@ -392,8 +451,13 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = React.memo(({
   openMobile,
+  desktopCollapsed,
+  historySearchOpen: searchOpen,
+  onOpenHistory,
+  onCloseHistory,
   user,
   agyProfile,
+  connection,
   chats,
   projects,
   activeChatId,
@@ -402,6 +466,11 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onNewChat,
   onSelectChat,
   onRenameChat,
+  onArchiveChat,
+  onArchiveChats,
+  onPinChat,
+  onOpenProjects,
+  onOpenArtifact,
   onDeleteChat,
   pendingChatDeletionIds,
   deletedChatIds,
@@ -410,13 +479,124 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onOpenMcp,
   onOpenSettings,
 }) => {
-  const [searchOpen, setSearchOpen] = useState(false);
   const nativeDrawer = useSyncExternalStore(observeSidebarLayout, sidebarLayout, () => false);
-  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
-  const desktopContentsId = useId();
+  const desktopLayout = useSyncExternalStore(observeSidebarLayout, desktopSidebarLayout, () => false);
+  const [exploreOpen, setExploreOpen] = useState(false);
+  const exploreId = useId();
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveBatchOpen, setArchiveBatchOpen] = useState(false);
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinNotice, setPinNotice] = useState<{ text: string; failed: boolean } | null>(null);
+  const pinnedViewTrigger = useRef<HTMLButtonElement>(null);
+  const pinRequest = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    setPinnedOpen(false);
+    setPinBusy(false);
+    setPinNotice(null);
+    pinRequest.current = null;
+    return () => { pinRequest.current = null; };
+  }, [user.id]);
+  const [activeChatsOpen, setActiveChatsOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [archiveNotice, setArchiveNotice] = useState<{ text: string; failed: boolean } | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState<string | null>(null);
+  const archiveRequest = useRef<object | null>(null);
+  const archiveTrigger = useRef<HTMLButtonElement>(null);
+  const archiveHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    setArchiveOpen(false);
+    setArchiveBatchOpen(false);
+    setActiveChatsOpen(false);
+    setLibraryOpen(false);
+    setArchiveNotice(null);
+    setArchiveBusy(null);
+    archiveRequest.current = null;
+  }, [user.id]);
+  useLayoutEffect(() => {
+    if (!nativeDrawer || !openMobile) setExploreOpen(false);
+  }, [nativeDrawer, openMobile]);
+  const indexedChats = useMemo(() => chats.filter(chat => chat.userId === user.id && activeChatStatus(chat) &&
+    !deletedChatIds?.has(chat.id) && !pendingChatDeletionIds.has(chat.id)), [chats, user.id, deletedChatIds, pendingChatDeletionIds]);
+  const archivedChats = useMemo(() => chats.filter(chat => Boolean(chat.archivedAt) &&
+    !deletedChatIds?.has(chat.id) && !pendingChatDeletionIds.has(chat.id))
+    .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0)), [chats, deletedChatIds, pendingChatDeletionIds]);
+  const archiveCandidates = useMemo(() => chats.filter(chat => chat.userId === user.id && !chat.archivedAt &&
+    !deletedChatIds?.has(chat.id) && !pendingChatDeletionIds.has(chat.id)),
+  [chats, user.id, deletedChatIds, pendingChatDeletionIds]);
+  useLayoutEffect(() => {
+    if (archiveOpen && !archiveBatchOpen) archiveHeading.current?.focus({ preventScroll: true });
+  }, [archiveOpen, archiveBatchOpen]);
+  const closeArchive = () => {
+    if (archiveBatchOpen) {
+      if (!archiveRequest.current) setArchiveBatchOpen(false);
+    } else {
+      setArchiveOpen(false);
+    }
+  };
+  const updateArchiveBatch = async (ids: readonly string[]) => {
+    if (archiveRequest.current || !ids.length) return false;
+    const token = {};
+    archiveRequest.current = token;
+    setArchiveBusy('batch');
+    setArchiveNotice(null);
+    try {
+      const ok = await onArchiveChats(ids);
+      if (!ok || archiveRequest.current !== token) return false;
+      setArchiveNotice({ text: `${ids.length}件のチャットをアーカイブしました。`, failed: false });
+      setArchiveBatchOpen(false);
+      return true;
+    } finally {
+      if (archiveRequest.current === token) {
+        archiveRequest.current = null;
+        setArchiveBusy(null);
+      }
+    }
+  };
+  const updateArchive = async (chat: ChatRecord, archived: boolean) => {
+    if (archiveRequest.current || deletedChatIds?.has(chat.id) || pendingChatDeletionIds.has(chat.id)) return;
+    const token = {};
+    archiveRequest.current = token;
+    setArchiveBusy(chat.id);
+    setArchiveNotice(null);
+    try {
+      const ok = await onArchiveChat(chat.id, archived);
+      if (archiveRequest.current !== token) return;
+      if (!ok) throw Error('Stale archive request');
+      setArchiveNotice({ text: archived ? 'チャットをアーカイブしました。' : 'チャットを履歴に戻しました。', failed: false });
+    } catch {
+      if (archiveRequest.current !== token) return;
+      setArchiveNotice({ text: 'アーカイブの変更を確認できませんでした。もう一度お試しください。', failed: true });
+    } finally {
+      if (archiveRequest.current === token) {
+        archiveRequest.current = null;
+        setArchiveBusy(null);
+      }
+    }
+  };
+  const rowMenuAvailable = desktopLayout ? !desktopCollapsed : openMobile;
+  const updatePin = async (chat: ChatRecord, pinned: boolean) => {
+    if (chat.archivedAt || pinRequest.current || deletedChatIds?.has(chat.id) || pendingChatDeletionIds.has(chat.id)) return false;
+    const request = {};
+    pinRequest.current = request;
+    setPinBusy(true);
+    setPinNotice(null);
+    try {
+      const applied = await onPinChat(chat.id, pinned);
+      if (!applied) throw Error('Pin not applied');
+      if (pinRequest.current !== request) return false;
+      setPinNotice({ text: pinned ? 'チャットをピン留めしました。' : 'ピン留めを解除しました。', failed: false });
+      return true;
+    } catch {
+      if (pinRequest.current === request) setPinNotice({ text: 'ピン留めを更新できませんでした。', failed: true });
+      return false;
+    } finally {
+      if (pinRequest.current === request) { pinRequest.current = null; setPinBusy(false); }
+    }
+  };
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
-  const editOrder = useRef<Map<string, { rank: number; lastMessageAt: number }> | null>(null);
+  const editOrder = useRef<Map<string, { rank: number; lastMessageAt: number; pinnedAt?: number | null }> | null>(null);
   const [chatActions, setChatActions] = useState<ChatActionAnchor | null>(null);
   const chatActionsId = useId();
   const actionsDialogRef = useRef<HTMLDialogElement>(null);
@@ -457,8 +637,25 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   useLayoutEffect(() => cancelHistoryPress, [cancelHistoryPress, nativeDrawer, openMobile, searchOpen, user.id, activeChatId]);
   const refocusAfterRename = useRef<string | null>(null);
   const sidebarRef = useRef<HTMLElement>(null);
+  useMobileDrawerFocus(nativeDrawer && openMobile, sidebarRef, onCloseMobile);
+  const focusHistoryFallback = () => {
+    const drawer = sidebarRef.current;
+    if (!drawer || drawer.inert) return;
+    const target = drawer.querySelector<HTMLElement>('[data-mobile-drawer-close], .sidebar-history-trigger');
+    if (target?.getClientRects().length) target.focus({ preventScroll: true });
+  };
+  const closePinnedDialog = () => {
+    setPinnedOpen(false);
+    window.requestAnimationFrame(() => {
+      if (document.querySelector('dialog[open]') || !sidebarRef.current?.isConnected ||
+          (document.activeElement && document.activeElement !== document.body)) return;
+      const trigger = pinnedViewTrigger.current;
+      if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
+      else focusHistoryFallback();
+    });
+  };
 
-  const actionsChat = nativeDrawer && openMobile && chatActions?.ownerId === user.id && !searchOpen &&
+  const actionsChat = rowMenuAvailable && chatActions?.ownerId === user.id && !searchOpen &&
       (!chatActions.preview || chatActions.preview.activeChatId === activeChatId)
     ? chats.find(chat => chat.id === chatActions.chatId && !deletedChatIds?.has(chat.id) && !pendingChatDeletionIds.has(chat.id))
     : undefined;
@@ -557,7 +754,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       // Retire an orphaned menu, preserving focus on the drawer when possible.
       if (!actionsChat || !actionsAnchor?.isConnected) {
         if (actionsDialogRef.current?.open) actionsDialogRef.current.close();
-        if (nativeDrawer && openMobile && chatActions.ownerId === user.id && !searchOpen &&
+        if (rowMenuAvailable && chatActions.ownerId === user.id && !searchOpen &&
             (document.activeElement === document.body || document.activeElement === chatActions.trigger)) {
           focusRowActions(chatActions.chatId);
           if (document.activeElement === document.body) {
@@ -570,7 +767,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       }
     }
     if (!editingChatId && refocusAfterRename.current) {
-      if (nativeDrawer && openMobile) focusRowActions(refocusAfterRename.current);
+      if (rowMenuAvailable) focusRowActions(refocusAfterRename.current);
       refocusAfterRename.current = null;
     }
   });
@@ -581,12 +778,22 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     return map;
   }, [projects]);
 
-  const { recentChats, groupedChats } = useMemo(() => {
+  const { recentChats, groupedChats, pinnedChats, pinnedPreview } = useMemo(() => {
     const editing = editingChatId ? editOrder.current : null;
     // Keep the actual focused input in its original section while other
     // devices update recency. Re-sort as soon as rename ends.
     const rank = (id: string) => editing?.get(id)?.rank ?? Number.MAX_SAFE_INTEGER;
-    const ordered = [...chats].sort((a, b) =>
+    const pinnedAt = (chat: ChatRecord) => editingChatId === chat.id && editing?.has(chat.id)
+      ? editing.get(chat.id)!.pinnedAt : chat.pinnedAt;
+    const pinned = chats.filter(chat => chat.userId === user.id && !chat.archivedAt && pinnedAt(chat) !== null &&
+      pinnedAt(chat) !== undefined && !pendingChatDeletionIds.has(chat.id) && !deletedChatIds?.has(chat.id))
+      .sort((a, b) => Number(pinnedAt(b)) - Number(pinnedAt(a)) || a.id.localeCompare(b.id));
+    const pinnedIds = new Set(pinned.map(chat => chat.id));
+    const preview = pinned.slice(0, 2);
+    const priority = pinned.find(chat => chat.id === editingChatId) ?? pinned.find(chat => chat.id === activeChatId);
+    if (priority && !preview.some(chat => chat.id === priority.id)) preview[1] = priority;
+    const ordered = chats.filter(chat => !pinnedIds.has(chat.id) &&
+      (!chat.archivedAt || activeChatStatus(chat) || chat.id === editingChatId)).sort((a, b) =>
       rank(a.id) - rank(b.id) || b.lastMessageAt - a.lastMessageAt || b.createdAt - a.createdAt
     );
     const nowDate = new Date();
@@ -609,17 +816,18 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     }
     return {
       recentChats: ordered.slice(0, visibleRecentChatCount),
+      pinnedChats: pinned, pinnedPreview: preview,
       groupedChats: [
         { label: '今日', items: today },
         { label: '過去7日', items: week },
         { label: 'それ以前', items: older },
       ].filter((g) => g.items.length > 0),
     };
-  }, [chats, editingChatId]);
+  }, [chats, activeChatId, editingChatId, user.id, pendingChatDeletionIds, deletedChatIds]);
 
   const beginRename = (chat: ChatRecord) => {
     const ordered = [...chats].sort((a, b) => b.lastMessageAt - a.lastMessageAt || b.createdAt - a.createdAt);
-    editOrder.current = new Map(ordered.map((item, rank) => [item.id, { rank, lastMessageAt: item.lastMessageAt }]));
+    editOrder.current = new Map(ordered.map((item, rank) => [item.id, { rank, lastMessageAt: item.lastMessageAt, pinnedAt: item.pinnedAt }]));
     setEditingChatId(chat.id);
     setEditTitle(chat.title);
   };
@@ -630,6 +838,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     if (clean) onRenameChat(chatId, clean);
   };
 
+  const openRowActions = (chatId: string, trigger: HTMLButtonElement, keyboard: boolean, preview = false) => {
+    trigger.focus({ preventScroll: true });
+    actionsBackdropPress.current = false;
+    setChatActions({ chatId, ownerId: user.id, trigger, keyboard,
+      preview: preview && !sharedBetaBackend ? { activeChatId } : undefined });
+  };
+
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey ||
@@ -638,11 +853,11 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       if (otherDialog) return;
       event.preventDefault();
       if (searchOpen) document.querySelector<HTMLInputElement>('.history-search-dialog input')?.focus();
-      else setSearchOpen(true);
+      else onOpenHistory();
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [searchOpen]);
+  }, [searchOpen, onOpenHistory]);
 
   const startHistoryPress = (event: React.PointerEvent<HTMLButtonElement>, chatId: string) => {
     if (event.isPrimary) heldRowClick.current = null;
@@ -701,7 +916,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter' || e.key === 'Escape') {
-                if (nativeDrawer) refocusAfterRename.current = chat.id;
+                if (rowMenuAvailable) refocusAfterRename.current = chat.id;
                 if (e.key === 'Enter') commitRename(chat.id);
                 else setEditingChatId(null);
               }
@@ -719,13 +934,12 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                     heldRowClick.current === event.currentTarget)) event.preventDefault();
               }}
               onKeyDown={event => {
-                if (!nativeDrawer || !openMobile || isDeleting || event.repeat || event.nativeEvent.isComposing ||
+                if (!rowMenuAvailable || isDeleting || event.repeat || event.nativeEvent.isComposing ||
                     !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
                 event.preventDefault();
                 cancelHistoryPress();
-                actionsBackdropPress.current = false;
-                setChatActions({ chatId: chat.id, ownerId: user.id, trigger: event.currentTarget,
-                  keyboard: true, preview: sharedBetaBackend ? undefined : { activeChatId } });
+                const menu = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('.chat-row-actions-trigger');
+                if (nativeDrawer || menu) openRowActions(chat.id, nativeDrawer ? event.currentTarget : menu!, true, nativeDrawer);
               }}
               onClick={event => {
                 if (event.detail > 0 && heldRowClick.current === event.currentTarget) {
@@ -746,14 +960,17 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               ) : null}
               <div className="chat-item-texts">
                 <div className="chat-item-title truncate">{chat.title}</div>
+                {chat.archivedAt && activeChatStatus(chat) && (
+                  <small className="muted-xs">アーカイブ済み・{runStatus === 'awaiting_permission' ? '操作待ち' : runStatus === 'queued' ? '待機中' : '進行中'}</small>
+                )}
                 {proj && (
                   <div className="chat-item-proj truncate">
-                    <FolderIcon size={11} /> {proj.name}
+                    <ProjectBadge className="sidebar-chat-project-badge" appearance={proj.appearance} size={11}/> {proj.name}
                   </div>
                 )}
               </div>
             </button>
-            {nativeDrawer ? <button
+            <button
               type="button"
               className="chat-row-actions-trigger"
               aria-label={`「${chat.title}」の操作`}
@@ -765,47 +982,15 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               data-chat-row-actions={chat.id}
               title={isDeleting ? '削除中…' : 'チャットの操作'}
               onClick={event => {
-                if (!openMobile || isDeleting) return;
-                const trigger = event.currentTarget;
-                trigger.focus({ preventScroll: true });
-                actionsBackdropPress.current = false;
-                setChatActions({ chatId: chat.id, ownerId: user.id, trigger, keyboard: event.detail === 0 });
+                if (!rowMenuAvailable || isDeleting) return;
+                openRowActions(chat.id, event.currentTarget, event.detail === 0);
               }}
             >
               {isDeleting ? <span className="chat-row-actions-spinner" aria-hidden="true" /> :
                 <svg aria-hidden="true" focusable="false" width="19" height="19" viewBox="0 0 24 24" fill="currentColor">
                   <circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" />
                 </svg>}
-            </button> : <div className="chat-item-actions">
-              <button
-                type="button"
-                className="icon-btn-sm"
-                aria-label={`「${chat.title}」の名前を変更`}
-                title="名前を変更"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  beginRename(chat);
-                }}
-              >
-                <PencilIcon size={14} />
-              </button>
-              <button
-                type="button"
-                className={'icon-btn-sm' + (isDeleting ? '' : ' danger')}
-                aria-label={`「${chat.title}」を削除`}
-                aria-disabled={isDeleting || undefined}
-                aria-busy={isDeleting || undefined}
-                title={isDeleting ? '削除中…' : '削除'}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!isDeleting && window.confirm(`「${chat.title}」を削除しますか？`)) {
-                    onDeleteChat(chat.id, e.currentTarget);
-                  }
-                }}
-              >
-                {isDeleting ? <span className="chat-delete-spinner" aria-hidden="true" /> : <TrashIcon size={13} />}
-              </button>
-            </div>}
+            </button>
           </>
         )}
       </div>
@@ -823,43 +1008,82 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K"
       onClick={event => {
         event.currentTarget.focus({ preventScroll: true });
-        setSearchOpen(true);
+        onOpenHistory();
       }}>
       <span className="sidebar-nav-left"><SearchIcon size={17}/><span>履歴を検索</span></span>
+      {desktopLayout && <kbd className="sidebar-search-shortcut" aria-hidden="true">{historyShortcutLabel()}</kbd>}
     </button>
   );
   const settingsControl = (
     <button type="button" className="sidebar-avatar-btn" onClick={onOpenSettings}
       data-settings-focus-return={nativeDrawer ? 'mobile-drawer' : 'desktop'} aria-label="設定を開く"
       title={`設定：${user.displayName}${agyProfile?.accountLabel ? `（${agyProfile.accountLabel}）` : ''}`}>
-      <SettingsIcon size={17} />
+      {desktopLayout ? <span className="sidebar-profile-monogram" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="28" height="28" focusable="false" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" />
+          <text x="16" y="16" dy=".36em" textAnchor="middle">{accountInitials(user.displayName)}</text>
+        </svg>
+      </span> : <SettingsIcon size={17} />}
       <span className="sidebar-account-label truncate">{user.displayName}</span>
       <span className={`avatar-status-badge ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`} aria-hidden="true" />
     </button>
   );
+  const archiveControl = (
+    <button type="button" ref={archiveTrigger} className="sidebar-nav-btn sidebar-archive-button"
+      aria-haspopup="dialog" aria-label="アーカイブ済みのチャット"
+      onClick={event => {
+        event.currentTarget.focus({preventScroll:true});
+        setArchiveNotice(null);
+        setArchiveBatchOpen(false);
+        setArchiveOpen(true);
+      }}>
+      <ArchiveGlyph/><span>アーカイブ済みのチャット</span>
+    </button>
+  );
+  const activeChatsControl = (
+    <button type="button" className="sidebar-nav-btn sidebar-active-chats-button"
+      aria-haspopup="dialog" aria-label="進行中のチャット" onClick={event => {
+        event.currentTarget.focus({preventScroll:true});
+        setActiveChatsOpen(true);
+      }}>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.5"/><path d="M12 7v5h4" strokeLinecap="round"/>
+      </svg>
+      <span>進行中のチャット</span>
+      {indexedChats.length > 0 && <small className="count-tag">{indexedChats.length}</small>}
+    </button>
+  );
+  const libraryControl = (
+    <button type="button" className="sidebar-nav-btn sidebar-library-button"
+      aria-haspopup="dialog" aria-label="成果物ライブラリ" onClick={event => {
+        event.currentTarget.focus({preventScroll:true});
+        setLibraryOpen(true);
+      }}>
+      <FileIcon size={17}/><span>成果物ライブラリ</span>
+    </button>
+  );
+  const openFromExplore = (action: () => void) => {
+    onCloseMobile();
+    action();
+  };
   const closeDrawerIcon = <svg aria-hidden="true" focusable="false" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 9h14M5 15h8"/></svg>;
 
   return (
     <>
       {(nativeDrawer || openMobile) && <div className={`sidebar-backdrop${nativeDrawer ? ' sidebar-backdrop-native' : ''}`}
         data-open={openMobile} aria-hidden="true" onClick={onCloseMobile} />}
-      <aside ref={sidebarRef} id="main-sidebar" className={`sidebar ${openMobile ? 'open' : ''}${nativeDrawer ? ' sidebar-native-drawer' : ''}`} data-desktop-collapsed={desktopCollapsed} inert={nativeDrawer && !openMobile}>
+      <aside ref={sidebarRef} id="main-sidebar" aria-label="チャットのナビゲーション" className={`sidebar ${openMobile ? 'open' : ''}${nativeDrawer ? ' sidebar-native-drawer' : ''}`} data-desktop-collapsed={desktopCollapsed} inert={desktopLayout ? desktopCollapsed : nativeDrawer && !openMobile}>
         <div className="sidebar-top">
           <div className="sidebar-brand">
             <span className="brand-title">Antigravity</span>
           </div>
           <div className="row-actions">
-            <button type="button" className="circle-icon-btn desktop-sidebar-toggle"
-              onClick={() => setDesktopCollapsed(value => !value)} aria-controls={desktopContentsId}
-              aria-expanded={!desktopCollapsed}
-              aria-label={desktopCollapsed ? 'デスクトップのサイドバーを展開' : 'デスクトップのサイドバーを折りたたむ'}>
-              <SidebarPanelIcon size={18} />
-            </button>
             {openMobile && (
               <button
                 type="button"
                 className="circle-icon-btn mobile-only"
                 onClick={onCloseMobile}
+                data-mobile-drawer-close
                 aria-label="サイドバーを閉じる"
                 aria-controls="main-sidebar"
                 title="サイドバーを閉じる"
@@ -870,9 +1094,54 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           </div>
         </div>
 
-        {!nativeDrawer && <>{newChatControl}{searchControl}</>}
+        {!nativeDrawer && <>{newChatControl}{searchControl}{activeChatsControl}{archiveControl}{libraryControl}</>}
+        {nativeDrawer && <div className="sidebar-native-search-bar">{searchControl}</div>}
 
-        <div id={desktopContentsId} className="sidebar-scroll">
+        <div className="sidebar-scroll">
+          {nativeDrawer && <div className="sidebar-dot-preview">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.7" />
+              <circle cx="12" cy="12" r="4" fill="currentColor" />
+            </svg>
+            <span>Your dot</span>
+            <span className="sidebar-dot-badge">Coming soon</span>
+          </div>}
+          {nativeDrawer && <section className="sidebar-explore">
+            <button type="button" className="sidebar-nav-btn"
+              aria-expanded={exploreOpen} aria-controls={exploreOpen ? exploreId : undefined}
+              onClick={() => setExploreOpen(open => !open)}>
+              <SparklesIcon size={17}/><span>機能を探す</span><ChevronIcon size={14} dir={exploreOpen ? 'up' : 'down'}/>
+            </button>
+            {exploreOpen && <div id={exploreId} className="sidebar-explore-content">
+              <button type="button" className="sidebar-nav-btn" onClick={() => openFromExplore(onOpenProjects)}>
+                <FolderIcon size={17}/><span>プロジェクト</span>
+              </button>
+              <button type="button" className="sidebar-nav-btn" onClick={() => openFromExplore(onOpenSkills)}>
+                <SparklesIcon size={17}/><span>スキル管理</span>
+              </button>
+              {onOpenMcp && <button type="button" className="sidebar-nav-btn" onClick={() => openFromExplore(onOpenMcp)}>
+                <PlugIcon size={17}/><span>MCP管理</span>
+              </button>}
+              {activeChatsControl}
+              {archiveControl}
+              {libraryControl}
+            </div>}
+          </section>}
+          {!archiveOpen && archiveNotice && <p className="sidebar-archive-notice muted-xs" role={archiveNotice.failed ? 'alert' : 'status'}>{archiveNotice.text}</p>}
+          {!pinnedOpen && pinNotice && <p className="sidebar-archive-notice muted-xs" role={pinNotice.failed ? 'alert' : 'status'}>{pinNotice.text}</p>}
+          {pinnedChats.length > 0 && <section className="sidebar-section chat-group sidebar-pinned-chats" aria-labelledby="sidebar-pinned-label">
+            <header>
+              <h2 id="sidebar-pinned-label" className="chat-group-label"><PushpinIcon size={15} /> ピン留め</h2>
+              {pinnedChats.length > 2 && <button ref={pinnedViewTrigger} type="button" className="btn btn-ghost btn-xs"
+                aria-label={`ピン留めをすべて表示（${pinnedChats.length}件）`} aria-haspopup="dialog"
+                onClick={event => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  setPinNotice(null);
+                  setPinnedOpen(true);
+                }}>すべて {pinnedChats.length}件</button>}
+            </header>
+            {pinnedPreview.map(renderChat)}
+          </section>}
           {recentChats.length > 0 && (
             <section className="sidebar-section chat-group sidebar-recent-chats" aria-labelledby="sidebar-recent-label">
               <h2 id="sidebar-recent-label" className="chat-group-label">最近のチャット</h2>
@@ -950,7 +1219,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                       }}
                       title={`"${p.name}" で新規チャットを開始`}
                     >
-                      <FolderIcon size={15} />
+                      <ProjectBadge className="sidebar-project-badge" appearance={p.appearance} size={15}/>
                       <span className="truncate">{p.name}</span>
                       {p.files.length > 0 && <span className="count-tag">{p.files.length}</span>}
                     </button>
@@ -969,9 +1238,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           </div>
 
           <div className="sidebar-section">
-            {chats.length === 0 ? (
+            {recentChats.length === 0 && pinnedChats.length === 0 ? (
               <div className="muted-xs" style={{ padding: '8px 10px' }}>
-                履歴はまだありません
+                {archivedChats.length ? '通常の履歴はありません' : '履歴はまだありません'}
               </div>
             ) : (
               groupedChats.map((group) => (
@@ -985,13 +1254,64 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
         </div>
 
         <div className="sidebar-footer">
-          {nativeDrawer ? <>{newChatControl}<div className="sidebar-native-utilities">{searchControl}{settingsControl}</div></> : settingsControl}
+          {nativeDrawer ? <>{newChatControl}<div className="sidebar-native-utilities">{settingsControl}</div></> : settingsControl}
         </div>
       </aside>
+      {libraryOpen && <ArtifactLibraryDialog key={user.id} ownerId={user.id} onClose={() => setLibraryOpen(false)}
+        onOpen={artifact => {
+          if (artifact.userId !== user.id) return;
+          setLibraryOpen(false);
+          onCloseMobile();
+          onOpenArtifact(artifact);
+        }}/>}
+      {activeChatsOpen && <ActiveChatList chats={indexedChats} connection={connection}
+        onClose={() => setActiveChatsOpen(false)} onSelect={id => {
+          setActiveChatsOpen(false);
+          onSelectChat(id);
+          onCloseMobile();
+        }}/>}
+      {pinnedOpen && <PinnedChatDialog
+        chats={pinnedChats} busy={pinBusy} notice={pinNotice} onClose={closePinnedDialog}
+        onOpen={chatId => { setPinnedOpen(false); onSelectChat(chatId); onCloseMobile(); }}
+        onUnpin={chat => updatePin(chat, false)} />}
+      {archiveOpen && <ModalDialog label={archiveBatchOpen ? 'まとめてアーカイブ' : 'アーカイブ済みのチャット'}
+        size="modal-lg" onClose={closeArchive}>
+        {archiveBatchOpen ? <BatchArchivePanel chats={archiveCandidates} onBack={closeArchive}
+          onArchive={updateArchiveBatch}/> : <>
+        <div className="modal-head">
+          <h3 ref={archiveHeading} tabIndex={-1}>アーカイブ済みのチャット</h3>
+          <button type="button" className="icon-btn" aria-label="閉じる" onClick={() => setArchiveOpen(false)}><CloseIcon size={18}/></button>
+        </div>
+        <div className="modal-body sidebar-archive">
+          <p className="muted-sm">非表示にしたチャットです。内容や実行中の処理は変わりません。履歴検索からも開けます。</p>
+          <button type="button" className="btn btn-secondary sidebar-archive-batch-trigger"
+            disabled={!archiveCandidates.length || Boolean(archiveBusy)} onClick={() => setArchiveBatchOpen(true)}>まとめてアーカイブ</button>
+          {archiveNotice && <p className="muted-xs" role={archiveNotice.failed ? 'alert' : 'status'}>{archiveNotice.text}</p>}
+          {!archivedChats.length ? <p className="muted-sm">アーカイブ済みのチャットはありません。</p> : <ul>
+            {archivedChats.map(chat => <li key={chat.id}>
+              <button type="button" className="sidebar-archive-open" onClick={() => {
+                setArchiveOpen(false);
+                onSelectChat(chat.id);
+                onCloseMobile();
+              }}>
+                <span className="truncate">{chat.title}</span>
+                {chat.projectId && <small className="muted-xs truncate">{projectById.get(chat.projectId)?.name}</small>}
+              </button>
+              <button type="button" className="btn btn-secondary"
+                aria-label={`「${chat.title}」を履歴に戻す`} disabled={Boolean(archiveBusy)} onClick={() => {
+                  archiveHeading.current?.focus({preventScroll:true});
+                  void updateArchive(chat, false);
+                }}>履歴に戻す</button>
+            </li>)}
+          </ul>}
+        </div>
+        </>}
+      </ModalDialog>}
       {actionsChat && chatActions && <dialog
         id={chatActionsId}
         ref={actionsDialogRef}
         className={`chat-row-actions-dialog${chatActions.preview ? ' chat-row-actions-preview-dialog' : ''}`}
+        data-desktop={desktopLayout || undefined}
         aria-label={`「${actionsChat.title}」の操作`}
         onCancel={event => { event.preventDefault(); dismissChatActions(); }}
         onPointerDown={event => { actionsBackdropPress.current = event.currentTarget === event.target; }}
@@ -1011,9 +1331,31 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             }}>
               <span>名前を変更</span><PencilIcon size={17} />
             </button>
+            {!actionsChat.archivedAt && <button type="button"
+              aria-label={actionsChat.pinnedAt == null ? `「${actionsChat.title}」をピン留め` : `「${actionsChat.title}」のピン留めを解除`}
+              disabled={pinBusy} onClick={() => {
+                if (closingActions.current === actionsDialogRef.current || !chatActions.trigger.isConnected || pinRequest.current) return;
+                closeChatActions(false);
+                focusHistoryFallback();
+                void updatePin(actionsChat, actionsChat.pinnedAt == null);
+              }}>
+              <span>{actionsChat.pinnedAt == null ? 'ピン留め' : 'ピン留めを解除'}</span><PushpinIcon />
+            </button>}
+            <button type="button" aria-label={actionsChat.archivedAt
+              ? `「${actionsChat.title}」を履歴に戻す`
+              : `「${actionsChat.title}」をアーカイブ`}
+              disabled={Boolean(archiveBusy)} onClick={() => {
+                if (closingActions.current === actionsDialogRef.current || !chatActions.trigger.isConnected) return;
+                const archived = !actionsChat.archivedAt;
+                closeChatActions(false);
+                (archiveTrigger.current ?? sidebarRef.current?.querySelector('button'))?.focus({preventScroll:true});
+                void updateArchive(actionsChat, archived);
+              }}>
+              <span>{actionsChat.archivedAt ? '履歴に戻す' : 'アーカイブ'}</span><ArchiveGlyph/>
+            </button>
             <button type="button" className="chat-row-actions-delete" aria-label={`「${actionsChat.title}」を削除`} onClick={() => {
               if (closingActions.current === actionsDialogRef.current || pendingChatDeletionIds.has(actionsChat.id) || !chatActions.trigger.isConnected) return;
-              if (!window.confirm(`「${actionsChat.title}」を削除しますか？`)) return;
+              if (!confirmConversationDelete(actionsChat.title)) return;
               closeChatActions();
               onDeleteChat(actionsChat.id, chatActions.trigger);
             }}>
@@ -1023,12 +1365,12 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
         </div>
       </dialog>}
       {searchOpen && <HistorySearchDialog key={user.id} chats={chats} deletedChatIds={deletedChatIds} activeChatId={activeChatId} nativeDrawer={nativeDrawer}
-        onClose={() => setSearchOpen(false)} onSelect={chatId => {
-          setSearchOpen(false);
+        onClose={onCloseHistory} onSelect={chatId => {
+          onCloseHistory();
           onSelectChat(chatId);
           onCloseMobile();
           if (openMobile) window.requestAnimationFrame(() => {
-            document.querySelector<HTMLButtonElement>('.header-bar [aria-controls="main-sidebar"]')?.focus({ preventScroll: true });
+            document.querySelector<HTMLButtonElement>('.header-bar .mobile-only[aria-controls="main-sidebar"]')?.focus({ preventScroll: true });
           });
         }}/> }
     </>

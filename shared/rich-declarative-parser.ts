@@ -15,14 +15,14 @@ export const DECLARATIVE_UI_NODE_TYPES = new Set<RichNode['type']>([
   // Display (19)
   'text', 'caption', 'note', 'quote', 'emphasis', 'heading', 'markdown', 'icon', 'badge', 'status',
   'stat', 'kpi_card', 'progress', 'list', 'checklist', 'steps', 'timeline', 'data_table', 'source_attribution',
-  // Diagram (3)
-  'mermaid', 'svg_scene', 'node_edge_diagram',
+  // Diagram (4)
+  'map', 'plot_3d', 'mermaid', 'svg_scene', 'node_edge_diagram',
   // Chart (1)
   'chart',
-  // Control (18)
+  // Control (20)
   'button', 'clickable', 'selectable_card', 'text_input', 'textarea', 'number_input', 'slider',
-  'checkbox', 'toggle', 'radio_group', 'select', 'segmented', 'date_input', 'tabs', 'collapsible',
-  'popover', 'tooltip', 'form',
+  'checkbox', 'toggle', 'radio_group', 'select', 'segmented', 'date_input', 'time_input', 'tabs', 'collapsible',
+  'popover', 'tooltip', 'form', 'timer', 'flashcard',
   // Media & Document (5)
   'editable_draft', 'code_block', 'diff_block', 'math_block', 'media_asset',
 ]);
@@ -55,8 +55,8 @@ const ACTION_ARRAY_PROPS = new Set([
 const RICH_VALUE_PROPS = new Set([
   'title', 'subtitle', 'summary', 'label', 'content', 'value', 'unit', 'delta', 'deltaTone',
   'missingReason', 'asOf', 'fetchedAt', 'max', 'min', 'step', 'items', 'rows',
-  'code', 'tex', 'nodes', 'edges', 'categories', 'options', 'oldText', 'newText',
-  'artifactId', 'alt', 'caption', 'ariaLabel', 'badge',
+  'code', 'tex', 'markers', 'points', 'segments', 'nodes', 'edges', 'categories', 'options', 'oldText', 'newText',
+  'artifactId', 'alt', 'caption', 'ariaLabel', 'badge', 'durationSeconds', 'front', 'back', 'hint',
 ]);
 
 type DeclarativeMemoPreview = { label: string; placeholder?: string; count?: string; embedded?: true };
@@ -928,10 +928,10 @@ export function parseDeclarativeUiBlock(raw: string): ParseDeclarativeUiResult |
     const chartStreamKey = ast.attrs.streamKey;
     if (chartStreamKey !== undefined) {
       if (ast.tagName !== 'ui:chart' || typeof chartStreamKey !== 'string'
-        || !/^[A-Za-z0-9_-]{1,64}$/.test(chartStreamKey)
-        || !['bar', 'pie', 'donut'].includes(String(ast.attrs.chartType))
+        || chartStreamKey.length < 1 || chartStreamKey.length > 64 || /[^A-Za-z0-9_-]/.test(chartStreamKey)
+        || typeof ast.attrs.chartType !== 'string' || !['bar', 'line', 'pie', 'donut'].includes(ast.attrs.chartType)
         || ast.children.length > 0) {
-        return { ok: false, error: 'streamKey requires a standalone bar, pie or donut snapshot' };
+        return { ok: false, error: 'streamKey requires a standalone bar, line, pie or donut snapshot' };
       }
       delete ast.attrs.streamKey;
     }

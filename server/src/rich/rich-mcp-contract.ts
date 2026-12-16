@@ -174,12 +174,21 @@ export const RICH_NODE_SPECS = {
     category: 'display',
     props: {
       columns: 'RichTableColumn[]', rows: 'RV<Record<str,prim|RichCellObject>[]>',
-      sortable: 'bool?', searchable: 'bool?', pageSize: 'num?', selectedRowBind: 'str?', onRowSelect: 'StateAct[]?',
+      sortable: 'bool?', searchable: 'bool?', pageSize: 'num?', compareBy: 'str?(one field with unique string or safe integer IDs)', selectedRowBind: 'str?', onRowSelect: 'StateAct[]?',
     },
   },
   source_attribution: { category: 'display', props: { sourceIds: 'str[]?', compact: 'bool?' } },
 
   // Diagram
+  map: { category: 'diagram', props: {
+    markers: 'RV<{label:str,lat:num,lng:num,category?:str}[]>(1..64)',
+    title: 'RV<str>?', route: 'bool?(straight lines only)', selectedPointBind: 'str?(index)', onPointSelect: 'StateAct[]?',
+  } },
+  plot_3d: { category: 'diagram', props: {
+    points: 'RV<{x:num,y:num,z:num,label?:str}[]>(1..128, |coordinate| <= 1e9)',
+    segments: 'RV<{from:num,to:num}[]>?(0..256, distinct zero-based indices)',
+    title: 'RV<str>?', selectedPointBind: 'str?(numeric index)', onPointSelect: 'StateAct[]?',
+  } },
   mermaid: { category: 'diagram', props: { code: 'RV<str>(strict)', zoomable: 'bool?' } },
   svg_scene: {
     category: 'diagram',
@@ -229,11 +238,14 @@ export const RICH_NODE_SPECS = {
   select: { category: 'control', props: OPTION_CONTROL_PROPS },
   segmented: { category: 'control', props: OPTION_CONTROL_PROPS },
   date_input: { category: 'control', props: { bind: 'str', label: 'RV<str>?', min: 'str?', max: 'str?', onChange: 'StateAct[]?' } },
+  time_input: { category: 'control', props: { bind: 'str (declared HH:mm or empty string)', label: 'RV<str>?', onChange: 'StateAct[]?' } },
   tabs: { category: 'control', props: { bind: 'str?', items: 'RichTabItem[]' } },
   collapsible: { category: 'control', props: { title: 'RV<str>', bind: 'str?', defaultOpen: 'bool?', children: 'Node[]' } },
   popover: { category: 'control', props: { trigger: 'Node', content: 'RV<str>|Node[]' } },
   tooltip: { category: 'control', props: { trigger: 'Node', content: 'RV<str>|Node[]' } },
   form: { category: 'control', props: { onSubmit: '[Action,...Action[]]', children: 'Node[]' } },
+  timer: { category: 'control', props: { durationSeconds: 'RV<num>(integer 1..86400, starts only by user action, local only)', label: 'RV<str>?', completedBind: 'str?(declared boolean; no external action)' } },
+  flashcard: { category: 'control', props: { front: 'RV<str>(plain text)', back: 'RV<str>(plain text)', hint: 'RV<str>?' } },
 
   // Media & document
   editable_draft: {
@@ -340,6 +352,9 @@ export const RICH_CAPABILITIES_CONTRACT = {
     operators: ['+', '-', '*', '/', '%', '===', '!==', '<', '<=', '>', '>=', '&&', '||', '!', '?:', '??'],
     memberAccess: 'dot and bracket lookup on plain objects/arrays only (prototype properties forbidden)',
     bind: 'state key string (must exist in document.state)',
+    clockOffset: 'clockOffset(HH:mm, integer minutes −10080..10080) → HH:mm with a (+1d)/(-1d) day offset when needed; invalid input returns null. No date, timezone, or clock access.',
+    histogram: 'histogram(values,bins) or histogram(values,bins,min,max) accepts up to 200 finite numbers or nulls and 2–20 bins. Returns {status,rows,included,missing,outside}; each bin is [low,high), with the last upper edge included. Invalid input returns null. No data access.',
+    allocateWhole: 'allocateWhole(total,weights) returns integer allocations in input order with sum equal to total, or null for invalid input. Non-negative safe integers only, 1–20 weights, at least one positive. Largest remainder; ties use input order. Calculation only.',
   },
   nestedTypes: RICH_NESTED_TYPES,
   nodeContracts: derivedNodeContracts,

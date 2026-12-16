@@ -88,7 +88,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         // must be readable without covering the controls or the transcript.
         const header = page.locator('.header-bar');
         const badge = header.locator('.sync-badge[role="status"]');
-        const quota = header.locator('.quota-anchor .pill-btn');
+        const quota = header.locator('.header-ios-new-chat');
         const transcript = page.locator('.messages-scroll');
         await expect(badge).toBeVisible();
         await expect(badge).toHaveCSS('pointer-events', 'none');
@@ -647,9 +647,11 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
       // 9. Quota popover, Skills modal, MCP modal, Settings modal (on representative tightest & widest viewports)
       if (vp.width === 375 || vp.width === 1280 || vp.width === 1920) {
         // Quota popover
-        const quotaTrigger = page.locator('.chat-shell-header .quota-anchor .pill-btn');
+        const quotaTrigger = page.locator(isIphoneProject
+          ? '.chat-shell-header .header-chat-tools-trigger' : '.chat-shell-header .quota-anchor .pill-btn');
         const quotaPanel = page.getByRole('dialog', { name: '利用枠とアカウント状態' });
         await quotaTrigger.click();
+        if (isIphoneProject) await page.getByTitle('利用枠を表示').tap();
         await expect(quotaPanel).toBeVisible();
         const panel = (await quotaPanel.boundingBox())!;
         const trigger = (await quotaTrigger.boundingBox())!;
@@ -658,7 +660,9 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         expect(panel.y).toBeGreaterThanOrEqual(trigger.y + trigger.height - 1);
         expect(panel.y + panel.height).toBeLessThanOrEqual(vp.height + 1);
         await assertNoLayoutViolations(page, { screen: 'quota-popover', viewport: vpLabel });
-        await quotaTrigger.click();
+        if (isIphoneProject) await quotaPanel.getByRole('button', { name: '閉じる', exact: true }).tap();
+        else await quotaTrigger.click();
+        await expect(quotaPanel).toBeHidden();
 
         // Mobile sidebar drawer on iPhone
         if (isIphoneProject) {

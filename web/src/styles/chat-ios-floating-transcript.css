@@ -10,11 +10,11 @@
     > .chat-shell-header {
       /* Softly cover just the very top (including its safe area), rather than
          painting an opaque bar behind the otherwise independent controls. */
-      background: linear-gradient(
+      background: var(--ios-transcript-header-face, linear-gradient(
         to bottom,
         var(--ios-canvas) env(safe-area-inset-top, 0px),
         transparent calc(env(safe-area-inset-top, 0px) + 28px)
-      );
+      ));
       pointer-events: none;
     }
 

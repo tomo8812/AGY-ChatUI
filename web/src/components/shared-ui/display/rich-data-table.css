@@ -189,3 +189,62 @@ th[aria-sort] .rich-table-sort-icon,
   margin-block-start: 2px;
   color: var(--text-secondary);
 }
+
+.rich-table-compare-mark {
+  inline-size: 56px;
+  text-align: center;
+}
+.rich-table-compare-pick {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 44px;
+  min-block-size: 44px;
+  margin: -5px;
+}
+.rich-table-comparison {
+  margin-block-start: 12px;
+  padding: 10px;
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-surface);
+}
+.rich-table-comparison-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.rich-table-comparison-controls button,.rich-table-differences {
+  min-block-size: 44px;
+}
+.rich-table-differences {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.rich-table-comparison-scroll {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.rich-table-comparison-scroll table {
+  border-collapse: collapse;
+  inline-size: 100%;
+  font-size: 13px;
+}
+.rich-table-comparison-scroll :is(th,td) {
+  min-inline-size: 7rem;
+  padding: 8px;
+  text-align: start;
+  vertical-align: top;
+  border-block-end: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.rich-table-comparison-scroll :is(thead,th[scope=row]) { background: var(--bg-subtle); }
+.rich-table-comparison-scroll thead th button { min-block-size: 44px; min-inline-size: 44px; }
+.rich-table-comparison-scroll :focus-visible { outline-offset: -1px; }

@@ -5,6 +5,9 @@ import { CheckIcon, ChevronIcon } from './Icons';
 import './account-controls.css';
 import './model-sheet-ios.css';
 
+/** The desktop header and the composer open a single native-options picker. */
+export const DesktopModelSlot = React.createContext<HTMLElement | null>(null);
+
 interface EffortBarProps {
   options: AcpSelectOption[];
   value: string;
@@ -126,6 +129,9 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   const nativePhone = !isDesktop && typeof document !== 'undefined' &&
     document.documentElement.dataset.deviceClass === 'mobile-touch';
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const headerRef = useRef<HTMLButtonElement>(null);
+  const headerSlot = React.useContext(DesktopModelSlot);
+  const [fromHeader, setFromHeader] = useState(false);
   const trackRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -196,19 +202,8 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         ? 1
         : previewIndex / maxIndex;
 
-  useEffect(() => {
-    if (!requestedModel) return;
-    if (visibleChangeError) {
-      setRequestedModel(null);
-    } else if (!configuring && !modelIsSavedOnly && selectedModelId === requestedModel && optionsModelId === requestedModel) {
-      // Options from the acknowledged model can explicitly have no slider.
-      setRequestedModel(null);
-      if (open && hasEffortOptions) setView('effort');
-    }
-  }, [requestedModel, visibleChangeError, selectedModelId, optionsModelId, modelIsSavedOnly, hasEffortOptions, configuring, open]);
-
   const updatePcPosition = useCallback(() => {
-    const trigger = triggerRef.current;
+    const trigger = (fromHeader && headerRef.current) || triggerRef.current;
     const panel = panelRef.current;
     if (!trigger || !panel) return;
     const viewport = window.visualViewport;
@@ -226,7 +221,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     const desiredHeight = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
     const above = aboveRoom >= desiredHeight || aboveRoom >= belowRoom;
     const width = Math.max(1, Math.min(268, r - l));
-    const left = Math.max(l, Math.min(anchor.right - width, r - width));
+    const left = Math.max(l, Math.min(fromHeader ? anchor.left : anchor.right - width, r - width));
     const px = (value: number) => `${Math.round(value)}px`;
     panel.style.setProperty('--effort-anchor-x', px(left));
     panel.style.setProperty('--effort-anchor-width', px(width));
@@ -235,7 +230,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     panel.style.setProperty('--effort-anchor-height', px(above ? aboveRoom : belowRoom));
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && panel.contains(focused)) revealPickerControl(panel, focused);
-  }, []);
+  }, [fromHeader]);
 
   useLayoutEffect(() => {
     if (open && isDesktop) updatePcPosition();
@@ -245,10 +240,29 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     fullModelReturn.current = null;
     onOpenChange(false);
     if (!keepsComposer || document.activeElement !== retainedComposer) {
-      triggerRef.current?.focus({ preventScroll: true });
+      ((fromHeader && headerRef.current) || triggerRef.current)?.focus({ preventScroll: true });
     }
     setRetainedComposer(null);
-  }, [keepsComposer, onOpenChange, retainedComposer]);
+  }, [keepsComposer, onOpenChange, retainedComposer, fromHeader]);
+
+  useEffect(() => {
+    if (!requestedModel) return;
+    if (visibleChangeError) {
+      setRequestedModel(null);
+    } else if (!configuring && !modelIsSavedOnly && selectedModelId === requestedModel && optionsModelId === requestedModel) {
+      // Options from the acknowledged model can explicitly have no slider.
+      setRequestedModel(null);
+      if (open && fromHeader) dismiss();
+      else if (open && hasEffortOptions) setView('effort');
+    }
+  }, [requestedModel, visibleChangeError, selectedModelId, optionsModelId, modelIsSavedOnly, hasEffortOptions, configuring, open, fromHeader, dismiss]);
+
+  useLayoutEffect(() => {
+    if (open && fromHeader && (!isDesktop || !headerSlot || !canSwitchModel)) {
+      onOpenChange(false);
+      if (headerSlot) triggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, fromHeader, isDesktop, headerSlot, canSwitchModel, onOpenChange]);
 
   const completeMobileSheet = (event: React.MouseEvent<HTMLButtonElement>) => {
     const sheet = panelRef.current;
@@ -307,6 +321,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     if (!open) {
       fullModelReturn.current = null;
       setRetainedComposer(null);
+      setFromHeader(false);
       setDragRatio(null);
       setView(hasEffortOptions ? 'effort' : 'model');
       activePointerIdRef.current = null;
@@ -319,7 +334,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
       if (keepsComposer && (composerComposingRef?.current || e.isComposing || e.keyCode === 229)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (view === 'model' && hasEffortOptions) {
+        if (view === 'model' && hasEffortOptions && !(isDesktop && fromHeader)) {
           setView('effort');
         } else {
           dismiss();
@@ -352,7 +367,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
       viewport?.removeEventListener('resize', onResize);
       viewport?.removeEventListener('scroll', onResize);
     };
-  }, [composerComposingRef, open, view, hasEffortOptions, isDesktop, keepsComposer, updatePcPosition, dismiss]);
+  }, [composerComposingRef, open, view, hasEffortOptions, isDesktop, fromHeader, keepsComposer, updatePcPosition, dismiss]);
 
   useLayoutEffect(() => {
     if (!open || keepsComposer) return;
@@ -614,6 +629,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               onClick={() => {
                 if (interactionDisabled) return;
                 if (!isSelected) void change('model', opt.value);
+                else if (fromHeader) dismiss();
                 else if (hasEffortOptions) setView('effort');
               }}
             >
@@ -796,10 +812,26 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
 
   return (
     <>
+      {isDesktop && canSwitchModel && headerSlot && createPortal(
+        <button ref={headerRef} className="header-model-trigger" type="button" disabled={disabled} aria-disabled={configuring || undefined}
+          aria-haspopup="dialog" aria-expanded={open && fromHeader} aria-label={'モデルを切り替え: ' + modelDisplayName}
+          title={scopeLabel ? scopeLabel + ': ' + modelDisplayName : modelDisplayName}
+          onClick={() => {
+            if (interactionDisabled) return;
+            setFromHeader(true);
+            setView('model');
+            onOpenChange(true);
+          }}>
+          <span className="truncate">{modelName}</span>
+          {modelIsSavedOnly && <small>未確認</small>}
+          <ChevronIcon size={15} dir={open && fromHeader ? 'up' : 'down'} />
+        </button>,
+        headerSlot,
+      )}
       <button
         ref={triggerRef}
         type="button"
-        className={`effort-trigger-btn ${open ? 'active' : ''}`}
+        className={`effort-trigger-btn ${open && !(isDesktop && fromHeader) ? 'active' : ''}`}
         onPointerDown={event => {
           touchComposer.current = null;
           if (!open && event.pointerType === 'touch' && event.isPrimary && canRetainComposer &&
@@ -818,6 +850,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               retiringTimer.current = null;
               setRetiringSheet(null);
             }
+            setFromHeader(false);
             const owner = touchComposer.current;
             setRetainedComposer(!open && event.detail > 0 && ownsVisiblePhoneKeyboard(owner) ? owner : null);
             setView(pendingChange?.kind === 'model' || !hasEffortOptions ? 'model' : 'effort');
@@ -826,7 +859,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
           touchComposer.current = null;
         }}
         disabled={disabled || !canOpen}
-        aria-expanded={canOpen ? open : undefined}
+        aria-expanded={canOpen ? open && !(isDesktop && fromHeader) : undefined}
         aria-haspopup={canOpen ? 'dialog' : undefined}
         aria-busy={configuring || undefined}
         aria-label={triggerText}
@@ -841,7 +874,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         ) : (
           <span className="effort-trigger-level"><span className="effort-level-prefix">思考: </span>{committedLabel}</span>
         ))}
-        {canOpen && <ChevronIcon size={12} dir={open ? 'up' : 'down'} className="effort-level-chevron" />}
+        {canOpen && <ChevronIcon size={12} dir={open && !(isDesktop && fromHeader) ? 'up' : 'down'} className="effort-level-chevron" />}
       </button>
 
       {overlayNode}

@@ -28,6 +28,7 @@ export function ReturnToLatestButton({ onClick }: { onClick: () => void }) {
     if (!button || !dock || !scroller) return;
     const document = button.ownerDocument;
     const root = document.documentElement;
+    const pane = dock.closest<HTMLElement>('main.main-pane');
     let lastSafe: Placement | undefined;
     let controls: Map<Element | null, Element[]> | null = null;
     const collectControls = () => {
@@ -46,6 +47,10 @@ export function ReturnToLatestButton({ onClick }: { onClick: () => void }) {
         button.removeAttribute('data-jump-placement');
         return;
       }
+      // A drawer can temporarily make the whole transcript inert while a
+      // streamed control arrives. Do not choose a slot with those controls
+      // excluded; recheck against their actual positions when input returns.
+      if (pane?.inert) return;
       const outer = dock.getBoundingClientRect();
       const visible = scroller.getBoundingClientRect();
       const width = button.offsetWidth;
@@ -118,6 +123,7 @@ export function ReturnToLatestButton({ onClick }: { onClick: () => void }) {
     if (rail) observer.observe(rail);
     const mutations = new MutationObserver(()=>{controls=null;update();});
     if (rail) mutations.observe(rail, { childList:true, subtree:true });
+    if (pane) mutations.observe(pane, { attributes: true, attributeFilter: ['inert'] });
     return () => {
       scroller.removeEventListener('scroll',update);
       observer.disconnect();

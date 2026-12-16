@@ -8,10 +8,42 @@ import { validateRichDocument } from '../src/rich/rich-validator.js';
 import { RICH_ALL_NODE_TYPES } from '../src/rich/rich-mcp-contract.js';
 
 describe('Declarative Interactive UI Parser & Streaming Splitter', () => {
-  it('supports all 56 canonical RichNode types', () => {
-    expect(DECLARATIVE_UI_NODE_TYPES.size).toBe(56);
+  it('supports all 61 canonical RichNode types', () => {
+    expect(DECLARATIVE_UI_NODE_TYPES.size).toBe(61);
     for (const type of RICH_ALL_NODE_TYPES) {
       expect(DECLARATIVE_UI_NODE_TYPES.has(type), `Missing node type ${type}`).toBe(true);
+    }
+  });
+
+  it('validates scoped and literal countdowns and plain-text flashcards', () => {
+    const valid = [
+      '<ui:timer durationSeconds={150} label="抽出時間" />',
+      '<ui state={{preset:900}}><ui:timer durationSeconds={$state.preset} /></ui>',
+      '<ui:flashcard front="猫" back="Cat" hint="ペット" />',
+      '<ui state={{word:"cat"}}><ui:flashcard front="猫" back={$state.word} /></ui>',
+    ];
+    const invalid = [
+      '<ui:timer />',
+      '<ui:timer durationSeconds={0} />',
+      '<ui:timer durationSeconds={86401} />',
+      '<ui:timer durationSeconds={30.5} />',
+      '<ui:timer durationSeconds="30" />',
+      '<ui state={{preset:0}}><ui:timer durationSeconds={$state.preset} /></ui>',
+      '<ui:flashcard front="猫" />',
+      '<ui:flashcard front="猫" back={2} />',
+      '<ui:flashcard front="   " back="Cat" />',
+    ];
+    for (const raw of valid) {
+      const parsed = parseDeclarativeUiBlock(raw);
+      expect(parsed.ok, raw).toBe(true);
+      if (parsed.ok) {
+        const validated = validateRichDocument(parsed.document);
+        expect(validated.valid, JSON.stringify(validated.issues)).toBe(true);
+      }
+    }
+    for (const raw of invalid) {
+      const parsed = parseDeclarativeUiBlock(raw);
+      if (parsed.ok) expect(validateRichDocument(parsed.document).valid, raw).toBe(false);
     }
   });
 
@@ -178,6 +210,54 @@ graph LR
       expect(parts.filter(seg => seg.kind === 'ui_invalid')).toHaveLength(1);
       expect(parts.some(seg => seg.kind === 'markdown' && seg.text.includes('本文はそのまま。'))).toBe(true);
     }
+  });
+
+  it('groups successive complete line snapshots with stable independent series and validates each revision', () => {
+    const first = '<ui:chart chartType="line" streamKey="support" title="日次CSAT" categories={["月", "火"]} ' +
+      'series={[{key:"ja",label:"日本語",data:[73,81]},{key:"en",label:"英語",data:[79,null]}]} />';
+    const update = first.replace('"火"]', '"火", "水"]').replace('[73,81]', '[73,81,90]').replace('[79,null]', '[79,null,92]');
+    const invalid = update.replace('[73,81,90]', '[73,"untrusted",90]');
+    const partial = update.slice(0, -5);
+    const foreignType = update.replace('chartType="line"', 'chartType="bar"');
+    const unkeyed = update.replace('streamKey="support" ', '');
+    const pending = splitMarkdownWithDeclarativeUi([first, partial].join('\n'), { isStreaming: true });
+    expect(pending.filter(seg => seg.kind === 'ui')).toMatchObject([
+      { key: 'stream-chart-support', chartRevisions: [{ root: { chartType: 'line', categories: ['月', '火'] } }] },
+    ]);
+    expect(pending.at(-1)?.kind).toBe('ui_pending');
+
+    for (const isStreaming of [true, false]) {
+      const parts = splitMarkdownWithDeclarativeUi([first, '経過はこの位置で更新します。', update, invalid, foreignType, unkeyed].join('\n'), { isStreaming });
+      const [firstChart, independent] = parts.filter(seg => seg.kind === 'ui');
+      expect(firstChart.key).toBe('stream-chart-support');
+      expect(firstChart.chartRevisions?.map(doc => validateRichDocument(doc).valid)).toEqual([true, true, false]);
+      const latestValid = firstChart.chartRevisions?.filter(doc => validateRichDocument(doc).valid).at(-1);
+      expect(latestValid?.root).toMatchObject({ chartType: 'line', categories: ['月', '火', '水'],
+        series: [{ key: 'ja', data: [73, 81, 90] }, { key: 'en', data: [79, null, 92] }] });
+      expect(latestValid?.root).not.toHaveProperty('streamKey');
+      expect(parts.filter(seg => seg.kind === 'ui_invalid')).toMatchObject([{ error: 'Chart type changed in a snapshot' }]);
+      expect(parts.some(seg => seg.kind === 'markdown' && seg.text.includes('経過はこの位置で更新します。'))).toBe(true);
+      expect(independent.chartRevisions).toBeUndefined();
+      const separateTurn = splitMarkdownWithDeclarativeUi(foreignType, { isStreaming });
+      expect(separateTurn).toMatchObject([{ kind: 'ui', chartRevisions: [{ root: { chartType: 'bar' } }] }]);
+    }
+  });
+
+  it('requires a standalone supported chart and an exact bounded token for a revision key', () => {
+    const base = '<ui:chart chartType="line" streamKey="daily-satisfaction" series={[{key:"a",data:[1]}]} />';
+    expect(parseDeclarativeUiBlock(base)).toMatchObject({ ok: true, chartStreamKey: 'daily-satisfaction' });
+    for (const raw of [
+      base.replace('"daily-satisfaction"', '"daily satisfaction"'),
+      base.replace('"daily-satisfaction"', '"daily-satisfaction\n"'),
+      base.replace('"daily-satisfaction"', '"' + 'a'.repeat(65) + '"'),
+      base.replace('"daily-satisfaction"', '{["daily-satisfaction"]}'),
+      base.replace('chartType="line"', 'chartType={["line"]}'),
+      base.replace('chartType="line"', 'chartType="area"'),
+      base.replace('/>', '><ui:text>child</ui:text></ui:chart>'),
+      '<ui:badge streamKey="daily-satisfaction" label="not a chart" />',
+    ]) expect(parseDeclarativeUiBlock(raw), raw).toMatchObject({ ok: false });
+    const scoped = parseDeclarativeUiBlock('<ui>' + base + '</ui>');
+    if (scoped.ok) expect(scoped.chartStreamKey).toBeUndefined();
   });
 
   it('holds only incomplete trailing UI tag as ui_pending while streaming and degrades to ui_invalid at EOF', () => {

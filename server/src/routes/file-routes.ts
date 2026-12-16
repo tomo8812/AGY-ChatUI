@@ -10,6 +10,7 @@ import { HTML_SANDBOX_CSP, injectSandboxZoomBridge } from '../files/sandbox-brid
 import { validateSafeFilename } from '../rich/rich-validator.js';
 import type { ArtifactRecord } from '../types.js';
 import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
+import { registerArtifactLibraryRoute } from './artifact-library.js';
 
 export { injectSandboxZoomBridge };
 
@@ -201,6 +202,7 @@ export async function servePinnedRevisionContent(params: {
 
 export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps): Promise<void> {
   const { config, db, artifactService } = deps;
+  registerArtifactLibraryRoute(app, deps);
 
   app.get('/api/chats/:chatId/workspace', async (req, reply) => {
     const session = requireAuth(req, reply, db);

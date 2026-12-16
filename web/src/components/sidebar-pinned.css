@@ -1,0 +1,38 @@
+.sidebar-pinned-chats header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.sidebar-pinned-chats header h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.sidebar-pinned-chats header button {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding-inline: 7px;
+}
+.sidebar-pinned-chats .chat-item-title { white-space: nowrap; }
+.sidebar-pinned-dialog ul { list-style: none; padding: 0; margin: 8px 0; }
+.sidebar-pinned-dialog li {
+  display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; align-items: center;
+}
+.sidebar-pinned-dialog .sidebar-pinned-open {
+  display: flex;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  font: inherit;
+  border-radius: 8px;
+}
+.sidebar-pinned-dialog .sidebar-pinned-open:active,
+.sidebar-pinned-dialog .sidebar-pinned-open:focus-visible { background: var(--bg-hover); }
+.sidebar-pinned-dialog button { min-height: 44px; }

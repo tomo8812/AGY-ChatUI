@@ -1,0 +1,67 @@
+.rich-geo {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 19px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+.rich-geo-title { display: block; padding: 14px 16px 5px; font-size: 16px; line-height: 1.35; }
+.rich-geo-title + .rich-geo-surface { margin-block-start: 8px; }
+.rich-geo-surface { position: relative; overflow: hidden; isolation: isolate; }
+.rich-geo-surface canvas { display: block; width: 100%; height: 100%; }
+.rich-geo button { color: inherit; font: inherit; cursor: pointer; user-select: none; }
+.rich-geo .rich-geo-pin {
+  position: absolute; display: grid; place-items: center; inline-size: 44px; block-size: 44px;
+  padding: 0; transform: translate(-50%, -50%); border: 0; background: transparent; border-radius: 50%;
+}
+.rich-geo-pin b {
+  display: grid; place-items: center; min-width: 30px; height: 30px; border-radius: 50%;
+  border: 2px solid #fff; color: #fff; background: #255a95; font-size: 13px;
+  box-shadow: 0 1px 4px #162d4940;
+}
+.rich-geo-pin span {
+  position: absolute; inset-block-start: 40px; font-size: 12px; font-weight: 600;
+  color: var(--text-primary); background: var(--bg-surface); border-radius: 6px;
+  box-shadow: 0 1px 4px #162d491a; padding: 1px 5px; pointer-events: none;
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+.rich-geo .rich-geo-pin[aria-pressed=true], .rich-geo .rich-geo-pin:focus-visible { z-index: 1; }
+.rich-geo-pin[aria-pressed=true] b { background: #121416; outline: 3px solid #1655a85c; }
+.rich-geo-zoom {
+  position: absolute; inset-inline-end: 8px; bottom: 8px; display: flex; z-index: 2;
+  border-radius: 999px; background: var(--bg-surface); box-shadow: 0 1px 5px #182a4540;
+}
+.rich-geo-zoom button { width: 44px; height: 44px; background: transparent; border: none; border-radius: 50%; font-size: 19px; }
+.rich-geo-zoom button:disabled { opacity: .45; cursor: default; }
+.rich-geo-options { display: flex; gap: 6px; padding: 10px 12px; overflow-x: auto; overscroll-behavior-inline: contain; }
+.rich-geo-options button {
+  flex: none; max-inline-size: 88%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+  min-height: 34px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: transparent; font-size: 13px;
+}
+.rich-geo-options button[aria-pressed=true] {
+  color: var(--bg-surface); background: var(--text-primary); border-color: var(--text-primary);
+}
+.rich-geo-scale {
+  position: absolute; left: 10px; bottom: 10px; padding: 3px 7px; font-size: 11px; font-variant-numeric: tabular-nums;
+  color: var(--text-primary); background: var(--bg-surface); border-radius: 6px; pointer-events: none;
+}
+.rich-geo-scale i { display: block; height: 4px; border: solid currentColor; border-width: 0 1px 1px; }
+.rich-geo-caption { font-size: 12px; line-height: 1.6; color: var(--text-secondary); padding: 0 14px 12px; overflow-wrap: anywhere; }
+.rich-geo-caption b { color: var(--text-primary); }
+@media (pointer: coarse) { .rich-geo-options button { min-height: 44px; } }
+.rich-geo-surface[data-panning] { touch-action: none; cursor: grab; }
+.rich-geo-surface[data-panning]:active { cursor: grabbing; }
+.rich-geo-surface:focus-visible { outline: 2px solid var(--link-color); outline-offset: -2px; }
+.rich-geo-camera { display: flex; flex-wrap: wrap; padding: 6px 12px 0; gap: 6px; }
+.rich-geo-camera button {
+  min-height: 44px;
+  padding: 6px 11px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+}
+.rich-geo-camera button[aria-pressed=true] { background: var(--bg-subtle); border-color: var(--text-primary); }
+.rich-geo-camera button:disabled { opacity: .45; cursor: default; }
+.rich-geo-pan-hint { padding: 0 12px; color: var(--text-secondary); font-size: 12px; }

@@ -2,7 +2,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  ARTIFACT_LIBRARY_IMAGE_MAX_BYTES, ARTIFACT_LIBRARY_IMAGE_MIMES,
+  type ArtifactLibraryFile, type ArtifactLibraryKind, type ArtifactLibraryScope,
+} from '../../../shared/artifact-library.js';
+import type { AnswerFeedbackInput, AnswerFeedbackSave, AnswerFeedbackStatus } from '../../../shared/answer-feedback.js';
+import { MAX_CHAT_ARCHIVE_BATCH } from '../../../shared/chat-archive.js';
 import { detectMimeAndPreviewKind } from '../files/workspace.js';
+import { isProjectAppearance, type ProjectAppearance } from '../../../shared/project-appearance.js';
 import type {
   AgyAuthMethod,
   AgyAuthStatus,
@@ -37,6 +44,39 @@ import type {
   UserRole,
   WebUser,
 } from '../types.js';
+
+// Both the list and optional thumbnail use precisely the same ownership
+// and commitment predicate. A draft never gains a separate image read path.
+const ARTIFACT_LIBRARY_VISIBILITY = `
+  a.user_id = :userId AND a.lifecycle_state = 'active' AND a.deleted_on_disk = 0
+  AND (
+    (a.scope_kind = 'project' AND EXISTS (
+      SELECT 1 FROM projects p WHERE p.id = a.project_id AND p.user_id = :userId
+    )) OR
+    (a.scope_kind = 'chat' AND EXISTS (
+      SELECT 1 FROM chats c WHERE c.id = a.chat_id AND c.user_id = :userId
+    ) AND EXISTS (
+      SELECT 1 FROM messages m
+      WHERE m.chat_id = a.chat_id AND m.user_id = :userId AND m.role IN ('user','assistant')
+        AND (a.source <> 'attachment' OR (
+          m.role = 'user' AND m.status = 'completed' AND EXISTS (
+            SELECT 1 FROM json_each(CASE WHEN json_valid(m.attachments_json) THEN m.attachments_json ELSE '[]' END) ref
+            WHERE CASE WHEN ref.type = 'object' THEN json_extract(ref.value, '$.artifactId') END = a.id
+          )
+        ))
+    ))
+  )`;
+const ARTIFACT_LIBRARY_RASTER_MIME_SQL = ARTIFACT_LIBRARY_IMAGE_MIMES.map(mime => "'" + mime + "'").join(', ');
+const ARTIFACT_LIBRARY_IMAGE_REVISION = `
+  r.artifact_id = a.id AND r.revision = a.revision AND r.user_id = :userId
+  AND r.blob_available = 1 AND r.blob_sha256 IS NOT NULL
+  AND r.blob_sha256 = a.sha256 AND r.size_bytes = a.size_bytes
+  AND r.size_bytes BETWEEN 1 AND ${ARTIFACT_LIBRARY_IMAGE_MAX_BYTES}`;
+
+const CHAT_HISTORY_MESSAGE_EXISTS = `EXISTS (
+  SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.user_id = c.user_id
+    AND m.role IN ('user', 'assistant')
+)`;
 
 export interface StoredUserRow extends WebUser {
   passwordHash: string;
@@ -175,6 +215,8 @@ export class AppDatabase {
         description TEXT NOT NULL DEFAULT '',
         instructions TEXT NOT NULL DEFAULT '',
         context_version INTEGER NOT NULL DEFAULT 1,
+        appearance_glyph TEXT,
+        appearance_tone TEXT,
         storage_dir TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
@@ -207,6 +249,8 @@ export class AppDatabase {
         project_context_version INTEGER NOT NULL DEFAULT 0,
         context_used INTEGER,
         context_size INTEGER,
+        archived_at INTEGER,
+        pinned_at INTEGER,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         last_message_at INTEGER NOT NULL
@@ -239,6 +283,13 @@ export class AppDatabase {
         UNIQUE (chat_id, client_message_id)
       );
       CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS answer_feedback (
+        message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        rating TEXT NOT NULL CHECK (rating IN ('up', 'down')),
+        reason TEXT,
+        details TEXT
+      );
 
       CREATE TABLE IF NOT EXISTS runs (
         id TEXT PRIMARY KEY,
@@ -598,12 +649,25 @@ export class AppDatabase {
     if (!prefCols.some((col) => col.name === 'haptic_feedback')) {
       this.db.exec('ALTER TABLE user_preferences ADD COLUMN haptic_feedback INTEGER NOT NULL DEFAULT 1;');
     }
+    const projectCols = this.db.prepare('PRAGMA table_info(projects)').all() as Array<{ name: string }>;
+    if (!projectCols.some(col => col.name === 'appearance_glyph')) {
+      this.db.exec('ALTER TABLE projects ADD COLUMN appearance_glyph TEXT;');
+    }
+    if (!projectCols.some(col => col.name === 'appearance_tone')) {
+      this.db.exec('ALTER TABLE projects ADD COLUMN appearance_tone TEXT;');
+    }
     const chatCols = this.db.prepare('PRAGMA table_info(chats)').all() as Array<{ name: string }>;
     if (!chatCols.some((col) => col.name === 'context_used')) {
       this.db.exec('ALTER TABLE chats ADD COLUMN context_used INTEGER;');
     }
     if (!chatCols.some((col) => col.name === 'context_size')) {
       this.db.exec('ALTER TABLE chats ADD COLUMN context_size INTEGER;');
+    }
+    if (!chatCols.some((col) => col.name === 'archived_at')) {
+      this.db.exec('ALTER TABLE chats ADD COLUMN archived_at INTEGER;');
+    }
+    if (!chatCols.some((col) => col.name === 'pinned_at')) {
+      this.db.exec('ALTER TABLE chats ADD COLUMN pinned_at INTEGER;');
     }
     const msgCols = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>;
     if (!msgCols.some((col) => col.name === 'activity_json')) {
@@ -753,6 +817,8 @@ export class AppDatabase {
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_artifacts_chat ON artifacts(chat_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts(project_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_owner_library
+        ON artifacts(user_id, updated_at DESC, id DESC) WHERE lifecycle_state = 'active' AND deleted_on_disk = 0;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_chat_rel_active
         ON artifacts(chat_id, rel_path) WHERE scope_kind = 'chat' AND lifecycle_state != 'deleted';
       CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_project_rel_active
@@ -1314,7 +1380,7 @@ export class AppDatabase {
   listProjects(userId: string): ProjectRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT id, user_id, name, description, instructions, context_version, storage_dir, created_at, updated_at
+        `SELECT id, user_id, name, description, instructions, context_version, storage_dir, created_at, updated_at, appearance_glyph, appearance_tone
          FROM projects WHERE user_id = ? ORDER BY updated_at DESC`
       )
       .all(userId) as Array<Record<string, unknown>>;
@@ -1324,7 +1390,7 @@ export class AppDatabase {
   getProject(userId: string, projectId: string): ProjectRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, user_id, name, description, instructions, context_version, storage_dir, created_at, updated_at
+        `SELECT id, user_id, name, description, instructions, context_version, storage_dir, created_at, updated_at, appearance_glyph, appearance_tone
          FROM projects WHERE id = ? AND user_id = ?`
       )
       .get(projectId, userId) as Record<string, unknown> | undefined;
@@ -1338,30 +1404,38 @@ export class AppDatabase {
     description: string;
     instructions: string;
     storageDir: string;
+    appearance?: ProjectAppearance | null;
   }): ProjectRecord {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO projects (id, user_id, name, description, instructions, context_version, storage_dir, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`
+        `INSERT INTO projects (id, user_id, name, description, instructions, context_version, storage_dir,
+           created_at, updated_at, appearance_glyph, appearance_tone)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`
       )
-      .run(params.id, params.userId, params.name, params.description, params.instructions, params.storageDir, now, now);
+      .run(params.id, params.userId, params.name, params.description, params.instructions, params.storageDir,
+        now, now, params.appearance?.glyph ?? null, params.appearance?.tone ?? null);
     return this.getProject(params.userId, params.id)!;
   }
 
   updateProject(
     userId: string,
     projectId: string,
-    patch: { name?: string; description?: string; instructions?: string; bumpContextVersion?: boolean }
+    patch: {
+      name?: string; description?: string; instructions?: string; bumpContextVersion?: boolean;
+      appearance?: ProjectAppearance | null;
+    }
   ): ProjectRecord | null {
     const existing = this.getProject(userId, projectId);
     if (!existing) return null;
     const now = Date.now();
     const nextVersion = patch.bumpContextVersion ? existing.contextVersion + 1 : existing.contextVersion;
+    const appearance = patch.appearance === undefined ? existing.appearance : patch.appearance;
     this.db
       .prepare(
         `UPDATE projects
-         SET name = ?, description = ?, instructions = ?, context_version = ?, updated_at = ?
+         SET name = ?, description = ?, instructions = ?, context_version = ?,
+             appearance_glyph = ?, appearance_tone = ?, updated_at = max(updated_at + 1, ?)
          WHERE id = ? AND user_id = ?`
       )
       .run(
@@ -1369,6 +1443,8 @@ export class AppDatabase {
         patch.description ?? existing.description,
         patch.instructions ?? existing.instructions,
         nextVersion,
+        appearance?.glyph ?? null,
+        appearance?.tone ?? null,
         now,
         projectId,
         userId
@@ -1505,6 +1581,7 @@ export class AppDatabase {
   }
 
   private mapProject(r: Record<string, unknown>): ProjectRecord {
+    const appearance = { glyph: r.appearance_glyph, tone: r.appearance_tone };
     return {
       id: String(r.id),
       userId: String(r.user_id),
@@ -1512,6 +1589,7 @@ export class AppDatabase {
       description: String(r.description),
       instructions: String(r.instructions),
       contextVersion: Number(r.context_version),
+      appearance: isProjectAppearance(appearance) ? appearance : null,
       storageDir: String(r.storage_dir),
       createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
@@ -1637,7 +1715,7 @@ export class AppDatabase {
       .prepare(
         `UPDATE chats
          SET title = ?, project_id = ?, acp_session_id = ?, model_id = ?, effort_value = ?,
-             project_context_version = ?, context_used = ?, context_size = ?, updated_at = ?, last_message_at = ?
+             project_context_version = ?, context_used = ?, context_size = ?, updated_at = max(updated_at + 1, ?), last_message_at = ?
          WHERE id = ? AND user_id = ?`
       )
       .run(
@@ -1655,6 +1733,67 @@ export class AppDatabase {
         userId
       );
     return this.getChat(userId, chatId);
+  }
+
+  setChatArchived(userId: string, chatId: string, archived: boolean) {
+    return this.setChatHistoryFlag(userId, chatId, 'archive', archived);
+  }
+
+  archiveChats(userId: string, chatIds: readonly string[]): { chats: ChatRecord[]; events: SyncEventEnvelope[] } | null {
+    if (chatIds.length < 1 || chatIds.length > MAX_CHAT_ARCHIVE_BATCH || new Set(chatIds).size !== chatIds.length) {
+      return null;
+    }
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const ownedHistory = this.db.prepare(
+        `SELECT c.id FROM chats c WHERE c.user_id = ? AND c.id IN (SELECT value FROM json_each(?))
+          AND ${CHAT_HISTORY_MESSAGE_EXISTS}`
+      ).all(userId, JSON.stringify(chatIds));
+      if (ownedHistory.length !== chatIds.length) {
+        this.db.exec('ROLLBACK;');
+        return null;
+      }
+
+      const chats: ChatRecord[] = [];
+      const events: SyncEventEnvelope[] = [];
+      for (const chatId of chatIds) {
+        const result = this.setChatArchived(userId, chatId, true);
+        if (!result) throw new Error('Conversation history changed inside archive transaction');
+        chats.push(result.chat);
+        if (result.changed) {
+          events.push(this.appendSyncEvent({
+            userId, eventId: crypto.randomUUID(), type: 'chat.updated', chatId, payload: { chat: result.chat },
+          }));
+        }
+      }
+      this.db.exec('COMMIT;');
+      return { chats, events };
+    } catch (err) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  setChatPinned(userId: string, chatId: string, pinned: boolean) {
+    return this.setChatHistoryFlag(userId, chatId, 'pin', pinned);
+  }
+
+  private setChatHistoryFlag(userId: string, chatId: string, flag: 'archive' | 'pin', enabled: boolean): {
+    chat: ChatRecord; changed: boolean;
+  } | null {
+    // An attachment-only draft is not in history. Both flags apply only
+    // to owner-visible conversations without changing the other's value.
+    const ownedHistory = `c.id = :chatId AND c.user_id = :userId AND ${CHAT_HISTORY_MESSAGE_EXISTS}`;
+    const column = flag === 'pin' ? 'pinned_at' : 'archived_at';
+    const now = Date.now();
+    const updated = this.db.prepare(
+      `UPDATE chats AS c SET ${column} = :at, updated_at = max(c.updated_at + 1, :now)
+        WHERE ${ownedHistory} AND c.${column} IS ${enabled ? '' : 'NOT '}NULL RETURNING *`
+    ).get({ at: enabled ? now : null, now, chatId, userId }) as Record<string, unknown> | undefined;
+    if (updated) return { chat: this.mapChat(updated), changed: true };
+    const row = this.db.prepare(`SELECT c.* FROM chats c WHERE ${ownedHistory}`)
+      .get({ chatId, userId }) as Record<string, unknown> | undefined;
+    return row ? { chat: this.mapChat(row), changed: false } : null;
   }
 
   deleteChat(userId: string, chatId: string): boolean {
@@ -1678,6 +1817,8 @@ export class AppDatabase {
       createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
       lastMessageAt: Number(r.last_message_at),
+      archivedAt: r.archived_at == null ? null : Number(r.archived_at),
+      pinnedAt: r.pinned_at == null ? null : Number(r.pinned_at),
     };
   }
 
@@ -1695,6 +1836,39 @@ export class AppDatabase {
       .prepare('SELECT * FROM messages WHERE id = ? AND user_id = ?')
       .get(messageId, userId) as Record<string, unknown> | undefined;
     return row ? this.mapMessage(row) : null;
+  }
+
+  listAnswerFeedback(userId: string, chatId: string): AnswerFeedbackStatus[] {
+    return this.db.prepare(
+      `SELECT f.message_id AS messageId, f.rating
+         FROM messages m JOIN chats c ON c.id = m.chat_id
+         JOIN answer_feedback f ON f.message_id = m.id
+        WHERE m.chat_id = ? AND m.user_id = ? AND c.user_id = ?
+          AND m.role = 'assistant' AND m.status = 'completed'`
+    ).all(chatId, userId, userId) as unknown as AnswerFeedbackStatus[];
+  }
+
+  setAnswerFeedback(userId: string, chatId: string, messageId: string, input: AnswerFeedbackInput): AnswerFeedbackSave | null {
+    const ownsAnswer = `SELECT m.id FROM messages m JOIN chats c ON c.id = m.chat_id
+        WHERE m.id = ? AND m.chat_id = ? AND m.user_id = ? AND c.user_id = ?
+          AND m.role = 'assistant' AND m.status = 'completed'`;
+    if (input.rating === null) {
+      if (!this.db.prepare(ownsAnswer).get(messageId, chatId, userId, userId)) return null;
+      this.db.prepare(
+        `DELETE FROM answer_feedback WHERE message_id IN (${ownsAnswer})`
+      ).run(messageId, chatId, userId, userId);
+    } else {
+      const inserted = this.db.prepare(
+        `INSERT INTO answer_feedback (message_id, rating, reason, details)
+         SELECT eligible.id, ?, ?, ? FROM (${ownsAnswer}) eligible WHERE true
+         ON CONFLICT (message_id) DO UPDATE SET rating=excluded.rating, reason=excluded.reason, details=excluded.details
+         RETURNING message_id`
+      ).get(input.rating, input.rating === 'down' ? input.reason ?? null : null,
+        input.rating === 'down' ? input.details?.trim() || null : null,
+        messageId, chatId, userId, userId);
+      if (!inserted) return null;
+    }
+    return { messageId, rating: input.rating };
   }
 
   findMessageByClientId(userId: string, chatId: string, clientMessageId: string): MessageRecord | null {
@@ -2333,6 +2507,49 @@ export class AppDatabase {
       )
       .get(projectId, userId, relPath) as Record<string, unknown> | undefined;
     return row ? this.mapArtifact(row) : null;
+  }
+
+  listArtifactLibrary({ userId, scope, kind, search, before, limit }: {
+    userId: string;
+    scope: ArtifactLibraryScope;
+    kind: ArtifactLibraryKind;
+    search: string;
+    before: { updatedAt: number; id: string } | null;
+    limit: number;
+  }): ArtifactLibraryFile[] {
+    // The list only reads indexed metadata. No workspace walks or synchronization.
+    const seek = before ? 'AND (a.updated_at, a.id) < (:beforeAt, :beforeId)' : '';
+    const params = { userId, scope, kind, search, limit, ...(before ? { beforeAt: before.updatedAt, beforeId: before.id } : {}) };
+    const rows = this.db.prepare(
+      `SELECT a.id, a.filename, a.mime_type AS mimeType, a.preview_kind AS previewKind,
+              a.size_bytes AS sizeBytes, a.scope_kind AS scopeKind, a.updated_at AS updatedAt,
+              CASE WHEN :kind = 'image' AND a.mime_type IN (${ARTIFACT_LIBRARY_RASTER_MIME_SQL})
+                         AND EXISTS (SELECT 1 FROM artifact_revisions r WHERE ${ARTIFACT_LIBRARY_IMAGE_REVISION})
+                   THEN a.revision END AS imagePreviewRevision
+        FROM artifacts a
+        WHERE ${ARTIFACT_LIBRARY_VISIBILITY}
+          AND (:scope = 'all' OR a.scope_kind = :scope)
+          AND (:kind = 'all' OR (a.preview_kind = 'image' AND a.mime_type LIKE 'image/%' AND a.mime_type <> 'image/svg+xml'))
+          AND (:search = '' OR instr(lower(a.filename), lower(:search)) > 0)
+          ${seek}
+        ORDER BY a.updated_at DESC, a.id DESC LIMIT :limit`
+    ).all(params) as unknown as (Omit<ArtifactLibraryFile, 'imagePreviewRevision'> & {
+      imagePreviewRevision: number | null;
+    })[];
+    return rows.map(({ imagePreviewRevision, ...file }) =>
+      imagePreviewRevision === null ? file : { ...file, imagePreviewRevision });
+  }
+
+  getArtifactLibraryImage(userId: string, id: string, revision: number): {
+    mime: string; blobSha: string; sizeBytes: number;
+  } | undefined {
+    // No path or historical version can be selected by the caller.
+    return this.db.prepare(
+      `SELECT a.mime_type AS mime, r.blob_sha256 AS blobSha, r.size_bytes AS sizeBytes
+         FROM artifacts a JOIN artifact_revisions r ON ${ARTIFACT_LIBRARY_IMAGE_REVISION}
+        WHERE ${ARTIFACT_LIBRARY_VISIBILITY} AND a.id = :id AND a.revision = :revision
+          AND a.preview_kind = 'image' AND a.mime_type IN (${ARTIFACT_LIBRARY_RASTER_MIME_SQL})`
+    ).get({ userId, id, revision }) as { mime: string; blobSha: string; sizeBytes: number } | undefined;
   }
 
   listArtifactsForChat(userId: string, chatId: string): ArtifactRecord[] {

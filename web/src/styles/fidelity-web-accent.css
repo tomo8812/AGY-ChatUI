@@ -1,0 +1,53 @@
+/* Reference presets, adjusted for contrast on both AGY Web surfaces. Only
+   named UI tokens consume these values: not charts, stops, status or prompts
+   for permission. Settings swatches use the same palette as the live control. */
+:where(:root[data-web-accent='green'], [data-web-accent-choice='green']) { --web-accent-fill: #116449; }
+:where(:root[data-web-accent='blue'], [data-web-accent-choice='blue']) { --web-accent-fill: #2356a2; }
+:where(:root[data-web-accent='orange'], [data-web-accent-choice='orange']) { --web-accent-fill: #86440b; }
+:where(:root[data-web-accent='pink'], [data-web-accent-choice='pink']) { --web-accent-fill: #982d57; }
+:where(:root[data-web-accent='violet'], [data-web-accent-choice='violet']) { --web-accent-fill: #6942a2; }
+:where(:root[data-web-accent='cyan'], [data-web-accent-choice='cyan']) { --web-accent-fill: #17636d; }
+
+:root[data-theme='dark'][data-web-accent='green'], :root[data-theme='dark'] [data-web-accent-choice='green'] { --web-accent-fill: #80d4ac; }
+:root[data-theme='dark'][data-web-accent='blue'], :root[data-theme='dark'] [data-web-accent-choice='blue'] { --web-accent-fill: #9ac6ff; }
+:root[data-theme='dark'][data-web-accent='orange'], :root[data-theme='dark'] [data-web-accent-choice='orange'] { --web-accent-fill: #f5bd76; }
+:root[data-theme='dark'][data-web-accent='pink'], :root[data-theme='dark'] [data-web-accent-choice='pink'] { --web-accent-fill: #ffa6c5; }
+:root[data-theme='dark'][data-web-accent='violet'], :root[data-theme='dark'] [data-web-accent-choice='violet'] { --web-accent-fill: #cbb4fc; }
+:root[data-theme='dark'][data-web-accent='cyan'], :root[data-theme='dark'] [data-web-accent-choice='cyan'] { --web-accent-fill: #75d3dd; }
+
+:root, [data-web-accent-choice] {
+  --web-accent-on: var(--on-accent);
+}
+[data-web-accent-choice='neutral'] {
+  --web-accent-fill: var(--accent);
+}
+:root[data-web-accent] {
+  --web-accent-hover: color-mix(in srgb, var(--web-accent-fill) 85%, black);
+  --web-accent-soft: color-mix(in srgb, var(--web-accent-fill) 12%, var(--bg-surface));
+}
+:root[data-theme='dark'][data-web-accent] {
+  --web-accent-hover: color-mix(in srgb, var(--web-accent-fill) 85%, white);
+}
+
+@media (forced-colors: none) {
+  html[data-layout-mode='desktop'][data-web-accent] .composer-box .send-btn:not(:disabled, .followup-btn) {
+    background-color: var(--web-accent-fill);
+    color: var(--web-accent-on);
+  }
+  html[data-layout-mode='desktop'][data-web-accent] .composer-box .send-btn:not(:disabled, .followup-btn):hover {
+    background-color: var(--web-accent-hover);
+  }
+  html[data-layout-mode='desktop'][data-web-accent] .sidebar .sidebar-new-chat-top {
+    color: var(--web-accent-fill);
+  }
+  html[data-layout-mode='desktop'][data-web-accent] .sidebar .chat-item.active {
+    background-color: var(--web-accent-soft);
+  }
+  html[data-layout-mode='desktop'][data-web-accent] .assistant-markdown > .md-body a:not(:where(.rich-document *, .code-card *, .rich-pending-shell *)) {
+    color: var(--web-accent-fill);
+  }
+  html[data-layout-mode='desktop'][data-web-accent] .sidebar :is(.sidebar-new-chat-top, .sidebar-history-trigger, .chat-item-main):focus-visible,
+  html[data-layout-mode='desktop'][data-web-accent] .composer-box :is(.composer-icon-btn, .send-btn:not(.followup-btn)):focus-visible {
+    outline-color: var(--web-accent-fill);
+  }
+}

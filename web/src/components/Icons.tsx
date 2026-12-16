@@ -234,3 +234,24 @@ export const PlugIcon: React.FC<IconProps> = ({ size = 16, className }) => (
     <path d="M18 8v5a6 6 0 0 1-12 0V8z" />
   </svg>
 );
+
+export function ArchiveGlyph({ size = 17 }: { size?: number }) {
+  return <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4" width="18" height="4" rx="1.25"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>
+  </svg>;
+}
+
+export const PrivateLinkIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+          <svg width={size} height={size} className={className} viewBox="0 0 24 24" aria-hidden="true" focusable="false"
+            fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m9.5 14.5 5-5m-2 7.5-2.2 2.2a3.9 3.9 0 0 1-5.5-5.5L7 11.5a3.9 3.9 0 0 1 4.1-.9m.4-3.6 2.2-2.2a3.9 3.9 0 0 1 5.5 5.5L17 12.5a3.9 3.9 0 0 1-4.1.9"/>
+          </svg>
+);
+
+export const PushpinIcon: React.FC<IconProps> = ({ size = 17, className }) => (
+  <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="m14 3 7 7-4 1-3 3-1 5-8-8 5-1 3-3 1-4ZM9 15l-6 6"/>
+  </svg>
+);

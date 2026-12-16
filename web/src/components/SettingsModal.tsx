@@ -28,6 +28,8 @@ import {
 import { AgyOnboarding } from './AgyOnboarding';
 import { ChevronIcon, CloseIcon, GaugeIcon, PlugIcon, SettingsIcon } from './Icons';
 import { ToggleSwitch } from './ToggleSwitch';
+import { LocalVoiceSettings } from './LocalVoiceSettings';
+import { webAccentChoices, type WebAccent } from '../hooks/useWebAccent';
 import './account-controls.css';
 import './settings-ios.css';
 import './settings-web.css';
@@ -57,6 +59,8 @@ const WEB_SETTINGS_PAGES = [
 ] as const;
 
 const isDesktopLayout = () => document.documentElement.dataset.layoutMode === 'desktop';
+const hasNativeThemeShortcut = () => document.documentElement.dataset.layoutMode === 'mobile' &&
+  document.documentElement.dataset.deviceClass === 'mobile-touch';
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 const MOBILE_DISMISS_MS = 330;
 const PANE_SLIDE_MS = 300;
@@ -97,7 +101,7 @@ function canMoveMobileSettings() {
 
 function subscribeLayoutMode(onChange: () => void) {
   const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode'] });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode', 'data-device-class'] });
   return () => observer.disconnect();
 }
 
@@ -135,6 +139,27 @@ function SettingsPane({ id, active, leaving, exiting, activeRef, children }: {
   );
 }
 
+function WebAccentSettings({ selected, onChange }: { selected: WebAccent; onChange: (accent: WebAccent) => boolean }) {
+  const groupId = useId();
+  const explanationId = useId();
+  const [error, setError] = useState(false);
+  return <section className="settings-section settings-web-accent">
+    <fieldset aria-describedby={explanationId}>
+      <legend>アクセントカラー</legend>
+      <p className="muted-xs" id={explanationId}>このブラウザーのデスクトップ表示にだけ適用されます。</p>
+      <div className="settings-web-accent-choices">
+        {webAccentChoices.map(({ id, label }) => <label key={id} data-web-accent-choice={id}>
+          <input type="radio" name={groupId} value={id} checked={selected === id}
+            onChange={() => setError(!onChange(id))} />
+          <span className="settings-web-accent-swatch" aria-hidden="true" />
+          <span>{label}</span>
+        </label>)}
+      </div>
+    </fieldset>
+    {error && <p className="error-box" role="alert">このブラウザーにアクセントカラーを保存できませんでした。</p>}
+  </section>;
+}
+
 const THEMES = [
   { value: 'system', label: 'システム' },
   { value: 'light', label: 'ライト' },
@@ -147,8 +172,10 @@ type ThemeAfterimage = {
   scrollTop: number;
 };
 
+type ThemePickerPage = 'home' | 'appearance';
 type PendingThemeAfterimage = {
   owner: string;
+  page: ThemePickerPage;
   from: UserPreferences['theme'];
   target: UserPreferences['theme'];
   effectiveBefore: string | undefined;
@@ -176,6 +203,8 @@ interface SettingsModalProps {
   agyMode: 'real' | 'mock';
   sandbox: SandboxStatus | null;
   appInfo?: AppInfoMeta;
+  webAccent: WebAccent;
+  onChangeWebAccent: (accent: WebAccent) => boolean;
   onClose: () => void;
   onUpdatePreferences: (prefs: UserPreferences) => void;
   onUpdateAgy: (payload: { profile: AgyProfile; loginFlow?: AgyLoginFlowState | null }) => void;
@@ -191,6 +220,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   agyMode,
   sandbox,
   appInfo,
+  webAccent,
+  onChangeWebAccent,
   onClose,
   onUpdatePreferences,
   onUpdateAgy,
@@ -198,11 +229,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenMcp,
 }) => {
   const desktop = useSyncExternalStore(subscribeLayoutMode, isDesktopLayout);
-  const accountNameId = useId();
+  const nativeThemeShortcut = useSyncExternalStore(subscribeLayoutMode, hasNativeThemeShortcut);
+  const themeOptionsId = useId();
   const connectionLabelId = useId();
+  const appearanceSummaryId = useId();
+  const versionSummaryId = useId();
   const [page, setPage] = useState<SettingsPage>(() => desktop ? 'appearance' : 'home');
   const visiblePage = desktop && page === 'home' ? 'appearance' : page;
-  const [themeOpen, setThemeOpen] = useState(false);
+  const [themePickerPage, setThemePickerPage] = useState<ThemePickerPage | null>(null);
+  const themeOpen = themePickerPage === visiblePage && (visiblePage !== 'home' || nativeThemeShortcut);
+  const [themeSaving, setThemeSaving] = useState(false);
+  const themeSave = useRef<symbol | null>(null);
   const [themeAfterimage, setThemeAfterimage] = useState<ThemeAfterimage | null>(null);
   const pendingThemeAfterimage = useRef<PendingThemeAfterimage | null>(null);
   const [exiting, setExiting] = useState(false);
@@ -565,7 +602,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const selectedAgentMode = AGENT_MODE_OPTIONS.find((option) => option.value === agentMode)?.value;
   const themeLabel = THEMES.find(({ value }) => value === preferences.theme)?.label ?? 'システム';
-  const agyLabel = agyProfile?.accountLabel || (agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証');
+  const connectionSummary = agyProfile?.authStatus === 'authenticated' ? '認証済み'
+    : agyProfile?.authStatus === 'pending_login' ? '認証中' : '未認証';
+  const profileName = user.displayName.trim() || user.username;
+  const initials = profileName.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toLocaleUpperCase();
+  const versionLabel = 'v' + (appInfo?.version ||
+    (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0'));
+  const notificationSummary = !preferences.notifyOnResponse ? '応答通知 オフ'
+    : needsDeviceActivation ? '応答通知 オン・この端末は未有効' : '応答通知 オン';
 
   const activePaneMove = !desktop && paneMove?.to === visiblePage ? paneMove : null;
 
@@ -595,7 +639,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ? { offset: -.29, opacity: .68 } : { offset: 1, opacity: 1 },
       });
     } else setPaneMove(null);
-    setThemeOpen(false);
+    setThemePickerPage(null);
     pendingThemeAfterimage.current = null;
     setThemeAfterimage(null);
     pendingPageFocus.current = true;
@@ -635,6 +679,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useLayoutEffect(() => {
     if (desktop) {
+      setThemePickerPage(null);
       exitAnimation.current?.finish();
       setPaneMove(null);
       pendingThemeAfterimage.current = null;
@@ -692,17 +737,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [desktop, page, visiblePage]);
 
   const closeTheme = () => {
-    setThemeOpen(false);
+    setThemePickerPage(null);
     themeTriggerRef.current?.focus({ preventScroll: true });
   };
 
-  const openTheme = () => {
+  const openTheme = (scope: ThemePickerPage) => {
+    if (themeSave.current || logoutMode || exiting || visiblePage !== scope) return;
     pendingThemeAfterimage.current = null;
     setThemeAfterimage(null);
-    setThemeOpen(true);
+    setThemePickerPage(scope);
   };
 
+  useLayoutEffect(() => {
+    if (!themeOpen && themePickerPage !== null) {
+      setThemePickerPage(null);
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, [themeOpen, themePickerPage]);
+
   const chooseTheme = (value: UserPreferences['theme']) => {
+    if (!themeOpen || themePickerPage === null || themeSave.current) return;
     pendingThemeAfterimage.current = null;
     if (value !== preferences.theme && themePickerRef.current && themeListRef.current && canPaintThemeAfterimage()) {
       const list = themeListRef.current;
@@ -721,7 +775,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           };
         });
         pendingThemeAfterimage.current = {
-          owner: user.id, from: preferences.theme, target: value,
+          owner: user.id, page: themePickerPage, from: preferences.theme, target: value,
           effectiveBefore: document.documentElement.dataset.theme, paneTop: scrollRef.current?.scrollTop ?? 0,
           visual: { rows, scrollTop: list.scrollTop,
             style: { left: x - base.x, top: y - base.y, width, height, boxShadow: css.boxShadow,
@@ -732,8 +786,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     closeTheme();
     if (value !== preferences.theme) {
       const pending = pendingThemeAfterimage.current;
+      const token = Symbol();
+      themeSave.current = token;
+      setThemeSaving(true);
       void handlePrefChange({ theme: value }).then(ok => {
         if (!ok && pendingThemeAfterimage.current === pending) pendingThemeAfterimage.current = null;
+      }).finally(() => {
+        if (themeSave.current !== token) return;
+        themeSave.current = null;
+        setThemeSaving(false);
       });
     }
   };
@@ -741,7 +802,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useLayoutEffect(() => {
     const pending = pendingThemeAfterimage.current;
     if (!pending) return;
-    if (pending.owner !== user.id || visiblePage !== 'appearance' || exiting || themeOpen || !canPaintThemeAfterimage()) {
+    if (pending.owner !== user.id || visiblePage !== pending.page || exiting || themeOpen || !canPaintThemeAfterimage()) {
       pendingThemeAfterimage.current = null;
       return;
     }
@@ -760,13 +821,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useLayoutEffect(() => {
     if (!themeOpen) return;
-    themeListRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
-  }, [themeOpen]);
+    const list = themeListRef.current;
+    const pane = scrollRef.current;
+    if (themePickerPage === 'home' && list && pane) {
+      const bounds = list.getBoundingClientRect();
+      const clip = pane.getBoundingClientRect();
+      if (bounds.bottom > clip.bottom || bounds.top < clip.top) {
+        list.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
+    list?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
+  }, [themeOpen, themePickerPage]);
 
   useEffect(() => {
     if (!themeOpen) return;
     const onOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !themePickerRef.current?.contains(event.target)) setThemeOpen(false);
+      if (event.target instanceof Node && !themePickerRef.current?.contains(event.target)) setThemePickerPage(null);
     };
     document.addEventListener('pointerdown', onOutside);
     return () => document.removeEventListener('pointerdown', onOutside);
@@ -851,6 +921,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     exiting, activeRef: scrollRef,
   });
 
+  const renderThemePicker = (location: ThemePickerPage) => {
+    const active = visiblePage === location;
+    const root = location === 'home';
+    const expanded = active && themeOpen;
+    return <div className={root ? 'settings-ios-theme-picker settings-home-theme-picker' : 'settings-ios-theme-picker'}
+      ref={active ? themePickerRef : undefined}>
+      <button type="button" className={root ? 'settings-ios-theme-trigger settings-native-row' : 'settings-ios-theme-trigger'}
+        ref={active ? themeTriggerRef : undefined}
+        aria-label={(root ? '外観: ' : '外観テーマ: ') + themeLabel} aria-haspopup="listbox"
+        aria-disabled={themeSaving || undefined} aria-busy={themeSaving || undefined}
+        aria-expanded={expanded} aria-controls={expanded ? themeOptionsId : undefined}
+        onClick={event => {
+          if (themeSave.current) return;
+          event.currentTarget.focus({ preventScroll: true });
+          if (expanded) closeTheme(); else openTheme(location);
+        }}
+        onKeyDown={event => {
+          if (!expanded && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault();
+            openTheme(location);
+          }
+        }}>
+        {root && <span className="settings-ios-row-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
+            strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+            <path className="settings-theme-moon" d="M20.7 13.6a8.7 8.7 0 0 1-10.3-10.3 8.7 8.7 0 1 0 10.3 10.3Z"/>
+            <g className="settings-theme-sun">
+              <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19"/>
+            </g>
+          </svg>
+        </span>}
+        <span>{root ? '外観' : '外観テーマ'}</span>
+        <span className="settings-ios-theme-value">{themeLabel}
+          {!root && <span aria-hidden="true"><ChevronIcon size={14} /></span>}
+        </span>
+        {root && <span className="settings-ios-chevron" aria-hidden="true">
+          <svg viewBox="0 0 12 16" width="12" height="16" fill="none" stroke="currentColor" strokeWidth="1.3"
+            strokeLinecap="round" strokeLinejoin="round"><path d="M3 6l3-3 3 3m-6 4 3 3 3-3"/></svg>
+        </span>}
+      </button>
+      {expanded && <div id={themeOptionsId} className="settings-ios-theme-options" role="listbox"
+        aria-label="外観テーマの選択肢" ref={themeListRef} onKeyDown={onThemeKeyDown}>
+        {THEMES.map(({ value, label }) => (
+          <button key={value} type="button" role="option" tabIndex={-1} aria-selected={preferences.theme === value}
+            onClick={() => chooseTheme(value)}>
+            <span aria-hidden="true">{preferences.theme === value ? '✓' : ''}</span>
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>}
+      {active && themeAfterimage && !themeOpen && (
+        <div className="settings-ios-theme-options settings-ios-theme-afterimage" style={themeAfterimage.style}
+          aria-hidden="true" inert onAnimationEnd={event => {
+            if (event.target === event.currentTarget) setThemeAfterimage(null);
+          }}>
+          <div style={{ transform: 'translateY(-' + themeAfterimage.scrollTop + 'px)' }}>
+            {themeAfterimage.rows.map(row => (
+              <span className="settings-ios-theme-visual-row" key={row.label} style={row.style}>
+                <span>{row.selected ? '✓' : ''}</span><span>{row.label}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>;
+  };
+
   return (
     <ModalDialog label="設定" size="modal-md settings-ios" onClose={backOrClose}>
       {desktop && (
@@ -878,21 +1015,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       {activePaneMove && (
         <div ref={departingHeader} className="modal-head settings-ios-header settings-ios-header-ghost"
           data-settings-header-motion="leaving" data-settings-header-direction={activePaneMove.back ? 'back' : 'forward'}
-          aria-hidden="true" inert>
+          data-settings-root-header={activePaneMove.from === 'home' || undefined} aria-hidden="true" inert>
           <span className="settings-ios-header-button"><span>
             {activePaneMove.from === 'home' ? <CloseIcon size={18} /> : <ChevronIcon dir="left" size={18} />}
           </span></span>
           <h3>{SETTINGS_TITLES[activePaneMove.from]}</h3>
-          {activePaneMove.from === 'home' && <span className="settings-ios-header-button settings-ios-header-end"><span>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
-              <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>
-            </svg>
-          </span></span>}
         </div>
       )}
       <header ref={liveHeader} className="modal-head settings-ios-header settings-ios-header-live"
         data-settings-header-motion={activePaneMove ? 'active' : undefined}
         data-settings-header-direction={activePaneMove ? activePaneMove.back ? 'back' : 'forward' : undefined}
+        data-settings-root-header={!desktop && page === 'home' || undefined}
         data-settings-exiting={exiting ? '' : undefined}>
         {!desktop && (page === 'home' ? (
           <button type="button" className="settings-ios-header-button" {...settingsHeaderPress} onClick={backOrClose}
@@ -906,94 +1039,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         ))}
         <h3 ref={headingRef} tabIndex={-1}>{SETTINGS_TITLES[visiblePage]}</h3>
-        {!desktop && <button type="button" className="settings-ios-header-button settings-ios-header-end" {...settingsHeaderPress}
-          hidden={page !== 'home'} disabled={Boolean(logoutMode) || exiting} aria-label={SETTINGS_TITLES.about}
-          onClick={event => navigate('about', event.currentTarget)}>
-          <span aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
-              <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>
-            </svg>
-          </span>
-        </button>}
       </header>
 
       <div className="settings-ios-pane-deck" ref={paneDeckRef}
         data-settings-pane-move={activePaneMove ? activePaneMove.back ? 'back' : 'forward' : undefined}>
         <SettingsPane {...pane('home')}>
-          <nav className="settings-ios-home" aria-label="設定項目">
-            <div className="settings-native-group" role="group" aria-label="アカウントと接続">
-              <button type="button" className="settings-native-row" aria-label={SETTINGS_TITLES.sessions}
-                aria-describedby={accountNameId} onClick={event => navigate('sessions', event.currentTarget)}>
-                <span className="settings-ios-avatar" aria-hidden="true">{Array.from(user.displayName.trim() || user.username)[0]}</span>
-                <span>Webアカウント</span>
-                <span className="settings-native-value" id={accountNameId} dir="auto">{user.displayName || user.username}</span>
-                <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
-              </button>
-              <button type="button" className="settings-native-row" aria-label={SETTINGS_TITLES.connect}
-                aria-describedby={connectionLabelId} onClick={event => navigate('connect', event.currentTarget)}>
-                <span className="settings-ios-row-icon" aria-hidden="true"><PlugIcon size={17} /></span>
-                <span>{SETTINGS_TITLES.connect}</span>
-                <span className="settings-native-value" id={connectionLabelId} dir="auto">{agyLabel}</span>
-                <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
-              </button>
-            </div>
-            <div className="settings-native-group">
-              <button type="button" className="settings-native-row settings-native-row-feature" aria-label={SETTINGS_TITLES.appearance}
-                onClick={event => navigate('appearance', event.currentTarget)}>
-                <span className="settings-ios-row-icon" aria-hidden="true"><SettingsIcon size={19} /></span>
-                <span className="settings-ios-row-copy"><strong>{SETTINGS_TITLES.appearance}</strong><small>外観・通知・触覚フィードバック</small></span>
-                <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
-              </button>
-            </div>
-          </nav>
-
+          <div className="settings-ios-home">
+            <section className="settings-home-profile" aria-label="プロフィール">
+              <span className="settings-ios-avatar" aria-hidden="true">{initials || '?'}</span>
+              <h4 dir="auto">{profileName}</h4>
+              {profileName !== user.username && <p dir="auto">{user.username}</p>}
+            </section>
+            <nav className="settings-home-groups" aria-label="設定項目">
+              <section className="settings-home-category" aria-label="アカウント">
+                <h4 aria-hidden="true">アカウント</h4>
+                <div className="settings-native-group">
+                  <button type="button" className="settings-native-row settings-native-row-plain" aria-label={SETTINGS_TITLES.sessions}
+                    onClick={event => navigate('sessions', event.currentTarget)}>
+                    <span className="settings-ios-row-icon" aria-hidden="true">
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/>
+                      </svg>
+                    </span>
+                    <span>{SETTINGS_TITLES.sessions}</span>
+                    <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
+                  </button>
+                  <button type="button" className="settings-native-row" aria-label={SETTINGS_TITLES.connect}
+                    aria-describedby={connectionLabelId} onClick={event => navigate('connect', event.currentTarget)}>
+                    <span className="settings-ios-row-icon" aria-hidden="true"><PlugIcon size={17} /></span>
+                    <span>{SETTINGS_TITLES.connect}</span>
+                    <span className="settings-native-value" id={connectionLabelId} dir="auto">{connectionSummary}</span>
+                    <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
+                  </button>
+                </div>
+              </section>
+              <section className="settings-home-category" aria-label="アプリ設定">
+                <h4 aria-hidden="true">アプリ設定</h4>
+                {nativeThemeShortcut && <div className="settings-native-group settings-home-theme-group">
+                  {renderThemePicker('home')}
+                  {themeError && <div className="error-box" role="alert">{themeError}</div>}
+                </div>}
+                <div className="settings-native-group">
+                  <button type="button" className="settings-native-row settings-native-row-feature" aria-label={SETTINGS_TITLES.appearance}
+                    aria-describedby={appearanceSummaryId} onClick={event => navigate('appearance', event.currentTarget)}>
+                    <span className="settings-ios-row-icon" aria-hidden="true"><SettingsIcon size={19} /></span>
+                    <span className="settings-ios-row-copy">
+                      <strong>{SETTINGS_TITLES.appearance}</strong>
+                      <small id={appearanceSummaryId}>外観 {themeLabel} · {notificationSummary}</small>
+                    </span>
+                    <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
+                  </button>
+                </div>
+              </section>
+              <section className="settings-home-category" aria-label="情報">
+                <h4 aria-hidden="true">情報</h4>
+                <div className="settings-native-group">
+                  <button type="button" className="settings-native-row" aria-label={SETTINGS_TITLES.about}
+                    aria-describedby={versionSummaryId} onClick={event => navigate('about', event.currentTarget)}>
+                    <span className="settings-ios-row-icon" aria-hidden="true"><GaugeIcon size={18} /></span>
+                    <span>{SETTINGS_TITLES.about}</span>
+                    <span className="settings-native-value" id={versionSummaryId} dir="ltr">{versionLabel}</span>
+                    <span className="settings-ios-chevron" aria-hidden="true"><ChevronIcon dir="right" size={14} /></span>
+                  </button>
+                </div>
+              </section>
+            </nav>
+          </div>
         </SettingsPane>
         <SettingsPane {...pane('appearance')}>
           <section className="settings-ios-stack" aria-label={SETTINGS_TITLES.appearance}>
             <section className="settings-section settings-ios-theme">
-              <div className="settings-ios-theme-picker" ref={themePickerRef}>
-                <button type="button" className="settings-ios-theme-trigger" ref={themeTriggerRef}
-                  aria-label={'外観テーマ: ' + themeLabel} aria-haspopup="listbox"
-                  aria-expanded={themeOpen} aria-controls={themeOpen ? 'settings-ios-theme-options' : undefined}
-                  onClick={() => { if (themeOpen) closeTheme(); else openTheme(); }}
-                  onKeyDown={(event) => {
-                    if (!themeOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-                      event.preventDefault();
-                      openTheme();
-                    }
-                  }}>
-                  <span>外観テーマ</span>
-                  <span className="settings-ios-theme-value">{themeLabel}<span aria-hidden="true"><ChevronIcon size={14} /></span></span>
-                </button>
-                {themeOpen && (
-                  <div id="settings-ios-theme-options" className="settings-ios-theme-options" role="listbox"
-                    aria-label="外観テーマの選択肢" ref={themeListRef} onKeyDown={onThemeKeyDown}>
-                    {THEMES.map(({ value, label }) => (
-                      <button key={value} type="button" role="option" tabIndex={-1} aria-selected={preferences.theme === value}
-                        onClick={() => chooseTheme(value)}>
-                        <span aria-hidden="true">{preferences.theme === value ? '✓' : ''}</span>
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {themeAfterimage && !themeOpen && (
-                  <div className="settings-ios-theme-options settings-ios-theme-afterimage" style={themeAfterimage.style}
-                    aria-hidden="true" inert onAnimationEnd={event => {
-                      if (event.target === event.currentTarget) setThemeAfterimage(null);
-                    }}>
-                    <div style={{ transform: `translateY(-${themeAfterimage.scrollTop}px)` }}>
-                      {themeAfterimage.rows.map(row => (
-                        <span className="settings-ios-theme-visual-row" key={row.label} style={row.style}>
-                          <span>{row.selected ? '✓' : ''}</span><span>{row.label}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {renderThemePicker('appearance')}
               {themeError && <div className="error-box" role="alert">{themeError}</div>}
             </section>
+            {desktop && <WebAccentSettings key={user.id} selected={webAccent} onChange={onChangeWebAccent} />}
 
             <div className="settings-ios-switch-group">
               <section className="settings-section settings-ios-switch-card">
@@ -1072,6 +1192,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </section>
             </div>
+            <LocalVoiceSettings key={user.id} ownerId={user.id} active={visiblePage === 'appearance' && !exiting} />
           </section>
         </SettingsPane>
         <SettingsPane {...pane('connect')}>
@@ -1258,11 +1379,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="settings-kv">
                 <div>
                   <div className="kv-value">
-                    <span>
-                      v
-                      {appInfo?.version ||
-                        (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0')}
-                    </span>
+                    <span>{versionLabel}</span>
                     {(appInfo?.shortSha ||
                       (typeof __APP_COMMIT_SHA__ !== 'undefined' && __APP_COMMIT_SHA__)) && (
                       <span className="muted-xs" style={{ marginLeft: 8 }}>

@@ -206,3 +206,79 @@ html[data-layout-mode='desktop'] .settings-ios .settings-agent-mode .compact-sel
 }
 
 html[data-layout-mode='desktop'] .settings-ios .settings-agent-mode :is(.muted-xs, .error-box) { grid-column: 1 / -1; }
+
+.settings-web-accent fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+.settings-web-accent legend {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 560;
+}
+.settings-web-accent p.muted-xs {
+  margin-block: 4px 8px;
+}
+.settings-web-accent-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.settings-web-accent-choices label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  padding: 3px 7px;
+  border: 1px solid var(--settings-rule);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.settings-web-accent-choices label:has(input:checked) {
+  background: var(--settings-press);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.settings-web-accent-choices label:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.settings-web-accent-choices input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  cursor: pointer;
+}
+.settings-web-accent-swatch {
+  display: grid;
+  place-items: center;
+  inline-size: 14px;
+  block-size: 14px;
+  border: 1px solid var(--text-secondary);
+  border-radius: 50%;
+  background: var(--web-accent-fill, var(--accent));
+}
+.settings-web-accent-choices input:checked + .settings-web-accent-swatch::after {
+  content: '';
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: var(--web-accent-on, var(--bg-surface));
+}
+@media (forced-colors: active) {
+  .settings-web-accent-choices label:has(input:checked) {
+    color: HighlightText;
+    background: Highlight;
+  }
+  .settings-web-accent-choices label:has(input:focus-visible) { outline-color: Highlight; }
+  .settings-web-accent-choices .settings-web-accent-swatch { background: Canvas; border-color: CanvasText; }
+  .settings-web-accent-choices input:checked + .settings-web-accent-swatch::after { background: CanvasText; }
+}

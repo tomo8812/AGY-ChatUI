@@ -49,6 +49,13 @@ html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .chat-view[dat
   display: grid;
   align-items: center;
 }
+/* The Swift chat prompt is an idle Home affordance, not a companion
+   heading for a working draft. Keep project context and desktop unchanged. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch']
+  .chat-view[data-desktop-surface='home']:has(> .composer-dock .composer-box[data-composer-has-text='true'])
+  .welcome-empty[data-welcome-kind='chat'] {
+  display: none;
+}
 html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .welcome-empty {
   margin: 0 auto;
   gap: 5px;
@@ -254,7 +261,7 @@ html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .ios-workspace
   block-size: var(--ios-visible-nav);
   padding-inline: max(12px, env(safe-area-inset-left));
   overflow: clip;
-  background: var(--ios-translucent);
+  background: var(--ios-transcript-nav-face, var(--ios-translucent));
 }
 html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-viewport-pinned='true'] .ios-workspace-bar { visibility: hidden; }
 /* Navigation and tool cards already paint a rounded active face. Do not
@@ -268,6 +275,13 @@ html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .ios-workspace
      full-width, so the composer can still expand all the way when editing. */
   html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']) .composer-box[data-composer-density='compact'] {
     margin-inline: calc(var(--ios-reading-inset) - var(--composer-inline-padding));
+  }
+  /* The Swift reference insets its resting thread capsule by 34pt. Only
+     the idle, empty capsule narrows; the editable and live lanes do not. */
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']):not([data-keyboard-open='true'])
+    .chat-view[data-idle-thread-composer='true'] > .composer-dock:not(:has(.composer-notice))
+    .composer-box[data-composer-density='compact']:not([data-composer-has-text]):not(:has(.staged-item)) {
+    margin-inline: calc(max(34px, var(--ios-reading-inset)) - var(--composer-inline-padding));
   }
   html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .ios-workspace-bar {
     grid-template-columns: repeat(3, 86px);
@@ -451,16 +465,16 @@ html[data-theme='dark'] .ios-workspace-hub-row[data-tone='mcp'] {
 }
 .ios-workspace-hub-row:active { background: var(--ios-neutral-fill); }
 
-/* The history surface keeps the current conversation mounted and obscures
-   it across the viewport. The history list and the scrim can enter and leave
-   independently without shifting the transcript or the browser viewport. */
+/* Keep the conversation visible through the trailing tap-to-close strip.
+   The drawer and scrim animate independently; no viewport blur. */
 html[data-layout-mode='mobile'][data-device-class='mobile-touch'] {
+  --history-drawer-width: min(310px, calc(100% - 72px));
   --history-duration: 205ms;
   --history-motion: var(--history-duration) cubic-bezier(.2,.75,.22,1);
-  --history-scrim: rgb(250 250 250 / 94%);
+  --history-scrim: rgb(0 0 0 / 12%);
 }
 html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark'] {
-  --history-scrim: rgb(0 0 0 / 94%);
+  --history-scrim: rgb(255 255 255 / 8%);
 }
 html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-backdrop-native {
   background: var(--history-scrim);
@@ -479,10 +493,10 @@ html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-backd
    transcript. Measured WebKit missed the animated interval with blur
    applied to the conversation, even when the filter itself was static. */
 html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar.sidebar-native-drawer {
-  background: transparent;
+  background: var(--ios-canvas);
   border: 0;
-  width: calc(100% - 45px);
-  max-width: 390px;
+  width: var(--history-drawer-width);
+  max-width: 310px;
   opacity: 0;
   transform: translateX(-17px);
   box-shadow: none;
@@ -494,6 +508,34 @@ html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar.sideb
   transform: translateX(0);
   pointer-events: auto;
   transition: opacity var(--history-motion), transform var(--history-motion);
+}
+/* The Swift drawer exposes the leading edge of the inert conversation.
+   Offset the existing relative surface rather than making a transform
+   containing block for its fixed descendants. Close restores x=0 before
+   focus returns. Keep the real drawer close button in front. */
+@media (min-width: 375px) and (max-width: 430px) and (orientation: portrait) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']):not([data-keyboard-open='true']):not(:has(dialog[open], [role='dialog'][aria-modal='true']:not([hidden])))
+    .app-shell:has(> .sidebar.sidebar-native-drawer.open):has(> .main-pane[inert]:not([data-workspace-page])) {
+    /* Clip the displaced pane without an outer scroll container that a
+       descendant's scrollIntoView could move sideways. The rail still scrolls. */
+    overflow: clip;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']):not([data-keyboard-open='true']):not(:has(dialog[open], [role='dialog'][aria-modal='true']:not([hidden])))
+    .app-shell:has(> .sidebar.sidebar-native-drawer.open)
+    > .main-pane[inert]:not([data-workspace-page]) {
+    left: var(--history-drawer-width);
+    z-index: 0;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true']):not([data-keyboard-open='true']):not(:has(dialog[open], [role='dialog'][aria-modal='true']:not([hidden])))
+    .app-shell:has(> .sidebar.sidebar-native-drawer.open)
+    > .main-pane[inert]:not([data-workspace-page]) .header-left > [data-settings-focus-return='mobile'] {
+    visibility: hidden;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='light']:not([data-viewport-pinned='true']):not([data-keyboard-open='true']):not(:has(dialog[open], [role='dialog'][aria-modal='true']:not([hidden])))
+    .app-shell:has(> .sidebar.sidebar-native-drawer.open):has(> .main-pane[inert]:not([data-workspace-page]))
+    > .sidebar-backdrop-native[data-open='true'] {
+    background: rgb(255 255 255 / 8%);
+  }
 }
 html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .sidebar-native-drawer .sidebar-top {
   padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 10px 20px;
@@ -793,9 +835,9 @@ html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .assistant-mar
     );
 
     > .ios-workspace-bar {
-      background: color-mix(in srgb, var(--ios-canvas) 45%, transparent);
-      -webkit-backdrop-filter: blur(10px);
-      backdrop-filter: blur(10px);
+      background: var(--ios-transcript-nav-face, color-mix(in srgb, var(--ios-canvas) 45%, transparent));
+      -webkit-backdrop-filter: var(--ios-transcript-nav-filter, blur(10px));
+      backdrop-filter: var(--ios-transcript-nav-filter, blur(10px));
     }
   }
   html[data-layout-mode='mobile'][data-device-class='mobile-touch']:not([data-viewport-pinned='true'])
@@ -809,15 +851,15 @@ html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .assistant-mar
     }
 
     > .composer-dock {
-      background: var(--transcript-floor-tint, linear-gradient(
+      background: var(--ios-transcript-dock-face, var(--transcript-floor-tint, linear-gradient(
         to bottom,
         color-mix(in srgb, var(--ios-canvas) 44%, transparent),
         var(--ios-canvas) var(--transcript-dock-underlap)
-      ));
+      )));
     }
 
     > .composer-dock .composer-box {
-      background: color-mix(in srgb, var(--ios-elevated) 88%, transparent);
+      background: var(--ios-transcript-dock-card-face, color-mix(in srgb, var(--ios-elevated) 88%, transparent));
     }
   }
 }

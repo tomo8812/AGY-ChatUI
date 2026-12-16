@@ -26,6 +26,8 @@ const children:RichNode[]=[
   ...(['list','checklist','steps','timeline'] as const).map(type=>({id:type,type,items:[{title:'Entry '+type,checked:false}]})),
   {id:'table',type:'data_table',columns:[{key:'name',label:'Name'},{key:'date',label:'Date',format:'date'},{key:'status',label:'Status',format:'badge'}],rows:[{name:{value:'Row item',tone:'info'},date:'2026-11-04',status:{value:'Ready',tone:'success'}}]},
   {id:'sources',type:'source_attribution',sourceIds:['source'],compact:true},
+  {id:'map',type:'map',markers:[{lat:35.68,lng:139.77,label:'Tokyo'}]},
+  {id:'plot-3d',type:'plot_3d',title:'Spatial points',points:[{x:0,y:0,z:0,label:'Start'},{x:2,y:3,z:5,label:'End'}],segments:[{from:0,to:1}]},
   {id:'mermaid',type:'mermaid',zoomable:true,code:'flowchart LR\nA[Start] --> B[End]'},
   {id:'svg',type:'svg_scene',zoomable:true,viewBox:'0 0 100 100',title:'Coverage',
     elements:[{id:'ring',tag:'circle',attrs:{cx:50,cy:50,r:{expr:'$state.number * 2'},fill:'#abc123'}}]},
@@ -45,12 +47,15 @@ const children:RichNode[]=[
   {id:'select',type:'select',bind:'choice',label:'Pick choice',options},
   {id:'segmented',type:'segmented',bind:'choice',label:'Segment choice',options},
   {id:'date',type:'date_input',bind:'date',label:'Review date'},
+  {id:'time',type:'time_input',bind:'time',label:'Start time'},
   {id:'tabs',type:'tabs',items:[{id:'tab1',label:'Tab one',content:[text('tab-one','First tab body')]},
     {id:'tab2',label:'Tab two',content:[text('tab-two','Second tab body')]}]},
   {id:'collapsible',type:'collapsible',title:'Open details',children:[text('details','Detail body')]},
   {id:'popover',type:'popover',trigger:text('popover-trigger','Open popover'),content:'Popover body'},
   {id:'tooltip',type:'tooltip',trigger:text('tooltip-trigger','Open help'),content:'Help body'},
   {id:'form',type:'form',children:[text('form-label','Apply quantity')],onSubmit:[{type:'set_state',key:'number',valueExpr:'9'}]},
+  {id:'timer',type:'timer',durationSeconds:65,label:'Countdown'},
+  {id:'flash',type:'flashcard',front:'Before',back:'After'},
   {id:'draft',type:'editable_draft',bind:'draft',label:'Draft text',format:'markdown',
     saveAction:{type:'save_to_artifact',filenameExpr:'"draft.md"',format:'md',contentExpr:'$state.draft'}},
   {id:'code',type:'code_block',code:'const value = 2;',language:'js',copyable:false},
@@ -66,7 +71,7 @@ const children:RichNode[]=[
 ];
 
 const document:RichDocumentV1={schemaVersion:1,title:'Review checklist',sources:[{id:'source',name:'Measurements'}],
-  state:{number:2,entry:'Initial',memo:'Original memo',checked:false,choice:'a',date:'2026-11-04',draft:'Draft',node:''},
+  state:{number:2,entry:'Initial',memo:'Original memo',checked:false,choice:'a',date:'2026-11-04',time:'09:30',draft:'Draft',node:''},
   root:{id:'root',type:'stack',direction:'col',children}};
 
 test('the browser catalog includes every declared renderer family', ({}, info) => {
@@ -95,7 +100,7 @@ test('browser renders the rich UI node catalog and runs each explicit action',as
   },document);
   await page.goto('http://127.0.0.1:4174/?kind=rich-catalog');
   for(const node of children)await expect(page.locator('[data-rich-node-id="'+node.id+'"]')).toBeVisible();
-  for(const id of ['mermaid','svg','network','chart','media'])await expect(page.locator('[data-rich-node-id="'+id+'"] svg').first()).toBeVisible();
+  for(const id of ['mermaid','svg','network','chart','media','plot-3d'])await expect(page.locator('[data-rich-node-id="'+id+'"] svg').first()).toBeVisible();
   await expect(page.locator('[data-rich-node-id="math"] .katex')).toBeVisible();
   await expect(page.getByText('Formatted Markdown')).toHaveJSProperty('tagName','STRONG');
   await expect(page.locator('[data-rich-node-id="table"]')).toContainText('Row item');

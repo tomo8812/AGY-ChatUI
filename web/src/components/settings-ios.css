@@ -52,8 +52,6 @@
 
 .settings-ios-header h3:focus { outline: none; }
 
-.settings-ios-header-end { justify-self: end; }
-
 .settings-ios-header-button {
   display: grid;
   place-items: center;
@@ -542,3 +540,97 @@ html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios 
 .settings-ios-header-ghost[data-settings-header-direction='forward'] {
   z-index: 1;
 }
+
+/* Settings index follows the native profile and grouped pages while using
+   the same settings panes, confirmed preferences and host account. */
+.settings-home-profile {
+  display: grid;
+  justify-items: center;
+  min-inline-size: 0;
+  gap: 7px;
+  padding: 0 12px;
+  text-align: center;
+}
+.settings-home-profile > .settings-ios-avatar {
+  inline-size: 72px;
+  font-size: 27px;
+  font-weight: 570;
+  user-select: none;
+}
+.settings-home-profile h4,
+.settings-home-profile p {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.settings-home-profile h4 { font-size: 17px; font-weight: 650; }
+.settings-home-profile p { font-size: 13px; color: var(--text-secondary); }
+.settings-home-groups {
+  display: grid;
+  min-inline-size: 0;
+  gap: 25px;
+}
+.settings-home-category { min-inline-size: 0; }
+.settings-home-category > h4 {
+  margin: 0 0 8px;
+  padding-inline: 16px;
+  font-size: 16px;
+  font-weight: 620;
+  color: var(--text-secondary);
+}
+.settings-native-row-plain { grid-template-columns: 25px minmax(0, 1fr) 14px; }
+.settings-home-category .settings-native-row > span:not(.settings-native-value) { min-inline-size: 0; }
+.settings-home-category .settings-native-row:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--focus-ring, currentColor);
+  outline-offset: -3px;
+}
+.settings-home-category .settings-ios-row-copy > small { overflow-wrap: anywhere; }
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios .settings-ios-header[data-settings-root-header] .settings-ios-header-button {
+  grid-column: 3;
+  grid-row: 1;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-ios .settings-ios-header[data-settings-root-header] h3 {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* Settings index palette sampled from the light/dark iOS reference. The
+   other settings panes and Desktop keep their own existing appearance. */
+@media (forced-colors: none) {
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .modal-card.settings-ios:has(.settings-ios-header[data-settings-root-header]) {
+    --settings-canvas: #f2f2f7;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark'] .modal-card.settings-ios:has(.settings-ios-header[data-settings-root-header]) {
+    --settings-canvas: #000;
+    --settings-card: #1f1f1f;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-home-profile > .settings-ios-avatar {
+    background: #00c3d0;
+    color: #0b1d22;
+  }
+  html[data-layout-mode='mobile'][data-device-class='mobile-touch'][data-theme='dark'] .settings-home-profile > .settings-ios-avatar {
+    background: #00d2e0;
+  }
+}
+
+/* Native Appearance opens the same acknowledged picker from the root,
+   without clipping the options to the surrounding rounded card. */
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-home-theme-group {
+  position: relative;
+  overflow: visible;
+  margin-block-end: 8px;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-home-theme-group:has(.settings-ios-theme-options) {
+  z-index: 2;
+}
+html[data-layout-mode='mobile'][data-device-class='mobile-touch'] .settings-home-theme-picker > .settings-ios-theme-trigger {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) max-content 14px;
+  gap: 8px;
+}
+.settings-ios .settings-home-theme-group > .error-box { margin: 0 12px 12px; }
+[data-theme='dark'] .settings-home-theme-picker .settings-theme-sun,
+html:not([data-theme='dark']) .settings-home-theme-picker .settings-theme-moon { display: none; }

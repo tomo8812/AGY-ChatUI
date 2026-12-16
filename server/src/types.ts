@@ -1,3 +1,5 @@
+import type { ProjectAppearance } from '../../shared/project-appearance.js';
+
 export type UserRole = 'admin' | 'user';
 
 export type AgyAuthStatus = 'unauthenticated' | 'pending_login' | 'authenticated' | 'error';
@@ -54,6 +56,8 @@ export interface ProjectRecord {
   description: string;
   instructions: string;
   contextVersion: number;
+  /** Visual identification only; null or absent uses the default. */
+  appearance?: ProjectAppearance | null;
   storageDir: string;
   createdAt: number;
   updatedAt: number;
@@ -78,6 +82,10 @@ export interface ChatRecord {
   projectId: string | null;
   title: string;
   searchSnippet?: string;
+  /** UI-only history visibility. Absence in older records means not archived. */
+  archivedAt?: number | null;
+  /** Owner's history shortcut; absence in older servers means not pinned. */
+  pinnedAt?: number | null;
   workspaceDir: string;
   acpSessionId: string | null;
   modelId: string | null;

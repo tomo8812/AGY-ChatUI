@@ -1,5 +1,6 @@
+import { CatalogSearch, catalogMatch, useCatalogRequest } from './CatalogSearch';
 import { channelApiPath, channelStorageKey, isolatedBetaBackend } from '../utils/channel';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type {
   McpAuthType,
@@ -153,7 +154,10 @@ export const McpModal: React.FC<McpModalProps> = ({
 
   const autoProbedServerIdRef = useRef<string | null>(null);
 
+  const beginRequest = useCatalogRequest(JSON.stringify([canUseCurrentScope, mode, projectId, chatId]));
   const loadServers = useCallback(async () => {
+    const isCurrent = beginRequest();
+    if (!isCurrent) return null;
     if (!canUseCurrentScope) {
       setServers([]);
       setLoading(false);
@@ -166,18 +170,21 @@ export const McpModal: React.FC<McpModalProps> = ({
       const res = await api.listMcpServers(
         mode === 'project' ? { projectId } : mode === 'chat' ? { chatId } : undefined
       );
+      if (!isCurrent()) return null;
       setServers(res.servers);
       if (res.callbackUrl) setCallbackUrl(res.callbackUrl);
       return res.servers;
     } catch (err) {
+      if (!isCurrent()) return null;
       setListError(err instanceof ApiError ? err.message : 'サーバー一覧を読み込めませんでした。');
       return null;
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [canUseCurrentScope, mode, projectId, chatId]);
+  }, [canUseCurrentScope, mode, projectId, chatId, beginRequest]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setServers([]);
     void loadServers();
   }, [loadServers]);
 
@@ -437,6 +444,11 @@ export const McpModal: React.FC<McpModalProps> = ({
     () => servers.filter((s) => s.scope === scopeTab),
     [servers, scopeTab]
   );
+
+  const [serverQuery, setServerQuery] = useState('');
+  useEffect(() => { setServerQuery(''); }, [scopeTab, projectId, chatId]);
+  const matches = useMemo(() => filteredServers.filter(server =>
+    catalogMatch(serverQuery, server.name, server.description)), [filteredServers, serverQuery]);
 
   const selectedServer = useMemo(
     () => (selectedId ? servers.find((s) => s.id === selectedId) ?? null : null),
@@ -1466,6 +1478,9 @@ export const McpModal: React.FC<McpModalProps> = ({
             </p>
           )}
 
+          {canUseCurrentScope && filteredServers.length > 0 && !listError && (
+            <CatalogSearch label="MCPサーバーを検索" value={serverQuery} onChange={setServerQuery} />
+          )}
           {!canUseCurrentScope ? (
             <div className="empty-box muted-sm" style={{ margin: '0 12px 12px' }}>
               {mode === 'project'
@@ -1499,9 +1514,11 @@ export const McpModal: React.FC<McpModalProps> = ({
                 </button>
               </div>
             </div>
+          ) : matches.length === 0 ? (
+            <div className="catalog-no-results" role="status">一致するサーバーはありません</div>
           ) : (
             <div className="skills-list">
-              {filteredServers.map((srv) => {
+              {matches.map((srv) => {
                 const badge = formatServerStatusBadge(srv);
                 const isSelected = selectedId === srv.id && (viewMode === 'configure' || viewMode === 'auth');
                 return (

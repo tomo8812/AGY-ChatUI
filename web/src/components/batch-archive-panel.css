@@ -1,0 +1,43 @@
+.batch-archive-panel ul {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+.batch-archive-panel label {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  min-height: 44px;
+  gap: 10px;
+  padding: 6px 2px;
+  cursor: pointer;
+}
+.batch-archive-description {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.batch-archive-panel label input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.batch-archive-review li {
+  padding-block: 7px;
+}
+.batch-archive-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 20px 14px;
+}
+.batch-archive-footer button {
+  min-height: 44px;
+}
+.sidebar-archive-batch-trigger {
+  min-height: 44px;
+}

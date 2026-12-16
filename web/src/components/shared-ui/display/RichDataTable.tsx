@@ -1,6 +1,7 @@
 import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {useVirtualizer} from '@tanstack/react-virtual';
 import type { RichCellObject, RichPrimitive, RichDisplayNode, RichSourceEntry } from '../../../../../shared/rich-schema';
+import { richComparisonRowId } from '../../../../../shared/rich-schema';
 import { formatRichSource, text } from '../runtime';
 import { ChevronIcon, CloseIcon, SearchIcon } from '../../Icons';
 import { RichBadge, toneClass } from './RichBadge';
@@ -29,6 +30,26 @@ function cellText(c:RichPrimitive|RichCellObject|undefined,column:Node['columns'
 }
 type Column = Node['columns'][number];
 type Sort = { key: string; desc: boolean };
+const COMPARE_LIMIT = 3;
+
+function formatCell(column: Column, cell: Row[string] | undefined, sources?: ReadonlyArray<RichSourceEntry>) {
+  const meta = cell !== null && typeof cell === 'object' ? cell : undefined;
+  const metaText = meta
+    ? [meta.missingReason, formatRichSource(sources, meta.sourceId, meta.asOf, meta.fetchedAt)].filter(Boolean).join(' · ')
+    : '';
+  const label = cellText(cell, column);
+  return {
+    content: column.format === 'badge' && cellValue(cell) != null
+      ? <RichBadge tone={meta?.tone}>{label}</RichBadge>
+      : <span className={toneClass(meta?.tone)}>{label}</span>,
+    metadata: metaText ? <small className="rich-cell-meta">{metaText}</small> : null,
+  };
+}
+
+function compareValueIsEqual(cells: readonly (Row[string] | undefined)[]) {
+  const initial = cellValue(cells[0]);
+  return initial != null && cells.every(cell => cellValue(cell) === initial);
+}
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const normalizeSearch = (value: string) => value.normalize('NFKC').toLocaleLowerCase();
 const formatCount = new Intl.NumberFormat('ja-JP').format;
@@ -71,6 +92,34 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
   const terms = useMemo(() => node.searchable ? normalizeSearch(search).trim().split(/\s+/).filter(Boolean) : [],
     [node.searchable, search]);
   const entries = useMemo(() => rows.map((row, index) => ({ row, index })), [rows]);
+  const [comparison, setComparison] = useState<{ key?: string; ids: string[] }>({ ids: [] });
+  const [differencesOnly, setDifferencesOnly] = useState(false);
+  const compareSummary = useRef<HTMLSpanElement>(null);
+  const compareKey = node.compareBy;
+  const compareRows = useMemo(() => {
+    if (!compareKey) return undefined;
+    const ids = new Map<string, typeof entries[number]>();
+    for (const entry of entries) {
+      const id = richComparisonRowId(entry.row, compareKey);
+      if (id === undefined || ids.has(id)) return undefined;
+      ids.set(id, entry);
+    }
+    return ids;
+  }, [compareKey, entries]);
+  const pickedIds = useMemo(() => comparison.key === compareKey
+    ? comparison.ids.filter(id => compareRows?.has(id)) : [], [comparison, compareKey, compareRows]);
+  useLayoutEffect(() => {
+    if (comparison.key !== compareKey || pickedIds.length !== comparison.ids.length) {
+      setComparison({ key: compareKey, ids: pickedIds });
+    }
+  }, [comparison, compareKey, pickedIds]);
+  const firstColumn = node.columns[0];
+  const comparisonTitle = (entry: typeof entries[number]) => firstColumn &&
+    cellValue(entry.row[firstColumn.key]) != null ? cellText(entry.row[firstColumn.key], firstColumn) : '行 ' + formatCount(entry.index + 1);
+  const pickedRows = pickedIds.map(id => compareRows!.get(id)!);
+  const compareColumns = differencesOnly && pickedRows.length > 1
+    ? node.columns.filter(column => !compareValueIsEqual(pickedRows.map(entry => entry.row[column.key])))
+    : node.columns;
   const searching = terms.length > 0;
   const searchIndex = useMemo(() => searching ? entries.map(({ row }) => node.columns.map(column => {
     const cell = row[column.key];
@@ -164,6 +213,7 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
     : start === end ? `${total} 件中 ${start} 件目` : `${total} 件中 ${start}–${end} 件`;
   const hasResultSummary = node.searchable || rows.length > pageSize;
   const scrollable = hasHorizontalOverflow || hasVerticalOverflow;
+  const bodyColumns = node.columns.length + Number(Boolean(compareRows));
   return <div className="rich-data-table">
     {node.searchable && <div className="rich-table-toolbar"><div className="rich-table-search">
         <label className="field rich-table-search-box">
@@ -189,8 +239,8 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
       role={scrollable ? 'region' : undefined} aria-label={scrollable ? '表のスクロール領域' : undefined}
       aria-describedby={hasHorizontalOverflow ? scrollHintId : undefined}>
       <table className={virtual ? 'rich-virtual-table' : undefined} aria-rowcount={visibleRows.length + 1}
-        style={virtual ? { tableLayout: 'fixed', minWidth: node.columns.length * 125 } : undefined}>
-        <thead ref={header}><tr>{node.columns.map(column => {
+        style={virtual ? { tableLayout: 'fixed', minWidth: bodyColumns * 125 } : undefined}>
+        <thead ref={header}><tr>{compareRows && <th scope="col" className="rich-table-compare-mark">比較</th>}{node.columns.map(column => {
           const activeSort = sortableColumn?.key === column.key ? sort : null;
           return <th key={column.key} scope="col" data-align={column.align} style={{ textAlign: column.align }}
             aria-sort={activeSort ? activeSort.desc ? 'descending' : 'ascending' : undefined}>
@@ -205,22 +255,26 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
           </th>;
         })}</tr></thead>
         <tbody>
-          {virtual && top > 0 && <tr aria-hidden="true"><td colSpan={node.columns.length} className="rich-table-spacer" style={{ height: top }} /></tr>}
+          {virtual && top > 0 && <tr aria-hidden="true"><td colSpan={bodyColumns} className="rich-table-spacer" style={{ height: top }} /></tr>}
           {renderRows.map(({ entry: { row, index }, position }) => <tr key={index} data-index={position}
             aria-rowindex={position + 2} ref={virtual ? rowVirtualizer.measureElement : undefined}
             data-selectable={Boolean(onSelect) || undefined}
             data-selected={selectedRowIndex === index || undefined}
             onClick={onSelect ? () => onSelect(row, index) : undefined}>
+            {compareRows && (() => {
+              const id = richComparisonRowId(row, compareKey!)!;
+              const checked = pickedIds.includes(id);
+              return <td className="rich-table-compare-mark" onClick={event => event.stopPropagation()}>
+                <label className="rich-table-compare-pick">
+                  <input type="checkbox" aria-label={`${comparisonTitle({ row, index })}（元の${formatCount(index + 1)}行目）を比較`}
+                    checked={checked} disabled={!checked && pickedIds.length >= COMPARE_LIMIT}
+                    onChange={event => setComparison({ key: compareKey, ids: event.currentTarget.checked
+                      ? [...pickedIds, id].slice(0, COMPARE_LIMIT) : pickedIds.filter(picked => picked !== id) })} />
+                </label>
+              </td>;
+            })()}
             {node.columns.map((column, columnIndex) => {
-              const cell = row[column.key];
-              const meta = cell !== null && typeof cell === 'object' ? cell : undefined;
-              const metaText = meta
-                ? [meta.missingReason, formatRichSource(sources, meta.sourceId, meta.asOf, meta.fetchedAt)].filter(Boolean).join(' · ')
-                : '';
-              const label = cellText(cell, column);
-              const cellContent = column.format === 'badge' && cellValue(cell) != null
-                ? <RichBadge tone={meta?.tone}>{label}</RichBadge>
-                : <span className={toneClass(meta?.tone)}>{label}</span>;
+              const { content: cellContent, metadata } = formatCell(column, row[column.key], sources);
               return <td key={column.key} style={{ textAlign: column.align }}>
                 {columnIndex === 0 && onSelect
                   ? <button type="button" className="rich-table-row-select"
@@ -228,11 +282,11 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
                     aria-pressed={node.selectedRowBind ? selectedRowIndex === index : undefined}
                     onClick={event => { event.stopPropagation(); onSelect(row, index); }}>{cellContent}</button>
                   : cellContent}
-                {metaText && <small className="rich-cell-meta">{metaText}</small>}
+                {metadata}
               </td>;
             })}
           </tr>)}
-          {virtual && bottom > 0 && <tr aria-hidden="true"><td colSpan={node.columns.length} className="rich-table-spacer" style={{ height: bottom }} /></tr>}
+          {virtual && bottom > 0 && <tr aria-hidden="true"><td colSpan={bodyColumns} className="rich-table-spacer" style={{ height: bottom }} /></tr>}
         </tbody>
       </table>
       {!ordered.length && <p className="rich-table-empty" role={node.searchable ? undefined : 'status'}>
@@ -252,5 +306,41 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
           onClick={() => { if (current + 1 < pageCount) setPage(current + 1); }}><ChevronIcon size={16} dir="right" /></button>
       </nav>}
     </footer>}
+    {compareRows && <section className="rich-table-comparison" aria-label="行の比較">
+      <div className="rich-table-comparison-controls">
+        <span role="status" ref={compareSummary} tabIndex={-1}>{pickedRows.length} / {COMPARE_LIMIT} 件を選択{pickedRows.length < 2 ? '（比較には2件以上必要です）' : ''}</span>
+        {pickedRows.length > 0 && <button type="button" className="btn btn-ghost btn-xs"
+          onClick={() => {
+            compareSummary.current?.focus({ preventScroll: true });
+            setComparison({ key: compareKey, ids: [] });
+          }}>比較を解除</button>}
+      </div>
+      {pickedRows.length > 1 && <>
+        <label className="rich-table-differences">
+          <input type="checkbox" checked={differencesOnly} onChange={event => setDifferencesOnly(event.currentTarget.checked)} />
+          違いだけ表示
+        </label>
+        {compareColumns.length > 0 ? <div className="rich-table-comparison-scroll" tabIndex={0}
+          role="region" aria-label="選択した行の比較表" data-message-scroll-axes="x">
+          <table>
+            <thead><tr><th scope="col">項目</th>{pickedRows.map((entry, index) =>
+              <th key={pickedIds[index]} scope="col">
+                {comparisonTitle(entry)}
+                <button type="button" className="btn btn-ghost btn-xs"
+                  aria-label={comparisonTitle(entry) + '（元の' + formatCount(entry.index + 1) + '行目）を比較から外す'}
+                  onClick={() => {
+                    compareSummary.current?.focus({ preventScroll: true });
+                    setComparison({ key: compareKey, ids: pickedIds.filter(id => id !== pickedIds[index]) });
+                  }}><CloseIcon size={14} /></button>
+              </th>)}</tr></thead>
+            <tbody>{compareColumns.map(column => <tr key={column.key}><th scope="row">{column.label}</th>
+              {pickedRows.map((entry, index) => {
+                const cell = formatCell(column, entry.row[column.key], sources);
+                return <td key={pickedIds[index]}>{cell.content}{cell.metadata}</td>;
+              })}</tr>)}</tbody>
+          </table>
+        </div> : <p role="status" className="rich-table-empty">異なる項目はありません。</p>}
+      </>}
+    </section>}
   </div>;
 }

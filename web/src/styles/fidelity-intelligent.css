@@ -1,0 +1,106 @@
+/* Answer-local tools take sizing and focus colors from the host theme. */
+.rich-document .rich-widget-surface {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.rich-document .rich-countdown {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding-block: 20px 14px;
+  text-align: center;
+}
+.rich-countdown-caption { font-size: 14px; font-weight: 600; }
+.rich-countdown-time {
+  font-size: clamp(2.25rem, 8vw, 3.35rem);
+  font-weight: 550;
+  letter-spacing: -.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.rich-countdown-meter {
+  display: block;
+  inline-size: min(100%, 16rem);
+  block-size: 4px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--bg-hover);
+}
+.rich-countdown-meter::-webkit-progress-bar { border-radius: 10px; background: var(--bg-hover); }
+.rich-countdown-meter::-webkit-progress-value { border-radius: 10px; background: var(--accent); }
+.rich-countdown-meter::-moz-progress-bar { border-radius: 10px; background: var(--accent); }
+.rich-countdown-actions {
+  display: flex;
+  inline-size: min(100%, 16rem);
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 4px;
+}
+.rich-countdown-actions .btn { flex: 1 0 min(100%, 5.5rem); min-inline-size: 0; }
+.rich-countdown-actions .btn[aria-disabled='true'] { opacity: .48; cursor: default; }
+.rich-countdown-status { min-block-size: 1.4em; color: var(--text-secondary); font-size: .75rem; }
+
+.rich-document .rich-flashcard { padding: 0; }
+.rich-flashcard-trigger {
+  display: grid;
+  inline-size: 100%;
+  min-block-size: 92px;
+  gap: 8px;
+  padding: 16px;
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+.rich-flashcard-trigger:focus-visible { outline-offset: -3px; }
+@media (hover: hover) {
+  .rich-flashcard-trigger:hover { background: var(--bg-hover); }
+}
+.rich-flashcard-prompt { font-weight: 650; white-space: pre-wrap; }
+.rich-flashcard-hint { color: var(--text-secondary); font-size: .8125rem; }
+.rich-flashcard-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: .75rem;
+}
+.rich-flashcard-action svg { flex: none; }
+.rich-flashcard-answer {
+  margin: 0 16px 16px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border);
+  white-space: pre-wrap;
+}
+.rich-document .rich-carousel { padding-block: 3px 6px; }
+.rich-document .rich-carousel-navigation > .btn { border-radius: 50%; padding: 0; aspect-ratio: 1; }
+.rich-document .rich-carousel-indicators button::before { border-color: var(--text-secondary); }
+.rich-document .rich-carousel-indicators button[aria-current='true']::before {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+}
+.rich-document .rich-clock-field { min-inline-size: 0; }
+.rich-document .rich-clock-field input {
+  inline-size: min(100%, 14rem);
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  font-size: 16px;
+  color-scheme: light dark;
+}
+html[data-theme='light'] .rich-clock-field input { color-scheme: light; }
+html[data-theme='dark'] .rich-clock-field input { color-scheme: dark; }
