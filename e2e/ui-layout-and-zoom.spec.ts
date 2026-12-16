@@ -193,11 +193,20 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
           ).toBe(false);
         }
 
-        // Composer input must still accept normal text typing
+        // Test pinch stability before editing changes the phone toolbar layout.
+        const afterPinch = await snapshotUiChrome(page, APP_CHROME_SELECTORS);
+        assertUiChromeStable(chromeBeforeNormalZoom, afterPinch, `pinch ${vpLabel}`);
+
+        // A focused thread editor keeps its toolbar even when cleared.
+        // Compare the resting geometry again only once focus leaves it.
         const composerInput = page.locator('.composer-box textarea').first();
         await composerInput.fill('テスト入力');
         await expect(composerInput).toHaveValue('テスト入力');
         await composerInput.fill('');
+        const composer = page.locator('.composer-box').first();
+        await expect(composer).toHaveAttribute('data-composer-density', 'expanded');
+        await composerInput.blur();
+        await expect(composer).toHaveAttribute('data-composer-density', 'compact');
       } else {
         // PC: Ctrl+Wheel on BOTH header and chat messages must NOT be prevented (native browser zoom preserved)
         const wheelChecks = await page.evaluate(() => {
@@ -686,6 +695,14 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         await testInfo.attach('settings-entry-animation-count', {
           body: String(settingsEntryAnimations), contentType: 'text/plain',
         });
+        if (isIphoneProject) {
+          // WebKit can report zero animations before the sheet starts moving.
+          // Check the actual full-screen geometry, not just the animation list.
+          await expect.poll(() => settingsCard.evaluate((element, height) => {
+            const { top, bottom } = element.getBoundingClientRect();
+            return Math.max(Math.abs(top), Math.abs(bottom - height));
+          }, vp.height)).toBeLessThan(1);
+        }
         await assertNoLayoutViolations(page, {
           screen: 'settings-modal',
           viewport: vpLabel,

@@ -188,9 +188,15 @@ test('the phone chart stacks its authored add and reset without inventing availa
         expect(Math.abs(resetBox.x - addBox.x - addBox.width - 8)).toBeLessThan(.5);
         expect(Math.abs(addBox.x - cardBox.x - 13)).toBeLessThan(.5);
         expect(Math.abs(cardBox.x + cardBox.width - resetBox.x - resetBox.width - 13)).toBeLessThan(.5);
+        // The login click can leave the pointer over Add on the new page.
+        // Measure the resting style, then check the distinct hover treatment.
+        await page.mouse.move(0, 0);
         await expect(add).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(add).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
         await expect(add).toHaveCSS('transition-duration', '0s');
+        await add.hover();
+        await expect(add).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await page.mouse.move(0, 0);
         const values = group.locator('text.rich-chart-direct-value[opacity="1"]');
         await expect(values).toHaveText(['20', '40', '60']);
         await expect(values.first()).toBeVisible();
@@ -742,10 +748,11 @@ test('phone chart preserves its inspection and paints contiguous Append and Rese
       const boxes=lines.map(el=>el.getBoundingClientRect());
       return {width:boxes[0].width,height:Math.max(...boxes.map(x=>x.y))-Math.min(...boxes.map(x=>x.y))};
     });
-    expect(guides.width).toBeGreaterThan(270);
-    expect(guides.width).toBeLessThan(279);
-    expect(guides.height).toBeGreaterThan(175);
-    expect(guides.height).toBeLessThan(186);
+    // Deduct 16px transcript insets and 15px card padding + 1px border
+    // per side. The 604 × 421 phone viewBox reserves a 520 × 340 plot.
+    const drawingWidth = 390 - 2 * (16 + 15 + 1);
+    expect(Math.abs(guides.width - drawingWidth * 520 / 604)).toBeLessThan(1);
+    expect(Math.abs(guides.height - drawingWidth * 340 / 604)).toBeLessThan(1);
     await expect(chart.locator('svg text.rich-chart-tick:not([data-chart-tick-category])')).toHaveText(['0','10','20','30','40','50','60']);
     const labelsAreUnclipped = () => svg.evaluate(el => {
       const viewport=el.getBoundingClientRect();
