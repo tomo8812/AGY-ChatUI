@@ -1,0 +1,109 @@
+name: R4 strict renderer startup RSS floor (diagnosis only)
+on:
+  push:
+    branches: [ci/strict-main-legacy-v4]
+    paths:
+      - '.github/workflows/strict-renderer-floor-r4.yml'
+      - '.github/diagnostics/strict-renderer-floor-r4/**'
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Measure startup layers under the unchanged strict worker guard
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      EXPECTED_SHA: 22b2e0f93aab8c81576297113c441eb441377e5d
+      EXPECTED_TREE: b352fd5dc924f5a7ad41dd0efb4aa97c511357de
+      EXPECTED_BASE: a4e3add3ce983348781cc15606648268a013b87d
+    defaults:
+      run:
+        working-directory: candidate
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 22b2e0f93aab8c81576297113c441eb441377e5d
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the diagnostic assets and the untouched candidate identity
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          test "$(git rev-parse 'HEAD^')" = "$EXPECTED_BASE"
+          test "$(git -C "$GITHUB_WORKSPACE/diagnostics" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          proof="$RUNNER_TEMP/strict-renderer-floor"
+          probe="$GITHUB_WORKSPACE/diagnostics/.github/diagnostics/strict-renderer-floor-r4"
+          mkdir -p "$proof"
+          {
+            printf 'diagnostic_only=yes\nworkflow=%s\ncandidate=%s\ntree=%s\nparent=%s\nrunner=%s/%s\nimage=%s\n' \
+              "$GITHUB_WORKFLOW_SHA" "$EXPECTED_SHA" "$EXPECTED_TREE" "$EXPECTED_BASE" "$RUNNER_OS" "$RUNNER_ARCH" "$ImageVersion"
+            cd "$probe"
+            sha256sum -c --strict <<'HASHES'
+          9e786bcce6ad80d04a6567e6b196f41f1b007e6c962857ad9aa2326fbe309107  residency-floor.mts
+          HASHES
+          } | tee "$proof/identity.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: candidate/package-lock.json
+      - name: Require real unprivileged bubblewrap
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          test "$(id -u)" -ne 0
+          {
+            bwrap --version
+            bwrap --unshare-all --unshare-net --die-with-parent --new-session --proc /proc --dev /dev --tmpfs /tmp --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 -- /bin/true
+          } 2>&1 | tee "$RUNNER_TEMP/strict-renderer-floor/bwrap.txt"
+      - run: npm ci
+      - name: Provision the same Playwright Full runtime
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/agy-strict-full"
+          sudo env PATH="$PATH" ENV_FILE="$RUNNER_TEMP/no-runtime-env" DOC_RUNTIME_DIR="$runtime" INSTALL_DOC_RUNTIME=full \
+            bash deploy/setup-doc-runtime.sh
+          test "$(cat "$runtime/.runtime-profile")" = full
+          test -x "$runtime/venv/bin/python3"
+          sudo install -Dm 0755 "$(node -p 'process.execPath')" "$runtime/bin/node"
+          test "$("$runtime/bin/node" --version)" = "$(node --version)"
+          pw_version="$(node -p 'require(process.argv[1]+"/node/node_modules/playwright/package.json").version' "$runtime")"
+          test "$pw_version" = 1.66.0
+          mapfile -t shells < <(find "$runtime/playwright" -type f -name chrome-headless-shell -print)
+          test "${#shells[@]}" -eq 1
+          chromium="${shells[0]}"
+          test -x "$chromium"
+          chrome_version="$("$chromium" --version)"
+          grep -Fq '160.0.8195.19' <<<"$chrome_version"
+          printf 'playwright=%s\nchromium=%s\nnode=%s\n' "$pw_version" "$chrome_version" "$(node --version)" \
+            | tee "$RUNNER_TEMP/strict-renderer-floor/runtime.txt"
+          printf 'AGY_PR3A_RUNTIME_DIR=%s\n' "$runtime" >> "$GITHUB_ENV"
+      - name: Measure synthetic startup phases with 512MiB enforced
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          probe="$GITHUB_WORKSPACE/diagnostics/.github/diagnostics/strict-renderer-floor-r4"
+          proof="$RUNNER_TEMP/strict-renderer-floor"
+          set +e
+          ./node_modules/.bin/tsx "$probe/residency-floor.mts" "$PWD" "$AGY_PR3A_RUNTIME_DIR" 2>&1 | tee "$proof/results.txt"
+          status=("${PIPESTATUS[@]}")
+          set -e
+          git diff --exit-code HEAD -- .
+          (cd "$proof"; sha256sum identity.txt bwrap.txt runtime.txt results.txt > SHA256SUMS)
+          if (( status[0] != 0 )); then exit "${status[0]}"; fi
+          test "${status[1]}" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r4-strict-renderer-startup-memory-diagnostic
+          path: ${{ runner.temp }}/strict-renderer-floor
+          if-no-files-found: error
+          retention-days: 7
