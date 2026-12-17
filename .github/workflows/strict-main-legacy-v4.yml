@@ -62,6 +62,8 @@ jobs:
           test -x "$runtime/venv/bin/python3"
           test "$(cat "$runtime/.runtime-profile")" = full
           export PLAYWRIGHT_BROWSERS_PATH="$runtime/playwright"
+          printf 'workspace_playwright=%s\n' "$(node -p 'require("playwright/package.json").version')"
+          printf 'full_runtime_playwright=%s\n' "$(node -p 'require(process.argv[1] + "/node/node_modules/playwright/package.json").version' "$runtime")"
           # Use the same Node 24 selected by setup-node in the application's existing read-only portable runtime.
           if [ -x /usr/bin/node ]; then printf 'system_node_version=%s\n' "$(/usr/bin/node --version)"; else echo 'system_node_version=absent'; fi
           sudo install -Dm 0755 "$(node -p 'process.execPath')" "$runtime/bin/node"
@@ -86,9 +88,78 @@ jobs:
           set -euo pipefail
           test "$(id -u)" -ne 0
           report="$RUNNER_TEMP/strict-evidence/vitest.json"
+          # Passive scope: these test subprocesses only; output roles and RSS, no argument values.
+          python3 - "$RUNNER_TEMP/strict-evidence/worker-memory.json" \
           npm --workspace=server test -- --retry=0 --maxWorkers=1 \
             --reporter=default --reporter=json --outputFile.json="$report" \
-            tests/builtin-artifact-mcp.test.ts tests/artifact-revision-reads.test.ts tests/adapter-verification.test.ts
+            tests/builtin-artifact-mcp.test.ts tests/artifact-revision-reads.test.ts tests/adapter-verification.test.ts <<'PY'
+          import collections
+          import json
+          import pathlib
+          import re
+          import subprocess
+          import sys
+          import time
+          
+          def subtree(pid):
+              found, pending = set(), [pid]
+              while pending:
+                  pid = pending.pop()
+                  if pid in found:
+                      continue
+                  found.add(pid)
+                  try:
+                      for task in pathlib.Path(f'/proc/{pid}/task').iterdir():
+                          try:
+                              pending.extend(int(i) for i in (task / 'children').read_text().split())
+                          except (OSError, ValueError):
+                              pass
+                  except OSError:
+                      pass
+              return found
+          
+          def memory(pid):
+              path = pathlib.Path(f'/proc/{pid}')
+              try:
+                  name = (path / 'comm').read_text().strip()
+                  if name.startswith(('chrome','chromium','headless_shell')):
+                      args = (path / 'cmdline').read_bytes()
+                      kind = re.search(rb'(?:^|\x00)--type=(zygote|renderer|utility|gpu-process)\x00', args)
+                      name = 'chrome:' + (kind.group(1).decode() if kind else 'browser/other')
+                  elif name not in {'node','bwrap','npm','sh','prlimit'}:
+                      name = 'other'
+                  rss = re.search(r'^VmRSS:\s+(\d+)\s+kB$', (path / 'status').read_text(), flags=re.M)
+                  return name, int(rss.group(1)) if rss else 0
+              except (OSError, ValueError):
+                  return 'exited', 0
+          
+          started = time.monotonic()
+          test = subprocess.Popen(sys.argv[2:])
+          records = {}
+          while test.poll() is None:
+              living = subtree(test.pid)
+              cached = {pid: memory(pid) for pid in living}
+              roots = sorted(pid for pid, (name, _) in cached.items() if name in {'prlimit','bwrap','chrome:browser/other'})
+              for pid in roots:
+                  root = cached[pid][0]
+                  members = [cached[p] for p in (subtree(pid) & living)]
+                  if not any(role == 'chrome:browser/other' for role, _ in members):
+                      continue
+                  total = sum(rss for _, rss in members)
+                  key = (pid, root)
+                  if total <= records.get(key, {}).get('rss_kib', 0):
+                      continue
+                  by_role = collections.defaultdict(lambda: [0, 0])
+                  for role, rss in members:
+                      by_role[role][0] += 1
+                      by_role[role][1] += rss
+                  records[key] = {'ms': round(1000*(time.monotonic()-started)), 'worker_role': root, 'rss_kib': total, 'roles_count_rss': dict(by_role)}
+              time.sleep(.10)
+          summary = sorted(records.values(), key=lambda row: row['rss_kib'], reverse=True)[:16]
+          pathlib.Path(sys.argv[1]).write_text(json.dumps(summary, indent=2) + '\n')
+          print('BROWSER_WORKER_MEMORY_TOP=' + json.dumps(summary[:8]), flush=True)
+          sys.exit(test.wait())
+          PY
           node --input-type=module - "$report" <<'NODE'
           import fs from 'node:fs';
           const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
