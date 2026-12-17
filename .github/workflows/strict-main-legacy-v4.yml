@@ -1,0 +1,97 @@
+name: Strict document runtime preflight (verification only)
+on:
+  push:
+    branches: [ci/strict-main-legacy-v4]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Strict bubblewrap document workers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      EXPECTED_SHA: 27a4b8e280fbc6d6af0e9551b62af52404519bc6
+      EXPECTED_TREE: 771bbf1ff2a74b023dd39e8995b3a1a97d4f42ac
+      EXPECTED_BASE: a4e3add3ce983348781cc15606648268a013b87d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 27a4b8e280fbc6d6af0e9551b62af52404519bc6
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify candidate identity (not the workflow branch)
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          test "$(git rev-parse 'HEAD^')" = "$EXPECTED_BASE"
+          evidence="$RUNNER_TEMP/strict-evidence"
+          mkdir -p "$evidence"
+          {
+            printf 'workflow=%s\nrun=%s/%s\nattempt=%s\nworkflow_ref=%s\n' "$GITHUB_WORKFLOW" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_WORKFLOW_REF"
+            printf 'workflow_sha=%s\ncandidate=%s\ntree=%s\nparent=%s\nrunner=%s/%s\nimage=%s/%s\n' "$GITHUB_WORKFLOW_SHA" "$EXPECTED_SHA" "$EXPECTED_TREE" "$EXPECTED_BASE" "$RUNNER_OS" "$RUNNER_ARCH" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            uname -sr
+          } | tee "$evidence/identity.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Probe distro bubblewrap as the unprivileged test user
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          test "$(id -u)" -ne 0
+          {
+            bwrap --version
+            for key in kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone user.max_user_namespaces; do
+              printf '%s=%s\n' "$key" "$(sysctl -n "$key" 2>/dev/null || echo unavailable)"
+            done
+            stat -c 'bubblewrap_path=%n uid=%u mode=%a' "$(command -v bwrap)"
+            bwrap --unshare-all --unshare-net --die-with-parent --new-session --proc /proc --dev /dev --tmpfs /tmp --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 -- /bin/true
+          } 2>&1 | tee "$RUNNER_TEMP/strict-evidence/bwrap.txt"
+      - run: npm ci
+      - name: Provision the supported Full document runtime on this VM only
+        run: |
+          set -euo pipefail
+          sudo env PATH="$PATH" ENV_FILE="$RUNNER_TEMP/no-runtime-env" \
+            DOC_RUNTIME_DIR="$RUNNER_TEMP/agy-strict-full" INSTALL_DOC_RUNTIME=full \
+            bash deploy/setup-doc-runtime.sh
+          printf 'AGY_TEST_FULL_RUNTIME_DIR=%s\n' "$RUNNER_TEMP/agy-strict-full" >> "$GITHUB_ENV"
+          test -x "$RUNNER_TEMP/agy-strict-full/venv/bin/python3"
+          test "$(cat "$RUNNER_TEMP/agy-strict-full/.runtime-profile")" = full
+      - name: Run real strict assertions; require all three explicit passing outcomes
+        env:
+          AGY_REQUIRE_STRICT_ARTIFACT_RUNTIME: '1'
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          report="$RUNNER_TEMP/strict-evidence/vitest.json"
+          npm --workspace=server test -- --retry=0 --maxWorkers=1 \
+            --reporter=default --reporter=json --outputFile.json="$report" \
+            tests/builtin-artifact-mcp.test.ts
+          node --input-type=module - "$report" <<'NODE'
+          import fs from 'node:fs';
+          const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const matches = report.testResults.flatMap(file => file.assertionResults);
+          const expected = [
+            'supports Full Runtime Mermaid SVG export, parser syntax line errors, CSV PNG + region render, Markdown PDF/DOCX, and targeted PPTX verify via MCP',
+            'executes real Python, LibreOffice, qpdf, and pandoc document workers inside strict bwrap sandbox',
+            'verifies complex SVG geometry and HTML browser behavior inside strict bwrap',
+          ];
+          for (const title of expected) {
+            const rows = matches.filter(row => row.title === title);
+            if (rows.length !== 1 || rows[0].status !== 'passed') throw Error('Not verified: ' + title);
+            console.log('Passed: ' + title);
+          }
+          NODE
+          git diff --exit-code HEAD -- .
+          (cd "$RUNNER_TEMP/strict-evidence"; sha256sum identity.txt bwrap.txt vitest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-strict-verification
+          path: ${{ runner.temp }}/strict-evidence
+          if-no-files-found: error
+          retention-days: 7
