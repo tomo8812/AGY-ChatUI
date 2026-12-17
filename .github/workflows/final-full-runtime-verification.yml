@@ -29,9 +29,9 @@ jobs:
       SCENARIO: ${{ matrix.scenario }}
       CAPACITY_MIB: ${{ matrix.mem_mib }}
       LANES: ${{ matrix.lanes }}
-      EXPECTED_SHA: 065c07bc020b0b672f4a75b3e2ea928aa6c1d399
-      EXPECTED_TREE: a2b5ebb9f516cb6fa2648d7fed5d1ae6cbd1e885
-      EXPECTED_BASE: a4e3add3ce983348781cc15606648268a013b87d
+      EXPECTED_SHA: 79e848784d130b9756f67099efeeae4659eecc2a
+      EXPECTED_TREE: 4d02bead8abddc37b9818385189849bd5ab55414
+      EXPECTED_BASE: 065c07bc020b0b672f4a75b3e2ea928aa6c1d399
     defaults:
       run:
         working-directory: candidate
@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 065c07bc020b0b672f4a75b3e2ea928aa6c1d399
+          ref: 79e848784d130b9756f67099efeeae4659eecc2a
           path: candidate
           fetch-depth: 2
           persist-credentials: false
@@ -129,7 +129,7 @@ jobs:
           cp "$cg/memory.events" "$proof/events.before"
           tests=(tests/full-mixed-final.test.ts)
           if test "$SCENARIO" = strict-five; then
-            tests=(tests/builtin-artifact-mcp.test.ts tests/artifact-revision-reads.test.ts tests/adapter-verification.test.ts)
+            tests=(tests/builtin-artifact-mcp.test.ts tests/artifact-revision-reads.test.ts tests/adapter-verification.test.ts tests/quota-account-verification.test.ts)
           fi
           npm --workspace=server test -- --retry=0 --maxWorkers=1 --reporter=default --reporter=json \
             --outputFile.json="$proof/vitest.json" "${tests[@]}" &
@@ -154,6 +154,10 @@ jobs:
           git diff --exit-code HEAD -- .
           test "${status[0]}" -eq 0
           test "${status[1]}" -eq 0
+          if test "$SCENARIO" = strict-five && grep -Fq 'synthetic-only' "$proof/results.txt"; then
+            echo 'Synthetic account-verification continuation appeared in CI logs' >&2
+            exit 1
+          fi
           node --input-type=module - "$proof" <<'NODE'
           import fs from 'node:fs';
           import path from 'node:path';
@@ -175,6 +179,10 @@ jobs:
             'verifies complex SVG geometry and HTML browser behavior inside strict bwrap',
             'renders only the current revision’s CSS and images through Chromium',
             'agrees with actual Chromium on sandbox requests and inline execution',
+            'uses the unmodified official Google continuation from the CLI and never constructs a missing link',
+            'rejects arbitrary destination, credential components, OAuth URL, and altered continuation',
+            'quota routes show the current account’s link only in private REST, without creating an auth flow',
+            'projects old database diagnostics without exposing or reactivating their stored link',
           ]:['mixed strict Full fixture with '+process.env.LANES+' eligible browser operations'];
           for(const n of names){const a=all.filter(row=>row.title===n);if(a.length!==1||a[0].status!=='passed')throw Error('Not verified: '+n);console.log('PRODUCT_POLICY_PASS: '+n);}
           NODE
