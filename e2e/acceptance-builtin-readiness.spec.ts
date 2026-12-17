@@ -127,9 +127,14 @@ readiness('[B01] failed built-in startup preserves draft through real-time recov
       await secondTab.close();
     }
     await page.bringToFront();
-    // Before a confirmed resend, reloading the original actor must not consume
-    // the recovery event or drop either half of the submitted input.
+    // The WebSocket may replay a past failure before fresh GET readiness
+    // completes. Prove the reload itself still fails before unblocking retry.
+    const reloadedDetail = page.waitForResponse((response) => response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === `/api/chats/${chat.id}`);
     await page.reload();
+    const failedAfterReload = await reloadedDetail;
+    expect(failedAfterReload.status()).toBe(200);
+    expect((await failedAfterReload.json()).builtinReadinessError?.code).toBe('BUILTIN_MCP_STARTUP_FAILED');
     await assertRecoveryActions(page, 'BUILTIN_MCP_STARTUP_FAILED');
     await expect(composer(page)).toHaveValue(original);
     await expect(attached(page, filename)).toBeVisible();

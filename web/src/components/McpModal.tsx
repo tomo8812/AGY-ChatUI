@@ -3,23 +3,14 @@ import { ApiError, api } from '../api/client';
 import type {
   McpAuthType,
   McpDiscoveredTool,
-  McpScope,
   McpServerRecord,
   McpTestResult,
   McpTransport,
 } from '../types';
 import { isStandalonePwa } from '../utils/notifications';
-import { CheckIcon, ChevronIcon, CloseIcon, ExternalLinkIcon, PlusIcon, RefreshIcon, TrashIcon } from './Icons';
-import { ModalDialog } from './ModalDialog';
+import { ExternalLinkIcon, PlusIcon, RefreshIcon, TrashIcon } from './Icons';
+import { SettingsCatalog } from './SettingsCatalog';
 import { ToggleSwitch } from './ToggleSwitch';
-
-interface McpModalProps {
-  mode?: 'global' | 'project' | 'chat';
-  projectId?: string | null;
-  chatId?: string | null;
-  embedded?: boolean;
-  onClose?: () => void;
-}
 
 interface EditableKeyValue {
   id: string;
@@ -30,13 +21,6 @@ interface EditableKeyValue {
 }
 
 type EditorViewMode = 'idle' | 'connect' | 'auth' | 'configure' | 'import';
-
-const SCOPE_LABELS: Record<McpScope, string> = {
-  shared: '共有',
-  profile: '個人',
-  project: 'プロジェクト',
-  chat: 'このチャット',
-};
 
 const TRANSPORT_LABELS: Record<McpTransport, string> = {
   http: 'HTTP',
@@ -73,19 +57,9 @@ function formatServerStatusBadge(server: McpServerRecord): { label: string; tone
   return { label: '認証なし', tone: 'muted' };
 }
 
-export const McpModal: React.FC<McpModalProps> = ({
-  mode = 'global',
-  projectId = null,
-  chatId = null,
-  embedded = false,
-  onClose,
-}) => {
-  const [globalScopeTab, setGlobalScopeTab] = useState<'shared' | 'profile'>('shared');
-  const scopeTab: McpScope = mode === 'project' ? 'project' : mode === 'chat' ? 'chat' : globalScopeTab;
-  const canUseCurrentScope =
-    mode === 'global' ||
-    (mode === 'project' && Boolean(projectId)) ||
-    (mode === 'chat' && Boolean(chatId));
+export function McpSettings() {
+  const [search, setSearch] = useState('');
+  const [connectionTab, setConnectionTab] = useState<'tools' | 'connection'>('tools');
   const [servers, setServers] = useState<McpServerRecord[]>([]);
   const [callbackUrl, setCallbackUrl] = useState<string>(
     `${window.location.origin}/api/mcp/oauth/callback`
@@ -101,10 +75,9 @@ export const McpModal: React.FC<McpModalProps> = ({
   const [oauthManualInput, setOAuthManualInput] = useState('');
   const [testResult, setTestResult] = useState<McpTestResult | null>(null);
 
-  const [mobileShowEditor, setMobileShowEditor] = useState(false);
   const [viewMode, setViewMode] = useState<EditorViewMode>('idle');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [isSetupFlow, setIsSetupFlow] = useState(false);
+  const [editorRevision, setEditorRevision] = useState<string | undefined>();
 
   // Connection fields
   const [name, setName] = useState('');
@@ -143,7 +116,6 @@ export const McpModal: React.FC<McpModalProps> = ({
   const [allowedTools, setAllowedTools] = useState<string[]>([]);
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
   const [alwaysAllowTools, setAlwaysAllowTools] = useState<string[]>([]);
-  const [expandedToolDescs, setExpandedToolDescs] = useState<Record<string, boolean>>({});
   const [toolInputDraft, setToolInputDraft] = useState('');
 
   // JSON import state
@@ -153,38 +125,32 @@ export const McpModal: React.FC<McpModalProps> = ({
   const autoProbedServerIdRef = useRef<string | null>(null);
 
   const loadServers = useCallback(async () => {
-    if (!canUseCurrentScope) {
-      setServers([]);
-      setLoading(false);
-      setListError(null);
-      return [];
-    }
     setLoading(true);
     setListError(null);
     try {
-      const res = await api.listMcpServers(
-        mode === 'project' ? { projectId } : mode === 'chat' ? { chatId } : undefined
-      );
-      setServers(res.servers);
+      const res = await api.listMcpServers();
+      const shared = res.servers.filter(server => server.scope === 'shared');
+      setServers(shared);
       if (res.callbackUrl) setCallbackUrl(res.callbackUrl);
-      return res.servers;
+      return shared;
     } catch (err) {
       setListError(err instanceof ApiError ? err.message : 'サーバー一覧を読み込めませんでした。');
       return null;
     } finally {
       setLoading(false);
     }
-  }, [canUseCurrentScope, mode, projectId, chatId]);
+  }, []);
 
   useEffect(() => {
     void loadServers();
   }, [loadServers]);
 
   const populateServerState = useCallback(
-    (srv: McpServerRecord, nextMode: 'auth' | 'configure', opts?: { setupFlow?: boolean; keepNotice?: boolean }) => {
+    (srv: McpServerRecord, nextMode: 'auth' | 'configure', opts?: { keepNotice?: boolean }) => {
       setSelectedId(srv.id);
+      setEditorRevision(srv.revision);
+      setConnectionTab('tools');
       setViewMode(nextMode);
-      setIsSetupFlow(Boolean(opts?.setupFlow));
       setName(srv.name);
       setDescription(srv.description);
       setTransport(srv.transport);
@@ -193,7 +159,6 @@ export const McpModal: React.FC<McpModalProps> = ({
       setAllowedTools(srv.allowedTools ?? []);
       setDisabledTools(srv.disabledTools ?? []);
       setAlwaysAllowTools(srv.alwaysAllowTools ?? []);
-      setExpandedToolDescs({});
       setToolInputDraft('');
 
       setCommand(srv.command ?? '');
@@ -284,21 +249,21 @@ export const McpModal: React.FC<McpModalProps> = ({
       setOAuthPendingUrl(null);
       setOAuthPendingState(null);
       setOAuthManualInput('');
-      setMobileShowEditor(true);
     },
     []
   );
 
   const transitionToConfigureWithToolDiscovery = useCallback(
-    async (srv: McpServerRecord, opts?: { setupFlow?: boolean; statusMsg?: string }) => {
+    async (srv: McpServerRecord, opts?: { statusMsg?: string }) => {
       populateServerState(srv, 'configure', {
-        setupFlow: opts?.setupFlow,
         keepNotice: true,
       });
+      autoProbedServerIdRef.current = srv.id;
       setStatusNote(opts?.statusMsg ?? 'ツール一覧を取得しています...');
       setError(null);
       try {
         const res = await api.testMcpServer(srv.id);
+        if (autoProbedServerIdRef.current !== srv.id) return;
         setTestResult(res.result);
         if (res.server) {
           setDiscoveredTools(res.server.discoveredTools ?? []);
@@ -318,6 +283,7 @@ export const McpModal: React.FC<McpModalProps> = ({
           setError(res.result.message);
         }
       } catch (err) {
+        if (autoProbedServerIdRef.current !== srv.id) return;
         setStatusNote(opts?.statusMsg ?? null);
         setError(err instanceof ApiError ? err.message : 'ツール一覧の取得に失敗しました。');
       }
@@ -327,18 +293,18 @@ export const McpModal: React.FC<McpModalProps> = ({
 
   // Listen for OAuth completion across postMessage, BroadcastChannel, localStorage, SyncHub WS, and PWA focus
   useEffect(() => {
+    let current = true;
     const handleOAuthSuccess = (targetServerId: string | null | undefined, message?: string) => {
       setOAuthPendingUrl(null);
       setOAuthPendingState(null);
       setOAuthManualInput('');
       void loadServers().then((latest) => {
-        if (!latest) return;
+        if (!current || !latest) return;
         const target =
           (targetServerId ? latest.find((s) => s.id === targetServerId) : null) ??
           (selectedId ? latest.find((s) => s.id === selectedId) : null);
         if (target && target.oauth?.status === 'connected') {
           void transitionToConfigureWithToolDiscovery(target, {
-            setupFlow: isSetupFlow || viewMode === 'auth',
             statusMsg: message || `「${target.name}」の認証が完了しました。`,
           });
         } else if (message) {
@@ -357,6 +323,7 @@ export const McpModal: React.FC<McpModalProps> = ({
       } | null
     ) => {
       if (!data || data.type !== 'agy-mcp-oauth-complete') return;
+      if (!selectedId || viewMode !== 'auth' || (data.serverId && data.serverId !== selectedId)) return;
       if (data.ok) {
         handleOAuthSuccess(data.serverId, data.message || '認証が完了しました。');
       } else {
@@ -392,10 +359,10 @@ export const McpModal: React.FC<McpModalProps> = ({
 
     const refreshAndDetectConnection = () => {
       void loadServers().then((latest) => {
-        if (!latest || !selectedId) return;
+        if (!current || !latest || !selectedId) return;
         const target = latest.find((s) => s.id === selectedId);
         if (!target || target.authType !== 'oauth') return;
-        if (target.oauth?.status === 'connected' && (oauthPendingUrl || viewMode === 'auth')) {
+        if (target.oauth?.status === 'connected' && oauthPendingUrl) {
           handleOAuthSuccess(target.id, `「${target.name}」の認証が完了しました。`);
         } else if (target.oauth?.status === 'error' && target.oauth?.error && oauthPendingUrl) {
           setError(target.oauth.error);
@@ -408,7 +375,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     };
 
     const onVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible' && (oauthPendingUrl || viewMode === 'auth')) {
+      if (document.visibilityState === 'visible' && oauthPendingUrl) {
         refreshAndDetectConnection();
       }
     };
@@ -419,6 +386,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     document.addEventListener('visibilitychange', onVisibilityOrFocus);
     window.addEventListener('focus', onVisibilityOrFocus);
     return () => {
+      current = false;
       window.removeEventListener('message', onMessage);
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('agy:mcp-updated', onMcpUpdated);
@@ -430,12 +398,12 @@ export const McpModal: React.FC<McpModalProps> = ({
         // ignore
       }
     };
-  }, [loadServers, selectedId, oauthPendingUrl, viewMode, isSetupFlow, transitionToConfigureWithToolDiscovery]);
+  }, [loadServers, selectedId, oauthPendingUrl, viewMode, transitionToConfigureWithToolDiscovery]);
 
-  const filteredServers = useMemo(
-    () => servers.filter((s) => s.scope === scopeTab),
-    [servers, scopeTab]
-  );
+  const filteredServers = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return query ? servers.filter(server => server.name.toLocaleLowerCase().includes(query)) : servers;
+  }, [search, servers]);
 
   const selectedServer = useMemo(
     () => (selectedId ? servers.find((s) => s.id === selectedId) ?? null : null),
@@ -449,9 +417,11 @@ export const McpModal: React.FC<McpModalProps> = ({
     if (selectedServer.authType === 'oauth' && selectedServer.oauth?.status !== 'connected') return;
     if (autoProbedServerIdRef.current === selectedServer.id) return;
     autoProbedServerIdRef.current = selectedServer.id;
+    let active = true;
     void (async () => {
       try {
         const res = await api.testMcpServer(selectedServer.id);
+        if (!active) return;
         if (res.server) {
           setDiscoveredTools(res.server.discoveredTools ?? []);
           setServers((prev) => prev.map((s) => (s.id === res.server!.id ? res.server! : s)));
@@ -462,12 +432,12 @@ export const McpModal: React.FC<McpModalProps> = ({
         // Keep manual refresh button available
       }
     })();
+    return () => { active = false; };
   }, [viewMode, selectedServer]);
 
   const openConnectScreen = (initialTransport: McpTransport = 'http') => {
     setSelectedId(null);
     setViewMode('connect');
-    setIsSetupFlow(true);
     setName('');
     setDescription('');
     setTransport(initialTransport);
@@ -476,7 +446,6 @@ export const McpModal: React.FC<McpModalProps> = ({
     setAllowedTools([]);
     setDisabledTools([]);
     setAlwaysAllowTools([]);
-    setExpandedToolDescs({});
     setCommand('');
     setArgsText('');
     setEnvRows([]);
@@ -503,20 +472,17 @@ export const McpModal: React.FC<McpModalProps> = ({
     setOAuthManualInput('');
     setError(null);
     setStatusNote(null);
-    setMobileShowEditor(true);
   };
 
   const openImportForm = () => {
     setSelectedId(null);
     setViewMode('import');
-    setIsSetupFlow(false);
     setImportJsonText('');
     setImportOverwrite(false);
     setError(null);
     setStatusNote(null);
     setOAuthPendingUrl(null);
     setTestResult(null);
-    setMobileShowEditor(true);
   };
 
   const buildHeadersPayload = (): Array<{ name: string; value?: string; keepExisting?: boolean }> => {
@@ -620,23 +586,18 @@ export const McpModal: React.FC<McpModalProps> = ({
       const payload = buildConnectionPayload();
       const res = await api.createMcpServer({
         ...payload,
-        scope: scopeTab,
-        ...(scopeTab === 'project' ? { projectId } : {}),
-        ...(scopeTab === 'chat' ? { chatId } : {}),
+        scope: 'shared',
         enabled: true,
       });
       const saved = res.server;
-      if (mode === 'global' && (saved.scope === 'shared' || saved.scope === 'profile')) {
-        setGlobalScopeTab(saved.scope);
-      }
       await loadServers();
 
       if (saved.transport !== 'stdio' && saved.authType === 'oauth') {
-        populateServerState(saved, 'auth', { setupFlow: true });
+        populateServerState(saved, 'auth');
         return;
       }
 
-      await transitionToConfigureWithToolDiscovery(saved, { setupFlow: true });
+      await transitionToConfigureWithToolDiscovery(saved);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '接続の作成に失敗しました。');
     } finally {
@@ -654,15 +615,15 @@ export const McpModal: React.FC<McpModalProps> = ({
 
     try {
       const payload = buildConnectionPayload();
-      const res = await api.updateMcpServer(selectedServer.id, payload);
+      const res = await api.updateMcpServer(selectedServer.id, { ...payload, expectedRevision: editorRevision });
       const saved = res.server;
       await loadServers();
 
       if (viewMode === 'auth' && saved.authType === 'oauth') {
-        populateServerState(saved, 'auth', { setupFlow: isSetupFlow, keepNotice: true });
+        populateServerState(saved, 'auth', { keepNotice: true });
         setStatusNote('クライアント設定を更新しました。');
       } else {
-        populateServerState(saved, 'configure', { setupFlow: isSetupFlow, keepNotice: true });
+        populateServerState(saved, 'configure', { keepNotice: true });
         setStatusNote('接続設定を保存しました。');
       }
     } catch (err) {
@@ -675,14 +636,18 @@ export const McpModal: React.FC<McpModalProps> = ({
   const handleToggleEnabled = async (srv: McpServerRecord, next: boolean) => {
     setError(null);
     setStatusNote(null);
+    setBusy(true);
     try {
-      const res = await api.updateMcpServer(srv.id, { enabled: next });
+      const res = await api.updateMcpServer(srv.id, { enabled: next, expectedRevision: srv.revision });
       setServers((prev) => prev.map((s) => (s.id === res.server.id ? res.server : s)));
       if (selectedId === srv.id) {
+        setEditorRevision(old => old === srv.revision ? res.server.revision : old);
         setEnabled(res.server.enabled);
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '有効状態の切り替えに失敗しました。');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -693,10 +658,9 @@ export const McpModal: React.FC<McpModalProps> = ({
     setError(null);
     setStatusNote(null);
     try {
-      await api.deleteMcpServer(selectedServer.id);
+      await api.deleteMcpServer(selectedServer.id, editorRevision);
       setSelectedId(null);
       setViewMode('idle');
-      setMobileShowEditor(false);
       await loadServers();
       setStatusNote(`「${selectedServer.name}」を削除しました。`);
     } catch (err) {
@@ -761,7 +725,7 @@ export const McpModal: React.FC<McpModalProps> = ({
         window.location.assign(res.launchUrl || res.authorizationUrl);
         setStatusNote('認証ページへ移動しました。完了すると自動で戻ります。');
       } else {
-        setStatusNote('下の「認証ページを開く」からログインを完了してください。');
+        setStatusNote('下の「共有接続を認証」からログインを完了してください。');
       }
     } catch (err) {
       if (popup && !popup.closed) {
@@ -791,7 +755,6 @@ export const McpModal: React.FC<McpModalProps> = ({
       setOAuthManualInput('');
       await loadServers();
       await transitionToConfigureWithToolDiscovery(res.server, {
-        setupFlow: isSetupFlow || viewMode === 'auth',
         statusMsg: `「${res.server.name}」の認証が完了しました。`,
       });
     } catch (err) {
@@ -814,7 +777,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     try {
       const res = await api.disconnectMcpOAuth(selectedServer.id);
       await loadServers();
-      populateServerState(res.server, 'configure', { setupFlow: false, keepNotice: true });
+      populateServerState(res.server, 'configure', { keepNotice: true });
       setStatusNote('認証を解除しました。');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '認証解除に失敗しました。');
@@ -830,9 +793,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     setStatusNote(null);
     try {
       const res = await api.importMcpJson({
-        scope: scopeTab,
-        ...(scopeTab === 'project' ? { projectId } : {}),
-        ...(scopeTab === 'chat' ? { chatId } : {}),
+        scope: 'shared',
         rawJson: importJsonText,
         overwrite: importOverwrite,
       });
@@ -840,9 +801,9 @@ export const McpModal: React.FC<McpModalProps> = ({
       const first = res.imported[0];
       if (first) {
         if (first.transport !== 'stdio' && first.authType === 'oauth' && first.oauth?.status !== 'connected') {
-          populateServerState(first, 'auth', { setupFlow: true, keepNotice: true });
+          populateServerState(first, 'auth', { keepNotice: true });
         } else {
-          await transitionToConfigureWithToolDiscovery(first, { setupFlow: false });
+          await transitionToConfigureWithToolDiscovery(first);
         }
       } else {
         setViewMode('idle');
@@ -894,7 +855,7 @@ export const McpModal: React.FC<McpModalProps> = ({
     nextAlwaysAllow: string[],
     savingKey: string
   ) => {
-    if (!selectedServer) return;
+    if (!selectedServer || busy || toolSavingName !== null) return false;
     const prevAllowed = allowedTools;
     const prevDisabled = disabledTools;
     const prevAlways = alwaysAllowTools;
@@ -906,53 +867,36 @@ export const McpModal: React.FC<McpModalProps> = ({
     setError(null);
     try {
       const res = await api.updateMcpServer(selectedServer.id, {
+        expectedRevision: editorRevision,
         allowedTools: nextAllowed,
         disabledTools: nextDisabled,
         alwaysAllowTools: nextAlwaysAllow,
       });
+      setEditorRevision(res.server.revision);
       setServers((prev) => prev.map((s) => (s.id === res.server.id ? res.server : s)));
       setAllowedTools(res.server.allowedTools);
       setDisabledTools(res.server.disabledTools);
       setAlwaysAllowTools(res.server.alwaysAllowTools);
+      return true;
     } catch (err) {
       setAllowedTools(prevAllowed);
       setDisabledTools(prevDisabled);
       setAlwaysAllowTools(prevAlways);
       setError(err instanceof ApiError ? err.message : 'ツール設定の更新に失敗しました。');
+      return false;
     } finally {
       setToolSavingName(null);
     }
   };
 
   const handleToggleToolEnabled = (toolName: string, nextEnabled: boolean) => {
-    const allNames = mergedTools.map((t) => t.name);
-    let nextAllowed = [...allowedTools];
-    let nextDisabled = [...disabledTools];
-    let nextAlways = [...alwaysAllowTools];
-
-    if (discoveredTools.length > 0) {
-      // Transition cleanly from legacy allowedTools-only restriction to explicit disabledTools list
-      const currentlyEnabled = new Set(allNames.filter((n) => isToolEnabled(n)));
-      if (nextEnabled) currentlyEnabled.add(toolName);
-      else currentlyEnabled.delete(toolName);
-      nextAllowed = [];
-      nextDisabled = allNames.filter((n) => !currentlyEnabled.has(n));
-    } else {
-      if (nextEnabled) {
-        nextDisabled = nextDisabled.filter((n) => n !== toolName);
-        if (nextAllowed.length > 0 && !nextAllowed.includes(toolName)) {
-          nextAllowed.push(toolName);
-        }
-      } else {
-        if (!nextDisabled.includes(toolName)) nextDisabled.push(toolName);
-        nextAllowed = nextAllowed.filter((n) => n !== toolName);
-      }
-    }
-
-    if (!nextEnabled) {
-      nextAlways = nextAlways.filter((n) => n !== toolName);
-    }
-
+    const nextAllowed = nextEnabled && allowedTools.length
+      ? Array.from(new Set([...allowedTools, toolName])) : allowedTools;
+    const nextDisabled = nextEnabled ? disabledTools.filter(name => name !== toolName)
+      : Array.from(new Set([...disabledTools, toolName]));
+    const nextAlways = nextEnabled ? alwaysAllowTools : alwaysAllowTools.filter(name => name !== toolName);
+    // In the runtime an empty allow-list means unrestricted, not “none”.
+    // Preserve a positive allow-list even when its last available tool is disabled.
     void persistToolPolicies(nextAllowed, nextDisabled, nextAlways, toolName);
   };
 
@@ -967,7 +911,8 @@ export const McpModal: React.FC<McpModalProps> = ({
   };
 
   const handleEnableAllTools = () => {
-    void persistToolPolicies([], [], alwaysAllowTools, '__bulk__');
+    const allowed = allowedTools.length ? Array.from(new Set([...allowedTools, ...mergedTools.map(tool => tool.name)])) : [];
+    void persistToolPolicies(allowed, [], alwaysAllowTools, '__bulk__');
   };
 
   const handleResetAllToAsk = () => {
@@ -982,35 +927,17 @@ export const McpModal: React.FC<McpModalProps> = ({
     if (tokens.length === 0) return;
 
     const nextDisabled = disabledTools.filter((n) => !tokens.includes(n));
-    let nextAllowed = [...allowedTools];
-    if (discoveredTools.length === 0) {
-      const seen = new Set(nextAllowed);
-      for (const tok of tokens) {
-        if (!seen.has(tok)) {
-          seen.add(tok);
-          nextAllowed.push(tok);
-        }
+    const restrict = allowedTools.length > 0 || discoveredTools.length === 0;
+    const nextAllowed = restrict ? Array.from(new Set([...allowedTools, ...tokens])) : allowedTools;
+    void persistToolPolicies(nextAllowed, nextDisabled, alwaysAllowTools, '__bulk__').then(saved => {
+      if (!saved) return;
+      if (!restrict) {
+        // Unrestricted already includes these tools. Do not change its access policy.
+        setDiscoveredTools(prev => [...prev, ...tokens.filter((name, index) =>
+          tokens.indexOf(name) === index && !prev.some(tool => tool.name === name)).map(name => ({ name }))]);
       }
-    } else {
-      nextAllowed = [];
-      // Keep manual tools visible even if not in discoveredTools by updating local state + allowedTools if needed
-      setDiscoveredTools((prev) => {
-        const next = [...prev];
-        for (const tok of tokens) {
-          if (!next.some((t) => t.name === tok)) next.push({ name: tok });
-        }
-        return next;
-      });
-    }
-    setToolInputDraft('');
-    void persistToolPolicies(nextAllowed, nextDisabled, alwaysAllowTools, '__bulk__');
-  };
-
-  const toggleToolDescription = (toolName: string) => {
-    setExpandedToolDescs((prev) => ({
-      ...prev,
-      [toolName]: !prev[toolName],
-    }));
+      setToolInputDraft('');
+    });
   };
 
   const enabledToolsCount = useMemo(
@@ -1287,320 +1214,136 @@ export const McpModal: React.FC<McpModalProps> = ({
           )}
 
           {authType === 'oauth' && (
-            <details className="mcp-oauth-disclosure">
-              <summary>OAuth クライアント情報（必要な場合のみ）</summary>
-              <div className="mcp-oauth-advanced">
-                <p className="muted-xs" style={{ margin: 0 }}>
-                  通常は空欄のまま自動で設定されます。手動登録が必要な場合のみ入力してください。
-                </p>
-                <div className="mcp-grid-2">
-                  <div className="form-group">
-                    <label htmlFor={`${idPrefix}-oauth-cid`}>Client ID</label>
-                    <input
-                      id={`${idPrefix}-oauth-cid`}
-                      type="text"
-                      value={oauthClientId}
-                      onChange={(e) => setOAuthClientId(e.target.value)}
-                      placeholder="自動取得"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label htmlFor={`${idPrefix}-oauth-csec`}>Client Secret</label>
-                    <input
-                      id={`${idPrefix}-oauth-csec`}
-                      type="password"
-                      value={oauthClientSecret}
-                      onChange={(e) => {
-                        setOAuthClientSecret(e.target.value);
-                        if (e.target.value) setClearClientSecret(false);
-                      }}
-                      placeholder={selectedServer?.oauth?.hasClientSecret ? '設定済 — 変更時のみ入力' : '任意'}
-                    />
-                  </div>
-                </div>
-                <div className="mcp-grid-2">
-                  <div className="form-group">
-                    <label htmlFor={`${idPrefix}-oauth-authurl`}>Authorization URL</label>
-                    <input
-                      id={`${idPrefix}-oauth-authurl`}
-                      type="url"
-                      value={oauthAuthUrl}
-                      onChange={(e) => setOAuthAuthUrl(e.target.value)}
-                      placeholder="自動取得"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label htmlFor={`${idPrefix}-oauth-tokurl`}>Token URL</label>
-                    <input
-                      id={`${idPrefix}-oauth-tokurl`}
-                      type="url"
-                      value={oauthTokenUrl}
-                      onChange={(e) => setOAuthTokenUrl(e.target.value)}
-                      placeholder="自動取得"
-                    />
-                  </div>
-                </div>
+            <section className="mcp-oauth-advanced">
+              <h4>OAuth クライアント（任意）</h4>
+              <div className="mcp-grid-2">
                 <div className="form-group">
-                  <label htmlFor={`${idPrefix}-oauth-scopes`}>スコープ</label>
+                  <label htmlFor={`${idPrefix}-oauth-cid`}>Client ID</label>
                   <input
-                    id={`${idPrefix}-oauth-scopes`}
+                    id={`${idPrefix}-oauth-cid`}
                     type="text"
-                    value={oauthScopes}
-                    onChange={(e) => setOAuthScopes(e.target.value)}
-                    placeholder="例: mcp:tools"
+                    value={oauthClientId}
+                    onChange={(e) => setOAuthClientId(e.target.value)}
+                    placeholder="自動取得"
                   />
                 </div>
                 <div className="form-group">
-                  <label htmlFor={`${idPrefix}-oauth-extra`}>追加パラメータ（key=value）</label>
-                  <textarea
-                    id={`${idPrefix}-oauth-extra`}
-                    rows={2}
-                    value={oauthExtraParamsText}
-                    onChange={(e) => setOAuthExtraParamsText(e.target.value)}
-                    placeholder="resource=https://example.com"
+                  <label htmlFor={`${idPrefix}-oauth-csec`}>Client Secret</label>
+                  <input
+                    id={`${idPrefix}-oauth-csec`}
+                    type="password"
+                    value={oauthClientSecret}
+                    onChange={(e) => {
+                      setOAuthClientSecret(e.target.value);
+                      if (e.target.value) setClearClientSecret(false);
+                    }}
+                    placeholder={selectedServer?.oauth?.hasClientSecret ? '設定済 — 変更時のみ入力' : '任意'}
                   />
                 </div>
               </div>
-            </details>
+              <div className="mcp-grid-2">
+                <div className="form-group">
+                  <label htmlFor={`${idPrefix}-oauth-authurl`}>Authorization URL</label>
+                  <input
+                    id={`${idPrefix}-oauth-authurl`}
+                    type="url"
+                    value={oauthAuthUrl}
+                    onChange={(e) => setOAuthAuthUrl(e.target.value)}
+                    placeholder="自動取得"
+                  />
+                </div>
+                <div className="form-group">
+                  <label htmlFor={`${idPrefix}-oauth-tokurl`}>Token URL</label>
+                  <input
+                    id={`${idPrefix}-oauth-tokurl`}
+                    type="url"
+                    value={oauthTokenUrl}
+                    onChange={(e) => setOAuthTokenUrl(e.target.value)}
+                    placeholder="自動取得"
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label htmlFor={`${idPrefix}-oauth-scopes`}>スコープ</label>
+                <input
+                  id={`${idPrefix}-oauth-scopes`}
+                  type="text"
+                  value={oauthScopes}
+                  onChange={(e) => setOAuthScopes(e.target.value)}
+                  placeholder="例: mcp:tools"
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor={`${idPrefix}-oauth-extra`}>追加パラメータ（key=value）</label>
+                <textarea
+                  id={`${idPrefix}-oauth-extra`}
+                  rows={2}
+                  value={oauthExtraParamsText}
+                  onChange={(e) => setOAuthExtraParamsText(e.target.value)}
+                  placeholder="resource=https://example.com"
+                />
+              </div>
+            </section>
           )}
         </>
       )}
     </>
   );
 
-  const modalTitle =
-    mode === 'project'
-      ? 'プロジェクト MCP'
-      : mode === 'chat'
-        ? 'このチャットの MCP'
-        : 'MCP サーバー（グローバル）';
+  const exitEditor = () => {
+    autoProbedServerIdRef.current = null;
+    setViewMode('idle');
+    setSelectedId(null);
+    setError(null);
+    setStatusNote(null);
+    setOAuthPendingUrl(null);
+    setOAuthPendingState(null);
+    setOAuthManualInput('');
+    setOAuthClientSecret('');
+    setApiKeyValue('');
+    setBearerToken('');
+    setHeaderRows([]);
+    setEnvRows([]);
+    setImportJsonText('');
+  };
 
-  const scopeHint =
-    scopeTab === 'shared'
-      ? '全ユーザーのチャットで利用できるサーバーを管理します。'
-      : scopeTab === 'profile'
-        ? '自分のアカウントのチャットでのみ利用できるサーバーを管理します。'
-        : scopeTab === 'project'
-          ? 'このプロジェクト内のチャットで利用できるサーバーを管理します。'
-          : 'このチャットのみで利用できるサーバーを管理します。';
-
-  const content = (
-    <>
-      {!embedded && (
-        <div className="modal-head">
-          <div className="modal-head-title-wrap">
-            <h3>{modalTitle}</h3>
-            <p className="muted-xs" style={{ marginTop: 2 }}>
-              外部ツールやサービスをチャットに接続します
-            </p>
-          </div>
-          {onClose && (
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="閉じる">
-              <CloseIcon size={18} />
-            </button>
-          )}
+  return (
+    <SettingsCatalog
+      search={search} onSearch={setSearch} searchLabel="MCP を検索"
+      error={error} notice={statusNote} busy={busy || Boolean(toolSavingName)}
+      onBack={exitEditor}
+      actions={<>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={openImportForm} disabled={busy}>JSON 取込</button>
+        <button type="button" className="btn btn-primary btn-sm" aria-label="サーバーを追加"
+          disabled={busy} onClick={() => openConnectScreen('http')}><PlusIcon size={15} />追加</button>
+      </>}
+      list={loading ? <p role="status">読み込み中…</p> : listError ? (
+        <div className="error-box" role="alert">
+          {listError}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadServers()}>再読み込み</button>
         </div>
-      )}
-
-      {mode === 'global' && (
-        <div className="skills-scope-tabs" role="tablist" aria-label="適用範囲">
-          {(['shared', 'profile'] as const).map((sc) => {
-            const count = servers.filter((s) => s.scope === sc).length;
-            return (
-              <button
-                key={sc}
-                type="button"
-                role="tab"
-                aria-selected={scopeTab === sc}
-                className={`skills-scope-tab ${scopeTab === sc ? 'active' : ''}`}
-                onClick={() => {
-                  setGlobalScopeTab(sc);
-                  setSelectedId(null);
-                  setViewMode('idle');
-                  setIsSetupFlow(false);
-                  setTestResult(null);
-                  setOAuthPendingUrl(null);
-                  setError(null);
-                  setStatusNote(null);
-                  setMobileShowEditor(false);
-                }}
-              >
-                <span>{SCOPE_LABELS[sc]}</span>
-                <span className="skills-tab-count">{count}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      <div className={`skills-body ${embedded ? 'is-embedded' : ''} ${mobileShowEditor ? 'mobile-editor' : ''}`}>
-        {/* Left pane: Server list */}
-        <div className="skills-list-pane">
-          <div className="skills-list-toolbar">
-            <button
-              type="button"
-              className="btn btn-primary btn-xs"
-              disabled={!canUseCurrentScope}
-              onClick={() => openConnectScreen('http')}
-            >
-              <PlusIcon size={13} /> サーバーを追加
+      ) : !filteredServers.length ? (
+        <p className="muted-sm">{search.trim() ? '一致するサーバーはありません' : 'サーバーはありません'}</p>
+      ) : filteredServers.map(srv => {
+        const badge = formatServerStatusBadge(srv);
+        return (
+          <div key={srv.id} className="catalog-item">
+            <button type="button" disabled={busy} aria-label={srv.name} onClick={() => {
+              const needsAuth = srv.transport !== 'stdio' && srv.authType === 'oauth' && srv.oauth?.status !== 'connected';
+              populateServerState(srv, needsAuth ? 'auth' : 'configure');
+            }}>
+              <span className="truncate">{srv.name}</span>
+              {srv.authType === 'oauth' && <span className={`mcp-badge mcp-badge-${badge.tone}`}>{badge.label}</span>}
             </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              disabled={!canUseCurrentScope}
-              onClick={openImportForm}
-            >
-              JSON 取込
-            </button>
+            <ToggleSwitch checked={srv.enabled} label="" disabled={busy}
+              ariaLabel={`${srv.name} を有効にする`} onChange={next => void handleToggleEnabled(srv, next)} />
           </div>
-
-          <div className="muted-xs" style={{ padding: '0 12px 8px' }}>
-            {scopeHint}
-          </div>
-
-          {canUseCurrentScope && (
-            <p className="muted-xs" style={{ margin: '0 12px 12px' }}>
-              内蔵の成果物ツールは常に提供されます。実行の許可・拒否は Antigravity の設定が適用されます。
-            </p>
-          )}
-
-          {!canUseCurrentScope ? (
-            <div className="empty-box muted-sm" style={{ margin: '0 12px 12px' }}>
-              {mode === 'project'
-                ? '先にプロジェクトを作成してください。'
-                : 'このチャット用のMCPを設定するには、まずチャットを開くかメッセージを送信してください。'}
-            </div>
-          ) : loading ? (
-            <div className="muted-xs" style={{ padding: 16 }}>読み込み中...</div>
-          ) : listError ? (
-            <div className="error-box" role="alert" style={{ margin: '0 12px 12px' }}>
-              <div>{listError}</div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                style={{ marginTop: 8 }}
-                onClick={() => void loadServers()}
-              >
-                再読み込み
-              </button>
-            </div>
-          ) : filteredServers.length === 0 ? (
-            <div className="skills-empty-list">
-              <p className="muted-xs">登録されたサーバーはありません。</p>
-              <div className="row-actions" style={{ justifyContent: 'center', marginTop: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
-                  onClick={() => openConnectScreen('http')}
-                >
-                  サーバーを接続
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="skills-list">
-              {filteredServers.map((srv) => {
-                const badge = formatServerStatusBadge(srv);
-                const isSelected = selectedId === srv.id && (viewMode === 'configure' || viewMode === 'auth');
-                return (
-                  <div
-                    key={srv.id}
-                    className={`skill-list-item ${isSelected ? 'selected' : ''} ${!srv.enabled ? 'disabled' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      className="skill-list-item-btn"
-                      aria-current={isSelected ? 'true' : undefined}
-                      onClick={() => {
-                        const targetView =
-                          srv.transport !== 'stdio' &&
-                          srv.authType === 'oauth' &&
-                          srv.oauth?.status !== 'connected'
-                            ? 'auth'
-                            : 'configure';
-                        populateServerState(srv, targetView, { setupFlow: false });
-                      }}
-                    >
-                      <div className="skill-list-main">
-                        <div className="skill-list-title">
-                          <strong>{srv.name}</strong>
-                          <span className="mcp-badge mcp-badge-transport">{srv.transport.toUpperCase()}</span>
-                          <span className={`mcp-badge mcp-badge-${badge.tone}`}>{badge.label}</span>
-                        </div>
-                        <div className="muted-xs skill-list-desc">
-                          {srv.description || (srv.transport === 'stdio' ? srv.command : srv.url) || ''}
-                        </div>
-                      </div>
-                    </button>
-                    <div className="skill-list-toggle">
-                      <ToggleSwitch
-                        checked={srv.enabled}
-                        label=""
-                        ariaLabel={`${srv.name} を有効にする`}
-                        onChange={(next) => void handleToggleEnabled(srv, next)}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Right pane */}
-        <div className="skills-editor-pane">
-          {mobileShowEditor && (
-            <div className="skills-mobile-back mcp-mobile-back">
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs mobile-back-btn"
-                onClick={() => setMobileShowEditor(false)}
-              >
-                ← 一覧へ戻る
-              </button>
-            </div>
-          )}
-
-          {error && <div className="error-box" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
-          {statusNote && (
-            <div className="success-box" role="status" style={{ marginBottom: 12 }}>
-              <div>{statusNote}</div>
-            </div>
-          )}
-
-          {viewMode === 'idle' && (
-            <div className="skills-editor-idle">
-              <h4>MCP サーバーを追加または選択</h4>
-              <p className="muted-xs">
-                「共有」は全ユーザーに適用され、「個人」は自分のアカウントのみに適用されます。
-              </p>
-              <div className="row-actions" style={{ marginTop: 14, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => openConnectScreen('http')}
-                >
-                  <PlusIcon size={14} /> 新しいサーバーを接続
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={openImportForm}
-                >
-                  JSON から取り込む
-                </button>
-              </div>
-            </div>
-          )}
-
+        );
+      })}
+      editor={viewMode === 'idle' ? null : (
+        <>
           {viewMode === 'import' && (
             <form onSubmit={handleImportJson} className="mcp-form">
-              <h4>JSON から追加（{SCOPE_LABELS[scopeTab]}）</h4>
-              <p className="muted-xs">
-                <code>mcpServers</code> 形式の設定 JSON を貼り付けてまとめて登録できます。
-              </p>
-
               <div className="form-group">
                 <label htmlFor="mcp-import-json">JSON 設定</label>
                 <textarea
@@ -1621,43 +1364,15 @@ export const McpModal: React.FC<McpModalProps> = ({
 
               <div className="row-actions mcp-form-actions" style={{ marginTop: 10 }}>
                 <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-                  取り込む
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setViewMode('idle');
-                    setMobileShowEditor(false);
-                  }}
-                >
-                  キャンセル
+                  全員用に取り込む
                 </button>
               </div>
             </form>
           )}
-
           {/* Step 1: Connect Screen — ONLY connection essentials */}
           {viewMode === 'connect' && (
             <form onSubmit={handleConnectSubmit} className="mcp-form">
-              <div className="mcp-stepper" aria-label="設定手順">
-                <span className="mcp-step is-active">1. 接続情報</span>
-                {transport !== 'stdio' && authType === 'oauth' && (
-                  <>
-                    <span className="mcp-step-sep">→</span>
-                    <span className="mcp-step">2. 認証</span>
-                  </>
-                )}
-                <span className="mcp-step-sep">→</span>
-                <span className="mcp-step">
-                  {transport !== 'stdio' && authType === 'oauth' ? '3. ツール設定' : '2. ツール設定'}
-                </span>
-              </div>
-
-              <div className="mcp-form-header">
-                <h4>サーバーを接続（{SCOPE_LABELS[scopeTab]}）</h4>
-              </div>
-
+              <h4>サーバーを追加</h4>
               {renderConnectionFields('mcp-connect', false)}
 
               <div className="row-actions mcp-form-actions" style={{ marginTop: 6 }}>
@@ -1665,18 +1380,8 @@ export const McpModal: React.FC<McpModalProps> = ({
                   {busy
                     ? '処理中...'
                     : transport !== 'stdio' && authType === 'oauth'
-                      ? '次へ：認証へ進む'
-                      : '接続してツール設定へ'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setViewMode('idle');
-                    setMobileShowEditor(false);
-                  }}
-                >
-                  キャンセル
+                      ? '全員用に追加して認証へ'
+                      : '全員用に追加して接続'}
                 </button>
               </div>
             </form>
@@ -1685,18 +1390,6 @@ export const McpModal: React.FC<McpModalProps> = ({
           {/* Step 2: Dedicated Auth UI (OAuth) */}
           {viewMode === 'auth' && selectedServer && (
             <div className="mcp-form">
-              {isSetupFlow && (
-                <div className="mcp-stepper" aria-label="設定手順">
-                  <span className="mcp-step is-done">
-                    <CheckIcon size={12} /> 1. 接続情報
-                  </span>
-                  <span className="mcp-step-sep">→</span>
-                  <span className="mcp-step is-active">2. 認証</span>
-                  <span className="mcp-step-sep">→</span>
-                  <span className="mcp-step">3. ツール設定</span>
-                </div>
-              )}
-
               <div className="mcp-auth-card">
                 <div className="mcp-auth-card-head">
                   <div>
@@ -1717,12 +1410,6 @@ export const McpModal: React.FC<McpModalProps> = ({
                   </div>
                 </div>
 
-                <p className="muted-sm" style={{ margin: 0 }}>
-                  {selectedServer.oauth?.status === 'connected'
-                    ? '認証は完了しています。ツール設定へ進むか、必要に応じて再認証できます。'
-                    : 'アカウントでログインして接続を許可してください。認証が完了するとツール設定へ進みます。'}
-                </p>
-
                 {selectedServer.oauth?.error && (
                   <div className="error-box" role="alert">
                     {selectedServer.oauth.error}
@@ -1738,7 +1425,7 @@ export const McpModal: React.FC<McpModalProps> = ({
                   >
                     <ExternalLinkIcon size={14} />
                     <span>
-                      {selectedServer.oauth?.status === 'connected' ? '再認証する' : '認証ページを開く'}
+                      {selectedServer.oauth?.status === 'connected' ? '共有接続を再認証' : '共有接続を認証'}
                     </span>
                   </button>
 
@@ -1760,9 +1447,7 @@ export const McpModal: React.FC<McpModalProps> = ({
                       className="btn btn-secondary btn-sm"
                       disabled={busy}
                       onClick={() =>
-                        void transitionToConfigureWithToolDiscovery(selectedServer, {
-                          setupFlow: isSetupFlow,
-                        })
+                        void transitionToConfigureWithToolDiscovery(selectedServer)
                       }
                     >
                       ツール設定へ進む
@@ -1788,14 +1473,14 @@ export const McpModal: React.FC<McpModalProps> = ({
                       disabled={busy || !oauthManualInput.trim()}
                       onClick={() => void handleCompleteOAuthManual()}
                     >
-                      認証を完了
+                      共有接続の認証を完了
                     </button>
                   </div>
                 </div>
               </div>
 
-              <details className="mcp-oauth-disclosure">
-                <summary>接続先・クライアント詳細を編集</summary>
+              <section>
+                <h4>接続情報</h4>
                 <form onSubmit={handleSaveConnectionSettings} className="mcp-oauth-advanced">
                   <div className="mcp-callback-row" style={{ marginTop: 0 }}>
                     <span className="mcp-kv-label">コールバック URL</span>
@@ -1809,18 +1494,18 @@ export const McpModal: React.FC<McpModalProps> = ({
                   {renderConnectionFields('mcp-auth-edit', false)}
                   <div className="row-actions">
                     <button type="submit" className="btn btn-secondary btn-sm" disabled={busy}>
-                      設定を保存
+                      共有接続を保存
                     </button>
                   </div>
                 </form>
-              </details>
+              </section>
 
               <div className="row-actions" style={{ justifyContent: 'space-between' }}>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
                   disabled={busy}
-                  onClick={() => populateServerState(selectedServer, 'configure', { setupFlow: false })}
+                  onClick={() => populateServerState(selectedServer, 'configure')}
                 >
                   あとで認証して設定画面へ
                 </button>
@@ -1839,28 +1524,6 @@ export const McpModal: React.FC<McpModalProps> = ({
           {/* Step 3: Post-Connection Settings UI (clearly separated from Connect screen) */}
           {viewMode === 'configure' && selectedServer && (
             <div className="mcp-form">
-              {isSetupFlow && (
-                <div className="mcp-stepper" aria-label="設定手順">
-                  <span className="mcp-step is-done">
-                    <CheckIcon size={12} /> 1. 接続情報
-                  </span>
-                  {selectedServer.transport !== 'stdio' && selectedServer.authType === 'oauth' && (
-                    <>
-                      <span className="mcp-step-sep">→</span>
-                      <span className="mcp-step is-done">
-                        <CheckIcon size={12} /> 2. 認証
-                      </span>
-                    </>
-                  )}
-                  <span className="mcp-step-sep">→</span>
-                  <span className="mcp-step is-active">
-                    {selectedServer.transport !== 'stdio' && selectedServer.authType === 'oauth'
-                      ? '3. ツール設定'
-                      : '2. ツール設定'}
-                  </span>
-                </div>
-              )}
-
               {/* Server status & enablement header */}
               <div className="mcp-config-header-card">
                 <div className="mcp-config-header-main">
@@ -1872,13 +1535,6 @@ export const McpModal: React.FC<McpModalProps> = ({
                     <span className={`mcp-badge mcp-badge-${formatServerStatusBadge(selectedServer).tone}`}>
                       {formatServerStatusBadge(selectedServer).label}
                     </span>
-                  </div>
-                  <div className="muted-xs" style={{ wordBreak: 'break-all' }}>
-                    {selectedServer.description ||
-                      (selectedServer.transport === 'stdio'
-                        ? [selectedServer.command, ...selectedServer.args].filter(Boolean).join(' ')
-                        : selectedServer.url) ||
-                      ''}
                   </div>
                 </div>
 
@@ -1892,6 +1548,14 @@ export const McpModal: React.FC<McpModalProps> = ({
                 </div>
               </div>
 
+              <div className="segmented-tabs" role="group" aria-label="MCP の設定">
+                <button type="button" aria-pressed={connectionTab === 'tools'}
+                  className={connectionTab === 'tools' ? 'seg-btn active' : 'seg-btn'}
+                  onClick={() => setConnectionTab('tools')}>ツール</button>
+                <button type="button" aria-pressed={connectionTab === 'connection'}
+                  className={connectionTab === 'connection' ? 'seg-btn active' : 'seg-btn'}
+                  onClick={() => setConnectionTab('connection')}>接続・認証</button>
+              </div>
               <div className="row-actions mcp-config-toolbar">
                 <button
                   type="button"
@@ -1907,7 +1571,7 @@ export const McpModal: React.FC<McpModalProps> = ({
                       type="button"
                       className="btn btn-secondary btn-xs"
                       disabled={busy}
-                      onClick={() => populateServerState(selectedServer, 'auth', { setupFlow: false })}
+                      onClick={() => populateServerState(selectedServer, 'auth')}
                     >
                       {selectedServer.oauth?.status === 'connected' ? '再認証' : '認証する'}
                     </button>
@@ -1947,9 +1611,11 @@ export const McpModal: React.FC<McpModalProps> = ({
                         void (async () => {
                           setBusy(true);
                           try {
-                            const updated = await api.updateMcpServer(selectedServer.id, { authType: 'oauth' });
+                            const updated = await api.updateMcpServer(selectedServer.id, { authType: 'oauth', expectedRevision: editorRevision });
                             await loadServers();
-                            populateServerState(updated.server, 'auth', { setupFlow: true });
+                            populateServerState(updated.server, 'auth');
+                          } catch (err) {
+                            setError(err instanceof ApiError ? err.message : '認証方法を変更できませんでした。');
                           } finally {
                             setBusy(false);
                           }
@@ -1962,7 +1628,8 @@ export const McpModal: React.FC<McpModalProps> = ({
                 </div>
               )}
 
-              {/* Primary Section: Dynamic Tool List & Per-Tool Permissions */}
+              {connectionTab === 'tools' ? (
+
               <section className="mcp-tools-panel" aria-label="ツール権限設定">
                 <div className="mcp-tools-panel-head">
                   <div>
@@ -1970,7 +1637,7 @@ export const McpModal: React.FC<McpModalProps> = ({
                     <div className="muted-xs">
                       {mergedTools.length > 0
                         ? `有効 ${enabledToolsCount} / ${mergedTools.length} 件・常に許可 ${effectiveAlwaysCount} 件`
-                        : 'サーバーに接続すると利用可能なツールが表示されます'}
+                        : ''}
                     </div>
                   </div>
                   {mergedTools.length > 0 && (
@@ -2000,40 +1667,14 @@ export const McpModal: React.FC<McpModalProps> = ({
                 </div>
 
                 {mergedTools.length === 0 ? (
-                  <div className="empty-box">
-                    <p className="muted-xs" style={{ margin: '0 0 10px' }}>
-                      {selectedServer.authType === 'oauth' && selectedServer.oauth?.status !== 'connected'
-                        ? 'OAuth 認証を完了するとツール一覧を取得できます。'
-                        : 'ツール一覧がまだ読み込まれていません。'}
-                    </p>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      disabled={busy}
-                      onClick={() => {
-                        if (
-                          selectedServer.authType === 'oauth' &&
-                          selectedServer.oauth?.status !== 'connected'
-                        ) {
-                          populateServerState(selectedServer, 'auth', { setupFlow: false });
-                        } else {
-                          void handleTestAndRefreshTools();
-                        }
-                      }}
-                    >
-                      {selectedServer.authType === 'oauth' && selectedServer.oauth?.status !== 'connected'
-                        ? '認証へ進む'
-                        : 'ツール一覧を取得'}
-                    </button>
-                  </div>
+                  <p className="muted-xs">{selectedServer.authType === 'oauth' && selectedServer.oauth?.status !== 'connected'
+                    ? '認証が必要です' : 'ツールはありません'}</p>
                 ) : (
                   <div className="mcp-tool-policy-list">
                     {mergedTools.map((tool) => {
                       const toolEnabled = isToolEnabled(tool.name);
                       const isAlways = toolEnabled && alwaysAllowTools.includes(tool.name);
-                      const isExpanded = Boolean(expandedToolDescs[tool.name]);
-                      const hasDesc = Boolean(tool.description && tool.description.trim().length > 0);
-                      const isSavingThis = toolSavingName === tool.name || toolSavingName === '__bulk__';
+                      const isSavingThis = busy || toolSavingName !== null;
 
                       return (
                         <div
@@ -2050,18 +1691,7 @@ export const McpModal: React.FC<McpModalProps> = ({
                                 onChange={(next) => handleToggleToolEnabled(tool.name, next)}
                               />
                               <div className="mcp-tool-policy-identity">
-                                <code className="mcp-tool-policy-name">{tool.name}</code>
-                                {hasDesc && (
-                                  <button
-                                    type="button"
-                                    className="mcp-tool-desc-toggle"
-                                    aria-expanded={isExpanded}
-                                    onClick={() => toggleToolDescription(tool.name)}
-                                  >
-                                    <span>説明</span>
-                                    <ChevronIcon size={12} dir={isExpanded ? 'up' : 'down'} />
-                                  </button>
-                                )}
+                                <code className="mcp-tool-policy-name" title={tool.description || undefined}>{tool.name}</code>
                               </div>
                             </div>
 
@@ -2095,19 +1725,12 @@ export const McpModal: React.FC<McpModalProps> = ({
                             )}
                           </div>
 
-                          {hasDesc && isExpanded && (
-                            <div className="mcp-tool-desc-panel">
-                              {tool.description}
-                            </div>
-                          )}
                         </div>
                       );
                     })}
                   </div>
                 )}
 
-                <details className="mcp-manual-tool-disclosure">
-                  <summary>ツール名を手動で追加</summary>
                   <div className="mcp-tools-add-row" style={{ marginTop: 8 }}>
                     <input
                       type="text"
@@ -2131,35 +1754,21 @@ export const McpModal: React.FC<McpModalProps> = ({
                       追加
                     </button>
                   </div>
-                </details>
               </section>
-
-              {/* Secondary Section: Connection & Auth Editing (clearly separated) */}
-              <details className="mcp-settings-disclosure">
-                <summary>接続・認証設定を編集</summary>
+              ) : (
                 <form onSubmit={handleSaveConnectionSettings} className="mcp-settings-edit-form">
                   {renderConnectionFields('mcp-edit', true)}
                   <div className="row-actions mcp-form-actions" style={{ marginTop: 6 }}>
                     <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-                      {busy ? '保存中...' : '接続設定を保存'}
+                      {busy ? '保存中...' : '共有接続を保存'}
                     </button>
                   </div>
                 </form>
-              </details>
+              )}
             </div>
           )}
-        </div>
-      </div>
-    </>
+        </>
+      )}
+    />
   );
-
-  if (embedded) {
-    return content;
-  }
-
-  return (
-    <ModalDialog label={modalTitle} size="modal-xl" onClose={onClose ?? (() => {})}>
-      {content}
-    </ModalDialog>
-  );
-};
+}

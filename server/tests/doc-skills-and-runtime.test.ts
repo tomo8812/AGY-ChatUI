@@ -28,6 +28,7 @@ import {
   readProfileDisabledBuiltins,
   resolveActiveBuiltinSkillsForProfile,
 } from '../src/skills/builtin-skills.js';
+import { globalSkillRoot } from '../src/skills/global-skill-root.js';
 import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
 
 function writeSkillDir(
@@ -109,6 +110,7 @@ type ApiSkillsList = {
     slug: string;
     origin?: string;
     storageKind?: string;
+    description?: string;
     enabled: boolean;
   }>;
   commands: Array<{ name: string; source?: string }>;
@@ -256,8 +258,13 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(fs.readFileSync(stateFile, 'utf8')).toBe(legacyState);
       expect(fs.existsSync(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills-disabled', 'docx'))).toBe(false);
 
-      const bobDocx = await bob.client.request<{ skill: { enabled: boolean; origin?: string } }>('GET', '/api/skills/global/docx');
-      expect(bobDocx).toMatchObject({ status: 200, data: { skill: { origin: 'builtin', enabled: true } } });
+      const bobListBefore = await bob.client.request<ApiSkillsList>('GET', '/api/skills');
+      expect(bobListBefore.status).toBe(200);
+      expect(bobListBefore.data.global.find((skill) => skill.slug === 'docx')).toMatchObject({
+        origin: 'builtin', enabled: true, description: '',
+      });
+      const bobDocx = await bob.client.request('GET', '/api/skills/global/docx');
+      expect(bobDocx).toMatchObject({ status: 403, data: { error: 'FORBIDDEN' } });
 
       // A later package version still presents the skill and its slash command.
       seedBuiltinCatalog(builtinRoot, 'v2');
@@ -267,7 +274,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(await alice.client.request('GET', '/api/skills/global/docx'))
         .toMatchObject({ status: 200, data: { skill: { enabled: true, instructions: expect.stringContaining('v2') } } });
 
-      // 5. Same-name Custom skills across canonical and legacy paths coexist with Built-in (Built-in first, never excluded)
+      // 5. Historical profile files remain on disk but are not shared or shown in the catalog.
       writeSkillDir(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills'), 'xlsx', {
         name: 'Alice Custom XLSX',
         description: 'Custom xlsx skill',
@@ -285,18 +292,27 @@ describe('Anthropic doc skills and runtime isolation', () => {
       });
 
       const aliceListCollision = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
+      for (const slug of ['xlsx', 'pdf', 'pptx']) {
+        expect(aliceListCollision.data.global.filter((item) => item.slug === slug).map((item) => item.origin))
+          .toEqual(['builtin']);
+      }
+      expect(fs.readFileSync(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8'))
+        .toContain('Custom xlsx instructions');
+      expect(fs.readFileSync(path.join(aliceProfile.profileDir, '.gemini', 'antigravity', 'skills', 'pdf', 'SKILL.md'), 'utf8'))
+        .toContain('Legacy pdf instructions');
+      expect(fs.readFileSync(path.join(aliceProfile.profileDir, '.gemini', 'skills', 'pptx', 'SKILL.md'), 'utf8'))
+        .toContain('Legacy pptx instructions');
 
-      const aliceXlsxItems = aliceListCollision.data.global.filter((i) => i.slug === 'xlsx');
-      expect(aliceXlsxItems.map((i) => i.origin)).toEqual(['builtin', 'custom']);
-      expect(aliceXlsxItems[1]?.storageKind).toBe('canonical');
-
-      const alicePdfItems = aliceListCollision.data.global.filter((i) => i.slug === 'pdf');
-      expect(alicePdfItems.map((i) => i.origin)).toEqual(['builtin', 'custom']);
-      expect(alicePdfItems[1]?.storageKind).toBe('legacy');
-
-      const alicePptxItems = aliceListCollision.data.global.filter((i) => i.slug === 'pptx');
-      expect(alicePptxItems.map((i) => i.origin)).toEqual(['builtin', 'custom']);
-      expect(alicePptxItems[1]?.storageKind).toBe('legacy');
+      const globalXlsx = await alice.client.request('POST', '/api/skills', {
+        scope: 'global', slug: 'xlsx', description: 'Shared xlsx', instructions: 'Shared global XLSX',
+      });
+      expect(globalXlsx.status).toBe(201);
+      const createdList = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
+      const xlsxItems = createdList.data.global.filter((item) => item.slug === 'xlsx');
+      expect(xlsxItems.map((item) => item.origin)).toEqual(['builtin', 'custom']);
+      expect(xlsxItems[1]?.storageKind).toBe('canonical');
+      expect(fs.readFileSync(path.join(globalSkillRoot(srv.ctx.config), 'xlsx', 'SKILL.md'), 'utf8'))
+        .toContain('Shared global XLSX');
 
       // Built-in remains read-only even when same-name Custom exists
       const editBuiltinXlsx = await alice.client.request<{ error: string }>(
@@ -311,7 +327,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(editBuiltinXlsx.status).toBe(403);
       expect(editBuiltinXlsx.data.error).toBe('BUILTIN_SKILL_READONLY');
 
-      // Alice can still edit and delete her same-name Custom skill (preserving custom content)
+      // The administrator can edit the same-name global custom skill without changing the packaged one.
       const editCustomXlsx = await alice.client.request<{
         skill: { origin?: string; instructions: string };
       }>('PUT', '/api/skills/global/xlsx', {
@@ -323,16 +339,22 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(editCustomXlsx.data.skill.origin).toBe('custom');
       expect(editCustomXlsx.data.skill.instructions).toContain('Updated custom xlsx body');
 
-      // Bob is completely unaffected by Alice's custom skills
+      // A non-administrator can use the shared catalog but cannot alter it.
       const bobList = await bob.client.request<ApiSkillsList>('GET', '/api/skills');
-      expect(bobList.data.global.filter((i) => i.slug === 'xlsx').map((i) => i.origin)).toEqual(['builtin']);
+      const bobXlsx = bobList.data.global.filter((item) => item.slug === 'xlsx');
+      expect(bobXlsx.map((item) => item.origin)).toEqual(['builtin', 'custom']);
+      expect(bobXlsx.every((item) => item.description === '')).toBe(true);
+      expect(await bob.client.request('PUT', '/api/skills/global/xlsx?origin=custom', { enabled: false }))
+        .toMatchObject({ status: 403, data: { error: 'FORBIDDEN' } });
 
-      // Deleting Alice's same-name Custom xlsx leaves Built-in xlsx intact
+      // Deleting the same-name global custom xlsx leaves the built-in xlsx and historical profile file intact.
       const deleteCustomXlsx = await alice.client.request('DELETE', '/api/skills/global/xlsx?origin=custom');
       expect(deleteCustomXlsx.status).toBe(200);
 
       const aliceAfterDelete = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
       expect(aliceAfterDelete.data.global.filter((i) => i.slug === 'xlsx').map((i) => i.origin)).toEqual(['builtin']);
+      expect(fs.readFileSync(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8'))
+        .toContain('Custom xlsx instructions');
 
       // 6. Regular custom skills remain editable and deletable
       const createCustom = await alice.client.request<{ skill: { slug: string; origin?: string } }>(
@@ -429,10 +451,11 @@ describe('Anthropic doc skills and runtime isolation', () => {
       // Same-name custom copies and obsolete disabled markers do not exclude required built-ins.
       expect(resolvedState.active.map((entry) => entry.slug).sort()).toEqual(['docx', 'pdf', 'pptx', 'xlsx']);
 
-      // API reports BOTH Built-in (first) and preserved Custom for pdf & xlsx
+      // The old migration helper preserves originals; it does not make any of them globally visible.
       const apiList = await alice.client.request<ApiSkillsList>('GET', '/api/skills');
-      expect(apiList.data.global.filter((s) => s.slug === 'pdf').map((s) => s.origin)).toEqual(['builtin', 'custom']);
-      expect(apiList.data.global.filter((s) => s.slug === 'xlsx').map((s) => s.origin)).toEqual(['builtin', 'custom']);
+      expect(apiList.data.global.filter((s) => s.slug === 'pdf').map((s) => s.origin)).toEqual(['builtin']);
+      expect(apiList.data.global.filter((s) => s.slug === 'xlsx').map((s) => s.origin)).toEqual(['builtin']);
+      expect(apiList.data.global.some((s) => s.slug === 'legacy-no-digest')).toBe(false);
 
       // Packaged files remain readable, including a skill with an obsolete disabled marker.
       const projRes = await alice.client.request<{ project: { id: string } }>('POST', '/api/projects', {
@@ -572,16 +595,16 @@ describe('Anthropic doc skills and runtime isolation', () => {
       fs.mkdirSync(workspaceA, { recursive: true });
       fs.mkdirSync(workspaceB, { recursive: true });
 
-      // Disable pdf; collide xlsx with a Custom skill; add my-custom skill
+      // A legacy disable marker cannot disable packaged pdf. Two global skills remain available in the runtime.
       fs.writeFileSync(
         path.join(profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME),
         JSON.stringify({ disabled: ['pdf'] }),
         'utf8',
       );
-      writeSkillDir(path.join(profileDir, '.gemini', 'config', 'skills'), 'my-custom');
-      writeSkillDir(path.join(profileDir, '.gemini', 'config', 'skills'), 'xlsx', {
-        name: 'User Custom XLSX',
-      });
+      const sharedSkillsDir = globalSkillRoot({ dataRoot: tmpRoot });
+      writeSkillDir(sharedSkillsDir, 'my-custom');
+      writeSkillDir(sharedSkillsDir, 'xlsx', { name: 'Shared Custom XLSX' });
+      writeSkillDir(path.join(profileDir, '.gemini', 'config', 'skills'), 'profile-only');
 
       const mockBinDir = path.join(tmpRoot, 'bin');
       fs.mkdirSync(mockBinDir, { recursive: true });
@@ -590,7 +613,7 @@ describe('Anthropic doc skills and runtime isolation', () => {
       fs.writeFileSync(fakeBwrap, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
       fs.writeFileSync(fakeAgy, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 
-      const chatHome = ensurePerChatHomeDir(profileDir, workspaceA, builtinSkillsDir);
+      const chatHome = ensurePerChatHomeDir(profileDir, workspaceA, builtinSkillsDir, sharedSkillsDir);
       expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'docx'))).toBe(
         path.join(builtinSkillsDir, 'docx'),
       );
@@ -602,18 +625,35 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(fs.readFileSync(path.join(chatHome, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
         'v1',
       );
-      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'xlsx'))).toBe(
-        fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx')),
-      );
-      expect(fs.readFileSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
-        'User Custom XLSX',
-      );
-      expect(fs.readFileSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
-        'User Custom XLSX',
-      );
-      expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'my-custom'))).toBe(
-        fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom')),
-      );
+      const customCopy = path.join(chatHome, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md');
+      expect(fs.lstatSync(path.dirname(customCopy)).isSymbolicLink()).toBe(false);
+      expect(fs.readFileSync(customCopy, 'utf8')).toContain('Shared Custom XLSX');
+      fs.appendFileSync(customCopy, '\nLOCAL_CHAT_ONLY\n');
+      expect(fs.readFileSync(path.join(sharedSkillsDir, 'xlsx', 'SKILL.md'), 'utf8')).not.toContain('LOCAL_CHAT_ONLY');
+      expect(fs.existsSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'my-custom', 'SKILL.md'))).toBe(true);
+      const nativeSentinels = [
+        '.gemini/skills/native-project/SKILL.md',
+        '.gemini/config/skills/native-separate/SKILL.md',
+        '.gemini/antigravity/skills/native-personal/SKILL.md',
+        '.gemini/antigravity-cli/skills/native-cli/SKILL.md',
+      ];
+      for (const relative of nativeSentinels) {
+        const file = path.join(chatHome, relative);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, relative);
+      }
+      const collision = path.join(chatHome, '.gemini', 'antigravity', 'skills', 'unmanaged-collision');
+      const sharedCollision = path.join(sharedSkillsDir, 'unmanaged-collision');
+      for (const [dir, content] of [[collision, 'local-native'], [sharedCollision, 'global-catalog']]) {
+        fs.mkdirSync(dir);
+        fs.writeFileSync(path.join(dir, 'SKILL.md'), content);
+      }
+      ensurePerChatHomeDir(profileDir, workspaceA, builtinSkillsDir, sharedSkillsDir);
+      expect(fs.readFileSync(path.join(collision, 'SKILL.md'), 'utf8')).toBe('local-native');
+      fs.rmSync(sharedCollision, { recursive: true });
+      for (const relative of nativeSentinels) expect(fs.readFileSync(path.join(chatHome, relative), 'utf8')).toBe(relative);
+
+      expect(fs.existsSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'profile-only'))).toBe(false);
       expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'config', 'skills', 'pdf')))
         .toBe(path.join(builtinSkillsDir, 'pdf'));
 
@@ -673,30 +713,38 @@ describe('Anthropic doc skills and runtime isolation', () => {
       expect(argsStr).not.toContain('profile-only-xdg.txt');
       const roBindDocx = `--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'docx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/docx`;
       const roBindXlsx = `--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'xlsx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/xlsx`;
-      const bindCustomXlsx = `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/xlsx`;
-      const bindMyCustom = `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'skills', 'my-custom'))}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/my-custom`;
+      const bindCustomXlsx = `--ro-bind\n${fs.realpathSync(path.join(sharedSkillsDir, 'xlsx'))}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/xlsx`;
+      const bindMyCustom = `--ro-bind\n${fs.realpathSync(path.join(sharedSkillsDir, 'my-custom'))}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/my-custom`;
       expect(argsStr).toContain(roBindDocx);
       expect(argsStr).toContain(roBindXlsx);
       expect(argsStr).toContain(bindCustomXlsx);
       expect(argsStr).toContain(bindMyCustom);
+      expect(argsStr).not.toContain('profile-only');
       // Built-in skills are mounted BEFORE custom skills in strict bwrap
       expect(argsStr.indexOf(roBindXlsx)).toBeLessThan(argsStr.indexOf(bindCustomXlsx));
       expect(argsStr.indexOf(roBindXlsx)).toBeLessThan(argsStr.indexOf(bindMyCustom));
       expect(argsStr).toContain(`--ro-bind\n${fs.realpathSync(path.join(builtinSkillsDir, 'pdf'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/skills/pdf`);
 
+      const previousRelease = path.join(tmpRoot, 'previous-release', 'xlsx');
+      fs.mkdirSync(previousRelease, { recursive: true });
+      fs.writeFileSync(path.join(previousRelease, 'SKILL.md'), 'OLD_RELEASE_SOURCE');
+      const packagedProjection = path.join(chatHome, '.gemini', 'config', 'skills', 'xlsx');
+      fs.unlinkSync(packagedProjection);
+      fs.symlinkSync(previousRelease, packagedProjection);
       // Existing profile/chat update (v1 -> v2): updated built-in content is reflected under fixed name `xlsx`
       // in both per-chat HOME and strict bwrap without touching the same-name custom `xlsx` on disk
       seedBuiltinCatalog(tmpRoot, 'v2');
-      const chatHomeV2 = ensurePerChatHomeDir(profileDir, workspaceA, builtinSkillsDir);
+      const chatHomeV2 = ensurePerChatHomeDir(profileDir, workspaceA, builtinSkillsDir, sharedSkillsDir);
       expect(fs.readFileSync(path.join(chatHomeV2, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
         'v2',
       );
       expect(fs.readFileSync(path.join(chatHomeV2, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
-        'User Custom XLSX',
+        'Shared Custom XLSX',
       );
-      expect(fs.readFileSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
-        'User Custom XLSX',
-      );
+      expect(fs.readFileSync(path.join(sharedSkillsDir, 'xlsx', 'SKILL.md'), 'utf8')).toContain('Shared Custom XLSX');
+      expect(fs.readFileSync(customCopy, 'utf8')).not.toContain('LOCAL_CHAT_ONLY');
+      expect(fs.readFileSync(path.join(previousRelease, 'SKILL.md'), 'utf8')).toBe('OLD_RELEASE_SOURCE');
+
       const specV2 = buildAgyCommandSpec({
         config: baseCfg,
         subcommandArgs: ['acp'],
@@ -751,6 +799,8 @@ describe('Anthropic doc skills and runtime isolation', () => {
       // Per-chat persistent HOME isolation test: Chat A writes stay persistent in Chat A and invisible in Chat B
       ensurePerChatHomeDir(profileDir, workspaceA, builtinSkillsDir);
       const chatHomeB = ensurePerChatHomeDir(profileDir, workspaceB, builtinSkillsDir);
+      expect(fs.existsSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'my-custom'))).toBe(false);
+      for (const relative of nativeSentinels) expect(fs.readFileSync(path.join(chatHome, relative), 'utf8')).toBe(relative);
       expect(fs.existsSync(path.join(chatHome, '.config', 'profile-only-xdg.txt'))).toBe(false);
       expect(fs.readFileSync(path.join(chatHome, '.gemini', 'oauth_creds.json'), 'utf8')).toContain('shared');
       expect(fs.readFileSync(path.join(chatHomeB, '.gemini', 'oauth_creds.json'), 'utf8')).toContain('shared');

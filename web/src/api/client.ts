@@ -63,12 +63,20 @@ export async function apiFetch<T>(
     textBody?: string;
     formData?: FormData;
     signal?: AbortSignal;
+    skillRevision?: string;
+    mcpRevision?: string;
   } = {}
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
   const headers: Record<string, string> = {};
 
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    // Old main/beta clients used "global" for a private Skill. Only this client opts in to shared writes.
+    if (/^\/api\/skills(?:[/?]|$)/.test(url)) {
+      headers['x-agy-skill-catalog'] = 'shared-v1';
+      if (options.skillRevision) headers['x-agy-skill-revision'] = options.skillRevision;
+    }
+    if (options.mcpRevision && url.startsWith('/api/mcp/servers/')) headers['x-agy-mcp-revision'] = options.mcpRevision;
     const csrf = getCsrfToken();
     if (csrf) {
       headers['x-csrf-token'] = csrf;
@@ -380,23 +388,16 @@ export const api = {
     ),
 
   // Agent Skills
-  listSkills: (params?: { projectId?: string | null; chatId?: string | null }) => {
-    const qs = new URLSearchParams();
-    if (params?.projectId) qs.set('projectId', params.projectId);
-    if (params?.chatId) qs.set('chatId', params.chatId);
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<SkillsListResponse>(`/api/skills${suffix}`);
-  },
+  listSkills: () => apiFetch<SkillsListResponse>('/api/skills'),
+  listPlugins: () => apiFetch<{ plugins: Array<{ name: string; displayName: string }> }>('/api/plugins'),
 
   getSkill: (
     scope: SkillScope,
     slug: string,
-    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin }
   ) => {
     const qs = new URLSearchParams();
     if (params?.origin) qs.set('origin', params.origin);
-    if (params?.projectId) qs.set('projectId', params.projectId);
-    if (params?.chatId) qs.set('chatId', params.chatId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}${suffix}`
@@ -405,8 +406,6 @@ export const api = {
 
   createSkill: (payload: {
     scope: SkillScope;
-    projectId?: string | null;
-    chatId?: string | null;
     slug: string;
     name?: string;
     description?: string;
@@ -421,9 +420,8 @@ export const api = {
     scope: SkillScope,
     slug: string,
     payload: {
+      expectedRevision?: string;
       origin?: SkillOrigin;
-      projectId?: string | null;
-      chatId?: string | null;
       name?: string;
       description?: string;
       instructions?: string;
@@ -434,24 +432,23 @@ export const api = {
   ) =>
     apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}`,
-      { method: 'PUT', body: payload }
+      { method: 'PUT', body: payload, skillRevision: payload.expectedRevision }
     ),
 
   toggleSkill: (
     scope: SkillScope,
     slug: string,
     enabled: boolean,
-    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin; expectedRevision?: string }
   ) =>
     apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}`,
       {
         method: 'PUT',
+        skillRevision: params?.expectedRevision,
         body: {
           enabled,
           origin: params?.origin,
-          projectId: params?.projectId ?? null,
-          chatId: params?.chatId ?? null,
         },
       }
     ),
@@ -459,16 +456,14 @@ export const api = {
   deleteSkill: (
     scope: SkillScope,
     slug: string,
-    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin; expectedRevision?: string }
   ) => {
     const qs = new URLSearchParams();
     if (params?.origin) qs.set('origin', params.origin);
-    if (params?.projectId) qs.set('projectId', params.projectId);
-    if (params?.chatId) qs.set('chatId', params.chatId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiFetch<{ ok: boolean }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}${suffix}`,
-      { method: 'DELETE' }
+      { method: 'DELETE', skillRevision: params?.expectedRevision }
     );
   },
 
@@ -476,42 +471,38 @@ export const api = {
     scope: SkillScope,
     slug: string,
     files: File[],
-    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null; folder?: string }
+    params?: { origin?: SkillOrigin; folder?: string; expectedRevision?: string }
   ) => {
     const fd = new FormData();
     for (const f of files) fd.append('files', f, f.name);
     const qs = new URLSearchParams();
     if (params?.origin) qs.set('origin', params.origin);
-    if (params?.projectId) qs.set('projectId', params.projectId);
-    if (params?.chatId) qs.set('chatId', params.chatId);
     if (params?.folder) qs.set('folder', params.folder);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}/files${suffix}`,
-      { method: 'POST', formData: fd }
+      { method: 'POST', formData: fd, skillRevision: params?.expectedRevision }
     );
   },
 
   saveSkillTextFile: (
     scope: SkillScope,
     slug: string,
-    payload: { relPath: string; content: string; origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+    payload: { relPath: string; content: string; origin?: SkillOrigin; expectedRevision?: string }
   ) =>
     apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}/files`,
-      { method: 'POST', body: payload }
+      { method: 'POST', body: { relPath: payload.relPath, content: payload.content, origin: payload.origin }, skillRevision: payload.expectedRevision }
     ),
 
   readSkillFile: (
     scope: SkillScope,
     slug: string,
     filePath: string,
-    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin }
   ) => {
     const qs = new URLSearchParams({ path: filePath });
     if (params?.origin) qs.set('origin', params.origin);
-    if (params?.projectId) qs.set('projectId', params.projectId);
-    if (params?.chatId) qs.set('chatId', params.chatId);
     return apiFetch<{ relPath: string; content: string }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}/files?${qs.toString()}`
     );
@@ -521,15 +512,13 @@ export const api = {
     scope: SkillScope,
     slug: string,
     filePath: string,
-    params?: { origin?: SkillOrigin; projectId?: string | null; chatId?: string | null }
+    params?: { origin?: SkillOrigin; expectedRevision?: string }
   ) => {
     const qs = new URLSearchParams({ path: filePath });
     if (params?.origin) qs.set('origin', params.origin);
-    if (params?.projectId) qs.set('projectId', params.projectId);
-    if (params?.chatId) qs.set('chatId', params.chatId);
     return apiFetch<{ skill: SkillDetail }>(
       `/api/skills/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}/files?${qs.toString()}`,
-      { method: 'DELETE' }
+      { method: 'DELETE', skillRevision: params?.expectedRevision }
     );
   },
 
@@ -603,20 +592,13 @@ export const api = {
     }>('/api/notifications/test', { method: 'POST', body: endpoint ? { endpoint } : {} }),
 
   // Admin MCP Server Management
-  listMcpServers: (params?: { projectId?: string | null; chatId?: string | null }) => {
-    const qs = new URLSearchParams();
-    if (params?.projectId) qs.set('projectId', params.projectId);
-    if (params?.chatId) qs.set('chatId', params.chatId);
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiFetch<{ servers: McpServerRecord[]; callbackUrl: string }>(`/api/mcp/servers${suffix}`);
-  },
+  listMcpServers: () =>
+    apiFetch<{ servers: McpServerRecord[]; callbackUrl: string }>('/api/mcp/servers'),
 
   createMcpServer: (payload: {
     name: string;
     description?: string;
     scope: McpScope;
-    projectId?: string | null;
-    chatId?: string | null;
     transport: McpTransport;
     enabled?: boolean;
     allowedTools?: string[];
@@ -648,11 +630,10 @@ export const api = {
   updateMcpServer: (
     id: string,
     payload: {
+      expectedRevision?: string;
       name?: string;
       description?: string;
       scope?: McpScope;
-      projectId?: string | null;
-      chatId?: string | null;
       transport?: McpTransport;
       enabled?: boolean;
       allowedTools?: string[];
@@ -682,15 +663,14 @@ export const api = {
       body: payload,
     }),
 
-  deleteMcpServer: (id: string) =>
+  deleteMcpServer: (id: string, expectedRevision?: string) =>
     apiFetch<{ ok: boolean }>(`/api/mcp/servers/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      mcpRevision: expectedRevision,
     }),
 
   importMcpJson: (payload: {
     scope: McpScope;
-    projectId?: string | null;
-    chatId?: string | null;
     rawJson: string;
     overwrite?: boolean;
   }) =>

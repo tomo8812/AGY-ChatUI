@@ -30,6 +30,7 @@ import { registerProjectRoutes } from './routes/project-routes.js';
 import { registerQuotaRoutes } from './routes/quota-routes.js';
 import { registerSkillRoutes } from './routes/skill-routes.js';
 import { SkillService } from './skills/skill-service.js';
+import { removeLegacyCatalogs } from './skills/legacy-catalog-migration.js';
 import { SyncHub } from './sync/hub.js';
 import { loadAppBuildInfo, type AppBuildInfo } from './version.js';
 import { isBetaPath, registerPairedBeta } from './paired-beta-host.js';
@@ -75,6 +76,14 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
   const hub = new SyncHub(db, buildId, buildInfo.version);
   const artifactService = new ArtifactService(config, db, hub);
   await artifactService.recoverOnStartup();
+  try {
+    removeLegacyCatalogs(config, db);
+  } catch (error) {
+    // A failed filesystem operation leaves the migration unmarked, so startup
+    // after an administrator fixes storage permissions can safely retry it.
+    db.close();
+    throw new Error('Unable to retire legacy Skill/MCP catalogs', { cause: error });
+  }
   const editRequestService = new EditRequestService(db, hub, artifactService);
 
   const pushService = new PushNotificationService(config, db, hub);
@@ -169,7 +178,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
 
   await registerAuthRoutes(app, { ...sharedRouteDeps, skillService, mcpService, buildId, buildInfo, betaAvailable });
   await registerProjectRoutes(app, { ...sharedRouteDeps, acp });
-  await registerChatRoutes(app, { ...sharedRouteDeps, acp, scheduler, skillService });
+  await registerChatRoutes(app, { ...sharedRouteDeps, acp, scheduler });
   await registerFileRoutes(app, sharedRouteDeps);
   await registerEditRequestRoutes(app, { ...sharedRouteDeps, editRequestService, scheduler });
   await registerQuotaRoutes(app, { ...sharedRouteDeps, quotaService });

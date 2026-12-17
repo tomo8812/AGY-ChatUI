@@ -41,6 +41,20 @@ case "${INSTALL_DOC_RUNTIME,,}" in
     if [[ ! "${TOTAL_RAM_KB}" =~ ^[0-9]+$ ]]; then
       TOTAL_RAM_KB=0
     fi
+    # Node 24 is installed before this script on the supported deployment path.
+    # Match the server's effective RAM on this execution scope without overriding
+    # a smaller physical total or an explicit operator-selected profile.
+    CONSTRAINED_RAM_KB=0
+    if command -v node >/dev/null 2>&1; then
+      CONSTRAINED_RAM_KB="$(node -p '
+        const n = process.constrainedMemory?.();
+        const kib = Number.isFinite(n) && n > 0 ? Math.floor(n / 1024) : 0;
+        kib > 0 ? Math.min(kib, Number.MAX_SAFE_INTEGER) : 0;
+      ' 2>/dev/null || true)"
+    fi
+    if [[ "${CONSTRAINED_RAM_KB}" =~ ^[1-9][0-9]{0,15}$ ]] && (( CONSTRAINED_RAM_KB < TOTAL_RAM_KB )); then
+      TOTAL_RAM_KB="${CONSTRAINED_RAM_KB}"
+    fi
     if (( TOTAL_RAM_KB >= 3670016 )); then
       PROFILE=full
     elif (( TOTAL_RAM_KB >= 2306868 )); then
@@ -48,11 +62,12 @@ case "${INSTALL_DOC_RUNTIME,,}" in
     else
       PROFILE=base
     fi
+    echo "[doc-runtime] Auto profile: ${PROFILE} (effective RAM: ${TOTAL_RAM_KB} KiB)"
     ;;
 esac
 
 if [[ "${PROFILE}" == base ]]; then
-  echo "[doc-runtime] Skipping automatic setup on low-RAM host (${TOTAL_RAM_KB} kB). Set INSTALL_DOC_RUNTIME=compact or full to force."
+  echo "[doc-runtime] Skipping automatic setup on low-RAM host or cgroup (${TOTAL_RAM_KB} KiB). Set INSTALL_DOC_RUNTIME=compact or full to force."
   exit 0
 fi
 

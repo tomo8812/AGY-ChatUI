@@ -13,6 +13,7 @@ interface EffortBarProps {
   modelIsSavedOnly?: boolean;
   effortIsSavedOnly?: boolean;
   disabled?: boolean;
+  loading?: boolean;
   scopeLabel?: string;
   open: boolean;
   onOpenChange: (next: boolean) => void;
@@ -69,6 +70,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   modelIsSavedOnly = false,
   effortIsSavedOnly = false,
   disabled = false,
+  loading = false,
   scopeLabel,
   open,
   onOpenChange,
@@ -99,8 +101,13 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   const hasEffortOptions = safeOptions.length > 0;
 
   const selectedModelOpt = safeModelOptions.find((option) => option.value === selectedModelId);
-  const modelName = selectedModelOpt?.name || selectedModelId || 'モデル未確認';
-  const modelDisplayName = modelIsSavedOnly ? `${modelName}（保存値・未確認）` : modelName;
+  // Preserve native option identities. Only the compact trigger drops the provider prefix.
+  const modelName = modelIsSavedOnly ? '' : selectedModelOpt?.name || selectedModelId;
+  const providerlessName = modelName.replace(/^gemini[\s_-]+/i, '');
+  const shortName = /^4[\s_-]*hydragen$/i.test(providerlessName)
+    ? '4 Hydragen'
+    : providerlessName.replace(/^(\d+)[\s_-]+(?=[a-z])/i, '$1');
+  const waiting = loading && (!modelName || !optionsModelId);
 
   const foundIndex = safeOptions.findIndex((option) => option.value === value);
   const committedIndex = effortIsSavedOnly ? -1 : foundIndex;
@@ -115,13 +122,12 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     ? Math.max(0, Math.min(safeOptions.length - 1, Math.round(dragRatio * maxIndex)))
     : requestedEffortIndex >= 0 ? requestedEffortIndex : committedIndex;
   const previewOption = safeOptions[previewIndex];
-  const currentEffortLabel = value ? formatEffortLabel(safeOptions[foundIndex], value) : '未確認';
-  const committedLabel = effortIsSavedOnly ? `${currentEffortLabel}（保存値・未確認）`
-    : value || hasEffortOptions ? currentEffortLabel : '';
+  const committedLabel = !effortIsSavedOnly && value ? formatEffortLabel(safeOptions[foundIndex], value) : '';
   const previewLabel = dragRatio === null && requestedEffortIndex < 0 ? committedLabel
     : formatEffortLabel(previewOption, previewOption?.value ?? value);
-  const triggerText = [modelDisplayName, committedLabel ? `思考: ${committedLabel}` : ''].filter(Boolean).join(' · ');
-  const headerText = modelDisplayName;
+  const triggerText = waiting ? 'モデルを読み込み中' :
+    [modelName || 'モデルを選択', committedLabel ? `思考: ${committedLabel}` : ''].filter(Boolean).join(' · ');
+  const headerText = modelName || 'モデルを選択';
   const visibleChangeError = !configuring ? changeError : null;
 
   const change = async (kind: 'model' | 'effort', next: string) => {
@@ -453,7 +459,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         onKeyDown={handleModelListKeyDown}
       >
         {safeModelOptions.map((opt) => {
-          const isSelected = !modelIsSavedOnly && opt.value === selectedModelId;
+          const isSelected = !waiting && !modelIsSavedOnly && opt.value === selectedModelId;
           const isApplying = pendingChange?.kind === 'model' && pendingChange.target === opt.value;
           return (
             <button
@@ -493,7 +499,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     ? <span className="effort-model-status" role="status">モデルを変更中</span> : null;
   const effortLabel = (
     <p className="effort-current-label">
-      推論レベル: <strong>{previewLabel}</strong>
+      推論レベル{previewLabel && <>: <strong>{previewLabel}</strong></>}
       {pendingChange?.kind === 'effort' && <span className="effort-pending" role="status"> 変更中</span>}
     </p>
   );
@@ -618,6 +624,11 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     <>
       <button
         ref={triggerRef}
+        onPointerDown={event => {
+          // On WebKit, losing textarea focus on press would collapse the
+          // toolbar before the subsequent click can open the picker.
+          if (document.activeElement instanceof HTMLTextAreaElement) event.preventDefault();
+        }}
         type="button"
         className={`effort-trigger-btn ${open ? 'active' : ''}`}
         onClick={() => {
@@ -629,13 +640,19 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
         disabled={disabled || !canOpen}
         aria-expanded={canOpen ? open : undefined}
         aria-haspopup={canOpen ? 'dialog' : undefined}
-        aria-busy={configuring || undefined}
+        aria-busy={configuring || waiting || undefined}
         aria-label={triggerText}
         title={scopeLabel ? `${scopeLabel}: ${triggerText}` : triggerText}
       >
-        <span className="effort-trigger-label">{modelDisplayName}</span>
-        {committedLabel && <span className="effort-trigger-level">思考: {committedLabel}</span>}
-        {canOpen && <ChevronIcon size={12} dir={open ? 'up' : 'down'} className="effort-level-chevron" />}
+        {waiting ? (
+          <span className="composer-model-skeleton" aria-hidden="true" />
+        ) : (
+          <>
+            <span className="effort-trigger-label">{shortName || 'モデル'}</span>
+            {committedLabel && <span className="effort-trigger-level">{committedLabel}</span>}
+            {canOpen && <ChevronIcon size={12} dir={open ? 'up' : 'down'} className="effort-level-chevron" />}
+          </>
+        )}
       </button>
 
       {overlayNode}

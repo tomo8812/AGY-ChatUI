@@ -92,7 +92,7 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 | **`Full Runtime`** | RAM `≥ 3.5 GiB`（`Compact Doc Runtime` + 隔離 Chromium + resvg） | 上記に加え HTML/Mermaid/Markdown のサーバー側ヘッドレス描画・レイアウト検証 |
 
 - `ResourceGovernor`（`server/src/artifacts/resource-governor.ts`）は外部ワーカーの重み付き同時実行予算（`libreoffice`/`chromium` 重み 2、`python`/`ffmpeg`/`resvg` 重み 1）と cgroup / `/proc/meminfo` 空きメモリ保護を独立管理し、予算超過時は無期限待機せず即座に `503 RESOURCE_BUSY` を返却し、ACP `ExecutionScheduler` に一切干渉しない。
-- `DocWorkerSandbox`（`server/src/artifacts/sandbox-worker.ts`）は `bwrap --unshare-all --unshare-net`・RLIMIT（標準タイムアウト `600,000ms`、大規模エクスポート `1,800,000ms`、出力ファイル上限 `512MB`、Zip 展開総量 `512MB`）・一時ディレクトリ隔離・出力 `NOFOLLOW` 検証で外部ワーカーを隔離する。外部ランタイム導入環境で `bwrap` 不在かつ `ALLOW_UNSANDBOXED_DOC_WORKERS=1` 未許可の場合は `503 SANDBOX_REQUIRED` を返却する。
+- `DocWorkerSandbox`（`server/src/artifacts/sandbox-worker.ts`）は `bwrap --unshare-all --unshare-net`・RLIMIT（標準タイムアウト `600,000ms`、大規模エクスポート `1,800,000ms`、出力ファイル上限 `512MB`、Zip 展開総量 `512MB`）・一時ディレクトリ隔離・出力 `NOFOLLOW` 検証で外部ワーカーを隔離する。外部ランタイム導入環境で `bwrap` 不在かつ `ALLOW_UNSANDBOXED_DOC_WORKERS=1` 未許可の場合は `503 SANDBOX_REQUIRED` を返却する。 Chromium は実効メモリ3.5 GiB以上のFull Runtimeに限ってRSS上限768 MiBを選ぶ。子プロセス木と親の最大出力受取りの予約を `ResourceGovernor` で既存の重み枠と併せて確保し、現在の空きRAMまたは上位cgroupに余裕が足りない場合は `503 RESOURCE_BUSY`。既存の出力上限・隔離・RSS集計は変更しない。
 
 ### 4.2 14 形式アダプターと能力 API
 

@@ -88,3 +88,216 @@ html[data-device-class='mobile-touch'] .composer-dock .effort-dial-fixed { margi
 html[data-keyboard-open='true'] .app-shell:has(.rich-document :read-write:focus) .composer-jump-latest {
   visibility: hidden;
 }
+
+
+/* Keep a 44px hit target around a smaller, optically centered 32px disc. */
+:root .composer-box .composer-toolbar-right :is(.send-btn, .stop-btn) {
+  --disc: var(--accent);
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--on-accent);
+}
+:root .composer-box .composer-toolbar-right :is(.send-btn, .stop-btn)::before {
+  content: '';
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  inset: 0;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--disc);
+  z-index: -1;
+}
+:root .composer-box .composer-toolbar-right :is(.send-btn, .stop-btn):hover:not(:disabled) {
+  --disc: var(--accent-hover);
+  background: transparent;
+}
+.composer-box .send-btn > svg { stroke-width: 2.3; }
+.composer-box .composer-toolbar-right { flex-shrink: 0; }
+.composer-box .composer-toolbar-left { gap: 4px; min-width: 0; }
+.composer-box .send-btn > .composer-loading {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+}
+.composer-box .send-btn.is-model-loading:disabled {
+  --disc: var(--bg-hover);
+  color: var(--text-secondary);
+  opacity: 1;
+}
+.composer-loading-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.composer-model-skeleton {
+  display: block;
+  width: 78px;
+  max-width: 100%;
+  height: 18px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+}
+.composer-box .effort-trigger-btn { color: var(--text-primary); font-size: 14px; }
+.composer-box .effort-trigger-level { font-weight: 500; color: var(--text-secondary); }
+.composer-box .composer-toolbar { flex-wrap: nowrap; }
+.composer-dock .composer-add-menu {
+  box-sizing: border-box;
+  inset-inline-start: max(var(--composer-inline-padding), calc((100% - var(--composer-max-width)) / 2));
+  inset-inline-end: auto;
+  margin: 0;
+  width: min(240px, calc(100% - 2 * var(--composer-inline-padding)));
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.composer-add-menu > button,
+.composer-choices .slash-palette-item {
+  display: flex;
+  flex-flow: row nowrap;
+  flex: 0 0 auto;
+  align-items: center;
+  text-align: start;
+  gap: 12px;
+  color: var(--text-primary);
+  padding: 8px 12px;
+  min-height: 40px;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 14px;
+  border: 0;
+}
+.composer-add-menu > button { background: transparent; }
+.composer-add-menu > button:hover:not(:disabled),
+.composer-add-menu > button:focus-visible { background: var(--bg-subtle); }
+.composer-add-menu > button:disabled { opacity: .5; cursor: not-allowed; }
+.composer-add-menu .composer-mobile-action { display: none; }
+.composer-choices .slash-palette-list { overscroll-behavior: contain; gap: 0; }
+.composer-choices .choice-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.composer-choices .choice-kind {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.composer-choices .slash-palette-item > svg { flex: 0 0 auto; color: var(--text-secondary); }
+
+/* One real textarea in both the resting pill and the two-line editing state. */
+html[data-layout-mode='mobile'] .composer-dock {
+  --composer-inline-padding: 12px;
+}
+html[data-layout-mode='mobile'] .composer-dock .composer-box {
+  box-sizing: border-box;
+  gap: 3px;
+  border-radius: 22px;
+  padding: 12px 1px 1px;
+  border-color: var(--border);
+  box-shadow: none;
+}
+html[data-layout-mode='mobile'] .composer-dock .composer-box:focus-within {
+  border-color: var(--border-strong);
+}
+html[data-layout-mode='mobile'] .composer-box > textarea {
+  font-size: 17px;
+  padding-inline: 14px;
+  line-height: 1.4;
+}
+html[data-layout-mode='mobile'] .composer-box .composer-toolbar-left { gap: 3px; }
+html[data-layout-mode='mobile'] .composer-box .composer-toolbar-right { gap: 0; flex-shrink: 0; }
+html[data-layout-mode='mobile'] .composer-box .effort-trigger-btn {
+  padding-inline: 5px;
+  font-size: 15px;
+  gap: 5px;
+}
+html[data-layout-mode='mobile'] .composer-box .effort-level-chevron { display: none; }
+html[data-layout-mode='mobile'] .composer-box .composer-icon-btn > svg {
+  width: 27px;
+  height: 27px;
+  stroke-width: 1.8;
+}
+html[data-layout-mode='mobile'] .composer-box .att-chip-row.staged { margin-inline: 8px; }
+html[data-layout-mode='mobile'] .composer-dock .composer-box[data-collapsible='true']:not(:has(textarea:focus, .effort-trigger-btn:focus, .composer-icon-btn:focus-visible)) {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 0;
+  margin-inline: 8px;
+  padding: 0;
+  border-radius: 30px;
+}
+html[data-layout-mode='mobile'] .composer-box[data-collapsible='true']:not(:has(textarea:focus, .effort-trigger-btn:focus, .composer-icon-btn:focus-visible)) .composer-toolbar {
+  display: contents;
+}
+html[data-layout-mode='mobile'] .composer-box[data-collapsible='true']:not(:has(textarea:focus, .effort-trigger-btn:focus, .composer-icon-btn:focus-visible)) .composer-toolbar-left {
+  grid-row: 1;
+  grid-column: 1;
+}
+html[data-layout-mode='mobile'] .composer-box[data-collapsible='true']:not(:has(textarea:focus, .effort-trigger-btn:focus, .composer-icon-btn:focus-visible)) > textarea {
+  grid-row: 1;
+  grid-column: 2;
+  text-align: center;
+  padding-inline: 0;
+}
+html[data-layout-mode='mobile'] .composer-box[data-collapsible='true']:not(:has(textarea:focus, .effort-trigger-btn:focus, .composer-icon-btn:focus-visible)) .composer-toolbar-right {
+  grid-row: 1;
+  grid-column: 3;
+}
+html[data-layout-mode='mobile'] .composer-box[data-collapsible='true']:not(:has(textarea:focus, .effort-trigger-btn:focus, .composer-icon-btn:focus-visible)) .effort-trigger-btn {
+  display: none;
+}
+html[data-layout-mode='mobile'] .composer-add-menu {
+  width: min(280px, calc(100% - 2 * var(--composer-inline-padding)));
+  border-radius: 36px;
+  padding: 9px 12px;
+}
+html[data-layout-mode='mobile'] .composer-add-menu > button {
+  display: flex;
+  padding: 8px;
+  gap: 16px;
+  font-size: 18px;
+  min-height: 60px;
+  border-radius: 26px;
+}
+html[data-layout-mode='mobile'] .composer-add-menu > button > svg {
+  width: 42px;
+  height: 42px;
+  padding: 10px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+html[data-layout-mode='mobile'] .composer-choices {
+  border-radius: 24px;
+}
+html[data-layout-mode='mobile'] .composer-choices .slash-palette-list {
+  padding: 7px;
+  max-height: min(268px, calc(var(--app-vh, 100dvh) * 0.53));
+}
+html[data-layout-mode='mobile'] .composer-choices .slash-palette-item {
+  padding-inline: 12px;
+  min-height: 48px;
+  font-size: 16px;
+  border-radius: 15px;
+}
+html[data-layout-mode='mobile'] .composer-choices .choice-kind { font-size: 14px; }
+
+/* Keep the desktop's existing picker alignment; mobile aligns it to the add button. */
+html:not([data-layout-mode='mobile']) .composer-box .composer-toolbar-left {
+  flex: 1 1 auto;
+}
+html:not([data-layout-mode='mobile']) .composer-box .effort-trigger-btn {
+  margin-inline-start: auto;
+}

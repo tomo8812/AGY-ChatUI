@@ -18,7 +18,22 @@ export const WORKER_RSS_LIMIT_MB: Record<DocWorkerKind, number> = {
   resvg: 512,
 };
 
-export const WORKER_MAX_OUTPUT_BYTES = 512 * 1024 * 1024; // 512MB
+export const WORKER_MAX_OUTPUT_BYTES = 512 * 1024 * 1024; // 512 MiB
+
+// Heavier Full Runtime Chromium needs measured memory admission. The
+// historical 512 MiB ceiling remains for every worker outside this policy.
+export const FULL_CHROMIUM_RSS_LIMIT_MB = 768;
+const MIN_FULL_CHROMIUM_MEMORY_MB = 3584;
+
+export function resolveDocumentWorkerRssMb(
+  kind: DocWorkerKind,
+  fullRuntime: boolean,
+  effectiveMemoryMb: number,
+  override?: number,
+): number {
+  return override ?? (kind === 'chromium' && fullRuntime && effectiveMemoryMb >= MIN_FULL_CHROMIUM_MEMORY_MB
+    ? FULL_CHROMIUM_RSS_LIMIT_MB : WORKER_RSS_LIMIT_MB[kind]);
+}
 
 export interface DocWorkerRlimits {
   /** RLIMIT_CPU in seconds (soft=hard). */
@@ -168,7 +183,7 @@ export function readProcessTreeRssKb(rootPid: number): number {
  * - Applies `bwrap --unshare-net --unshare-pid --die-with-parent`, manifest-limited `--ro-bind`, private out dir.
  * - Enforces kernel `RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_NOFILE`, and `RLIMIT_NPROC` strictly on this worker process.
  * - Enforces timeout and 250ms RSS watchdog with SIGKILL cleanup.
- * - Validates output via `openContainedRegularFileNoFollow` (full intermediate O_NOFOLLOW) and 100MB cap.
+ * - Validates output via `openContainedRegularFileNoFollow` (full intermediate O_NOFOLLOW) and 512 MiB cap.
  * - Never affects normal ACP processes, Pure-JS operations, or legacy read-only PPTX->PDF viewing fallback.
  */
 export class DocWorkerSandbox {
@@ -208,6 +223,12 @@ export class DocWorkerSandbox {
       );
     }
 
+    const rssLimitMb = resolveDocumentWorkerRssMb(
+      req.kind, this.governor.getRuntimeProfile() === 'full_runtime', this.governor.getEffectiveMemoryMb(), req.rssLimitMb,
+    );
+    // Result bytes are read after the child finishes but can overlap another
+    // worker. Reserve the existing maximum instead of relying on a small result.
+    const reserveOutputMb = req.expectedOutputRelPath ? Math.ceil(WORKER_MAX_OUTPUT_BYTES / (1024 * 1024)) : 0;
     return this.governor.runWithBudget(req.kind, async (checkMemoryBeforeSpawn) => {
       const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), `agy-doc-worker-${crypto.randomUUID().slice(0, 8)}-`));
       const inputDir = path.join(workRoot, 'in');
@@ -219,7 +240,6 @@ export class DocWorkerSandbox {
 
       try {
         const timeoutMs = req.timeoutMs ?? this.config.docWorkerTimeoutMs;
-        const rssLimitMb = req.rssLimitMb ?? WORKER_RSS_LIMIT_MB[req.kind];
         const appliedRlimits = this.resolveRlimits(req.kind, timeoutMs, req.rlimits);
         const rlimited = wrapCommandWithRlimits(req.command, req.args, appliedRlimits);
 
@@ -353,7 +373,7 @@ export class DocWorkerSandbox {
 
         let outputBuffer: Buffer | undefined;
         if (req.expectedOutputRelPath && result.exitCode === 0) {
-          // Validate output strictly after worker exit via full-intermediate O_NOFOLLOW + 100MB cap
+          // Validate output strictly after worker exit via full-intermediate O_NOFOLLOW + 512 MiB cap
           const opened = openContainedRegularFileNoFollow(outputDir, req.expectedOutputRelPath, {
             maxBytes: WORKER_MAX_OUTPUT_BYTES,
           });
@@ -376,6 +396,9 @@ export class DocWorkerSandbox {
       } finally {
         fs.rmSync(workRoot, { recursive: true, force: true });
       }
+    }, {
+      peakMb: Math.ceil(rssLimitMb) + reserveOutputMb,
+      requiresMeasuredHeadroom: rssLimitMb > WORKER_RSS_LIMIT_MB[req.kind],
     });
   }
 }

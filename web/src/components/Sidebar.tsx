@@ -8,7 +8,6 @@ import {
   ComposeIcon,
   FolderIcon,
   PencilIcon,
-  PlugIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -176,15 +175,12 @@ interface SidebarProps {
   chats: ChatRecord[];
   projects: ProjectRecord[];
   activeChatId: string | null;
-  skillCount?: number;
   onCloseMobile: () => void;
   onNewChat: (projectId?: string | null) => void;
   onSelectChat: (chatId: string) => void;
   onRenameChat: (chatId: string, title: string) => void;
   onDeleteChat: (chatId: string) => void;
   onOpenProjectModal: (project: ProjectRecord | null) => void;
-  onOpenSkills: () => void;
-  onOpenMcp?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -196,15 +192,12 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   chats,
   projects,
   activeChatId,
-  skillCount = 0,
   onCloseMobile,
   onNewChat,
   onSelectChat,
   onRenameChat,
   onDeleteChat,
   onOpenProjectModal,
-  onOpenSkills,
-  onOpenMcp,
   onOpenSettings,
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
@@ -370,25 +363,20 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     <>
       {openMobile && <div className="sidebar-backdrop" onClick={onCloseMobile} />}
       <aside id="main-sidebar" className={`sidebar ${openMobile ? 'open' : ''}`}>
-        <div className="sidebar-top">
-          <div className="sidebar-brand">
-            <span className="brand-title">Antigravity</span>
+        {openMobile && (
+          <div className="sidebar-top" style={{ justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="circle-icon-btn mobile-only"
+              onClick={onCloseMobile}
+              aria-label="サイドバーを閉じる"
+              aria-controls="main-sidebar"
+              title="サイドバーを閉じる"
+            >
+              <SidebarPanelIcon size={19} />
+            </button>
           </div>
-          <div className="row-actions">
-            {openMobile && (
-              <button
-                type="button"
-                className="circle-icon-btn mobile-only"
-                onClick={onCloseMobile}
-                aria-label="サイドバーを閉じる"
-                aria-controls="main-sidebar"
-                title="サイドバーを閉じる"
-              >
-                <SidebarPanelIcon size={19} />
-              </button>
-            )}
-          </div>
-        </div>
+        )}
 
         <button type="button" className="sidebar-nav-btn sidebar-history-trigger" aria-haspopup="dialog"
           aria-keyshortcuts="Control+K Meta+K" onClick={event => {
@@ -405,43 +393,11 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               {recentChats.map(renderChat)}
             </section>
           )}
-          <div className="sidebar-section">
-            {betaAvailable && (
+          {betaAvailable && <div className="sidebar-section">
               <BetaSwitchLink className="sidebar-nav-btn" chatId={activeChatId}>
                 <span className="sidebar-nav-left"><SparklesIcon size={15} /><span>ベータ版を試す</span></span>
               </BetaSwitchLink>
-            )}
-            <button
-              type="button"
-              className="sidebar-nav-btn"
-              onClick={() => {
-                onOpenSkills();
-                onCloseMobile();
-              }}
-            >
-              <span className="sidebar-nav-left">
-                <SparklesIcon size={15} />
-                <span>スキル管理</span>
-              </span>
-              {skillCount > 0 && <span className="count-tag">{skillCount}</span>}
-            </button>
-            {user.role === 'admin' && onOpenMcp && (
-              <button
-                type="button"
-                className="sidebar-nav-btn"
-                style={{ marginTop: 4 }}
-                onClick={() => {
-                  onOpenMcp();
-                  onCloseMobile();
-                }}
-              >
-                <span className="sidebar-nav-left">
-                  <PlugIcon size={15} />
-                  <span>MCP 管理（管理者）</span>
-                </span>
-              </button>
-            )}
-          </div>
+          </div>}
 
           <div className="sidebar-section">
             <div className="sidebar-section-head">

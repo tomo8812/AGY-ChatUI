@@ -89,6 +89,22 @@ export interface WorkspaceHandoffRecord {
   hintPathsJson: string;
 }
 
+export interface LegacyCatalogTargets {
+  profiles: Array<{ userId: string; profileDir: string }>;
+  projects: Array<{ id: string; userId: string; storageDir: string }>;
+  chats: Array<{ id: string; userId: string; projectId: string | null; workspaceDir: string }>;
+  deletedChatIds: Array<{ id: string; userId: string }>;
+  skills: Array<{
+    userId: string; chatId: string | null; projectId: string | null;
+    scope: 'global' | 'project' | 'workspace'; slug: string; recordedAt: number; enabled: number | null;
+  }>;
+  profileMcpGrants: Array<{
+    ownerUserId: string; name: string; toolsJson: string;
+    sharedEnabled: number | null; sharedToolsJson: string | null;
+    sharedAllowedJson: string | null; sharedDisabledJson: string | null;
+  }>;
+}
+
 export class AppDatabase {
   public readonly db: DatabaseSync;
 
@@ -551,6 +567,10 @@ export class AppDatabase {
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_sync_events_user_seq ON sync_events(user_id, seq);
+
+      CREATE TABLE IF NOT EXISTS applied_app_migrations (
+        name TEXT PRIMARY KEY
+      );
 
       CREATE TABLE IF NOT EXISTS builtin_mcp_settings (
         scope_key TEXT PRIMARY KEY,
@@ -1141,6 +1161,80 @@ export class AppDatabase {
 
   deleteAllUserSessions(userId: string): void {
     this.db.prepare('DELETE FROM web_sessions WHERE user_id = ?').run(userId);
+  }
+
+  runLegacyCatalogPurge(purgeFiles: (targets: LegacyCatalogTargets) => void): void {
+    const migration = 'remove-legacy-catalogs-v4';
+    if (this.db.prepare('SELECT 1 FROM applied_app_migrations WHERE name = ?').get(migration)) return;
+    // Zero removed registrations' content in released SQLite pages. Do not VACUUM
+    // the whole DB at startup; freed pages are reused, and the live WAL is not rewritten here.
+    const secureDelete = Number(this.db.prepare('PRAGMA secure_delete').get()?.secure_delete ?? 0);
+    this.db.exec('PRAGMA secure_delete = ON;');
+    try {
+      this.withAgyProfileSettingsWrite(() => {
+        if (this.db.prepare('SELECT 1 FROM applied_app_migrations WHERE name = ?').get(migration)) return;
+        const profiles = this.listAgyProfiles();
+        const projects = this.db.prepare('SELECT id, user_id AS userId, storage_dir AS storageDir FROM projects').all() as LegacyCatalogTargets['projects'];
+        const chats = this.db.prepare('SELECT id, user_id AS userId, project_id AS projectId, workspace_dir AS workspaceDir FROM chats').all() as LegacyCatalogTargets['chats'];
+        const deletedChatIds = this.db.prepare(`
+          SELECT DISTINCT e.chat_id AS id, e.user_id AS userId FROM sync_events e
+          WHERE e.event_type = 'chat.deleted' AND e.chat_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = e.chat_id)
+        `).all() as LegacyCatalogTargets['deletedChatIds'];
+        const skills = this.db.prepare(`
+          WITH legacy_events AS (
+            SELECT seq, user_id, chat_id, project_id, created_at,
+              CASE WHEN json_valid(payload_json) THEN payload_json ELSE '{}' END AS payload
+            FROM sync_events WHERE event_type = 'skills.updated'
+          ), ranked AS (
+            SELECT user_id, chat_id, project_id, created_at,
+              json_extract(payload, '$.scope') AS scope, json_extract(payload, '$.slug') AS slug,
+              json_extract(payload, '$.deleted') AS deleted,
+              CASE json_type(payload, '$.enabled') WHEN 'true' THEN 1 WHEN 'false' THEN 0 ELSE NULL END AS enabled,
+              ROW_NUMBER() OVER (
+                PARTITION BY user_id, json_extract(payload, '$.scope'),
+                  CASE json_extract(payload, '$.scope') WHEN 'workspace' THEN chat_id WHEN 'project' THEN project_id ELSE NULL END,
+                  json_extract(payload, '$.slug')
+                ORDER BY seq DESC
+              ) AS position
+            FROM legacy_events
+            WHERE json_extract(payload, '$.scope') IN ('global', 'project', 'workspace')
+              AND json_type(payload, '$.slug') = 'text'
+          )
+          SELECT user_id AS userId, chat_id AS chatId, project_id AS projectId,
+            scope, slug, created_at AS recordedAt, enabled
+          FROM ranked WHERE position = 1 AND COALESCE(deleted, 0) != 1
+        `).all() as LegacyCatalogTargets['skills'];
+        // Retire only grants recorded by the old per-profile MCP registration,
+        // while retaining effective grants from a same-name shared registration.
+        const profileMcpGrants = this.db.prepare(`
+          SELECT m.owner_user_id AS ownerUserId, m.name, m.always_allow_tools_json AS toolsJson,
+            shared.enabled AS sharedEnabled, shared.always_allow_tools_json AS sharedToolsJson,
+            shared.allowed_tools_json AS sharedAllowedJson, shared.disabled_tools_json AS sharedDisabledJson
+          FROM mcp_servers m
+          LEFT JOIN mcp_servers shared ON shared.scope = 'shared' AND shared.name = m.name
+          WHERE m.scope = 'profile' AND m.owner_user_id IS NOT NULL AND m.always_allow_tools_json != '[]'
+        `).all() as LegacyCatalogTargets['profileMcpGrants'];
+        purgeFiles({ profiles, projects, chats, deletedChatIds, skills, profileMcpGrants });
+        this.db.prepare("DELETE FROM mcp_servers WHERE scope IN ('profile','project','chat')").run();
+        this.db.prepare("DELETE FROM builtin_mcp_settings WHERE scope_key GLOB 'profile:*' OR scope_key GLOB 'project:*' OR scope_key GLOB 'chat:*'").run();
+        this.db.prepare('INSERT INTO applied_app_migrations (name) VALUES (?)').run(migration);
+      });
+    } finally {
+      this.db.exec(secureDelete === 1 ? 'PRAGMA secure_delete = ON;' :
+        secureDelete === 2 ? 'PRAGMA secure_delete = FAST;' : 'PRAGMA secure_delete = OFF;');
+    }
+  }
+
+  listLegacyWorkspaceSkillArtifactPaths(userId: string, chatId: string, relDir: string): string[] {
+    const found = this.db.prepare(`
+      SELECT rel_path AS relPath FROM artifacts WHERE scope_kind = 'chat' AND user_id = ? AND chat_id = ?
+        AND (rel_path = ? OR instr(rel_path, ? || '/') = 1)
+      UNION
+      SELECT rel_path AS relPath FROM artifact_revision_deps WHERE scope_kind = 'chat' AND user_id = ? AND chat_id = ?
+        AND (rel_path = ? OR instr(rel_path, ? || '/') = 1)
+    `).all(userId, chatId, relDir, relDir, userId, chatId, relDir, relDir) as Array<{ relPath: string }>;
+    return found.map(({ relPath }) => relPath.slice(relDir.length + 1));
   }
 
   // ---- Agy Profiles (1:1 per user) ----
@@ -2863,37 +2957,11 @@ export class AppDatabase {
     return rows.map((r) => String(r.id));
   }
 
-  listMcpServersForAdmin(
-    adminUserId: string,
-    filter?: { projectId?: string | null; chatId?: string | null }
-  ): StoredMcpServerRow[] {
-    if (filter?.projectId) {
-      const rows = this.db
-        .prepare(
-          `SELECT * FROM mcp_servers
-           WHERE scope = 'project' AND owner_user_id = ? AND project_id = ?
-           ORDER BY name ASC`
-        )
-        .all(adminUserId, filter.projectId) as Array<Record<string, unknown>>;
-      return rows.map((r) => this.mapMcpServerRow(r));
-    }
-    if (filter?.chatId) {
-      const rows = this.db
-        .prepare(
-          `SELECT * FROM mcp_servers
-           WHERE scope = 'chat' AND owner_user_id = ? AND chat_id = ?
-           ORDER BY name ASC`
-        )
-        .all(adminUserId, filter.chatId) as Array<Record<string, unknown>>;
-      return rows.map((r) => this.mapMcpServerRow(r));
-    }
+  listMcpServersForAdmin(_adminUserId: string): StoredMcpServerRow[] {
+    // Retired scopes never contribute to the shared catalog.
     const rows = this.db
-      .prepare(
-        `SELECT * FROM mcp_servers
-         WHERE scope = 'shared' OR (scope = 'profile' AND owner_user_id = ?)
-         ORDER BY CASE WHEN scope = 'shared' THEN 0 ELSE 1 END, name ASC`
-      )
-      .all(adminUserId) as Array<Record<string, unknown>>;
+      .prepare("SELECT * FROM mcp_servers WHERE scope = 'shared' ORDER BY name ASC")
+      .all() as Array<Record<string, unknown>>;
     return rows.map((r) => this.mapMcpServerRow(r));
   }
 
@@ -2918,38 +2986,11 @@ export class AppDatabase {
     );
   }
 
-  listEffectiveMcpServersForUser(
-    userId: string,
-    context?: { projectId?: string | null; chatId?: string | null }
-  ): StoredMcpServerRow[] {
-    const projectId = context?.projectId ?? null;
-    const chatId = context?.chatId ?? null;
-    const clauses: string[] = [
-      `scope = 'shared'`,
-      `(scope = 'profile' AND owner_user_id = ?)`,
-    ];
-    const params: Array<string> = [userId];
-    if (projectId) {
-      clauses.push(`(scope = 'project' AND owner_user_id = ? AND project_id = ?)`);
-      params.push(userId, projectId);
-    }
-    if (chatId) {
-      clauses.push(`(scope = 'chat' AND owner_user_id = ? AND chat_id = ?)`);
-      params.push(userId, chatId);
-    }
+  listEffectiveMcpServersForUser(_userId: string, _context?: { projectId?: string | null; chatId?: string | null }): StoredMcpServerRow[] {
+    // Retired scopes never contribute to the shared catalog.
     const rows = this.db
-      .prepare(
-        `SELECT * FROM mcp_servers
-         WHERE enabled = 1 AND (${clauses.join(' OR ')})
-         ORDER BY CASE scope
-           WHEN 'shared' THEN 0
-           WHEN 'profile' THEN 1
-           WHEN 'project' THEN 2
-           WHEN 'chat' THEN 3
-           ELSE 4
-         END, name ASC`
-      )
-      .all(...params) as Array<Record<string, unknown>>;
+      .prepare("SELECT * FROM mcp_servers WHERE enabled = 1 AND scope = 'shared' ORDER BY name ASC")
+      .all() as Array<Record<string, unknown>>;
     return rows.map((r) => this.mapMcpServerRow(r));
   }
 

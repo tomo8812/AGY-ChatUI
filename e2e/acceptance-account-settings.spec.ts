@@ -30,7 +30,7 @@ async function openSettings(page: Page) {
 
 async function logout(page: Page, allDevices: boolean) {
   const settings = await openSettings(page);
-  await settings.getByText(/^Web セッション \(/).click();
+  await settings.getByRole('button', { name: 'アカウント', exact: true }).click();
   await settings.getByRole('button', {
     name: allDevices ? '全端末からログアウト' : 'ログアウト', exact: true,
   }).click();
@@ -140,16 +140,16 @@ test('[S02] owner settings survive reload and account switches without changing 
     await page.goto(app.baseUrl);
     await login(page, 'actor_prefs');
     let settings = await openSettings(page);
-    await settings.getByRole('button', { name: 'ダーク', exact: true }).click();
-    await expect(settings.getByRole('button', { name: 'ダーク', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await settings.getByRole('button', { name: '一般', exact: true }).click();
+    await settings.getByRole('combobox', { name: '外観', exact: true }).selectOption('dark');
+    await expect(settings.getByRole('combobox', { name: '外観', exact: true })).toHaveValue('dark');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
     const mode = settings.getByLabel('Antigravity エージェントモード', { exact: true });
     await expect(mode).toHaveValue('auto');
     await mode.selectOption('plan');
     await expect(mode).toHaveValue('plan');
-    await settings.getByText('バイブレーション / 触覚フィードバック', { exact: true }).click();
-    const haptic = settings.getByRole('switch', { name: '生成停止時に振動でフィードバックする', exact: true });
+    const haptic = settings.getByRole('switch', { name: '生成停止時に振動', exact: true });
     await expect(haptic).toHaveAttribute('aria-checked', 'true');
     await haptic.click();
     await expect(haptic).toHaveAttribute('aria-checked', 'false');
@@ -157,10 +157,10 @@ test('[S02] owner settings survive reload and account switches without changing 
 
     await page.reload();
     settings = await openSettings(page);
+    await settings.getByRole('button', { name: '一般', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(settings.getByLabel('Antigravity エージェントモード', { exact: true })).toHaveValue('plan');
-    await settings.getByText('バイブレーション / 触覚フィードバック', { exact: true }).click();
-    await expect(settings.getByRole('switch', { name: '生成停止時に振動でフィードバックする' })).toHaveAttribute('aria-checked', 'false');
+    await expect(settings.getByRole('switch', { name: '生成停止時に振動' })).toHaveAttribute('aria-checked', 'false');
     await settings.getByRole('button', { name: '閉じる', exact: true }).click();
 
     await logout(page, false);
@@ -173,16 +173,17 @@ test('[S02] owner settings survive reload and account switches without changing 
     await mockAgyConnect(page, 'prefs-second@example.test', { scrolled: true });
     await page.setViewportSize(viewport);
     settings = await openSettings(page);
+    await settings.getByRole('button', { name: '一般', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await expect(settings.getByRole('button', { name: 'システム', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(settings.getByRole('combobox', { name: '外観', exact: true })).toHaveValue('system');
     await expect(settings.getByLabel('Antigravity エージェントモード', { exact: true })).toHaveValue('auto');
-    await settings.getByText('バイブレーション / 触覚フィードバック', { exact: true }).click();
-    await expect(settings.getByRole('switch', { name: '生成停止時に振動でフィードバックする' })).toHaveAttribute('aria-checked', 'true');
+    await expect(settings.getByRole('switch', { name: '生成停止時に振動' })).toHaveAttribute('aria-checked', 'true');
     await settings.getByRole('button', { name: '閉じる', exact: true }).click();
 
     await logout(page, false);
     await login(page, 'actor_prefs');
     settings = await openSettings(page);
+    await settings.getByRole('button', { name: '一般', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(settings.getByLabel('Antigravity エージェントモード', { exact: true })).toHaveValue('plan');
   } finally {
@@ -201,7 +202,7 @@ test('[S03] admin creates a local account with public signup disabled; duplicate
     await expect(page.getByRole('tab', { name: '新規アカウント登録', exact: true })).toHaveCount(0);
     await login(page, 'admin_actor');
     const settings = await openSettings(page);
-    await settings.getByText('ユーザー追加（管理者機能）', { exact: true }).click();
+    await settings.getByRole('button', { name: 'アカウント', exact: true }).click();
     const username = 'member_actor';
     const create = async () => {
       await settings.getByRole('textbox', { name: '新規ユーザー名', exact: true }).fill(username);
@@ -226,8 +227,10 @@ test('[S03] admin creates a local account with public signup disabled; duplicate
     expect(actual.status()).toBe(200);
     expect(await actual.json()).toMatchObject({ user: { username, role: 'user' } });
     const memberSettings = await openSettings(member);
-    await expect(memberSettings.getByText('ユーザー追加（管理者機能）', { exact: true })).toHaveCount(0);
-    await expect(memberSettings.getByRole('button', { name: 'MCP 設定を開く', exact: true })).toHaveCount(0);
+    await expect(memberSettings.getByRole('button', { name: 'MCP', exact: true })).toHaveCount(0);
+    await expect(memberSettings.getByRole('button', { name: 'スキル', exact: true })).toHaveCount(0);
+    await memberSettings.getByRole('button', { name: 'アカウント', exact: true }).click();
+    await expect(memberSettings.getByLabel('新規ユーザー名')).toHaveCount(0);
   } finally {
     await memberContext.close();
     await app.cleanup();

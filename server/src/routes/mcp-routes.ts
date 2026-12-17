@@ -8,7 +8,6 @@ import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
 import { BUILTIN_ARTIFACT_TOOLS } from '../mcp/builtin-artifact-mcp.js';
 import { McpService, McpValidationError } from '../mcp/mcp-service.js';
-import type { McpScope } from '../types.js';
 import { requireAuth, type RouteDeps } from './auth-routes.js';
 
 const execFileAsync = promisify(execFile);
@@ -87,9 +86,11 @@ const oauthConfigSchema = z
 const createMcpSchema = z.object({
   name: z.string().trim().min(1).max(64),
   description: z.string().max(500).optional(),
-  scope: z.enum(['shared', 'profile', 'project', 'chat']).default('shared'),
-  projectId: z.string().max(128).nullable().optional(),
-  chatId: z.string().max(128).nullable().optional(),
+  scope: z.literal('shared').default('shared'),
+  ownerUserId: z.null().optional(),
+  userId: z.null().optional(),
+  projectId: z.null().optional(),
+  chatId: z.null().optional(),
   transport: z.enum(['stdio', 'http', 'sse']),
   enabled: z.boolean().optional(),
   allowedTools: z.array(z.string().max(200)).max(500).nullable().optional(),
@@ -104,12 +105,14 @@ const createMcpSchema = z.object({
   oauthConfig: oauthConfigSchema,
 });
 
-const updateMcpSchema = createMcpSchema.partial();
+const updateMcpSchema = createMcpSchema.partial().extend({ expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional() });
 
 const importMcpSchema = z.object({
-  scope: z.enum(['shared', 'profile', 'project', 'chat']).default('shared'),
-  projectId: z.string().max(128).nullable().optional(),
-  chatId: z.string().max(128).nullable().optional(),
+  scope: z.literal('shared').default('shared'),
+  ownerUserId: z.null().optional(),
+  userId: z.null().optional(),
+  projectId: z.null().optional(),
+  chatId: z.null().optional(),
   rawJson: z.string().min(2).max(200_000),
   overwrite: z.boolean().optional(),
 });
@@ -125,6 +128,15 @@ function requireAdmin(req: FastifyRequest, reply: FastifyReply, db: AppDatabase)
     return null;
   }
   return session;
+}
+
+function readMcpRevision(req: FastifyRequest, bodyRevision?: string): string | undefined {
+  const header = req.headers['x-agy-mcp-revision'];
+  if (header == null) return bodyRevision;
+  if (typeof header !== 'string' || !/^[a-f0-9]{64}$/.test(header) || (bodyRevision && bodyRevision !== header)) {
+    throw new McpValidationError('INVALID_REVISION', 'MCP設定の版が正しくありません。');
+  }
+  return header;
 }
 
 function handleMcpError(reply: FastifyReply, err: unknown) {
@@ -333,31 +345,12 @@ function renderOAuthCallbackHtml(payload: {
 export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps): Promise<void> {
   const { config, db, mcpService, acp } = deps;
 
-  const refreshWorkersForScope = async (target: {
-    scope: McpScope;
-    ownerUserId: string | null;
-    projectId?: string | null;
-    chatId?: string | null;
-  }) => {
-    if (target.scope === 'shared') {
-      await acp.stopIdleWorkersForAllUsers();
-      return;
-    }
-    if (!target.ownerUserId) return;
-    if (target.scope === 'profile') {
-      await acp.stopIdleWorkersForUser(target.ownerUserId);
-      return;
-    }
-    if (target.scope === 'project') {
-      if (!target.projectId) return;
-      const chatIds = db.listChatIdsForProject(target.ownerUserId, target.projectId);
-      await acp.stopIdleWorkersForChats(target.ownerUserId, chatIds);
-      return;
-    }
-    if (target.scope === 'chat' && target.chatId) {
-      await acp.stopIdleWorkersForChats(target.ownerUserId, [target.chatId]);
-    }
-  };
+  app.get('/api/plugins', async (req, reply) => {
+    const session = requireAuth(req, reply, db);
+    if (!session) return;
+    reply.header('Cache-Control', 'private, no-store');
+    return { plugins: mcpService.listPlugins(session.user.id) };
+  });
 
   app.get('/api/mcp/builtin-artifact', async (req, reply) => {
     const session = requireAdmin(req, reply, db);
@@ -377,11 +370,12 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
   app.get('/api/mcp/servers', async (req, reply) => {
     const session = requireAdmin(req, reply, db);
     if (!session) return;
-    const query = req.query as { projectId?: string; chatId?: string };
-    const projectId = typeof query.projectId === 'string' && query.projectId.trim() ? query.projectId.trim() : null;
-    const chatId = typeof query.chatId === 'string' && query.chatId.trim() ? query.chatId.trim() : null;
+    const query = req.query as { projectId?: string; chatId?: string; scope?: string };
+    if (query.projectId != null || query.chatId != null || (query.scope != null && query.scope !== 'shared')) {
+      return reply.code(400).send({ error: 'INVALID_SCOPE' });
+    }
     try {
-      const servers = mcpService.listServersForAdmin(session.user.id, { projectId, chatId });
+      const servers = mcpService.listServersForAdmin(session.user.id);
       const origin = await resolveRequestOrigin(req, config);
       return {
         servers,
@@ -404,7 +398,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
     }
     try {
       const server = mcpService.createServer(session.user.id, parsed.data);
-      await refreshWorkersForScope(server);
+      await acp.stopIdleWorkersForAllUsers();
       return reply.code(201).send({ server });
     } catch (err) {
       return handleMcpError(reply, err);
@@ -423,20 +417,10 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
       });
     }
     try {
-      const prev = mcpService.getServerForAdmin(session.user.id, id);
-      const server = mcpService.updateServer(session.user.id, id, parsed.data);
-      if (prev.scope === 'shared' || server.scope === 'shared') {
-        await acp.stopIdleWorkersForAllUsers();
-      } else {
-        await refreshWorkersForScope(server);
-        if (
-          prev.scope !== server.scope ||
-          prev.projectId !== server.projectId ||
-          prev.chatId !== server.chatId
-        ) {
-          await refreshWorkersForScope(prev);
-        }
-      }
+      const server = mcpService.updateServer(session.user.id, id, {
+        ...parsed.data, expectedRevision: readMcpRevision(req, parsed.data.expectedRevision),
+      });
+      await acp.stopIdleWorkersForAllUsers();
       return { server };
     } catch (err) {
       return handleMcpError(reply, err);
@@ -448,8 +432,8 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
     if (!session) return;
     const { id } = req.params as { id: string };
     try {
-      const deleted = mcpService.deleteServer(session.user.id, id);
-      await refreshWorkersForScope(deleted);
+      mcpService.deleteServer(session.user.id, id, readMcpRevision(req));
+      await acp.stopIdleWorkersForAllUsers();
       return { ok: true };
     } catch (err) {
       return handleMcpError(reply, err);
@@ -468,12 +452,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
     }
     try {
       const result = mcpService.importFromJson(session.user.id, parsed.data);
-      await refreshWorkersForScope({
-        scope: parsed.data.scope,
-        ownerUserId: parsed.data.scope === 'shared' ? null : session.user.id,
-        projectId: parsed.data.projectId ?? null,
-        chatId: parsed.data.chatId ?? null,
-      });
+      await acp.stopIdleWorkersForAllUsers();
       return reply.code(201).send(result);
     } catch (err) {
       return handleMcpError(reply, err);
@@ -518,7 +497,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
     }
     try {
       const { server } = await mcpService.completeOAuthManualInput(session.user.id, id, parsed.data);
-      await refreshWorkersForScope(server);
+      await acp.stopIdleWorkersForAllUsers();
       return { server };
     } catch (err) {
       return handleMcpError(reply, err);
@@ -531,7 +510,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
     const { id } = req.params as { id: string };
     try {
       const server = mcpService.disconnectOAuth(session.user.id, id);
-      await refreshWorkersForScope(server);
+      await acp.stopIdleWorkersForAllUsers();
       return { server };
     } catch (err) {
       return handleMcpError(reply, err);
@@ -599,7 +578,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpRouteDeps
         error: query.error,
         errorDescription: query.error_description,
       });
-      await refreshWorkersForScope(server);
+      await acp.stopIdleWorkersForAllUsers();
       return reply
         .code(200)
         .header('Cache-Control', 'no-store')

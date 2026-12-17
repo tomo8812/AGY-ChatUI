@@ -41,7 +41,7 @@ function readProcessAvailableMemoryMb(): number | null {
   return Math.floor(availBytes / (1024 * 1024));
 }
 
-export function readMemAvailableMb(): number | null {
+export function readMemAvailableMb(requireConstrainedHeadroom = false): number | null {
   let procAvailMb: number | null = null;
   try {
     const content = fs.readFileSync('/proc/meminfo', 'utf8');
@@ -54,6 +54,10 @@ export function readMemAvailableMb(): number | null {
   }
 
   const cgroupAvailMb = readProcessAvailableMemoryMb();
+  if (requireConstrainedHeadroom && cgroupAvailMb === null) {
+    const constrained = process.constrainedMemory?.() ?? 0;
+    if (Number.isFinite(constrained) && constrained > 0) return null;
+  }
 
   if (procAvailMb !== null && cgroupAvailMb !== null) {
     return Math.min(procAvailMb, cgroupAvailMb);
@@ -101,7 +105,7 @@ export function computeTargetInspectionBudget(params: {
   return { rssLimitMb, maxOldSpaceMb, timeoutMs, availableMemoryMb };
 }
 
-export function detectRuntimeProfile(config: AppConfig): RuntimeProfile {
+export function detectRuntimeProfile(config: AppConfig, effectiveBytes = getEffectiveTotalMemoryBytes()): RuntimeProfile {
   const explicit = config.installDocRuntime;
   if (['0', 'false', 'no', 'off', 'base', 'base_chatui', 'none'].includes(explicit)) {
     return 'base_chatui';
@@ -109,7 +113,7 @@ export function detectRuntimeProfile(config: AppConfig): RuntimeProfile {
   if (!fs.existsSync(path.join(config.docRuntimeDir, 'venv/bin/python3'))) {
     return 'base_chatui';
   }
-  const totalRamGib = getEffectiveTotalMemoryBytes() / (1024 ** 3);
+  const totalRamGib = effectiveBytes / (1024 ** 3);
   const forcedCompact = ['1', 'true', 'yes', 'on', 'compact', 'compact_doc_runtime'].includes(explicit);
   const forcedFull = explicit === 'full' || explicit === 'full_runtime';
   if (!forcedCompact && !forcedFull && totalRamGib < 2.2) return 'base_chatui';
@@ -118,6 +122,15 @@ export function detectRuntimeProfile(config: AppConfig): RuntimeProfile {
   return 'compact_doc_runtime';
 }
 
+export interface WorkerMemoryReservation {
+  /** Conservative envelope for the child and result handling in the parent. */
+  peakMb: number;
+  /** High-memory work may start only with known host/cgroup headroom. */
+  requiresMeasuredHeadroom: boolean;
+}
+
+const MIN_INTERACTIVE_HEADROOM_MB = 512;
+
 /**
  * Weighted concurrency & memory governor exclusively for external doc/media workers.
  * Completely independent from ACP `ExecutionScheduler` so heavy document work never blocks ACP (`PERF-01`, `PERF-02`).
@@ -125,21 +138,28 @@ export function detectRuntimeProfile(config: AppConfig): RuntimeProfile {
 export class ResourceGovernor {
   public readonly maxWeightBudget: number;
   private usedWeight = 0;
+  private reservedMb = 0;
+  private guardedWorkers = 0;
 
   constructor(
     private readonly config: AppConfig,
-    private readonly memAvailableReader: () => number | null = readMemAvailableMb
+    private readonly memAvailableReader: (requireConstrainedHeadroom?: boolean) => number | null = readMemAvailableMb,
+    private readonly effectiveMemoryReader: () => number = getEffectiveTotalMemoryBytes
   ) {
     if (config.docWorkerBudget !== null) {
       this.maxWeightBudget = Math.max(1, config.docWorkerBudget);
     } else {
-      const totalRamGb = getEffectiveTotalMemoryBytes() / (1024 * 1024 * 1024);
+      const totalRamGb = this.getEffectiveMemoryMb() / 1024;
       this.maxWeightBudget = totalRamGb >= 8 ? 4 : 2;
     }
   }
 
   getRuntimeProfile(): RuntimeProfile {
-    return detectRuntimeProfile(this.config);
+    return detectRuntimeProfile(this.config, this.effectiveMemoryReader());
+  }
+
+  getEffectiveMemoryMb(): number {
+    return Math.floor(this.effectiveMemoryReader() / (1024 * 1024));
   }
 
   getUsedWeight(): number {
@@ -163,24 +183,59 @@ export class ResourceGovernor {
     );
   }
 
-  async runWithBudget<T>(kind: DocWorkerKind, fn: (checkMemoryBeforeSpawn: () => Promise<void>) => Promise<T>): Promise<T> {
+  private checkReservation(extraMb: number): void {
+    const threshold = this.reservedMb + extraMb + Math.max(MIN_INTERACTIVE_HEADROOM_MB, this.config.minMemAvailableMb);
+    const available = this.memAvailableReader(true);
+    const effectiveTotal = this.getEffectiveMemoryMb();
+    if (available === null || !Number.isFinite(available) || !Number.isFinite(effectiveTotal) ||
+        Math.min(available, effectiveTotal) < threshold) {
+      throw new ArtifactError(
+        'RESOURCE_BUSY',
+        `ドキュメント処理に必要な空きメモリ（予約と他の処理用の余裕を含め ${threshold} MiB）を確保できません。`,
+        503,
+      );
+    }
+  }
+
+  async runWithBudget<T>(
+    kind: DocWorkerKind,
+    fn: (checkMemoryBeforeSpawn: () => Promise<void>) => Promise<T>,
+    reservation?: WorkerMemoryReservation,
+  ): Promise<T> {
     const weight = Math.min(WORKER_WEIGHTS[kind], this.maxWeightBudget);
-    await this.ensureMemAvailableForHeavyWorker(kind);
+    const reserve = reservation?.peakMb ?? 0;
+    const guarded = reservation?.requiresMeasuredHeadroom === true;
+    if (!Number.isSafeInteger(reserve) || reserve < 0 || (guarded && reserve === 0)) {
+      throw new Error('Invalid document worker memory reservation');
+    }
+    if (!guarded && this.guardedWorkers === 0) await this.ensureMemAvailableForHeavyWorker(kind);
 
     if (this.usedWeight + weight > this.maxWeightBudget) {
       throw new ArtifactError(
         'RESOURCE_BUSY',
         'ドキュメント処理の同時実行予算が飽和しているため、しばらく待ってから再試行してください。',
-        503
+        503,
       );
     }
+    // Check and claim without an await: overlapping calls cannot reserve the same
+    // headroom. Keeping the whole reservation until close conservatively counts
+    // already resident bytes as well; under pressure it is safer to deny than OOM.
+    if (guarded || this.guardedWorkers > 0) this.checkReservation(reserve);
     this.usedWeight += weight;
+    this.reservedMb += reserve;
+    if (guarded) this.guardedWorkers++;
+    const beforeSpawn = async () => {
+      if (this.guardedWorkers > 0) this.checkReservation(0);
+      else await this.ensureMemAvailableForHeavyWorker(kind);
+    };
 
     try {
-      await this.ensureMemAvailableForHeavyWorker(kind);
-      return await fn(() => this.ensureMemAvailableForHeavyWorker(kind));
+      await beforeSpawn();
+      return await fn(beforeSpawn);
     } finally {
-      this.usedWeight = Math.max(0, this.usedWeight - weight);
+      if (guarded) this.guardedWorkers--;
+      this.reservedMb -= reserve;
+      this.usedWeight -= weight;
     }
   }
 }

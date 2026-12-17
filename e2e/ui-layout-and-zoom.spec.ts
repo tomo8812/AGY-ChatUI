@@ -169,6 +169,11 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         await composerInput.fill('テスト入力');
         await expect(composerInput).toHaveValue('テスト入力');
         await composerInput.fill('');
+        // Return to the original unfocused one-row composer before comparing
+        // zoom geometry; opening the input deliberately enters a two-row mode.
+        await composerInput.blur();
+        await expect(composerInput).not.toBeFocused();
+        await expect(page.locator('.composer-box')).toHaveCSS('display', 'grid');
       } else {
         // PC: Ctrl+Wheel on BOTH header and chat messages must NOT be prevented (native browser zoom preserved)
         const wheelChecks = await page.evaluate(() => {
@@ -638,34 +643,23 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
           viewport: vpLabel,
           expectModal: true,
         });
+        const settings = page.getByRole('dialog', { name: '設定', exact: true });
+        await expect(settings.locator('details')).toHaveCount(0);
+        await settings.getByRole('button', { name: 'スキル', exact: true }).click();
+        await expect(settings.getByRole('button', { name: 'Custom Code Review Checklist' })).toBeVisible();
+        await expect(settings).not.toContainText('チーム標準のレビュー観点');
+        await assertNoLayoutViolations(page, { screen: 'skills-modal', viewport: vpLabel, expectModal: true });
+        if (isIphoneProject) await settings.getByRole('button', { name: '設定に戻る' }).click();
+        await settings.getByRole('button', { name: 'MCP', exact: true }).click();
+        await expect(settings.getByRole('button', { name: 'github-mcp-server' })).toBeVisible();
+        await expect(settings).not.toContainText('Example MCP server for UI checks');
+        await expect(settings.getByLabel('操作ごとの許可を設定')).toHaveCount(0);
+        await assertNoLayoutViolations(page, { screen: 'mcp-modal', viewport: vpLabel, expectModal: true });
         await closeActiveModal(page);
-
         if (isIphoneProject && (await page.locator('.sidebar-backdrop').isVisible().catch(() => false))) {
           await page.locator('.sidebar-backdrop').click({ position: { x: 350, y: 20 } });
           await page.locator('.sidebar.open').waitFor({ state: 'hidden' });
         }
-
-        // Chat Skills modal
-        await page.locator('button[aria-label="このチャットのスキル"]').click();
-        await page.locator('.modal-card').waitFor({ state: 'visible' });
-        await assertNoLayoutViolations(page, {
-          screen: 'skills-modal',
-          viewport: vpLabel,
-          expectModal: true,
-        });
-        await closeActiveModal(page);
-
-        // Chat MCP modal
-        await page.locator('button[aria-label="このチャットのMCP（管理者）"]').click();
-        await page.locator('.modal-card').waitFor({ state: 'visible' });
-        await expect(page.getByText('内蔵の成果物ツールは常に提供されます。', { exact: false })).toBeVisible();
-        await expect(page.getByLabel('操作ごとの許可を設定')).toHaveCount(0);
-        await assertNoLayoutViolations(page, {
-          screen: 'mcp-modal',
-          viewport: vpLabel,
-          expectModal: true,
-        });
-        await closeActiveModal(page);
       }
     });
   }
