@@ -5,7 +5,8 @@ import type {
   ChatRecord,
   QuotaSnapshotRecord,
 } from '../types';
-import { ComposeIcon, GaugeIcon, PlugIcon, SidebarPanelIcon, SparklesIcon } from './Icons';
+import { ComposeIcon, GaugeIcon, SidebarPanelIcon } from './Icons';
+import { ContextUsageIndicator } from './ContextUsageIndicator';
 import { QuotaPopover } from './QuotaPopover';
 import { quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
 
@@ -20,8 +21,7 @@ interface HeaderBarProps {
   wsStatus: WsConnectionStatus;
   onOpenSidebar: () => void;
   onNewChat: () => void;
-  onOpenChatSkills?: () => void;
-  onOpenChatMcp?: () => void;
+  contextUsage?: { used: number; size: number } | null;
   onRefreshQuota: () => void;
   onOpenQuotaPopover?: () => void;
 }
@@ -37,8 +37,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   wsStatus,
   onOpenSidebar,
   onNewChat,
-  onOpenChatSkills,
-  onOpenChatMcp,
+  contextUsage,
   onRefreshQuota,
   onOpenQuotaPopover,
 }) => {
@@ -105,9 +104,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           <SidebarPanelIcon size={19} />
         </button>
 
-        <div className="header-title-fallback truncate hide-xs">
-          {activeChat ? activeChat.title : 'Antigravity'}
-        </div>
+        {activeChat && (
+          <div className="header-title-fallback truncate hide-xs">{activeChat.title}</div>
+        )}
       </div>
 
       <div className="header-center">
@@ -165,28 +164,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
       </div>
 
       <div className="header-right">
-        {onOpenChatSkills && (
-          <button
-            type="button"
-            className="circle-icon-btn"
-            onClick={onOpenChatSkills}
-            aria-label="このチャットのスキル"
-            title="このチャットのスキル"
-          >
-            <SparklesIcon size={16} />
-          </button>
-        )}
-        {onOpenChatMcp && (
-          <button
-            type="button"
-            className="circle-icon-btn"
-            onClick={onOpenChatMcp}
-            aria-label="このチャットのMCP（管理者）"
-            title="このチャットのMCP（管理者）"
-          >
-            <PlugIcon size={16} />
-          </button>
-        )}
+        <ContextUsageIndicator key={activeChat?.id ?? 'new-chat'} usage={contextUsage} />
         <button
           type="button"
           className="circle-icon-btn"

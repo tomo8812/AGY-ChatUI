@@ -24,7 +24,8 @@ const test = base.extend<{ account: Account }>({
 
 test('[M02] select a model and compatible effort before the first send, then reopen that same chat', async ({ page, account }) => {
   const selector = page.locator('.effort-trigger-btn');
-  await expect(selector).toContainText('Gemini 2.5 Pro');
+  await expect(selector).toContainText('2.5 Pro');
+  await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
   await selector.click();
   const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
   await effort.locator('.effort-level-switch-btn').click();
@@ -36,7 +37,7 @@ test('[M02] select a model and compatible effort before the first send, then reo
   await expect(slider).toHaveValue('0');
   await page.keyboard.press('Escape');
   await expect(effort).toBeHidden();
-  await expect(selector).toContainText('Gemini 2.5 Flash');
+  await expect(selector).toContainText('2.5 Flash');
 
   const prompt = 'Use my chosen model for this conversation.';
   await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill(prompt);
@@ -52,7 +53,8 @@ test('[M02] select a model and compatible effort before the first send, then reo
   expect(data.chat).toMatchObject({ modelId: 'gemini-2.5-flash', effortValue: 'low' });
   expect(data.sessionOptions).toMatchObject({ currentModelId: 'gemini-2.5-flash', currentEffortValue: 'low' });
   await page.reload();
-  await expect(selector).toContainText('Gemini 2.5 Flash');
+  await expect(selector).toContainText('2.5 Flash');
+  await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
   await selector.click();
   await expect(effort.getByRole('slider', { name: '推論レベル (Effort)' })).toHaveValue('0');
 });

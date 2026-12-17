@@ -28,9 +28,15 @@ async function logout(page: Page) {
   await openSidebar(page);
   await page.getByRole('button', { name: '設定を開く', exact: true }).click();
   const settings = page.getByRole('dialog', { name: '設定', exact: true });
-  const accounts = settings.getByRole('button', { name: 'Webアカウントと端末', exact: true });
-  if (await accounts.isVisible()) await accounts.click();
-  await settings.getByText(/^Web セッション \(/).click();
+  const account = settings.getByRole('button', { name: 'アカウント', exact: true });
+  if (await account.isVisible()) {
+    await account.click();
+  } else {
+    // Existing beta builds may still expose the previous profile/session route.
+    const previous = settings.getByRole('button', { name: 'Webアカウントと端末', exact: true });
+    if (await previous.isVisible()) await previous.click();
+    await settings.getByText(/^Web セッション \(/).click();
+  }
   await settings.getByRole('button', { name: 'ログアウト', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Antigravity Chat', exact: true })).toBeVisible();
 }

@@ -627,9 +627,11 @@ async function signOut(page: Page) {
   if (await sidebar.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await sidebar.click();
   await page.getByRole('button', { name: '設定を開く', exact: true }).click();
   const settings = page.getByRole('dialog', { name: '設定', exact: true });
-  await settings.getByText(/^Web セッション \(/).click();
+  await settings.getByRole('button', { name: 'アカウント', exact: true }).click();
   await settings.getByRole('button', { name: 'ログアウト', exact: true }).click();
-  await expect(page.getByLabel('ユーザー名')).toBeVisible();
+  // The administrator's username and password inputs remain mounted until logout is acknowledged.
+  await expect(settings).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'ログイン', exact: true })).toBeVisible();
 }
 async function signIn(page: Page, name: string) {
   await page.getByLabel('ユーザー名').fill(name);

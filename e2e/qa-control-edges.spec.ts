@@ -10,6 +10,7 @@ test('effort control reaches both visible ends; fill and thumb stay aligned', as
     await page.getByLabel('ユーザー名').fill('qa_effort_edges');
     await page.getByLabel('パスワード').fill('password123');
     await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+    await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await page.locator('.effort-trigger-btn').click();
     const track = page.locator('.effort-pill-track');
     const slider = track.getByRole('slider');
