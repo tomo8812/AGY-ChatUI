@@ -1,4 +1,4 @@
-name: Strict document runtime preflight (verification only)
+name: Strict documents memory A/B (comparison only, not a release gate)
 on:
   push:
     branches: [ci/strict-main-legacy-v4]
@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    name: Strict bubblewrap document workers and real Chromium
+    name: Comparator using Chromium from the application's lock
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     env:
@@ -61,6 +61,31 @@ jobs:
           runtime="$RUNNER_TEMP/agy-strict-full"
           test -x "$runtime/venv/bin/python3"
           test "$(cat "$runtime/.runtime-profile")" = full
+          # A/B comparator only: no release qualifies from this diagnostic variant.
+          locked_playwright="$(node -p 'require("playwright/package.json").version')"
+          mapfile -t installed < <(node --input-type=module - "$runtime" "$locked_playwright" <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const [runtime, pw] = process.argv.slice(2);
+          const packages = ['docx', 'pptxgenjs', 'pdf-lib', 'react', 'react-dom', 'react-icons', 'sharp', 'mermaid', 'marked'];
+          for (const pkg of packages) {
+            const installed = JSON.parse(fs.readFileSync(path.join(runtime, 'node/node_modules', pkg, 'package.json'), 'utf8'));
+            if (installed.name !== pkg) throw Error('unexpected runtime package');
+            console.log(pkg + '@' + installed.version);
+          }
+          console.log('playwright@' + pw);
+          NODE
+          )
+          test "${#installed[@]}" = 10
+          sudo env PATH="$PATH" npm install --prefix "$runtime/node" --omit=dev --no-save --no-audit --no-fund "${installed[@]}"
+          # Keep the comparator's browser files distinct so the executable generation is unambiguous.
+          sudo env PATH="$PATH" PLAYWRIGHT_BROWSERS_PATH="$runtime/playwright-locked-compare" \
+            "$runtime/node/node_modules/.bin/playwright" install --with-deps chromium
+          export PLAYWRIGHT_BROWSERS_PATH="$runtime/playwright-locked-compare"
+          # The application worker uses the runtime's documented playwright/ location. Swap only in this ephemeral copy.
+          sudo mv "$runtime/playwright" "$runtime/playwright-default-comparison-original"
+          sudo mv "$PLAYWRIGHT_BROWSERS_PATH" "$runtime/playwright"
+
           export PLAYWRIGHT_BROWSERS_PATH="$runtime/playwright"
           printf 'workspace_playwright=%s\n' "$(node -p 'require("playwright/package.json").version')"
           printf 'full_runtime_playwright=%s\n' "$(node -p 'require(process.argv[1] + "/node/node_modules/playwright/package.json").version' "$runtime")"
@@ -182,7 +207,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: candidate-strict-verification
+          name: locked-chromium-comparator-not-release
           path: ${{ runner.temp }}/strict-evidence
           if-no-files-found: error
           retention-days: 7
