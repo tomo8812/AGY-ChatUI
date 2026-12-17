@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { AppConfig } from '../config.js';
+import { globalSkillRoot } from '../skills/global-skill-root.js';
 import {
   isValidSkillSlug,
   LEGACY_BUILTIN_SYNC_MARKER,
@@ -11,6 +12,7 @@ import {
   skillsUnavailable,
 } from '../skills/builtin-skills.js';
 import { buildBuiltinUiRulesMarkdown, builtinRulesUnavailable, BUILTIN_UI_RULE_FILENAME, syncBuiltinUiRulesToProfile } from '../rich/builtin-ui-rules.js';
+import { removeContainedSubtreeNoFollow } from '../files/workspace.js';
 import type { SandboxStatus } from '../types.js';
 
 const require = createRequire(import.meta.url);
@@ -547,110 +549,81 @@ function resolveBindableHostPath(candidate: string): { resolved: string; isDir: 
 }
 
 export const CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS = ['antigravity', 'antigravity-cli', 'jetski'] as const;
-export type CustomGlobalSkillVendorRoot = (typeof CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS)[number];
 
-function collectValidSkillDirs(sourceDirs: string[]): Map<string, string> {
+function collectGlobalSkills(root?: string | null): Map<string, string> {
   const result = new Map<string, string>();
-  for (const srcDir of sourceDirs) {
-    if (!fs.existsSync(srcDir)) continue;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(srcDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      if (!isValidSkillSlug(entry.name)) continue;
-      if (result.has(entry.name)) continue;
-      const candidate = path.join(srcDir, entry.name);
-      if (fs.existsSync(path.join(candidate, LEGACY_BUILTIN_SYNC_MARKER))) continue;
-      if (!fs.existsSync(path.join(candidate, 'SKILL.md'))) continue;
-      try {
-        const resolved = fs.realpathSync(candidate);
-        if (fs.statSync(resolved).isDirectory()) {
-          result.set(entry.name, resolved);
-        }
-      } catch {
-        continue;
-      }
-    }
+  if (!root || !fs.existsSync(root)) return result;
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !isValidSkillSlug(entry.name)) continue;
+    const dir = path.join(root, entry.name);
+    if (fs.existsSync(path.join(dir, LEGACY_BUILTIN_SYNC_MARKER))) continue;
+    if (!fs.lstatSync(path.join(dir, 'SKILL.md'), { throwIfNoEntry: false })?.isFile()) continue;
+    result.set(entry.name, dir);
   }
   return result;
 }
 
-/**
- * Collects all distinct custom global skill originals from the 3 profile source directories
- * without dropping distinct originals that share the same slug. Each distinct realpath is placed
- * in the first available native vendor discovery root so AGY performs native name resolution.
- */
-export function collectCustomGlobalSkillsByVendor(
-  profileGeminiDir: string
-): Map<CustomGlobalSkillVendorRoot, Map<string, string>> {
-  const byVendor = new Map<CustomGlobalSkillVendorRoot, Map<string, string>>();
-  for (const vendor of CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS) {
-    byVendor.set(vendor, new Map<string, string>());
-  }
-  const sourceDirs = [
-    path.join(profileGeminiDir, 'config', 'skills'),
-    path.join(profileGeminiDir, 'antigravity', 'skills'),
-    path.join(profileGeminiDir, 'skills'),
-  ];
-  const seenRealPaths = new Set<string>();
-  for (const srcDir of sourceDirs) {
-    if (!fs.existsSync(srcDir)) continue;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(srcDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      if (!isValidSkillSlug(entry.name)) continue;
-      const candidate = path.join(srcDir, entry.name);
-      if (fs.existsSync(path.join(candidate, LEGACY_BUILTIN_SYNC_MARKER))) continue;
-      if (!fs.existsSync(path.join(candidate, 'SKILL.md'))) continue;
-      let resolved: string;
-      try {
-        resolved = fs.realpathSync(candidate);
-        if (!fs.statSync(resolved).isDirectory()) continue;
-      } catch {
-        continue;
-      }
-      if (seenRealPaths.has(resolved)) continue;
-      seenRealPaths.add(resolved);
-      for (const vendor of CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS) {
-        const vendorMap = byVendor.get(vendor)!;
-        if (!vendorMap.has(entry.name)) {
-          vendorMap.set(entry.name, resolved);
-          break;
-        }
-      }
-    }
-  }
-  return byVendor;
+function ensureSkillProjectionDir(dir: string): void {
+  const entry = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (entry && !entry.isDirectory()) throw new Error('Skill projection is not a directory.');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
-function syncSymlinkSkillsDir(targetSkillsDir: string, desiredSkills: ReadonlyMap<string, string>): void {
-  ensurePrivateDir(targetSkillsDir);
-  for (const existing of fs.readdirSync(targetSkillsDir, { withFileTypes: true })) {
-    if (!desiredSkills.has(existing.name)) {
-      fs.rmSync(path.join(targetSkillsDir, existing.name), { recursive: true, force: true });
+function refreshBuiltinSkillLinks(
+  projection: string,
+  desired: ReadonlyMap<string, string>,
+  builtinRoot?: string | null,
+): void {
+  if (!desired.size && !builtinRoot) return;
+  ensureSkillProjectionDir(projection);
+  for (const [slug, source] of desired) {
+    const target = path.join(projection, slug);
+    const entry = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink()) {
+      if (path.resolve(projection, fs.readlinkSync(target)) === source) continue;
+      // The reserved mount can point to a previous release. Unlink the
+      // pointer, never the old distribution or any of its files.
+      fs.unlinkSync(target);
+    } else if (entry) {
+      throw new Error(`A file already occupies the built-in Skill mount: ${slug}`);
+    }
+    fs.symlinkSync(source, target);
+  }
+  if (builtinRoot) {
+    for (const entry of fs.readdirSync(projection, { withFileTypes: true })) {
+      if (!entry.isSymbolicLink() || !isValidSkillSlug(entry.name) || desired.has(entry.name)) continue;
+      const target = path.join(projection, entry.name);
+      if (path.resolve(projection, fs.readlinkSync(target)) === path.resolve(builtinRoot, entry.name)) {
+        fs.unlinkSync(target);
+      }
     }
   }
-  for (const [slug, targetDir] of desiredSkills.entries()) {
-    const linkPath = path.join(targetSkillsDir, slug);
-    try {
-      const st = fs.lstatSync(linkPath);
-      if (st.isSymbolicLink() && fs.readlinkSync(linkPath) === targetDir) continue;
-      fs.rmSync(linkPath, { recursive: true, force: true });
-    } catch {
-      // missing
+}
+
+const SHARED_SKILL_PROJECTION_MARKER = '.agy-shared-skill-projection-v1';
+
+function refreshSharedSkillCopies(chatHome: string, projection: string, managed: ReadonlyMap<string, string>): void {
+  const existing = fs.lstatSync(projection, { throwIfNoEntry: false });
+  if (existing && !existing.isDirectory()) return; // A native path, not our projection.
+  if (!existing && !managed.size) return;
+  ensureSkillProjectionDir(projection);
+  for (const entry of fs.readdirSync(projection, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !isValidSkillSlug(entry.name)) continue;
+    const target = path.join(projection, entry.name);
+    const marker = path.join(target, SHARED_SKILL_PROJECTION_MARKER);
+    if (fs.lstatSync(marker, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(marker, 'utf8') === 'v1\n') {
+      removeContainedSubtreeNoFollow(chatHome, path.relative(chatHome, target), { lastRootEntry: SHARED_SKILL_PROJECTION_MARKER });
     }
-    symlinkIfMissing(targetDir, linkPath);
+  }
+  for (const [slug, source] of managed) {
+    const target = path.join(projection, slug);
+    if (fs.lstatSync(target, { throwIfNoEntry: false })) continue; // Do not replace a native Skill with the same name.
+    fs.mkdirSync(target, { mode: 0o700 });
+    fs.writeFileSync(path.join(target, SHARED_SKILL_PROJECTION_MARKER), 'v1\n', { flag: 'wx', mode: 0o600 });
+    fs.cpSync(source, target, {
+      recursive: true,
+      filter: (file) => path.basename(file) !== SHARED_SKILL_PROJECTION_MARKER && !fs.lstatSync(file).isSymbolicLink(),
+    });
   }
 }
 
@@ -658,7 +631,7 @@ export function ensurePerChatHomeDir(
   profileDir: string,
   workspaceDir: string,
   builtinSkillsDir?: string | null,
-  projectSkillsDir?: string | null
+  sharedSkillsDir?: string | null
 ): string {
   const profileAbs = path.resolve(profileDir);
   const workspaceAbs = path.resolve(workspaceDir);
@@ -693,6 +666,7 @@ export function ensurePerChatHomeDir(
   const isolatedLeafDirs = new Set(['brain', 'scratch', 'playground', 'tmp', 'logs', 'skills']);
   const internalConfigEntries = new Set([
     'skills',
+    'skills-disabled',
     '.builtin-skills-state.json',
     '.builtin-migration-backups',
   ]);
@@ -721,24 +695,21 @@ export function ensurePerChatHomeDir(
     desiredBuiltins.set(builtin.slug, builtin.dir);
   }
   try {
-    syncSymlinkSkillsDir(path.join(chatConfigDir, 'skills'), desiredBuiltins);
+    refreshBuiltinSkillLinks(path.join(chatConfigDir, 'skills'), desiredBuiltins, builtinSkillsDir);
   } catch (cause) {
     throw skillsUnavailable('チャット環境に配置できません。', cause);
   }
 
-  // 2. .gemini/skills -> Project skills (original folder, scoped to project chats only)
-  const desiredProjectSkills = projectSkillsDir
-    ? collectValidSkillDirs([path.resolve(projectSkillsDir)])
-    : new Map<string, string>();
-  syncSymlinkSkillsDir(path.join(chatGemini, 'skills'), desiredProjectSkills);
+  // The startup migration removes identified old links once. Runtime setup
+  // must not clear unrelated files in native discovery directories.
 
   symlinkIfMissing(chatBrainHostDir, path.join(chatGemini, 'brain'));
   symlinkIfMissing(chatScratchHostDir, path.join(chatGemini, 'scratch'));
   symlinkIfMissing(chatPlaygroundHostDir, path.join(chatGemini, 'playground'));
 
-  // 3. .gemini/{antigravity,antigravity-cli,jetski}/skills -> Custom global skills (all distinct originals preserved)
-  const desiredCustomGlobalSkillsByVendor = collectCustomGlobalSkillsByVendor(profileGemini);
-
+  // Unsandboxed / mock workers receive independent snapshots, never writable links
+  // to administrator-managed data. Native workspace files are not edited or copied.
+  const globalSkills = collectGlobalSkills(sharedSkillsDir);
   for (const vendor of CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS) {
     const chatVendorDir = path.join(chatGemini, vendor);
     const profileVendorDir = path.join(profileGemini, vendor);
@@ -749,9 +720,8 @@ export function ensurePerChatHomeDir(
         symlinkIfMissing(path.join(profileVendorDir, entry.name), path.join(chatVendorDir, entry.name));
       }
     }
-    const vendorSkills = desiredCustomGlobalSkillsByVendor.get(vendor) ?? new Map<string, string>();
-    if (vendor === 'antigravity' || vendorSkills.size > 0 || fs.existsSync(path.join(chatVendorDir, 'skills'))) {
-      syncSymlinkSkillsDir(path.join(chatVendorDir, 'skills'), vendorSkills);
+    if (vendor === 'antigravity') {
+      refreshSharedSkillCopies(chatHomeDir, path.join(chatVendorDir, 'skills'), globalSkills);
     }
     symlinkIfMissing(chatBrainHostDir, path.join(chatVendorDir, 'brain'));
     symlinkIfMissing(chatScratchHostDir, path.join(chatVendorDir, 'scratch'));
@@ -791,7 +761,6 @@ export function buildAgyCommandSpec(params: {
   subcommandArgs: string[];
   profileDir: string;
   workspaceDir?: string;
-  projectSkillsDir?: string | null;
   geminiApiKey?: string | null;
   enableSandboxBwrap?: boolean;
 }): SpawnCommandSpec {
@@ -806,7 +775,7 @@ export function buildAgyCommandSpec(params: {
           params.profileDir,
           params.workspaceDir!,
           params.config.builtinSkillsDir,
-          params.projectSkillsDir
+          globalSkillRoot(params.config)
         )
       : params.profileDir;
     const env = buildIsolatedAgyEnv({
@@ -1090,6 +1059,7 @@ export function buildAgyCommandSpec(params: {
     const profileConfigDir = path.join(profileGemini, 'config');
     const excludedConfigEntries = new Set([
       'skills',
+      'skills-disabled',
       '.builtin-skills-state.json',
       '.builtin-migration-backups',
     ]);
@@ -1157,37 +1127,13 @@ export function buildAgyCommandSpec(params: {
           }
         }
 
-        // 2. Custom global skills -> .gemini/{antigravity,antigravity-cli,jetski}/skills/<slug>
-        // (all distinct originals preserved; never skipped on Built-in or same-slug match)
-        const customGlobalSkillsByVendor = collectCustomGlobalSkillsByVendor(profileGemini);
-        for (const vendor of CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS) {
-          const vendorSkills = customGlobalSkillsByVendor.get(vendor);
-          if (!vendorSkills || vendorSkills.size === 0) continue;
-          ensurePrivateDir(path.join(chatHomeHostDir, '.gemini', vendor, 'skills'));
-          skillMounts.push('--tmpfs', `${SANDBOX_HOME_MOUNT}/.gemini/${vendor}/skills`);
-          for (const [slug, resolvedHostDir] of vendorSkills.entries()) {
-            skillMounts.push(
-              '--bind',
-              resolvedHostDir,
-              `${SANDBOX_HOME_MOUNT}/.gemini/${vendor}/skills/${slug}`
-            );
-          }
+        // Hide stale project/profile projections, including when the global list is empty.
+        for (const rel of ['skills', ...CUSTOM_GLOBAL_SKILL_VENDOR_ROOTS.map((vendor) => vendor + '/skills')]) {
+          ensurePrivateDir(path.join(chatHomeHostDir, '.gemini', rel));
+          skillMounts.push('--tmpfs', SANDBOX_HOME_MOUNT + '/.gemini/' + rel);
         }
-
-        // 3. Project skills -> .gemini/skills/<slug> (original folders, scoped to project chats only)
-        const projectSkills = params.projectSkillsDir
-          ? collectValidSkillDirs([path.resolve(params.projectSkillsDir)])
-          : new Map<string, string>();
-        if (projectSkills.size > 0) {
-          ensurePrivateDir(path.join(chatHomeHostDir, '.gemini', 'skills'));
-          skillMounts.push('--tmpfs', `${SANDBOX_HOME_MOUNT}/.gemini/skills`);
-          for (const [slug, resolvedHostDir] of projectSkills.entries()) {
-            skillMounts.push(
-              '--bind',
-              resolvedHostDir,
-              `${SANDBOX_HOME_MOUNT}/.gemini/skills/${slug}`
-            );
-          }
+        for (const [slug, dir] of collectGlobalSkills(globalSkillRoot(params.config))) {
+          skillMounts.push('--ro-bind', dir, SANDBOX_HOME_MOUNT + '/.gemini/antigravity/skills/' + slug);
         }
 
         return skillMounts;
@@ -1217,7 +1163,7 @@ export function buildAgyCommandSpec(params: {
         params.profileDir,
         params.workspaceDir,
         params.config.builtinSkillsDir,
-        params.projectSkillsDir
+        globalSkillRoot(params.config)
       )
     : params.profileDir;
   const env = buildIsolatedAgyEnv({

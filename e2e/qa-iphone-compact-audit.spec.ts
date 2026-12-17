@@ -40,7 +40,7 @@ async function testHit(control: Locator) {
 async function expectEffortReadable(page: Page) {
   const trigger = page.locator('.effort-trigger-btn');
   const level = trigger.locator('.effort-trigger-level');
-  await expect(level).toHaveText('思考: 中');
+  await expect(level).toHaveText('中');
   await expect(trigger).toHaveAccessibleName(new RegExp(longName + '.*思考: 中'));
   await expect.poll(() => level.evaluate((node) => {
     const r = node.getBoundingClientRect();
@@ -87,7 +87,8 @@ for (const [width, height] of [[375, 812], [390, 844], [430, 932]]) {
       await btn(page, 'ログイン').click();
       await expect(input(page)).toBeVisible();
       const fullHeight = await page.evaluate(() => window.innerHeight);
-      await expect(page.locator('.effort-trigger-label')).toContainText(longName);
+      await input(page).focus();
+      await expect(page.locator('.effort-trigger-label')).toHaveText(longName.replace(/^Gemini /, ''));
       await expectEffortReadable(page);
       await page.locator('.composer-box input[type=file]').setInputFiles(filenames.map((name, index) => ({
         name, mimeType: 'text/plain', buffer: Buffer.from(`Attachment number ${index}`),
@@ -107,8 +108,12 @@ for (const [width, height] of [[375, 812], [390, 844], [430, 932]]) {
       await page.keyboard.insertText('次の行');
       await expect(input(page)).toHaveValue('変換中の日本語\n次の行');
       expect(app.ctx.db.listMessages(userId, chatId)).toHaveLength(0);
-      const attachBox = await testHit(btn(page, 'ファイルを添付'));
+      const attachBox = await testHit(btn(page, '追加'));
       const sendBox = await testHit(btn(page, '送信'));
+      const pickerBox = await testHit(page.locator('.effort-trigger-btn'));
+      expect(pickerBox.left - attachBox.right).toBeGreaterThanOrEqual(0);
+      expect(pickerBox.left - attachBox.right).toBeLessThan(8);
+      expect(Math.abs(pickerBox.y - attachBox.y)).toBeLessThan(2);
       console.log('COMPACT', JSON.stringify({ width, attachBox, sendBox }));
       expect(Math.abs(attachBox.y - sendBox.y)).toBeLessThan(2);
       expect(sendBox.right).toBeLessThanOrEqual(width);

@@ -34,8 +34,8 @@ evidence for the checks below, not for real agy, real iPhone, or minimum RAM.
 | S02 | Persist appearance and preferences, then complete authentication for a second account on a scrolled form without inheriting the first account's settings | Chromium and WebKit |
 | S03 | Create an account as administrator while signup is closed; reject duplicate identity and verify member UI | Chromium and WebKit |
 | S04 | Bootstrap a single admin, then enforce signup policy and active admin authorization without changing the bootstrapped owner | HTTP, SQLite |
-| K01 | Create a workspace skill, edit it, run the native slash command, and check scope and deletion | Chromium and WebKit |
-| K02 | Correct an invalid MCP form, discover a local tool, edit scope settings, disable, reload, and remove | Chromium and WebKit |
+| K01 | Create a global skill in Settings, edit it, select it via + in another chat, run the native slash command, and check deletion | Chromium and WebKit |
+| K02 | Correct an invalid global MCP import, discover a local tool, select it from the composer, edit, disable, reload in a different chat, and remove | Chromium and WebKit |
 | R01 | Stream a declarative answer, verify literal examples, and operate local and explicit actions | Chromium and WebKit |
 | M01 | Change shared MCP configuration and observe fresh and restored ACP sessions | HTTP, WS, deterministic ACP |
 | M02 | Select model and compatible effort before the first send; reopen the conversation with the same choices | Chromium and WebKit |

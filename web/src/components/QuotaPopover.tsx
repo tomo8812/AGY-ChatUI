@@ -39,7 +39,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
-  const matched = quotaModelBuckets(quota, selectedModelId);
+  const matched = modelIsSavedOnly ? [] : quotaModelBuckets(quota, selectedModelId);
   const matchByBucket = new Map(matched.map(({ bucket, scope }) => [bucket, scope]));
   const groups = new Map<string, QuotaBucket[]>();
   if (quota?.status === 'ok') for (const bucket of quota.buckets) {
@@ -53,9 +53,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   const fetchedAt = timestamp(quota?.fetchedAt ?? null, now);
   const stale = Boolean(quota && (errorMessage || quotaSnapshotStale(quota, now)));
   const failure = errorMessage || (!grouped.length ? quota?.errorMessage : null);
-  const scopeLabel = (scope: 'model' | 'shared') => modelIsSavedOnly
-    ? (scope === 'shared' ? '保存値の共有枠' : '保存値の枠')
-    : (scope === 'shared' ? '共有枠' : '選択中');
+  const scopeLabel = (scope: 'model' | 'shared') => scope === 'shared' ? '共有枠' : '選択中';
 
   return (
     <div id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
@@ -78,9 +76,6 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
       </div>
       <div className="popover-body" aria-busy={refreshing || undefined}>
         {refreshing && <span className="quota-sr-only" role="status">更新中</span>}
-        {modelIsSavedOnly && <p className="quota-unknown-note">
-          保存値: {selectedModelId}（未確認）
-        </p>}
         {failure && <div className="error-box quota-error" role="alert">{failure}</div>}
         {!grouped.length ? (
           !failure && <div className="quota-unavailable">利用枠は未確認</div>

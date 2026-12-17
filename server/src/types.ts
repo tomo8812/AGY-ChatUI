@@ -400,6 +400,7 @@ export interface SkillResourceFile {
 }
 
 export interface SkillSummary {
+  revision: string;
   slug: string;
   name: string;
   description: string;
@@ -503,6 +504,7 @@ export interface McpDiscoveredTool {
 }
 
 export interface McpServerRecord {
+  revision: string;
   id: string;
   name: string;
   description: string;

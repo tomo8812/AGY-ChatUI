@@ -84,7 +84,7 @@ describe('temporary MCP permission compatibility', () => {
       const { client, userId } = await registerAndBindAgy(srv.baseUrl, 'alice', 'user:alice@gmail.com');
       await client.connectWs();
       const mcp = await client.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
-        name: 'known_mcp', scope: 'profile', transport: 'http', url: 'http://127.0.0.1:4999/mcp',
+        name: 'known_mcp', scope: 'shared', transport: 'http', url: 'http://127.0.0.1:4999/mcp',
       });
       expect(mcp.status).toBe(201);
       srv.ctx.db.updateMcpServer(mcp.data.server.id, {

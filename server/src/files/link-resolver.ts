@@ -3,8 +3,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import mime from 'mime-types';
 import {
-  collectCustomGlobalSkillsByVendor,
-  type CustomGlobalSkillVendorRoot,
   getChatBrainHostDir,
   SANDBOX_HOME_MOUNT,
   SANDBOX_WORKSPACE_MOUNT,
@@ -12,7 +10,7 @@ import {
 import type { ArtifactService } from '../artifacts/artifact-service.js';
 import { ArtifactError } from '../artifacts/errors.js';
 import type { AppDatabase } from '../db/database.js';
-import { resolveActiveBuiltinSkillsForProfile } from '../skills/builtin-skills.js';
+import { isValidSkillSlug, LEGACY_BUILTIN_SYNC_MARKER, resolveActiveBuiltinSkillsForProfile } from '../skills/builtin-skills.js';
 import type { ArtifactRecord, ChatRecord } from '../types.js';
 import {
   detectMimeAndPreviewKind,
@@ -98,14 +96,25 @@ const BLOCKED_PRIVATE_KEY_FILENAMES = new Set([
 const ALLOWED_GEMINI_USER_CONTENT_RE =
   /^\.gemini\/(?:(?:config|antigravity|antigravity-cli|jetski)\/)?(?:(?:skills|skills-disabled|workflows|global_workflows|rules|agents|prompts)\/.+|GEMINI\.md)$/i;
 
+const HOME_SKILL_PATH = /^\.gemini\/(?:(?:config|antigravity|antigravity-cli|jetski)\/)?skills(?:-disabled)?(?:\/|$)/i;
+const BUILTIN_SKILL_PATH = /^\.gemini\/config\/skills\/([^/]+)\/(.+)$/;
+const SHARED_SKILL_PATH = /^\.gemini\/antigravity\/skills\/([^/]+)\/(.+)$/;
+
+interface SkillLinkRoots {
+  builtinSkillsDir?: string | null;
+  sharedSkillsDir?: string | null;
+}
+
 /**
  * Structural profile-file boundary (no fragile filename-keyword blocklists):
- * - Under `.gemini/`, allow only user-authored content roots (skills, workflows, rules, agents, prompts, GEMINI.md),
+ * - Under `.gemini/`, permit content roots for workflows, rules, agents, prompts and GEMINI.md;
+ *   skill paths are only allowed via the enabled shared and packaged catalogs,
  *   so Antigravity credentials and internal state (`oauth_creds.json`, `settings.json`, `mcp_config.json`, etc.) are denied by default.
  * - Outside `.gemini/`, deny all hidden dotfiles/dotdirs (`.ssh`, `.aws`, `.config`, `.local`, `.env*`, `.chat-*`, `.mock-agy-auth.json`, etc.).
  * - Always deny standard SSH private key files and raw private-key / dotenv extensions (including compound suffixes like `.env.local`).
  */
-function isAllowedProfileRelPath(relPath: string): boolean {
+function isAllowedProfileRelPath(relPath: string, catalogSkill = false): boolean {
+  if (!catalogSkill && HOME_SKILL_PATH.test(relPath)) return false;
   const segments = relPath.split('/').filter(Boolean);
   if (segments.length === 0) return false;
 
@@ -136,7 +145,7 @@ function resolveChatFile(
   db: AppDatabase,
   chat: ChatRecord,
   candidate: string,
-  builtinSkillsDir?: string | null,
+  skills?: SkillLinkRoots,
 ): ResolvedChatFile | null {
   try {
     const resolved = resolveContainedExistingPath(chat.workspaceDir, workspaceRelativePath(candidate));
@@ -179,8 +188,45 @@ function resolveChatFile(
   }
 
   const chatHomeMatch = /^\.chat-homes\/([^/]+)\/(.+)$/.exec(relative);
+  if (chatHomeMatch && chatHomeMatch[1] !== workspaceKey) return null;
+
+  // These paths are mounts in the native chat HOME, not access to old
+  // profile/project stores. Do not fall back to their filesystem namesakes.
+  const skillPath = chatHomeMatch?.[2] ?? relative;
+  if (HOME_SKILL_PATH.test(skillPath)) {
+    if (homePrefix === home && !chatHomeMatch) return null;
+    const builtin = BUILTIN_SKILL_PATH.exec(skillPath);
+    const shared = SHARED_SKILL_PATH.exec(skillPath);
+    const match = builtin ?? shared;
+    if (!match || !isAllowedProfileRelPath(skillPath, true)) return null;
+    const [, slug, subPath] = match;
+    if (!isValidSkillSlug(slug)) return null;
+    try {
+      let root: string;
+      if (builtin && skills?.builtinSkillsDir) {
+        const { active } = resolveActiveBuiltinSkillsForProfile(home, skills.builtinSkillsDir);
+        const catalogEntry = active.find(entry => entry.slug === slug);
+        if (!catalogEntry) return null;
+        root = catalogEntry.dir;
+      } else if (shared && skills?.sharedSkillsDir) {
+        root = path.join(skills.sharedSkillsDir, slug);
+        if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory() ||
+            !fs.lstatSync(path.join(root, 'SKILL.md'), { throwIfNoEntry: false })?.isFile() ||
+            fs.existsSync(path.join(root, LEGACY_BUILTIN_SYNC_MARKER))) return null;
+      } else {
+        return null;
+      }
+      const resolved = resolveContainedExistingPath(root, subPath);
+      const canonical = skillPath.slice(0, -subPath.length) + resolved.relPath;
+      return isAllowedProfileRelPath(canonical, true) && fs.statSync(resolved.absPath).isFile()
+        ? { absPath: resolved.absPath, relPath: `${SANDBOX_HOME_MOUNT}/${canonical}` }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   if (chatHomeMatch) {
-    if (chatHomeMatch[1] !== workspaceKey) return null;
     const subRelative = chatHomeMatch[2];
     if (!isAllowedProfileRelPath(subRelative)) return null;
     try {
@@ -256,92 +302,8 @@ function resolveChatFile(
     }
   }
 
-  const resolveFromBuiltinSkills = (): ResolvedChatFile | null => {
-    if (!builtinSkillsDir) return null;
-    const match = /^\.gemini\/config\/skills\/([^/]+)\/(.+)$/.exec(relative);
-    if (!match) return null;
-    const [, skillSlug, subPath] = match;
-    const { active: activeBuiltins } = resolveActiveBuiltinSkillsForProfile(home, builtinSkillsDir);
-    const active = activeBuiltins.find((entry) => entry.slug === skillSlug);
-    if (!active) return null;
-    try {
-      const resolved = resolveContainedExistingPath(active.dir, subPath);
-      const canonicalRel = `.gemini/config/skills/${skillSlug}/${resolved.relPath}`;
-      if (!isAllowedProfileRelPath(canonicalRel)) return null;
-      if (!fs.statSync(resolved.absPath).isFile()) return null;
-      return {
-        absPath: resolved.absPath,
-        relPath: `${SANDBOX_HOME_MOUNT}/${canonicalRel}`,
-      };
-    } catch {
-      return null;
-    }
-  };
-
-  const resolveFromCustomSkills = (): ResolvedChatFile | null => {
-    const match = /^\.gemini\/(antigravity|antigravity-cli|jetski)\/skills\/([^/]+)\/(.+)$/.exec(relative);
-    if (!match) return null;
-    const [, vendor, skillSlug, subPath] = match;
-    const mapped = collectCustomGlobalSkillsByVendor(path.join(home, '.gemini'))
-      .get(vendor as CustomGlobalSkillVendorRoot)
-      ?.get(skillSlug);
-    if (!mapped || !fs.existsSync(mapped)) return null;
-    try {
-      const resolved = resolveContainedExistingPath(mapped, subPath);
-      const canonicalRel = `.gemini/${vendor}/skills/${skillSlug}/${resolved.relPath}`;
-      if (!isAllowedProfileRelPath(canonicalRel)) return null;
-      if (!fs.statSync(resolved.absPath).isFile()) return null;
-      return {
-        absPath: resolved.absPath,
-        relPath: `${SANDBOX_HOME_MOUNT}/${canonicalRel}`,
-      };
-    } catch {
-      return null;
-    }
-  };
-
-  const resolveFromProjectSkills = (): ResolvedChatFile | null => {
-    if (!chat.projectId) return null;
-    const match = /^\.gemini\/skills\/([^/]+)\/(.+)$/.exec(relative);
-    if (!match) return null;
-    const [, skillSlug, subPath] = match;
-    const project = db.getProject(chat.userId, chat.projectId);
-    if (!project) return null;
-    const projectSkillDir = path.join(path.dirname(project.storageDir), 'skills', skillSlug);
-    if (!fs.existsSync(projectSkillDir)) return null;
-    try {
-      const resolved = resolveContainedExistingPath(projectSkillDir, subPath);
-      const canonicalRel = `.gemini/skills/${skillSlug}/${resolved.relPath}`;
-      if (!isAllowedProfileRelPath(canonicalRel)) return null;
-      if (!fs.statSync(resolved.absPath).isFile()) return null;
-      return {
-        absPath: resolved.absPath,
-        relPath: `${SANDBOX_HOME_MOUNT}/${canonicalRel}`,
-      };
-    } catch {
-      return null;
-    }
-  };
-
-  if (candidate.startsWith('~/')) {
-    return (
-      resolveFromBuiltinSkills() ??
-      resolveFromProjectSkills() ??
-      resolveFromCustomSkills() ??
-      resolveFromChatHome() ??
-      resolveFromHome()
-    );
-  }
-
-  if (homePrefix === SANDBOX_HOME_MOUNT) {
-    return (
-      resolveFromBuiltinSkills() ??
-      resolveFromProjectSkills() ??
-      resolveFromCustomSkills() ??
-      resolveFromHome() ??
-      resolveFromChatHome()
-    );
-  }
+  if (candidate.startsWith('~/')) return resolveFromChatHome() ?? resolveFromHome();
+  if (homePrefix === SANDBOX_HOME_MOUNT) return resolveFromHome() ?? resolveFromChatHome();
 
   return resolveFromHome();
 }
@@ -351,9 +313,9 @@ export function resolveArtifactFile(
   db: AppDatabase,
   chat: ChatRecord,
   artifact: Pick<ArtifactRecord, 'relPath'>,
-  builtinSkillsDir?: string | null,
+  skills?: SkillLinkRoots,
 ): ResolvedChatFile | null {
-  return resolveChatFile(db, chat, artifact.relPath, builtinSkillsDir);
+  return resolveChatFile(db, chat, artifact.relPath, skills);
 }
 
 function buildArtifactUrls(artifact: ArtifactRecord): { previewUrl: string; downloadUrl: string } {
@@ -365,12 +327,11 @@ function buildArtifactUrls(artifact: ArtifactRecord): { previewUrl: string; down
 }
 
 /** Read-only resolution of an authorized chat file path without DB/FS mutation. */
-export function resolveChatFileForReference(params: {
+export function resolveChatFileForReference(params: SkillLinkRoots & {
   db: AppDatabase;
   userId: string;
   chatId: string;
   reference: string;
-  builtinSkillsDir?: string | null;
 }): ResolvedChatFile | null {
   const { db, userId, chatId } = params;
   const chat = db.getChat(userId, chatId);
@@ -379,14 +340,14 @@ export function resolveChatFileForReference(params: {
   if (!candidate || candidate === SANDBOX_WORKSPACE_MOUNT) return null;
 
   const byId = db.getArtifact(userId, candidate);
-  if (byId?.chatId === chatId) return resolveArtifactFile(db, chat, byId, params.builtinSkillsDir);
+  if (byId?.chatId === chatId) return resolveArtifactFile(db, chat, byId, params);
 
-  const exact = resolveChatFile(db, chat, candidate, params.builtinSkillsDir);
+  const exact = resolveChatFile(db, chat, candidate, params);
   if (exact) return exact;
 
   if (!/^file:\/\//i.test(params.reference.trim()) && /%[a-f0-9]{2}/i.test(candidate)) {
     try {
-      const decoded = resolveChatFile(db, chat, decodeURIComponent(candidate), params.builtinSkillsDir);
+      const decoded = resolveChatFile(db, chat, decodeURIComponent(candidate), params);
       if (decoded) return decoded;
     } catch {
       // A literal percent sign is valid in a raw path.
@@ -431,7 +392,7 @@ export function resolveChatFileForReference(params: {
   return null;
 }
 
-export async function resolveAuthorizedChatFileReference(params: {
+export async function resolveAuthorizedChatFileReference(params: SkillLinkRoots & {
   artifactService: ArtifactService;
   db: AppDatabase;
   userId: string;
@@ -441,7 +402,6 @@ export async function resolveAuthorizedChatFileReference(params: {
   mimeType?: string | null;
   messageId?: string;
   runId?: string;
-  builtinSkillsDir?: string | null;
 }): Promise<ResolvedWorkspaceLink | null> {
   const { artifactService, db, userId, chatId } = params;
   const chat = db.getChat(userId, chatId);
@@ -452,6 +412,7 @@ export async function resolveAuthorizedChatFileReference(params: {
     chatId,
     reference: params.reference,
     builtinSkillsDir: params.builtinSkillsDir,
+    sharedSkillsDir: params.sharedSkillsDir,
   });
   if (!file) return null;
 
