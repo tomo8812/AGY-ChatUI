@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { expect, it } from 'vitest';
-import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
+import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
 const runtime = process.env.AGY_TEST_FULL_RUNTIME_DIR;
 if (!runtime || process.getuid?.() === 0) throw Error('Final frozen Full Runtime fixture required');
@@ -20,21 +22,38 @@ if(lane!==1 && lane!==2) throw Error('Diagnostic lane count was not set');
 for (const lanes of [lane]) {
   it('mixed strict Full fixture with '+lanes+' eligible browser operations', async () => {
     const srv = await createTestServer({ installDocRuntime:'full',docRuntimeDir:runtime,
-      sandboxMode:'strict',allowUnsandboxedDocWorkers:false,maxConcurrentAcp:1,maxAcpPerUser:1 });
+      agyMode:'real',sandboxMode:'strict',allowUnsandboxedDocWorkers:false,maxConcurrentAcp:1,maxAcpPerUser:1 });
+    // Existing ACP mock switches the isolation probe to mock; use a separate app
+    // with the same parent process, memory cgroup and time window for chat.
+    const mockSrv = await createTestServer({installDocRuntime:'0',maxConcurrentAcp:1,maxAcpPerUser:1});
     let client:Awaited<ReturnType<typeof registerAndSeedAgy>>['client']|undefined;
     let pending:Promise<unknown>[]=[];
     try {
-      const actor=await registerAndSeedAgy(srv,'full_mix_'+lanes);client=actor.client;
+      const actor=await registerAndSeedAgy(mockSrv,'full_mix_'+lanes);client=actor.client;
       await client.connectWs();
       const made=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'Mixed Full memory synthetic fixture'});
       expect(made.status).toBe(201);
       const chat=made.data.chat.id;
+      const docClient=new TestApiClient(srv.baseUrl);
+      const registered=await docClient.request<{user:{id:string}}>('POST','/api/auth/register',{
+        username:'strict_doc_'+lanes,displayName:'Strict document fixture',password:'password123',
+      });
+      expect(registered.status).toBe(201);
+      const docUser=registered.data.user.id;
+      const docChat=srv.ctx.db.createChat({
+        id:randomUUID(),userId:docUser,projectId:null,title:'Strict document fixture',
+        workspaceDir:fs.mkdtempSync(path.join(srv.dataRoot,'mixed-strict-chat-')),
+        modelId:'',effortValue:'',projectContextVersion:0,
+      }).id;
       const service=srv.ctx.artifactService;
       const governor=service.governor;
       expect(governor.getRuntimeProfile()).toBe('full_runtime');
+      console.log('FULL_MIXED_HOST='+JSON.stringify({lanes,hostBytes:os.totalmem(),constrainedBytes:process.constrainedMemory?.(),
+        availableBytes:process.availableMemory?.(),effectiveMiB:governor.getEffectiveMemoryMb(),autoWeight:governor.maxWeightBudget,
+        profile:governor.getRuntimeProfile(),documentsMode:'real strict',chatMode:'separate mock app same process/cgroup'}));
       expect(governor.maxWeightBudget).toBe(2*lanes);
       const file=(relPath:string,content:Buffer)=>service.createArtifact({
-        userId:actor.userId,scopeKind:'chat',chatId:chat,relPath,content,actorKind:'user'});
+        userId:docUser,scopeKind:'chat',chatId:docChat,relPath,content,actorKind:'user'});
       const viewer=await file('baseline.md',Buffer.from('# Simultaneous viewer fixture'));
       const ids:string[]=[];
       for(let i=0;i<lanes;i++) {
@@ -53,7 +72,8 @@ for (const lanes of [lane]) {
       },12);
       const start=performance.now();
       try {
-        const renders=ids.map(id=>fetch(srv.baseUrl+'/api/files/'+id+'/render',{headers:{Cookie:client!.cookieHeader}}).then(async response=>{
+        const renders=ids.map(id=>fetch(srv.baseUrl+'/api/files/'+id+'/render',{headers:{Cookie:docClient.cookieHeader}}).then(async response=>{
+          if(!response.ok) throw Error('Real render returned '+response.status+': '+(await response.text()).slice(0,480));
           const bytes=Buffer.from(await response.arrayBuffer());
           expect(response.status).toBe(200);
           expect(response.headers.get('content-type')).toContain('image/png');
@@ -61,16 +81,19 @@ for (const lanes of [lane]) {
           return Math.round(performance.now()-start);
         }));
         pending=renders;
-        const bounded=Promise.all(renders); void bounded.catch(()=>{});
+        let earlyFailure:unknown;
+        const bounded=Promise.all(renders); void bounded.catch(error=>{earlyFailure=error;});
         while(governor.getUsedWeight()<2*lanes && performance.now()-start<6000) {
+          if(earlyFailure) throw earlyFailure;
           await new Promise(r=>setTimeout(r,10));
           if(performance.now()-start>=6000) break;
         }
+        if(earlyFailure) throw earlyFailure;
         expect(governor.getUsedWeight()).toBe(2*lanes);
         const chatStart=performance.now();
         const [stream,resource]=await Promise.all([
           client.request<{run:{id:string}}>('POST','/api/chats/'+chat+'/messages',{text:'Synthetic chat alongside Full document workers'}),
-          client.request<string>('GET','/api/files/'+viewer.artifact.id+'/content'),
+          docClient.request<string>('GET','/api/files/'+viewer.artifact.id+'/content'),
         ]);
         expect(stream.status).toBe(202);
         expect(resource.status).toBe(200);
@@ -86,6 +109,6 @@ for (const lanes of [lane]) {
         clearInterval(meter);
         await Promise.allSettled(pending);
       }
-    }finally{client?.closeWs();await srv.cleanup();}
+    }finally{client?.closeWs();try{await mockSrv.cleanup();}finally{await srv.cleanup();}}
   },90000);
 }

@@ -106,7 +106,7 @@ jobs:
           git archive HEAD | tar -x -C "$trial"
           if test "$SCENARIO" != strict-five; then
             fixture="$GITHUB_WORKSPACE/diagnostics/.github/diagnostics/final-full-runtime-verification/full-mixed.test.ts"
-            test "$(sha256sum "$fixture" | cut -d' ' -f1)" = ece007a8673e8916ec56ce94447e3888d4d2bcf11de0dfcc35b08f3655585223
+            test "$(sha256sum "$fixture" | cut -d' ' -f1)" = fec15577ba32691d2158b63df9066d19836260030f76a3208b5f795de63ee7b1
             test ! -e "$trial/server/tests/full-mixed-final.test.ts"
             cp "$fixture" "$trial/server/tests/full-mixed-final.test.ts"
           fi
