@@ -1,0 +1,20 @@
+name: Verify Oracle VM auto-deploy is off
+on:
+  push:
+    branches: [ci/preflight-oracle-account-fix-6e84716]
+    paths: ['.github/workflows/oracle-no-deploy-preflight.yml']
+permissions: {}
+jobs:
+  confirm-no-oracle-update:
+    name: Main Oracle VM variable guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Report disabled
+        if: ${{ vars.ENABLE_TAILSCALE_DEPLOY != 'true' }}
+        run: echo 'ORACLE_VM_AUTO_DEPLOY_DISABLED=true'
+      - name: Stop release promotion
+        if: ${{ vars.ENABLE_TAILSCALE_DEPLOY == 'true' }}
+        run: |
+          echo 'ORACLE_VM_AUTO_DEPLOY_DISABLED=false'
+          exit 1
