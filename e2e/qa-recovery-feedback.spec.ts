@@ -73,7 +73,8 @@ test('a saved default model survives a failed native options check without borro
     const account = await registerAndSeedAgy(app,username);
     await enter(page,app.baseUrl);
     const model=page.locator('.effort-trigger-btn');
-    await expect(model).toContainText('Gemini 2.5 Pro');
+    await expect(model).toContainText('2.5 Pro');
+    await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await model.click();
     await page.getByRole('dialog',{name:'推論レベル (Effort)'}).locator('.effort-level-switch-btn').click();
     const target='gemini-2.5-flash';
@@ -81,9 +82,10 @@ test('a saved default model survives a failed native options check without borro
       route=>route.fulfill({status:503,json:{error:'TEMPORARY',message:'一時的な確認エラー'}}));
     await page.getByRole('option',{name:'Gemini 2.5 Flash'}).click();
     await expect.poll(()=>app.ctx.db.getPreferences(account.userId).defaultModelId).toBe(target);
-    await expect(model).toContainText('Gemini 2.5 Flash');
+    await expect(model).toContainText('2.5 Flash');
     await page.keyboard.press('Escape');
     await expect(page.getByText('既定のモデルを保存しました。利用できるか確認できませんでした。',{exact:true})).toBeVisible();
+    await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await model.click();
     await expect(page.getByRole('slider',{name:'推論レベル (Effort)'})).toHaveCount(0);
   } finally {await app.cleanup();}
@@ -129,13 +131,13 @@ test('a default changed elsewhere refreshes only the advertised effort for the n
     const account=await registerAndSeedAgy(app,username);
     await enter(page,app.baseUrl);
     const picker=page.locator('.effort-trigger-btn');
-    await expect(picker).toContainText('Gemini 2.5 Pro');
+    await expect(picker).toContainText('2.5 Pro');
     const response=page.waitForResponse(r => {
       const url=new URL(r.url());
       return url.pathname==='/api/agy/options' && url.searchParams.get('modelId')==='gemini-2.5-flash';
     });
     expect((await account.client.request('PATCH','/api/preferences',{defaultModelId:'gemini-2.5-flash'})).status).toBe(200);
     expect((await response).ok()).toBe(true);
-    await expect(picker).toContainText('Gemini 2.5 Flash');
+    await expect(picker).toContainText('2.5 Flash');
   } finally {await app.cleanup();}
 });

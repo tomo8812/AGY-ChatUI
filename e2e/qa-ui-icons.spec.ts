@@ -64,6 +64,9 @@ test('familiar navigation and composer symbols keep names and work by click or t
     await act(newChat);
     if (mobile) await expect(aside).not.toHaveClass(/\bopen\b/);
     const composer = page.getByRole('textbox', { name: 'メッセージ', exact: true });
+    const add = page.getByRole('button', { name: '追加', exact: true });
+    await icon(add);
+    await act(add);
     const attach = page.getByRole('button', { name: 'ファイルを添付', exact: true });
     await icon(attach);
     const chooser = page.waitForEvent('filechooser');

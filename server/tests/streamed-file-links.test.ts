@@ -9,6 +9,7 @@ import { ArtifactService } from '../src/artifacts/artifact-service.js';
 import { loadConfig } from '../src/config.js';
 import { AppDatabase } from '../src/db/database.js';
 import { normalizeLinkCandidatePath, resolveArtifactFile, resolveAuthorizedChatFileReference } from '../src/files/link-resolver.js';
+import { globalSkillRoot } from '../src/skills/global-skill-root.js';
 import { SyncHub } from '../src/sync/hub.js';
 import type { ArtifactRecord } from '../src/types.js';
 import { createTestServer, registerAndSeedAgy } from './helpers/test-harness.js';
@@ -250,7 +251,7 @@ describe('native and legacy file links', () => {
     const aliceProfile = srv.ctx.db.getAgyProfile(aliceId)!.profileDir;
     const bobProfile = srv.ctx.db.getAgyProfile(bobId)!.profileDir;
 
-    // 1. Non-sensitive user profile files (skills, docs with "tokens"/"auth" in filename, global instructions, user notes)
+    // 1. Old individual Skill files are no longer visible via historical native or host aliases.
     const skillFile = path.join(aliceProfile, '.gemini', 'config', 'skills', 'algorithmic-art', 'SKILL.md');
     const designTokensDoc = path.join(aliceProfile, '.gemini', 'config', 'skills', 'theme-factory', 'references', 'design-tokens.md');
     const authGuideDoc = path.join(aliceProfile, 'notes', 'auth-guide.md');
@@ -271,29 +272,17 @@ describe('native and legacy file links', () => {
       artifact: ArtifactRecord; previewUrl: string; downloadUrl: string;
     }>('POST', `/api/chats/${chatId}/resolve-link`, { reference });
 
-    const fromFileUri = await resolveAlice('file:///home/sandbox/.gemini/config/skills/algorithmic-art/SKILL.md');
-    expect(fromFileUri.status).toBe(200);
-    expect(fromFileUri.data.artifact.relPath).toBe('/home/sandbox/.gemini/config/skills/algorithmic-art/SKILL.md');
-    const contentRes = await fetch(`${srv.baseUrl}${fromFileUri.data.previewUrl}`, {
-      headers: { Cookie: alice.cookieHeader },
-    });
-    expect(contentRes.status).toBe(200);
-    expect(await contentRes.text()).toBe('# Algorithmic Art Skill');
-
-    // Equivalent home-relative forms resolve to the same canonical artifact
-    for (const ref of [
+    for (const reference of [
+      'file:///home/sandbox/.gemini/config/skills/algorithmic-art/SKILL.md',
       '~/.gemini/config/skills/algorithmic-art/SKILL.md',
       '/home/sandbox/.gemini/config/skills/algorithmic-art/SKILL.md',
-      skillFile,
+      'file:///home/sandbox/.gemini/config/skills/theme-factory/references/design-tokens.md',
+      pathToFileURL(skillFile).href,
     ]) {
-      const res = await resolveAlice(ref);
-      expect(res.status).toBe(200);
-      expect(res.data.artifact.id).toBe(fromFileUri.data.artifact.id);
+      expect((await resolveAlice(reference)).status).toBe(404);
     }
 
-    // Other non-sensitive profile files (including docs with "tokens"/"auth" in filename) also resolve
     for (const ref of [
-      'file:///home/sandbox/.gemini/config/skills/theme-factory/references/design-tokens.md',
       'file:///home/sandbox/notes/auth-guide.md',
       'file:///home/sandbox/.gemini/GEMINI.md',
       'file:///home/sandbox/notes/memo.md',
@@ -419,7 +408,51 @@ describe('native and legacy file links', () => {
     const viaChatHomeSkill = await resolveAlice(
       `file://${path.join(aliceChatHome, '.gemini', 'antigravity', 'skills', 'algorithmic-art', 'SKILL.md')}`
     );
-    expect(viaChatHomeSkill.status).toBe(200);
-    expect(viaChatHomeSkill.data.artifact.id).toBe(fromFileUri.data.artifact.id);
+    expect(viaChatHomeSkill.status).toBe(404);
+    expect((await resolveAlice('~/.gemini/config/skills/algorithmic-art/SKILL.md')).status).toBe(404);
+  });
+
+  it('resolves enabled shared Skills from the shared catalog and never falls back to retired scopes', async () => {
+    const srv = await createTestServer();
+    cleanups.push(srv.cleanup);
+    const { client: admin } = await registerAndSeedAgy(srv, 'shared_link_admin');
+    const { client: member, userId } = await registerAndSeedAgy(srv, 'shared_link_member');
+    const { data: { project } } = await member.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'Links project' });
+    const { data: { chat } } = await member.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Shared links', projectId: project.id });
+    const storage = srv.ctx.db.getProject(userId, project.id)!.storageDir;
+    const oldProject = path.join(path.dirname(storage), 'skills', 'old-project', 'SKILL.md');
+    const profile = srv.ctx.db.getAgyProfile(userId)!;
+    const obsoleteNamesake = path.join(profile.profileDir, '.gemini', 'antigravity', 'skills', 'guide', 'SKILL.md');
+    for (const file of [oldProject, obsoleteNamesake]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'Retired Skill');
+    }
+    const add = await admin.request('POST', '/api/skills', {
+      slug: 'guide', description: 'A shared guide', instructions: 'Only the shared file.',
+    });
+    expect(add.status).toBe(201);
+    const resolve = (reference: string) => member.request<{ artifact: ArtifactRecord; previewUrl: string }>(
+      'POST', `/api/chats/${chat.id}/resolve-link`, { reference },
+    );
+    const shared = await resolve('~/.gemini/antigravity/skills/guide/SKILL.md');
+    expect(shared.status).toBe(200);
+    expect(await (await fetch(srv.baseUrl + shared.data.previewUrl, {headers: {Cookie: member.cookieHeader}})).text())
+      .toContain('Only the shared file.');
+    const guideDir = path.join(globalSkillRoot(srv.ctx.config), 'guide');
+    const privateFixture = path.join(guideDir, '.env');
+    fs.writeFileSync(privateFixture, 'SYNTHETIC_TEST=1');
+    fs.symlinkSync(privateFixture, path.join(guideDir, 'reference.md'));
+    for (const reference of [
+      '~/.gemini/skills/old-project/SKILL.md',
+      pathToFileURL(oldProject).href,
+      pathToFileURL(obsoleteNamesake).href,
+      '~/.gemini/antigravity-cli/skills/guide/SKILL.md',
+      '~/.gemini/antigravity/skills/guide/reference.md',
+    ]) {
+      expect((await resolve(reference)).status).toBe(404);
+    }
+    expect((await admin.request('PUT', '/api/skills/global/guide', { enabled: false })).status).toBe(200);
+    expect((await resolve('~/.gemini/antigravity/skills/guide/SKILL.md')).status).toBe(404);
+
   });
 });

@@ -44,7 +44,25 @@ async function decide(page: Page, trigger: () => Promise<void>, accept: boolean)
   await Promise.all([trigger(), handled]);
 }
 
-test('[K01] scopes a skill to its chat, updates its definition, invokes the native slash command and deletes it explicitly', async ({ page }) => {
+async function openSettings(page: Page, section: 'スキル' | 'MCP') {
+  await expect(page.getByRole('button', { name: /^このチャットの(?:スキル|MCP)/ })).toHaveCount(0);
+  if ((page.viewportSize()?.width ?? 1280) < 700 && !await page.locator('.sidebar.open').isVisible()) {
+    await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
+  }
+  await expect(page.getByRole('button', { name: /^(?:スキル管理|MCP管理)/ })).toHaveCount(0);
+  await page.getByRole('button', { name: '設定を開く', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: '設定', exact: true });
+  await modal.getByRole('button', { name: section, exact: true }).click();
+  return modal;
+}
+
+async function openPicker(page: Page) {
+  await page.getByRole('button', { name: '追加', exact: true }).click();
+  await page.getByRole('button', { name: 'プラグイン', exact: true }).click();
+  return page.getByRole('listbox', { name: 'プラグインとスキル' });
+}
+
+test('[K01] creates and updates a global skill, selects it from another chat and invokes it without changing ACP semantics', async ({ page }) => {
   const builtinSkillsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-config-required-skills-'));
   let server: SetupServer | undefined;
   try {
@@ -61,19 +79,14 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
       const profile = app.ctx.db.getAgyProfile(id)!;
       fs.writeFileSync(path.join(profile.profileDir, '.gemini', 'config', BUILTIN_STATE_FILENAME), JSON.stringify({ disabled: ['docx'] }));
     });
-    const openSkills = async () => {
-      await page.getByRole('button', { name: 'このチャットのスキル', exact: true }).click();
-      const modal = page.getByRole('dialog', { name: 'このチャットのスキル', exact: true });
-      await expect(modal).toBeVisible();
-      return modal;
-    };
+    const openSkills = () => openSettings(page, 'スキル');
     const slug = 'proposal-review';
     let modal = await openSkills();
     await modal.getByRole('button', { name: '新規スキルを作成' }).click();
     await modal.getByLabel(/コマンド名/).fill(slug);
     await modal.getByLabel('説明（必須）').fill('Review a local proposal');
     await modal.getByLabel('指示内容', { exact: true }).fill('Initial acceptance instruction');
-    await modal.getByRole('button', { name: 'スキルを作成', exact: true }).click();
+    await modal.getByRole('button', { name: '全員用に作成', exact: true }).click();
     await expect(modal.getByText(/スキル .* を作成しました。/)).toBeVisible();
 
     // Use the actual raw-definition editor, not the skill write API.
@@ -83,37 +96,50 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
       'Updated acceptance instruction',
     ].join('\n'));
     await modal.getByRole('button', { name: '変更を保存', exact: true }).click();
-    await expect(modal.locator('.skill-list-card-btn').filter({ hasText: '/'+slug })).toContainText('Updated review of a local proposal');
-    await modal.getByRole('button', { name: '閉じる', exact: true }).click();
+    await expect(modal.getByRole('status').filter({ hasText: '保存しました' })).toBeVisible();
+    await modal.getByRole('button', { name: '一覧に戻る' }).click();
+    await expect(modal.getByRole('button', { name: 'Proposal reviewer' })).toBeVisible();
+    await expect(modal).not.toContainText('Updated review of a local proposal');
 
     await openChat(other);
-    modal = await openSkills();
-    await expect(modal.getByText('このスコープにスキルはまだありません')).toBeVisible();
-    await expect(modal.getByText('テンプレートから追加', { exact: true })).toHaveCount(0);
-    await expect(modal.getByText('/'+slug, { exact: true })).toHaveCount(0);
+    const composer = page.getByRole('textbox', { name: 'メッセージ' });
+    const picker = await openPicker(page);
+    await expect(picker.getByRole('option', { name: /proposal-review/ })).toBeVisible();
+    await expect(picker).not.toContainText('Updated review of a local proposal');
+    await picker.getByRole('option', { name: /proposal-review/ }).click();
+    await expect(composer).toHaveValue('/' + slug + ' ');
+    expect(app.ctx.db.listMessages(userId, other)).toHaveLength(0);
+    await composer.fill('');
 
     await openChat(selected);
-    const composer = page.getByRole('textbox', { name: 'メッセージ' });
     await composer.fill('/' + slug);
-    const command = page.getByRole('option', { name: /proposal-review/ });
-    await expect(command).toContainText('このチャット');
+    const command = page.getByRole('option', { name: /proposal-review/i });
+    await expect(command).toBeVisible();
 
     // A native notification can overtake the separately loaded skill list.
     // A genuine collision retains its native badge and content.
     const options = app.ctx.acp.peekSessionOptions(userId, selected)!;
-    const reportNative = (description: string) => app.ctx.hub.emitDurable({
+    const reportNative = (description: string, name = slug) => app.ctx.hub.emitDurable({
       userId, chatId: selected, type: 'chat.commands_updated',
       payload: { sessionOptions: { ...options, availableCommands: [
         ...(options.availableCommands ?? []).filter(item => item.name !== slug),
-        { name: slug, description, source: 'acp', inputHint: 'Native argument hint' },
+        { name, description, source: 'acp', inputHint: 'Native argument hint' },
       ] } },
     });
     reportNative('A different native command with the same name');
-    await expect(command).toContainText('A different native command with the same name');
-    await expect(command.locator('.slash-item-badge')).toHaveText('ACP');
+    await expect(command).toHaveAccessibleName('コマンド /' + slug);
+    await expect(command).not.toContainText('A different native command with the same name');
+    await composer.fill('');
+    const filteredPicker = await openPicker(page);
+    await expect(filteredPicker.getByRole('option', { name: /proposal-review/i })).toHaveCount(0);
+    reportNative('A native command with a case-insensitive collision', slug.toUpperCase());
+    await composer.fill('@' + slug);
+    await expect(page.getByRole('option', { name: /proposal-review/i })).toHaveCount(0);
+    await composer.fill('/' + slug);
+    await expect(command).toHaveAccessibleName('コマンド /' + slug.toUpperCase());
     reportNative('Updated review of a local proposal');
-    await expect(command).toContainText('Updated review of a local proposal');
-    await expect(command.locator('.slash-item-badge')).toHaveText('このチャット');
+    await expect(command).toHaveAccessibleName('スキル /' + slug);
+    await expect(command).not.toContainText('Updated review of a local proposal');
     await command.click();
     await expect(composer).toHaveValue('/' + slug + ' ');
     await composer.fill('/' + slug + ' Verify this proposal');
@@ -124,29 +150,23 @@ test('[K01] scopes a skill to its chat, updates its definition, invokes the nati
     expect(messages().find((msg) => msg.role === 'assistant')?.contentText).toContain('受信メッセージ: "/' + slug + ' Verify this proposal"');
 
     modal = await openSkills();
-    const listed = modal.locator('.skill-list-card-btn').filter({ hasText: '/'+slug });
+    const listed = modal.getByRole('button', { name: 'Proposal reviewer', exact: true });
     await listed.click();
     await decide(page, () => modal.getByRole('button', { name: '削除', exact: true }).click(), false);
     await expect(modal.getByLabel('説明（必須）')).toHaveValue('Updated review of a local proposal');
     await decide(page, () => modal.getByRole('button', { name: '削除', exact: true }).click(), true);
+    await expect(modal.getByRole('status').filter({ hasText: '削除しました' })).toBeVisible();
     await expect(listed).toHaveCount(0);
-    await openChat(selected);
+    await openChat(other);
     modal = await openSkills();
-    await expect(modal.getByText('このスコープにスキルはまだありません')).toBeVisible();
-    await modal.getByRole('button', { name: '閉じる', exact: true }).click();
-
-    if ((page.viewportSize()?.width ?? 1280) < 700 && !await page.locator('.sidebar.open').isVisible()) {
-      await page.getByRole('button', { name: 'メニューを開く' }).click();
-    }
-    await page.getByRole('button', { name: /^スキル管理/ }).click();
-    const global = page.getByRole('dialog', { name: 'スキル管理（グローバル）', exact: true });
-    const builtin = global.locator('.skill-list-card').filter({ has: page.getByText('/docx', { exact: true }) });
+    const builtin = modal.getByRole('button', { name: 'docx', exact: true });
     await expect(builtin).toBeVisible();
-    await expect(global.getByText('テンプレートから追加', { exact: true })).toHaveCount(0);
-    await expect(builtin.getByRole('switch')).toHaveCount(0);
-    await builtin.getByRole('button').click();
-    await expect(global.getByRole('note')).toContainText('常に利用でき');
-    await expect(global.getByRole('switch', { name: 'このスキルを有効にする' })).toHaveCount(0);
+    await expect(listed).toHaveCount(0);
+    await expect(modal.getByText('テンプレートから追加', { exact: true })).toHaveCount(0);
+    await expect(modal.getByRole('region', { name: '内蔵スキル' }).getByRole('switch')).toHaveCount(0);
+    await builtin.click();
+    await expect(modal.getByLabel('指示内容')).toHaveAttribute('readonly', '');
+    await expect(modal.getByRole('switch', { name: 'このスキルを有効にする' })).toHaveCount(0);
   } finally {
     try { await server?.cleanup(); }
     finally { fs.rmSync(builtinSkillsDir, { recursive: true, force: true }); }
@@ -162,57 +182,58 @@ const localTool = [
   "if (result) console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result })); });",
 ].join(' ');
 
-test('[K02] corrects invalid MCP import, discovers a real local tool, and persists an edit and disable in the selected chat only', async ({ page }) => {
+test('[K02] corrects invalid MCP import, discovers a real local tool, and verifies the shared catalog in another chat', async ({ page }) => {
   const server = await createTestServer();
   try {
     const { selected, other, openChat } = await setup(page, server, 'config_mcp');
-    const openMcp = async () => {
-      await page.getByRole('button', { name: 'このチャットのMCP（管理者）', exact: true }).click();
-      const modal = page.getByRole('dialog');
-      await expect(modal.getByRole('button', { name: 'JSON 取込', exact: true })).toBeVisible();
-      return modal;
-    };
+    const openMcp = () => openSettings(page, 'MCP');
     const name = 'proposal-local';
     let modal = await openMcp();
-    await expect(modal.getByText('内蔵の成果物ツールは常に提供されます。', { exact: false })).toBeVisible();
     await expect(modal.getByLabel('操作ごとの許可を設定')).toHaveCount(0);
     await modal.getByRole('button', { name: 'JSON 取込', exact: true }).click();
     const config = modal.getByLabel('JSON 設定', { exact: true });
     await config.fill('{ invalid');
-    await modal.getByRole('button', { name: '取り込む', exact: true }).click();
+    await modal.getByRole('button', { name: '全員用に取り込む', exact: true }).click();
     await expect(modal.getByRole('alert')).toBeVisible();
     await expect(config).toHaveValue('{ invalid');
     await config.fill(JSON.stringify({ mcpServers: { [name]: { command: 'node', args: ['-e', localTool] } } }));
-    await modal.getByRole('button', { name: '取り込む', exact: true }).click();
+    await modal.getByRole('button', { name: '全員用に取り込む', exact: true }).click();
     await expect(modal.getByRole('heading', { name, exact: true })).toBeVisible();
     await modal.getByRole('button', { name: 'ツール一覧を更新', exact: true }).click();
     await expect(modal.getByText('proposal_read', { exact: true })).toBeVisible();
-    await modal.getByText('接続・認証設定を編集', { exact: true }).click();
-    await modal.getByLabel('メモ（任意）').fill('Only in the selected chat');
-    await modal.getByRole('button', { name: '接続設定を保存', exact: true }).click();
-    await expect(modal.locator('.mcp-config-header-card')).toContainText('Only in the selected chat');
+    await modal.getByRole('button', { name: '接続・認証', exact: true }).click();
+    await modal.getByLabel('メモ（任意）').fill('Shared local tool');
+    await modal.getByRole('button', { name: '共有接続を保存', exact: true }).click();
+    await expect(modal.getByRole('status').filter({ hasText: '接続設定を保存しました' })).toBeVisible();
+    await openChat(other);
+    const picker = await openPicker(page);
+    await expect(picker).not.toContainText('Shared local tool');
+    await picker.getByRole('option', { name: 'プラグイン ' + name, exact: true }).click();
+    const composer = page.getByRole('textbox', { name: 'メッセージ' });
+    await expect(composer).toHaveValue(name + ' を使用して ');
+    await composer.fill('');
+    modal = await openMcp();
+    const listed = modal.getByRole('button', { name, exact: true });
+    await listed.click();
+    await modal.getByRole('button', { name: '接続・認証', exact: true }).click();
+    await expect(modal.getByLabel('メモ（任意）')).toHaveValue('Shared local tool');
     const enabled = modal.getByRole('switch', { name: name + ' の有効・無効を切り替え' });
     await expect(enabled).toBeChecked();
     await enabled.click();
     await expect(enabled).not.toBeChecked();
 
+    await openChat(selected);
+    modal = await openMcp();
+    await listed.click();
+    await expect(enabled).not.toBeChecked();
+    await decide(page, () => modal.getByRole('button', { name: '削除', exact: true }).click(), false);
+    await expect(modal.getByRole('heading', { name, exact: true })).toBeVisible();
+    await decide(page, () => modal.getByRole('button', { name: '削除', exact: true }).click(), true);
+    await expect(modal.getByRole('status').filter({ hasText: '削除しました' })).toBeVisible();
+    await expect(listed).toHaveCount(0);
     await openChat(other);
     modal = await openMcp();
-    await expect(modal.getByText('登録されたサーバーはありません。')).toBeVisible();
-
-    await openChat(selected);
-    modal = await openMcp();
-    const listed = modal.locator('.skill-list-item-btn').filter({ hasText: name });
-    await listed.click();
-    await expect(modal.locator('.mcp-config-header-card')).toContainText('Only in the selected chat');
-    await expect(modal.getByRole('switch', { name: name + ' の有効・無効を切り替え' })).not.toBeChecked();
-    await decide(page, () => modal.getByRole('button', { name: '削除', exact: true }).click(), false);
-    await expect(modal.locator('.mcp-config-header-card')).toContainText(name);
-    await decide(page, () => modal.getByRole('button', { name: '削除', exact: true }).click(), true);
-    await expect(listed).toHaveCount(0);
-    await openChat(selected);
-    modal = await openMcp();
-    await expect(modal.getByText('登録されたサーバーはありません。')).toBeVisible();
+    await expect(modal.getByText('サーバーはありません', { exact: true })).toBeVisible();
   } finally {
     await server.cleanup();
   }

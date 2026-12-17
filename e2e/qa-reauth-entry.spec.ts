@@ -19,8 +19,8 @@ test('switching Antigravity authentication starts at the existing method without
   if(info.project.name==='iphone-webkit') await page.getByRole('button',{name:'メニューを開く',exact:true}).tap();
   await page.getByRole('button',{name:'設定を開く',exact:true}).click();
   const settings=page.getByRole('dialog',{name:'設定',exact:true});
-  await settings.getByText('Antigravity アカウント連携',{exact:true}).click();
-  await expect(settings.getByText('方式: Gemini API キー')).toBeVisible();
+  await settings.getByRole('button',{name:'Antigravity',exact:true}).click();
+  await expect(settings.getByText('Gemini API キー', {exact:true})).toBeVisible();
   await settings.getByRole('button',{name:'アカウント切替 / 再認証',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Antigravity に接続',exact:true});
   const key=dialog.getByRole('tab',{name:'Gemini API Key'});
