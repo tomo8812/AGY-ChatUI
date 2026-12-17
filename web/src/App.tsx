@@ -19,6 +19,7 @@ import { HeaderBar } from './components/HeaderBar';
 import { ProjectModal } from './components/ProjectModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { observeVerification, verificationClock } from './utils/verificationLifetime';
 import { triggerHaptic } from './utils/haptics';
 import {
   ensurePushSubscribed,
@@ -646,16 +647,18 @@ export const App: React.FC = () => {
     setAgyProfile(profile);
   }, []);
 
-  const showQuota = useCallback((snapshot: QuotaSnapshotRecord | null, fromQuotaApi = false) => {
+  const showQuota = useCallback((snapshot: QuotaSnapshotRecord | null, privateRequest?: ReturnType<typeof verificationClock>) => {
     const prior = quotaRef.current;
     if (snapshot && (snapshot.userId !== userIdRef.current ||
       (prior?.fetchedAt ?? 0) > snapshot.fetchedAt)) return;
-    if (!fromQuotaApi && snapshot?.accountAction?.kind === 'verify-account') {
+    if (privateRequest && snapshot) {
+      observeVerification(snapshot, privateRequest, prior);
+    } else if (snapshot?.accountAction?.kind === 'verify-account') {
       // Durable messages never grant an account-verification link. They can
       // describe the same result as a direct, owner-scoped quota request.
-      const priorUrl = prior?.fetchedAt === snapshot.fetchedAt &&
-        prior?.accountAction?.kind === 'verify-account' ? prior.accountAction.url : null;
-      snapshot = { ...snapshot, accountAction: { kind: 'verify-account', url: priorUrl } };
+      const priorAction = prior?.fetchedAt === snapshot.fetchedAt && prior?.accountAction?.kind === 'verify-account'
+        ? prior.accountAction : { kind: 'verify-account' as const, url: null };
+      snapshot = { ...snapshot, accountAction: priorAction };
     }
     quotaRef.current = snapshot;
     setQuota(snapshot);
@@ -673,9 +676,10 @@ export const App: React.FC = () => {
     setQuotaRefreshing(true);
     if (!auto) setQuotaError(null);
     try {
+      const started = verificationClock();
       const res = await api.refreshQuota(auto, auto ? minAgeMs : undefined);
       if (!isCurrent()) return;
-      showQuota(res.quota, true);
+      showQuota(res.quota, started);
       setQuotaError(res.quota.status === 'ok' ? null : res.quota.errorMessage ?? '利用枠を確認できませんでした。');
     } catch {
       if (isCurrent()) {
@@ -716,6 +720,7 @@ export const App: React.FC = () => {
   const loadWorkspaceLists = useCallback(async () => {
     const ownerId = userIdRef.current;
     const scope = quotaScopeRef.current;
+    const started = verificationClock();
     const [chatsRes, projRes, quotaRes] = await Promise.all([
       api.listChats(),
       api.listProjects(),
@@ -725,7 +730,7 @@ export const App: React.FC = () => {
       chatsRes.chats.some(chat => chat.userId !== ownerId)) return;
     setChats(chatsRes.chats);
     setProjects(projRes.projects);
-    if (scope === quotaScopeRef.current) showQuota(quotaRes.quota, true);
+    if (scope === quotaScopeRef.current) showQuota(quotaRes.quota, started);
     if (
       agyAuthRef.current &&
       (!quotaRes.quota.fetchedAt || Date.now() - quotaRes.quota.fetchedAt >= 10_000)

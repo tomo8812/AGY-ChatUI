@@ -2213,9 +2213,10 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   height: 34px;
   min-width: 0;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: none;
   background: transparent;
+  -webkit-tap-highlight-color: transparent;
   color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
@@ -2225,15 +2226,18 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   font-weight: 500;
   transition: background-color 120ms ease, color 120ms ease;
 }
-.effort-trigger-btn:hover:not(:disabled),
-.effort-trigger-btn.active {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+/* Touch Safari can keep :hover after revealing this button under the tap.
+   Do not paint that as a selection; the picker only opens on activation. */
+@media (hover: hover) and (pointer: fine) {
+  .effort-trigger-btn:hover:not(:disabled),
+  .effort-trigger-btn[aria-expanded='true'] {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
 }
-[data-theme='dark'] .effort-trigger-btn:hover:not(:disabled),
-[data-theme='dark'] .effort-trigger-btn.active {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+.effort-trigger-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .effort-trigger-btn:disabled {
   cursor: not-allowed;

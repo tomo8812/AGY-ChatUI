@@ -1,7 +1,9 @@
+import { googleVerificationLink } from '../../../shared/google-verification-link';
 import React from 'react';
 import type { QuotaBucket, QuotaSnapshotRecord } from '../types';
 import { CloseIcon, CopyIcon, ExternalLinkIcon, RefreshIcon } from './Icons';
 import { quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
+import { verificationRemaining } from '../utils/verificationLifetime';
 import './account-controls.css';
 
 interface QuotaPopoverProps {
@@ -28,35 +30,6 @@ function timestamp(value: string | number | null, now: number): string | null {
     ...(isToday ? {} : { month: 'numeric', day: 'numeric' }),
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   });
-}
-
-const VERIFY_LINK_TTL_MS = 5 * 60_000;
-const VERIFY_RETURN_URL = 'https://developers.google.com/gemini-code-assist/auth/auth_success_gemini';
-
-function googleVerificationLink(raw: unknown): string | null {
-  if (typeof raw !== 'string' || !/^https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?/.test(raw) ||
-      /[\u0000-\u0020\u007f]/.test(raw)) return null;
-  try {
-    const url = new URL(raw);
-    if (url.origin !== 'https://accounts.google.com' || url.username || url.password || url.hash ||
-        !['/v3/signin/continue', '/signin/continue'].includes(url.pathname)) return null;
-    const visited = new Set<string>();
-    for (const [key, value] of url.searchParams) {
-      if (visited.has(key)) return null;
-      visited.add(key);
-      if (key === 'plt' && value.trim() && value.length <= 4096) continue;
-      if (key === 'continue' && value === VERIFY_RETURN_URL) continue;
-      if ((key === 'sarp' || key === 'scc') && /^[01]$/.test(value)) continue;
-      if (key === 'flowName' && value === 'GlifWebSignIn') continue;
-      if (key === 'authuser' && /^\d{1,2}$/.test(value)) continue;
-      if (key === 'hl' && /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,4}$/i.test(value)) continue;
-      return null;
-    }
-    if (!visited.has('plt') || !visited.has('continue')) return null;
-    return raw;
-  } catch {
-    return null;
-  }
 }
 
 function AccountVerification({
@@ -118,17 +91,17 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   }, []);
 
   const verification = quota?.status !== 'ok' && quota?.accountAction?.kind === 'verify-account';
-  const expiresAt = verification && quota?.fetchedAt ? quota.fetchedAt + VERIFY_LINK_TTL_MS : 0;
+  const action = verification ? quota?.accountAction : undefined;
+  const [, refreshLifetime] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
-    if (!expiresAt) return;
-    const remaining = expiresAt - Date.now();
-    if (remaining <= 0 || remaining > VERIFY_LINK_TTL_MS) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), remaining + 1);
-    return () => window.clearTimeout(timer);
-  }, [expiresAt]);
-  const linkRemaining = expiresAt - Date.now();
-  const verificationUrl = linkRemaining > 0 && linkRemaining <= VERIFY_LINK_TTL_MS
-    ? googleVerificationLink(quota?.accountAction?.url) : null;
+    if (!action?.url) return;
+    const remaining = verificationRemaining(action);
+    const timer = window.setTimeout(refreshLifetime, Math.ceil(remaining) + 1);
+    const onVisible = () => { if (document.visibilityState === 'visible') refreshLifetime(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [action]);
+  const verificationUrl = verificationRemaining(action) > 0 ? googleVerificationLink(action?.url) : null;
 
   const matched = modelIsSavedOnly ? [] : quotaModelBuckets(quota, selectedModelId);
   const matchByBucket = new Map(matched.map(({ bucket, scope }) => [bucket, scope]));

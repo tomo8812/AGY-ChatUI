@@ -426,7 +426,7 @@ export interface QuotaSnapshotRecord {
   rawSummary: string | null;
   errorMessage: string | null;
   fetchedAt: number;
-  accountAction?: { kind: 'verify-account'; url: string | null };
+  accountAction?: { kind: 'verify-account'; url: string | null; remainingMs?: number };
 }
 
 export interface UserPreferences {

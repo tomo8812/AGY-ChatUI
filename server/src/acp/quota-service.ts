@@ -1,3 +1,4 @@
+import { googleVerificationLink, VERIFY_RETURN_URL } from '../../../shared/google-verification-link.js';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,32 +16,6 @@ const DEFAULT_AUTO_MIN_AGE_MS = 5 * 60 * 1000;
 const ERROR_AUTO_MIN_AGE_MS = 2 * 60 * 1000;
 const VERIFICATION_LINK_MAX_AGE_MS = 5 * 60 * 1000;
 const VERIFICATION_NEEDED = 'Google アカウントの確認が必要です。';
-const VERIFICATION_CONTINUE = 'https://developers.google.com/gemini-code-assist/auth/auth_success_gemini';
-
-function googleVerificationUrl(raw: string): string | null {
-  if (!/^https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?/.test(raw)) return null;
-  try {
-    const url = new URL(raw);
-    if (url.origin !== 'https://accounts.google.com' || url.username || url.password || url.hash
-      || !['/signin/continue', '/v3/signin/continue'].includes(url.pathname)) return null;
-    const seen = new Set<string>();
-    for (const [key, value] of url.searchParams) {
-      if (seen.has(key)) return null;
-      seen.add(key);
-      if (key === 'continue' && value === VERIFICATION_CONTINUE) continue;
-      if (key === 'plt' && value && value.length <= 4096) continue;
-      if ((key === 'sarp' || key === 'scc') && /^[01]$/.test(value)) continue;
-      if (key === 'flowName' && value === 'GlifWebSignIn') continue;
-      if (key === 'authuser' && /^\d{1,2}$/.test(value)) continue;
-      if (key === 'hl' && /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,4}$/i.test(value)) continue;
-      return null;
-    }
-    return seen.has('continue') && seen.has('plt') ? raw : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Read only the official CLI's account-verification message, never arbitrary URLs from usage output. */
 export function parseQuotaAccountVerification(raw: string): { kind: 'verify-account'; url: string | null } | undefined {
   const cleaned = stripAnsi(raw).trim();
@@ -58,12 +33,25 @@ export function parseQuotaAccountVerification(raw: string): { kind: 'verify-acco
       !/eligibility check failed|not eligible|validation_required|verify your (?:google )?account in your browser|to continue(?: using antigravity)?[.!]/i.test(text)) return;
   // Only the official browser-remediation prompt introduces a clickable link.
   const prompt = /verify your (?:google )?account in your browser[^\r\n:]{0,80}:\s*/i.exec(text);
-  const candidate = prompt ? /^(?:[│┃|]\s*)?(https:\/\/[^\s<>"'│┃|]+)/.exec(text.slice(prompt.index + prompt[0].length))?.[1] : undefined;
-  return { kind: 'verify-account', url: candidate ? googleVerificationUrl(candidate) : null };
+  if (!prompt) return { kind: 'verify-account', url: null };
+  const line = /^(?:[│┃|][ \t]*)?(https:\/\/[^\s<>"'│┃|]+)/.exec(text.slice(prompt.index + prompt[0].length));
+  let candidate = line?.[1];
+  // Some CLI displays break the URL immediately after its continue= separator.
+  // Only fold the exact documented callback on the immediately following line.
+  if (line && candidate?.endsWith('&continue=')) {
+    const next = text.slice(prompt.index + prompt[0].length + line[0].length);
+    const continuation = /^\r?\n[ \t]*(?:[│┃|][ \t]*)?([^\s<>"'│┃|]+)/.exec(next)?.[1];
+    if (continuation === VERIFY_RETURN_URL || continuation?.startsWith(VERIFY_RETURN_URL + '&')) {
+      candidate += continuation;
+    }
+  }
+  return { kind: 'verify-account', url: googleVerificationLink(candidate) };
 }
 
 function redactVerificationLinks(input: string | null): string | null {
-  return input?.replace(/https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?[^\s<>"']+/gi, '[確認リンク]') ?? null;
+  // The CLI may wrap the URL, and error normalization may turn the newline into
+  // a space. Never persist or replay a token from the untrusted diagnostic tail.
+  return input?.replace(/https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?[\s\S]*/i, '[確認リンク]') ?? null;
 }
 
 function stripAnsi(input: string): string {
@@ -250,7 +238,7 @@ export function parseUsageOutput(stdout: string): { buckets: QuotaBucket[]; rawS
  * If the official command cannot provide quota info, records `status = 'unavailable'`.
  */
 export class QuotaService {
-  private readonly inFlight = new Map<string, Promise<QuotaSnapshotRecord>>();
+  private readonly inFlight = new Map<string, { intent: { manual: boolean }; promise: Promise<QuotaSnapshotRecord> }>();
   private shuttingDown = false;
   // Provider continuation tokens are short-lived, and never persisted or broadcast.
   private readonly verificationLinks = new Map<string, { url: string; fetchedAt: number; profileVersion: number }>();
@@ -264,7 +252,7 @@ export class QuotaService {
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
     this.verificationLinks.clear();
-    await Promise.allSettled([...this.inFlight.values()]);
+    await Promise.allSettled([...this.inFlight.values()].map(entry => entry.promise));
   }
 
   private cachedQuota(userId: string): QuotaSnapshotRecord | null {
@@ -296,12 +284,13 @@ export class QuotaService {
     const entry = this.verificationLinks.get(snapshot.userId);
     if (!entry) return snapshot;
     const profile = this.db.getAgyProfile(snapshot.userId);
-    if (entry.fetchedAt + VERIFICATION_LINK_MAX_AGE_MS <= now || entry.profileVersion !== profile?.updatedAt) {
+    const remainingMs = entry.fetchedAt + VERIFICATION_LINK_MAX_AGE_MS - now;
+    if (remainingMs <= 0 || remainingMs > VERIFICATION_LINK_MAX_AGE_MS || entry.profileVersion !== profile?.updatedAt) {
       this.verificationLinks.delete(snapshot.userId);
       return snapshot;
     }
     if (!snapshot.accountAction || entry.fetchedAt !== snapshot.fetchedAt || profile?.authStatus !== 'authenticated') return snapshot;
-    return { ...snapshot, accountAction: { ...snapshot.accountAction, url: entry.url } };
+    return { ...snapshot, accountAction: { ...snapshot.accountAction, url: entry.url, remainingMs } };
   }
 
   getCachedOrUnavailable(userId: string, includeLink = false): QuotaSnapshotRecord {
@@ -352,9 +341,15 @@ export class QuotaService {
     if (profile?.authStatus !== 'authenticated') return this.getCachedOrUnavailable(userId);
     const scope = JSON.stringify([userId, profile.updatedAt]);
     const existing = this.inFlight.get(scope);
-    if (existing) return this.includeVerificationLink(await existing);
-    const promise = this.doRefresh(userId, profile).finally(() => this.inFlight.delete(scope));
-    this.inFlight.set(scope, promise);
+    if (existing) {
+      // A manual refresh joining an automatic one must still be allowed to
+      // recover a missing provider link, without launching a second print probe.
+      if (!opts.auto) existing.intent.manual = true;
+      return this.includeVerificationLink(await existing.promise);
+    }
+    const intent = { manual: !opts.auto };
+    const promise = this.doRefresh(userId, profile, intent).finally(() => this.inFlight.delete(scope));
+    this.inFlight.set(scope, { intent, promise });
     return this.includeVerificationLink(await promise);
   }
 
@@ -384,7 +379,7 @@ export class QuotaService {
     }
   }
 
-  private async doRefresh(userId: string, profile: AgyProfile): Promise<QuotaSnapshotRecord> {
+  private async doRefresh(userId: string, profile: AgyProfile, intent: { manual: boolean }): Promise<QuotaSnapshotRecord> {
     if (this.shuttingDown) {
       return {
         userId,
@@ -415,11 +410,6 @@ export class QuotaService {
     };
 
     const now = Date.now();
-    const verificationSnapshot = (action: { kind: 'verify-account'; url: string | null }): QuotaSnapshotRecord =>
-      persistSnapshot({
-        userId, status: 'unavailable', buckets: [], rawSummary: null, errorMessage: VERIFICATION_NEEDED, fetchedAt: now,
-        accountAction: { kind: 'verify-account', url: null },
-      }, action.url);
     const findVerification = (...outputs: unknown[]) => {
       if (profile.authMethod !== 'oauth-personal') return undefined;
       const actions = outputs
@@ -440,6 +430,27 @@ export class QuotaService {
     } catch {
       apiKey = null;
     }
+
+    const verificationSnapshot = async (action: { kind: 'verify-account'; url: string | null }): Promise<QuotaSnapshotRecord> => {
+      let url = action.url;
+      // Only an explicit user refresh may run one additional official, read-only
+      // quota command. Print-mode diagnostics can omit the provider continuation.
+      if (!url && intent.manual && !this.shuttingDown && this.db.getAgyProfile(userId)?.updatedAt === profile.updatedAt) {
+        try {
+          const result = await this.runUsageCommand(profile.profileDir, apiKey, ['usage', '--json']);
+          url = findVerification(result.stderr, result.stdout)?.url ?? null;
+        } catch (error) {
+          // Unsupported releases, timeouts or unrelated diagnostics do not start
+          // a login or make a new link. The CLI normally exits 1 on verification.
+          const diagnostic = error as { stderr?: unknown; stdout?: unknown } | null;
+          url = findVerification(diagnostic?.stderr, diagnostic?.stdout)?.url ?? null;
+        }
+      }
+      return persistSnapshot({
+        userId, status: 'unavailable', buckets: [], rawSummary: null, errorMessage: VERIFICATION_NEEDED, fetchedAt: now,
+        accountAction: { kind: 'verify-account', url: null },
+      }, url);
+    };
 
     fs.mkdirSync(profile.profileDir, { recursive: true, mode: 0o700 });
 

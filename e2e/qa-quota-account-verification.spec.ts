@@ -146,3 +146,28 @@ test('WebSocket status cannot insert a verification URL or obscure the same dire
   await expect(open).toHaveCount(0);
   await expect(panel.getByText('Google の確認リンクを取得できませんでした。利用枠を更新してください。')).toBeVisible();
 });
+
+for (const hours of [-12, 12]) {
+  test(`Google verification survives a ${hours}h device-clock offset and expires on schedule`, async ({ page }) => {
+    const serverTime = Date.now();
+    const original = verification(verifyUrl, serverTime);
+    // A fixed offset does not fast-forward app polling, session timers, or the browser.
+    await page.addInitScript(offset => {
+      const nativeNow = Date.now.bind(Date);
+      Date.now = () => nativeNow() + offset;
+    }, hours * 3_600_000);
+    let expiresAt = Date.now() + 60_000;
+    let manual = 0;
+    await quotaFixture(page, () => ({ ...original,
+      accountAction: { ...original.accountAction!, remainingMs: Math.max(0, expiresAt - Date.now()) },
+    }), () => { manual++; expiresAt = Date.now() + 1_500; });
+    await page.goto('/');
+    const panel = await openQuota(page);
+    const link = panel.getByRole('link', { name: 'Googleで確認', exact: true });
+    await expect(link).toHaveAttribute('href', verifyUrl);
+    await panel.getByRole('button', { name: '確認後に利用枠を更新', exact: true }).click();
+    await expect.poll(() => manual).toBe(1);
+    await expect(link).toHaveCount(0);
+    await expect(panel.getByRole('button', { name: '利用枠を更新', exact: true })).toBeVisible();
+  });
+}
