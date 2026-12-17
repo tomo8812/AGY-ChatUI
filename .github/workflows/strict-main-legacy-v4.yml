@@ -10,13 +10,13 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     env:
-      EXPECTED_SHA: 27a4b8e280fbc6d6af0e9551b62af52404519bc6
-      EXPECTED_TREE: 771bbf1ff2a74b023dd39e8995b3a1a97d4f42ac
+      EXPECTED_SHA: d05f2a37a895224c284e52afa37234ec047360a2
+      EXPECTED_TREE: c45346436ecfa49ea34365fcd9b76b74f3e6836e
       EXPECTED_BASE: a4e3add3ce983348781cc15606648268a013b87d
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 27a4b8e280fbc6d6af0e9551b62af52404519bc6
+          ref: d05f2a37a895224c284e52afa37234ec047360a2
           fetch-depth: 2
           persist-credentials: false
       - name: Verify candidate identity (not the workflow branch)
