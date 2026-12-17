@@ -104,8 +104,12 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   // Preserve native option identities. Only the compact trigger drops the provider prefix.
   const modelName = modelIsSavedOnly ? '' : selectedModelOpt?.name || selectedModelId;
   const providerlessName = modelName.replace(/^gemini[\s_-]+/i, '');
-  const shortName = /^4[\s_-]*hydragen$/i.test(providerlessName)
-    ? '4 Hydragen'
+  // Keep the native spelling and any variant qualifier; add a separator for
+  // this family even when a native label is packed or has trailing whitespace.
+  const hydragenLabel = /^(?:gemini[\s_-]*)?4[\s_\u200b-]*(hydrag(?:en|on))(?=$|[^\p{L}\p{N}])(.*)$/iu
+    .exec(providerlessName.trim());
+  const shortName = hydragenLabel
+    ? `4 ${hydragenLabel[1][0].toUpperCase()}${hydragenLabel[1].slice(1).toLowerCase()}${hydragenLabel[2]}`
     : providerlessName.replace(/^(\d+)[\s_-]+(?=[a-z])/i, '$1');
   const waiting = loading && (!modelName || !optionsModelId);
 

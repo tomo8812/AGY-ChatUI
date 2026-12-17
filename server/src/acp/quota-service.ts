@@ -13,6 +13,58 @@ const execFileAsync = promisify(execFile);
 
 const DEFAULT_AUTO_MIN_AGE_MS = 5 * 60 * 1000;
 const ERROR_AUTO_MIN_AGE_MS = 2 * 60 * 1000;
+const VERIFICATION_LINK_MAX_AGE_MS = 5 * 60 * 1000;
+const VERIFICATION_NEEDED = 'Google アカウントの確認が必要です。';
+const VERIFICATION_CONTINUE = 'https://developers.google.com/gemini-code-assist/auth/auth_success_gemini';
+
+function googleVerificationUrl(raw: string): string | null {
+  if (!/^https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?/.test(raw)) return null;
+  try {
+    const url = new URL(raw);
+    if (url.origin !== 'https://accounts.google.com' || url.username || url.password || url.hash
+      || !['/signin/continue', '/v3/signin/continue'].includes(url.pathname)) return null;
+    const seen = new Set<string>();
+    for (const [key, value] of url.searchParams) {
+      if (seen.has(key)) return null;
+      seen.add(key);
+      if (key === 'continue' && value === VERIFICATION_CONTINUE) continue;
+      if (key === 'plt' && value && value.length <= 4096) continue;
+      if ((key === 'sarp' || key === 'scc') && /^[01]$/.test(value)) continue;
+      if (key === 'flowName' && value === 'GlifWebSignIn') continue;
+      if (key === 'authuser' && /^\d{1,2}$/.test(value)) continue;
+      if (key === 'hl' && /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,4}$/i.test(value)) continue;
+      return null;
+    }
+    return seen.has('continue') && seen.has('plt') ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Read only the official CLI's account-verification message, never arbitrary URLs from usage output. */
+export function parseQuotaAccountVerification(raw: string): { kind: 'verify-account'; url: string | null } | undefined {
+  const cleaned = stripAnsi(raw).trim();
+  let text = cleaned;
+  try {
+    const parsed = JSON.parse(cleaned) as Record<string, unknown> | null;
+    const error = parsed?.error;
+    const message = typeof error === 'object' && error && 'message' in error ? error.message : error;
+    text = [message, parsed?.message, parsed?.response, parsed?.text]
+      .find((part): part is string => typeof part === 'string' && /verify your (?:google )?account/i.test(part)) ?? '';
+  } catch {
+    // The CLI commonly puts a plain diagnostic on stderr.
+  }
+  if (!/verify your (?:google )?account/i.test(text) ||
+      !/eligibility check failed|not eligible|validation_required|verify your (?:google )?account in your browser|to continue(?: using antigravity)?[.!]/i.test(text)) return;
+  // Only the official browser-remediation prompt introduces a clickable link.
+  const prompt = /verify your (?:google )?account in your browser[^\r\n:]{0,80}:\s*/i.exec(text);
+  const candidate = prompt ? /^(?:[│┃|]\s*)?(https:\/\/[^\s<>"'│┃|]+)/.exec(text.slice(prompt.index + prompt[0].length))?.[1] : undefined;
+  return { kind: 'verify-account', url: candidate ? googleVerificationUrl(candidate) : null };
+}
+
+function redactVerificationLinks(input: string | null): string | null {
+  return input?.replace(/https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?[^\s<>"']+/gi, '[確認リンク]') ?? null;
+}
 
 function stripAnsi(input: string): string {
   // eslint-disable-next-line no-control-regex
@@ -200,6 +252,8 @@ export function parseUsageOutput(stdout: string): { buckets: QuotaBucket[]; rawS
 export class QuotaService {
   private readonly inFlight = new Map<string, Promise<QuotaSnapshotRecord>>();
   private shuttingDown = false;
+  // Provider continuation tokens are short-lived, and never persisted or broadcast.
+  private readonly verificationLinks = new Map<string, { url: string; fetchedAt: number; profileVersion: number }>();
 
   constructor(
     private readonly config: AppConfig,
@@ -209,6 +263,7 @@ export class QuotaService {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    this.verificationLinks.clear();
     await Promise.allSettled([...this.inFlight.values()]);
   }
 
@@ -216,20 +271,49 @@ export class QuotaService {
     const profile = this.db.getAgyProfile(userId);
     if (profile?.authStatus !== 'authenticated') return null;
     const quota = this.db.getQuotaSnapshot(userId);
-    return quota && quota.fetchedAt >= (profile.lastVerifiedAt ?? 0) ? quota : null;
+    if (!quota || quota.fetchedAt < (profile.lastVerifiedAt ?? 0)) return null;
+    // Earlier builds could store a diagnostic from stdout as a successful summary.
+    // Project it without restoring a persisted provider continuation as an action.
+    if (profile.authMethod === 'oauth-personal' && (
+      quota.errorMessage === VERIFICATION_NEEDED
+      || parseQuotaAccountVerification(quota.errorMessage ?? '')
+      || (!quota.buckets.length && parseQuotaAccountVerification(quota.rawSummary ?? ''))
+    )) {
+      return {
+        ...quota, status: 'unavailable', buckets: [], rawSummary: null, errorMessage: VERIFICATION_NEEDED,
+        accountAction: { kind: 'verify-account', url: null },
+      };
+    }
+    return {
+      ...quota,
+      rawSummary: redactVerificationLinks(quota.rawSummary),
+      errorMessage: redactVerificationLinks(quota.errorMessage),
+    };
   }
 
-  getCachedOrUnavailable(userId: string): QuotaSnapshotRecord {
-    return (
-      this.cachedQuota(userId) ?? {
-        userId,
-        status: 'unavailable',
-        buckets: [],
-        rawSummary: null,
-        errorMessage: '未取得（更新で公式CLIから取得できます）',
-        fetchedAt: 0,
-      }
-    );
+  private includeVerificationLink(snapshot: QuotaSnapshotRecord): QuotaSnapshotRecord {
+    const now = Date.now();
+    const entry = this.verificationLinks.get(snapshot.userId);
+    if (!entry) return snapshot;
+    const profile = this.db.getAgyProfile(snapshot.userId);
+    if (entry.fetchedAt + VERIFICATION_LINK_MAX_AGE_MS <= now || entry.profileVersion !== profile?.updatedAt) {
+      this.verificationLinks.delete(snapshot.userId);
+      return snapshot;
+    }
+    if (!snapshot.accountAction || entry.fetchedAt !== snapshot.fetchedAt || profile?.authStatus !== 'authenticated') return snapshot;
+    return { ...snapshot, accountAction: { ...snapshot.accountAction, url: entry.url } };
+  }
+
+  getCachedOrUnavailable(userId: string, includeLink = false): QuotaSnapshotRecord {
+    const snapshot: QuotaSnapshotRecord = this.cachedQuota(userId) ?? {
+      userId,
+      status: 'unavailable',
+      buckets: [],
+      rawSummary: null,
+      errorMessage: '未取得（更新で公式CLIから取得できます）',
+      fetchedAt: 0,
+    };
+    return includeLink ? this.includeVerificationLink(snapshot) : snapshot;
   }
 
   async refreshOnDemand(
@@ -259,7 +343,7 @@ export class QuotaService {
               ? Math.max(30_000, clampedCustomMin)
               : Math.min(DEFAULT_AUTO_MIN_AGE_MS, ERROR_AUTO_MIN_AGE_MS);
         if (Date.now() - cached.fetchedAt < minAge) {
-          return cached;
+          return this.includeVerificationLink(cached);
         }
       }
     }
@@ -268,10 +352,10 @@ export class QuotaService {
     if (profile?.authStatus !== 'authenticated') return this.getCachedOrUnavailable(userId);
     const scope = JSON.stringify([userId, profile.updatedAt]);
     const existing = this.inFlight.get(scope);
-    if (existing) return existing;
+    if (existing) return this.includeVerificationLink(await existing);
     const promise = this.doRefresh(userId, profile).finally(() => this.inFlight.delete(scope));
     this.inFlight.set(scope, promise);
-    return promise;
+    return this.includeVerificationLink(await promise);
   }
 
   private async runUsageCommand(
@@ -312,11 +396,16 @@ export class QuotaService {
       };
     }
 
-    const persistSnapshot = (snap: QuotaSnapshotRecord): QuotaSnapshotRecord => {
+    const persistSnapshot = (snap: QuotaSnapshotRecord, verificationUrl: string | null = null): QuotaSnapshotRecord => {
       if (this.shuttingDown) return { ...snap, status: 'unavailable', buckets: [], rawSummary: null };
       try {
         if (this.db.getAgyProfile(userId)?.updatedAt !== profile.updatedAt) return this.getCachedOrUnavailable(userId);
         this.db.saveQuotaSnapshot(snap);
+        for (const [id, entry] of this.verificationLinks) {
+          if (entry.fetchedAt + VERIFICATION_LINK_MAX_AGE_MS <= Date.now()) this.verificationLinks.delete(id);
+        }
+        if (verificationUrl) this.verificationLinks.set(userId, { url: verificationUrl, fetchedAt: snap.fetchedAt, profileVersion: profile.updatedAt });
+        else this.verificationLinks.delete(userId);
         this.hub.emitDurable({ userId, type: 'quota.updated', payload: { quota: snap } });
       } catch {
         // A closed DB cannot confirm that this is still the linked account.
@@ -326,6 +415,18 @@ export class QuotaService {
     };
 
     const now = Date.now();
+    const verificationSnapshot = (action: { kind: 'verify-account'; url: string | null }): QuotaSnapshotRecord =>
+      persistSnapshot({
+        userId, status: 'unavailable', buckets: [], rawSummary: null, errorMessage: VERIFICATION_NEEDED, fetchedAt: now,
+        accountAction: { kind: 'verify-account', url: null },
+      }, action.url);
+    const findVerification = (...outputs: unknown[]) => {
+      if (profile.authMethod !== 'oauth-personal') return undefined;
+      const actions = outputs
+        .filter((part): part is string => typeof part === 'string')
+        .map(parseQuotaAccountVerification).filter(action => action !== undefined);
+      return actions.find(action => action.url) ?? actions[0];
+    };
     let apiKey: string | null = null;
     try {
       const enc = this.db.getAgyEncryptedApiKey(userId);
@@ -352,8 +453,12 @@ export class QuotaService {
           'json',
         ]);
       } catch (firstErr) {
-        const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-        if (/unknown option|--output-format|invalid option/i.test(msg)) {
+        const cliError = firstErr as { stderr?: unknown; stdout?: unknown };
+        const msg = (firstErr instanceof Error ? firstErr.message : String(firstErr)).replace(/^Command failed:[^\r\n]*[\r\n]*/, '');
+        const action = findVerification(cliError?.stderr, cliError?.stdout, msg);
+        if (action) return verificationSnapshot(action);
+        const optionsError = (typeof cliError?.stderr === 'string' ? cliError.stderr.trim() : '') || msg;
+        if (/unknown option|invalid option|unrecognized (?:option|flag)|unknown flag/i.test(optionsError)) {
           result = await this.runUsageCommand(profile.profileDir, apiKey, ['-p', '/usage']);
         } else {
           throw firstErr;
@@ -362,11 +467,15 @@ export class QuotaService {
 
       const combinedText = result.stdout.trim() ? result.stdout : result.stderr;
       const parsed = parseUsageOutput(combinedText);
+      if (parsed.buckets.length === 0) {
+        const action = findVerification(result.stderr, result.stdout);
+        if (action) return verificationSnapshot(action);
+      }
       const snap: QuotaSnapshotRecord = {
         userId,
         status: parsed.buckets.length > 0 || parsed.rawSummary ? 'ok' : 'unavailable',
         buckets: parsed.buckets,
-        rawSummary: parsed.rawSummary ?? (result.stderr?.trim() || null),
+        rawSummary: redactVerificationLinks(parsed.rawSummary ?? (result.stderr?.trim() || null)),
         errorMessage:
           parsed.buckets.length === 0 && !parsed.rawSummary
             ? '取得不可（公式CLI出力に利用枠情報が含まれません）'
@@ -378,6 +487,8 @@ export class QuotaService {
       const errObj = err as { stderr?: unknown; stdout?: unknown; message?: unknown };
       const stderrText = typeof errObj?.stderr === 'string' ? stripAnsi(errObj.stderr).trim() : '';
       const rawMsg = err instanceof Error ? err.message : String(err);
+      const action = findVerification(errObj?.stderr, errObj?.stdout, rawMsg.replace(/^Command failed:[^\r\n]*[\r\n]*/, ''));
+      if (action) return verificationSnapshot(action);
       const cleanMsg = (stderrText || rawMsg.replace(/^Command failed:[^\n]*\n?/, '').trim() || rawMsg)
         .replace(/\s+/g, ' ')
         .trim();
@@ -386,7 +497,7 @@ export class QuotaService {
         status: 'unavailable',
         buckets: [],
         rawSummary: null,
-        errorMessage: `取得不可 (${cleanMsg.slice(0, 240)})`,
+        errorMessage: `取得不可 (${(redactVerificationLinks(cleanMsg) ?? '').slice(0, 240)})`,
         fetchedAt: now,
       };
       return persistSnapshot(snap);

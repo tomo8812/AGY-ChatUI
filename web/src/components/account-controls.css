@@ -34,6 +34,11 @@
 }
 .quota-unknown-note { margin: 0 0 6px; overflow-wrap: anywhere; }
 .quota-error { margin-bottom: 6px; }
+.quota-verification { display: grid; gap: 8px; }
+.quota-verification > p { margin: 0; }
+.quota-verification > .btn { justify-self: start; }
+.quota-verification-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+html[data-device-class='mobile-touch'] .quota-verification .btn { min-height: 44px; }
 .quota-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .account-eyebrow {

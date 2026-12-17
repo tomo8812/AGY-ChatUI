@@ -222,6 +222,7 @@ const LONG_MARKDOWN = [
 
 export interface MockApiOptions {
   authenticated?: boolean;
+  draftPreferences?: { theme?: 'light' | 'dark' | 'system'; defaultModelId?: string; defaultEffortValue?: string };
 }
 
 export async function installMockApi(page: Page, options: MockApiOptions = {}): Promise<void> {
@@ -294,6 +295,7 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}): 
           hapticFeedback: false,
           defaultModelId: 'gemini-2.5-pro',
           defaultEffortValue: 'medium',
+          ...options.draftPreferences,
           updatedAt: NOW,
         },
         loginFlow: {

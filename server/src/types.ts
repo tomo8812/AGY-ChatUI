@@ -369,6 +369,7 @@ export interface QuotaSnapshotRecord {
   rawSummary: string | null;
   errorMessage: string | null;
   fetchedAt: number;
+  accountAction?: { kind: 'verify-account'; url: string | null };
 }
 
 export interface UserPreferences {

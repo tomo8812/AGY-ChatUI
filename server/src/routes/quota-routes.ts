@@ -12,7 +12,7 @@ export async function registerQuotaRoutes(app: FastifyInstance, deps: QuotaRoute
   app.get('/api/quota', async (req, reply) => {
     const session = requireAuth(req, reply, db);
     if (!session) return;
-    return { quota: quotaService.getCachedOrUnavailable(session.user.id) };
+    return reply.header('Cache-Control', 'no-store').send({ quota: quotaService.getCachedOrUnavailable(session.user.id, true) });
   });
 
   app.post('/api/quota/refresh', async (req, reply) => {
@@ -32,6 +32,6 @@ export async function registerQuotaRoutes(app: FastifyInstance, deps: QuotaRoute
         ? Math.max(5_000, Math.min(15 * 60 * 1000, Math.round(rawMinAge)))
         : undefined;
     const quota = await quotaService.refreshOnDemand(session.user.id, { auto, minAgeMs });
-    return { quota };
+    return reply.header('Cache-Control', 'no-store').send({ quota });
   });
 }

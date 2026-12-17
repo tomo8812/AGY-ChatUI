@@ -646,9 +646,17 @@ export const App: React.FC = () => {
     setAgyProfile(profile);
   }, []);
 
-  const showQuota = useCallback((snapshot: QuotaSnapshotRecord | null) => {
+  const showQuota = useCallback((snapshot: QuotaSnapshotRecord | null, fromQuotaApi = false) => {
+    const prior = quotaRef.current;
     if (snapshot && (snapshot.userId !== userIdRef.current ||
-      (quotaRef.current?.fetchedAt ?? 0) > snapshot.fetchedAt)) return;
+      (prior?.fetchedAt ?? 0) > snapshot.fetchedAt)) return;
+    if (!fromQuotaApi && snapshot?.accountAction?.kind === 'verify-account') {
+      // Durable messages never grant an account-verification link. They can
+      // describe the same result as a direct, owner-scoped quota request.
+      const priorUrl = prior?.fetchedAt === snapshot.fetchedAt &&
+        prior?.accountAction?.kind === 'verify-account' ? prior.accountAction.url : null;
+      snapshot = { ...snapshot, accountAction: { kind: 'verify-account', url: priorUrl } };
+    }
     quotaRef.current = snapshot;
     setQuota(snapshot);
   }, []);
@@ -667,7 +675,7 @@ export const App: React.FC = () => {
     try {
       const res = await api.refreshQuota(auto, auto ? minAgeMs : undefined);
       if (!isCurrent()) return;
-      showQuota(res.quota);
+      showQuota(res.quota, true);
       setQuotaError(res.quota.status === 'ok' ? null : res.quota.errorMessage ?? '利用枠を確認できませんでした。');
     } catch {
       if (isCurrent()) {
@@ -717,7 +725,7 @@ export const App: React.FC = () => {
       chatsRes.chats.some(chat => chat.userId !== ownerId)) return;
     setChats(chatsRes.chats);
     setProjects(projRes.projects);
-    if (scope === quotaScopeRef.current) showQuota(quotaRes.quota);
+    if (scope === quotaScopeRef.current) showQuota(quotaRes.quota, true);
     if (
       agyAuthRef.current &&
       (!quotaRes.quota.fetchedAt || Date.now() - quotaRes.quota.fetchedAt >= 10_000)
