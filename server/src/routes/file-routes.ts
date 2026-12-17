@@ -8,6 +8,7 @@ import { resolveArtifactFile, resolveAuthorizedChatFileReference } from '../file
 import { listWorkspaceFiles, resolveContainedExistingPath, validateDeclaredFormatFilename } from '../files/workspace.js';
 import { HTML_SANDBOX_CSP, injectSandboxZoomBridge } from '../files/sandbox-bridge.js';
 import { validateSafeFilename } from '../rich/rich-validator.js';
+import { globalSkillRoot } from '../skills/global-skill-root.js';
 import type { ArtifactRecord } from '../types.js';
 import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
 
@@ -44,7 +45,9 @@ function resolveArtifactHostPath(
   if (!artifact.chatId) return null;
   const chat = deps.db.getChat(userId, artifact.chatId);
   if (!chat) return null;
-  return resolveArtifactFile(deps.db, chat, artifact, deps.config.builtinSkillsDir);
+  return resolveArtifactFile(deps.db, chat, artifact, {
+    builtinSkillsDir: deps.config.builtinSkillsDir, sharedSkillsDir: globalSkillRoot(deps.config),
+  });
 }
 
 function sendByteRangeOrFull(params: {
@@ -251,6 +254,7 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
         chatId,
         reference: body.data.reference,
         builtinSkillsDir: config.builtinSkillsDir,
+        sharedSkillsDir: globalSkillRoot(config),
       });
       if (!resolved) {
         return reply.code(404).send({ error: 'LINK_NOT_FOUND', message: '対象ファイルが見つからないか権限がありません。' });

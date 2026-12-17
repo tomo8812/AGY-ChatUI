@@ -1,41 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type {
-  ProjectRecord,
   SkillDetail,
-  SkillScope,
   SkillsListResponse,
   SkillSummary,
 } from '../types';
 import { invalidateSkillFileCache, makeSkillFileCacheKey, skillFileCache } from '../utils/viewerCache';
-import { CloseIcon, FileIcon, PlusIcon, SparklesIcon, TrashIcon } from './Icons';
-import { ModalDialog } from './ModalDialog';
+import { CloseIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
+import { SettingsCatalog } from './SettingsCatalog';
 import { ToggleSwitch } from './ToggleSwitch';
 
-interface SkillsModalProps {
-  activeChatId: string | null;
-  activeProjectId: string | null;
-  projects: ProjectRecord[];
-  lockedScope?: SkillScope;
-  embedded?: boolean;
-  onClose?: () => void;
-  onSkillsChanged?: () => void;
-  onInsertSlashCommand?: (slug: string) => void;
-}
-
-const SCOPE_LABELS: Record<SkillScope, string> = {
-  global: 'グローバル',
-  project: 'プロジェクト',
-  workspace: 'このチャット',
-};
-
-const MODAL_TITLES: Record<SkillScope, string> = {
-  global: 'スキル管理（グローバル）',
-  project: 'プロジェクトスキル',
-  workspace: 'このチャットのスキル',
-};
-
 const RESOURCE_FOLDERS = ['scripts', 'references', 'resources', 'assets'] as const;
+
+function formatFormScalar(value: string): string {
+  const text = value.trim();
+  if (!text || /[\n:#"']/.test(text) || /^[-?[\]{}&*!|>%@`]/.test(text) ||
+      /^(?:true|false|null|yes|no|on|off)$/i.test(text)) return JSON.stringify(text);
+  return text;
+}
 
 function buildRawSkillMd(fields: {
   name: string;
@@ -43,17 +25,26 @@ function buildRawSkillMd(fields: {
   description: string;
   instructions: string;
   disableModelInvocation: boolean;
-}): string {
+}, format = JSON.stringify): string {
   const fmLines = [
     '---',
-    `name: ${JSON.stringify(fields.name.trim() || fields.slug.trim() || 'skill-name')}`,
-    `description: ${JSON.stringify(fields.description.trim())}`,
+    `name: ${format(fields.name.trim() || fields.slug.trim() || 'skill-name')}`,
+    `description: ${format(fields.description.trim())}`,
   ];
   if (fields.disableModelInvocation) {
     fmLines.push('disable-model-invocation: true');
   }
   fmLines.push('---', '', fields.instructions.trim(), '');
   return fmLines.join('\n');
+}
+
+function canRoundTripForm(raw: string, fields: Parameters<typeof buildRawSkillMd>[0]): boolean {
+  const frontmatter = (source: string) =>
+    /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(source.replace(/\r\n/g, '\n'))?.[1];
+  const header = frontmatter(raw);
+  // Extra body whitespace does not make otherwise plain YAML unsafe to edit.
+  return header !== undefined && (header === frontmatter(buildRawSkillMd(fields)) ||
+    header === frontmatter(buildRawSkillMd(fields, formatFormScalar)));
 }
 
 function unquoteYamlScalar(rawVal: string): string {
@@ -110,21 +101,9 @@ function parseRawSkillMd(raw: string): {
   };
 }
 
-export const SkillsModal: React.FC<SkillsModalProps> = ({
-  activeChatId,
-  activeProjectId,
-  projects,
-  lockedScope,
-  embedded = false,
-  onClose,
-  onSkillsChanged,
-  onInsertSlashCommand,
-}) => {
-  const [scopeState, setScopeState] = useState<SkillScope>(lockedScope ?? 'global');
-  const scope = lockedScope ?? scopeState;
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(
-    activeProjectId || projects[0]?.id || ''
-  );
+export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => void }) {
+  const scope = 'global';
+  const [search, setSearch] = useState('');
   const [skillsData, setSkillsData] = useState<SkillsListResponse | null>(null);
   const [loadingList, setLoadingList] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -133,13 +112,12 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
-  // Mobile master/detail toggle
-  const [mobileShowEditor, setMobileShowEditor] = useState(false);
-
   // Selected or draft state
   const [editorMode, setEditorMode] = useState<'new' | 'edit' | 'idle'>('idle');
   const [selectedDetail, setSelectedDetail] = useState<SkillDetail | null>(null);
   const [rawMode, setRawMode] = useState(false);
+  const [editRevision, setEditRevision] = useState<string | undefined>();
+  const formSource = useRef('');
 
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
@@ -157,19 +135,11 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
   const [previewResource, setPreviewResource] = useState<{ relPath: string; content: string } | null>(null);
   const resourceInputRef = useRef<HTMLInputElement>(null);
 
-  const effectiveProjectId =
-    scope === 'project'
-      ? (lockedScope === 'project' ? activeProjectId : (selectedProjectId || activeProjectId || null))
-      : activeProjectId;
-
   const refreshSkills = useCallback(async () => {
     setLoadingList(true);
     setListError(null);
     try {
-      const res = await api.listSkills({
-        projectId: effectiveProjectId || activeProjectId || null,
-        chatId: activeChatId,
-      });
+      const res = await api.listSkills();
       setSkillsData(res);
       return res;
     } catch (err) {
@@ -178,7 +148,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     } finally {
       setLoadingList(false);
     }
-  }, [effectiveProjectId, activeProjectId, activeChatId]);
+  }, []);
 
   useEffect(() => {
     void refreshSkills();
@@ -186,12 +156,10 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
 
   const currentList: SkillSummary[] = useMemo(() => {
     if (!skillsData) return [];
-    const raw =
-      scope === 'global'
-        ? skillsData.global
-        : scope === 'project'
-          ? skillsData.project
-          : skillsData.workspace;
+    const query = search.trim().toLocaleLowerCase();
+    const raw = skillsData.global.filter(item =>
+      item.scope === scope && (!query || [item.name, item.slug].some(value => value?.toLocaleLowerCase().includes(query)))
+    );
     // Built-in skills always appear first, followed by custom skills below them
     return [...raw].sort((a, b) => {
       const aRank = a.origin === 'builtin' ? 0 : 1;
@@ -199,7 +167,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
       if (aRank !== bRank) return aRank - bRank;
       return a.slug.localeCompare(b.slug);
     });
-  }, [skillsData, scope]);
+  }, [skillsData, search]);
 
   const builtinList = useMemo(
     () => currentList.filter((item) => item.origin === 'builtin'),
@@ -218,6 +186,7 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setShowNewFileBox(false);
     setEditorMode('new');
     setRawMode(false);
+    formSource.current = '';
     setSlug('');
     setName('');
     setDescription('');
@@ -225,7 +194,6 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setDisableModelInvocation(false);
     setEnabled(true);
     setRawSkillMd('');
-    setMobileShowEditor(true);
   };
 
   const openSkillDetail = async (item: SkillSummary) => {
@@ -235,15 +203,14 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setShowNewFileBox(false);
     setLoadingDetail(true);
     setEditorMode('edit');
-    setMobileShowEditor(true);
+    setSelectedDetail(null);
     try {
       const res = await api.getSkill(item.scope, item.slug, {
         origin: item.origin,
-        projectId: item.projectId ?? effectiveProjectId,
-        chatId: item.chatId ?? activeChatId,
       });
       const d = res.skill;
       setSelectedDetail(d);
+      setEditRevision(d.revision);
       setSlug(d.slug);
       setName(d.name);
       setDescription(d.description);
@@ -251,7 +218,8 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
       setDisableModelInvocation(d.disableModelInvocation);
       setEnabled(d.enabled);
       setRawSkillMd(d.rawSkillMd);
-      setRawMode(false);
+      formSource.current = buildRawSkillMd(d);
+      setRawMode(d.origin !== 'builtin' && !canRoundTripForm(d.rawSkillMd, d));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'スキルの読込に失敗しました。');
     } finally {
@@ -260,6 +228,17 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
   };
 
   const isBuiltinReadOnly = editorMode === 'edit' && selectedDetail?.origin === 'builtin';
+  const parsedRaw = rawMode ? parseRawSkillMd(rawSkillMd) : null;
+  const rawFields = parsedRaw && {
+    slug,
+    name: parsedRaw.name ?? name,
+    description: parsedRaw.description ?? description,
+    instructions: parsedRaw.instructions,
+    disableModelInvocation: parsedRaw.disableModelInvocation ?? false,
+  };
+  // The structured form cannot represent comments, nested keys or multiline YAML.
+  // Stay in the lossless editor when they are present.
+  const canToggleEditor = isBuiltinReadOnly || !rawMode || (rawFields && canRoundTripForm(rawSkillMd, rawFields));
 
   const handleSaveSkill = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -267,23 +246,12 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setError(null);
     setStatusNote(null);
 
-    if (scope === 'project' && !effectiveProjectId) {
-      setError('保存先のプロジェクトを選択してください。');
-      return;
-    }
-    if (scope === 'workspace' && !activeChatId) {
-      setError('このチャット用スキルを保存するにはチャットを開いてください。');
-      return;
-    }
-
     setBusy(true);
     try {
       let saved: SkillDetail;
       if (editorMode === 'new') {
         const res = await api.createSkill({
           scope,
-          projectId: scope === 'project' ? effectiveProjectId : null,
-          chatId: scope === 'workspace' ? activeChatId : null,
           slug: slug.trim(),
           name: rawMode ? undefined : name.trim() || undefined,
           description: rawMode ? undefined : description.trim(),
@@ -298,15 +266,13 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
         const targetScope = selectedDetail?.scope ?? scope;
         const targetSlug = selectedDetail?.slug ?? slug.trim();
         const res = await api.saveSkill(targetScope, targetSlug, {
+          expectedRevision: editRevision,
           origin: selectedDetail?.origin,
-          projectId: targetScope === 'project' ? (selectedDetail?.projectId ?? effectiveProjectId) : null,
-          chatId: targetScope === 'workspace' ? (selectedDetail?.chatId ?? activeChatId) : null,
           name: rawMode ? undefined : name.trim() || undefined,
           description: rawMode ? undefined : description.trim(),
           instructions: rawMode ? undefined : instructions,
           rawSkillMd: rawMode ? rawSkillMd : undefined,
           disableModelInvocation: rawMode ? undefined : disableModelInvocation,
-          enabled,
         });
         saved = res.skill;
         setStatusNote(`スキル "/${saved.slug}" を保存しました。`);
@@ -315,11 +281,10 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
       invalidateSkillFileCache({
         scope: saved.scope,
         slug: `${saved.origin ?? 'custom'}:${saved.slug}`,
-        projectId: saved.projectId ?? (saved.scope === 'project' ? effectiveProjectId : null),
-        chatId: saved.chatId ?? (saved.scope === 'workspace' ? activeChatId : null),
       });
       setEditorMode('edit');
       setSelectedDetail(saved);
+      setEditRevision(saved.revision);
       setSlug(saved.slug);
       setName(saved.name);
       setDescription(saved.description);
@@ -327,8 +292,10 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
       setDisableModelInvocation(saved.disableModelInvocation);
       setEnabled(saved.enabled);
       setRawSkillMd(saved.rawSkillMd);
+      formSource.current = buildRawSkillMd(saved);
+      setRawMode(!canRoundTripForm(saved.rawSkillMd, saved));
       await refreshSkills();
-      onSkillsChanged?.();
+      onSkillsChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'スキルの保存に失敗しました。');
     } finally {
@@ -339,11 +306,10 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
   const handleToggleItem = async (item: SkillSummary, nextEnabled: boolean) => {
     setError(null);
     setStatusNote(null);
+    setBusy(true);
     try {
       const res = await api.toggleSkill(item.scope, item.slug, nextEnabled, {
-        origin: item.origin,
-        projectId: item.projectId ?? effectiveProjectId,
-        chatId: item.chatId ?? activeChatId,
+        origin: item.origin, expectedRevision: item.revision,
       });
       if (
         selectedDetail &&
@@ -352,12 +318,15 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
         selectedDetail.origin === item.origin
       ) {
         setSelectedDetail(res.skill);
+        if (editRevision === item.revision) setEditRevision(res.skill.revision);
         setEnabled(res.skill.enabled);
       }
       await refreshSkills();
-      onSkillsChanged?.();
+      onSkillsChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '有効/無効の切替に失敗しました。');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -370,22 +339,17 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setError(null);
     try {
       await api.deleteSkill(selectedDetail.scope, selectedDetail.slug, {
-        origin: selectedDetail.origin,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
+        origin: selectedDetail.origin, expectedRevision: editRevision,
       });
       invalidateSkillFileCache({
         scope: selectedDetail.scope,
         slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
       });
       setStatusNote(`スキル "/${selectedDetail.slug}" を削除しました。`);
       setSelectedDetail(null);
       setEditorMode('idle');
-      setMobileShowEditor(false);
       await refreshSkills();
-      onSkillsChanged?.();
+      onSkillsChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '削除に失敗しました。');
     } finally {
@@ -402,21 +366,18 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setError(null);
     try {
       const res = await api.uploadSkillFiles(selectedDetail.scope, selectedDetail.slug, fileList, {
-        origin: selectedDetail.origin,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
+        origin: selectedDetail.origin, expectedRevision: editRevision,
         folder: uploadFolder,
       });
       invalidateSkillFileCache({
         scope: selectedDetail.scope,
         slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
       });
       setSelectedDetail(res.skill);
+      setEditRevision(res.skill.revision);
       setStatusNote(`${fileList.length}件のリソースを追加しました。`);
       await refreshSkills();
-      onSkillsChanged?.();
+      onSkillsChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'ファイル追加に失敗しました。');
     } finally {
@@ -433,32 +394,27 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
       const res = await api.saveSkillTextFile(selectedDetail.scope, selectedDetail.slug, {
         relPath: targetRelPath,
         content: newFileContent,
-        origin: selectedDetail.origin,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
+        origin: selectedDetail.origin, expectedRevision: editRevision,
       });
       const cacheKey = makeSkillFileCacheKey({
         scope: selectedDetail.scope,
         slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
         relPath: targetRelPath,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
       });
       invalidateSkillFileCache({
         scope: selectedDetail.scope,
         slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
         relPath: targetRelPath,
       });
       skillFileCache.set(cacheKey, { relPath: targetRelPath, content: newFileContent });
       setSelectedDetail(res.skill);
+      setEditRevision(res.skill.revision);
       setPreviewResource({ relPath: targetRelPath, content: newFileContent });
       setNewFileRelPath('');
       setNewFileContent('');
       setShowNewFileBox(false);
       await refreshSkills();
-      onSkillsChanged?.();
+      onSkillsChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'ファイル保存に失敗しました。');
     } finally {
@@ -473,8 +429,6 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
       scope: selectedDetail.scope,
       slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
       relPath,
-      projectId: selectedDetail.projectId ?? effectiveProjectId,
-      chatId: selectedDetail.chatId ?? activeChatId,
     });
     const cached = skillFileCache.get(cacheKey);
     if (cached) {
@@ -484,8 +438,6 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     try {
       const res = await api.readSkillFile(selectedDetail.scope, selectedDetail.slug, relPath, {
         origin: selectedDetail.origin,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
       });
       skillFileCache.set(cacheKey, res);
       setPreviewResource(res);
@@ -501,21 +453,18 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     setError(null);
     try {
       const res = await api.deleteSkillFile(selectedDetail.scope, selectedDetail.slug, relPath, {
-        origin: selectedDetail.origin,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
+        origin: selectedDetail.origin, expectedRevision: editRevision,
       });
       invalidateSkillFileCache({
         scope: selectedDetail.scope,
         slug: `${selectedDetail.origin ?? 'custom'}:${selectedDetail.slug}`,
-        projectId: selectedDetail.projectId ?? effectiveProjectId,
-        chatId: selectedDetail.chatId ?? activeChatId,
         relPath,
       });
       setSelectedDetail(res.skill);
+      setEditRevision(res.skill.revision);
       if (previewResource?.relPath === relPath) setPreviewResource(null);
       await refreshSkills();
-      onSkillsChanged?.();
+      onSkillsChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'ファイル削除に失敗しました。');
     } finally {
@@ -523,556 +472,325 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
     }
   };
 
-  const scopeHint =
-    scope === 'global'
-      ? 'すべてのチャットで利用可能'
-      : scope === 'project'
-        ? '選択中のプロジェクト内で利用可能'
-        : 'このチャットのみで利用可能';
-
-  const canUseCurrentScope =
-    scope === 'global' ||
-    (scope === 'project' && Boolean(effectiveProjectId)) ||
-    (scope === 'workspace' && Boolean(activeChatId));
-
-  const renderSkillCard = (item: SkillSummary) => {
-    const isSelected =
-      editorMode === 'edit' &&
-      selectedDetail?.slug === item.slug &&
-      selectedDetail?.scope === item.scope &&
-      selectedDetail?.origin === item.origin;
-    const skillLabel = item.name || item.slug;
+  const row = (item: SkillSummary) => {
+    const label = item.name || item.slug;
     return (
-      <div
-        key={`${item.scope}:${item.origin ?? 'custom'}:${item.slug}`}
-        className={`skill-list-card ${isSelected ? 'active' : ''} ${!item.enabled ? 'is-disabled' : ''}`}
-      >
-        <div className="skill-list-card-top">
-          <button
-            type="button"
-            className="skill-list-card-btn"
-            aria-current={isSelected ? 'true' : undefined}
-            onClick={() => void openSkillDetail(item)}
-          >
-            <div className="skill-list-card-title">
-              <span className="skill-slug-pill">/{item.slug}</span>
-              <span className={`skill-tag ${item.origin === 'builtin' ? 'builtin' : 'custom'}`}>
-                {item.origin === 'builtin' ? 'Built-in' : 'Custom'}
-              </span>
-              {item.storageKind === 'legacy' && (
-                <span className="skill-tag legacy">legacy</span>
-              )}
-              {item.disableModelInvocation && (
-                <span className="skill-tag">手動のみ</span>
-              )}
-            </div>
-            {item.name && item.name !== item.slug && (
-              <div className="skill-list-name truncate">{item.name}</div>
-            )}
-            <div className="skill-list-desc">{item.description || '（説明なし）'}</div>
-            {item.resourceCount > 0 && (
-              <div className="muted-xs">同梱ファイル {item.resourceCount}件</div>
-            )}
-          </button>
-          {item.origin !== 'builtin' && (
-            <div className="skill-list-card-toggle">
-              <ToggleSwitch
-                checked={item.enabled}
-                label=""
-                ariaLabel={`スキル「${skillLabel}」を有効にする`}
-                onChange={(next) => void handleToggleItem(item, next)}
-              />
-            </div>
-          )}
-        </div>
+      <div className="catalog-item" key={`${item.origin}:${item.slug}`}>
+        <button type="button" disabled={busy} onClick={() => void openSkillDetail(item)}>
+          <span className="truncate">{label}</span>
+        </button>
+        {item.origin !== 'builtin' &&
+          <ToggleSwitch checked={item.enabled} label="" disabled={busy}
+            ariaLabel={`スキル「${label}」を有効にする`} onChange={next => void handleToggleItem(item, next)} />}
       </div>
     );
   };
 
-  const modalTitle = lockedScope ? MODAL_TITLES[lockedScope] : 'スキル管理';
-
-  const content = (
-    <>
-        {!embedded && (
-          <div className="modal-head">
+  return (
+    <SettingsCatalog
+      search={search} onSearch={setSearch} searchLabel="スキルを検索"
+      busy={busy || loadingDetail} error={error} notice={statusNote}
+      onBack={() => {
+        setError(null);
+        setStatusNote(null);
+        setEditorMode('idle');
+        setSelectedDetail(null);
+        setPreviewResource(null);
+        setNewFileRelPath('');
+        setNewFileContent('');
+      }}
+      actions={<button type="button" className="btn btn-primary btn-sm" disabled={busy}
+        onClick={openNewDraft} aria-label="新規スキルを作成"><PlusIcon size={15} />作成</button>}
+      list={loadingList ? <p role="status">読み込み中…</p> : listError ? (
+        <div className="error-box" role="alert">
+          {listError}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshSkills()}>再読み込み</button>
+        </div>
+      ) : currentList.length ? (
+        <>
+          {customList.length > 0 && <section aria-label="追加したスキル">{customList.map(row)}</section>}
+          {builtinList.length > 0 && (
+            <section aria-label="内蔵スキル"><h4 className="catalog-subtitle">内蔵</h4>{builtinList.map(row)}</section>
+          )}
+        </>
+      ) : <p className="muted-sm">{search.trim() ? '一致するスキルはありません' : 'スキルはありません'}</p>}
+      editor={editorMode === 'idle' ? null : loadingDetail || (editorMode === 'edit' && !selectedDetail) ? (
+        <div role="status">{loadingDetail ? '読み込み中…' : null}</div>
+      ) : (
+        <form onSubmit={handleSaveSkill} className="stack-gap">
+          <div className="row-between">
             <div className="row-actions">
-              <SparklesIcon size={17} />
-              <h3>{modalTitle}</h3>
+              <strong>
+                {editorMode === 'new'
+                  ? '新規スキル作成'
+                  : isBuiltinReadOnly
+                    ? `内蔵・読み取り専用：${slug}`
+                    : `${slug}`}
+              </strong>
             </div>
-            {onClose && (
-              <button type="button" className="icon-btn" onClick={onClose} aria-label="閉じる">
-                <CloseIcon size={18} />
-              </button>
-            )}
+            <div className="row-actions">
+              {canToggleEditor && <button
+                type="button"
+                className={`chip-btn ${rawMode ? 'active' : ''}`}
+                onClick={() => {
+                  if (isBuiltinReadOnly) {
+                    setRawMode((v) => !v);
+                    return;
+                  }
+                  if (!rawMode) {
+                    const next = buildRawSkillMd({ slug, name, description, instructions, disableModelInvocation });
+                    if (next !== formSource.current) setRawSkillMd(next);
+                    setRawMode(true);
+                  } else if (rawFields) {
+                    setName(rawFields.name);
+                    setDescription(rawFields.description);
+                    setDisableModelInvocation(rawFields.disableModelInvocation);
+                    setInstructions(rawFields.instructions);
+                    formSource.current = buildRawSkillMd(rawFields);
+                    setRawMode(false);
+                  }
+                }}
+              >
+                {isBuiltinReadOnly
+                  ? (rawMode ? '詳細表示' : 'SKILL.md 原文')
+                  : (rawMode ? 'フォーム編集へ' : '直接編集')}
+              </button>}
+            </div>
           </div>
-        )}
 
-        {!lockedScope && (
-          <div className="skills-scope-bar">
-            <div className="segmented-tabs" role="tablist" aria-label="スキル適用範囲">
-              {(['global', 'project', 'workspace'] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  role="tab"
-                  aria-selected={scope === s}
-                  className={scope === s ? 'seg-btn active' : 'seg-btn'}
-                  onClick={() => {
-                    setScopeState(s);
-                    setEditorMode('idle');
-                    setSelectedDetail(null);
-                    setMobileShowEditor(false);
-                    setError(null);
-                    setStatusNote(null);
-                  }}
-                >
-                  {SCOPE_LABELS[s]}
-                </button>
-              ))}
-            </div>
+          {editorMode === 'new' && (
+            <label className="field">
+              <span>コマンド名（半角英小文字・数字・ハイフン）</span>
+              <input
+                type="text"
+                value={slug}
+                onChange={(e) => setSlug(e.target.value)}
+                placeholder="例: code-review / daily-report"
+                required
+              />
+            </label>
+          )}
 
-            {scope === 'project' && (
-              <div className="skills-project-picker">
-                <label htmlFor="skills-project-select" className="muted-xs">対象プロジェクト:</label>
-                {projects.length === 0 ? (
-                  <span className="muted-xs">プロジェクトがまだありません</span>
-                ) : (
-                  <select
-                    id="skills-project-select"
-                    className="compact-select skills-project-select"
-                    value={selectedProjectId}
-                    onChange={(e) => {
-                      setSelectedProjectId(e.target.value);
-                      setEditorMode('idle');
-                      setSelectedDetail(null);
-                      setMobileShowEditor(false);
-                    }}
+          {rawMode ? (
+            <label className="field">
+              <span>スキル定義</span>
+              <textarea
+                rows={13}
+                className="mono-textarea"
+                value={rawSkillMd}
+                readOnly={isBuiltinReadOnly}
+                onChange={isBuiltinReadOnly ? undefined : (e) => setRawSkillMd(e.target.value)}
+                placeholder={`---\nname: code-review\ndescription: いつ・何に使うかを記述（必須）\n---\n\n# 指示内容\nここに詳細な手順を書きます。`}
+                required={!isBuiltinReadOnly}
+              />
+            </label>
+          ) : (
+            <>
+              <label className="field">
+                <span>表示名（任意）</span>
+                <input
+                  type="text"
+                  value={name}
+                  readOnly={isBuiltinReadOnly}
+                  onChange={isBuiltinReadOnly ? undefined : (e) => setName(e.target.value)}
+                  placeholder="例: コードレビュー"
+                />
+              </label>
+
+              <label className="field">
+                <span>説明（必須）</span>
+                <input
+                  type="text"
+                  value={description}
+                  readOnly={isBuiltinReadOnly}
+                  onChange={isBuiltinReadOnly ? undefined : (e) => setDescription(e.target.value)}
+                  placeholder="例: コードやPRをレビューするときに使う"
+                  required={!isBuiltinReadOnly}
+                />
+              </label>
+
+              <label className="field">
+                <span>指示内容</span>
+                <textarea
+                  rows={8}
+                  value={instructions}
+                  readOnly={isBuiltinReadOnly}
+                  onChange={isBuiltinReadOnly ? undefined : (e) => setInstructions(e.target.value)}
+                  placeholder="従わせたいルール・手順・出力形式などを記述してください。"
+                />
+              </label>
+
+              <ToggleSwitch
+                checked={disableModelInvocation}
+                disabled={isBuiltinReadOnly || busy}
+                label="手動で選択したときのみ実行"
+                onChange={(next) => {
+                  if (!isBuiltinReadOnly) setDisableModelInvocation(next);
+                }}
+              />
+            </>
+          )}
+
+          {!isBuiltinReadOnly && editorMode === 'new' && (
+            <ToggleSwitch
+              checked={enabled}
+              disabled={busy}
+              label="有効"
+              onChange={setEnabled}
+            />
+          )}
+
+          {!isBuiltinReadOnly && (
+            <div className="row-between">
+              <div>
+                {editorMode === 'edit' && (
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline btn-sm"
+                    disabled={busy}
+                    onClick={() => void handleDeleteSkill()}
                   >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                    <TrashIcon size={14} /> 削除
+                  </button>
                 )}
               </div>
-            )}
-
-            <div className="muted-xs">{scopeHint}</div>
-          </div>
-        )}
-
-        <div className={`skills-workspace ${embedded ? 'is-embedded' : ''} ${mobileShowEditor ? 'show-editor' : 'show-list'}`}>
-          {/* Left pane: Skill list */}
-          <div className="skills-list-pane">
-            <div className="skills-list-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm btn-block"
-                disabled={!canUseCurrentScope}
-                onClick={openNewDraft}
-              >
-                <PlusIcon size={14} /> 新規スキルを作成
+              <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                {busy ? '保存中...' : editorMode === 'new' ? '全員用に作成' : '変更を保存'}
               </button>
             </div>
+          )}
 
-            {!canUseCurrentScope ? (
-              <div className="empty-box muted-sm" style={{ margin: 12 }}>
-                {scope === 'project'
-                  ? '先にサイドバーからプロジェクトを作成してください。'
-                  : 'このチャット用のスキルを作成するには、まずチャットを開くかメッセージを送信してください。'}
-              </div>
-            ) : loadingList ? (
-              <div className="muted-sm" style={{ padding: 14 }}>読込中...</div>
-            ) : (
-              <div className="skills-list-scroll">
-                {listError && (
-                  <div className="error-box" role="alert" style={{ marginBottom: 12 }}>
-                    <div>{listError}</div>
+          {editorMode === 'edit' && selectedDetail && (
+            <section className="settings-section" style={{ marginTop: 4 }}>
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <div>
+                  <h4>添付ファイル・資料</h4>
+                </div>
+                {!isBuiltinReadOnly && (
+                  <div className="row-actions">
+                    <select
+                      className="compact-select" aria-label="保存先フォルダ"
+                      value={uploadFolder}
+                      onChange={(e) => setUploadFolder(e.target.value as (typeof RESOURCE_FOLDERS)[number])}
+                    >
+                      {RESOURCE_FOLDERS.map((f) => (
+                        <option key={f} value={f}>{f}/</option>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       className="btn btn-secondary btn-xs"
-                      style={{ marginTop: 8 }}
-                      onClick={() => void refreshSkills()}
+                      disabled={busy}
+                      onClick={() => resourceInputRef.current?.click()}
                     >
-                      再読み込み
+                      <PlusIcon size={13} /> ファイル添付
                     </button>
-                  </div>
-                )}
-                {!listError && currentList.length === 0 ? (
-                  <div className="empty-box muted-xs" style={{ marginBottom: 12 }}>
-                    このスコープにスキルはまだありません
-                  </div>
-                ) : currentList.length > 0 ? (
-                  <div className="skills-items">
-                    {builtinList.length > 0 && (
-                      <>
-                        {customList.length > 0 && (
-                          <div className="skills-group-heading">Built-in ({builtinList.length})</div>
-                        )}
-                        {builtinList.map(renderSkillCard)}
-                      </>
-                    )}
-                    {customList.length > 0 && (
-                      <>
-                        {builtinList.length > 0 && (
-                          <div className="skills-group-heading">Custom ({customList.length})</div>
-                        )}
-                        {customList.map(renderSkillCard)}
-                      </>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </div>
-
-          {/* Right pane: Editor */}
-          <div className="skills-editor-pane">
-            {mobileShowEditor && (
-              <div className="skills-mobile-back">
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-xs"
-                  onClick={() => setMobileShowEditor(false)}
-                >
-                  ← スキル一覧に戻る
-                </button>
-              </div>
-            )}
-
-            {error && <div className="error-box" role="alert" style={{ marginBottom: 10 }}>{error}</div>}
-            {statusNote && <div className="success-box" role="status" style={{ marginBottom: 10 }}>{statusNote}</div>}
-
-            {editorMode === 'idle' ? (
-              <div className="skills-editor-empty">
-                <SparklesIcon size={28} />
-                <div style={{ fontWeight: 600, marginTop: 6 }}>スキルを選択または新規作成</div>
-                <p className="muted-sm" style={{ maxWidth: 420 }}>
-                  有効なスキルはチャット欄で <code>/</code> から呼び出せます。
-                </p>
-              </div>
-            ) : loadingDetail ? (
-              <div className="muted-sm" style={{ padding: 20 }}>スキル詳細を読込中...</div>
-            ) : (
-              <form onSubmit={handleSaveSkill} className="stack-gap">
-                <div className="row-between">
-                  <div className="row-actions">
-                    <strong>
-                      {editorMode === 'new'
-                        ? '新規スキル作成'
-                        : isBuiltinReadOnly
-                          ? `Built-in: /${slug}`
-                          : `編集: /${slug}`}
-                    </strong>
-                    {editorMode === 'edit' && selectedDetail && (
-                      <span className={`skill-tag ${selectedDetail.origin === 'builtin' ? 'builtin' : 'custom'}`}>
-                        {selectedDetail.origin === 'builtin' ? 'Built-in' : 'Custom'}
-                      </span>
-                    )}
-                    {editorMode === 'edit' && enabled && onInsertSlashCommand && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-xs"
-                        onClick={() => {
-                          onInsertSlashCommand(slug);
-                          onClose?.();
-                        }}
-                      >
-                        チャットに入力 (/{slug})
-                      </button>
-                    )}
-                  </div>
-                  <div className="row-actions">
                     <button
                       type="button"
-                      className={`chip-btn ${rawMode ? 'active' : ''}`}
+                      className="btn btn-secondary btn-xs"
                       onClick={() => {
-                        if (isBuiltinReadOnly) {
-                          setRawMode((v) => !v);
-                          return;
-                        }
-                        if (!rawMode) {
-                          setRawSkillMd(
-                            buildRawSkillMd({
-                              name,
-                              slug,
-                              description,
-                              instructions,
-                              disableModelInvocation,
-                            })
-                          );
-                          setRawMode(true);
-                        } else {
-                          const parsed = parseRawSkillMd(rawSkillMd);
-                          if (parsed.name !== undefined) setName(parsed.name);
-                          if (parsed.description !== undefined) setDescription(parsed.description);
-                          if (parsed.disableModelInvocation !== undefined) {
-                            setDisableModelInvocation(parsed.disableModelInvocation);
-                          }
-                          setInstructions(parsed.instructions);
-                          setRawMode(false);
-                        }
+                        setShowNewFileBox((v) => !v);
+                        if (!newFileRelPath) setNewFileRelPath(`${uploadFolder}/note.md`);
                       }}
                     >
-                      {isBuiltinReadOnly
-                        ? (rawMode ? '詳細表示' : 'SKILL.md 原文')
-                        : (rawMode ? 'フォーム編集へ' : '直接編集')}
+                      新規テキスト
+                    </button>
+                    <input
+                      ref={resourceInputRef}
+                      type="file"
+                      multiple
+                      hidden
+                      onChange={handleUploadResource}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {!isBuiltinReadOnly && showNewFileBox && (
+                <div className="skill-new-file-box">
+                  <input
+                    type="text"
+                    value={newFileRelPath}
+                    onChange={(e) => setNewFileRelPath(e.target.value)}
+                    placeholder="例: scripts/lint.sh または references/style.md"
+                  />
+                  <textarea
+                    rows={4}
+                    className="mono-textarea"
+                    value={newFileContent}
+                    onChange={(e) => setNewFileContent(e.target.value)}
+                    placeholder="ファイル内容を入力..."
+                  />
+                  <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => setShowNewFileBox(false)}
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      disabled={busy || !newFileRelPath.trim()}
+                      onClick={() => void handleCreateTextResource()}
+                    >
+                      保存
                     </button>
                   </div>
                 </div>
+              )}
 
-                {isBuiltinReadOnly && (
-                  <div className="skill-readonly-notice" role="note">
-                    このスキルは内蔵です。常に利用でき、定義と同梱ファイルを閲覧できます。編集・削除・無効化はできません。
-                  </div>
-                )}
-
-                {editorMode === 'new' && (
-                  <label className="field">
-                    <span>コマンド名（半角英小文字・数字・ハイフン）</span>
-                    <input
-                      type="text"
-                      value={slug}
-                      onChange={(e) => setSlug(e.target.value)}
-                      placeholder="例: code-review / daily-report"
-                      required
-                    />
-                  </label>
-                )}
-
-                {rawMode ? (
-                  <label className="field">
-                    <span>スキル定義</span>
-                    <textarea
-                      rows={13}
-                      className="mono-textarea"
-                      value={rawSkillMd}
-                      readOnly={isBuiltinReadOnly}
-                      onChange={isBuiltinReadOnly ? undefined : (e) => setRawSkillMd(e.target.value)}
-                      placeholder={`---\nname: code-review\ndescription: いつ・何に使うかを記述（必須）\n---\n\n# 指示内容\nここに詳細な手順を書きます。`}
-                      required={!isBuiltinReadOnly}
-                    />
-                  </label>
-                ) : (
-                  <>
-                    <label className="field">
-                      <span>表示名（任意）</span>
-                      <input
-                        type="text"
-                        value={name}
-                        readOnly={isBuiltinReadOnly}
-                        onChange={isBuiltinReadOnly ? undefined : (e) => setName(e.target.value)}
-                        placeholder="例: コードレビュー"
-                      />
-                    </label>
-
-                    <label className="field">
-                      <span>説明（必須）</span>
-                      <input
-                        type="text"
-                        value={description}
-                        readOnly={isBuiltinReadOnly}
-                        onChange={isBuiltinReadOnly ? undefined : (e) => setDescription(e.target.value)}
-                        placeholder="例: コードやPRをレビューするときに使う"
-                        required={!isBuiltinReadOnly}
-                      />
-                    </label>
-
-                    <label className="field">
-                      <span>指示内容</span>
-                      <textarea
-                        rows={8}
-                        value={instructions}
-                        readOnly={isBuiltinReadOnly}
-                        onChange={isBuiltinReadOnly ? undefined : (e) => setInstructions(e.target.value)}
-                        placeholder="従わせたいルール・手順・出力形式などを記述してください。"
-                      />
-                    </label>
-
-                    <ToggleSwitch
-                      checked={disableModelInvocation}
-                      disabled={isBuiltinReadOnly || busy}
-                      label="/コマンド指定時のみ実行（自動呼び出ししない）"
-                      onChange={(next) => {
-                        if (!isBuiltinReadOnly) setDisableModelInvocation(next);
-                      }}
-                    />
-                  </>
-                )}
-
-                {!isBuiltinReadOnly && (
-                  <ToggleSwitch
-                    checked={enabled}
-                    disabled={busy}
-                    label="このスキルを有効にする"
-                    onChange={setEnabled}
-                  />
-                )}
-
-                {!isBuiltinReadOnly && (
-                  <div className="row-between">
-                    <div>
-                      {editorMode === 'edit' && (
+              {selectedDetail.resources.length === 0 ? (
+                <div className="empty-box muted-xs">同梱ファイルはありません</div>
+              ) : (
+                <div className="project-files-list">
+                  {selectedDetail.resources.map((rf) => (
+                    <div key={rf.relPath} className="project-file-row">
+                      <button
+                        type="button"
+                        className="skill-resource-link"
+                        onClick={() => void handleReadResource(rf.relPath)}
+                      >
+                        <FileIcon size={14} />
+                        <span>{rf.relPath}</span>
+                        <span className="muted-xs">({rf.sizeBytes} B)</span>
+                      </button>
+                      {!isBuiltinReadOnly && (
                         <button
                           type="button"
-                          className="btn btn-danger-outline btn-sm"
-                          disabled={busy}
-                          onClick={() => void handleDeleteSkill()}
+                          className="icon-btn-sm danger"
+                          title="削除"
+                          onClick={() => void handleDeleteResource(rf.relPath)}
                         >
-                          <TrashIcon size={14} /> 削除
+                          <TrashIcon size={13} />
                         </button>
                       )}
                     </div>
-                    <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-                      {busy ? '保存中...' : editorMode === 'new' ? 'スキルを作成' : '変更を保存'}
+                  ))}
+                </div>
+              )}
+
+              {previewResource && (
+                <div className="skill-resource-preview">
+                  <div className="row-between" style={{ marginBottom: 6 }}>
+                    <strong className="muted-xs">{previewResource.relPath}</strong>
+                    <button
+                      type="button"
+                      className="icon-btn-sm"
+                      onClick={() => setPreviewResource(null)}
+                      aria-label="閉じる"
+                    >
+                      <CloseIcon size={13} />
                     </button>
                   </div>
-                )}
-
-                {editorMode === 'edit' && selectedDetail && (
-                  <section className="settings-section" style={{ marginTop: 4 }}>
-                    <div className="row-between" style={{ marginBottom: 8 }}>
-                      <div>
-                        <h4>添付ファイル・資料</h4>
-                      </div>
-                      {!isBuiltinReadOnly && (
-                        <div className="row-actions">
-                          <select
-                            className="compact-select"
-                            value={uploadFolder}
-                            onChange={(e) => setUploadFolder(e.target.value as (typeof RESOURCE_FOLDERS)[number])}
-                          >
-                            {RESOURCE_FOLDERS.map((f) => (
-                              <option key={f} value={f}>{f}/</option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-xs"
-                            disabled={busy}
-                            onClick={() => resourceInputRef.current?.click()}
-                          >
-                            <PlusIcon size={13} /> ファイル添付
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-xs"
-                            onClick={() => {
-                              setShowNewFileBox((v) => !v);
-                              if (!newFileRelPath) setNewFileRelPath(`${uploadFolder}/note.md`);
-                            }}
-                          >
-                            新規テキスト
-                          </button>
-                          <input
-                            ref={resourceInputRef}
-                            type="file"
-                            multiple
-                            hidden
-                            onChange={handleUploadResource}
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {!isBuiltinReadOnly && showNewFileBox && (
-                      <div className="skill-new-file-box">
-                        <input
-                          type="text"
-                          value={newFileRelPath}
-                          onChange={(e) => setNewFileRelPath(e.target.value)}
-                          placeholder="例: scripts/lint.sh または references/style.md"
-                        />
-                        <textarea
-                          rows={4}
-                          className="mono-textarea"
-                          value={newFileContent}
-                          onChange={(e) => setNewFileContent(e.target.value)}
-                          placeholder="ファイル内容を入力..."
-                        />
-                        <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-xs"
-                            onClick={() => setShowNewFileBox(false)}
-                          >
-                            キャンセル
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-xs"
-                            disabled={busy || !newFileRelPath.trim()}
-                            onClick={() => void handleCreateTextResource()}
-                          >
-                            保存
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {selectedDetail.resources.length === 0 ? (
-                      <div className="empty-box muted-xs">同梱ファイルはありません</div>
-                    ) : (
-                      <div className="project-files-list">
-                        {selectedDetail.resources.map((rf) => (
-                          <div key={rf.relPath} className="project-file-row">
-                            <button
-                              type="button"
-                              className="skill-resource-link"
-                              onClick={() => void handleReadResource(rf.relPath)}
-                            >
-                              <FileIcon size={14} />
-                              <span>{rf.relPath}</span>
-                              <span className="muted-xs">({rf.sizeBytes} B)</span>
-                            </button>
-                            {!isBuiltinReadOnly && (
-                              <button
-                                type="button"
-                                className="icon-btn-sm danger"
-                                title="削除"
-                                onClick={() => void handleDeleteResource(rf.relPath)}
-                              >
-                                <TrashIcon size={13} />
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {previewResource && (
-                      <div className="skill-resource-preview">
-                        <div className="row-between" style={{ marginBottom: 6 }}>
-                          <strong className="muted-xs">{previewResource.relPath}</strong>
-                          <button
-                            type="button"
-                            className="icon-btn-sm"
-                            onClick={() => setPreviewResource(null)}
-                            aria-label="閉じる"
-                          >
-                            <CloseIcon size={13} />
-                          </button>
-                        </div>
-                        <pre className="cli-log-box">{previewResource.content}</pre>
-                      </div>
-                    )}
-                  </section>
-                )}
-              </form>
-            )}
-          </div>
-        </div>
-    </>
+                  <pre className="cli-log-box">{previewResource.content}</pre>
+                </div>
+              )}
+            </section>
+          )}
+        </form>
+      )}
+    />
   );
-
-  if (embedded) {
-    return content;
-  }
-
-  return (
-    <ModalDialog label={modalTitle} size="modal-xl" onClose={onClose ?? (() => {})}>
-      {content}
-    </ModalDialog>
-  );
-};
+}

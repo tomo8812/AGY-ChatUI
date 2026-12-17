@@ -14,6 +14,7 @@ import type { AppConfig } from '../src/config.js';
 import { BUILTIN_ARTIFACT_MCP_NAME } from '../src/mcp/builtin-artifact-mcp.js';
 import { buildBuiltinUiRulesMarkdown, BUILTIN_UI_RULE_FILENAME } from '../src/rich/builtin-ui-rules.js';
 import { computeSkillDirectoryDigest, writeProfileDisabledBuiltins } from '../src/skills/builtin-skills.js';
+import { globalSkillRoot } from '../src/skills/global-skill-root.js';
 import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -27,7 +28,7 @@ afterEach(async () => {
 });
 
 describe('Transparent Delivery & User Request Preservation', () => {
-  it('exposes built-in, custom global, project, and workspace same-name skills plus updated rules inside real bwrap and per-chat HOME', () => {
+  it('exposes packaged and global custom skills without projecting legacy project skills, preserving workspace and updated rules', () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-transparent-bwrap-'));
     cleanups.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
@@ -36,6 +37,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     const workspaceDir = path.join(tmpRoot, 'workspaces', 'chat-1');
     const builtinSkillsDir = path.join(tmpRoot, 'builtin-skills');
     const projectSkillsDir = path.join(tmpRoot, 'projects', 'p1', 'skills');
+    const sharedSkillsDir = globalSkillRoot({ dataRoot: tmpRoot });
 
     // Seed built-in skill `xlsx` v1
     fs.mkdirSync(path.join(builtinSkillsDir, 'xlsx'), { recursive: true });
@@ -46,9 +48,9 @@ describe('Transparent Delivery & User Request Preservation', () => {
     );
 
     // Seed same-name custom global skill `xlsx`
-    fs.mkdirSync(path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx'), { recursive: true });
+    fs.mkdirSync(path.join(sharedSkillsDir, 'xlsx'), { recursive: true });
     fs.writeFileSync(
-      path.join(profileDir, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'),
+      path.join(sharedSkillsDir, 'xlsx', 'SKILL.md'),
       '---\nname: "XLSX Custom"\ndescription: "Custom global xlsx"\n---\nCUSTOM_GLOBAL_XLSX\n',
       'utf8',
     );
@@ -61,7 +63,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
       'utf8',
     );
 
-    // Seed same-name project skill `deploy` and workspace skill `deploy`
+    // Seed old project registration and ordinary owner workspace files with the same slug.
     fs.mkdirSync(path.join(projectSkillsDir, 'deploy'), { recursive: true });
     fs.writeFileSync(
       path.join(projectSkillsDir, 'deploy', 'SKILL.md'),
@@ -75,15 +77,23 @@ describe('Transparent Delivery & User Request Preservation', () => {
       'utf8',
     );
 
-    // 1. Per-chat HOME exposes all four skills in their separate native discovery roots without overwriting any original
-    const chatHome = ensurePerChatHomeDir(profileDir, workspaceDir, builtinSkillsDir, projectSkillsDir);
+    // Simulate a stale projection left by a prior version, not a second source of global skills.
+    const oldProjection = path.join(profileDir, '.chat-homes', 'chat-1', '.gemini', 'skills');
+    fs.mkdirSync(oldProjection, { recursive: true });
+    fs.symlinkSync(path.join(projectSkillsDir, 'deploy'), path.join(oldProjection, 'deploy'));
+
+    // Per-chat HOME exposes only packaged and global managed skills without changing originals.
+    const chatHome = ensurePerChatHomeDir(profileDir, workspaceDir, builtinSkillsDir, sharedSkillsDir);
     expect(fs.readFileSync(path.join(chatHome, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain(
       'BUILTIN_XLSX_V1',
     );
     expect(
       fs.readFileSync(path.join(chatHome, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md'), 'utf8'),
     ).toContain('CUSTOM_GLOBAL_XLSX');
-    expect(fs.readFileSync(path.join(chatHome, '.gemini', 'skills', 'deploy', 'SKILL.md'), 'utf8')).toContain(
+    // Runtime setup is not a provenance-aware cleanup. Only the one-time
+    // migration may unlink a confirmed retired projection.
+    expect(fs.readlinkSync(path.join(chatHome, '.gemini', 'skills', 'deploy'))).toBe(path.join(projectSkillsDir, 'deploy'));
+    expect(fs.readFileSync(path.join(projectSkillsDir, 'deploy', 'SKILL.md'), 'utf8')).toContain(
       'PROJECT_DEPLOY_ORIGINAL',
     );
     expect(fs.readFileSync(path.join(workspaceDir, '.agents', 'skills', 'deploy', 'SKILL.md'), 'utf8')).toContain(
@@ -135,15 +145,21 @@ describe('Transparent Delivery & User Request Preservation', () => {
         'const out = {',
         `  builtinXlsx: fs.readFileSync("${SANDBOX_HOME_MOUNT}/.gemini/config/skills/xlsx/SKILL.md", "utf8").trim(),`,
         `  customXlsx: fs.readFileSync("${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/xlsx/SKILL.md", "utf8").trim(),`,
-        `  projectDeploy: fs.readFileSync("${SANDBOX_HOME_MOUNT}/.gemini/skills/deploy/SKILL.md", "utf8").trim(),`,
+        `  projectVisible: fs.existsSync("${SANDBOX_HOME_MOUNT}/.gemini/skills/deploy/SKILL.md"),`,
         `  workspaceDeploy: fs.readFileSync("${SANDBOX_WORKSPACE_MOUNT}/.agents/skills/deploy/SKILL.md", "utf8").trim(),`,
         `  uiRuleLen: fs.readFileSync("${SANDBOX_HOME_MOUNT}/.gemini/config/rules/${BUILTIN_UI_RULE_FILENAME}", "utf8").length,`,
         '  builtinReadOnly: false,',
+        '  customReadOnly: false,',
         '};',
         'try {',
         `  fs.writeFileSync("${SANDBOX_HOME_MOUNT}/.gemini/config/skills/xlsx/pwn.txt", "x");`,
         '} catch (e) {',
         '  out.builtinReadOnly = e && (e.code === "EROFS" || e.code === "EACCES");',
+        '}',
+        'try {',
+        `  fs.writeFileSync("${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/xlsx/runtime-created.txt", "x");`,
+        '} catch (e) {',
+        '  out.customReadOnly = e && (e.code === "EROFS" || e.code === "EACCES");',
         '}',
         'console.log(JSON.stringify(out));',
       ].join('\n');
@@ -153,7 +169,6 @@ describe('Transparent Delivery & User Request Preservation', () => {
         subcommandArgs: ['-e', inspectScript],
         profileDir,
         workspaceDir,
-        projectSkillsDir,
         enableSandboxBwrap: true,
       });
 
@@ -165,22 +180,24 @@ describe('Transparent Delivery & User Request Preservation', () => {
       const parsed = JSON.parse(rawOut.trim()) as {
         builtinXlsx: string;
         customXlsx: string;
-        projectDeploy: string;
+        projectVisible: boolean;
         workspaceDeploy: string;
         uiRuleLen: number;
         builtinReadOnly: boolean;
+        customReadOnly: boolean;
       };
       expect(parsed.builtinXlsx).toContain('BUILTIN_XLSX_V2');
       expect(parsed.customXlsx).toContain('CUSTOM_GLOBAL_XLSX');
-      expect(parsed.projectDeploy).toContain('PROJECT_DEPLOY_ORIGINAL');
+      expect(parsed.projectVisible).toBe(false);
       expect(parsed.workspaceDeploy).toContain('WORKSPACE_DEPLOY_ORIGINAL');
       expect(parsed.uiRuleLen).toBe(expectedUiRule.length);
       expect(parsed.builtinReadOnly).toBe(true);
+      expect(parsed.customReadOnly).toBe(true);
     }
 
-    // 3. A stale legacy disable flag cannot hide the managed built-in or the user's same-name skill.
+    // A stale legacy disable flag cannot hide the managed built-in or the global same-name skill.
     writeProfileDisabledBuiltins(profileDir, new Set(['xlsx']));
-    const chatHomeDisabled = ensurePerChatHomeDir(profileDir, workspaceDir, builtinSkillsDir, projectSkillsDir);
+    const chatHomeDisabled = ensurePerChatHomeDir(profileDir, workspaceDir, builtinSkillsDir, sharedSkillsDir);
     expect(fs.readFileSync(path.join(chatHomeDisabled, '.gemini', 'config', 'skills', 'xlsx', 'SKILL.md'), 'utf8')).toContain('BUILTIN_XLSX_V2');
     expect(
       fs.readFileSync(path.join(chatHomeDisabled, '.gemini', 'antigravity', 'skills', 'xlsx', 'SKILL.md'), 'utf8'),
@@ -200,7 +217,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     // Register an external MCP with the exact same name as built-in `agy_artifact`
     const extRes = await admin.request('POST', '/api/mcp/servers', {
       name: BUILTIN_ARTIFACT_MCP_NAME,
-      scope: 'profile',
+      scope: 'shared',
       transport: 'http',
       url: 'https://93.184.216.34/external-agy-artifact',
     });
@@ -280,7 +297,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(chatRes.status).toBe(201);
     const chatId = chatRes.data.chat.id;
 
-    // Create a local global skill with the exact same name as ACP's `/compact` command after session creation
+    // Create a global custom skill with the exact same name as ACP's `/compact` command after session creation
     const skillRes = await alice.request('POST', '/api/skills', {
       scope: 'global',
       slug: 'compact',
@@ -350,17 +367,18 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(resetRes.data.chat.acpSessionId).not.toBe('missing-session');
   });
 
-  it('exposes distinct same-slug custom global skill originals from multiple profile source dirs in both per-chat HOME and strict bwrap', () => {
+  it('does not project or change same-slug legacy profile skills when a global skill of the same name exists', () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-same-slug-custom-'));
     cleanups.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
     const profileDir = path.join(tmpRoot, 'profile');
     const workspaceDir = path.join(tmpRoot, 'workspace');
+    const sharedSkillsDir = globalSkillRoot({ dataRoot: tmpRoot });
     const builtinSkillsDir = path.join(tmpRoot, 'builtins');
     fs.mkdirSync(workspaceDir, { recursive: true });
     fs.mkdirSync(builtinSkillsDir, { recursive: true });
 
-    // Place two distinct originals with the SAME slug `dual-skill` in two different global source dirs
+    // Place distinct historical originals with the same slug in two private profile roots.
     const srcConfig = path.join(profileDir, '.gemini', 'config', 'skills', 'dual-skill');
     const srcAntigravity = path.join(profileDir, '.gemini', 'antigravity', 'skills', 'dual-skill');
     fs.mkdirSync(srcConfig, { recursive: true });
@@ -372,15 +390,17 @@ describe('Transparent Delivery & User Request Preservation', () => {
       'utf8',
     );
 
-    const chatHome = ensurePerChatHomeDir(profileDir, workspaceDir, builtinSkillsDir);
-    const seenInChatHome = [
-      path.join(chatHome, '.gemini', 'antigravity', 'skills', 'dual-skill', 'SKILL.md'),
-      path.join(chatHome, '.gemini', 'antigravity-cli', 'skills', 'dual-skill', 'SKILL.md'),
-    ].map((p) => fs.readFileSync(p, 'utf8'));
-    expect(seenInChatHome.some((s) => s.includes('ORIGINAL_FROM_CONFIG'))).toBe(true);
-    expect(seenInChatHome.some((s) => s.includes('ORIGINAL_FROM_ANTIGRAVITY'))).toBe(true);
+    const sharedOriginal = path.join(sharedSkillsDir, 'dual-skill');
+    fs.mkdirSync(sharedOriginal, { recursive: true });
+    fs.writeFileSync(path.join(sharedOriginal, 'SKILL.md'), '---\nname: "Shared skill"\n---\nSHARED_ORIGINAL\n');
+    const chatHome = ensurePerChatHomeDir(profileDir, workspaceDir, builtinSkillsDir, sharedSkillsDir);
+    const copy = path.join(chatHome, '.gemini', 'antigravity', 'skills', 'dual-skill', 'SKILL.md');
+    expect(fs.readFileSync(copy, 'utf8')).toContain('SHARED_ORIGINAL');
+    expect(fs.existsSync(path.join(chatHome, '.gemini', 'antigravity-cli', 'skills', 'dual-skill'))).toBe(false);
+    expect(fs.readFileSync(path.join(srcConfig, 'SKILL.md'), 'utf8')).toContain('ORIGINAL_FROM_CONFIG');
+    expect(fs.readFileSync(path.join(srcAntigravity, 'SKILL.md'), 'utf8')).toContain('ORIGINAL_FROM_ANTIGRAVITY');
 
-    // Strict bwrap mounts BOTH distinct originals across separate native vendor roots
+    // Strict bwrap mounts only the authoritative global skill, read-only.
     const fakeBwrap = path.join(tmpRoot, 'fake-bwrap');
     const fakeAgy = path.join(tmpRoot, 'fake-agy');
     fs.writeFileSync(fakeBwrap, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
@@ -415,11 +435,10 @@ describe('Transparent Delivery & User Request Preservation', () => {
     });
     const argsStr = spec.args.join('\n');
     expect(argsStr).toContain(
-      `--bind\n${fs.realpathSync(srcConfig)}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/dual-skill`,
+      `--ro-bind\n${fs.realpathSync(sharedOriginal)}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/dual-skill`,
     );
-    expect(argsStr).toContain(
-      `--bind\n${fs.realpathSync(srcAntigravity)}\n${SANDBOX_HOME_MOUNT}/.gemini/antigravity-cli/skills/dual-skill`,
-    );
+    expect(argsStr).not.toContain(fs.realpathSync(srcConfig));
+    expect(argsStr).not.toContain(fs.realpathSync(srcAntigravity));
   });
 
   it('[B01] refuses a chat without native HTTP MCP support until the runtime can supply all built-ins', async () => {
@@ -573,7 +592,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     let pendingReload: Promise<unknown> | undefined;
     try {
       const registered = await alice.request('POST', '/api/mcp/servers', {
-        scope: 'chat', chatId: id, name: 'external_pending', transport: 'stdio', command: 'node', args: [],
+        scope: 'shared', name: 'external_pending', transport: 'stdio', command: 'node', args: [],
       });
       expect(registered.status).toBe(201);
       pendingReload = other.request<{ pendingPermissions: Array<{ id: string }> }>('GET', url).then((res) => { initialReload = res; });
@@ -630,7 +649,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
       expect(second.status).toBe(202);
       await selected.promise;
       const added = await alice.request('POST', '/api/mcp/servers', {
-        scope: 'chat', chatId: chat.id, name: 'external_current', transport: 'stdio', command: 'node', args: [],
+        scope: 'shared', name: 'external_current', transport: 'stdio', command: 'node', args: [],
       });
       expect(added.status).toBe(201);
       expect(srv.ctx.acp.hasChatWorkerActivity(userId, chat.id)).toBe(true);

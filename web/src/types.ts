@@ -54,7 +54,7 @@ export interface AvailableCommandItem {
   scope?: SkillScope;
 }
 
-export type SkillScope = 'global' | 'project' | 'workspace';
+export type SkillScope = 'global';
 export type SkillOrigin = 'builtin' | 'custom';
 
 export interface SkillResourceFile {
@@ -70,16 +70,16 @@ export interface SkillSummary {
   description: string;
   scope: SkillScope;
   origin?: SkillOrigin;
-  projectId: string | null;
-  chatId: string | null;
   enabled: boolean;
   disableModelInvocation: boolean;
   resourceCount: number;
   updatedAt: number;
   storageKind?: 'canonical' | 'legacy' | 'builtin';
+  revision?: string;
 }
 
 export interface SkillDetail extends SkillSummary {
+  revision: string;
   instructions: string;
   rawSkillMd: string;
   resources: SkillResourceFile[];
@@ -94,10 +94,6 @@ export interface SkillTemplate {
 
 export interface SkillsListResponse {
   global: SkillSummary[];
-  project: SkillSummary[];
-  workspace: SkillSummary[];
-  projectId: string | null;
-  chatId: string | null;
   templates: SkillTemplate[];
   commands: AvailableCommandItem[];
 }
@@ -490,6 +486,7 @@ export interface ChatDetailResponse {
   sessionRestoreError?: SessionRestoreErrorInfo | null;
   builtinReadinessError?: BuiltinReadinessErrorInfo | null;
   builtinReadinessUserSeq?: number;
+  projectionUserSeq?: number;
 }
 
 export interface SyncSnapshotResponse {
@@ -553,7 +550,7 @@ export type WsIncomingMessage =
       latestUserSeq: number;
     };
 
-export type McpScope = 'shared' | 'profile' | 'project' | 'chat';
+export type McpScope = 'shared';
 export type McpTransport = 'stdio' | 'http' | 'sse';
 export type McpAuthType = 'none' | 'bearer' | 'api_key' | 'headers' | 'oauth';
 export type McpOAuthStatus = 'disconnected' | 'connected' | 'expired' | 'error';
@@ -586,13 +583,11 @@ export interface McpDiscoveredTool {
 }
 
 export interface McpServerRecord {
+  revision?: string;
   id: string;
   name: string;
   description: string;
   scope: McpScope;
-  ownerUserId: string | null;
-  projectId: string | null;
-  chatId: string | null;
   transport: McpTransport;
   enabled: boolean;
   allowedTools: string[];
