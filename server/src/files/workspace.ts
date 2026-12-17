@@ -376,7 +376,11 @@ export function listContainedFilesNoFollow(rootDir: string, subRelDir: string): 
  * Safely remove a directory subtree contained strictly inside `rootDir` without following symlinks.
  * Tolerates ONLY `ENOENT` if the subtree is already absent; rethrows containment or permission errors.
  */
-export function removeContainedSubtreeNoFollow(rootDir: string, relSubtreePath: string): { deleted: boolean } {
+export function removeContainedSubtreeNoFollow(
+  rootDir: string,
+  relSubtreePath: string,
+  { lastRootEntry, preserveRelativePaths }: { lastRootEntry?: string; preserveRelativePaths?: ReadonlySet<string> } = {}
+): { deleted: boolean } {
   if (!supportsWorkspaceTextWrites) {
     throw new PathContainmentError('この実行環境では O_NOFOLLOW による安全なディレクトリ削除を利用できません。');
   }
@@ -396,9 +400,24 @@ export function removeContainedSubtreeNoFollow(rootDir: string, relSubtreePath: 
   }
 
   const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = fs.constants;
-  const removeContentsNoFollow = (dirFd: number) => {
+  const retainedAncestors = new Set<string>();
+  for (const protectedPath of preserveRelativePaths ?? []) {
+    const parts = protectedPath.split('/');
+    for (let i = 1; i < parts.length; i++) retainedAncestors.add(parts.slice(0, i).join('/'));
+  }
+  const removeContentsNoFollow = (dirFd: number, relative: string, requiredLastEntry?: string): boolean => {
+    let retained = false;
     const dirProc = `/proc/self/fd/${dirFd}`;
-    for (const entry of fs.readdirSync(dirProc, { withFileTypes: true })) {
+    const entries = fs.readdirSync(dirProc, { withFileTypes: true });
+    // The caller may identify a resumable cleanup by an on-disk manifest.
+    // Leave it in place until no resource entries remain at this level.
+    if (requiredLastEntry) entries.sort((a, b) => Number(a.name === requiredLastEntry) - Number(b.name === requiredLastEntry));
+    for (const entry of entries) {
+      const childRelative = relative ? relative + '/' + entry.name : entry.name;
+      if (preserveRelativePaths?.has(childRelative)) {
+        retained = true;
+        continue;
+      }
       const childPath = `${dirProc}/${entry.name}`;
       let lst: fs.Stats;
       try {
@@ -409,10 +428,15 @@ export function removeContainedSubtreeNoFollow(rootDir: string, relSubtreePath: 
       }
       if (lst.isDirectory() && !lst.isSymbolicLink()) {
         const childFd = fs.openSync(childPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+        let keptChildren: boolean;
         try {
-          removeContentsNoFollow(childFd);
+          keptChildren = removeContentsNoFollow(childFd, childRelative);
         } finally {
           fs.closeSync(childFd);
+        }
+        if (keptChildren) {
+          retained = true;
+          continue;
         }
         try {
           fs.rmdirSync(childPath);
@@ -420,6 +444,11 @@ export function removeContainedSubtreeNoFollow(rootDir: string, relSubtreePath: 
           if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
         }
       } else {
+        // If a protected descendant is reached through an alias, leave the alias.
+        if (retainedAncestors.has(childRelative)) {
+          retained = true;
+          continue;
+        }
         try {
           fs.unlinkSync(childPath);
         } catch (err) {
@@ -428,6 +457,7 @@ export function removeContainedSubtreeNoFollow(rootDir: string, relSubtreePath: 
       }
     }
     fs.fsyncSync(dirFd);
+    return retained;
   };
 
   try {
@@ -445,11 +475,13 @@ export function removeContainedSubtreeNoFollow(rootDir: string, relSubtreePath: 
       throw new PathContainmentError('削除対象が通常ディレクトリでないか、シンボリックリンクです。');
     }
     const targetFd = fs.openSync(targetPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    let keptChildren: boolean;
     try {
-      removeContentsNoFollow(targetFd);
+      keptChildren = removeContentsNoFollow(targetFd, '', lastRootEntry);
     } finally {
       fs.closeSync(targetFd);
     }
+    if (keptChildren) return { deleted: false };
     try {
       fs.rmdirSync(targetPath);
     } catch (err) {

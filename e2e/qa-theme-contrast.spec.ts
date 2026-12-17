@@ -57,12 +57,12 @@ for (const mode of ['dark', 'light'] as const) {
       if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
       await page.locator('.sidebar').getByRole('button', { name: '設定を開く', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '設定', exact: true });
-      const theme = dialog.getByRole('button', { name: mode === 'dark' ? 'ダーク' : 'ライト', exact: true });
-      await theme.click();
+      await dialog.getByRole('button', { name: '一般', exact: true }).click();
+      const theme = dialog.getByRole('combobox', { name: '外観', exact: true });
+      await theme.selectOption(mode);
       await expect(page.locator('html')).toHaveAttribute('data-theme', mode);
-      await expect(theme).toHaveAttribute('aria-pressed', 'true');
-      await dialog.getByText('バイブレーション / 触覚フィードバック', { exact: true }).click();
-      const setting = dialog.getByRole('switch', { name: '生成停止時に振動でフィードバックする', exact: true });
+      await expect(theme).toHaveValue(mode);
+      const setting = dialog.getByRole('switch', { name: '生成停止時に振動', exact: true });
       const thumb = setting.locator('.toggle-switch-thumb');
       if (await setting.getAttribute('aria-checked') === 'true') await setting.click();
       await expect(setting).toHaveAttribute('aria-checked', 'false');
@@ -112,6 +112,7 @@ for (const mode of ['dark', 'light'] as const) {
       expect(await background(rich.locator('.rich-checklist-mark'))).toBe(onTrack);
       await rich.screenshot({ path: info.outputPath(`answer-${mode}.png`), animations: 'disabled' });
 
+      await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
       await page.locator('.effort-trigger-btn').click();
       const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
       expect(await background(effort.locator('.effort-pill-fill'))).toBe(onTrack);

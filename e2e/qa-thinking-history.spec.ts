@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
-async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: boolean; verboseTools?: number; liveProgress?: boolean; richAnswer?: string } = {}) {
+async function scenario(page: Page, args: { longHistory?: boolean; historyLines?: number; toolOnly?: boolean; verboseTools?: number; liveProgress?: boolean; richAnswer?: string } = {}) {
   const app = await createTestServer({ installDocRuntime: 'off' });
   try {
     const account = await registerAndSeedAgy(app, 'thinking_history');
@@ -11,7 +11,7 @@ async function scenario(page: Page, args: { longHistory?: boolean; toolOnly?: bo
       app.ctx.db.createMessage({
         id: 'history-user', userId: account.userId, chatId, role: 'user',
         status: 'completed', createdAt: Date.now() - 50,
-        contentText: Array.from({length: 32}, (_, i) => '手順を確認してください ' + (i + 1)).join('\n'),
+        contentText: Array.from({length: args.historyLines ?? 32}, (_, i) => '手順を確認してください ' + (i + 1)).join('\n'),
       });
       app.ctx.db.createMessage({
         id: 'history-assistant', userId: account.userId, chatId, role: 'assistant',
@@ -269,7 +269,9 @@ test('rapid transcript layout changes do not count as scrolling away from the la
 });
 
 test('reading older messages wins over simultaneous growth at the tail', async ({ page, isMobile }) => {
-  const app = await scenario(page, { longHistory: true });
+  // The same 300px reading gesture needs enough synthetic history even when
+  // the one-row resting composer leaves more room for messages on mobile.
+  const app = await scenario(page, { longHistory: true, historyLines: 48 });
   try {
     const rail = page.locator('.messages-scroll');
     await expect(page.getByText('手順の確認が終わりました。', {exact:true})).toBeInViewport();
