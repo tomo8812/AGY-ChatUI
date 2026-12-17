@@ -41,9 +41,10 @@ async function selectTheme(page: Page, mode: Theme) {
   }
   await page.getByRole('button', { name: '設定を開く', exact: true }).click();
   const settings = page.getByRole('dialog', { name: '設定', exact: true });
-  const theme = settings.getByRole('button', { name: mode === 'light' ? 'ライト' : 'ダーク', exact: true });
-  await theme.click();
-  await expect(theme).toHaveAttribute('aria-pressed', 'true');
+  await settings.getByRole('button', { name: '一般', exact: true }).click();
+  const theme = settings.getByRole('combobox', { name: '外観', exact: true });
+  await theme.selectOption(mode);
+  await expect(theme).toHaveValue(mode);
   await expect(page.locator('html')).toHaveAttribute('data-theme', mode);
   await settings.getByRole('button', { name: '閉じる', exact: true }).click();
   await expect(settings).toHaveCount(0);

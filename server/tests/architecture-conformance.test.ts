@@ -113,6 +113,8 @@ const NON_ARTIFACT_INFRA_LEAVES = new Set([
   'server/src/files/workspace.ts',
   'server/src/sync/hub.ts',
   'server/src/skills/skill-service.ts',
+  // Retires old configuration files; the migration holds artifact-backed paths outside its deletion set.
+  'server/src/skills/legacy-catalog-migration.ts',
   'server/src/skills/builtin-skills.ts',
   'server/src/rich/builtin-ui-rules.ts',
   'server/src/mcp/mcp-service.ts',

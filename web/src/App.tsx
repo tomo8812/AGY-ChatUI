@@ -19,8 +19,6 @@ import { HeaderBar } from './components/HeaderBar';
 import { ProjectModal } from './components/ProjectModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
-import { SkillsModal } from './components/SkillsModal';
-import { McpModal } from './components/McpModal';
 import { triggerHaptic } from './utils/haptics';
 import {
   ensurePushSubscribed,
@@ -43,6 +41,7 @@ import {
 } from './utils/viewerCache';
 import { hasComposerDraft as hasDraftContent, readComposerDraft, readComposerRecoveries, writeComposerRecord, writeComposerRecoveries } from './utils/composerDraftStorage';
 import { newerMessage } from './utils/messageSnapshot';
+import { isChatProjectionEvent, mergeChatDetailProjection } from './utils/chatDetailProjection';
 import { isBuiltinReadinessCode } from './utils/builtinReadiness';
 import { persistRecoveryAcknowledgement, wasRecoveryAcknowledged, type ComposerDraft, type RecoveredComposerDraft } from './utils/recoveredDraft';
 import { readPendingPrompts, savePendingPrompts, SendOutcomeUnknownError, type PendingPrompt } from './utils/pendingPromptReceipt';
@@ -169,6 +168,8 @@ export const App: React.FC = () => {
     setNativeSession(options ? { chatId, options } : null);
   }, []);
   const [userOptions, setUserOptions] = useState<ParsedSessionOptions | null>(null);
+  const [draftOptionsLoading, setDraftOptionsLoading] = useState(false);
+  const [pendingChatOptions, setPendingChatOptions] = useState<{ chatId: string; request: number } | null>(null);
   const [contextUsage, setContextUsage] = useState<{ used: number; size: number } | null>(null);
 
   const [quota, setQuota] = useState<QuotaSnapshotRecord | null>(null);
@@ -228,7 +229,18 @@ export const App: React.FC = () => {
     },
     [setSessionRestoreErrorForChat]
   );
-  const [sessionRecoveryBusy, setSessionRecoveryBusy] = useState(false);
+  const [sessionRecoveryRequests, setSessionRecoveryRequests] = useState<Map<symbol, string>>(() => new Map());
+  const sessionRecoveryBusy = [...sessionRecoveryRequests.values()].includes(JSON.stringify([user?.id, activeChatId]));
+  const trackSessionRecovery = useCallback((owner: string, chatId: string | null) => {
+    const request = Symbol();
+    setSessionRecoveryRequests(current => new Map(current).set(request, JSON.stringify([owner, chatId])));
+    return () => setSessionRecoveryRequests(current => {
+      if (!current.has(request)) return current;
+      const next = new Map(current);
+      next.delete(request);
+      return next;
+    });
+  }, []);
   type RecoveryQueues = Record<string, RecoveredComposerDraft[]>;
   const recoveredDraftSeqRef = useRef(0);
   const recoveryQueueStoreRef = useRef(new Map<string, RecoveryQueues>());
@@ -412,18 +424,14 @@ export const App: React.FC = () => {
   const [wsClientId, setWsClientId] = useState<string>('local');
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [skillsModalScope, setSkillsModalScope] = useState<'global' | 'workspace' | null>(null);
-  const [mcpModalMode, setMcpModalMode] = useState<'global' | 'chat' | null>(null);
   const [skillsState, setSkillsState] = useState<{
     ownerId: string;
-    chatId: string | null;
-    projectId: string | null;
-    data: SkillsListResponse;
+    data: SkillsListResponse | null;
+    plugins: Array<{ name: string; displayName: string }>;
+    skillsStatus: 'loading' | 'ready' | 'error';
+    pluginsStatus: 'loading' | 'ready' | 'error';
   } | null>(null);
   const skillsListRequest = useRef(0);
-  const [externalDraftCommand, setExternalDraftCommand] = useState<{ slug: string; token: number } | null>(
-    null
-  );
   const [projectModalTarget, setProjectModalTarget] = useState<ProjectRecord | null | undefined>(
     undefined
   );
@@ -449,7 +457,6 @@ export const App: React.FC = () => {
   draftCreatedChatRef.current = draftCreatedChat;
   const chatSwitchSeqRef = useRef<number>(0);
   const urlHydratedUserIdRef = useRef<string | null>(null);
-  const effectiveProjectIdRef = useRef<string | null>(null);
   const selectedModelIdRef = useRef<string>('');
   const selectedEffortValueRef = useRef<string>('');
   const skipNextLoadChatIdRef = useRef<string | null>(null);
@@ -674,22 +681,28 @@ export const App: React.FC = () => {
     }
   }, [showQuota]);
 
-  const loadSkillsList = useCallback(async (projectId?: string | null, chatId?: string | null) => {
+  const loadSkillsList = useCallback((invalidated?: 'skills' | 'plugins') => {
     const ownerId = userIdRef.current;
     if (!ownerId) return;
-    const scopeChat = chatId ?? null;
-    const scopeProject = projectId ?? null;
     const request = ++skillsListRequest.current;
-    try {
-      const data = await api.listSkills({ projectId: scopeProject, chatId: scopeChat });
-      if (request === skillsListRequest.current && userIdRef.current === ownerId &&
-        activeChatIdRef.current === scopeChat && effectiveProjectIdRef.current === scopeProject &&
-        data.chatId === scopeChat && data.projectId === scopeProject) {
-        setSkillsState({ ownerId, chatId: scopeChat, projectId: scopeProject, data });
-      }
-    } catch {
-      // ignore transient skill fetch failure
-    }
+    setSkillsState(prev => ({
+      ownerId, data: invalidated !== 'skills' && prev?.ownerId === ownerId ? prev.data : null,
+      plugins: invalidated !== 'plugins' && prev?.ownerId === ownerId ? prev.plugins : [],
+      skillsStatus: 'loading', pluginsStatus: 'loading',
+    }));
+    // Success and failure of either endpoint must not delay the other catalog.
+    const update = (patch: Partial<NonNullable<typeof skillsState>>) => {
+      if (request !== skillsListRequest.current || userIdRef.current !== ownerId) return;
+      setSkillsState(prev => prev?.ownerId === ownerId ? { ...prev, ...patch } : prev);
+    };
+    void api.listSkills().then(
+      data => update({ data, skillsStatus: 'ready' }),
+      () => update({ data: null, skillsStatus: 'error' })
+    );
+    void api.listPlugins().then(
+      ({ plugins }) => update({ plugins, pluginsStatus: 'ready' }),
+      () => update({ plugins: [], pluginsStatus: 'error' })
+    );
   }, []);
 
   const loadWorkspaceLists = useCallback(async () => {
@@ -713,14 +726,40 @@ export const App: React.FC = () => {
     }
   }, [triggerQuotaRefresh, showQuota]);
 
+  // Only the active read needs an overlay of durable events. Local prompt receipts
+  // and ephemeral queue positions retain their independent run revision.
+  const activeDetailRead = useRef<{
+    ownerId: string | null;
+    chatId: string;
+    events: SyncEventEnvelope[];
+    contextChanged: boolean;
+    supersededByResync: boolean;
+    resyncHasOptions: boolean;
+  } | null>(null);
+  const runProjectionRevisions = useRef(new Map<string, number>());
+  const observeRunProjection = useCallback((chatId: string) => {
+    const revisions = runProjectionRevisions.current;
+    const revision = (revisions.get(chatId) ?? 0) + 1;
+    revisions.delete(chatId);
+    revisions.set(chatId, revision);
+    if (revisions.size > 400) revisions.delete(revisions.keys().next().value!);
+  }, []);
+
   const loadChatDetail = useCallback(async (chatId: string) => {
     const ownerId = userIdRef.current;
     const requestedAt = Date.now();
+    const priorRunRevision = runProjectionRevisions.current.get(chatId);
     const priorNativeConfig = observedNativeConfig.current.get(chatId);
     const readinessCheck = ++builtinReadinessDetailOrdinalRef.current;
     builtinReadinessDetailChecksRef.current.set(chatId, readinessCheck);
+    const read = {
+      ownerId, chatId, events: [] as SyncEventEnvelope[], contextChanged: false,
+      supersededByResync: false, resyncHasOptions: false,
+    };
     if (activeChatIdRef.current === chatId) {
+      activeDetailRead.current = read;
       setChatLoadError(null);
+      setPendingChatOptions({ chatId, request: readinessCheck });
     }
     let detail: Awaited<ReturnType<typeof api.getChat>>;
     try {
@@ -731,7 +770,8 @@ export const App: React.FC = () => {
         markPendingPromptChatUnavailable(ownerId, chatId);
         forgetDeletedChatDrafts(chatId, ownerId);
       }
-      if (activeChatIdRef.current === chatId) {
+      if (activeChatIdRef.current === chatId && builtinReadinessDetailChecksRef.current.get(chatId) === readinessCheck &&
+          !read.supersededByResync) {
         setChatLoadError(
           err instanceof ApiError
             ? err.message
@@ -739,6 +779,10 @@ export const App: React.FC = () => {
         );
       }
       return;
+    } finally {
+      // An older response must not finish a newer request's loading indicator.
+      if (activeDetailRead.current === read) activeDetailRead.current = null;
+      setPendingChatOptions(current => current?.request === readinessCheck && current.chatId === chatId ? null : current);
     }
     if (userIdRef.current !== ownerId || detail.chat.userId !== ownerId) return;
     const userSeq = detail.builtinReadinessUserSeq;
@@ -752,7 +796,15 @@ export const App: React.FC = () => {
         setBuiltinReadinessErrorForChat(chatId, detail.builtinReadinessError ?? null);
       }
     }
-    if (activeChatIdRef.current !== chatId) return;
+    if (activeChatIdRef.current !== chatId || builtinReadinessDetailChecksRef.current.get(chatId) !== readinessCheck) return;
+    if (read.supersededByResync) {
+      // The reconnect snapshot may safely supersede history and approvals but
+      // cannot open an ACP session. Only fill the options it could not supply.
+      if (!read.resyncHasOptions && detail.sessionOptions && observedNativeConfig.current.get(chatId) === priorNativeConfig) {
+        publishNativeOptions(chatId, detail.sessionOptions);
+      }
+      return;
+    }
     setChatLoadError(null);
     seedChatArtifacts(chatId, detail.artifacts);
     if (ownerId && detail.messages.length === 0 && readComposerDraft(ownerId, chatId)) {
@@ -793,37 +845,47 @@ export const App: React.FC = () => {
       if (isStaleArtifactVersion(cur, latest) || artifactVersionKey(latest) === artifactVersionKey(cur)) return cur;
       return latest;
     });
-    setPendingPermissions(detail.pendingPermissions);
-    setPendingElicitations(detail.pendingElicitations ?? []);
-    setActiveRun((cur) => {
+    const live = mergeChatDetailProjection(detail, read.events);
+    pendingPermissionsRef.current = live.pendingPermissions;
+    pendingElicitationsRef.current = live.pendingElicitations;
+    setPendingPermissions(live.pendingPermissions);
+    setPendingElicitations(live.pendingElicitations);
+    const applyRun = runProjectionRevisions.current.get(chatId) === priorRunRevision;
+    const retainLiveRun = (cur: RunRecord | null | undefined) => {
+      if (!applyRun) {
+        // A local receipt for follow-up B only proves B is queued. The detail
+        // (plus later events) can still prove that run A owns the stop control.
+        if (cur?.status === 'queued' && (live.activeRun?.status === 'running' || live.activeRun?.status === 'awaiting_permission')) {
+          return live.activeRun;
+        }
+        return cur ?? null;
+      }
       if (
         cur &&
-        detail.activeRun &&
-        cur.id === detail.activeRun.id &&
+        live.activeRun &&
+        cur.id === live.activeRun.id &&
         (cur.status === 'running' || cur.status === 'awaiting_permission') &&
-        detail.activeRun.status === 'queued'
+        live.activeRun.status === 'queued'
       ) {
         return cur;
       }
-      return detail.activeRun;
-    });
+      return live.activeRun;
+    };
+    setActiveRun(retainLiveRun);
     if (builtinReadinessDetailChecksRef.current.get(chatId) === readinessCheck &&
       observedNativeConfig.current.get(chatId) === priorNativeConfig) {
       publishNativeOptions(chatId, detail.sessionOptions);
     }
-    if (
-      detail.chat.contextSize !== null &&
-      detail.chat.contextSize !== undefined &&
-      detail.chat.contextSize > 0 &&
-      detail.chat.contextUsed !== null &&
-      detail.chat.contextUsed !== undefined
-    ) {
-      setContextUsage({ used: detail.chat.contextUsed, size: detail.chat.contextSize });
-    } else {
-      setContextUsage(null);
+    if (!read.contextChanged) {
+      const { contextUsed: used, contextSize: size } = detail.chat;
+      setContextUsage(used != null && size != null && size > 0 ? { used, size } : null);
     }
     setChats((prev) =>
-      prev.map((c) => (c.id === chatId ? { ...detail.chat, activeRun: detail.activeRun } : c))
+      prev.map((c) => c.id === chatId ? {
+        ...detail.chat,
+        ...(read.contextChanged ? { contextUsed: c.contextUsed, contextSize: c.contextSize } : {}),
+        activeRun: retainLiveRun(c.activeRun),
+      } : c)
     );
   }, [markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, forgetDeletedChatDrafts, publishNativeOptions]);
 
@@ -937,7 +999,7 @@ export const App: React.FC = () => {
     hasUnsettledPrompt && '送信結果の確認',
     (hasProjectWork || hasWorkspaceWork) && '編集中のファイルやプロジェクト',
     activeRun && '処理中の回答',
-    (settingsOpen || skillsModalScope || mcpModalMode) && '開いている設定',
+    settingsOpen && '開いている設定',
   ].filter(Boolean).join('、');
   const isSafeToReload =
     Boolean(user) &&
@@ -947,8 +1009,6 @@ export const App: React.FC = () => {
     !hasProjectWork &&
     !hasWorkspaceWork &&
     !settingsOpen &&
-    !skillsModalScope &&
-    !mcpModalMode &&
     !activeRun &&
     loginFlow?.status !== 'awaiting_url' &&
     loginFlow?.status !== 'awaiting_code' &&
@@ -1129,6 +1189,7 @@ export const App: React.FC = () => {
     prevAgyAuthRef.current = isAgyAuthenticated;
 
     if (!user || !isAgyAuthenticated) {
+      setDraftOptionsLoading(false);
       setUserOptions(null);
       setUserBuiltinReadinessError(null);
       return;
@@ -1146,6 +1207,7 @@ export const App: React.FC = () => {
         setOptionError(JSON.stringify([ownerId, null]), '既定のモデルを保存しました。利用できるか確認できませんでした。');
       }
     };
+    setDraftOptionsLoading(true);
     void api.getAgyOptions(modelId).then((res) => {
       if (!isCurrent()) return;
       setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
@@ -1158,6 +1220,7 @@ export const App: React.FC = () => {
       if (readiness) setUserBuiltinReadinessError(readiness);
       else reportUnverified();
     }).finally(() => {
+      if (active) setDraftOptionsLoading(false);
       const saved = localSavedModelRef.current;
       if (isCurrent() && saved?.ownerId === ownerId && saved.modelId === modelId) localSavedModelRef.current = null;
     });
@@ -1224,8 +1287,13 @@ export const App: React.FC = () => {
     if (evt.userId !== userIdRef.current) return;
     const p = evt.payload;
     const curChatId = activeChatIdRef.current;
+    const detailRead = activeDetailRead.current;
+    if (detailRead && evt.chatId === detailRead.chatId && evt.userId === detailRead.ownerId &&
+        isChatProjectionEvent(evt)) {
+      detailRead.events.push(evt);
+    }
 
-    const nativeOptions = (evt.type === 'chat.config_updated' || evt.type === 'chat.updated')
+    const nativeOptions = (evt.type === 'chat.config_updated' || evt.type === 'chat.updated' || evt.type === 'chat.commands_updated')
       ? p.sessionOptions as ParsedSessionOptions | undefined : undefined;
     if (nativeOptions && evt.chatId) {
       const projection = observedNativeConfig.current;
@@ -1315,8 +1383,10 @@ export const App: React.FC = () => {
               chat.contextUsed !== null &&
               chat.contextUsed !== undefined
             ) {
+              if (detailRead?.chatId === chat.id && detailRead.ownerId === evt.userId) detailRead.contextChanged = true;
               setContextUsage({ used: chat.contextUsed, size: chat.contextSize });
-            } else if (chat.contextUsed === null && chat.contextSize === null) {
+            } else if (chat.contextSize === 0 || (chat.contextUsed === null && chat.contextSize === null)) {
+              if (detailRead?.chatId === chat.id && detailRead.ownerId === evt.userId) detailRead.contextChanged = true;
               setContextUsage(null);
             }
           }
@@ -1353,10 +1423,11 @@ export const App: React.FC = () => {
         break;
       }
       case 'skills.updated': {
-        void loadSkillsList(effectiveProjectIdRef.current, curChatId);
+        void loadSkillsList('skills');
         break;
       }
       case 'mcp.updated': {
+        void loadSkillsList('plugins');
         window.dispatchEvent(new CustomEvent('agy:mcp-updated', { detail: p }));
         break;
       }
@@ -1780,7 +1851,8 @@ export const App: React.FC = () => {
       if (evt.type === 'run.queue_position') {
         const runId = p.runId as string | undefined;
         const pos = Number(p.queuePosition ?? 0);
-        if (evt.chatId === curChatId && runId) {
+        if (evt.chatId && evt.chatId === curChatId && runId && activeRunRef.current?.id === runId) {
+          observeRunProjection(evt.chatId);
           setActiveRun((cur) => (cur?.id === runId ? { ...cur, queuePosition: pos } : cur));
         }
         return;
@@ -1789,7 +1861,13 @@ export const App: React.FC = () => {
       if (evt.chatId !== curChatId) return;
 
       if (evt.type === 'chat.context_usage') {
-        setContextUsage({ used: Number(p.used ?? 0), size: Number(p.size ?? 0) });
+        const { used, size } = p;
+        if (typeof used === 'number' && Number.isFinite(used) && used >= 0 &&
+            typeof size === 'number' && Number.isFinite(size) && size >= 0) {
+          const detailRead = activeDetailRead.current;
+          if (detailRead && detailRead.chatId === evt.chatId && detailRead.ownerId === userIdRef.current) detailRead.contextChanged = true;
+          setContextUsage(size === 0 ? null : { used, size });
+        }
         return;
       }
 
@@ -1829,7 +1907,7 @@ export const App: React.FC = () => {
         );
       }
     },
-    []
+    [observeRunProjection]
   );
 
   // Manage live WebSocket lifecycle cleanly per authenticated user
@@ -1865,8 +1943,6 @@ export const App: React.FC = () => {
       setNativeSession(null);
       setQuota(null);
       setSkillsState(null);
-      setSkillsModalScope(null);
-      setMcpModalMode(null);
       draftCreatedChatRef.current = null;
       setDraftCreatedChat(null);
       setDraftProjectId(null);
@@ -1935,8 +2011,19 @@ export const App: React.FC = () => {
           setChatLoadError(null);
           setMessages(detail.messages);
           setArtifacts(detail.artifacts);
+          const detailRead = activeDetailRead.current;
+          if (detailRead && detailRead.chatId === chatId && detailRead.ownerId === expectedOwnerId) {
+            detailRead.supersededByResync = true;
+            detailRead.resyncHasOptions = Boolean(snapshot.sessionOptions);
+            if (detailRead.resyncHasOptions) {
+              setPendingChatOptions(current => current?.chatId === chatId ? null : current);
+            }
+          }
+          pendingPermissionsRef.current = detail.pendingPermissions;
+          pendingElicitationsRef.current = detail.pendingElicitations;
           setPendingPermissions(detail.pendingPermissions);
           setPendingElicitations(detail.pendingElicitations);
+          observeRunProjection(chatId);
           setActiveRun(detail.activeRun);
           void reconcileStoppedRun(chatId);
           publishNativeOptions(chatId, snapshot.sessionOptions);
@@ -1953,7 +2040,7 @@ export const App: React.FC = () => {
           setNativeSession(null);
           setContextUsage(null);
         }
-        void loadSkillsList(effectiveProjectIdRef.current, chatId);
+        void loadSkillsList();
         return snapshot;
       },
       onDurableEvent: (event, replay) => {
@@ -2002,7 +2089,6 @@ export const App: React.FC = () => {
   );
   activeChatRef.current = activeChat;
   const effectiveProjectId = activeChat ? activeChat.projectId : draftProjectId;
-  effectiveProjectIdRef.current = effectiveProjectId;
   const activeProject = useMemo(
     () => (effectiveProjectId ? projects.find((p) => p.id === effectiveProjectId) ?? null : null),
     [effectiveProjectId, projects]
@@ -2013,8 +2099,8 @@ export const App: React.FC = () => {
       setSkillsState(null);
       return;
     }
-    void loadSkillsList(effectiveProjectId, activeChatId);
-  }, [user?.id, effectiveProjectId, activeChatId, loadSkillsList]);
+    void loadSkillsList();
+  }, [user?.id, loadSkillsList]);
 
   // A draft's option probe isn't evidence of another native session's choices.
   const draftModel = preferences?.defaultModelId || userOptions?.currentModelId || '';
@@ -2023,13 +2109,12 @@ export const App: React.FC = () => {
       ? { ...userOptions, configOptions: userOptions.configOptions.filter(
         option => option.id !== userOptions.effortOptionId && option.category !== 'thought_level') }
       : userOptions;
-  const scopedSkills = skillsState && skillsState.ownerId === user?.id &&
-    skillsState.chatId === activeChatId && skillsState.projectId === (effectiveProjectId ?? null)
-    ? skillsState.data : null;
+  const catalog = skillsState?.ownerId === user?.id ? skillsState : null;
+  const globalSkills = catalog?.data;
   const mergedAvailableCommands = React.useMemo<AvailableCommandItem[]>(() => {
     const rawSessionCmds = effectiveSessionOptions?.availableCommands ?? [];
     const acpCmds = rawSessionCmds.filter(c => c.source !== 'skill');
-    const liveSkillCmds = scopedSkills?.commands ?? rawSessionCmds.filter(c => c.source === 'skill');
+    const liveSkillCmds = globalSkills?.commands ?? [];
     const skillByExactName = new Map(liveSkillCmds.map(skill => [skill.name, skill]));
 
     const acpByExactName = new Map<string, AvailableCommandItem>();
@@ -2038,7 +2123,7 @@ export const App: React.FC = () => {
       if (!acpByExactName.has(cmd.name)) {
         const skill = skillByExactName.get(cmd.name);
         // The native command keeps its identity and payload. A corroborating
-        // skill in this scope adds only the badge used by the slash palette.
+        // global skill contributes metadata only; it does not replace native ACP behavior.
         acpByExactName.set(cmd.name, skill?.scope && skill.description.trim() === cmd.description.trim()
           ? { ...cmd, scope: skill.scope }
           : cmd);
@@ -2055,7 +2140,13 @@ export const App: React.FC = () => {
       }
     }
     return result.sort((a, b) => a.name.localeCompare(b.name));
-  }, [effectiveSessionOptions?.availableCommands, scopedSkills]);
+  }, [effectiveSessionOptions?.availableCommands, globalSkills]);
+  const catalogSkillChoices = useMemo(() => {
+    const eligible = new Set(mergedAvailableCommands
+      .filter(command => command.source === 'skill' || command.scope === 'global')
+      .map(command => command.name));
+    return globalSkills?.commands.filter(skill => eligible.has(skill.name)) ?? [];
+  }, [globalSkills, mergedAvailableCommands]);
 
   const openAndTrackArtifact = useCallback((art: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => {
     notifyArtifactUpdated(art);
@@ -2477,6 +2568,7 @@ export const App: React.FC = () => {
         draftCreatedChatRef.current = null;
         setDraftCreatedChat(null);
       }
+      observeRunProjection(chatId);
       const promotedChat = res.chat ?? (wasDraft && draftSnap?.id === chatId ? draftSnap : undefined);
       const effectiveRun = (current: RunRecord | null | undefined): RunRecord | null => {
         const incoming = res.run;
@@ -2508,7 +2600,7 @@ export const App: React.FC = () => {
       }
       void triggerQuotaRefresh(true, 5_000);
     },
-    [acknowledgeRecovery, createDraftBackedChat, publishPendingPrompts, recordPendingPrompt, triggerQuotaRefresh, setSessionRestoreErrorForChat, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat]
+    [observeRunProjection, acknowledgeRecovery, createDraftBackedChat, publishPendingPrompts, recordPendingPrompt, triggerQuotaRefresh, setSessionRestoreErrorForChat, markPendingPromptChatUnavailable, setBuiltinReadinessErrorForChat]
   );
 
   const requestStop = stopRequests.request;
@@ -2526,7 +2618,7 @@ export const App: React.FC = () => {
     const chatId = activeChatIdRef.current;
     const ownerId = userIdRef.current;
     if (!chatId || !ownerId) return;
-    setSessionRecoveryBusy(true);
+    const finishRecovery = trackSessionRecovery(ownerId, chatId);
     try {
       const res = await api.retryChatSession(chatId);
       if (userIdRef.current !== ownerId) return;
@@ -2565,9 +2657,9 @@ export const App: React.FC = () => {
         }
       }
     } finally {
-      setSessionRecoveryBusy(false);
+      finishRecovery();
     }
-  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, publishNativeOptions]);
+  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, publishNativeOptions, trackSessionRecovery]);
 
   const handleRetryBuiltinReadiness = useCallback(async () => {
     if (activeChatIdRef.current) {
@@ -2575,7 +2667,8 @@ export const App: React.FC = () => {
       return;
     }
     const ownerId = userIdRef.current;
-    setSessionRecoveryBusy(true);
+    if (!ownerId) return;
+    const finishRecovery = trackSessionRecovery(ownerId, null);
     try {
       const res = await api.getAgyOptions(preferencesRef.current?.defaultModelId ?? null);
       if (userIdRef.current !== ownerId) return;
@@ -2594,9 +2687,9 @@ export const App: React.FC = () => {
         setActionError(err instanceof ApiError ? err.message : '準備状況を確認できませんでした。');
       }
     } finally {
-      setSessionRecoveryBusy(false);
+      finishRecovery();
     }
-  }, [handleRetrySessionRestore]);
+  }, [handleRetrySessionRestore, trackSessionRecovery]);
 
   const handleResetChatSession = useCallback(async () => {
     const chatId = activeChatIdRef.current;
@@ -2611,7 +2704,7 @@ export const App: React.FC = () => {
       setActionError('リセット対象のセッションIDが特定できません。画面を更新して最新の状態を確認してください。');
       return;
     }
-    setSessionRecoveryBusy(true);
+    const finishRecovery = trackSessionRecovery(ownerId, chatId);
     try {
       const res = await api.resetChatSession(chatId, expectedSessionId);
       if (userIdRef.current !== ownerId) return;
@@ -2644,9 +2737,9 @@ export const App: React.FC = () => {
         setActionError(err instanceof ApiError ? err.message : '新しい会話への切り替えに失敗しました。');
       }
     } finally {
-      setSessionRecoveryBusy(false);
+      finishRecovery();
     }
-  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, publishNativeOptions]);
+  }, [setBuiltinReadinessErrorForChat, setSessionRestoreErrorForChat, publishNativeOptions, trackSessionRecovery]);
 
   const handleSelectChat = useCallback(
     (id: string) => {
@@ -2725,10 +2818,6 @@ export const App: React.FC = () => {
   const handleCloseSidebarMobile = useCallback(() => setSidebarMobileOpen(false), []);
   const handleOpenSidebar = useCallback(() => setSidebarMobileOpen(true), []);
   const handleOpenProjectModal = useCallback((proj: ProjectRecord | null) => setProjectModalTarget(proj), []);
-  const handleOpenSkills = useCallback(() => setSkillsModalScope('global'), []);
-  const handleOpenChatSkills = useCallback(() => setSkillsModalScope('workspace'), []);
-  const handleOpenMcp = useCallback(() => setMcpModalMode('global'), []);
-  const handleOpenChatMcp = useCallback(() => setMcpModalMode('chat'), []);
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
   const handleRefreshQuota = useCallback(() => {
     void triggerQuotaRefresh(false);
@@ -2776,8 +2865,6 @@ export const App: React.FC = () => {
     setNativeSession(null);
     setQuota(null);
     setSkillsState(null);
-    setSkillsModalScope(null);
-    setMcpModalMode(null);
     setHasComposerDraft(false);
     draftCreatedChatRef.current = null;
     setDraftCreatedChat(null);
@@ -2880,15 +2967,12 @@ export const App: React.FC = () => {
         chats={chats}
         projects={projects}
         activeChatId={activeChatId}
-        skillCount={scopedSkills?.commands.length ?? 0}
         onCloseMobile={handleCloseSidebarMobile}
         onNewChat={handleNewChatForProject}
         onSelectChat={handleSelectChat}
         onRenameChat={handleRenameChat}
         onDeleteChat={handleDeleteChat}
         onOpenProjectModal={handleOpenProjectModal}
-        onOpenSkills={handleOpenSkills}
-        onOpenMcp={user.role === 'admin' ? handleOpenMcp : undefined}
         onOpenSettings={handleOpenSettings}
       />
 
@@ -2904,8 +2988,7 @@ export const App: React.FC = () => {
           wsStatus={wsStatus}
           onOpenSidebar={handleOpenSidebar}
           onNewChat={handleHeaderNewChat}
-          onOpenChatSkills={handleOpenChatSkills}
-          onOpenChatMcp={user.role === 'admin' ? handleOpenChatMcp : undefined}
+          contextUsage={contextUsage}
           onRefreshQuota={handleRefreshQuota}
           onOpenQuotaPopover={handleOpenQuotaPopover}
         />
@@ -2925,6 +3008,12 @@ export const App: React.FC = () => {
 
         <div className="content-stage">
           <ChatView
+            plugins={catalog?.plugins ?? []}
+            skillChoices={catalogSkillChoices}
+            catalogLoading={catalog?.skillsStatus === 'loading' || catalog?.pluginsStatus === 'loading'}
+            catalogError={catalog?.skillsStatus === 'error' || catalog?.pluginsStatus === 'error'}
+            onRetryCatalog={loadSkillsList}
+            optionsLoading={sessionRecoveryBusy || (activeChatId ? pendingChatOptions?.chatId === activeChatId : draftOptionsLoading)}
             chat={activeChat}
             composerChatId={activeChatId}
             draftOwnerId={user?.id}
@@ -2944,7 +3033,6 @@ export const App: React.FC = () => {
             optionChangePending={pendingOptionScopes.has(optionScope)}
             optionChangeError={optionErrors.get(optionScope)}
             onDismissOptionChangeError={() => setOptionError(optionScope, null)}
-            contextUsage={contextUsage}
             draftResetToken={draftResetToken}
             deletedDraftChats={deletedDraftChats}
             isDraftChat={Boolean(draftCreatedChat && activeChat?.id === draftCreatedChat.id)}
@@ -2981,8 +3069,6 @@ export const App: React.FC = () => {
             onOpenArtifact={openAndTrackArtifact}
             onPermissionUpdated={handlePermissionUpdated}
             onElicitationUpdated={handleElicitationUpdated}
-            onOpenSkills={handleOpenSkills}
-            externalDraftCommand={externalDraftCommand}
             userId={user.id}
             onSaveUiAsArtifact={handleSaveUiAsArtifact}
           />
@@ -3007,31 +3093,7 @@ export const App: React.FC = () => {
             if (nextFlow !== undefined) setLoginFlow(nextFlow);
           }}
           onLogout={handleLogout}
-          onOpenMcp={user.role === 'admin' ? handleOpenMcp : undefined}
-        />
-      )}
-
-      {mcpModalMode !== null && user.role === 'admin' && (
-        <McpModal
-          mode={mcpModalMode}
-          chatId={mcpModalMode === 'chat' ? activeChatId : null}
-          onClose={() => setMcpModalMode(null)}
-        />
-      )}
-
-      {skillsModalScope !== null && (
-        <SkillsModal
-          activeChatId={activeChatId}
-          activeProjectId={effectiveProjectId}
-          projects={projects}
-          lockedScope={skillsModalScope}
-          onClose={() => setSkillsModalScope(null)}
-          onSkillsChanged={() => {
-            void loadSkillsList(effectiveProjectIdRef.current, activeChatIdRef.current);
-          }}
-          onInsertSlashCommand={(slug) => {
-            setExternalDraftCommand({ slug, token: Date.now() });
-          }}
+          onCatalogChanged={() => void loadSkillsList()}
         />
       )}
 
@@ -3039,8 +3101,6 @@ export const App: React.FC = () => {
         <ProjectModal
           project={projectModalTarget}
           onUnsavedWorkChange={setHasProjectWork}
-          projects={projects}
-          isAdmin={user.role === 'admin'}
           onClose={() => setProjectModalTarget(undefined)}
           onSaved={(saved) => {
             setProjects((prev) => {
@@ -3058,9 +3118,6 @@ export const App: React.FC = () => {
           }}
           onStartChatInProject={(projectId) => {
             handleStartDraftChat(projectId);
-          }}
-          onSkillsChanged={() => {
-            void loadSkillsList(effectiveProjectIdRef.current, activeChatIdRef.current);
           }}
           onOpenArtifact={openAndTrackArtifact}
         />

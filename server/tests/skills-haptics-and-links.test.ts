@@ -364,7 +364,7 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     expect(latestQuota.data.quota.fetchedAt).toBeGreaterThan(backdated);
   });
 
-  it('manages global/project/workspace Agent Skills, legacy skills, resources, workspace hiding, and ACP slash command execution', async () => {
+  it('shares only administrator-configured global skills, preserving legacy files, isolation and native ACP slash execution', async () => {
     const srv = await createTestServer();
     cleanups.push(srv.cleanup);
 
@@ -394,38 +394,14 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     }>('GET', '/api/skills');
     expect(list1.status).toBe(200);
     expect(list1.data.templates.length).toBeGreaterThanOrEqual(4);
-    const legacySummary = list1.data.global.find((s) => s.slug === 'legacy-helper');
-    expect(legacySummary).toMatchObject({
-      slug: 'legacy-helper',
-      storageKind: 'legacy',
-      enabled: true,
-      resourceCount: 1,
-    });
-    expect(list1.data.commands.some((c) => c.name === 'legacy-helper')).toBe(true);
-
-    // Toggling off moves legacy skill to config/skills-disabled and removes it from slash commands
-    const disabledLegacy = await alice.request<{ skill: { enabled: boolean; storageKind: string } }>(
-      'PUT',
-      '/api/skills/global/legacy-helper',
-      { enabled: false }
-    );
-    expect(disabledLegacy.status).toBe(200);
-    expect(disabledLegacy.data.skill.enabled).toBe(false);
-    expect(
-      fs.existsSync(path.join(aliceProfile.profileDir, '.gemini', 'config', 'skills-disabled', 'legacy-helper', 'SKILL.md'))
-    ).toBe(true);
-
-    const afterDisableList = await alice.request<{ commands: Array<{ name: string }> }>('GET', '/api/skills');
-    expect(afterDisableList.data.commands.some((c) => c.name === 'legacy-helper')).toBe(false);
-
-    // Re-enabling promotes it to canonical config/skills/ and keeps references/guide.md
-    const reenabled = await alice.request<{
-      skill: { enabled: boolean; storageKind: string; resources: Array<{ relPath: string }> };
-    }>('PUT', '/api/skills/global/legacy-helper', { enabled: true });
-    expect(reenabled.status).toBe(200);
-    expect(reenabled.data.skill.enabled).toBe(true);
-    expect(reenabled.data.skill.storageKind).toBe('canonical');
-    expect(reenabled.data.skill.resources.some((r) => r.relPath === 'references/guide.md')).toBe(true);
+    expect(list1.data.global.some((s) => s.slug === 'legacy-helper')).toBe(false);
+    expect(list1.data.commands.some((c) => c.name === 'legacy-helper')).toBe(false);
+    expect((await alice.request('PUT', '/api/skills/global/legacy-helper', { enabled: false })).status).toBe(404);
+    expect(fs.readFileSync(path.join(legacyDir, 'references', 'guide.md'), 'utf8')).toContain('# Legacy Guide');
+    const { client: bob, userId: bobId } = await registerAndSeedAgy(srv, 'bob', 'user:bob@gmail.com');
+    expect((await bob.request('POST', '/api/skills', {
+      slug: 'bad', description: 'not authorized',
+    })).status).toBe(403);
 
     // Create global skill + validate bad slug & resource upload/traversal guards
     const badSlug = await alice.request('POST', '/api/skills', {
@@ -486,7 +462,47 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     );
     expect(delSkillMd.status).toBe(400);
 
-    // Project skill + Workspace skill + ACP integration
+    const globalRoot = path.join(srv.ctx.config.dataRoot, 'global');
+    // A managed entry pointing to Alice's private data cannot become a global registration.
+    const linked = path.join(globalRoot, 'skills', 'linked-private');
+    fs.symlinkSync(legacyDir, linked, 'dir');
+    expect((await alice.request('GET', '/api/skills/global/linked-private')).status).toBe(403);
+    expect((await alice.request('PUT', '/api/skills/global/linked-private', { description: 'bad' })).status).toBe(403);
+    expect(fs.readFileSync(path.join(legacyDir, 'SKILL.md'), 'utf8')).toContain('Always check legacy docs.');
+    const scriptPath = path.join('global-lint', 'scripts', 'check.sh');
+    expect(fs.existsSync(path.join(globalRoot, 'skills', scriptPath))).toBe(true);
+    const bobList = async () => (await bob.request<{
+      global: Array<{ slug: string }>; commands: Array<{ name: string }>;
+    }>('GET', '/api/skills')).data;
+    const active = await bobList();
+    expect(active.commands.map((cmd) => cmd.name)).toContain('global-lint');
+    expect(JSON.stringify(active)).not.toMatch(/linked-private|legacy-helper|STEP_GLOBAL_LINT|コードスタイル|check\.sh/);
+    expect((await bob.request('GET', '/api/skills/global/global-lint')).status).toBe(403);
+    expect((await bob.request('PUT', '/api/skills/global/global-lint', { enabled: false })).status).toBe(403);
+    expect((await bob.request('DELETE', '/api/skills/global/global-lint')).status).toBe(403);
+    for (const method of ['GET', 'POST', 'DELETE'] as const) {
+      expect((await bob.request(method, '/api/skills/global/global-lint/files?path=scripts/check.sh',
+        method === 'POST' ? { relPath: 'scripts/check.sh', content: 'bad' } : undefined)).status).toBe(403);
+    }
+    const bobChat = await bob.request<{ chat: { workspaceDir: string } }>('POST', '/api/chats', { title: 'Shared' });
+    const bobHome = path.join(srv.ctx.db.getAgyProfile(bobId)!.profileDir, '.chat-homes', path.basename(bobChat.data.chat.workspaceDir));
+    const copy = path.join(bobHome, '.gemini', 'antigravity', 'skills', scriptPath);
+    expect(fs.readFileSync(copy, 'utf8')).toContain('echo ok');
+    expect(fs.existsSync(path.join(bobHome, '.gemini', 'antigravity', 'skills', 'linked-private'))).toBe(false);
+    expect((await alice.request('PUT', '/api/skills/global/global-lint', { enabled: false, description: '' })).status).toBe(400);
+    expect(fs.existsSync(path.join(globalRoot, 'skills', scriptPath))).toBe(true);
+    fs.writeFileSync(copy, 'local-only');
+    expect(fs.readFileSync(path.join(globalRoot, 'skills', scriptPath), 'utf8')).toContain('echo ok');
+
+    expect((await alice.request('PUT', '/api/skills/global/global-lint', { enabled: false })).status).toBe(200);
+    expect(fs.existsSync(path.join(globalRoot, 'skills-disabled', scriptPath))).toBe(true);
+    expect((await bobList()).global.some((s) => s.slug === 'global-lint')).toBe(false);
+    expect((await alice.request('PUT', '/api/skills/global/global-lint', { enabled: true })).status).toBe(200);
+    expect(fs.existsSync(path.join(globalRoot, 'skills', scriptPath))).toBe(true);
+    expect((await bobList()).global.some((s) => s.slug === 'global-lint')).toBe(true);
+
+    // Project and workspace management cannot create hidden or global registrations.
+
     const projRes = await alice.request<{ project: { id: string } }>('POST', '/api/projects', {
       name: 'Skill Project',
     });
@@ -500,7 +516,7 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
       description: 'プロジェクトの手順に従って安全なデプロイ確認を行う',
       instructions: 'VERIFY_PROJECT_DEPLOY',
     });
-    expect(projSkill.status).toBe(201);
+    expect(projSkill.status).toBe(400);
 
     const chatRes = await alice.request<{
       chat: { id: string; workspaceDir: string };
@@ -513,13 +529,10 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const chatId = chatRes.data.chat.id;
     const workspaceDir = chatRes.data.chat.workspaceDir;
 
-    // Project skill must be exposed from its original folder via per-chat HOME .gemini/skills/proj-deploy
-    // without copying into or mutating the chat workspace .agents/skills directory
     const chatHomeDir = path.join(aliceProfile.profileDir, '.chat-homes', path.basename(workspaceDir));
-    const exposedProjSkill = path.join(chatHomeDir, '.gemini', 'skills', 'proj-deploy');
-    expect(fs.existsSync(path.join(exposedProjSkill, 'SKILL.md'))).toBe(true);
-    expect(fs.lstatSync(exposedProjSkill).isSymbolicLink()).toBe(true);
-    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'proj-deploy'))).toBe(false);
+    expect(fs.existsSync(path.join(chatHomeDir, '.gemini', 'skills', 'proj-deploy'))).toBe(false);
+    expect(fs.existsSync(path.join(chatHomeDir, '.gemini', 'antigravity', 'skills', 'legacy-helper'))).toBe(false);
+    expect(fs.readFileSync(path.join(chatHomeDir, '.gemini', 'antigravity', 'skills', scriptPath), 'utf8')).toContain('echo ok');
 
     // Add a workspace-only skill after chat creation
     const wsSkill = await alice.request('POST', '/api/skills', {
@@ -530,16 +543,14 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
       description: 'このチャット専用のカスタム集計手順',
       instructions: 'APPLY_WORKSPACE_CUSTOM_SKILL',
     });
-    expect(wsSkill.status).toBe(201);
-
-    // Listing skills with chatId separates workspace skill from synced project skill!
-    const scopedList = await alice.request<{
-      project: Array<{ slug: string }>;
-      workspace: Array<{ slug: string }>;
-      commands: Array<{ name: string; scope?: string }>;
-    }>('GET', `/api/skills?projectId=${encodeURIComponent(projectId)}&chatId=${encodeURIComponent(chatId)}`);
-    expect(scopedList.data.project.map((s) => s.slug)).toEqual(['proj-deploy']);
-    expect(scopedList.data.workspace.map((s) => s.slug)).toEqual(['ws-custom']);
+    expect(wsSkill.status).toBe(400);
+    expect((await alice.request('GET', '/api/skills?projectId=' + projectId)).status).toBe(400);
+    expect((await alice.request('GET', '/api/skills?chatId=' + chatId)).status).toBe(400);
+    expect((await alice.request('PUT', '/api/skills/global/global-lint', { chatId, enabled: false })).status).toBe(400);
+    expect((await alice.request('DELETE', '/api/skills/project/proj-deploy')).status).toBe(400);
+    expect((await alice.request('POST', '/api/skills/global/global-lint/files', {
+      projectId, relPath: 'scripts/new.sh', content: 'ignored',
+    })).status).toBe(400);
 
     // .agents/ internal directory must stay hidden from workspace file explorer!
     const wsFiles = await alice.request<{ files: Array<{ relPath: string }> }>(
@@ -555,12 +566,13 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
     const cmdNames = (chatDetail.data.sessionOptions.availableCommands ?? []).map((c) => c.name);
     expect(cmdNames).toContain('compact');
     expect(cmdNames).toContain('global-lint');
-    expect(cmdNames).toContain('proj-deploy');
-    expect(cmdNames).toContain('ws-custom');
+    expect(cmdNames).not.toContain('proj-deploy');
+    expect(cmdNames).not.toContain('ws-custom');
+    expect(cmdNames).not.toContain('legacy-helper');
 
-    // Execute slash command /ws-custom -> ACP mock activates matching skill
+    // Execute slash command /global-lint -> ACP mock activates matching skill
     const sendWs = await alice.request<{ run: { id: string } }>('POST', `/api/chats/${chatId}/messages`, {
-      text: '/ws-custom レポート作成して',
+      text: '/global-lint レポート作成して',
     });
     expect(sendWs.status).toBe(202);
     const doneWs = await alice.waitForFrame(
@@ -570,15 +582,11 @@ describe('Brain Image Resolution, Haptics & Push Vibrate, Quota minAgeMs, and Ag
         (f.event as { runId?: string }).runId === sendWs.data.run.id
     );
     const wsReply = ((doneWs.event as { payload: { message: { contentText: string } } }).payload.message).contentText;
-    expect(wsReply).toContain('`/ws-custom` (workspace)');
-    expect(wsReply).toContain('APPLY_WORKSPACE_CUSTOM_SKILL');
+    expect(wsReply).toContain('`/global-lint` (global)');
+    expect(wsReply).toContain('STEP_GLOBAL_LINT');
 
-    // Disabling project skill removes synced copy from workspace without touching ws-custom
-    await alice.request('PUT', `/api/skills/project/proj-deploy?projectId=${encodeURIComponent(projectId)}`, {
-      enabled: false,
-    });
-    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'proj-deploy'))).toBe(false);
-    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'ws-custom', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(workspaceDir, '.agents', 'skills', 'ws-custom', 'SKILL.md'))).toBe(false);
+    expect(fs.existsSync(path.join(legacyDir, 'SKILL.md'))).toBe(true);
 
     // Deleting global skill cleans it up cleanly
     const delGlobal = await alice.request('DELETE', '/api/skills/global/global-lint');

@@ -9,8 +9,6 @@ import type {
   WebUser,
 } from '../types';
 import {
-  HAPTIC_META,
-  isAppleTouchHapticsFallback,
   isVibrationApiSupported,
   triggerHaptic,
 } from '../utils/haptics';
@@ -27,9 +25,11 @@ import {
   unsubscribePushOnDevice,
 } from '../utils/notifications';
 import { AgyOnboarding } from './AgyOnboarding';
-import { CloseIcon } from './Icons';
+import { ChevronIcon, CloseIcon, PlugIcon, SettingsIcon, ShieldIcon, SparklesIcon, TerminalIcon } from './Icons';
+import { SkillsSettings } from './SkillsModal';
+import { McpSettings } from './McpModal';
+import './settings.css';
 import { ToggleSwitch } from './ToggleSwitch';
-import './account-controls.css';
 
 const AGENT_MODE_OPTIONS: { value: AgyAgentMode; label: string }[] = [
   { value: 'auto', label: 'Auto' },
@@ -37,6 +37,23 @@ const AGENT_MODE_OPTIONS: { value: AgyAgentMode; label: string }[] = [
   { value: 'accept-edits', label: 'Accept Edits' },
   { value: 'plan', label: 'Plan' },
 ];
+
+const categories = [
+  { id: 'general', label: '一般', icon: SettingsIcon },
+  { id: 'skills', label: 'スキル', icon: SparklesIcon },
+  { id: 'mcp', label: 'MCP', icon: PlugIcon },
+  { id: 'agy', label: 'Antigravity', icon: TerminalIcon },
+  { id: 'account', label: 'アカウント', icon: ShieldIcon },
+  { id: 'about', label: '情報', icon: AboutIcon },
+] as const;
+type Category = typeof categories[number]['id'];
+
+function AboutIcon({ size }: { size: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill="none"
+    stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+    <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.7v.1" />
+  </svg>;
+}
 
 interface AppInfoMeta {
   version: string;
@@ -57,7 +74,7 @@ interface SettingsModalProps {
   onUpdatePreferences: (prefs: UserPreferences) => void;
   onUpdateAgy: (payload: { profile: AgyProfile; loginFlow?: AgyLoginFlowState | null }) => void;
   onLogout: (allDevices: boolean) => Promise<void> | void;
-  onOpenMcp?: () => void;
+  onCatalogChanged: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -72,7 +89,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdatePreferences,
   onUpdateAgy,
   onLogout,
-  onOpenMcp,
+  onCatalogChanged,
 }) => {
   const [showReauth, setShowReauth] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -382,7 +399,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleLogout = async (allDevices: boolean) => {
-    if (logoutMode) return;
+    if (busy || logoutMode) return;
     setLogoutError(null);
     setLogoutMode(allDevices ? 'all' : 'current');
     try {
@@ -401,12 +418,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleAdminCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy || logoutMode) return;
     setAdminMsg(null);
     setError(null);
     setBusy(true);
     try {
       const res = await api.register({ username: newUsername.trim(), password: newPassword });
-      setAdminMsg(`ユーザー "${res.user.username}" を作成しました（初回ログイン時に各自のAntigravity認証が必要です）。`);
+      setAdminMsg(`ユーザー "${res.user.username}" を作成しました。`);
       setNewUsername('');
       setNewPassword('');
     } catch (err) {
@@ -421,331 +439,195 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     (!isNotificationSupported() || Notification.permission !== 'granted' || (isPushSupported() && !deviceSubscribed));
 
   const selectedAgentMode = AGENT_MODE_OPTIONS.find((option) => option.value === agentMode)?.value;
+  const [page, setPage] = useState<Category | null>(null);
+  const [openedCatalogs, setOpenedCatalogs] = useState({ skills: false, mcp: false });
+  const content = useRef<HTMLElement>(null);
+  const pages = categories.filter(tab => user.role === 'admin' || (tab.id !== 'skills' && tab.id !== 'mcp'));
+  const current = pages.find(tab => tab.id === page) ?? categories[0];
+  const nav = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previous = useRef<Category | null>(null);
+  React.useLayoutEffect(() => {
+    if (content.current) content.current.scrollTop = 0;
+    if (page) {
+      heading.current?.focus({ preventScroll: true });
+    } else if (previous.current) {
+      nav.current?.querySelector<HTMLButtonElement>(`[data-category="${previous.current}"]`)?.focus();
+    }
+    previous.current = page;
+  }, [page]);
+
+  const selectPage = (next: Category | null) => {
+    if (logoutMode || busy) return;
+    if (next === page) return;
+    setPage(next);
+    if (next === 'skills' || next === 'mcp') {
+      setOpenedCatalogs(current => current[next] ? current : { ...current, [next]: true });
+    }
+    setError(null);
+    setAdminMsg(null);
+    setNewPassword('');
+  };
+  const isAdmin = user.role === 'admin';
+  const version = appInfo?.version || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0');
+  const commit = appInfo?.shortSha || (typeof __APP_COMMIT_SHA__ !== 'undefined' && __APP_COMMIT_SHA__);
 
   return (
-    <ModalDialog label="設定" size="modal-md" onClose={() => { if (!logoutMode) onClose(); }}>
-        <div className="modal-head">
-          <h3>設定</h3>
-          <button type="button" className="icon-btn" onClick={onClose} disabled={Boolean(logoutMode)} aria-label="閉じる">
-            <CloseIcon size={18} />
-          </button>
-        </div>
+    <ModalDialog label="設定" size="settings-window" onClose={() => { if (!logoutMode) onClose(); }}>
+      <div className="settings-shell" data-index={page === null}>
+        <header className="settings-head">
+          {page && <button className="icon-btn settings-previous" type="button" aria-label="設定に戻る"
+            disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}><ChevronIcon dir="left" size={19} /></button>}
+          <h2>設定</h2>
+          <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3>
+          <button className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={onClose}
+            disabled={Boolean(logoutMode)}><CloseIcon size={19} /></button>
+        </header>
+        <nav className="settings-nav" aria-label="設定の項目" ref={nav}>
+          {pages.map(({ id, label, icon: Icon }) => (
+            <button type="button" key={id} data-category={id} disabled={busy || Boolean(logoutMode)}
+              aria-current={current.id === id ? 'page' : undefined}
+              onClick={() => selectPage(id)}>
+              <Icon size={19} /><span>{label}</span><ChevronIcon dir="right" size={16} />
+            </button>
+          ))}
+        </nav>
 
-        <div className="modal-body account-settings">
-          <div className="account-settings-overview">
-            <div><span>Webアカウント</span><strong>{user.displayName}</strong></div>
-            <div><span>Antigravity</span><strong>{agyProfile?.accountLabel || (agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証')}</strong></div>
-          </div>
-          <section className="account-settings-group" aria-labelledby="account-settings-appearance">
-            <h4 id="account-settings-appearance">表示と通知</h4>
-          <section className="settings-section">
-            <h4>外観テーマ</h4>
-            <div className="segmented-tabs">
-              {(['system', 'light', 'dark'] as const).map((t) => (
-                <button
-                  key={t}
-                  aria-pressed={preferences.theme === t}
-                  type="button"
-                  className={preferences.theme === t ? 'seg-btn active' : 'seg-btn'}
-                  onClick={() => handlePrefChange({ theme: t })}
-                >
-                  {t === 'system' ? 'システム' : t === 'light' ? 'ライト' : 'ダーク'}
-                </button>
-              ))}
-            </div>
-            {themeError && <div className="error-box" role="alert" style={{ marginTop: 8 }}>{themeError}</div>}
-          </section>
-
-          <section className="settings-section">
-            <h4>通知</h4>
-            <ToggleSwitch
-              checked={preferences.notifyOnResponse}
-              disabled={notifBusy}
-              label="応答が終了したら通知する"
-              onChange={(next) => void handleToggleNotification(next)}
-            />
-
-            {preferences.notifyOnResponse && (
-              <div className="notif-meta-row">
-                <span className="muted-xs">
-                  {deviceSubscribed
-                    ? `この端末はサーバーにPush登録済み（登録端末: ${Math.max(1, subCount)}台）`
-                    : isNotificationSupported() && Notification.permission === 'granted' && isPushSupported()
-                      ? 'この端末のWeb Push登録が未完了です（「この端末で許可」を押してください）'
-                      : isNotificationSupported() && Notification.permission === 'granted'
-                        ? 'この端末のブラウザ通知が有効です（Web Push非対応）'
-                        : 'この端末での通知許可が未完了です'}
-                </span>
-                <div className="row-actions">
-                  {needsDeviceActivation && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      onClick={() => void handleEnablePushOnThisDevice()}
-                      disabled={notifBusy}
-                    >
-                      この端末で許可
-                    </button>
+        <section className="settings-content" ref={content} aria-labelledby="settings-current">
+          {current.id === 'general' && (
+            <div className="preference-group">
+              <div className="preference">
+                <label htmlFor="settings-theme">外観</label>
+                <select id="settings-theme" className="compact-select" value={preferences.theme}
+                  onChange={e => void handlePrefChange({ theme: e.target.value as UserPreferences['theme'] })}>
+                  <option value="system">システム</option>
+                  <option value="light">ライト</option>
+                  <option value="dark">ダーク</option>
+                </select>
+              </div>
+              {themeError && <div className="error-box" role="alert">{themeError}</div>}
+              <div className="preference">
+                <label htmlFor="agy-agent-mode">エージェントモード</label>
+                <select id="agy-agent-mode" aria-label="Antigravity エージェントモード" className="compact-select"
+                  value={selectedAgentMode ?? 'current'} disabled={agentModeLoading || agentModeSaving}
+                  onChange={e => void handleAgentModeChange(e.target.value)}>
+                  {selectedAgentMode === undefined && (
+                    <option value="current" disabled>
+                      {agentMode === undefined ? (agentModeLoading ? '読み込み中…' : '取得失敗') : (agentMode ?? '既定')}
+                    </option>
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    onClick={() => void handleTestNotification()}
-                    disabled={notifBusy}
-                  >
-                    テスト通知
-                  </button>
-                </div>
+                  {AGENT_MODE_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                </select>
               </div>
-            )}
-
-            <div role="status">{notifStatusMsg && <div className="success-box">{notifStatusMsg}</div>}</div>
-            {notifError && <div className="error-box" role="alert" style={{ marginTop: 8 }}>{notifError}</div>}
-          </section>
-
-          <details className="settings-section">
-            <summary>バイブレーション / 触覚フィードバック</summary>
-            <ToggleSwitch
-              checked={preferences.hapticFeedback}
-              label="生成停止時に振動でフィードバックする"
-              onChange={(next) => void handlePrefChange({ hapticFeedback: next })}
-            />
-            {hapticError && <div className="error-box" role="alert" style={{ marginTop: 8 }}>{hapticError}</div>}
-
-            {preferences.hapticFeedback && isVibrationApiSupported() && (
-              <div className="haptic-pattern-grid">
-                {HAPTIC_META.map((item) => (
-                  <div key={item.type} className="haptic-pattern-row">
-                    <div>
-                      <div className="haptic-pattern-title">
-                        <span>{item.label}</span>
-                        <span className="haptic-pattern-badge">{item.patternLabel}</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      onClick={() => triggerHaptic(item.type, true)}
-                    >
-                      試す
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </details>
-
-          </section>
-          <section className="account-settings-group" aria-labelledby="account-settings-connect">
-            <h4 id="account-settings-connect">Antigravity 連携</h4>
-          <details className="settings-section">
-            <summary>Antigravity アカウント連携</summary>
-            <div className="settings-kv">
-              <div>
-                <div className="kv-label">Antigravity の認証</div>
-                <div className="kv-value">
-                  <span
-                    className={`status-dot ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`}
-                  />
-                  <span>
-                    {agyProfile?.authStatus === 'authenticated' ? '認証済み' : '未認証'}
-                    {agyProfile?.accountLabel ? ` — ${agyProfile.accountLabel}` : ''}
+              {agentModeError && <div className="error-box" role="alert">{agentModeError}</div>}
+              <ToggleSwitch checked={preferences.notifyOnResponse} disabled={notifBusy} label="応答完了時に通知"
+                onChange={next => void handleToggleNotification(next)} />
+              {preferences.notifyOnResponse && (
+                <div className="preference">
+                  <span className="muted-xs">
+                    {deviceSubscribed ? `登録済み · ${Math.max(1, subCount)}台` : needsDeviceActivation ? 'この端末は未登録' : 'ブラウザ通知'}
                   </span>
+                  <div className="row-actions">
+                    {needsDeviceActivation && (
+                      <button className="btn btn-secondary btn-sm" type="button" disabled={notifBusy}
+                        onClick={() => void handleEnablePushOnThisDevice()}>この端末で許可</button>
+                    )}
+                    <button className="btn btn-secondary btn-sm" type="button" disabled={notifBusy}
+                      onClick={() => void handleTestNotification()}>テスト通知</button>
+                  </div>
                 </div>
-                {agyProfile?.authMethod && (
-                  <div className="muted-xs">方式: {agyProfile.authMethod === 'oauth-personal' ? 'Google アカウント'
-                    : agyProfile.authMethod === 'gemini-api-key' ? 'Gemini API キー' : agyProfile.authMethod}</div>
-                )}
+              )}
+              {notifStatusMsg && <div className="success-box" role="status">{notifStatusMsg}</div>}
+              {notifError && <div className="error-box" role="alert">{notifError}</div>}
+              <ToggleSwitch checked={preferences.hapticFeedback} label="生成停止時に振動"
+                onChange={next => void handlePrefChange({ hapticFeedback: next })} />
+              {preferences.hapticFeedback && isVibrationApiSupported() && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => triggerHaptic('stop', true)}>振動を試す</button>
+              )}
+              {hapticError && <div className="error-box" role="alert">{hapticError}</div>}
+            </div>
+          )}
+
+          {isAdmin && openedCatalogs.skills && (
+            <div hidden={current.id !== 'skills'}><SkillsSettings onSkillsChanged={onCatalogChanged} /></div>
+          )}
+          {isAdmin && openedCatalogs.mcp && (
+            <div hidden={current.id !== 'mcp'}><McpSettings /></div>
+          )}
+
+          {current.id === 'agy' && (
+            <>
+              <div className="preference">
+                <span>接続状態</span>
+                <span><span className={`status-dot ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`} />
+                  {agyProfile?.authStatus === 'authenticated' ? '認証済み' : agyProfile?.authStatus === 'pending_login' ? '認証中' : '未認証'}
+                </span>
               </div>
-              <div className="row-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setShowReauth(true)}
-                  disabled={busy}
-                >
+              {agyProfile?.accountLabel && <div className="preference"><span>アカウント</span><span>{agyProfile.accountLabel}</span></div>}
+              {agyProfile?.authMethod && <div className="preference">
+                <span>認証方法</span><span>{agyProfile.authMethod === 'oauth-personal' ? 'Google アカウント'
+                  : agyProfile.authMethod === 'gemini-api-key' ? 'Gemini API キー' : agyProfile.authMethod}</span>
+              </div>}
+              <div className="preference">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowReauth(true)} disabled={busy}>
                   アカウント切替 / 再認証
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-danger-outline btn-sm"
-                  onClick={handleDisconnect}
-                  disabled={busy}
-                >
-                  連携解除
-                </button>
+                <button type="button" className="btn btn-danger-outline btn-sm" onClick={handleDisconnect} disabled={busy}>連携解除</button>
               </div>
-            </div>
-          </details>
-
-          <section className="settings-section">
-            <h4><label htmlFor="agy-agent-mode">Antigravity エージェントモード</label></h4>
-            <select
-              id="agy-agent-mode"
-              className="compact-select"
-              value={selectedAgentMode ?? 'current'}
-              disabled={agentModeLoading || agentModeSaving}
-              aria-describedby="agy-agent-mode-hint"
-              onChange={(e) => void handleAgentModeChange(e.target.value)}
-            >
-              {selectedAgentMode === undefined && (
-                <option value="current" disabled>
-                  {agentMode === undefined
-                    ? (agentModeLoading ? '読み込み中…' : '現在の値を取得できませんでした')
-                    : (agentMode === null ? 'CLI の既定モード' : agentMode)}
-                </option>
-              )}
-              {AGENT_MODE_OPTIONS.map(({ value, label }) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
-            <div id="agy-agent-mode-hint" className="muted-xs">
-              {agentMode === null && (
-                <div>プロファイルに明示指定がないため、Antigravity が実行モードを決めます。</div>
-              )}
-              <div>Antigravity が対応するモードは、新しい ACP セッションに反映されます。</div>
-            </div>
-            {agentModeError && <div className="error-box" role="alert">{agentModeError}</div>}
-          </section>
-
-            {user.role === 'admin' && onOpenMcp && (
-                <section className="settings-section">
-                  <h4>MCP サーバー</h4>
-                  <p className="muted-xs" style={{ marginBottom: 10 }}>
-                    チャットで利用する外部ツールやサーバーを接続・管理します。
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      onClose();
-                      onOpenMcp();
-                    }}
-                  >
-                    MCP 設定を開く
-                  </button>
-                </section>
-              )}
-
-          </section>
-          <section className="account-settings-group" aria-labelledby="account-settings-sessions">
-            <h4 id="account-settings-sessions">Webアカウントと端末</h4>
-          <details className="settings-section">
-            <summary>Web セッション ({user.username})</summary>
-            <p className="account-settings-hint">
-              「ログアウト」はこの端末だけです。「全端末からログアウト」はこの端末と別の端末のWebセッションを終了します。Antigravity の連携やチャット履歴は解除しません。
-            </p>
-            <div className="row-actions">
-              <button type="button" className="btn btn-secondary btn-sm" disabled={Boolean(logoutMode)}
-                onClick={() => void handleLogout(false)}>ログアウト</button>
-              <button type="button" className="btn btn-danger-outline btn-sm" disabled={Boolean(logoutMode)}
-                onClick={() => void handleLogout(true)}>全端末からログアウト</button>
-            </div>
-            {logoutMode && <p role="status">{logoutMode === 'all' ? '全端末のログアウトを確認しています…' : 'この端末からログアウトしています…'}</p>}
-            {logoutError && <div className="error-box" role="alert">{logoutError}</div>}
-          </details>
-
-          {user.role === 'admin' && (
-            <>
-
-              <details className="settings-section">
-                <summary>ユーザー追加（管理者機能）</summary>
-                <form onSubmit={handleAdminCreateUser} className="inline-admin-form">
-                  <input
-                    type="text"
-                    value={newUsername}
-                    onChange={(e) => setNewUsername(e.target.value)}
-                    aria-label="新規ユーザー名"
-                    placeholder="新規ユーザー名"
-                    minLength={2}
-                    required
-                  />
-                  <input
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    aria-label="新規ユーザーのパスワード"
-                    placeholder="パスワード (6文字+)"
-                    minLength={6}
-                    required
-                  />
-                  <button type="submit" className="btn btn-secondary btn-sm" disabled={busy}>
-                    追加
-                  </button>
-                </form>
-                {adminMsg && <div className="success-box">{adminMsg}</div>}
-              </details>
             </>
           )}
 
-          </section>
-          <section className="account-settings-group" aria-labelledby="account-settings-about">
-            <h4 id="account-settings-about">診断・バージョン</h4>
-          {sandbox && (
-            <details className="settings-section">
-              <summary>実行環境サンドボックス</summary>
-              <div className="settings-kv">
-                <div>
-                  <div className="kv-value">
-                    <span className={`status-dot ${sandbox.active ? 'ok' : 'warn'}`} />
-                    <span>
-                      {sandbox.active
-                        ? '有効 — 作業フォルダとチャット別実行環境を隔離'
-                        : sandbox.backend === 'mock'
-                          ? 'モックモード（非隔離・未保証）'
-                          : sandbox.mode === 'off'
-                            ? '無効（非隔離・未保証）'
-                            : '未有効化（非隔離・未保証）'}
-                    </span>
-                  </div>
-                </div>
+          {current.id === 'account' && (
+            <>
+              <div className="preference"><span>表示名</span><span>{user.displayName}</span></div>
+              <div className="preference"><span>ユーザー名</span><span>{user.username}</span></div>
+              <div className="preference">
+                <span>この端末</span>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={busy || Boolean(logoutMode)}
+                  onClick={() => void handleLogout(false)}>ログアウト</button>
               </div>
-              {!sandbox.active && (
-                <div className="notif-meta-row">
-                  <div className="muted-xs">
-                    <div>
-                      {sandbox.reason ??
-                        '非隔離モードのため、共通ベースの読み取り専用保護およびチャット単位のパッケージ差分・プロセス隔離は保証されません。'}
-                    </div>
-                    {sandbox.remediation && (
-                      <div style={{ marginTop: 4 }}>{sandbox.remediation}</div>
-                    )}
-                  </div>
-                </div>
+              <div className="preference">
+                <span>全端末</span>
+                <button type="button" className="btn btn-danger-outline btn-sm" disabled={busy || Boolean(logoutMode)}
+                  onClick={() => void handleLogout(true)}>全端末からログアウト</button>
+              </div>
+              {logoutMode && <p role="status">{logoutMode === 'all' ? '全端末のログアウトを確認しています…' : 'ログアウト中…'}</p>}
+              {logoutError && <div className="error-box" role="alert">{logoutError}</div>}
+              {isAdmin && (
+                <form onSubmit={handleAdminCreateUser} className="settings-signup">
+                  <h4>ユーザーを追加</h4>
+                  <input type="text" disabled={busy || Boolean(logoutMode)} value={newUsername} autoComplete="off" onChange={e => setNewUsername(e.target.value)}
+                    aria-label="新規ユーザー名" placeholder="ユーザー名" minLength={2} required />
+                  <input type="password" disabled={busy || Boolean(logoutMode)} value={newPassword} autoComplete="new-password" onChange={e => setNewPassword(e.target.value)}
+                    aria-label="新規ユーザーのパスワード" placeholder="パスワード（6文字以上）" minLength={6} required />
+                  <button type="submit" className="btn btn-secondary btn-sm" disabled={busy || Boolean(logoutMode)}>追加</button>
+                </form>
               )}
-            </details>
+              {adminMsg && <div className="success-box" role="status">{adminMsg}</div>}
+            </>
           )}
 
-          <details className="settings-section">
-            <summary>バージョン情報</summary>
-            <div className="settings-kv">
-              <div>
-                <div className="kv-value">
-                  <span>
-                    v
-                    {appInfo?.version ||
-                      (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0')}
-                  </span>
-                  {(appInfo?.shortSha ||
-                    (typeof __APP_COMMIT_SHA__ !== 'undefined' && __APP_COMMIT_SHA__)) && (
-                    <span className="muted-xs" style={{ marginLeft: 8 }}>
-                      ({appInfo?.shortSha || __APP_COMMIT_SHA__})
+          {current.id === 'about' && (
+            <>
+              <div className="preference"><span>バージョン</span><span>v{version}{commit ? ` (${commit})` : ''}</span></div>
+              {appInfo?.buildId && <div className="preference"><span>ビルド</span><span>{appInfo.buildId}</span></div>}
+              {appInfo?.builtAt && <div className="preference"><span>ビルド日時</span><span>{new Date(appInfo.builtAt).toLocaleString('ja-JP')}</span></div>}
+              {sandbox && (
+                <>
+                  <div className="preference">
+                    <span>サンドボックス</span>
+                    <span className={sandbox.active ? '' : 'sandbox-inactive'}>
+                      {sandbox.active ? '有効' : sandbox.backend === 'mock' ? 'モック（非隔離）' : '無効（非隔離）'}
                     </span>
-                  )}
-                </div>
-                <div className="muted-xs" style={{ marginTop: 2 }}>
-                  {appInfo?.buildId ? `Build ID: ${appInfo.buildId}` : '開発ビルド'}
-                  {appInfo?.builtAt
-                    ? ` • ${new Date(appInfo.builtAt).toLocaleString('ja-JP')}`
-                    : ''}
-                </div>
-              </div>
-            </div>
-          </details>
-
-          </section>
+                  </div>
+                  {!sandbox.active && <div className="muted-sm">{sandbox.reason} {sandbox.remediation}</div>}
+                </>
+              )}
+            </>
+          )}
           {error && <div className="error-box" role="alert">{error}</div>}
-        </div>
+        </section>
+      </div>
       {showReauth && (
         <ModalDialog label="Antigravity に接続" size="modal-md" onClose={() => setShowReauth(false)}>
           <AgyOnboarding

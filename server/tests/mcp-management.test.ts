@@ -51,7 +51,7 @@ async function runInspectPrompt(client: TestApiClient, chatId: string): Promise<
 }
 
 describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.1', () => {
-  it('enforces admin-only RBAC, masks secrets, and isolates shared vs profile MCP servers over native ACP', async () => {
+  it('enforces admin-only RBAC, masks secrets, and rejects private overrides and delivers only shared MCP servers over native ACP', async () => {
     const srv = await createTestServer();
     servers.push(srv);
 
@@ -106,6 +106,12 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       }
     );
     expect(createStdio.status).toBe(201);
+    const isUpdate = (f: { kind: string; event?: unknown }) =>
+      f.kind === 'event' && (f.event as { type?: string })?.type === 'mcp.updated';
+    const adminEvent = await admin.waitForFrame(isUpdate);
+    const userEvent = await regular.waitForFrame(isUpdate);
+    expect((adminEvent.event as { payload: unknown }).payload).toEqual({ scope: 'shared', serverId: createStdio.data.server.id });
+    expect((userEvent.event as { payload: unknown }).payload).toEqual({ scope: 'shared' });
     const stdioEnv = createStdio.data.server.env as Array<{ name: string; maskedValue: string }>;
     expect(stdioEnv).toEqual([{ name: 'API_SECRET', maskedValue: '••••1234', hasValue: true }]);
     expect(JSON.stringify(createStdio.data)).not.toContain('super-secret-env-1234');
@@ -150,7 +156,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     );
     expect(createSharedSse.status).toBe(201);
 
-    // Admin creates profile-only MCP
+    // Admin may no longer configure a private MCP
     const createProfileOnly = await admin.request<{ server: { id: string } }>(
       'POST',
       '/api/mcp/servers',
@@ -163,9 +169,9 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
         headers: [{ name: 'X-Admin-Token', value: 'admin-secret-token' }],
       }
     );
-    expect(createProfileOnly.status).toBe(201);
+    expect(createProfileOnly.status).toBe(400);
 
-    // Admin creates profile-scoped override with same name "shared-api"
+    // Reject a profile-scoped override with the same name "shared-api"
     const createOverride = await admin.request<{ server: { id: string } }>(
       'POST',
       '/api/mcp/servers',
@@ -178,7 +184,14 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
         headers: [{ name: 'X-API-Key', value: 'admin-override-key' }],
       }
     );
-    expect(createOverride.status).toBe(201);
+    expect(createOverride.status).toBe(400);
+
+    // The composer catalog contains no credentials, arguments, descriptions, URLs or server IDs.
+    const plugins = await regular.request('GET', '/api/plugins');
+    expect(plugins.data).toEqual({
+      plugins: ['shared-api', 'shared-local', 'shared-sse'].map((name) => ({ name, displayName: name })),
+    });
+    expect((await admin.request('GET', '/api/plugins')).data).toEqual(plugins.data);
 
     // PATCH with keepExisting preserves encrypted secret without returning plaintext
     const patchKeep = await admin.request<{ server: Record<string, unknown> }>(
@@ -230,13 +243,13 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(adminChat.status).toBe(201);
     const adminMcp = await runInspectPrompt(admin, adminChat.data.chat.id);
     const adminNames = adminMcp.map((m) => m.name).sort();
-    expect(adminNames).toEqual(['admin-private', 'shared-api', 'shared-api', 'shared-local', 'shared-sse']);
+    expect(adminNames).toEqual(userNames);
 
-    // Both shared and profile-scoped `shared-api` are passed through to ACP without dropping or renaming
+    // No profile override reaches ACP.
     const adminSharedApiUrls = adminMcp
       .filter((m) => m.name === 'shared-api')
       .map((m) => (m as { url: string }).url);
-    expect(adminSharedApiUrls).toEqual(['https://93.184.216.34/mcp', 'https://93.184.216.36/mcp']);
+    expect(adminSharedApiUrls).toEqual(['https://93.184.216.34/mcp']);
 
     // SSRF protection: reject loopback, private, and link-local/metadata URLs by default
     for (const blockedUrl of [
@@ -249,7 +262,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     ]) {
       const ssrfRes = await admin.request('POST', '/api/mcp/servers', {
         name: 'ssrf-test',
-        scope: 'profile',
+        scope: 'shared',
         transport: 'http',
         url: blockedUrl,
       });
@@ -271,7 +284,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       'POST',
       '/api/mcp/import',
       {
-        scope: 'profile',
+        scope: 'shared',
         rawJson: JSON.stringify({
           mcpServers: {
             'bad name!': {
@@ -461,6 +474,8 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const serverId = created.data.server.id;
     expect(created.data.server.oauth.status).toBe('disconnected');
 
+    expect((await regular.request('GET', '/api/plugins')).data).toEqual({ plugins: [] });
+
     // Connection test before auth detects 401 & discovers OAuth endpoints
     const preTest = await admin.request<{
       result: { ok: boolean; status: string; discoveredOAuth?: { authorizationUrl?: string } };
@@ -498,6 +513,10 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     );
     expect(cbRes.status).toBe(200);
     expect(cbRes.data).toContain('agy-mcp-oauth-complete');
+
+    expect((await regular.request('GET', '/api/plugins')).data).toEqual({
+      plugins: [{ name: 'remote-oauth', displayName: 'remote-oauth' }],
+    });
 
     // Connection test now succeeds with serverInfo
     const postTest = await admin.request<{
@@ -563,7 +582,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     // Open SSE stream test must resolve immediately on 200 headers without timing out
     const sseCreated = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'open-sse-stream',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'sse',
       url: `${mockBaseUrl}/sse`,
       authType: 'none',
@@ -680,7 +699,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     // 1) Non-MCP stdio process that just prints "ok" and exits must fail test
     const badStdio = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'non-mcp-stdio',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'stdio',
       command: 'node',
       args: ['-e', 'console.log("ok")'],
@@ -698,7 +717,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     // 2) HTTP 200 plain HTML must fail MCP initialize test
     const badHttp = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'non-mcp-http',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'http',
       url: `http://127.0.0.1:${port}/plain-html`,
       authType: 'none',
@@ -715,7 +734,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     // 3) SSE 200 with application/json (not text/event-stream) must fail, while text/event-stream succeeds
     const badSse = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'non-mcp-sse',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'sse',
       url: `http://127.0.0.1:${port}/fake-sse`,
       authType: 'none',
@@ -731,7 +750,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
 
     const goodSse = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'valid-mcp-sse',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'sse',
       url: `http://127.0.0.1:${port}/real-sse`,
       authType: 'none',
@@ -750,7 +769,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       'POST',
       '/api/mcp/import',
       {
-        scope: 'profile',
+        scope: 'shared',
         rawJson: JSON.stringify({
           mcpServers: {
             brokenServer: { description: 'missing url and command' },
@@ -961,7 +980,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       '/api/mcp/servers',
       {
         name: 'stdio-filtered',
-        scope: 'profile',
+        scope: 'shared',
         transport: 'stdio',
         command: process.execPath,
         args: ['-e', stdioScript],
@@ -995,7 +1014,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       '/api/mcp/servers',
       {
         name: 'http-filtered',
-        scope: 'profile',
+        scope: 'shared',
         transport: 'http',
         url: `${remoteBaseUrl}/mcp`,
         authType: 'none',
@@ -1051,7 +1070,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       '/api/mcp/servers',
       {
         name: 'sse-filtered',
-        scope: 'profile',
+        scope: 'shared',
         transport: 'sse',
         url: `${remoteBaseUrl}/sse`,
         authType: 'none',
@@ -1063,7 +1082,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     const importWithEnabledTools = await admin.request<{
       imported: Array<{ name: string; allowedTools: string[] }>;
     }>('POST', '/api/mcp/import', {
-      scope: 'profile',
+      scope: 'shared',
       rawJson: JSON.stringify({
         mcpServers: {
           'http-sse-response-mcp': {
@@ -1584,7 +1603,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(getAgyPermissionRules(lateProfile.profileDir).allow).not.toContain('mcp(perm-sync-mcp/tool_alpha)');
   });
 
-  it('enforces external disabledTools before discovery and keeps native decisions out of shared and profile config rows', async () => {
+  it('enforces external disabledTools before discovery and keeps native decisions out of all global config rows', async () => {
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
@@ -1666,7 +1685,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(callDisabledJson.error?.code).toBe(-32602);
 
     const profileCreate = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
-      name: 'admin-profile-mcp', scope: 'profile', transport: 'http', url: upstreamUrl,
+      name: 'admin-profile-mcp', scope: 'shared', transport: 'http', url: upstreamUrl,
     });
     expect(profileCreate.status).toBe(201);
     const profileId = profileCreate.data.server.id;
@@ -1685,7 +1704,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       'GET', '/api/mcp/servers',
     );
     expect(adminList.data.servers.find((s) => s.id === sharedId)?.alwaysAllowTools).toEqual([]);
-    expect(adminList.data.servers.find((s) => s.id === profileId)?.alwaysAllowTools).toEqual(['safe_tool']);
+    expect(adminList.data.servers.find((s) => s.id === profileId)?.alwaysAllowTools).toEqual([]);
 
     // Admin PATCH or startup sync preserves member's personal chat allow rule on pre-discovery-shared
     const patchShared = await admin.request('PATCH', `/api/mcp/servers/${sharedId}`, {
@@ -1749,7 +1768,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
 
     const createRes = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'busy-reload-mcp',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'http',
       url: upstreamUrl,
     });
@@ -1833,7 +1852,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     admin.closeWs();
   });
 
-  it('syncs same-name shared and profile MCP alwaysAllow permissions without picking a winner, never broadens conflicting permissions, and preserves existing native rules', async () => {
+  it('rejects scoped permission overrides and preserves native rules during global updates', async () => {
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
     const { addAgyAllowPermissionRule } = await import('../src/acp/profile-settings.js');
@@ -1869,9 +1888,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(getAgyPermissionRules(memberProfile.profileDir).allow).toContain('mcp(shared-or-profile/shared_tool)');
     expect(getAgyPermissionRules(memberProfile.profileDir).allow).toContain('mcp(shared-or-profile/common_tool)');
 
-    // 2) Admin creates same-name profile server with `profile_tool` and `common_tool`:
-    // Neither side wins by name -> only the intersection (`common_tool`) is synced;
-    // conflicting `shared_tool` and `profile_tool` are NOT implicitly broadened, and `user_native_rule` is preserved.
+    // A rejected private override must not modify either user's native permissions.
     const profileCreate = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'shared-or-profile',
       scope: 'profile',
@@ -1879,18 +1896,16 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       url: 'http://127.0.0.1:4200/mcp',
       alwaysAllowTools: ['profile_tool', 'common_tool'],
     });
-    expect(profileCreate.status).toBe(201);
-    const profileId = profileCreate.data.server.id;
+    expect(profileCreate.status).toBe(400);
 
     const adminAllowAfterBoth = getAgyPermissionRules(adminProfile.profileDir).allow;
     expect(adminAllowAfterBoth).toContain('mcp(shared-or-profile/common_tool)');
     expect(adminAllowAfterBoth).toContain('mcp(shared-or-profile/user_native_rule)');
     expect(adminAllowAfterBoth).not.toContain('mcp(shared-or-profile/profile_tool)');
-    expect(adminAllowAfterBoth).not.toContain('mcp(shared-or-profile/shared_tool)');
+    expect(adminAllowAfterBoth).toContain('mcp(shared-or-profile/shared_tool)');
     expect(getAgyPermissionRules(memberProfile.profileDir).allow).toContain('mcp(shared-or-profile/shared_tool)');
 
     // 3) Updating shared server IS reflected for admin (not skipped):
-    // Removing `common_tool` and adding `profile_tool` updates the intersection to `['profile_tool']`!
     const sharedPatch = await admin.request('PATCH', `/api/mcp/servers/${sharedId}`, {
       alwaysAllowTools: ['shared_tool', 'shared_tool_2', 'profile_tool'],
     });
@@ -1900,20 +1915,20 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(adminAllowAfterSharedPatch).toContain('mcp(shared-or-profile/profile_tool)');
     expect(adminAllowAfterSharedPatch).toContain('mcp(shared-or-profile/user_native_rule)');
     expect(adminAllowAfterSharedPatch).not.toContain('mcp(shared-or-profile/common_tool)');
-    expect(adminAllowAfterSharedPatch).not.toContain('mcp(shared-or-profile/shared_tool)');
-    expect(adminAllowAfterSharedPatch).not.toContain('mcp(shared-or-profile/shared_tool_2)');
+    expect(adminAllowAfterSharedPatch).toContain('mcp(shared-or-profile/shared_tool)');
+    expect(adminAllowAfterSharedPatch).toContain('mcp(shared-or-profile/shared_tool_2)');
 
     const memberAllowAfterSharedPatch = getAgyPermissionRules(memberProfile.profileDir).allow;
     expect(memberAllowAfterSharedPatch).toContain('mcp(shared-or-profile/shared_tool)');
     expect(memberAllowAfterSharedPatch).toContain('mcp(shared-or-profile/shared_tool_2)');
     expect(memberAllowAfterSharedPatch).toContain('mcp(shared-or-profile/profile_tool)');
 
-    // Startup sync preserves the same intersection and user-authored native rule
+    // Startup sync preserves all shared grants and user-authored native rule
     srv.ctx.mcpService.syncAllSharedMcpPermissionsToProfile(adminProfile.profileDir);
     const adminAllowAfterStartupSync = getAgyPermissionRules(adminProfile.profileDir).allow;
     expect(adminAllowAfterStartupSync).toContain('mcp(shared-or-profile/profile_tool)');
     expect(adminAllowAfterStartupSync).toContain('mcp(shared-or-profile/user_native_rule)');
-    expect(adminAllowAfterStartupSync).not.toContain('mcp(shared-or-profile/shared_tool_2)');
+    expect(adminAllowAfterStartupSync).toContain('mcp(shared-or-profile/shared_tool_2)');
 
     // 3b) If user manually moves `mcp(shared-or-profile/profile_tool)` from native `allow` to `ask`,
     // an unrelated edit (e.g. URL change) or startup resync must NOT overwrite `ask` back to `allow`.
@@ -1938,39 +1953,14 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       deny: current.deny,
     }));
 
-    // 4) Disabling admin's profile server leaves only shared enabled -> syncs shared rules & keeps native rule
-    const disableProfile = await admin.request('PATCH', `/api/mcp/servers/${profileId}`, {
-      enabled: false,
+    const invalidPatch = await admin.request('PATCH', '/api/mcp/servers/' + sharedId, {
+      scope: 'profile', enabled: false,
     });
-    expect(disableProfile.status).toBe(200);
-
-    const adminAllowAfterDisable = getAgyPermissionRules(adminProfile.profileDir).allow;
-    expect(adminAllowAfterDisable).toContain('mcp(shared-or-profile/shared_tool)');
-    expect(adminAllowAfterDisable).toContain('mcp(shared-or-profile/shared_tool_2)');
-    expect(adminAllowAfterDisable).toContain('mcp(shared-or-profile/profile_tool)');
-    expect(adminAllowAfterDisable).toContain('mcp(shared-or-profile/user_native_rule)');
-
-    // Re-enabling admin's profile server returns to intersection (`profile_tool`) without losing `user_native_rule`
-    const reenableProfile = await admin.request('PATCH', `/api/mcp/servers/${profileId}`, {
-      enabled: true,
-    });
-    expect(reenableProfile.status).toBe(200);
-
-    const adminAllowAfterReenable = getAgyPermissionRules(adminProfile.profileDir).allow;
-    expect(adminAllowAfterReenable).toContain('mcp(shared-or-profile/profile_tool)');
-    expect(adminAllowAfterReenable).toContain('mcp(shared-or-profile/user_native_rule)');
-    expect(adminAllowAfterReenable).not.toContain('mcp(shared-or-profile/shared_tool)');
-    expect(adminAllowAfterReenable).not.toContain('mcp(shared-or-profile/shared_tool_2)');
-
-    // 5) Deleting admin's profile server restores shared server's full rules for admin cleanly
-    const delProfile = await admin.request('DELETE', `/api/mcp/servers/${profileId}`);
-    expect(delProfile.status).toBe(200);
-
-    const adminAllowAfterDelete = getAgyPermissionRules(adminProfile.profileDir).allow;
-    expect(adminAllowAfterDelete).toContain('mcp(shared-or-profile/shared_tool)');
-    expect(adminAllowAfterDelete).toContain('mcp(shared-or-profile/shared_tool_2)');
-    expect(adminAllowAfterDelete).toContain('mcp(shared-or-profile/profile_tool)');
-    expect(adminAllowAfterDelete).toContain('mcp(shared-or-profile/user_native_rule)');
+    expect(invalidPatch.status).toBe(400);
+    expect(getAgyPermissionRules(adminProfile.profileDir).allow).toEqual(
+      expect.arrayContaining(['mcp(shared-or-profile/shared_tool)', 'mcp(shared-or-profile/user_native_rule)'])
+    );
+    expect(srv.ctx.db.getMcpServerById(sharedId)?.enabled).toBe(true);
   });
 
   it('waits for an active background task to finish undisturbed before reloading disabled MCP tools for a new turn', async () => {
@@ -2023,7 +2013,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
 
     const createRes = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'bg-reload-mcp',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'http',
       url: upstreamUrl,
     });
@@ -2106,7 +2096,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     admin.closeWs();
   });
 
-  it('scopes project and chat MCP servers cleanly and resolves shared < profile < project < chat precedence', async () => {
+  it('retains but never lists, modifies, promotes or dispatches historical scoped MCP registrations', async () => {
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
@@ -2133,7 +2123,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     });
     const otherChatId = otherChatRes.data.chat.id;
 
-    // Create global (shared), project, and chat MCP servers
+    // Seed old scopes directly in the database as an in-place upgrade would encounter them.
     const sharedRes = await admin.request<{ server: { id: string; scope: string } }>('POST', '/api/mcp/servers', {
       name: 'shared-mcp',
       scope: 'shared',
@@ -2143,91 +2133,44 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     });
     expect(sharedRes.status).toBe(201);
 
-    const projMcpRes = await admin.request<{ server: { id: string; scope: string; projectId: string } }>(
-      'POST',
-      '/api/mcp/servers',
-      {
-        name: 'proj-only-mcp',
-        scope: 'project',
-        projectId,
-        transport: 'stdio',
-        command: 'node',
-        args: ['-e', 'process.exit(0)'],
-      }
-    );
-    expect(projMcpRes.status).toBe(201);
-    expect(projMcpRes.data.server.scope).toBe('project');
-    expect(projMcpRes.data.server.projectId).toBe(projectId);
-
-    const chatMcpRes = await admin.request<{ server: { id: string; scope: string; chatId: string } }>(
-      'POST',
-      '/api/mcp/servers',
-      {
-        name: 'chat-only-mcp',
-        scope: 'chat',
-        chatId,
-        transport: 'stdio',
-        command: 'node',
-        args: ['-e', 'process.exit(0)'],
-      }
-    );
-    expect(chatMcpRes.status).toBe(201);
-    expect(chatMcpRes.data.server.scope).toBe('chat');
-    expect(chatMcpRes.data.server.chatId).toBe(chatId);
-
-    // Override shared-mcp inside chat scope
-    const overrideRes = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
-      name: 'shared-mcp',
-      scope: 'chat',
-      chatId,
-      transport: 'stdio',
-      command: 'node',
-      args: ['-e', 'console.log("chat-override")'],
+    const shared = srv.ctx.db.getMcpServerById(sharedRes.data.server.id)!;
+    for (const scope of ['profile', 'project', 'chat'] as const) {
+      const context = {
+        scope, projectId: scope === 'project' ? projectId : null, chatId: scope === 'chat' ? chatId : null,
+      };
+      const legacy = srv.ctx.db.createMcpServer({
+        ...shared, ...context, id: 'private-' + scope, ownerUserId: userId, argsJson: '["private-args"]',
+      });
+      const path = '/api/mcp/servers/' + legacy.id;
+      expect((await admin.request('PATCH', path, { scope: 'shared' })).status).toBe(404);
+      expect((await admin.request('POST', path + '/test', {})).status).toBe(404);
+      expect((await admin.request('POST', path + '/oauth/start', {})).status).toBe(404);
+      expect((await admin.request('DELETE', path)).status).toBe(404);
+      expect(srv.ctx.db.getMcpServerById(legacy.id)).toEqual(legacy);
+      expect((await admin.request('POST', '/api/mcp/servers', {
+        ...context, name: 'denied-' + scope, transport: 'stdio', command: 'node',
+      })).status).toBe(400);
+      expect((await admin.request('POST', '/api/mcp/import', {
+        ...context, rawJson: '{"mcpServers":{"denied":{"command":"node"}}}',
+      })).status).toBe(400);
+    }
+    expect((await admin.request('GET', '/api/mcp/servers?projectId=' + projectId)).status).toBe(400);
+    expect((await admin.request('GET', '/api/mcp/servers?chatId=' + chatId)).status).toBe(400);
+    const listing = await admin.request<{ servers: Array<{ id: string }> }>('GET', '/api/mcp/servers');
+    expect(listing.data.servers.map((s) => s.id)).toEqual([shared.id]);
+    expect((await admin.request('GET', '/api/plugins')).data).toEqual({
+      plugins: [{ name: 'shared-mcp', displayName: 'shared-mcp' }],
     });
-    expect(overrideRes.status).toBe(201);
-
-    // Global list returns only global (shared/profile), not project/chat
-    const globalList = await admin.request<{ servers: Array<{ name: string; scope: string }> }>(
-      'GET',
-      '/api/mcp/servers'
-    );
-    expect(globalList.data.servers.map((s) => s.name)).toEqual(['shared-mcp']);
-
-    // Project list returns only project MCPs
-    const projList = await admin.request<{ servers: Array<{ name: string; scope: string }> }>(
-      'GET',
-      `/api/mcp/servers?projectId=${encodeURIComponent(projectId)}`
-    );
-    expect(projList.data.servers.map((s) => s.name)).toEqual(['proj-only-mcp']);
-
-    // Chat list returns only chat MCPs
-    const chatList = await admin.request<{ servers: Array<{ name: string; scope: string }> }>(
-      'GET',
-      `/api/mcp/servers?chatId=${encodeURIComponent(chatId)}`
-    );
-    expect(chatList.data.servers.map((s) => s.name).sort()).toEqual(['chat-only-mcp', 'shared-mcp']);
-
-    // Effective resolution for target chat passes all enabled scoped MCP servers (shared, project, and chat) without dropping same-name entries
-    const effectiveTarget = await srv.ctx.mcpService.resolveAcpMcpServersForUser(userId, null, {
-      projectId,
-      chatId,
-    });
-    expect(effectiveTarget.map((s) => s.name).sort()).toEqual(['chat-only-mcp', 'proj-only-mcp', 'shared-mcp', 'shared-mcp']);
-    const sharedNamedArgs = effectiveTarget
-      .filter((s) => s.name === 'shared-mcp')
-      .map((s) => (s as { args?: string[] }).args);
-    expect(sharedNamedArgs).toContainEqual(['-e', 'process.exit(0)']);
-    expect(sharedNamedArgs).toContainEqual(['-e', 'console.log("chat-override")']);
-
-    // Effective resolution for unrelated chat only includes shared
-    const effectiveOther = await srv.ctx.mcpService.resolveAcpMcpServersForUser(userId, null, {
-      projectId: null,
-      chatId: otherChatId,
-    });
-    expect(effectiveOther.map((s) => s.name)).toEqual(['shared-mcp']);
+    for (const ctx of [{ projectId, chatId }, { projectId: null, chatId: otherChatId }]) {
+      const effective = await srv.ctx.mcpService.resolveAcpMcpServersForUser(userId, undefined, ctx);
+      expect(effective).toMatchObject([{ name: shared.name, args: ['-e', 'process.exit(0)'] }]);
+    }
+    expect((await admin.request('PATCH', '/api/mcp/servers/' + shared.id, { enabled: false })).status).toBe(200);
+    expect((await admin.request('GET', '/api/plugins')).data).toEqual({ plugins: [] });
+    expect(await srv.ctx.mcpService.resolveAcpMcpServersForUser(userId, undefined, { projectId, chatId })).toEqual([]);
   });
 
-  it('reloads affected chat ACP workers after project deletion and keeps unrelated chat workers intact on chat/project MCP changes', async () => {
+  it('keeps the global MCP registration and unrelated workers intact on rejected overrides and project deletion', async () => {
     const srv = await createTestServer({ allowPrivateMcpUrls: true });
     servers.push(srv);
 
@@ -2245,8 +2188,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
 
     const projMcpRes = await admin.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'proj-del-mcp',
-      scope: 'project',
-      projectId,
+      scope: 'shared',
       transport: 'stdio',
       command: 'node',
       args: ['-e', 'process.exit(0)'],
@@ -2269,7 +2211,7 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(beforeProjServers.map((s) => s.name)).toContain('proj-del-mcp');
 
     const beforeUnrelatedServers = await runInspectPrompt(admin, unrelatedChatId);
-    expect(beforeUnrelatedServers.map((s) => s.name)).not.toContain('proj-del-mcp');
+    expect(beforeUnrelatedServers.map((s) => s.name)).toContain('proj-del-mcp');
 
     // Capture unrelated worker reference before chat-scoped MCP change & project deletion
     const workersMap = (srv.ctx.acp as unknown as {
@@ -2288,16 +2230,16 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
       command: 'node',
       args: ['-e', 'process.exit(0)'],
     });
-    expect(chatMcpRes.status).toBe(201);
+    expect(chatMcpRes.status).toBe(400);
 
     const unrelatedAfterChatMcp = workersMap.get(`${userId}:${unrelatedChatId}`);
     expect(unrelatedAfterChatMcp).toBe(unrelatedWorkerBefore);
     expect(unrelatedAfterChatMcp?.process.pid).toBe(unrelatedPidBefore);
     expect(unrelatedAfterChatMcp?.needsConfigReload).toBe(false);
 
-    // projChatId reloads and now sees both proj-del-mcp and single-chat-mcp
+    // Only the shared registration is reachable.
     const midProjServers = await runInspectPrompt(admin, projChatId);
-    expect(midProjServers.map((s) => s.name).sort()).toEqual(['proj-del-mcp', 'single-chat-mcp']);
+    expect(midProjServers.map((s) => s.name).sort()).toEqual(['proj-del-mcp']);
 
     // 2) Deleting the project must invalidate projChatId's worker without touching unrelatedChatId
     const delRes = await admin.request('DELETE', `/api/projects/${projectId}`);
@@ -2308,9 +2250,9 @@ describe('Admin-Only MCP Server Management, Scope Isolation, and Remote OAuth 2.
     expect(unrelatedAfterProjDel?.process.pid).toBe(unrelatedPidBefore);
     expect(unrelatedAfterProjDel?.needsConfigReload).toBe(false);
 
-    // Re-sending in the former project chat reloads ACP without proj-del-mcp (while keeping single-chat-mcp)
+    // Re-sending in the former project chat still uses the same global registration.
     const afterDelServers = await runInspectPrompt(admin, projChatId);
-    expect(afterDelServers.map((s) => s.name)).toEqual(['single-chat-mcp']);
+    expect(afterDelServers.map((s) => s.name)).toEqual(['proj-del-mcp']);
 
     admin.closeWs();
   });

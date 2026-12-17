@@ -16,7 +16,6 @@ import {
 import { resolveHostExecutable } from '../acp/env-isolation.js';
 import {
   formatMcpPermissionRule,
-  getAgyPermissionRules,
   syncMcpServerAlwaysAllowRules,
 } from '../acp/profile-settings.js';
 import { decryptSmallSecret, encryptSmallSecret } from '../auth/password.js';
@@ -95,6 +94,7 @@ export interface CreateMcpServerInput {
 }
 
 export interface UpdateMcpServerInput {
+  expectedRevision?: string;
   name?: string;
   description?: string;
   scope?: McpScope;
@@ -385,6 +385,23 @@ function parseJsonObject<T>(raw: string | null): T | null {
     return null;
   } catch {
     return null;
+  }
+}
+
+function mcpRevision(row: StoredMcpServerRow): string {
+  // Only administrator-managed settings, never observation timestamps or
+  // discovered tools. A connection check/automatic token refresh is not an edit.
+  return crypto.createHash('sha256').update(JSON.stringify([
+    row.id, row.name, row.description, row.scope, row.ownerUserId, row.projectId, row.chatId,
+    row.transport, row.enabled, row.allowedToolsJson, row.disabledToolsJson, row.alwaysAllowToolsJson,
+    row.command, row.argsJson, row.encryptedEnvJson, row.url, row.authType, row.encryptedHeadersJson,
+    row.oauthConfigJson, row.encryptedOauthClientSecret, Boolean(row.encryptedOauthTokensJson),
+  ])).digest('hex');
+}
+
+function assertMcpRevision(row: StoredMcpServerRow, expected?: string): void {
+  if (expected && mcpRevision(row) !== expected) {
+    throw new McpValidationError('MCP_CHANGED', '別の場所でMCP設定が変更されています。開き直してから操作してください。', 409);
   }
 }
 
@@ -1331,18 +1348,7 @@ export class McpService {
       serverNames.push(previousRow.name);
     }
 
-    const allProfiles = this.db.listAgyProfiles();
-    let targetProfiles: Array<{ userId: string; profileDir: string }>;
-    if (row.scope === 'shared' || previousRow?.scope === 'shared') {
-      targetProfiles = allProfiles;
-    } else {
-      const ownerIds = new Set<string>();
-      if (row.ownerUserId) ownerIds.add(row.ownerUserId);
-      if (previousRow?.ownerUserId) ownerIds.add(previousRow.ownerUserId);
-      targetProfiles = allProfiles.filter((p) => ownerIds.has(p.userId));
-    }
-
-    this.syncEffectiveServerNamesForProfiles(serverNames, targetProfiles, {
+    this.syncEffectiveServerNamesForProfiles(serverNames, this.db.listAgyProfiles(), {
       previousRow: previousRow ?? null,
       sourceRow: row,
     });
@@ -1422,31 +1428,10 @@ export class McpService {
       };
     }
 
-    const storedAlwaysAllow = parseArgsJson(row.alwaysAllowToolsJson);
-    const alwaysAllowSet = new Set(storedAlwaysAllow);
-    // For profile-scoped servers, reflect any mcp(server/tool) rules in the owner's settings.json.
-    // Shared servers keep the shared DB policy authoritative so one user's chat rule isn't promoted server-wide.
-    if (row.scope === 'profile' && row.ownerUserId) {
-      const profile = this.db.getAgyProfile(row.ownerUserId);
-      const checkDirs = profile ? [profile.profileDir] : [];
-      const prefix = `mcp(${row.name}/`;
-      for (const dir of checkDirs) {
-        try {
-          const rules = getAgyPermissionRules(dir, { createIfMissing: false });
-          for (const allowRule of rules.allow) {
-            if (allowRule.startsWith(prefix) && allowRule.endsWith(')')) {
-              const toolName = allowRule.slice(prefix.length, -1).trim();
-              if (toolName) alwaysAllowSet.add(toolName);
-            }
-          }
-        } catch {
-          // ignore read error
-        }
-      }
-    }
-
+    // The shared DB policy is authoritative; native per-user decisions are never promoted.
     return {
       id: row.id,
+      revision: mcpRevision(row),
       name: row.name,
       description: row.description,
       scope: row.scope,
@@ -1457,7 +1442,7 @@ export class McpService {
       enabled: row.enabled,
       allowedTools: parseArgsJson(row.allowedToolsJson),
       disabledTools: parseArgsJson(row.disabledToolsJson),
-      alwaysAllowTools: [...alwaysAllowSet],
+      alwaysAllowTools: parseArgsJson(row.alwaysAllowToolsJson),
       discoveredTools: parseDiscoveredToolsJson(row.discoveredToolsJson),
       command: row.command,
       args: parseArgsJson(row.argsJson),
@@ -1472,26 +1457,20 @@ export class McpService {
     };
   }
 
-  private emitUpdated(scope: McpScope, ownerUserId: string | null, serverId: string): void {
-    const targetAdminIds =
-      scope === 'shared'
-        ? this.db.listAdminUserIds()
-        : ownerUserId
-          ? [ownerUserId]
-          : this.db.listAdminUserIds();
-
-    for (const userId of targetAdminIds) {
+  private emitUpdated(serverId: string): void {
+    const admins = new Set(this.db.listAdminUserIds());
+    for (const { userId } of this.db.listAgyProfiles()) {
       this.hub.emitDurable({
         userId,
         type: 'mcp.updated',
-        payload: { serverId, scope },
+        payload: admins.has(userId) ? { serverId, scope: 'shared' } : { scope: 'shared' },
       });
     }
   }
 
   private assertAdminCanAccessRow(adminUserId: string, row: StoredMcpServerRow): void {
-    if (row.scope !== 'shared' && row.ownerUserId !== adminUserId) {
-      throw new McpValidationError('FORBIDDEN', '他の管理者の専用MCPにはアクセスできません。', 403);
+    if (row.scope !== 'shared' || this.db.findUserById(adminUserId)?.role !== 'admin') {
+      throw new McpValidationError('MCP_NOT_FOUND', '指定されたMCPサーバーが見つかりません。', 404);
     }
   }
 
@@ -1501,40 +1480,32 @@ export class McpService {
     projectId?: string | null,
     chatId?: string | null
   ): { ownerUserId: string | null; projectId: string | null; chatId: string | null } {
-    if (scope === 'shared') {
-      return { ownerUserId: null, projectId: null, chatId: null };
+    if (this.db.findUserById(adminUserId)?.role !== 'admin') {
+      throw new McpValidationError('FORBIDDEN', '管理者のみ変更できます。', 403);
     }
-    if (scope === 'profile') {
-      return { ownerUserId: adminUserId, projectId: null, chatId: null };
+    if (scope !== 'shared' || projectId != null || chatId != null) {
+      throw new McpValidationError('INVALID_SCOPE', 'MCPは全体設定のみ利用できます。');
     }
-    if (scope === 'project') {
-      const pid = (projectId ?? '').trim();
-      if (!pid || !this.db.getProject(adminUserId, pid)) {
-        throw new McpValidationError('PROJECT_NOT_FOUND', '対象プロジェクトが見つかりません。', 404);
-      }
-      return { ownerUserId: adminUserId, projectId: pid, chatId: null };
-    }
-    const cid = (chatId ?? '').trim();
-    if (!cid || !this.db.getChat(adminUserId, cid)) {
-      throw new McpValidationError('CHAT_NOT_FOUND', '対象チャットが見つかりません。', 404);
-    }
-    return { ownerUserId: adminUserId, projectId: null, chatId: cid };
+    return { ownerUserId: null, projectId: null, chatId: null };
   }
 
-  listServersForAdmin(
-    adminUserId: string,
-    filter?: { projectId?: string | null; chatId?: string | null }
-  ): McpServerRecord[] {
-    if (filter?.projectId) {
-      if (!this.db.getProject(adminUserId, filter.projectId)) {
-        throw new McpValidationError('PROJECT_NOT_FOUND', '対象プロジェクトが見つかりません。', 404);
-      }
-    } else if (filter?.chatId) {
-      if (!this.db.getChat(adminUserId, filter.chatId)) {
-        throw new McpValidationError('CHAT_NOT_FOUND', '対象チャットが見つかりません。', 404);
-      }
+  listServersForAdmin(adminUserId: string): McpServerRecord[] {
+    if (this.db.findUserById(adminUserId)?.role !== 'admin') {
+      throw new McpValidationError('FORBIDDEN', '管理者のみ閲覧できます。', 403);
     }
-    return this.db.listMcpServersForAdmin(adminUserId, filter).map((row) => this.toPublicRecord(row));
+    return this.db.listMcpServersForAdmin(adminUserId).map((row) => this.toPublicRecord(row));
+  }
+
+  /** Composer catalog: never send management records, secret summaries or raw tool metadata. */
+  listPlugins(userId: string): Array<{ name: string; displayName: string }> {
+    return this.db.listEffectiveMcpServersForUser(userId)
+      .filter((row) => {
+        if (row.authType !== 'oauth') return true;
+        if (row.oauthStatus !== 'connected') return false;
+        const tokens = this.decryptTokens(row.encryptedOauthTokensJson);
+        return Boolean(tokens?.accessToken && (!tokens.expiresAt || tokens.expiresAt > Date.now() || tokens.refreshToken));
+      })
+      .map(({ name }) => ({ name, displayName: name }));
   }
 
   getServerForAdmin(adminUserId: string, serverId: string): McpServerRecord {
@@ -1548,10 +1519,7 @@ export class McpService {
 
   createServer(adminUserId: string, input: CreateMcpServerInput): McpServerRecord {
     const name = validateMcpName(input.name);
-    const scope: McpScope =
-      input.scope === 'profile' || input.scope === 'project' || input.scope === 'chat'
-        ? input.scope
-        : 'shared';
+    const scope = input.scope ?? 'shared';
     const { ownerUserId, projectId, chatId } = this.resolveScopeTarget(
       adminUserId,
       scope,
@@ -1649,7 +1617,7 @@ export class McpService {
     });
 
     this.syncRowPermissionsToSettings(row, null);
-    this.emitUpdated(row.scope, row.ownerUserId, row.id);
+    this.emitUpdated(row.id);
     return this.toPublicRecord(row);
   }
 
@@ -1659,6 +1627,7 @@ export class McpService {
       throw new McpValidationError('MCP_NOT_FOUND', '指定されたMCPサーバーが見つかりません。', 404);
     }
     this.assertAdminCanAccessRow(adminUserId, existing);
+    assertMcpRevision(existing, input.expectedRevision);
 
     const nextName = input.name !== undefined ? validateMcpName(input.name) : existing.name;
     const nextScope: McpScope = input.scope !== undefined ? input.scope : existing.scope;
@@ -1836,16 +1805,14 @@ export class McpService {
     }
 
     this.syncRowPermissionsToSettings(updated, existing);
-    this.emitUpdated(updated.scope, updated.ownerUserId, updated.id);
-    if (existing.scope !== updated.scope) {
-      this.emitUpdated(existing.scope, existing.ownerUserId, updated.id);
-    }
+    this.emitUpdated(updated.id);
     return this.toPublicRecord(updated);
   }
 
   deleteServer(
     adminUserId: string,
-    serverId: string
+    serverId: string,
+    expectedRevision?: string
   ): {
     deleted: boolean;
     scope: McpScope;
@@ -1858,6 +1825,7 @@ export class McpService {
       throw new McpValidationError('MCP_NOT_FOUND', '指定されたMCPサーバーが見つかりません。', 404);
     }
     this.assertAdminCanAccessRow(adminUserId, existing);
+    assertMcpRevision(existing, expectedRevision);
     const deleted = this.db.deleteMcpServer(existing.id);
     if (deleted) {
       const targetProfiles =
@@ -1867,7 +1835,7 @@ export class McpService {
       this.syncEffectiveServerNamesForProfiles([existing.name], targetProfiles, {
         previousRow: existing,
       });
-      this.emitUpdated(existing.scope, existing.ownerUserId, existing.id);
+      this.emitUpdated(existing.id);
     }
     return {
       deleted,
@@ -1903,6 +1871,9 @@ export class McpService {
     }
 
     const root = parsed as Record<string, unknown>;
+    const ownerKeys = ['ownerUserId', 'owner_user_id', 'userId', 'user_id', 'projectId', 'project_id', 'chatId', 'chat_id'];
+    const hasNonSharedScope = (record: Record<string, unknown>) =>
+      (record.scope != null && record.scope !== 'shared') || ownerKeys.some(key => record[key] != null);
     let serverMap: Record<string, unknown>;
     if (root.mcpServers && typeof root.mcpServers === 'object' && !Array.isArray(root.mcpServers)) {
       serverMap = root.mcpServers as Record<string, unknown>;
@@ -1910,6 +1881,14 @@ export class McpService {
       serverMap = root.servers as Record<string, unknown>;
     } else {
       serverMap = root;
+    }
+
+    // A flat map can technically have a server named "scope", but a scalar
+    // at the top level is metadata, not a server. Treat private metadata as binding.
+    const hasFlatScopeMetadata = ['scope', ...ownerKeys].some(key =>
+      root[key] != null && (typeof root[key] !== 'object' || Array.isArray(root[key])));
+    if ((serverMap !== root || hasFlatScopeMetadata) && hasNonSharedScope(root)) {
+      throw new McpValidationError('INVALID_SCOPE', '個人・チャット・プロジェクトのMCP設定は全体に取り込めません。');
     }
 
     const entries = Object.entries(serverMap);
@@ -1936,6 +1915,9 @@ export class McpService {
       }
       try {
         const cfg = rawCfg as Record<string, unknown>;
+        if (hasNonSharedScope(cfg)) {
+          throw new McpValidationError('INVALID_SCOPE', '個人・チャット・プロジェクトの設定は取り込めません');
+        }
         const name = validateMcpName(rawName);
 
         const remoteUrlRaw =
@@ -2614,7 +2596,7 @@ export class McpService {
         oauthError: msg,
         oauthUpdatedAt: Date.now(),
       });
-      this.emitUpdated(row.scope, row.ownerUserId, row.id);
+      this.emitUpdated(row.id);
       throw new McpValidationError('OAUTH_PROVIDER_ERROR', `OAuth認証が拒否されました: ${msg}`);
     }
 
@@ -2661,7 +2643,7 @@ export class McpService {
         oauthError: `トークン取得に失敗しました: ${detail}`,
         oauthUpdatedAt: Date.now(),
       });
-      this.emitUpdated(row.scope, row.ownerUserId, row.id);
+      this.emitUpdated(row.id);
       throw new McpValidationError('OAUTH_TOKEN_EXCHANGE_FAILED', `OAuthトークン取得に失敗しました: ${detail}`);
     }
 
@@ -2686,7 +2668,7 @@ export class McpService {
       throw new McpValidationError('MCP_NOT_FOUND', '対象のMCPサーバーが見つかりません。', 404);
     }
 
-    this.emitUpdated(updated.scope, updated.ownerUserId, updated.id);
+    this.emitUpdated(updated.id);
     return { server: this.toPublicRecord(updated) };
   }
 
@@ -2704,7 +2686,7 @@ export class McpService {
       oauthUpdatedAt: Date.now(),
     })!;
 
-    this.emitUpdated(updated.scope, updated.ownerUserId, updated.id);
+    this.emitUpdated(updated.id);
     return this.toPublicRecord(updated);
   }
 
@@ -3385,7 +3367,7 @@ export class McpService {
           discoveredToolsJson: JSON.stringify(result.tools),
         });
         if (updated) {
-          this.emitUpdated(updated.scope, updated.ownerUserId, updated.id);
+          this.emitUpdated(updated.id);
           return { ...result, server: this.toPublicRecord(updated) };
         }
       }
