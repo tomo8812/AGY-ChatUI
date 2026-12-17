@@ -1,0 +1,166 @@
+name: R4 Full mixed cgroup trial (diagnostic only)
+on:
+  push:
+    branches: [ci/strict-main-legacy-v4]
+    paths:
+      - '.github/workflows/r4-full-mixed-pilot.yml'
+      - '.github/diagnostics/r4-full-mixed-pilot/**'
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Real browser workloads with mixed viewer and mock ACP turns
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      EXPECTED_SHA: 22b2e0f93aab8c81576297113c441eb441377e5d
+      EXPECTED_TREE: b352fd5dc924f5a7ad41dd0efb4aa97c511357de
+      EXPECTED_BASE: a4e3add3ce983348781cc15606648268a013b87d
+    defaults:
+      run:
+        working-directory: candidate
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 22b2e0f93aab8c81576297113c441eb441377e5d
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the untouched candidate identity
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          test "$(git rev-parse 'HEAD^')" = "$EXPECTED_BASE"
+          proof="$RUNNER_TEMP/full-mixed-pilot"
+          mkdir -p "$proof"
+          {
+            printf 'diagnostic_only=yes\nworkflow=%s\ncandidate=%s\ntree=%s\nparent=%s\nrunner=%s/%s\nimage=%s\n' \
+              "$GITHUB_WORKFLOW_SHA" "$EXPECTED_SHA" "$EXPECTED_TREE" "$EXPECTED_BASE" "$RUNNER_OS" "$RUNNER_ARCH" "$ImageVersion"
+          } | tee "$proof/identity.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: candidate/package-lock.json
+      - name: Require real unprivileged bubblewrap
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          test "$(id -u)" -ne 0
+          {
+            bwrap --version
+            bwrap --unshare-all --unshare-net --die-with-parent --new-session --proc /proc --dev /dev --tmpfs /tmp --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 -- /bin/true
+          } 2>&1 | tee "$RUNNER_TEMP/full-mixed-pilot/bwrap.txt"
+      - name: Provision the same Playwright Full runtime
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/agy-strict-full"
+          sudo env PATH="$PATH" ENV_FILE="$RUNNER_TEMP/no-runtime-env" DOC_RUNTIME_DIR="$runtime" INSTALL_DOC_RUNTIME=full \
+            bash deploy/setup-doc-runtime.sh
+          test "$(cat "$runtime/.runtime-profile")" = full
+          test -x "$runtime/venv/bin/python3"
+          sudo install -Dm 0755 "$(node -p 'process.execPath')" "$runtime/bin/node"
+          test "$("$runtime/bin/node" --version)" = "$(node --version)"
+          pw_version="$(node -p 'require(process.argv[1]+"/node/node_modules/playwright/package.json").version' "$runtime")"
+          test "$pw_version" = 1.66.0
+          mapfile -t shells < <(find "$runtime/playwright" -type f -name chrome-headless-shell -print)
+          test "${#shells[@]}" -eq 1
+          chromium="${shells[0]}"
+          test -x "$chromium"
+          chrome_version="$("$chromium" --version)"
+          grep -Fq '160.0.8195.19' <<<"$chrome_version"
+          printf 'playwright=%s\nchromium=%s\nnode=%s\n' "$pw_version" "$chrome_version" "$(node --version)" \
+            | tee "$RUNNER_TEMP/full-mixed-pilot/runtime.txt"
+          printf 'AGY_PR3A_RUNTIME_DIR=%s\n' "$runtime" >> "$GITHUB_ENV"
+      - name: Measure true strict workers with an experimental copied-source budget in a real cgroup
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          proof="$RUNNER_TEMP/full-mixed-pilot"
+          trial="$RUNNER_TEMP/full-mixed-pilot-copy"
+          mkdir -p "$trial"
+          git archive HEAD | tar -x -C "$trial"
+          test "$(git -C "$GITHUB_WORKSPACE/diagnostics" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          cp "$GITHUB_WORKSPACE/diagnostics/.github/diagnostics/r4-full-mixed-pilot/full-mixed-diagnostic.test.ts" "$trial/server/tests/full-mixed-diagnostic.test.ts"
+          (
+            cd "$trial"
+            npm ci
+            python3 - <<'PY'
+          from pathlib import Path
+          p=Path('server/src/artifacts/sandbox-worker.ts')
+          s=p.read_text()
+          assert s.count('  chromium: 512,') == 1
+          p.write_text(s.replace('  chromium: 512,','  chromium: 768,',1))
+          PY
+          )
+          diff -u server/src/artifacts/sandbox-worker.ts "$trial/server/src/artifacts/sandbox-worker.ts" > "$proof/diagnostic-override.diff" || test "$?" -eq 1
+          cat > "$trial/run-pilot.sh" <<'PILOT'
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          runtime="$1"
+          proof="$2"
+          export AGY_TEST_FULL_RUNTIME_DIR="$runtime" AGY_TEST_DOC_RUNTIME_DIR="$runtime" AGY_REQUIRE_STRICT_ARTIFACT_RUNTIME=1
+          export PLAYWRIGHT_BROWSERS_PATH="$runtime/playwright" ARTIFACT_DOC_PYTHON="$runtime/venv/bin/python"
+          mapfile -t shells < <(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print)
+          test "${#shells[@]}" -eq 1
+          export PLAYWRIGHT_EXECUTABLE_PATH="${shells[0]}"
+          cgroup="/sys/fs/cgroup$(awk -F: '$1=="0"{print $3; exit}' /proc/self/cgroup)"
+          test "$(cat "$cgroup/memory.max")" = "$(( $3 * 1024 * 1024 ))"
+          test "$(cat "$cgroup/memory.swap.max")" = 0
+          cp "$cgroup/memory.events" "$proof/memory.events.start"
+          echo 'DIAGNOSTIC_ONLY: Chromium hypothesis 768 MiB; service cgroup $3 MiB, no swap'
+          port=0
+          for round in mixed; do
+            cat "$cgroup/memory.current" > "$proof/$round.memory-start"
+            start=$(date +%s%3N)
+            npm --workspace=server test -- --retry=0 --maxWorkers=1 --reporter=default --reporter=json \
+              --outputFile.json="$proof/vitest-$round.json" \
+              tests/full-mixed-diagnostic.test.ts &
+            runner=$!
+            while kill -0 "$runner" 2>/dev/null; do
+              current=$(cat "$cgroup/memory.current")
+              printf '%s,%s\n' "$(date +%s%3N)" "$current"
+              sleep .08
+            done > "$proof/$round.memory-samples.csv"
+            wait "$runner" || port=1
+            printf '%s\n' "$(($(date +%s%3N)-start))" > "$proof/$round.elapsed-ms"
+            cp "$cgroup/memory.events" "$proof/$round.memory-events"
+            if test -r "$cgroup/memory.peak"; then cat "$cgroup/memory.peak" > "$proof/$round.memory-peak"; fi
+            awk -F, -v round="$round" '$2>m {m=$2} END {printf "PILOT_CGROUP_PEAK round=%s bytes=%.0f\n", round, m}' "$proof/$round.memory-samples.csv"
+          done
+          cp "$cgroup/memory.stat" "$proof/memory.stat"
+          exit "$port"
+          PILOT
+          overall=0
+          for lanes in 1 2; do
+            memory=3584
+            if test "$lanes" -eq 2; then memory=8192; fi
+            bucket="$proof/lanes-$lanes"
+            mkdir -p "$bucket"
+            set +e
+            sudo systemd-run --unit="agy-r4-mixed-$GITHUB_RUN_ID-$lanes" --pipe --wait --collect \
+              --property="User=$(id -un)" --property="WorkingDirectory=$trial" \
+              --property=MemoryAccounting=yes --property="MemoryMax=${memory}M" --property=MemorySwapMax=0 \
+              --setenv="PATH=$PATH" --setenv="HOME=$HOME" --setenv="AGY_PILOT_LANES=$lanes" \
+              /bin/bash "$trial/run-pilot.sh" "$AGY_PR3A_RUNTIME_DIR" "$bucket" "$memory" 2>&1 | tee "$bucket/results.txt"
+            status=("${PIPESTATUS[@]}")
+            set -e
+            if test "${status[0]}" -ne 0 || test "${status[1]}" -ne 0; then overall=1; fi
+            if ! grep -F "\"lanes\":$lanes" "$bucket/results.txt"; then overall=1; fi
+          done
+          git diff --exit-code HEAD -- .
+          exit "$overall"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r4-full-mixed-memory-diagnostic
+          path: ${{ runner.temp }}/full-mixed-pilot
+          if-no-files-found: error
+          retention-days: 7
