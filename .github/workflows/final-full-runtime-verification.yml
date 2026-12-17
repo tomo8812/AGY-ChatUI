@@ -29,9 +29,9 @@ jobs:
       SCENARIO: ${{ matrix.scenario }}
       CAPACITY_MIB: ${{ matrix.mem_mib }}
       LANES: ${{ matrix.lanes }}
-      EXPECTED_SHA: 79e848784d130b9756f67099efeeae4659eecc2a
-      EXPECTED_TREE: 4d02bead8abddc37b9818385189849bd5ab55414
-      EXPECTED_BASE: 065c07bc020b0b672f4a75b3e2ea928aa6c1d399
+      EXPECTED_SHA: 6e847162ccc91031e69941caadecf219e628b404
+      EXPECTED_TREE: c73e94ebc1c8d73923c4504945f60dee764901f2
+      EXPECTED_BASE: 79e848784d130b9756f67099efeeae4659eecc2a
     defaults:
       run:
         working-directory: candidate
@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 79e848784d130b9756f67099efeeae4659eecc2a
+          ref: 6e847162ccc91031e69941caadecf219e628b404
           path: candidate
           fetch-depth: 2
           persist-credentials: false
@@ -129,7 +129,7 @@ jobs:
           cp "$cg/memory.events" "$proof/events.before"
           tests=(tests/full-mixed-final.test.ts)
           if test "$SCENARIO" = strict-five; then
-            tests=(tests/builtin-artifact-mcp.test.ts tests/artifact-revision-reads.test.ts tests/adapter-verification.test.ts tests/quota-account-verification.test.ts)
+            tests=(tests/builtin-artifact-mcp.test.ts tests/artifact-revision-reads.test.ts tests/adapter-verification.test.ts tests/quota-account-verification.test.ts tests/quota-verification-lifetime.test.ts)
           fi
           npm --workspace=server test -- --retry=0 --maxWorkers=1 --reporter=default --reporter=json \
             --outputFile.json="$proof/vitest.json" "${tests[@]}" &
