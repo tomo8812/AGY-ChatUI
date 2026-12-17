@@ -1,0 +1,187 @@
+name: Final candidate Full strict runtime verification
+on:
+  push:
+    branches: [ci/strict-main-legacy-v4]
+    paths:
+      - '.github/workflows/final-full-runtime-verification.yml'
+      - '.github/diagnostics/final-full-runtime-verification/**'
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Frozen Full Runtime / ${{ matrix.scenario }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: strict-five
+            mem_mib: 3584
+            lanes: 1
+          - scenario: mixed-one
+            mem_mib: 3584
+            lanes: 1
+          - scenario: mixed-two
+            mem_mib: 8192
+            lanes: 2
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      CAPACITY_MIB: ${{ matrix.mem_mib }}
+      LANES: ${{ matrix.lanes }}
+      EXPECTED_SHA: 065c07bc020b0b672f4a75b3e2ea928aa6c1d399
+      EXPECTED_TREE: a2b5ebb9f516cb6fa2648d7fed5d1ae6cbd1e885
+      EXPECTED_BASE: a4e3add3ce983348781cc15606648268a013b87d
+    defaults:
+      run:
+        working-directory: candidate
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 065c07bc020b0b672f4a75b3e2ea928aa6c1d399
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the untouched candidate identity
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          test "$(git rev-parse 'HEAD^')" = "$EXPECTED_BASE"
+          proof="$RUNNER_TEMP/final-full-runtime-verification"
+          mkdir -p "$proof"
+          {
+            printf 'canonical_candidate_policy=yes\nworkflow=%s\ncandidate=%s\ntree=%s\nparent=%s\nrunner=%s/%s\nimage=%s\n' \
+              "$GITHUB_WORKFLOW_SHA" "$EXPECTED_SHA" "$EXPECTED_TREE" "$EXPECTED_BASE" "$RUNNER_OS" "$RUNNER_ARCH" "$ImageVersion"
+          } | tee "$proof/identity.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: candidate/package-lock.json
+      - name: Require real unprivileged bubblewrap
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          test "$(id -u)" -ne 0
+          {
+            bwrap --version
+            bwrap --unshare-all --unshare-net --die-with-parent --new-session --proc /proc --dev /dev --tmpfs /tmp --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 -- /bin/true
+          } 2>&1 | tee "$RUNNER_TEMP/final-full-runtime-verification/bwrap.txt"
+      - name: Provision the same Playwright Full runtime
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/agy-strict-full"
+          sudo env PATH="$PATH" ENV_FILE="$RUNNER_TEMP/no-runtime-env" DOC_RUNTIME_DIR="$runtime" INSTALL_DOC_RUNTIME=full \
+            bash deploy/setup-doc-runtime.sh
+          test "$(cat "$runtime/.runtime-profile")" = full
+          test -x "$runtime/venv/bin/python3"
+          sudo install -Dm 0755 "$(node -p 'process.execPath')" "$runtime/bin/node"
+          test "$("$runtime/bin/node" --version)" = "$(node --version)"
+          pw_version="$(node -p 'require(process.argv[1]+"/node/node_modules/playwright/package.json").version' "$runtime")"
+          test "$pw_version" = 1.66.0
+          mapfile -t shells < <(find "$runtime/playwright" -type f -name chrome-headless-shell -print)
+          test "${#shells[@]}" -eq 1
+          chromium="${shells[0]}"
+          test -x "$chromium"
+          chrome_version="$("$chromium" --version)"
+          grep -Fq '160.0.8195.19' <<<"$chrome_version"
+          printf 'playwright=%s\nchromium=%s\nnode=%s\n' "$pw_version" "$chrome_version" "$(node --version)" \
+            | tee "$RUNNER_TEMP/final-full-runtime-verification/runtime.txt"
+          printf 'AGY_PR3A_RUNTIME_DIR=%s\n' "$runtime" >> "$GITHUB_ENV"
+      - name: Test exact production policy under a cgroup without changing candidate source
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(git -C "$GITHUB_WORKSPACE/diagnostics" rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          proof="$RUNNER_TEMP/final-full-runtime-verification"
+          trial="$RUNNER_TEMP/final-full-runtime-verification-copy"
+          mkdir -p "$trial"
+          git archive HEAD | tar -x -C "$trial"
+          if test "$SCENARIO" != strict-five; then
+            fixture="$GITHUB_WORKSPACE/diagnostics/.github/diagnostics/final-full-runtime-verification/full-mixed.test.ts"
+            test "$(sha256sum "$fixture" | cut -d' ' -f1)" = ece007a8673e8916ec56ce94447e3888d4d2bcf11de0dfcc35b08f3655585223
+            test ! -e "$trial/server/tests/full-mixed-final.test.ts"
+            cp "$fixture" "$trial/server/tests/full-mixed-final.test.ts"
+          fi
+          (cd "$trial"; npm ci)
+          cmp server/src/artifacts/sandbox-worker.ts "$trial/server/src/artifacts/sandbox-worker.ts"
+          cmp server/src/artifacts/document-worker.ts "$trial/server/src/artifacts/document-worker.ts"
+          cmp server/src/artifacts/resource-governor.ts "$trial/server/src/artifacts/resource-governor.ts"
+          cat > "$trial/run-final-check.sh" <<'FINAL'
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          proof="$2"
+          export AGY_TEST_FULL_RUNTIME_DIR="$1" AGY_TEST_DOC_RUNTIME_DIR="$1" AGY_REQUIRE_STRICT_ARTIFACT_RUNTIME=1
+          export PLAYWRIGHT_BROWSERS_PATH="$1/playwright" ARTIFACT_DOC_PYTHON="$1/venv/bin/python"
+          mapfile -t shells < <(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print)
+          test "${#shells[@]}" -eq 1
+          export PLAYWRIGHT_EXECUTABLE_PATH="${shells[0]}"
+          cg="/sys/fs/cgroup$(awk -F: '$1=="0"{print $3; exit}' /proc/self/cgroup)"
+          test "$(cat "$cg/memory.max")" = "$(( CAPACITY_MIB*1024*1024 ))"
+          test "$(cat "$cg/memory.swap.max")" = 0
+          cp "$cg/memory.events" "$proof/events.before"
+          tests=(tests/full-mixed-final.test.ts)
+          if test "$SCENARIO" = strict-five; then
+            tests=(tests/builtin-artifact-mcp.test.ts tests/artifact-revision-reads.test.ts tests/adapter-verification.test.ts)
+          fi
+          npm --workspace=server test -- --retry=0 --maxWorkers=1 --reporter=default --reporter=json \
+            --outputFile.json="$proof/vitest.json" "${tests[@]}" &
+          worker=$!
+          while kill -0 "$worker" 2>/dev/null; do printf '%s\n' "$(cat "$cg/memory.current")"; sleep .075; done > "$proof/memory-samples"
+          code=0
+          wait "$worker" || code=$?
+          cp "$cg/memory.events" "$proof/events.after"
+          if test -r "$cg/memory.peak"; then cat "$cg/memory.peak" | tee "$proof/kernel-peak"; fi
+          awk '$1>max{max=$1}END{printf "sampled_peak_bytes=%.0f\n",max}' "$proof/memory-samples" | tee "$proof/sample-peak"
+          exit "$code"
+          FINAL
+          set +e
+          sudo systemd-run --unit="agy-final-$GITHUB_RUN_ID-$SCENARIO" --pipe --wait --collect \
+            --property="User=$(id -un)" --property="WorkingDirectory=$trial" \
+            --property=MemoryAccounting=yes --property="MemoryMax=${CAPACITY_MIB}M" --property=MemorySwapMax=0 \
+            --setenv="PATH=$PATH" --setenv="HOME=$HOME" --setenv="SCENARIO=$SCENARIO" --setenv="CAPACITY_MIB=$CAPACITY_MIB" \
+            --setenv="AGY_PILOT_LANES=$LANES" \
+            /bin/bash "$trial/run-final-check.sh" "$AGY_PR3A_RUNTIME_DIR" "$proof" 2>&1 | tee "$proof/results.txt"
+          status=("${PIPESTATUS[@]}")
+          set -e
+          git diff --exit-code HEAD -- .
+          test "${status[0]}" -eq 0
+          test "${status[1]}" -eq 0
+          node --input-type=module - "$proof" <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const p=process.argv[2];
+          const read=(file)=>fs.readFileSync(path.join(p,file),'utf8');
+          const events=(file)=>Object.fromEntries(read(file).trim().split('\n').map(line=>{const [k,v]=line.split(' ');return [k,+v];}));
+          const before=events('events.before'),after=events('events.after');
+          for(const k of ['oom','oom_kill']) if(!Number.isFinite(before[k]) || before[k]!==after[k])throw Error('Missing cgroup counters or observed '+k);
+          const sampled=+read('sample-peak').trim().split('=')[1];
+          const kernel=fs.existsSync(path.join(p,'kernel-peak'))?+read('kernel-peak').trim():0;
+          const peak=Math.max(sampled,kernel);
+          const remaining=Number(process.env.CAPACITY_MIB)*1024*1024-peak;
+          if(!(sampled>0)||remaining<512*1024*1024)throw Error('Under 512 MiB headroom, or missing cgroup measure');
+          console.log('PRODUCT_SAMPLE_HEADROOM_BYTES='+JSON.stringify({sampled,kernel,remaining}));
+          const all=JSON.parse(read('vitest.json')).testResults.flatMap(file=>file.assertionResults);
+          const names=process.env.SCENARIO==='strict-five'?[
+            'supports Full Runtime Mermaid SVG export, parser syntax line errors, CSV PNG + region render, Markdown PDF/DOCX, and targeted PPTX verify via MCP',
+            'executes real Python, LibreOffice, qpdf, and pandoc document workers inside strict bwrap sandbox',
+            'verifies complex SVG geometry and HTML browser behavior inside strict bwrap',
+            'renders only the current revision’s CSS and images through Chromium',
+            'agrees with actual Chromium on sandbox requests and inline execution',
+          ]:['mixed strict Full fixture with '+process.env.LANES+' eligible browser operations'];
+          for(const n of names){const a=all.filter(row=>row.title===n);if(a.length!==1||a[0].status!=='passed')throw Error('Not verified: '+n);console.log('PRODUCT_POLICY_PASS: '+n);}
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-full-runtime-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/final-full-runtime-verification
+          if-no-files-found: error
+          retention-days: 7
