@@ -62,8 +62,15 @@ jobs:
           test -x "$runtime/venv/bin/python3"
           test "$(cat "$runtime/.runtime-profile")" = full
           export PLAYWRIGHT_BROWSERS_PATH="$runtime/playwright"
-          chromium="$(node -e 'const p = require(process.argv[1] + "/node/node_modules/playwright"); process.stdout.write(p.chromium.executablePath())' "$runtime")"
-          [[ "$chromium" == "$PLAYWRIGHT_BROWSERS_PATH/"* ]]
+          # Use the same Node 24 selected by setup-node in the application's existing read-only portable runtime.
+          if [ -x /usr/bin/node ]; then printf 'system_node_version=%s\n' "$(/usr/bin/node --version)"; else echo 'system_node_version=absent'; fi
+          sudo install -Dm 0755 "$(node -p 'process.execPath')" "$runtime/bin/node"
+          test "$("$runtime/bin/node" --version)" = "$(node --version)"
+          printf 'portable_node_version=%s\n' "$("$runtime/bin/node" --version)"
+          # Explicit overrides must use Playwright's regular default headless binary, not full Chrome.
+          mapfile -t shells < <(find "$PLAYWRIGHT_BROWSERS_PATH" -type f \( -name chrome-headless-shell -o -name headless_shell \) -print)
+          test "${#shells[@]}" -eq 1
+          chromium="${shells[0]}"
           test -x "$chromium"
           "$chromium" --version | tee "$RUNNER_TEMP/strict-evidence/chromium.txt"
           {
