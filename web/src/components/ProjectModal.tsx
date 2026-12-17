@@ -3,33 +3,25 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type { ArtifactRecord, ProjectRecord } from '../types';
 import { CloseIcon, DownloadIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
-import { McpModal } from './McpModal';
-import { SkillsModal } from './SkillsModal';
 
-type ProjectSettingsTab = 'general' | 'files' | 'skills' | 'mcp';
+type ProjectSettingsTab = 'general' | 'files';
 
 interface ProjectModalProps {
   project: ProjectRecord | null; // null = create mode
-  projects: ProjectRecord[];
-  isAdmin: boolean;
   onClose: () => void;
   onUnsavedWorkChange?: (blocked: boolean) => void;
   onSaved: (project: ProjectRecord) => void;
   onDeleted?: (projectId: string) => void;
   onStartChatInProject?: (projectId: string) => void;
-  onSkillsChanged?: () => void;
   onOpenArtifact?: (artifact: ArtifactRecord) => void;
 }
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({
   project,
-  projects,
-  isAdmin,
   onClose,
   onSaved,
   onDeleted,
   onStartChatInProject,
-  onSkillsChanged,
   onOpenArtifact,
   onUnsavedWorkChange,
 }) => {
@@ -49,7 +41,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     instructions !== (currentProject?.instructions ?? '');
   // The embedded configuration editors own their forms, so don't reload while
   // an editor tab is open even when the base project fields are clean.
-  const blocksReload = busy || dirty || activeTab === 'skills' || activeTab === 'mcp';
+  const blocksReload = busy || dirty;
   useLayoutEffect(() => {
     onUnsavedWorkChange?.(blocksReload);
   }, [blocksReload, onUnsavedWorkChange]);
@@ -178,11 +170,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const tabs: Array<{ id: ProjectSettingsTab; label: string; count?: number }> = [
     { id: 'general', label: '基本設定' },
     { id: 'files', label: '資料', count: currentProject?.files.length ?? 0 },
-    { id: 'skills', label: 'スキル' },
-    ...(isAdmin ? [{ id: 'mcp' as const, label: 'MCP' }] : []),
   ];
-
-  const isEmbeddedTab = Boolean(currentProject && (activeTab === 'skills' || activeTab === 'mcp'));
 
   return (
     <ModalDialog
@@ -244,176 +232,158 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         </div>
       )}
 
-      {isEmbeddedTab && currentProject ? (
-        <div className="project-embedded-tab-body">
-          {activeTab === 'skills' && (
-            <SkillsModal
-              embedded
-              lockedScope="project"
-              activeChatId={null}
-              activeProjectId={currentProject.id}
-              projects={projects}
-              onSkillsChanged={onSkillsChanged}
-            />
-          )}
-          {activeTab === 'mcp' && isAdmin && (
-            <McpModal embedded mode="project" projectId={currentProject.id} />
-          )}
-        </div>
-      ) : (
-        <div className="modal-body stack-gap">
-          {(!currentProject || activeTab === 'general') && (
-            <form onSubmit={handleSave} className="stack-gap">
-              <label className="field">
-                <span>プロジェクト名</span>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="例: Webアプリ開発 / 資格試験対策"
-                  required
-                />
-              </label>
+      <div className="modal-body stack-gap">
+        {(!currentProject || activeTab === 'general') && (
+          <form onSubmit={handleSave} className="stack-gap">
+            <label className="field">
+              <span>プロジェクト名</span>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例: Webアプリ開発 / 資格試験対策"
+                required
+              />
+            </label>
 
-              <label className="field">
-                <span>説明（任意）</span>
-                <input
-                  type="text"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="目的や対象リポジトリなどのメモ"
-                />
-              </label>
+            <label className="field">
+              <span>説明（任意）</span>
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="目的や対象リポジトリなどのメモ"
+              />
+            </label>
 
-              <label className="field">
-                <span>共有カスタム指示（System Instructions）</span>
-                <textarea
-                  rows={5}
-                  value={instructions}
-                  onChange={(e) => setInstructions(e.target.value)}
-                  placeholder="このプロジェクト内のすべてのチャットで適用したいルール、役割、回答方針などを記述してください。"
-                />
-              </label>
+            <label className="field">
+              <span>共有カスタム指示（System Instructions）</span>
+              <textarea
+                rows={5}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder="このプロジェクト内のすべてのチャットで適用したいルール、役割、回答方針などを記述してください。"
+              />
+            </label>
 
-              <div className="row-between">
-                <div>
-                  {currentProject && (
-                    <button
-                      type="button"
-                      className="btn btn-danger-outline btn-sm"
-                      onClick={handleDeleteProject}
-                      disabled={busy}
-                    >
-                      <TrashIcon size={14} /> プロジェクト削除
-                    </button>
-                  )}
-                </div>
-                <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !name.trim()}>
-                  {busy ? '保存中...' : currentProject ? '変更を保存' : 'プロジェクトを作成'}
-                </button>
+            <div className="row-between">
+              <div>
+                {currentProject && (
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline btn-sm"
+                    onClick={handleDeleteProject}
+                    disabled={busy}
+                  >
+                    <TrashIcon size={14} /> プロジェクト削除
+                  </button>
+                )}
               </div>
-            </form>
-          )}
+              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !name.trim()}>
+                {busy ? '保存中...' : currentProject ? '変更を保存' : 'プロジェクトを作成'}
+              </button>
+            </div>
+          </form>
+        )}
 
-          {currentProject && activeTab === 'files' && (
-            <section className="settings-section">
-              <div className="row-between" style={{ marginBottom: 10 }}>
-                <div className="min-w-0">
-                  <h4>共有資料</h4>
-                  <p className="muted-xs">このプロジェクトのチャットで参照できます。</p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={busy}
-                >
-                  <PlusIcon size={14} /> 資料を追加
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={handleUploadFiles}
-                />
+        {currentProject && activeTab === 'files' && (
+          <section className="settings-section">
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <div className="min-w-0">
+                <h4>共有資料</h4>
+                <p className="muted-xs">このプロジェクトのチャットで参照できます。</p>
               </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={busy}
+              >
+                <PlusIcon size={14} /> 資料を追加
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                onChange={handleUploadFiles}
+              />
+            </div>
 
-              {currentProject.files.length === 0 ? (
-                <div className="empty-box muted-sm">共有資料はまだありません</div>
-              ) : (
-                <div className="project-files-list">
-                  {currentProject.files.map((f) => (
-                    <div key={f.id} className="project-file-row">
-                      <div className="project-file-main">
-                        <FileIcon size={15} />
-                        {onOpenArtifact && f.artifactId ? (
-                          <button
-                            type="button"
-                            className="btn-link truncate"
-                            title={`${f.filename} を開く`}
-                            disabled={busy}
-                            onClick={async () => {
-                              setError(null);
-                              try {
-                                const { artifact } = await api.getArtifact(f.artifactId!);
-                                onOpenArtifact(artifact);
-                              } catch (err) {
-                                setError(err instanceof Error ? err.message : 'ファイルを開けませんでした。');
-                              }
-                            }}
-                          >
-                            {f.filename}
-                          </button>
-                        ) : (
-                          <span className="truncate" title={f.filename}>
-                            {f.filename}
-                          </span>
-                        )}
-                        <span className="muted-xs project-file-size">
-                          ({Math.max(1, Math.round(f.sizeBytes / 1024))} KB)
-                        </span>
-                      </div>
-                      <div className="row-actions project-file-actions">
-                        <a
-                          href={`/api/projects/${currentProject.id}/files/${f.id}/content`}
-                          className="icon-btn-sm"
-                          title="ダウンロード"
-                          aria-label={`「${f.filename}」をダウンロード`}
-                          download={f.filename}
-                        >
-                          <DownloadIcon size={14} />
-                        </a>
+            {currentProject.files.length === 0 ? (
+              <div className="empty-box muted-sm">共有資料はまだありません</div>
+            ) : (
+              <div className="project-files-list">
+                {currentProject.files.map((f) => (
+                  <div key={f.id} className="project-file-row">
+                    <div className="project-file-main">
+                      <FileIcon size={15} />
+                      {onOpenArtifact && f.artifactId ? (
                         <button
                           type="button"
-                          className="icon-btn-sm danger"
-                          onClick={() => handleDeleteFile(f.id, f.filename)}
+                          className="btn-link truncate"
+                          title={`${f.filename} を開く`}
                           disabled={busy}
-                          aria-label={`「${f.filename}」を削除`}
-                          title="削除"
+                          onClick={async () => {
+                            setError(null);
+                            try {
+                              const { artifact } = await api.getArtifact(f.artifactId!);
+                              onOpenArtifact(artifact);
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : 'ファイルを開けませんでした。');
+                            }
+                          }}
                         >
-                          <TrashIcon size={14} />
+                          {f.filename}
                         </button>
-                      </div>
+                      ) : (
+                        <span className="truncate" title={f.filename}>
+                          {f.filename}
+                        </span>
+                      )}
+                      <span className="muted-xs project-file-size">
+                        ({Math.max(1, Math.round(f.sizeBytes / 1024))} KB)
+                      </span>
                     </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
+                    <div className="row-actions project-file-actions">
+                      <a
+                        href={`/api/projects/${currentProject.id}/files/${f.id}/content`}
+                        className="icon-btn-sm"
+                        title="ダウンロード"
+                        aria-label={`「${f.filename}」をダウンロード`}
+                        download={f.filename}
+                      >
+                        <DownloadIcon size={14} />
+                      </a>
+                      <button
+                        type="button"
+                        className="icon-btn-sm danger"
+                        onClick={() => handleDeleteFile(f.id, f.filename)}
+                        disabled={busy}
+                        aria-label={`「${f.filename}」を削除`}
+                        title="削除"
+                      >
+                        <TrashIcon size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
-          {statusNote && (
-            <div className="success-box" role="status">
-              {statusNote}
-            </div>
-          )}
-          {error && (
-            <div className="error-box" role="alert">
-              {error}
-            </div>
-          )}
-        </div>
-      )}
+        {statusNote && (
+          <div className="success-box" role="status">
+            {statusNote}
+          </div>
+        )}
+        {error && (
+          <div className="error-box" role="alert">
+            {error}
+          </div>
+        )}
+      </div>
     </ModalDialog>
   );
 };

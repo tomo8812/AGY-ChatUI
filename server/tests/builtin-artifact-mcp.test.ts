@@ -628,7 +628,7 @@ it('keeps native built-in permission decisions unchanged and never seeds a grant
     // similarly named operations cannot rewrite native choices for the built-in.
     const external = srv.ctx.mcpService.createServer(userId, {
       name: BUILTIN_ARTIFACT_MCP_NAME,
-      scope: 'profile', transport: 'stdio', command: 'node',
+      scope: 'shared', transport: 'stdio', command: 'node',
       alwaysAllowTools: ['custom_ext_tool', 'artifact_edit', 'artifact_create'],
     });
     expect(getAgyPermissionRules(profileDir)).toEqual({
@@ -650,7 +650,7 @@ it('registers built-in agy_artifact before external MCP servers in ACP session/n
     srv.ctx.mcpService.createServer(userId, {
       name: 'alpha_external',
       description: 'Alphabetically earlier external MCP',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'http',
       url: 'http://127.0.0.1:4999/alpha-mcp',
       enabled: true,
@@ -687,7 +687,7 @@ it('registers built-in agy_artifact before external MCP servers in ACP session/n
     srv.ctx.mcpService.createServer(userId, {
       name: BUILTIN_ARTIFACT_MCP_NAME,
       description: 'Same-name external MCP',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'http',
       url: 'http://127.0.0.1:4999/custom-agy-artifact',
       enabled: true,

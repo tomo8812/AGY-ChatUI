@@ -163,6 +163,9 @@ test('real streaming keeps the same unique point on reorder and drops summaries 
     const plot = chart.locator('svg');
     await expect(chart.getByText('初回の要点')).toBeVisible();
     const chartHandle = await chart.elementHandle();
+    // The login click can leave an idle desktop pointer over the plot.
+    // Isolate the keyboard selection so new SVG marks cannot also hover.
+    await page.mouse.move(0, 0);
     await plot.focus();
     await plot.press('End');
     await expect(output).toContainText('火');

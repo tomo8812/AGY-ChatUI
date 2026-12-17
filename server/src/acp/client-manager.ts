@@ -85,6 +85,7 @@ import type {
 } from '../types.js';
 import { BuiltinReadinessError } from './builtin-readiness.js';
 import { assertPackagedBuiltinSkills } from '../skills/builtin-skills.js';
+import { globalSkillRoot } from '../skills/global-skill-root.js';
 import type { SkillService } from '../skills/skill-service.js';
 import type { McpService } from '../mcp/mcp-service.js';
 import { temporaryMcpPermissionResponse } from './temporary-mcp-permission-compat.js';
@@ -276,32 +277,6 @@ export function classifySubagentToolCall(params: {
   }
 
   return { isSubagent: false };
-}
-
-function captureWorkspaceSkillsSignature(workspaceDir: string): string {
-  const roots = [
-    path.join(workspaceDir, '.agents', 'skills'),
-    path.join(workspaceDir, '.agent', 'skills'),
-  ];
-  const parts: string[] = [];
-  for (const root of roots) {
-    if (!fs.existsSync(root)) continue;
-    try {
-      const entries = fs.readdirSync(root, { withFileTypes: true });
-      entries.sort((a, b) => a.name.localeCompare(b.name));
-      for (const entry of entries) {
-        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-        const skillMd = path.join(root, entry.name, 'SKILL.md');
-        if (fs.existsSync(skillMd)) {
-          const st = fs.statSync(skillMd);
-          parts.push(`${root}:${entry.name}:${st.size}:${Math.floor(st.mtimeMs)}`);
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return parts.join('|');
 }
 
 export function mapAcpAvailableCommands(raw: unknown): AvailableCommandItem[] {
@@ -777,11 +752,10 @@ export class AcpClientManager {
 
   private mergeAvailableCommands(
     userId: string,
-    acpCommands: AvailableCommandItem[] | undefined,
-    ctx: { projectId?: string | null; chatId?: string | null }
+    acpCommands: AvailableCommandItem[] | undefined
   ): AvailableCommandItem[] {
     const skillCommands = this.skillService
-      ? this.skillService.listAvailableSkillCommands(userId, ctx)
+      ? this.skillService.listAvailableSkillCommands(userId)
       : [];
     const acpByExactName = new Map<string, AvailableCommandItem>();
     const acpLowerNames = new Set<string>();
@@ -815,7 +789,7 @@ export class AcpClientManager {
     const baseCommands =
       acpCommandsOverride ??
       (parsed.availableCommands ?? []).filter((c) => c.source !== 'skill');
-    const merged = this.mergeAvailableCommands(userId, baseCommands, ctx);
+    const merged = this.mergeAvailableCommands(userId, baseCommands);
     return {
       ...parsed,
       availableCommands: merged,
@@ -1527,10 +1501,6 @@ export class AcpClientManager {
     const chat = this.db.getChat(params.userId, params.chatId);
     if (!chat) throw new Error('Chat not found');
 
-    if (chat.projectId && this.skillService) {
-      this.skillService.syncProjectSkillsToChat(params.userId, chat.projectId, chat.workspaceDir);
-    }
-
     const workerKey = `${params.userId}:${params.chatId}`;
     let worker: WorkerInstance;
     do {
@@ -1557,7 +1527,6 @@ export class AcpClientManager {
     // Nothing below this check awaits before the native request is sent.
     this.assertWorkerBuiltins(worker);
 
-    const beforeSkillsSig = captureWorkspaceSkillsSignature(chat.workspaceDir);
     const beforeSnap = captureWorkspaceSnapshot(chat.workspaceDir);
     const olderNativeBridges = this.getBridgesNewestFirst(worker).filter((turn) => this.isBridgeBusy(turn));
     for (const earlier of olderNativeBridges) earlier.workspaceOverlapWith.add(params.assistantMessageId);
@@ -1614,7 +1583,9 @@ export class AcpClientManager {
       const failedAttachments: FailedAttachmentDetail[] = [];
       for (const att of params.attachments) {
         try {
-          const file = resolveArtifactFile(this.db, chat, att, this.config.builtinSkillsDir);
+          const file = resolveArtifactFile(this.db, chat, att, {
+            builtinSkillsDir: this.config.builtinSkillsDir, sharedSkillsDir: globalSkillRoot(this.config),
+          });
           if (!file) {
             failedAttachments.push({
               artifactId: att.artifactId,
@@ -1743,39 +1714,6 @@ export class AcpClientManager {
           await this.drainPendingArtifactOps(bridge);
           await this.adoptWorkspaceHandoff(handoff, beforeSnap, hintPaths, bridge.artifactIds,
             this.workspaceAttribution(worker, bridge));
-          if (!this.db.getChat(params.userId, params.chatId)) return;
-          try {
-            const afterSkillsSig = captureWorkspaceSkillsSignature(chat.workspaceDir);
-            if (afterSkillsSig !== beforeSkillsSig && this.skillService) {
-              const refreshed = this.enrichParsedOptions(params.userId, worker.parsedOptions, {
-                projectId: chat.projectId,
-                chatId: params.chatId,
-              });
-              worker.parsedOptions = refreshed;
-              this.hub.emitDurable({
-                userId: params.userId,
-                type: 'skills.updated',
-                projectId: chat.projectId,
-                chatId: params.chatId,
-                payload: {
-                  scope: 'workspace',
-                  projectId: chat.projectId,
-                  chatId: params.chatId,
-                },
-              });
-              this.hub.emitDurable({
-                userId: params.userId,
-                type: 'chat.commands_updated',
-                chatId: params.chatId,
-                payload: {
-                  availableCommands: refreshed.availableCommands ?? [],
-                  sessionOptions: refreshed,
-                },
-              });
-            }
-          } catch {
-            // Non-fatal post-turn skills refresh error must not alter completed ACP response
-          }
         }).catch((err: unknown) => {
           this.reportWorkspaceHandoffFailure(handoff, err);
           throw err;
@@ -1926,9 +1864,6 @@ export class AcpClientManager {
       if (this.skillService) {
         this.skillService.syncBuiltinSkillsToProfile(profile.profileDir);
       }
-      if (chat.projectId && this.skillService) {
-        this.skillService.syncProjectSkillsToChat(userId, chat.projectId, chat.workspaceDir);
-      }
       const sandboxStatus = probeBwrapSandbox(this.config);
       if (this.config.agyMode === 'real' && this.config.sandboxMode === 'strict' && !sandboxStatus.active) {
         throw new Error(
@@ -1938,18 +1873,12 @@ export class AcpClientManager {
         );
       }
 
-      const projectForSkills = chat.projectId ? this.db.getProject(userId, chat.projectId) : null;
-      const projectSkillsDir = projectForSkills
-        ? path.join(path.dirname(projectForSkills.storageDir), 'skills')
-        : null;
-
       const apiKey = this.loadApiKeyForUser(userId);
       spec = buildAgyCommandSpec({
         config: this.config,
         subcommandArgs: ['acp'],
         profileDir: profile.profileDir,
         workspaceDir: chat.workspaceDir,
-        projectSkillsDir,
         geminiApiKey: apiKey,
         enableSandboxBwrap: sandboxStatus.active,
       });
@@ -2887,6 +2816,7 @@ export class AcpClientManager {
       chatId: turn.chatId,
       reference,
       builtinSkillsDir: this.config.builtinSkillsDir,
+      sharedSkillsDir: globalSkillRoot(this.config),
     });
     if (!file) return false;
 
@@ -2901,6 +2831,7 @@ export class AcpClientManager {
       label,
       mimeType,
       builtinSkillsDir: this.config.builtinSkillsDir,
+      sharedSkillsDir: globalSkillRoot(this.config),
     })
       .then((resolved) => {
         if (!resolved) return;
