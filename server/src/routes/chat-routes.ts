@@ -13,17 +13,16 @@ import {
 } from '../acp/client-manager.js';
 import { builtinReadinessPayload } from '../acp/builtin-readiness.js';
 import { projectContextRefreshError, type ExecutionScheduler } from '../acp/scheduler.js';
-import type { SkillService } from '../skills/skill-service.js';
 import { isArtifactError } from '../artifacts/errors.js';
 import { resolveArtifactFile } from '../files/link-resolver.js';
 import { sanitizeFileName } from '../files/workspace.js';
+import { globalSkillRoot } from '../skills/global-skill-root.js';
 import type { AttachmentRef } from '../types.js';
 import { buildLiveSessionAuthVerifier, requireAuth, type RouteDeps } from './auth-routes.js';
 
 export interface ChatRouteDeps extends RouteDeps {
   acp: AcpClientManager;
   scheduler: ExecutionScheduler;
-  skillService?: SkillService;
 }
 
 const createChatSchema = z.object({
@@ -66,7 +65,7 @@ const elicitationActionSchema = z.object({
 });
 
 export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDeps): Promise<void> {
-  const { config, db, hub, acp, scheduler, skillService, artifactService } = deps;
+  const { config, db, hub, acp, scheduler, artifactService } = deps;
 
   const ensureAgyAuthenticated = (userId: string) => {
     const prof = db.getAgyProfile(userId);
@@ -215,16 +214,10 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const chat = db.getChat(session.user.id, chatId);
     if (!chat) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
 
-    const messages = db.listMessages(session.user.id, chatId);
-    const artifacts = db.listArtifactsForChat(session.user.id, chatId);
-    const pendingPermissions = db.listPendingPermissionsForChat(session.user.id, chatId);
-    const pendingElicitations = db.listPendingElicitationsForChat(session.user.id, chatId);
-    const activeRun = db.getActiveRunForChat(session.user.id, chatId);
-    const project = chat.projectId ? db.getProject(session.user.id, chat.projectId) : null;
-
     // A busy old worker may be waiting on approval while its settings need a
     // refresh. Read history and approval controls without waiting for native idle.
-    const workerBusy = Boolean(activeRun) || acp.hasChatWorkerActivity(session.user.id, chatId);
+    const workerBusy = Boolean(db.getActiveRunForChat(session.user.id, chatId)) ||
+      acp.hasChatWorkerActivity(session.user.id, chatId);
     let sessionOptions = workerBusy ? acp.peekSessionOptions(session.user.id, chatId) : null;
     let builtinReadinessUserSeq: number | undefined;
     let builtinReadinessError: ReturnType<typeof builtinReadinessPayload> = null;
@@ -243,14 +236,19 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       }
     }
 
+    // Capture live state and its durable watermark together, after any asynchronous
+    // session readiness check. This avoids acknowledging events the snapshot omitted.
+    const latestChat = db.getChat(session.user.id, chatId);
+    if (!latestChat) return reply.code(404).send({ error: 'NOT_FOUND', message: 'チャットが見つかりません。' });
     return {
-      chat: db.getChat(session.user.id, chatId),
-      messages,
-      artifacts,
-      pendingPermissions,
-      pendingElicitations,
-      activeRun,
-      project,
+      chat: latestChat,
+      messages: db.listMessages(session.user.id, chatId),
+      artifacts: db.listArtifactsForChat(session.user.id, chatId),
+      pendingPermissions: db.listPendingPermissionsForChat(session.user.id, chatId),
+      pendingElicitations: db.listPendingElicitationsForChat(session.user.id, chatId),
+      activeRun: db.getActiveRunForChat(session.user.id, chatId),
+      project: latestChat.projectId ? db.getProject(session.user.id, latestChat.projectId) : null,
+      projectionUserSeq: db.getLatestUserSyncSeq(session.user.id),
       sessionOptions,
       ...(sessionRestoreError ? { sessionRestoreError } : {}),
       ...(builtinReadinessError ? { builtinReadinessError } : {}),
@@ -496,7 +494,6 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
               chatId,
               assertAuthorized,
             });
-            skillService?.syncProjectSkillsToChat(session.user.id, project.id, chat.workspaceDir);
             return syncedPaths;
           },
         });
@@ -650,7 +647,9 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
         relPath: art.relPath,
         previewKind: art.previewKind,
       };
-      const resolvedFile = resolveArtifactFile(db, chat, ref, config.builtinSkillsDir);
+      const resolvedFile = resolveArtifactFile(db, chat, ref, {
+        builtinSkillsDir: config.builtinSkillsDir, sharedSkillsDir: globalSkillRoot(config),
+      });
       if (!resolvedFile) {
         failedAttachments.push({
           artifactId: art.id,

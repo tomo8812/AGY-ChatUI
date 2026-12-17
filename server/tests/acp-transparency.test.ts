@@ -785,7 +785,7 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     // 6) Relay native rejection exactly, without changing permission settings.
     const rejectMcp = await alice.request<{ server: { id: string } }>('POST', '/api/mcp/servers', {
       name: 'known_mcp',
-      scope: 'profile',
+      scope: 'shared',
       transport: 'http',
       // The mock ACP records registration but makes no MCP connection.
       url: 'http://127.0.0.1:4999/mcp',

@@ -44,7 +44,8 @@ import {
   SearchIcon,
   SendIcon,
   ShieldIcon,
-  SlashIcon,
+  PaperclipIcon,
+  PlugIcon,
   SparklesIcon,
   StopIcon,
   TerminalIcon,
@@ -83,6 +84,11 @@ const STOP_FEEDBACK: Record<StopNotice['phase'], string> = {
   ended: '生成は終了しています',
 };
 
+interface ComposerPlugin {
+  name: string;
+  displayName: string;
+}
+
 interface ChatViewProps {
   chat: ChatRecord | null;
   // Empty chats can be selected before they appear in the sidebar records.
@@ -105,7 +111,12 @@ interface ChatViewProps {
   modelIsSavedOnly?: boolean;
   effortIsSavedOnly?: boolean;
   optionChangePending?: boolean;
-  contextUsage?: { used: number; size: number } | null;
+  plugins: ComposerPlugin[];
+  skillChoices: AvailableCommandItem[];
+  catalogLoading?: boolean;
+  catalogError?: boolean;
+  onRetryCatalog?: () => void;
+  optionsLoading?: boolean;
   draftResetToken?: number;
   deletedDraftChats?: ReadonlySet<string>;
   isDraftChat?: boolean;
@@ -141,8 +152,6 @@ interface ChatViewProps {
   onOpenArtifact: (artifact: ArtifactRecord) => void;
   onPermissionUpdated: (perm: PendingPermissionRecord) => void;
   onElicitationUpdated: (elicit: PendingElicitationRecord) => void;
-  onOpenSkills?: () => void;
-  externalDraftCommand?: { slug: string; token: number } | null;
   userId?: string;
   onSaveUiAsArtifact?: (args: {
     format: string;
@@ -171,156 +180,6 @@ interface LongPressMenuState {
   alignEnd: boolean;
   isTouch: boolean;
 }
-
-function formatContextPercent(used: number, size: number): string {
-  if (size <= 0 || used <= 0) return '0%';
-  const raw = Math.min(100, (used / size) * 100);
-  if (raw < 10) {
-    return `${raw.toFixed(1)}%`;
-  }
-  return `${Math.round(raw)}%`;
-}
-
-function formatTokenCount(count: number): string {
-  return new Intl.NumberFormat(undefined).format(Math.max(0, Math.round(count)));
-}
-
-const ContextUsageControl: React.FC<{
-  contextUsage?: { used: number; size: number } | null;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}> = React.memo(({ contextUsage, open, onOpenChange }) => {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-
-  const hasData = Boolean(contextUsage && contextUsage.size > 0);
-  const used = hasData ? Math.max(0, contextUsage!.used) : 0;
-  const size = hasData ? contextUsage!.size : 0;
-  const pct = hasData ? Math.min(100, Math.max(0, (used / size) * 100)) : 0;
-  const pctLabel = hasData ? formatContextPercent(used, size) : '0%';
-  const toneClass = !hasData
-    ? 'is-empty'
-    : pct >= 90
-      ? 'is-danger'
-      : pct >= 70
-        ? 'is-warn'
-        : 'is-normal';
-
-  const radius = 8;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - pct / 100);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const { target } = event;
-      if (
-        target instanceof Node &&
-        !triggerRef.current?.contains(target) &&
-        !popoverRef.current?.contains(target)
-      ) {
-        onOpenChange(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
-        event.preventDefault();
-        onOpenChange(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, onOpenChange]);
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`context-ring-btn ${toneClass} ${open ? 'active' : ''}`}
-        onClick={() => onOpenChange(!open)}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        aria-label={
-          hasData
-            ? `コンテキスト利用量 ${pctLabel} (${formatTokenCount(used)} / ${formatTokenCount(size)})`
-            : 'コンテキスト利用量（未計測）'
-        }
-        title={
-          hasData
-            ? `コンテキスト: ${pctLabel} (${formatTokenCount(used)} / ${formatTokenCount(size)})`
-            : 'コンテキスト利用量を表示'
-        }
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-          <circle
-            className="context-ring-track"
-            cx="12"
-            cy="12"
-            r={radius}
-            fill="none"
-            strokeWidth="2.6"
-          />
-          <circle
-            className="context-ring-fill"
-            cx="12"
-            cy="12"
-            r={radius}
-            fill="none"
-            strokeWidth="2.6"
-            strokeLinecap="round"
-            strokeDasharray={circumference}
-            strokeDashoffset={hasData ? dashOffset : circumference}
-            transform="rotate(-90 12 12)"
-          />
-        </svg>
-      </button>
-
-      {open && (
-        <div ref={popoverRef} className="context-popover" role="dialog" aria-label="コンテキスト利用量">
-          <div className="context-popover-head">
-            <span className="context-popover-title">コンテキスト利用量</span>
-            <span className={`context-popover-pct ${toneClass}`}>
-              {hasData ? pctLabel : '—%'}
-            </span>
-          </div>
-
-          <div className="context-popover-bar-track" aria-hidden="true">
-            <div
-              className={`context-popover-bar-fill ${toneClass}`}
-              style={{ width: `${hasData ? Math.max(pct > 0 ? 2 : 0, pct) : 0}%` }}
-            />
-          </div>
-
-          {hasData ? (
-            <dl className="context-popover-stats">
-              <div className="context-popover-row">
-                <dt>使用率</dt>
-                <dd>{pctLabel}</dd>
-              </div>
-              <div className="context-popover-row">
-                <dt>利用コンテキスト</dt>
-                <dd>{formatTokenCount(used)} tokens</dd>
-              </div>
-              <div className="context-popover-row">
-                <dt>最大コンテキスト</dt>
-                <dd>{formatTokenCount(size)} tokens</dd>
-              </div>
-            </dl>
-          ) : (
-            <div className="context-popover-empty">
-              まだコンテキスト利用量が取得されていません。応答を受信するとここに表示されます。
-            </div>
-          )}
-        </div>
-      )}
-    </>
-  );
-});
 
 const EMPTY_PERMS: PendingPermissionRecord[] = [];
 const EMPTY_ARTIFACTS: ArtifactRecord[] = [];
@@ -1694,6 +1553,14 @@ interface PendingComposerUpload {
   detachedDraft?: ComposerDraft;
 }
 
+// Camera and Photos stay mounted but are hidden on desktop. Do not let
+// arrow navigation or the menu entry point target a hidden control.
+function visibleMenuButtons(menu: HTMLElement | null) {
+  if (!menu) return [];
+  return Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+    .filter(button => button.getClientRects().length > 0);
+}
+
 interface ChatComposerProps {
   ownerId?: string;
   draftProjectId?: string | null;
@@ -1720,7 +1587,12 @@ interface ChatComposerProps {
   modelIsSavedOnly?: boolean;
   effortIsSavedOnly?: boolean;
   optionChangePending: boolean;
-  contextUsage?: { used: number; size: number } | null;
+  plugins: ComposerPlugin[];
+  skillChoices: AvailableCommandItem[];
+  catalogLoading?: boolean;
+  catalogError?: boolean;
+  onRetryCatalog?: () => void;
+  optionsLoading?: boolean;
   isRunBusy: boolean;
   activeRunId: string | null;
   activeRunQueued: boolean;
@@ -1728,7 +1600,6 @@ interface ChatComposerProps {
   onCheckStopStatus?: (runId: string) => void;
   draftResetToken: number;
   deletedDraftChats?: ReadonlySet<string>;
-  externalDraftCommand?: { slug: string; token: number } | null;
   onChangeModel: (modelId: string) => void | Promise<void>;
   onChangeEffort: (effortValue: string) => void | Promise<void>;
   onDraftChange?: (hasDraft: boolean) => void;
@@ -1741,7 +1612,6 @@ interface ChatComposerProps {
   onDismissUnavailablePrompt?: (clientMessageId: string) => void;
   onUploadFiles: (files: File[], onTarget: (chatId: string) => void) => Promise<{ chatId: string; attachments: AttachmentRef[] }>;
   onCancelRun: (runId: string) => Promise<void>;
-  onOpenSkills?: () => void;
   jumpToLatest?: () => void;
   onPromptSubmitting?: () => void;
 }
@@ -1775,7 +1645,12 @@ const ChatComposer = React.memo(
         modelIsSavedOnly,
         effortIsSavedOnly,
         optionChangePending,
-        contextUsage,
+        plugins,
+        skillChoices,
+        catalogLoading,
+        catalogError,
+        onRetryCatalog,
+        optionsLoading,
         isRunBusy,
         activeRunId,
         activeRunQueued,
@@ -1783,7 +1658,6 @@ const ChatComposer = React.memo(
         onCheckStopStatus,
         draftResetToken,
         deletedDraftChats,
-        externalDraftCommand,
         onChangeModel,
         onChangeEffort,
         onDraftChange,
@@ -1796,7 +1670,6 @@ const ChatComposer = React.memo(
         onDismissUnavailablePrompt,
         onUploadFiles,
         onCancelRun,
-        onOpenSkills,
         onPromptSubmitting,
         jumpToLatest,
       },
@@ -1812,10 +1685,16 @@ const ChatComposer = React.memo(
       const [sending, setSending] = useState(false);
       const [retryingPrompt, setRetryingPrompt] = useState<string | null>(null);
       const [uiNotice, setUiNotice] = useState<string | null>(null);
-      const [browsingSkills, setBrowsingSkills] = useState(false);
+      const [toolPanel, setToolPanel] = useState<'add' | 'plugins' | null>(null);
+      const addButtonRef = useRef<HTMLButtonElement>(null);
+      const toolPanelRef = useRef<HTMLDivElement>(null);
+      const focusMenuRef = useRef(false);
       const [slashDismissed, setSlashDismissed] = useState(false);
-      const [slashActiveIdx, setSlashActiveIdx] = useState(0);
-      const [contextOpen, setContextOpen] = useState(false);
+      const [activeChoiceKey, setActiveChoiceKey] = useState<string | null>(null);
+      const choiceKey = (choice: AvailableCommandItem | ComposerPlugin) => {
+        const kind = 'displayName' in choice ? 'plugin' : choice.scope === 'global' || choice.source === 'skill' ? 'skill' : 'command';
+        return kind + ':' + choice.name;
+      };
 
       const fileInputRef = useRef<HTMLInputElement>(null);
       const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1873,7 +1752,7 @@ const ChatComposer = React.memo(
         const prevKey = prevDraftKeyRef.current;
         if (prevKey === draftKey) return;
         prevDraftKeyRef.current = draftKey;
-        setContextOpen(false);
+        setToolPanel(null);
 
         // When a brand-new draft chat is materialized on file upload, preserve current draft under the new ID
         if (prevKey === '__new__' && isDraftChat && !pendingUploadRef.current?.detachedDraft) {
@@ -1922,7 +1801,7 @@ const ChatComposer = React.memo(
         setStagedAttachments(restored.attachments);
         setUiNotice(null);
         setSlashDismissed(false);
-        setBrowsingSkills(false);
+        setToolPanel(null);
       }, [draftKey, isDraftChat, deletedDraftChats, detachNewUploadDraft, saveDraft]);
 
       const lastDraftResetToken = useRef(draftResetToken);
@@ -1940,25 +1819,10 @@ const ChatComposer = React.memo(
         setInputText('');
         setStagedAttachments([]);
         setUiNotice(null);
-        setContextOpen(false);
         setSlashDismissed(false);
-        setBrowsingSkills(false);
+        setToolPanel(null);
         textareaRef.current?.focus();
       }, [draftResetToken, draftKey, detachNewUploadDraft, saveDraft]);
-
-      useEffect(() => {
-        if (!externalDraftCommand) return;
-        const prefix = `/${externalDraftCommand.slug} `;
-        setInputText((prev) => {
-          const trimmed = prev.trimStart();
-          if (!trimmed || trimmed.startsWith('/')) {
-            return prefix;
-          }
-          return `${prefix}${trimmed}`;
-        });
-        setSlashDismissed(false);
-        window.setTimeout(() => textareaRef.current?.focus(), 30);
-      }, [externalDraftCommand?.token, externalDraftCommand?.slug]);
 
       const hasDraft = inputText.trim().length > 0 || stagedAttachments.length > 0;
       useLayoutEffect(() => {
@@ -2080,58 +1944,122 @@ const ChatComposer = React.memo(
       );
 
       const slashMatch = /^\/([a-zA-Z0-9_-]*)$/.exec(inputText.normalize('NFKC'));
+      const mention = /(?:^|\s)([@＠]([^\s@＠]*))$/u.exec(inputText);
+      const browsingSkills = toolPanel === 'plugins' || (!toolPanel && Boolean(mention) && !slashDismissed);
+      const mentionQuery = mention?.[2].normalize('NFKC').toLowerCase() ?? '';
       const slashQuery = slashMatch && !browsingSkills ? slashMatch[1].toLowerCase() : '';
-      const slashOpen = !contextOpen && (browsingSkills || (Boolean(slashMatch) && !slashDismissed));
+      const slashOpen = browsingSkills || (!toolPanel && Boolean(slashMatch) && !slashDismissed);
+      const menuOpen = Boolean(toolPanel) || slashOpen;
 
-      const closeSlash = useCallback(() => {
-        setBrowsingSkills(false);
+      const closeTools = useCallback(() => {
+        setToolPanel(null);
         setSlashDismissed(true);
       }, []);
 
-      const handleContextOpenChange = useCallback((open: boolean) => {
-        if (open) closeSlash();
-        setContextOpen(open);
-      }, [closeSlash]);
+      const openTools = (panel: 'add' | 'plugins', event: React.MouseEvent) => {
+        // A keyboard invocation must move focus to the menu. A tap while typing
+        // keeps the keyboard, draft selection and the original textarea intact.
+        focusMenuRef.current = event.detail === 0;
+        setSlashDismissed(true);
+        setToolPanel(panel);
+        if (panel === 'plugins' && !focusMenuRef.current) {
+          textareaRef.current?.focus({ preventScroll: true });
+        }
+      };
 
-      const filteredCommands = useMemo(() => {
+      const choices = useMemo(() => {
         if (!slashOpen) return [];
-        const list = [...availableCommands];
-        if (!slashQuery) return list;
-        return list
-          .filter(
-            (cmd) =>
-              cmd.name.toLowerCase().includes(slashQuery) ||
-              cmd.description.toLowerCase().includes(slashQuery)
-          )
+        if (browsingSkills) {
+          const items = [...plugins, ...skillChoices];
+          const matches = (name: string) => name.normalize('NFKC').toLowerCase().includes(mentionQuery);
+          return mentionQuery
+            ? items.filter(item => matches(item.name) || ('displayName' in item && matches(item.displayName)))
+            : items;
+        }
+        if (!slashQuery) return availableCommands;
+        return availableCommands
+          .filter(cmd => cmd.name.toLowerCase().includes(slashQuery) ||
+            cmd.description.toLowerCase().includes(slashQuery))
           .sort((a, b) => {
             const aStarts = a.name.toLowerCase().startsWith(slashQuery) ? 0 : 1;
             const bStarts = b.name.toLowerCase().startsWith(slashQuery) ? 0 : 1;
-            if (aStarts !== bStarts) return aStarts - bStarts;
-            return a.name.localeCompare(b.name);
+            return aStarts - bStarts || a.name.localeCompare(b.name);
           });
-      }, [slashOpen, slashQuery, availableCommands]);
+      }, [slashOpen, browsingSkills, plugins, skillChoices, availableCommands, slashQuery, mentionQuery]);
+
+      const activeChoiceIndex = activeChoiceKey === null ? 0 : choices.findIndex(item => choiceKey(item) === activeChoiceKey);
+      useLayoutEffect(() => {
+        setActiveChoiceKey(null);
+        if (toolPanel && focusMenuRef.current) {
+          focusMenuRef.current = false;
+          (visibleMenuButtons(toolPanelRef.current)[0]
+            ?? toolPanelRef.current)?.focus({ preventScroll: true });
+        }
+      }, [slashQuery, slashOpen, toolPanel, mentionQuery]);
+
+      useLayoutEffect(() => {
+        if (slashOpen && activeChoiceKey === null && choices.length) setActiveChoiceKey(choiceKey(choices[0]));
+      }, [slashOpen, activeChoiceKey, choices]);
 
       useEffect(() => {
-        setSlashActiveIdx(0);
-      }, [slashQuery, slashOpen]);
-
-      useEffect(() => {
-        if (!slashOpen) return;
-        const onPointerDown = (e: PointerEvent) => {
-          if (composerInnerRef.current && !composerInnerRef.current.contains(e.target as Node)) {
-            closeSlash();
-          }
+        if (!menuOpen) return;
+        const dismissOutside = (e: Event) => {
+          const target = e.target as Node;
+          if (!toolPanelRef.current?.contains(target) && !addButtonRef.current?.contains(target) &&
+              target !== textareaRef.current) closeTools();
         };
-        window.addEventListener('pointerdown', onPointerDown);
-        return () => window.removeEventListener('pointerdown', onPointerDown);
-      }, [closeSlash, slashOpen]);
+        const dismissOnEscape = (e: KeyboardEvent) => {
+          if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+          e.preventDefault();
+          if (toolPanelRef.current?.contains(document.activeElement)) {
+            addButtonRef.current?.focus({ preventScroll: true });
+          }
+          closeTools();
+        };
+        window.addEventListener('pointerdown', dismissOutside);
+        window.addEventListener('focusin', dismissOutside);
+        window.addEventListener('keydown', dismissOnEscape);
+        return () => {
+          window.removeEventListener('pointerdown', dismissOutside);
+          window.removeEventListener('focusin', dismissOutside);
+          window.removeEventListener('keydown', dismissOnEscape);
+        };
+      }, [closeTools, menuOpen]);
 
-      const acceptSlashCommand = (cmd: AvailableCommandItem) => {
-        const token = `/${cmd.name} `;
-        setInputText(slashMatch ? token : `${token}${inputText}`);
-        setBrowsingSkills(false);
-        setSlashDismissed(false);
-        window.setTimeout(() => textareaRef.current?.focus(), 10);
+      const keepInputFocus = (event: React.PointerEvent) => {
+        if (document.activeElement === textareaRef.current) event.preventDefault();
+      };
+
+      const navigateTools = (event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        const buttons = visibleMenuButtons(event.currentTarget);
+        if (!buttons.length) return;
+        event.preventDefault();
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        const i = buttons.findIndex(item => item === document.activeElement);
+        const next = (i + direction + buttons.length) % buttons.length;
+        buttons[next].focus();
+      };
+
+      const acceptChoice = (choice: AvailableCommandItem | ComposerPlugin) => {
+        // MCP does not have a native slash command. Only stage a visible request;
+        // selection never sends, enables tools or grants permissions.
+        const prefix = 'displayName' in choice ? `${choice.name} を使用して ` : `/${choice.name} `;
+        const body = mention ? inputText.slice(0, -mention[1].length) : inputText;
+        setInputText(!browsingSkills && slashMatch ? prefix : prefix + body);
+        closeTools();
+        textareaRef.current?.focus({ preventScroll: true });
+      };
+
+      const pickFile = (source: 'camera' | 'photos' | 'file') => {
+        const input = fileInputRef.current;
+        if (!input || uploading) return;
+        closeTools();
+        input.multiple = source !== 'camera';
+        input.accept = source === 'file' ? '' : 'image/*';
+        if (source === 'camera') input.setAttribute('capture', 'environment');
+        else input.removeAttribute('capture');
+        input.click();
       };
 
       const upload = pendingUploadRef.current;
@@ -2145,6 +2073,7 @@ const ChatComposer = React.memo(
       const stopLocked = sameStop && stopNotice?.phase !== 'retry';
       const stopLabel = activeRunQueued ? '待機を取り消す' : '生成を停止';
       const showStopOnly = canStopRun && !hasDraft && !sending;
+      const modelOptionsPending = optionsLoading && !optionChangePending;
       const isFollowupSendMode = isRunBusy && (hasDraft || sending);
       const sendLabel = optionChangePending ? 'モデル・思考レベルを変更中'
         : isFollowupSendMode ? 'フォローアップとして送信' : '送信';
@@ -2179,8 +2108,7 @@ const ChatComposer = React.memo(
         setUiNotice(null);
         setInputText('');
         setStagedAttachments([]);
-        setContextOpen(false);
-        setBrowsingSkills(false);
+        setToolPanel(null);
         setSlashDismissed(false);
 
         try {
@@ -2237,18 +2165,29 @@ const ChatComposer = React.memo(
       const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 
+        if (toolPanel === 'add' && (e.key === 'Enter' || e.key === 'ArrowDown')) {
+          e.preventDefault();
+          visibleMenuButtons(toolPanelRef.current)[0]?.focus();
+          return;
+        }
         if (slashOpen) {
-          if (e.key === 'Escape') {
+          if (browsingSkills && !choices.length && e.key === 'Enter') {
             e.preventDefault();
-            closeSlash();
+            closeTools();
             return;
           }
-          if (filteredCommands.length > 0) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeTools();
+            return;
+          }
+          if (choices.length > 0) {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
               const step = e.key === 'ArrowDown' ? 1 : -1;
-              const count = filteredCommands.length;
-              const nextIdx = ((slashActiveIdx % count) + step + count) % count;
+              const count = choices.length;
+              const nextIdx = activeChoiceIndex < 0
+                ? (step > 0 ? 0 : count - 1) : (activeChoiceIndex + step + count) % count;
               const list = slashListRef.current;
               const item = list?.children[nextIdx];
               if (list && item instanceof HTMLElement) {
@@ -2256,19 +2195,23 @@ const ChatComposer = React.memo(
                 const bottom = top + item.offsetHeight;
                 list.scrollTop = Math.max(bottom - list.clientHeight, Math.min(list.scrollTop, top));
               }
-              setSlashActiveIdx(nextIdx);
+              setActiveChoiceKey(choiceKey(choices[nextIdx]));
               return;
             }
             if ((e.key === 'Tab' || (e.key === 'Enter' && (slashMatch || browsingSkills))) && !e.shiftKey) {
               e.preventDefault();
-              const chosen = filteredCommands[slashActiveIdx] ?? filteredCommands[0];
-              if (chosen) acceptSlashCommand(chosen);
+              const chosen = choices[activeChoiceIndex];
+              if (chosen) acceptChoice(chosen);
               return;
             }
           }
         }
 
         if (e.key !== 'Enter') return;
+        if (slashOpen) {
+          e.preventDefault();
+          return; // A pending or empty suggestion menu must never send the draft.
+        }
         const isMobileTouch = document.documentElement.dataset.deviceClass === 'mobile-touch';
         if (isMobileTouch) return;
         if (!e.shiftKey) {
@@ -2361,7 +2304,7 @@ const ChatComposer = React.memo(
       const pickerScope = chatId ?? `draft:${draftResetToken}`;
       const [openPickerScope, setOpenPickerScope] = useState<string | null>(null);
       const pickerAvailable = effortOptions.length > 0 || modelOptions.length > 0;
-      const showPicker = pickerAvailable || Boolean(currentModelValue || currentEffortValue || chatId);
+      const showPicker = optionsLoading || pickerAvailable || Boolean(currentModelValue || currentEffortValue);
       const pickerOpen = pickerAvailable && openPickerScope === pickerScope;
       useEffect(() => {
         setOpenPickerScope(previous => previous === pickerScope && pickerAvailable ? previous : null);
@@ -2374,7 +2317,19 @@ const ChatComposer = React.memo(
       const isErrorNotice = !uiNotice && Boolean(actionError);
 
       return (
-        <div className="composer-dock">
+        <div
+          className="composer-dock"
+          onPointerDown={event => {
+            // On mobile a blur can collapse the empty composer between press
+            // and release, moving the notice or jump button out from under the tap.
+            if (document.documentElement.dataset.layoutMode === 'mobile' &&
+                document.activeElement?.matches('.composer-box textarea, .effort-trigger-btn, .composer-icon-btn:focus-visible') &&
+                event.target instanceof Element &&
+                event.target.closest('.composer-notice button, .composer-jump-latest')) {
+              event.preventDefault();
+            }
+          }}
+        >
           {jumpToLatest && (
             <button type="button" className="composer-jump-latest" onClick={jumpToLatest}>
               <span aria-hidden="true">↓</span> 最新へ
@@ -2560,86 +2515,85 @@ const ChatComposer = React.memo(
               </div>
             )}
 
+            {toolPanel === 'add' && (
+              <div ref={toolPanelRef} className="slash-palette composer-add-menu" id="composer-add-menu"
+                role="group" aria-label="追加" tabIndex={-1} onKeyDown={navigateTools}
+                onPointerDown={event => event.preventDefault()}>
+                <button type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('camera')}>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                    <path d="M8 6 9.5 3h5L16 6h3a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3Z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                  カメラ
+                </button>
+                <button type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('photos')}>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="4" />
+                    <circle cx="15.5" cy="8.5" r="1.9" /><path d="m3 16 4-3.5a3 3 0 0 1 4 0l8 8" />
+                  </svg>
+                  写真
+                </button>
+                <button type="button" disabled={uploading} aria-label="ファイルを添付" onClick={() => pickFile('file')}>
+                  <PaperclipIcon size={22} />
+                  ファイル
+                </button>
+                <button type="button" onClick={event => openTools('plugins', event)}>
+                  <PlugIcon size={22} />
+                  プラグイン
+                </button>
+              </div>
+            )}
+
             {slashOpen && (
-              <div className="slash-palette" id="composer-skills-menu">
-                <div className="slash-palette-head">
-                  <span className="row-actions">
-                    <SparklesIcon size={13} />
-                    <span>スキル / コマンド</span>
-                  </span>
-                  {onOpenSkills && (
-                    <button
-                      type="button"
-                      className="chip-btn"
-                      onClick={() => {
-                        closeSlash();
-                        onOpenSkills();
-                      }}
-                    >
-                      スキル管理
-                    </button>
-                  )}
-                </div>
-                {filteredCommands.length === 0 ? (
-                  <div className="slash-palette-empty">
-                    <span>
-                      {availableCommands.length === 0
-                        ? '登録されたスキル・コマンドはまだありません'
-                        : '一致するコマンドが見つかりません'}
-                    </span>
-                    {onOpenSkills && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-xs"
-                        onClick={() => {
-                          closeSlash();
-                          onOpenSkills();
-                        }}
-                      >
-                        スキルを作成・有効化
-                      </button>
-                    )}
-                  </div>
+              <div ref={toolPanelRef} className="slash-palette composer-choices" id="composer-skills-menu"
+                tabIndex={-1} onKeyDown={navigateTools}>
+                {choices.length === 0 ? (
+                  (!browsingSkills || (!catalogLoading && !catalogError)) && (
+                    <div className="slash-palette-empty" role="status">
+                      {browsingSkills && !mentionQuery ? '利用できるプラグインやスキルはありません' : '一致するコマンドはありません'}
+                    </div>
+                  )
                 ) : (
-                  <div
-                    ref={slashListRef}
-                    className="slash-palette-list"
-                    role="listbox"
-                    aria-label="スキル・スラッシュコマンド候補"
-                  >
-                    {filteredCommands.map((cmd, idx) => (
-                      <button
-                        key={`${cmd.name}-${cmd.scope ?? cmd.source ?? 'cmd'}`}
-                        type="button"
-                        role="option"
-                        aria-selected={idx === slashActiveIdx}
-                        className={`slash-palette-item ${idx === slashActiveIdx ? 'active' : ''}`}
-                        onMouseEnter={() => setSlashActiveIdx(idx)}
-                        onClick={() => acceptSlashCommand(cmd)}
-                      >
-                        <div className="slash-item-top">
-                          <span className="slash-item-name">/{cmd.name}</span>
-                          <span className="slash-item-badge">
-                            {cmd.scope === 'global'
-                              ? 'グローバル'
-                              : cmd.scope === 'project'
-                                ? 'プロジェクト'
-                                : cmd.scope === 'workspace'
-                                  ? 'このチャット'
-                                  : 'ACP'}
-                          </span>
-                        </div>
-                        {cmd.description && (
-                          <div className="slash-item-desc">{cmd.description}</div>
-                        )}
-                      </button>
-                    ))}
+                  <div ref={slashListRef} className="slash-palette-list" role="listbox"
+                    aria-label={browsingSkills ? 'プラグインとスキル' : 'スキル・スラッシュコマンド候補'}>
+                    {choices.map((choice, idx) => {
+                      const plugin = 'displayName' in choice;
+                      const skill = !plugin && (choice.scope === 'global' || choice.source === 'skill');
+                      const kind = plugin ? 'プラグイン' : skill ? 'スキル' : 'コマンド';
+                      const label = plugin ? choice.displayName : browsingSkills ? choice.name : `/${choice.name}`;
+                      const Icon = plugin ? PlugIcon : skill ? SparklesIcon : TerminalIcon;
+                      return (
+                        <button key={choiceKey(choice)} type="button" role="option"
+                          aria-label={`${kind} ${label}`} aria-selected={idx === activeChoiceIndex}
+                          className={`slash-palette-item ${idx === activeChoiceIndex ? 'active' : ''}`}
+                          onFocus={() => setActiveChoiceKey(choiceKey(choice))}
+                          onMouseEnter={() => setActiveChoiceKey(choiceKey(choice))}
+                          onPointerDown={keepInputFocus}
+                          onClick={() => acceptChoice(choice)}>
+                          <Icon size={21} />
+                          <span className="choice-name">{label}</span>
+                          <span className="choice-kind">{kind}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {browsingSkills && catalogLoading && <div className="slash-palette-empty" role="status">候補を読み込み中…</div>}
+                {browsingSkills && catalogError && (
+                  <div className="slash-palette-empty" role="status">
+                    一部の候補を取得できませんでした
+                    {onRetryCatalog && <button type="button" className="btn btn-secondary btn-sm"
+                      onPointerDown={keepInputFocus} onClick={() => {
+                        textareaRef.current?.focus({ preventScroll: true });
+                        onRetryCatalog();
+                      }}>再試行</button>}
                   </div>
                 )}
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="composer-box">
+            <form onSubmit={handleSubmit} className="composer-box"
+              data-collapsible={!hasDraft && !isRunBusy && !uploadingHere && !pickerOpen && !browsingSkills}>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -2679,21 +2633,21 @@ const ChatComposer = React.memo(
                 ref={textareaRef}
                 aria-label="メッセージ"
                 rows={1}
-                value={inputText}
+                value={toolPanel === 'plugins' && inputText === '' ? '@' : inputText}
                 onChange={(e) => {
                   setInputText(e.target.value);
-                  setBrowsingSkills(false);
-                  setContextOpen(false);
+                  setToolPanel(null);
                   setSlashDismissed(false);
                 }}
                 onKeyDown={handleKeyDown}
+                onClick={() => { if (toolPanel === 'add') closeTools(); }}
                 onPaste={handlePaste}
                 placeholder={
                   uploadingHere
                     ? 'ファイルをアップロード中...'
                     : isRunBusy
                       ? '続けて入力'
-                      : 'メッセージを入力'
+                      : '質問してみましょう'
                 }
                 disabled={uploadingHere}
               />
@@ -2702,48 +2656,20 @@ const ChatComposer = React.memo(
                 <div className="composer-toolbar-left">
                   <button
                     type="button"
-                    className="composer-icon-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploading}
-                    title="ファイルを添付（複数・画像ペースト・ドロップ対応）"
-                    aria-label="ファイルを添付"
+                    ref={addButtonRef}
+                    className={`composer-icon-btn ${toolPanel ? 'active' : ''}`}
+                    onPointerDown={event => event.preventDefault()}
+                    onClick={event => toolPanel ? closeTools() : openTools('add', event)}
+                    aria-label="追加"
+                    aria-expanded={Boolean(toolPanel)}
+                    aria-controls={toolPanel === 'add' ? 'composer-add-menu' : browsingSkills ? 'composer-skills-menu' : undefined}
                   >
-                    <PlusIcon size={19} />
+                    <PlusIcon size={24} />
                   </button>
-
-                  <button
-                    type="button"
-                    className={`composer-icon-btn ${slashOpen ? 'active' : ''}`}
-                    onPointerDown={(event) => {
-                      if (document.activeElement === textareaRef.current) event.preventDefault();
-                    }}
-                    onClick={() => {
-                      setContextOpen(false);
-                      if (slashOpen) {
-                        closeSlash();
-                      } else {
-                        setBrowsingSkills(true);
-                      }
-                    }}
-                    title="スキル・コマンド一覧"
-                    aria-label="スキル・コマンド一覧"
-                    aria-expanded={slashOpen}
-                    aria-controls={slashOpen ? 'composer-skills-menu' : undefined}
-                  >
-                    <SlashIcon size={16} />
-                  </button>
-                </div>
-
-                <div className="composer-toolbar-right">
-                  <ContextUsageControl
-                    contextUsage={contextUsage}
-                    open={contextOpen}
-                    onOpenChange={handleContextOpenChange}
-                  />
-
                   {showPicker && (
                     <EffortBar
                       key={pickerScope}
+                      loading={optionsLoading}
                       options={effortOptions}
                       value={currentEffortValue}
                       modelOptions={modelOptions}
@@ -2760,7 +2686,8 @@ const ChatComposer = React.memo(
                       onChangeModel={onChangeModel}
                     />
                   )}
-
+                </div>
+                <div className="composer-toolbar-right">
                   {canStopRun && activeRunId && (
                     <div className="haptic-btn-shell">
                       <button
@@ -2771,7 +2698,7 @@ const ChatComposer = React.memo(
                         title={stopLabel}
                         aria-label={stopLabel}
                       >
-                        <StopIcon size={14} />
+                        <StopIcon size={25} />
                       </button>
                     </div>
                   )}
@@ -2779,31 +2706,32 @@ const ChatComposer = React.memo(
                   {!showStopOnly && (
                     <button
                       type="submit"
-                      className={`send-btn ${isFollowupSendMode ? 'followup-btn' : ''}`}
+                      className={`send-btn${isFollowupSendMode ? ' followup-btn' : ''}${modelOptionsPending ? ' is-model-loading' : ''}`}
                       disabled={!canSend}
                       title={sendLabel}
                       aria-label={sendLabel}
                     >
-                      {optionChangePending ? <span className="owui-tool-spinner" aria-hidden="true" /> : <SendIcon size={17} />}
+                      {modelOptionsPending ? (
+                        <span className="owui-tool-spinner composer-loading" aria-hidden="true" />
+                      ) : optionChangePending ? (
+                        <span className="owui-tool-spinner" aria-hidden="true" />
+                      ) : (
+                        <SendIcon size={24} />
+                      )}
                     </button>
                   )}
                 </div>
               </div>
             </form>
+            <span className="composer-loading-status" role="status">
+              {modelOptionsPending ? 'モデルを読み込み中' : ''}
+            </span>
 
-            {(isFollowupSendMode || hasDraft) && (
+            {isFollowupSendMode && (
               <div className="composer-draft-scope">
-                {isFollowupSendMode && (
-                  <span>{activeRunQueued ? '先に送った依頼は取り消しません。' : '送信しても今の応答は止まりません。'}</span>
-                )}
-                {hasDraft && !isFollowupSendMode && (
-                  <span>{stagedAttachments.length > 1 && `添付 ${stagedAttachments.length}件。 `}下書きはこのタブのみ。別端末には同期されません。</span>
-                )}
+                <span>{activeRunQueued ? '先に送った依頼は取り消しません。' : '送信しても今の応答は止まりません。'}</span>
               </div>
             )}
-            <div className="composer-hint">
-              <span>Enter で送信 / Shift+Enter で改行</span>
-            </div>
           </div>
         </div>
       );
@@ -2834,7 +2762,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   modelIsSavedOnly,
   effortIsSavedOnly,
   optionChangePending = false,
-  contextUsage,
+  plugins,
+  skillChoices,
+  catalogLoading,
+  catalogError,
+  onRetryCatalog,
+  optionsLoading,
   draftResetToken = 0,
   deletedDraftChats,
   isDraftChat = false,
@@ -2870,8 +2803,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   onOpenArtifact,
   onPermissionUpdated,
   onElicitationUpdated,
-  onOpenSkills,
-  externalDraftCommand,
   userId,
   onSaveUiAsArtifact,
 }) => {
@@ -3539,7 +3470,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         modelIsSavedOnly={modelIsSavedOnly}
         effortIsSavedOnly={effortIsSavedOnly}
         optionChangePending={optionChangePending}
-        contextUsage={contextUsage}
+        plugins={plugins}
+        skillChoices={skillChoices}
+        catalogLoading={catalogLoading}
+        catalogError={catalogError}
+        onRetryCatalog={onRetryCatalog}
+        optionsLoading={optionsLoading}
         isRunBusy={isRunBusy}
         activeRunId={activeRun?.id ?? null}
         activeRunQueued={activeRun?.status === 'queued'}
@@ -3547,7 +3483,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onCheckStopStatus={onCheckStopStatus}
         draftResetToken={draftResetToken}
         deletedDraftChats={deletedDraftChats}
-        externalDraftCommand={externalDraftCommand}
         onChangeModel={onChangeModel}
         onChangeEffort={onChangeEffort}
         onDraftChange={onDraftChange}
@@ -3560,7 +3495,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onDismissUnavailablePrompt={onDismissUnavailablePrompt}
         onUploadFiles={onUploadFiles}
         onCancelRun={onCancelRun}
-        onOpenSkills={onOpenSkills}
         onPromptSubmitting={handlePromptSubmitting}
         jumpToLatest={readingHistory ? () => {
           handlePromptSubmitting();

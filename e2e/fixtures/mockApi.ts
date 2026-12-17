@@ -584,10 +584,6 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}): 
       ];
       return json({
         global: sampleSkills,
-        project: [],
-        workspace: [],
-        projectId: FIXTURE_IDS.projectId,
-        chatId: FIXTURE_IDS.chatId,
         templates: [
           {
             id: 'tpl-review',
@@ -598,8 +594,8 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}): 
           },
         ],
         commands: [
-          { name: 'pdf-analysis', description: 'PDF・プレゼン資料の解析' },
-          { name: 'custom-code-review', description: 'コードレビュー確認' },
+          { name: 'pdf-analysis', source: 'skill', scope: 'global', description: 'PDF・プレゼン資料の解析' },
+          { name: 'custom-code-review', source: 'skill', scope: 'global', description: 'コードレビュー確認' },
         ],
       });
     }
@@ -618,9 +614,15 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}): 
           updatedAt: NOW,
           fileCount: 2,
           content: '# PDF Analysis\n\nVerify layout and zoom behavior cleanly.',
-          files: [{ relPath: 'SKILL.md', sizeBytes: 120, updatedAt: NOW }],
+          resources: [],
+          instructions: 'Verify layout and zoom behavior cleanly.',
+          rawSkillMd: '# PDF Analysis\n\nVerify layout and zoom behavior cleanly.',
         },
       });
+    }
+
+    if (pathname === '/api/plugins') {
+      return json({ plugins: [{ name: 'github-mcp-server', displayName: 'github-mcp-server' }] });
     }
 
     if (pathname === '/api/mcp/servers') {
@@ -629,6 +631,14 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}): 
         servers: [
           {
             id: 'mcp_1',
+            description: 'Example MCP server for UI checks',
+            scope: 'shared',
+            allowedTools: [],
+            disabledTools: [],
+            alwaysAllowTools: [],
+            discoveredTools: [],
+            authType: 'none',
+            oauth: null,
             name: 'github-mcp-server',
             transport: 'http',
             enabled: true,

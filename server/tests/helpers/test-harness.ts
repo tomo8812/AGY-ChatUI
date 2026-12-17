@@ -49,9 +49,14 @@ export class TestApiClient {
     method: string,
     urlPath: string,
     body?: unknown,
-    opts: { omitCsrf?: boolean; headers?: Record<string, string> } = {}
+    opts: { omitCsrf?: boolean; omitSkillCatalogHeader?: boolean; headers?: Record<string, string> } = {}
   ): Promise<{ status: number; data: T; headers: Headers }> {
     const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+    // The fixture client follows the current shared catalog contract by default.
+    if (!opts.omitSkillCatalogHeader && /^(?:POST|PUT|PATCH|DELETE)$/i.test(method)
+      && /^\/api\/skills(?:[/?]|$)/.test(urlPath)) {
+      headers['x-agy-skill-catalog'] ??= 'shared-v1';
+    }
     if (this.cookieHeader) headers.Cookie = this.cookieHeader;
     if (
       !opts.omitCsrf &&

@@ -46,14 +46,18 @@ actor('mobile composer has real 44px attachment, send and stop targets at 375–
   await input(page).blur();
   for (const width of [375, 390, 430]) {
     await page.setViewportSize({ width, height: 820 });
-    await assertFullHitSize(button(page, 'ファイルを添付'));
+    await assertFullHitSize(button(page, '追加'));
     await assertFullHitSize(send(page));
-    await expect(input(page)).toHaveAttribute('placeholder', 'メッセージを入力');
+    expect(await send(page).evaluate(el => getComputedStyle(el, '::before').width)).toBe('32px');
+    await expect(send(page).locator('svg')).toHaveAttribute('width', '24');
+    await expect(input(page)).toHaveAttribute('placeholder', '質問してみましょう');
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     expect(fits).toBe(true);
   }
   // Confirm an off-center attach tap actually opens the product file picker.
   await page.setViewportSize({ width: 375, height: 820 });
+  await button(page, '追加').tap({ position: { x: 3, y: 22 } });
+  await assertFullHitSize(button(page, 'ファイルを添付'));
   const picker = page.waitForEvent('filechooser');
   await button(page, 'ファイルを添付').tap({ position: { x: 3, y: 22 } });
   await (await picker).setFiles({ name: 'hit-target.txt', mimeType: 'text/plain', buffer: Buffer.from('Touch attachment') });
@@ -66,6 +70,8 @@ actor('mobile composer has real 44px attachment, send and stop targets at 375–
     await page.setViewportSize({ width, height: 820 });
     await expect(input(page)).toHaveAttribute('placeholder', '続けて入力');
     await assertFullHitSize(stop);
+    expect(await stop.evaluate(el => getComputedStyle(el, '::before').width)).toBe('32px');
+    await expect(stop.locator('svg')).toHaveAttribute('width', '25');
   }
   await stop.tap({ position: { x: 3, y: 22 } });
   const chatId = new URL(page.url()).searchParams.get('chatId')!;
@@ -80,12 +86,15 @@ actor('opening the skills list preserves draft text, selection, attachments and 
     name: 'skills-draft.txt', mimeType: 'text/plain', buffer: Buffer.from('Remain in draft'),
   });
   await expect(chip(page, 'skills-draft.txt')).toBeVisible();
-  await expect(page.getByText('下書きはこのタブのみ。別端末には同期されません。')).toBeVisible();
+  await expect(page.locator('.composer-draft-scope')).toHaveCount(0);
   await input(page).evaluate((node: HTMLTextAreaElement) => { node.focus(); node.setSelectionRange(4, 11); });
-  const skills = button(page, 'スキル・コマンド一覧');
+  await expect(button(page, 'スキル・コマンド一覧')).toHaveCount(0);
+  const skills = button(page, '追加');
   if (info.project.name === 'iphone-webkit') await skills.tap();
   else await skills.click();
   await expect(skills).toHaveAttribute('aria-expanded', 'true');
+  await button(page, 'プラグイン').click();
+  await expect(page.locator('#composer-skills-menu')).toBeVisible();
   await expect(input(page)).toHaveValue(body);
   await expect.poll(() => input(page).evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd])).toEqual([4, 11]);
   await expect(chip(page, 'skills-draft.txt')).toBeVisible();
@@ -138,4 +147,115 @@ actor('latest jump is offered only while reading history and resets in the next 
   await page.locator('.header-bar').getByRole('button', { name: '新しいチャット', exact: true }).click();
   await expect(latest).toHaveCount(0);
   await expect(input(page)).toHaveValue('');
+});
+
+actor('plus and @ offer a compact live catalogue without changing options or sending', async ({ page, world }, info) => {
+  const mobile = info.project.name === 'iphone-webkit';
+  const press = (target: Locator) => mobile ? target.tap() : target.click();
+  const trigger = page.locator('.effort-trigger-btn');
+  const plus = button(page, '追加');
+  const box = input(page);
+  const choices = page.getByRole('listbox', { name: 'プラグインとスキル' });
+  const skill = choices.getByRole('option', { name: 'スキル sanitize-artifacts' });
+  const plugin = choices.getByRole('option', { name: 'プラグイン Sample' });
+  const screenshot = (name: string) => page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled', scale: 'css' });
+
+  // Both APIs are read-only catalogues for this test. Include a secret-shaped
+  // description and a long list to verify presentation and scroll boundaries.
+  await page.route('**/api/plugins', route => route.fulfill({ json: {
+    plugins: [{name: 'sample', displayName: 'Sample'}, {name: 'tools', displayName: 'Tools'}],
+  }}));
+  await page.route('**/api/skills', route => route.fulfill({ json: {
+    global: [], templates: [],
+    commands: ['sanitize-artifacts', 'pdf', 'pptx', 'docx', 'xlsx', 'web-design-guidelines', 'preview'].map(name => ({
+      name, description: 'No descriptions in the composer', source: 'skill', scope: 'global',
+    })),
+  }}));
+  await page.route('**/api/agy/options*', async route => {
+    const response = await route.fetch();
+    const state = await response.json();
+    const native = state.sessionOptions;
+    for (const setting of native?.configOptions ?? []) {
+      if (setting.id === native.modelOptionId) {
+        const active = setting.options.find((opt: {value:string}) => opt.value === native.currentModelId);
+        if (active) active.name = 'Gemini 4 Hydragen';
+      }
+    }
+    await route.fulfill({ response, json: state });
+  });
+  await page.reload();
+  await expect(box).toBeVisible();
+  await expect(trigger.locator('.effort-trigger-label')).toHaveText('4 Hydragen');
+  await box.blur();
+  if (mobile) {
+    await expect(trigger).toBeHidden();
+    await expect(page.locator('.composer-box')).toHaveCSS('display','grid');
+  }
+  await screenshot('composer-idle');
+  await press(box);
+  await expect(trigger).toBeVisible();
+  await expect(trigger).not.toContainText(/Gemini|保存値|未確認|思考:/);
+  await expect(trigger.locator('.effort-trigger-level')).toHaveText('中');
+  await expect(page.locator('.composer-box').getByRole('button', { name: /マイク|音声|スキル・コマンド一覧/ })).toHaveCount(0);
+  await screenshot('composer-focus');
+  await press(plus);
+  const menu = page.getByRole('group', {name:'追加'});
+  await expect(menu.getByRole('button')).toHaveText(mobile
+    ? ['カメラ','写真','ファイル','プラグイン'] : ['ファイル','プラグイン'], {useInnerText:true});
+  await screenshot('composer-add');
+  await press(button(page,'プラグイン'));
+  await expect(skill).toBeVisible();
+  await expect(plugin).toBeVisible();
+  await expect(choices).not.toContainText('No descriptions in the composer');
+  await expect(choices.getByRole('option')).toHaveCount(9);
+  await expect(box).toHaveValue('@');
+  await expect(box).toBeFocused();
+  const rect = await choices.boundingBox();
+  expect(rect!.y + rect!.height).toBeLessThan((await box.boundingBox())!.y);
+  await screenshot('composer-plugins');
+  await page.keyboard.insertText('sa');
+  await expect(box).toHaveValue('@sa');
+  await expect(choices.getByRole('option')).toHaveCount(2);
+  await screenshot('composer-filter');
+  await press(skill);
+  await expect(box).toHaveValue('/sanitize-artifacts ');
+  await expect(choices).toHaveCount(0);
+  await box.fill('下書き @sa');
+  await press(plugin);
+  await expect(box).toHaveValue('sample を使用して 下書き ');
+  await box.fill('test@example.com');
+  await expect(choices).toHaveCount(0);
+  await box.fill('＠SA');
+  await box.press('ArrowDown');
+  await box.press('Enter');
+  await expect(box).toHaveValue('/sanitize-artifacts ');
+  await plus.press('Enter');
+  const first = button(page, mobile ? 'カメラ' : 'ファイルを添付');
+  await expect(first).toBeFocused();
+  await first.press('ArrowUp');
+  await expect(button(page, 'プラグイン')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(plugin).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(plus).toBeFocused();
+  await expect(choices).toHaveCount(0);
+  await expect(box).toHaveValue('/sanitize-artifacts ');
+  expect(world.ctx.db.listChats(world.userId)).toHaveLength(0);
+});
+
+actor('camera, photos and generic attachment each open the appropriate picker', async ({ page, world }, info) => {
+  test.skip(info.project.name !== 'iphone-webkit', 'Camera and Photos are touch actions');
+  for (const action of ['カメラ', '写真', 'ファイルを添付']) {
+    await button(page, '追加').tap();
+    const picker = page.waitForEvent('filechooser');
+    await button(page, action).tap();
+    const chooser = await picker;
+    const fileInput = chooser.element();
+    expect(chooser.isMultiple()).toBe(action !== 'カメラ');
+    expect(await fileInput.getAttribute('capture')).toBe(action === 'カメラ' ? 'environment' : null);
+    expect(await fileInput.getAttribute('accept')).toBe(action === 'ファイルを添付' ? '' : 'image/*');
+    await chooser.setFiles([]);
+    await expect(page.locator('.composer-add-menu')).toHaveCount(0);
+  }
+  expect(world.ctx.db.listChats(world.userId)).toHaveLength(0);
 });
