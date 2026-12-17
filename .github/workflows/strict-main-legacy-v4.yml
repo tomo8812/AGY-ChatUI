@@ -6,8 +6,8 @@ permissions:
   contents: read
 jobs:
   verify:
-    name: Strict bubblewrap document workers
-    runs-on: ubuntu-24.04
+    name: Strict bubblewrap document workers and real Chromium
+    runs-on: ubuntu-22.04
     timeout-minutes: 40
     env:
       EXPECTED_SHA: 27a4b8e280fbc6d6af0e9551b62af52404519bc6
@@ -58,10 +58,21 @@ jobs:
           sudo env PATH="$PATH" ENV_FILE="$RUNNER_TEMP/no-runtime-env" \
             DOC_RUNTIME_DIR="$RUNNER_TEMP/agy-strict-full" INSTALL_DOC_RUNTIME=full \
             bash deploy/setup-doc-runtime.sh
-          printf 'AGY_TEST_FULL_RUNTIME_DIR=%s\n' "$RUNNER_TEMP/agy-strict-full" >> "$GITHUB_ENV"
-          test -x "$RUNNER_TEMP/agy-strict-full/venv/bin/python3"
-          test "$(cat "$RUNNER_TEMP/agy-strict-full/.runtime-profile")" = full
-      - name: Run real strict assertions; require all three explicit passing outcomes
+          runtime="$RUNNER_TEMP/agy-strict-full"
+          test -x "$runtime/venv/bin/python3"
+          test "$(cat "$runtime/.runtime-profile")" = full
+          export PLAYWRIGHT_BROWSERS_PATH="$runtime/playwright"
+          chromium="$(node -e 'const p = require(process.argv[1] + "/node/node_modules/playwright"); process.stdout.write(p.chromium.executablePath())' "$runtime")"
+          [[ "$chromium" == "$PLAYWRIGHT_BROWSERS_PATH/"* ]]
+          test -x "$chromium"
+          "$chromium" --version | tee "$RUNNER_TEMP/strict-evidence/chromium.txt"
+          {
+            printf 'AGY_TEST_FULL_RUNTIME_DIR=%s\n' "$runtime"
+            printf 'AGY_TEST_DOC_RUNTIME_DIR=%s\n' "$runtime"
+            printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$PLAYWRIGHT_BROWSERS_PATH"
+            printf 'PLAYWRIGHT_EXECUTABLE_PATH=%s\n' "$chromium"
+          } >> "$GITHUB_ENV"
+      - name: Run real strict assertions; require all five explicit passing outcomes
         env:
           AGY_REQUIRE_STRICT_ARTIFACT_RUNTIME: '1'
         run: |
@@ -70,7 +81,7 @@ jobs:
           report="$RUNNER_TEMP/strict-evidence/vitest.json"
           npm --workspace=server test -- --retry=0 --maxWorkers=1 \
             --reporter=default --reporter=json --outputFile.json="$report" \
-            tests/builtin-artifact-mcp.test.ts
+            tests/builtin-artifact-mcp.test.ts tests/artifact-revision-reads.test.ts tests/adapter-verification.test.ts
           node --input-type=module - "$report" <<'NODE'
           import fs from 'node:fs';
           const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -79,6 +90,8 @@ jobs:
             'supports Full Runtime Mermaid SVG export, parser syntax line errors, CSV PNG + region render, Markdown PDF/DOCX, and targeted PPTX verify via MCP',
             'executes real Python, LibreOffice, qpdf, and pandoc document workers inside strict bwrap sandbox',
             'verifies complex SVG geometry and HTML browser behavior inside strict bwrap',
+            'renders only the current revision’s CSS and images through Chromium',
+            'agrees with actual Chromium on sandbox requests and inline execution',
           ];
           for (const title of expected) {
             const rows = matches.filter(row => row.title === title);
@@ -87,7 +100,7 @@ jobs:
           }
           NODE
           git diff --exit-code HEAD -- .
-          (cd "$RUNNER_TEMP/strict-evidence"; sha256sum identity.txt bwrap.txt vitest.json > SHA256SUMS)
+          (cd "$RUNNER_TEMP/strict-evidence"; sha256sum identity.txt bwrap.txt chromium.txt vitest.json > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
