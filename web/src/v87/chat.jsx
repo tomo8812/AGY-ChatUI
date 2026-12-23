@@ -373,7 +373,7 @@ export const HeaderPopup = React.forwardRef(function HeaderPopup(props,forwarded
   useLayoutEffect(()=>{
     const node=ref.current;
     const anchor=node.parentElement.querySelector("button[aria-controls]");
-    return bindPopup(node,anchor,{align:props.className.includes("quota")?"center":"end"});
+    return bindPopup(node,anchor,{align:(props.className ?? "").includes("quota")?"center":"end"});
   },[props.className]);
   return <div {...props} ref={ref}/>;
 });

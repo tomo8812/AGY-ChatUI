@@ -121,7 +121,15 @@ test('a refused but still offered saved default is probed, not displayed or subm
   const list = details.getByRole('listbox');
   await expect(list.getByRole('option', { name: 'Saved model' })).toHaveAttribute('aria-selected', 'false');
   await expect(list.getByRole('option', { name: 'Confirmed model' })).toHaveAttribute('aria-selected', 'true');
-  await details.getByRole('button', { name: '閉じる' }).click();
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
+  const effortDialog = page.getByRole('dialog', { name: '思考レベル' });
+  if (await effortDialog.isVisible()) {
+    await page.keyboard.press('Escape');
+    await expect(effortDialog).toBeHidden();
+  }
   await page.route('**/api/chats', route =>
     route.request().method() === 'POST'
       ? route.fulfill({ status: 503, json: { error: 'test rejection' } })

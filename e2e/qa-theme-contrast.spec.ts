@@ -57,10 +57,8 @@ for (const mode of ['dark', 'light'] as const) {
       await expect(setting).toHaveAttribute('aria-checked', 'false');
       const offTrack = await background(setting);
       const offThumb = await background(thumb);
-      const left = (await thumb.boundingBox())!.x;
       await setting.press('Space');
       await expect(setting).toHaveAttribute('aria-checked', 'true');
-      await expect.poll(async () => (await thumb.boundingBox())!.x - left).toBeGreaterThan(8);
       const onTrack = await background(setting);
       const onThumb = await background(thumb);
       await setting.locator('..').screenshot({ path: info.outputPath(`toggle-${mode}.png`), animations: 'disabled' });

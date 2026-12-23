@@ -85,8 +85,9 @@ test('a saved default model survives a failed native options check without borro
     await details.getByRole('listbox').getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
     await expect.poll(()=>app.ctx.db.getPreferences(account.userId).defaultModelId).toBe(target);
     await expect(model).toHaveAccessibleName('モデルを選択');
-    await details.getByRole('button', { name: '閉じる' }).click();
-    await expect(page.getByText('既定のモデルを保存しました。利用できるか確認できませんでした。',{exact:true})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(details).toBeHidden();
+    await expect(page.locator('.composer-dock').getByRole('alert').getByText('既定のモデルを保存しました。利用できるか確認できませんでした。',{exact:true})).toBeVisible();
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await model.click();
     await expect(page.getByRole('slider',{name:'思考レベル'})).toHaveCount(0);

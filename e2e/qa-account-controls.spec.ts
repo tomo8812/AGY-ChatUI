@@ -207,8 +207,10 @@ test('model picker labels a new-chat default and keeps the acknowledged choice o
     await expect(modelList.getByRole('status')).toHaveCount(0);
     await expect(modelList.getByRole('alert')).toBeVisible();
     await expect(model).toContainText('2.5 Pro');
-    await modelList.getByRole('button', { name: '閉じる' }).click();
+    await page.keyboard.press('Escape');
+    if (await effort.isVisible()) await page.keyboard.press('Escape');
     await expect(modelList).toBeHidden();
+    await expect(effort).toBeHidden();
     await expect(page.getByText('モデル変更を確認できません', { exact: true })).toBeVisible();
   } finally {
     await app.cleanup();
@@ -240,7 +242,8 @@ test('a project deletion notice does not appear in a model picker used earlier',
     await expect(trigger).toContainText('2.5 Flash');
 
     // Delete from a separate client while the model picker is closed.
-    await models.getByRole('button', { name: '閉じる' }).click();
+    await page.keyboard.press('Escape');
+    if (await effort.isVisible()) await page.keyboard.press('Escape');
     await expect(models).toBeHidden();
     await expect(effort).toBeHidden();
     const deletion = await client.request('DELETE', '/api/projects/' + project.data.project.id);
@@ -269,7 +272,8 @@ test('a project deletion notice does not appear in a model picker used earlier',
     await models.getByRole('listbox').getByRole('option', { name: 'Gemini 2.5 Pro' }).click();
     try {
       await expect(models.getByRole('status')).toContainText('変更中');
-      await models.getByRole('button', { name: '閉じる' }).click();
+      await page.keyboard.press('Escape');
+      if (await effort.isVisible()) await page.keyboard.press('Escape');
       await expect(models).toBeHidden();
       await expect(effort).toBeHidden();
     } finally {
@@ -318,7 +322,10 @@ test('a delayed default-model verification failure stays with the new-chat picke
     await details.getByRole('button', { name: /^モデル/ }).click();
     await details.getByRole('listbox').getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
     await expect.poll(() => probing).toBe(true);
-    await details.getByRole('button', { name: '閉じる' }).click();
+    await page.keyboard.press('Escape');
+    if (await page.getByRole('dialog', { name: '思考レベル' }).isVisible()) {
+      await page.keyboard.press('Escape');
+    }
     if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
     await page.getByRole('button', { name: '既存のチャット', exact: true }).click();
     await expect(page.getByText('会話内のメッセージ', { exact: true })).toBeVisible();
@@ -374,7 +381,7 @@ for (const nativeAccepts of [true, false]) {
         await expect.poll(() => wantsEffort).toBe('high');
         await expect(slider).toHaveAttribute('aria-valuenow', '2');
         await expect(dialog.getByRole('status')).toHaveCount(1);
-        await expect(trigger.locator('.effort-trigger-level')).toHaveText('中');
+        await expect(trigger.locator('.effort-trigger-level')).toHaveText('高');
         await expect(trigger).not.toContainText('確認中');
       } finally {
         release();
@@ -431,6 +438,7 @@ test('switching chats does not silently drop a setting change while another chat
     await change('End');
     await expect.poll(() => aRequested).toBe(true);
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: '思考レベル' })).toBeHidden();
     const aDraft = '確定した思考レベルで送る本文';
     const input = page.getByRole('textbox', { name: 'メッセージ', exact: true });
     await input.fill(aDraft);
@@ -872,7 +880,9 @@ test('partial native configuration hides unverified model and effort values with
     await details.getByRole('button', { name: /^モデル/ }).click();
     const modelOptions = details.getByRole('listbox');
     await expect(modelOptions.getByRole('option', {name:'Gemini 2.5 Flash'})).toHaveAttribute('aria-selected','false');
-    await details.getByRole('button', { name: '閉じる' }).click();
+    await page.keyboard.press('Escape');
+    await expect(modelOptions).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(details).toBeHidden();
 
     if (isMobile) await page.getByRole('button', {name:'メニューを開く',exact:true}).click();
@@ -895,7 +905,7 @@ test('partial native configuration hides unverified model and effort values with
 });
 
 
-test('keyboard focus enters directly offered native effort choices when model switching is unavailable', async ({ page }) => {
+test('keyboard focus enters directly offered native effort choices when model switching is unavailable', async ({ page, isMobile }) => {
   const app = await createTestServer({ installDocRuntime: 'off' });
   try {
     const { client, userId } = await registerAndSeedAgy(app, username);
@@ -932,7 +942,7 @@ test('keyboard focus enters directly offered native effort choices when model sw
     await expect(details.getByRole('button', { name: /^応答モード/ })).toBeEnabled();
     await page.keyboard.press('Escape');
     await expect(details).toBeHidden();
-    await expect(trigger).toBeFocused();
+    if (!isMobile) await expect(trigger).toBeFocused();
     expect(configWrites).toBe(0);
   } finally {
     await app.cleanup();

@@ -50,7 +50,7 @@ for(const gpu of [true,false])test('native answer: same-chat image search, offli
     }else{
       const land=map.locator('.agy-openui-map-land'),initial=await land.getAttribute('transform');
       await expect(map.locator('defs path')).toHaveAttribute('d',/^M/);
-      await richMap.getByRole('button',{name:'地図を拡大'}).click({force:true});expect(await land.getAttribute('transform')).not.toBe(initial);
+      await richMap.getByRole('button',{name:'地図を拡大'}).click();expect(await land.getAttribute('transform')).not.toBe(initial);
       await map.focus();await page.keyboard.press('ArrowLeft');await richMap.getByRole('button',{name:'全地点を表示'}).click();await expect(land).toHaveAttribute('transform',initial!);
     }
     await surface.locator('ol').getByRole('button',{name:'海峡西',exact:true}).click();await expect(surface.getByText('選択: 海峡西')).toBeVisible();

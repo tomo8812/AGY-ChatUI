@@ -12,7 +12,7 @@
 .agy-openui-map .agy-openui-map-canvas {touch-action:none;background:color-mix(in srgb,#5797cb 18%,Canvas);border-radius:.55rem;cursor:grab;overflow:hidden}
 .agy-openui-map .agy-openui-map-canvas:active {cursor:grabbing}
 .agy-openui-map-land {fill:color-mix(in srgb,#75a073 49%,Canvas);pointer-events:none}
-.agy-openui-map-tools {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.agy-openui-map-tools {position:relative;z-index:502;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .agy-openui-map .agy-openui-map-tools button:not(.k-button) {min-height:2.75rem;min-width:2.75rem;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:.65rem;text-decoration:none;padding-inline:.5rem}
 .agy-openui-map .iui-map svg {height:1rem;width:1rem;margin:0}
 .agy-openui-map .iui-map {--iui-canvas:Canvas;--iui-ink:CanvasText;--iui-muted:GrayText;--iui-border:color-mix(in srgb,currentColor 18%,transparent);--iui-glass:Canvas;--iui-glass-ring:var(--iui-border);--iui-radius-lg:12px;--iui-focus:Highlight}
