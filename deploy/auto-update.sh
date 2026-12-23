@@ -806,9 +806,6 @@ run_app_update() {
 
 build_and_activate_git_candidate() (
   set -euo pipefail
-  # A staged Git candidate owns its beta pin and build, never the caller's.
-  # In CI this script can update an older fixture that has no paired beta.
-  unset BETA_BUILD_ROOT
   local sha="$1" stage checkout skills assets ver_json version tag
   stage="$(run_as_owner mktemp -d "${TMPDIR:-/tmp}/acy-git-update.XXXXXXXX")"
   trap 'rm -rf -- "${stage}"' EXIT
@@ -837,14 +834,7 @@ build_and_activate_git_candidate() (
     echo "[auto-update] ERROR: Staged built-in skills are missing their manifest." >&2
     exit 1
   fi
-  local -a beta_env_args=()
-  if [[ -f "${checkout}/beta-source" ]]; then
-    local beta_remote
-    beta_remote="$(git_repo remote get-url "${REMOTE_NAME}")"
-    run_as_owner bash "${checkout}/scripts/build-paired-beta.sh" "${beta_remote}" "${stage}/beta-checkout" "${version}"
-    beta_env_args+=("BETA_BUILD_ROOT=${stage}/beta-checkout")
-  fi
-  run_as_owner env "${beta_env_args[@]}" bash "${checkout}/scripts/package-runtime-bundle.sh" "${assets}" "${skills}" "${version}" "${tag}" "${sha}"
+  run_as_owner bash "${checkout}/scripts/package-runtime-bundle.sh" "${assets}" "${skills}" "${version}" "${tag}" "${sha}"
   bash "${APP_DIR}/deploy/apply-bundle.sh" "${assets}/antigravity-chat-bundle.tar.gz" \
     --sha256 "${assets}/antigravity-chat-bundle.tar.gz.sha256" --require-service --runtime-only
 )
@@ -866,43 +856,7 @@ restart_service_if_cli_updated() {
   exit "${exit_code}"
 }
 
-# Beta packages have a separate version line and never replace the stable runtime.
-# The helper may appear after a successful stable update in the same timer run.
-run_beta_ui_update() (
-  local helper="${APP_DIR}/deploy/update-beta-ui.sh" repo owner
-  [[ -f "${helper}" ]] || return 0
-  is_truthy "${BETA_UI_AUTO_UPDATE:-true}" || return 0
-  repo="$(infer_github_repo)" || return 0
-  [[ -d "${DATA_ROOT}" ]] || return 0
-  export GITHUB_READ_TOKEN CURL_BIN
-  if [[ "$(id -u)" -eq 0 ]]; then
-    # Persistent data belongs to the service user; do not write there as root.
-    owner="$(stat -c '%U' "${DATA_ROOT}")"
-    if [[ "${owner}" != "${APP_USER}" || "${owner}" == root ]]; then
-      echo "[beta-update] Skipping: DATA_ROOT is not owned by the service user." >&2
-      return 0
-    fi
-    runuser -u "${owner}" -- bash "${helper}" "${repo}" "${DATA_ROOT}/beta-ui-releases"
-  else
-    bash "${helper}" "${repo}" "${DATA_ROOT}/beta-ui-releases"
-  fi
-)
-
 trap restart_service_if_cli_updated EXIT
 
-update_beta_without_affecting_stable() {
-  if ! run_beta_ui_update; then
-    echo "[beta-update] Retained current beta UI; stable update result unchanged." >&2
-  fi
-}
-
 update_agy_cli
-# If the beta helper is already installed, a failed stable update must not
-# prevent checking the independent beta lane. Otherwise try after bootstrap.
-if [[ -f "${APP_DIR}/deploy/update-beta-ui.sh" ]]; then
-  update_beta_without_affecting_stable
-  run_app_update
-else
-  run_app_update
-  update_beta_without_affecting_stable
-fi
+run_app_update

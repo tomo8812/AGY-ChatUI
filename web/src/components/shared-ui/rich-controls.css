@@ -97,31 +97,12 @@
 }
 .rich-tabs small { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
-.rich-document :is(.rich-checkbox,.rich-checklist-action,.rich-option-list label) {
+.rich-document .rich-checklist-action {
   min-block-size: var(--rich-touch);
   box-sizing: border-box;
 }
-.rich-checkbox {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: fit-content;
-  max-width: 100%;
-  cursor: pointer;
-}
-.rich-checkbox span {
-  min-inline-size: 0;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.rich-toggle {
-  width: 100%;
-  justify-content: space-between;
-}
-.rich-toggle input { order: 2; }
-
 /* The painted inputs are still the native accessible checkbox/radio nodes. */
-.rich-document :is(.rich-checkbox,.rich-checklist-action,.radio_group) input {
+.rich-document .rich-checklist-action input {
   appearance: none;
   -webkit-appearance: none;
   box-sizing: border-box;
@@ -136,11 +117,11 @@
   background: transparent;
   cursor: inherit;
 }
-.rich-document :is(.rich-checkbox:not(.rich-toggle),.rich-checklist-action) input:checked {
+.rich-document .rich-checklist-action input:checked {
   border-color: var(--control-active-edge);
   background: var(--control-active-fill);
 }
-.rich-document :is(.rich-checkbox:not(.rich-toggle),.rich-checklist-action) input:checked::before {
+.rich-document .rich-checklist-action input:checked::before {
   content: '';
   inline-size: 8px;
   block-size: 5px;
@@ -148,32 +129,6 @@
   border-width: 0 0 1.6px 1.6px;
   transform: translateY(-1px) rotate(-45deg);
 }
-.rich-document .rich-toggle input {
-  inline-size: 34px;
-  block-size: 20px;
-  place-content: normal;
-  align-items: center;
-  justify-items: start;
-  padding-inline: 2px;
-  border-radius: 999px;
-  border-color: var(--control-outline);
-  background: var(--control-rest);
-}
-.rich-document .rich-toggle input::before {
-  content: '';
-  inline-size: 14px;
-  block-size: 14px;
-  border-radius: 50%;
-  background: var(--control-rest-mark);
-}
-.rich-document .rich-toggle input:checked {
-  border-color: var(--control-active-edge);
-  background: var(--control-active-fill);
-  justify-items: end;
-}
-.rich-document .rich-toggle input:checked::before { background: var(--control-active-mark); }
-.rich-document .rich-toggle input:disabled { opacity: .48; cursor: not-allowed; }
-
 .rich-options {
   border: 0;
   margin: 0;
@@ -187,86 +142,15 @@
   font-size: 12px;
   font-weight: 550;
 }
-.rich-option-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 4px 10px;
-  min-inline-size: 0;
-}
-.rich-option-list label {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  padding-inline: 6px;
-  border-radius: 7px;
-  color: var(--text-primary);
-  cursor: pointer;
-}
-.rich-option-list label span {
-  min-inline-size: 0;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-.rich-option-list label:has(input:disabled) { color: var(--text-muted); opacity: .55; cursor: not-allowed; }
-.rich-document .radio_group input { border-radius: 50%; }
-.rich-document .radio_group input:checked { border-color: var(--control-active-edge); }
-.rich-document .radio_group input:checked::before {
-  content: '';
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: 50%;
-  background: var(--control-active-edge);
-}
-
-.segmented .rich-option-list {
-  width: fit-content;
-  max-width: 100%;
-  gap: 3px;
-  padding: 3px;
-  box-sizing: border-box;
-  background: var(--rich-control-rest);
-  border-radius: 11px;
-}
-.segmented .rich-option-list label {
-  flex: 1 1 auto;
-  justify-content: center;
-  padding-inline: 11px;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-.segmented input {
-  position: absolute;
-  inset: 0;
-  inline-size: 100%;
-  block-size: 100%;
-  opacity: 0;
-  margin: 0;
-  cursor: inherit;
-}
-.segmented label.selected {
-  color: var(--text-primary);
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--control-active-edge);
-  font-weight: 650;
-}
-.segmented label:has(input:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
 @media (forced-colors: active) {
-  .rich-document :is(.rich-checkbox,.rich-checklist-action,.radio_group) input {
+  .rich-document .rich-checklist-action input {
     appearance: auto;
     -webkit-appearance: auto;
     display: inline-block;
     background: Canvas;
     color: CanvasText;
   }
-  .rich-document :is(.rich-checkbox,.rich-checklist-action,.radio_group) input::before { content: none !important; }
-  .segmented label.selected { outline: 1px solid Highlight; }
+  .rich-document .rich-checklist-action input::before { content: none !important; }
 }
 
 .rich-checklist-summary {

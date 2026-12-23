@@ -127,9 +127,9 @@ test('a resync snapshot without ACP options does not throw away options later de
   const chat = { id: chatId, userId, title: 'コンテンツ専用ズーム', projectId: FIXTURE_IDS.projectId, contextUsed: 0, contextSize: 30 };
   const detail = { chat, messages: [], artifacts: [], pendingPermissions: [], pendingElicitations: [], activeRun: null };
   const sessionOptions = {
-    configOptions: [{ id: 'model', category: 'model', type: 'select', name: 'Model', currentValue: 'gemini-4-hydragen',
-      options: [{ value: 'gemini-4-hydragen', name: 'Gemini 4 Hydragen' }] }],
-    currentModelId: 'gemini-4-hydragen', currentEffortValue: null,
+    configOptions: [{ id: 'model', category: 'model', type: 'select', name: 'Model', currentValue: 'gemini-4-hydrogen',
+      options: [{ value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }] }],
+    currentModelId: 'gemini-4-hydrogen', currentEffortValue: null,
     modelOptionId: 'model', effortOptionId: null,
   };
   await installMockApi(page);
@@ -163,7 +163,7 @@ test('a resync snapshot without ACP options does not throw away options later de
     await expect(page.getByRole('button', { name: /^コンテキスト利用量/ })).toHaveText('0%');
     release();
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
-    await expect(page.locator('.effort-trigger-btn')).toContainText('4 Hydragen');
+    await expect(page.locator('.effort-trigger-btn')).toContainText('4 Hydrogen');
     await expect(page.locator('.effort-trigger-btn')).toBeEnabled();
   } finally { release(); }
 });

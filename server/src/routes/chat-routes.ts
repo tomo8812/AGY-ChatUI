@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
   AttachmentPrepareError,
+  UnavailableConfigValueError,
   SessionResetConflictError,
   SessionRestoreError,
   workspaceRecoveryError,
@@ -80,14 +81,17 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     }
     const query = (req.query ?? {}) as { modelId?: string };
     const prefs = db.getPreferences(session.user.id);
-    const desiredModel = query.modelId?.trim() || prefs.defaultModelId || null;
+    if (query.modelId !== undefined && typeof query.modelId !== 'string') {
+      return reply.code(400).send({ error: 'INVALID_INPUT', message: 'モデルIDが不正です。' });
+    }
+    const desiredModel = query.modelId ?? prefs.defaultModelId ?? null;
     try {
       const sessionOptions = await acp.getOrProbeUserOptions(session.user.id, desiredModel);
       return { sessionOptions };
     } catch (err) {
       const readiness = builtinReadinessPayload(err);
       if (readiness) return reply.code(503).send({ error: readiness.code, message: readiness.message });
-      return { sessionOptions: null };
+      return reply.code(503).send({ error: 'ACP_STARTUP_UNAVAILABLE', message: 'モデルの選択肢を取得できませんでした。再試行してください。' });
     }
   });
 
@@ -95,9 +99,11 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
     const session = requireAuth(req, reply, db);
     if (!session) return;
     const query = req.query as { search?: string; projectId?: string };
+    if (query.projectId) reply.header('Cache-Control', 'private, no-store');
     const chats = db.listChats(session.user.id, {
       search: query.search,
       projectId: query.projectId,
+      includeLatestUserPrompt: !!query.projectId,
     });
     const enriched = chats.map((c) => ({
       ...c,
@@ -386,10 +392,6 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       return reply.code(409).send({ error: 'PROJECT_CONTEXT_REFRESH_BUSY', message: 'このチャットのプロジェクト情報を更新中です。' });
     }
     let updated = chat;
-    if (parsed.data.title !== undefined) {
-      updated = db.updateChat(session.user.id, chatId, { title: parsed.data.title })!;
-    }
-
     let sessionOptions = null;
     if (parsed.data.modelId !== undefined || parsed.data.effortValue !== undefined) {
       if (!ensureAgyAuthenticated(session.user.id)) {
@@ -399,15 +401,22 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
         const res = await acp.setChatConfig(session.user.id, chatId, {
           modelId: parsed.data.modelId,
           effortValue: parsed.data.effortValue,
+          title: parsed.data.title,
         });
         updated = res.chat;
         sessionOptions = res.configOptions;
       } catch (err) {
+        if (err instanceof UnavailableConfigValueError) {
+          return reply.code(400).send({ error: 'CONFIG_VALUE_UNAVAILABLE', message: err.message });
+        }
         const readiness = builtinReadinessPayload(err);
         if (readiness) return reply.code(503).send({ error: readiness.code, message: readiness.message });
         throw err;
       }
     } else {
+      if (parsed.data.title !== undefined) {
+        updated = db.updateChat(session.user.id, chatId, { title: parsed.data.title })!;
+      }
       hub.emitDurable({
         userId: session.user.id,
         type: 'chat.updated',

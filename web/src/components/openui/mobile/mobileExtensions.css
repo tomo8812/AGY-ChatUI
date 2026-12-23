@@ -1,0 +1,13 @@
+/* MapLibre/SVG, real iframes and user HTML require viewport containment.
+   Do not re-theme Konsta buttons/labels/rows. */
+.agy-openui-ios :is(.agy-openui-photo, .agy-openui-photo-search, .agy-openui-video, .agy-openui-html, .agy-openui-map) {
+ min-inline-size: 0; max-inline-size: 100%;
+}
+.agy-openui-ios .agy-openui-html-content { min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; }
+.agy-openui-ios .agy-openui-html-content :is(pre, table) { max-inline-size: 100%; }
+.agy-openui-ios .iui-map-top-left { max-inline-size: calc(100% - 98px); }
+.agy-openui-ios .agy-pwa-map-filter { min-inline-size: 0; }
+.agy-openui-ios .agy-pwa-map-filter select { max-inline-size: 100%; text-overflow: ellipsis; }
+
+.agy-openui-ios .agy-pwa-map-expand { position:absolute; top:12px; right:12px; z-index:500; }
+.agy-openui-ios .agy-pwa-map-zoom { position:absolute; bottom:12px; right:12px; z-index:500; display:flex; gap:4px; }

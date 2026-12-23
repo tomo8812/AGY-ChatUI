@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -129,9 +130,8 @@ test('[U02] a dirty project editor is kept open until the actor saves, before au
   const app = await enter(page);
   try {
     await revealSidebar(page);
-    await page.locator('.project-row').filter({ hasText: projectName }).getByRole('button', {
-      name: 'プロジェクト設定・資料編集', exact: true,
-    }).click();
+    const row = page.locator('.project-row').filter({ hasText: projectName });
+    await (await sidebarAction(page, row, projectName, 'project-settings')).click();
     const project = page.getByRole('dialog', { name: 'プロジェクト設定', exact: true });
     const label = project.getByLabel('プロジェクト名');
     await label.fill('Saved project after update');
@@ -219,21 +219,19 @@ test('[U02] cancelling deletion keeps another chat draft protected, while acknow
     await announceUpdate(page);
     await assertStillWaiting(page);
     await revealSidebar(page);
-    if ((page.viewportSize()?.width ?? 1280) >= 700) {
-      await page.locator('.sidebar .chat-item').filter({ hasText: first }).hover();
-    }
-
-    const remove = page.getByRole('button', { name: `「${first}」を削除`, exact: true });
+    const row = page.locator('.sidebar .chat-item').filter({ hasText: first });
+    const remove = await sidebarAction(page, row, first, 'delete');
     const reject = page.waitForEvent('dialog').then((dialog) => dialog.dismiss());
     await Promise.all([reject, remove.click()]);
-    await expect(remove).toBeVisible();
+    await expect(row).toBeVisible();
     await assertStillWaiting(page);
     expect(app.ctx.db.getChat(app.userId, app.a.chatId)).not.toBeNull();
 
     const reloaded = page.waitForEvent('request', (r) => r.resourceType() === 'document' && r.isNavigationRequest());
+    await expect(remove).toBeVisible();
     const accept = page.waitForEvent('dialog').then((dialog) => dialog.accept());
     await Promise.all([accept, remove.click()]);
-    await expect(remove).toHaveCount(0);
+    await expect(row).toHaveCount(0);
     await expect(page.locator('.update-banner')).toContainText('自動的に最新画面へ更新');
     await page.clock.runFor(1_250);
     await reloaded;

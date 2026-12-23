@@ -3,7 +3,7 @@ import type { RichDocumentV1 } from '../../../../shared/rich-schema';
 import type { ArtifactRecord } from '../../types';
 import { validateRichDocument } from './RichExprEvaluator';
 import { useRichTheme } from './useRichTheme';
-import { RichRenderer } from './RichRenderer';
+import { V1DocumentSurface } from './V1DocumentSurface';
 import type { RichActionHost } from './RichActionRunner';
 
 export interface RichInlineBlockProps {
@@ -89,7 +89,7 @@ export const RichInlineBlock: React.FC<RichInlineBlockProps> = React.memo(
         {chosen.stale && <div className="rich-inline-fallback" role="note">
           グラフを更新できなかったため、直前の表示を残しています。
         </div>}
-        <RichRenderer
+        <V1DocumentSurface
           document={chosen.document}
           preserveChartInstance={chartRevisions !== undefined}
           onChartRenderError={rememberChartError}

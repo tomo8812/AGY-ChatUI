@@ -57,10 +57,12 @@ export function useVisualViewport(): void {
 
     const apply = () => {
       frame = undefined;
+      // Pinch changes the visible crop, not the layout. Preserve even an open
+      // keyboard geometry until magnification returns to its original scale.
+      if (viewport && viewport.scale !== 1) return;
       const layoutHeight = window.innerHeight;
       const height = Math.round(viewport?.height || layoutHeight);
       const top = Math.max(0, Math.round(viewport?.offsetTop ?? 0));
-      const zoomed = Boolean(viewport && viewport.scale > 1.02);
       const focused = focusedTextInput();
       const mobile = root.dataset.deviceClass === 'mobile-touch';
 
@@ -70,16 +72,16 @@ export function useVisualViewport(): void {
         normalHeight = layoutHeight;
       }
       const heightDrop = Math.max(layoutHeight, normalHeight) - height;
-      const keyboardOpen = mobile && !zoomed && Boolean(focused || keyboardWasOpen)
+      const keyboardOpen = mobile && Boolean(focused || keyboardWasOpen)
         && heightDrop > KEYBOARD_HEIGHT_THRESHOLD;
       keyboardWasOpen = keyboardOpen;
 
       // Focus can move to Send before WebKit finishes animating the keyboard.
       // Keep the last contracted geometry until the visible viewport itself grows.
-      const useVisualRect = Boolean(focused || keyboardOpen || zoomed);
+      const useVisualRect = Boolean(focused || keyboardOpen);
       const effectiveHeight = useVisualRect ? height : layoutHeight;
       const effectiveTop = useVisualRect ? top : 0;
-      if (!focused && !keyboardOpen && !zoomed) normalHeight = layoutHeight;
+      if (!focused && !keyboardOpen) normalHeight = layoutHeight;
 
       if (previous?.height !== effectiveHeight) root.style.setProperty('--app-vh', `${effectiveHeight}px`);
       if (previous?.top !== effectiveTop) root.style.setProperty('--app-vv-top', `${effectiveTop}px`);
@@ -89,7 +91,7 @@ export function useVisualViewport(): void {
       }
       // Recheck the active inline field after a tap and on keyboard/viewport
       // updates; a later shrink can hide a field that was visible at focus.
-      if (mobile && !zoomed && focused && (
+      if (mobile && focused && (
         previous?.focused !== focused || previous?.height !== effectiveHeight || previous?.top !== effectiveTop
       )) revealInlineAnswerInput(focused, effectiveTop, effectiveHeight);
 

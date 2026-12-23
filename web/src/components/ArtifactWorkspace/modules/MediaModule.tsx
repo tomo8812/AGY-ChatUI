@@ -1,3 +1,5 @@
+import { ShellButton } from '../../mobile/MobileShell';
+import { WorkspaceCard } from '../WorkspaceChrome';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PreviewUnavailableFallback,
@@ -196,12 +198,12 @@ export function MediaModule({
             disabled={durationSec <= 0}
             onConfirm={() => void confirmTimeRange()}
           />
-          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setFromCurrent('start')}>
+          <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={() => setFromCurrent('start')}>
             現在位置を開始に設定
-          </button>
-          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setFromCurrent('end')}>
+          </ShellButton>
+          <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={() => setFromCurrent('end')}>
             現在位置を終了に設定
-          </button>
+          </ShellButton>
         </div>
       ) : (
         <ResponsiveCommandBar
@@ -247,14 +249,14 @@ export function MediaModule({
                       onChange={(e) => setEndSec(e.target.valueAsNumber)}
                     />
                   </label>
-                  <button
+                  <ShellButton mobileVariant="secondary" mobileSize="small"
                     type="button"
                     className="btn btn-secondary btn-xs"
                     disabled={editingLocked || !trimValid}
                     onClick={applyTrim}
                   >
                     トリミングを追加
-                  </button>
+                  </ShellButton>
                 </>
               )}
             </>
@@ -291,7 +293,7 @@ export function MediaModule({
               onError={() => setLoadError('動画を再生できませんでした。')}
             />
           ) : (
-            <div className="workspace-audio-card">
+            <WorkspaceCard className="workspace-audio-card">
               <div className="workspace-audio-title">{artifact.filename}</div>
               <audio
                 ref={(el) => {
@@ -308,7 +310,7 @@ export function MediaModule({
                 onSeeked={recordPlayback}
                 onError={() => setLoadError('音声を再生できませんでした。')}
               />
-            </div>
+            </WorkspaceCard>
           )}
         </div>
       )}

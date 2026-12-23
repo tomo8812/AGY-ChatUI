@@ -1,3 +1,4 @@
+import { v1ViewAliases, openUiMarkdownExpose, openUiMarkdownOptimizeDeps } from '../../web/build/openui-v1-views';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,9 +15,11 @@ export default async () => {
   const resolvePkgDir = (pkg: string) => path.dirname(webRequire.resolve(`${pkg}/package.json`));
   return {
     root: rootDir,
-    plugins: [react()],
+    optimizeDeps: openUiMarkdownOptimizeDeps,
+  plugins: [openUiMarkdownExpose, react()],
     resolve: {
       alias: {
+        ...v1ViewAliases,
         react: resolvePkgDir('react'),
         'react-dom': resolvePkgDir('react-dom'),
         katex: resolvePkgDir('katex'),

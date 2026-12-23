@@ -5,8 +5,15 @@ import path from 'node:path';
 import readline from 'node:readline';
 import mime from 'mime-types';
 import { Readable, Writable } from 'node:stream';
-import { fileURLToPath } from 'node:url';
-import { diffLines } from 'diff';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  type ChildActivity,
+  type ChildUpdate,
+  type TrackedSubagentState,
+  classifySubagentToolCall,
+  projectChildUpdate,
+  projectToolEvent,
+} from './tool-events.js';
 import {
   client,
   methods,
@@ -79,7 +86,6 @@ import type {
   PendingElicitationRecord,
   PendingPermissionRecord,
   SessionMessageItem,
-  SubagentActivityItem,
   SyncEventEnvelope,
   ToolCallItem,
 } from '../types.js';
@@ -88,7 +94,6 @@ import { assertPackagedBuiltinSkills } from '../skills/builtin-skills.js';
 import { globalSkillRoot } from '../skills/global-skill-root.js';
 import type { SkillService } from '../skills/skill-service.js';
 import type { McpService } from '../mcp/mcp-service.js';
-import { temporaryMcpPermissionResponse } from './temporary-mcp-permission-compat.js';
 import {
   assertChatBuiltinProjection,
   buildAgyCommandSpec,
@@ -100,6 +105,7 @@ import {
   AGY_AGENT_MODES,
   getAgyAgentMode,
 } from './profile-settings.js';
+import { buildSessionInstructions } from './session-instructions.js';
 
 export const WORKSPACE_RECOVERY_REQUIRED = 'WORKSPACE_RECOVERY_REQUIRED' as const;
 
@@ -191,94 +197,6 @@ export class SessionResetConflictError extends Error {
   }
 }
 
-export function classifySubagentToolCall(params: {
-  name?: string;
-  title?: string;
-  kind?: string;
-  rawInput?: unknown;
-  rawContent?: unknown;
-}): { isSubagent: boolean; isAsyncSubagentLaunch?: boolean; subagentLabel?: string } {
-  const nameStr = (params.name ?? '').trim();
-  const titleStr = (params.title ?? '').trim();
-  const combined = `${nameStr} ${titleStr}`;
-
-  const rawObj =
-    params.rawInput && typeof params.rawInput === 'object' && !Array.isArray(params.rawInput)
-      ? (params.rawInput as Record<string, unknown>)
-      : null;
-
-  const isImageGen =
-    /generate_image|image_gen|画像生成/i.test(combined) ||
-    Boolean(
-      rawObj &&
-        ('ImageName' in rawObj || 'image_name' in rawObj) &&
-        ('Prompt' in rawObj || 'prompt' in rawObj)
-    );
-
-  if (isImageGen) {
-    const imgName =
-      (rawObj && typeof rawObj.ImageName === 'string' && rawObj.ImageName.trim()) ||
-      (rawObj && typeof rawObj.image_name === 'string' && rawObj.image_name.trim()) ||
-      titleStr ||
-      'generate_image';
-    return {
-      isSubagent: true,
-      isAsyncSubagentLaunch: false,
-      subagentLabel: `画像生成サブエージェント (${imgName})`,
-    };
-  }
-
-  const hasSubagentsArray = Boolean(
-    rawObj && Array.isArray(rawObj.Subagents) && rawObj.Subagents.length > 0
-  );
-  const hasSessionRefContent =
-    Array.isArray(params.rawContent) &&
-    params.rawContent.some(
-      (c) =>
-        c &&
-        typeof c === 'object' &&
-        ((c as { type?: string }).type === 'session' || (c as { type?: string }).type === 'subagent')
-    );
-  const isAsyncLaunch =
-    hasSubagentsArray ||
-    hasSessionRefContent ||
-    /\binvoke_subagent\b|\bspawn_agent\b|\bdelegate_agent\b/i.test(combined);
-
-  const isSubagentTool =
-    isAsyncLaunch ||
-    /define_subagent|manage_subagents|subagent|teamwork|サブエージェント/i.test(combined);
-
-  if (isSubagentTool) {
-    if (hasSubagentsArray && rawObj && Array.isArray(rawObj.Subagents)) {
-      const roles = rawObj.Subagents.map((s) => {
-        if (s && typeof s === 'object') {
-          const item = s as Record<string, unknown>;
-          return (
-            (typeof item.Role === 'string' && item.Role.trim()) ||
-            (typeof item.TypeName === 'string' && item.TypeName.trim()) ||
-            ''
-          );
-        }
-        return '';
-      }).filter(Boolean);
-      if (roles.length > 0) {
-        return {
-          isSubagent: true,
-          isAsyncSubagentLaunch: isAsyncLaunch,
-          subagentLabel: `サブエージェント (${roles.join(', ')})`,
-        };
-      }
-    }
-    return {
-      isSubagent: true,
-      isAsyncSubagentLaunch: isAsyncLaunch,
-      subagentLabel: `サブエージェント (${titleStr || nameStr || '実行'})`,
-    };
-  }
-
-  return { isSubagent: false };
-}
-
 export function mapAcpAvailableCommands(raw: unknown): AvailableCommandItem[] {
   if (!Array.isArray(raw)) return [];
   const out: AvailableCommandItem[] = [];
@@ -323,12 +241,20 @@ export function toHostWorkspacePath(
     if (cleaned.startsWith(`${sandboxWorkspaceRoot}/`)) {
       return cleaned.slice(sandboxWorkspaceRoot.length + 1);
     }
+  } else {
+    cleaned = normalizeAgyDrivePath(cleaned);
   }
   return cleaned;
 }
 
+function normalizeAgyDrivePath(candidate: string): string {
+  // Native Windows completion updates can report /C:/... in locations and diffs.
+  return path.sep === '\\' && /^\/[a-z]:\//i.test(candidate) ? candidate.slice(1) : candidate;
+}
+
 function workspaceFilePath(worker: WorkerInstance, acpPath: string): string {
-  const candidate = acpPath.startsWith('file://') ? fileURLToPath(acpPath) : acpPath;
+  let candidate = acpPath.startsWith('file://') ? fileURLToPath(acpPath) : acpPath;
+  if (worker.sandboxWorkspaceRoot === worker.workspaceDir) candidate = normalizeAgyDrivePath(candidate);
   const isWindows = path.sep === '\\';
   const segments = isWindows ? candidate.split(/[\\/]/) : candidate.split('/');
   if (segments.includes('..') || (!isWindows && candidate.includes('\\'))) {
@@ -374,22 +300,6 @@ function projectApprovalPreview(content: ToolCall['content'] | null): ToolCallIt
   return preview.length ? preview : undefined;
 }
 
-function summarizeToolDiff(content: ToolCall['content'] | null): ToolCallItem['diffStats'] {
-  const diffs = content?.filter((item) => item.type === 'diff');
-  if (!diffs?.length) return undefined;
-
-  const stats = { added: 0, removed: 0 };
-  for (const diff of diffs) {
-    const lines = diffLines(diff.oldText ?? '', diff.newText, { timeout: 25 });
-    if (!lines) return undefined;
-    for (const line of lines) {
-      if (line.added) stats.added += line.count;
-      if (line.removed) stats.removed += line.count;
-    }
-  }
-  return stats;
-}
-
 export interface ParsedSessionOptions {
   configOptions: AcpConfigOption[];
   modelOptionId: string | null;
@@ -413,7 +323,8 @@ export function normalizeConfigOptions(
           for (const sub of entry.options) {
             flatOptions.push({
               value: sub.value,
-              name: `${entry.name}: ${sub.name}`,
+              name: sub.name,
+              group: { id: entry.group, name: entry.name },
               description: sub.description ?? null,
             });
           }
@@ -435,15 +346,13 @@ export function normalizeConfigOptions(
     }
   }
 
-  const modelOpt =
-    normalized.find((c) => c.category === 'model') ??
-    normalized.find((c) => c.id.toLowerCase().includes('model')) ??
-    null;
-  const effortOpt =
-    normalized.find((c) => c.category === 'thought_level') ??
-    normalized.find((c) => c.category === 'model_config' && /effort|thought|reason/i.test(c.id)) ??
-    normalized.find((c) => /effort|thought|reasoning/i.test(c.id)) ??
-    null;
+  // ACP categories identify UI shortcuts; source order breaks ties. IDs and
+  // names are opaque. Only uncategorized native AGY's exact IDs are recognized.
+  const shortcut = (category: 'model' | 'thought_level') =>
+    normalized.find((option) => option.category === category) ??
+    normalized.find((option) => option.category == null && option.id === category);
+  const modelOpt = shortcut('model');
+  const effortOpt = shortcut('thought_level');
 
   return {
     configOptions: normalized,
@@ -455,18 +364,16 @@ export function normalizeConfigOptions(
   };
 }
 
-interface TrackedSubagentState {
-  sessionId: string;
-  toolCallId: string;
-  title: string;
-  description?: string;
-  state: 'running' | 'idle' | 'requires_action' | 'unknown';
-  stopReason?: string | null;
-  thoughtsText: string;
-  contentText: string;
-  toolCalls: SubagentActivityItem[];
-  lastActivityAt: number;
-  nativeOriginKnown?: boolean;
+function advertisesValue(options: ParsedSessionOptions, configId: string | null, value: string): boolean {
+  return configId !== null && options.configOptions.some(
+    (option) => option.id === configId && option.options.some((entry) => entry.value === value)
+  );
+}
+
+export class UnavailableConfigValueError extends Error {
+  constructor() {
+    super('現在のセッションでは選べない値です。選択肢を更新してください。');
+  }
 }
 
 type ArtifactSyncIssue = { relPath: string | null; message: string; kind?: 'unattributed' };
@@ -502,7 +409,6 @@ interface ActiveTurnBridge {
   backgroundSyncChain: Promise<void>;
   lastActivityAt: number;
   subagents: Map<string, TrackedSubagentState>;
-  asyncSubagentToolIds: Set<string>;
   initialPromptDone: boolean;
   parentState: 'running' | 'idle' | 'requires_action' | 'unknown';
   backgroundWorkCount: number;
@@ -510,7 +416,6 @@ interface ActiveTurnBridge {
   receivedWakeupText: boolean;
   wakeupCount: number;
   wakeupContentOffset: number;
-  lastParentActivityAt: number;
 }
 
 interface WorkerInstance {
@@ -527,7 +432,6 @@ interface WorkerInstance {
   acpSessionId: string | null;
   parsedOptions: ParsedSessionOptions;
   nativeConfigRevision: number;
-  supportsSystemPrompt: boolean;
   inFlight: boolean;
   lastUsedAt: number;
   activeTurn: ActiveTurnBridge | null;
@@ -549,7 +453,7 @@ export class AcpClientManager {
   // Do not rebuild approval data from persisted transcript rows or another native session.
   private readonly toolApprovalSnapshots = new WeakMap<ActiveTurnBridge, Map<string, Map<string, ToolApprovalSnapshot>>>();
   private readonly userOptionsCache = new Map<string, { options: ParsedSessionOptions; cachedAt: number }>();
-  private readonly userOptionProbes = new Map<string, Promise<ParsedSessionOptions | null>>();
+  private readonly userOptionProbes = new Map<string, Promise<ParsedSessionOptions>>();
   private globalMcpConfigEpoch = 0;
   private readonly userMcpConfigEpoch = new Map<string, number>();
   private readonly chatMcpConfigEpoch = new Map<string, number>();
@@ -648,9 +552,9 @@ export class AcpClientManager {
   }
 
   invalidateUserOptionsCache(userId: string): void {
-    for (const key of [...this.userOptionsCache.keys()]) {
-      if (key.startsWith(`${userId}:`)) {
-        this.userOptionsCache.delete(key);
+    for (const cache of [this.userOptionsCache, this.userOptionProbes]) {
+      for (const key of cache.keys()) {
+        if (key.startsWith(`${userId}:`)) cache.delete(key);
       }
     }
   }
@@ -700,6 +604,7 @@ export class AcpClientManager {
 
   async stopIdleWorkersForAllUsers(): Promise<void> {
     this.userOptionsCache.clear();
+    this.userOptionProbes.clear();
     this.globalMcpConfigEpoch += 1;
     const idleKeys: string[] = [];
     for (const w of this.workers.values()) {
@@ -808,19 +713,15 @@ export class AcpClientManager {
 
     assertPackagedBuiltinSkills(profile.profileDir, this.config.builtinSkillsDir, this.config.agyMode === 'real');
 
-    // Reuse an already-running worker for this user if model matches (or no preference specified)
-    for (const worker of this.workers.values()) {
-      if (
-        worker.userId === userId &&
-        worker.parsedOptions.configOptions.length > 0 &&
-        (!desiredModelId || worker.parsedOptions.currentModelId === desiredModelId)
-      ) {
-        this.cacheUserOptions(userId, worker.parsedOptions);
-        return this.enrichParsedOptions(userId, worker.parsedOptions, ctx);
-      }
+    // Only an explicitly requested chat can reuse its own worker. Drafts
+    // need a clean probe, not another chat's model, effort, or commands.
+    const worker = ctx.chatId ? this.workers.get(`${userId}:${ctx.chatId}`) : undefined;
+    if (worker?.parsedOptions.configOptions.length &&
+        (desiredModelId == null || worker.parsedOptions.currentModelId === desiredModelId)) {
+      return this.enrichParsedOptions(userId, worker.parsedOptions, ctx);
     }
 
-    const cacheKey = `${userId}:${desiredModelId ?? ''}`;
+    const cacheKey = `${userId}:${JSON.stringify(desiredModelId)}`;
     const cached = this.userOptionsCache.get(cacheKey);
     if (cached && Date.now() - cached.cachedAt < 15 * 60 * 1000) {
       return this.enrichParsedOptions(userId, cached.options, ctx);
@@ -828,33 +729,29 @@ export class AcpClientManager {
 
     const inFlight = this.userOptionProbes.get(cacheKey);
     if (inFlight) {
-      const res = await inFlight;
-      return res ? this.enrichParsedOptions(userId, res, ctx) : null;
+      return this.enrichParsedOptions(userId, await inFlight, ctx);
     }
 
-    const promise = this.probeUserOptionsOnce(userId, profile.profileDir, desiredModelId).finally(() => {
-      this.userOptionProbes.delete(cacheKey);
+    const promise = this.probeUserOptionsOnce(userId, profile.profileDir, desiredModelId).then(({ options, rejected }) => {
+      // A switch does not change the unfiltered draft probe's native default.
+      // A rejected or removed model must never be cached under its old ID.
+      if (!rejected && this.userOptionProbes.get(cacheKey) === promise && options.configOptions.length &&
+          (desiredModelId == null || options.currentModelId === desiredModelId)) {
+        this.userOptionsCache.set(cacheKey, { options, cachedAt: Date.now() });
+      }
+      return options;
+    }).finally(() => {
+      if (this.userOptionProbes.get(cacheKey) === promise) this.userOptionProbes.delete(cacheKey);
     });
     this.userOptionProbes.set(cacheKey, promise);
-    const res = await promise;
-    return res ? this.enrichParsedOptions(userId, res, ctx) : null;
-  }
-
-  private cacheUserOptions(userId: string, options: ParsedSessionOptions): void {
-    const now = Date.now();
-    const acpOnly = (options.availableCommands ?? []).filter((c) => c.source !== 'skill');
-    const baseOptions: ParsedSessionOptions = { ...options, availableCommands: acpOnly };
-    this.userOptionsCache.set(`${userId}:`, { options: baseOptions, cachedAt: now });
-    if (options.currentModelId) {
-      this.userOptionsCache.set(`${userId}:${options.currentModelId}`, { options: baseOptions, cachedAt: now });
-    }
+    return this.enrichParsedOptions(userId, await promise, ctx);
   }
 
   private async probeUserOptionsOnce(
     userId: string,
     profileDir: string,
     desiredModelId: string | null
-  ): Promise<ParsedSessionOptions | null> {
+  ): Promise<{ options: ParsedSessionOptions; rejected: boolean }> {
     this.skillService?.syncBuiltinSkillsToProfile(profileDir);
     const tempProbeCwd = path.join(profileDir, '.tmp', 'options-probe');
     fs.mkdirSync(tempProbeCwd, { recursive: true, mode: 0o700 });
@@ -875,12 +772,15 @@ export class AcpClientManager {
     });
 
     try {
-      let capturedCommands: AvailableCommandItem[] = [];
+      const commandsBySession = new Map<string, AvailableCommandItem[]>();
+      const optionsBySession = new Map<string, SessionConfigOption[]>();
       const app = client({ name: 'antigravity-chat-options-probe' }).onNotification(
         methods.client.session.update,
         async ({ params }) => {
           if (params.update.sessionUpdate === 'available_commands_update') {
-            capturedCommands = mapAcpAvailableCommands(params.update.availableCommands);
+            commandsBySession.set(params.sessionId, mapAcpAvailableCommands(params.update.availableCommands));
+          } else if (params.update.sessionUpdate === 'config_option_update') {
+            optionsBySession.set(params.sessionId, params.update.configOptions);
           }
         }
       );
@@ -902,18 +802,25 @@ export class AcpClientManager {
         cwd: tempProbeCwd,
         mcpServers: [],
       })) as NewSessionResponse;
-      let parsed = normalizeConfigOptions(created.configOptions, capturedCommands);
-
-      if (desiredModelId && parsed.modelOptionId && parsed.currentModelId !== desiredModelId) {
-        const updated = await conn.agent
-          .request(methods.agent.session.setConfigOption, {
-            sessionId: created.sessionId,
-            configId: parsed.modelOptionId,
-            value: desiredModelId,
-          })
-          .catch(() => null);
-        if (updated) {
-          parsed = normalizeConfigOptions(updated.configOptions, capturedCommands);
+      const id = created.sessionId;
+      let parsed = normalizeConfigOptions(created.configOptions ?? optionsBySession.get(id), commandsBySession.get(id));
+      let rejected = false;
+      optionsBySession.delete(id);
+      if (desiredModelId != null && parsed.currentModelId !== desiredModelId
+          && advertisesValue(parsed, parsed.modelOptionId, desiredModelId)) {
+        try {
+          const updated = await conn.agent.request(methods.agent.session.setConfigOption, {
+            sessionId: id, configId: parsed.modelOptionId!, value: desiredModelId,
+          });
+          // The RPC resolves with a complete snapshot. Earlier notification
+          // snapshots are superseded; later ones can still arrive before close.
+          optionsBySession.delete(id);
+          parsed = normalizeConfigOptions(updated.configOptions, commandsBySession.get(id));
+        } catch (error) {
+          // A removed selection must not hide an already observed catalog.
+          // Other errors (for example authentication or transport) propagate.
+          if (!(error instanceof RequestError) || error.code !== -32602) throw error;
+          rejected = true;
         }
       }
 
@@ -921,14 +828,12 @@ export class AcpClientManager {
         await conn.agent.request(methods.agent.session.close, { sessionId: created.sessionId }).catch(() => {});
       }
       conn.close();
+      const latest = optionsBySession.get(id);
+      if (latest) parsed = normalizeConfigOptions(latest, commandsBySession.get(id));
 
-      if (parsed.configOptions.length > 0) {
-        this.userOptionsCache.set(`${userId}:${desiredModelId ?? ''}`, { options: parsed, cachedAt: Date.now() });
-        this.cacheUserOptions(userId, parsed);
-      }
-      return this.enrichParsedOptions(userId, parsed, {}, capturedCommands);
-    } catch {
-      return null;
+      return { options: { ...parsed, availableCommands: commandsBySession.get(id) ?? [] }, rejected };
+    } catch (cause) {
+      throw new BuiltinReadinessError('ACP_STARTUP_UNAVAILABLE', 'Antigravity からモデルの選択肢を取得できませんでした。再試行してください。', { cause });
     } finally {
       try {
         child.kill('SIGTERM');
@@ -1177,9 +1082,6 @@ export class AcpClientManager {
   async ensureSessionOptions(userId: string, chatId: string): Promise<ParsedSessionOptions> {
     const chat = this.db.getChat(userId, chatId);
     const worker = await this.getOrStartWorker(userId, chatId);
-    if (worker.parsedOptions.configOptions.length > 0) {
-      this.cacheUserOptions(userId, worker.parsedOptions);
-    }
     const enriched = this.enrichParsedOptions(userId, worker.parsedOptions, {
       projectId: chat?.projectId ?? null,
       chatId,
@@ -1191,7 +1093,7 @@ export class AcpClientManager {
   async setChatConfig(
     userId: string,
     chatId: string,
-    patch: { modelId?: string | null; effortValue?: string | null }
+    patch: { modelId?: string | null; effortValue?: string | null; title?: string }
   ): Promise<{ chat: ChatRecord; configOptions: ParsedSessionOptions }> {
     const chat = this.db.getChat(userId, chatId);
     if (!chat) throw new Error('Chat not found');
@@ -1200,16 +1102,20 @@ export class AcpClientManager {
     if (!worker.acpSessionId) throw new Error('ACP session not initialized');
 
     const requestOption = async (configId: string | null, value: string | null | undefined) => {
-      if (!configId || !value) return;
-      const revision = worker.nativeConfigRevision;
+      if (value == null) return;
+      if (!configId || !advertisesValue(worker.parsedOptions, configId, value)) throw new UnavailableConfigValueError();
       const sessionId = worker.acpSessionId!;
+      const revision = worker.nativeConfigRevision;
       const res = await worker.conn.agent.request(methods.agent.session.setConfigOption, {
         sessionId, configId, value,
+      }).catch((error: unknown) => {
+        if (error instanceof RequestError && error.code === -32602) throw new UnavailableConfigValueError();
+        throw error;
       });
       if (this.workers.get(worker.key) !== worker || this.db.getChat(userId, chatId)?.acpSessionId !== sessionId) {
         throw new SessionResetConflictError('session_changed', sessionId, 'セッションが更新されました。最新の設定を確認してください。');
       }
-      // Do not roll back an observation received while the RPC was pending.
+      // Do not roll back a live observation already delivered to the UI.
       if (worker.nativeConfigRevision !== revision) return;
       const prevAcpCommands = (worker.parsedOptions.availableCommands ?? []).filter(c => c.source !== 'skill');
       worker.parsedOptions = this.enrichParsedOptions(
@@ -1217,22 +1123,20 @@ export class AcpClientManager {
       );
     };
 
-    if (patch.modelId && worker.parsedOptions.modelOptionId) {
+    if (patch.modelId != null) {
       await requestOption(worker.parsedOptions.modelOptionId, patch.modelId);
     }
-    if (patch.effortValue && worker.parsedOptions.effortOptionId) {
+    if (patch.effortValue != null) {
       await requestOption(worker.parsedOptions.effortOptionId, patch.effortValue);
     }
 
-    if (worker.parsedOptions.configOptions.length > 0) {
-      this.cacheUserOptions(userId, worker.parsedOptions);
-    }
 
     const current = this.db.getChat(userId, chatId);
     if (!current || current.acpSessionId !== worker.acpSessionId) {
       throw new SessionResetConflictError('session_changed', worker.acpSessionId, 'セッションが更新されました。最新の設定を確認してください。');
     }
     const updatedChat = this.db.updateChat(userId, chatId, {
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
       modelId: worker.parsedOptions.currentModelId ?? current.modelId,
       effortValue: worker.parsedOptions.currentEffortValue ?? current.effortValue,
     })!;
@@ -1442,6 +1346,9 @@ export class AcpClientManager {
     turn.cancellation ??= Promise.resolve().then(() => {
       if (this.workers.get(worker.key) !== worker || worker.activeTurn !== turn) return;
       return this.cancelActiveTurn(worker, turn);
+    }).catch(error => {
+      turn.cancellation = undefined;
+      throw error;
     });
     return turn.cancellation;
   }
@@ -1452,9 +1359,7 @@ export class AcpClientManager {
     // A root stop only settles root requests. AGY may leave descendants running
     // and decides when/if to withdraw each child's requests.
     this.cancelNativeSessionInteractions(worker, turn, sessionId, false);
-    await worker.conn.agent
-      .notify(methods.agent.session.cancel, { sessionId })
-      .catch(() => {});
+    await worker.conn.agent.notify(methods.agent.session.cancel, { sessionId });
   }
 
   private cancelNativeSessionInteractions(
@@ -1552,13 +1457,11 @@ export class AcpClientManager {
       backgroundSyncChain: Promise.resolve(),
       lastActivityAt: nowInit,
       subagents: new Map(),
-      asyncSubagentToolIds: new Set(),
       initialPromptDone: false,
       parentWakeupStarted: false,
       receivedWakeupText: false,
       wakeupCount: 0,
       wakeupContentOffset: 0,
-      lastParentActivityAt: nowInit,
       parentState: 'running',
       backgroundWorkCount: 0,
     };
@@ -1569,7 +1472,9 @@ export class AcpClientManager {
     this.pruneOldTurnBridges(worker);
 
     const onAbort = () => {
-      this.cancelTurn(params.userId, params.chatId, params.runId).catch(() => {});
+      this.cancelTurn(params.userId, params.chatId, params.runId).catch(error => {
+        console.warn('[acp] session/cancel failed', error);
+      });
     };
     params.abortSignal.addEventListener('abort', onAbort, { once: true });
 
@@ -1599,13 +1504,14 @@ export class AcpClientManager {
           const acpFilePath = worker.sandboxed
             ? path.posix.resolve(worker.sandboxWorkspaceRoot, relPath)
             : absPath;
+          const uri = pathToFileURL(acpFilePath, { windows: worker.sandboxed ? false : undefined }).href;
           if (att.previewKind === 'image' && worker.init.agentCapabilities?.promptCapabilities?.image) {
             const b64 = fs.readFileSync(absPath).toString('base64');
             promptBlocks.push({
               type: 'image',
               mimeType: att.mimeType,
               data: b64,
-              uri: `file://${acpFilePath}`,
+              uri,
             });
           } else {
             promptBlocks.push({
@@ -1613,7 +1519,7 @@ export class AcpClientManager {
               name: att.filename,
               mimeType: att.mimeType,
               size: att.sizeBytes,
-              uri: `file://${acpFilePath}`,
+              uri,
             });
           }
         } catch (err) {
@@ -2106,12 +2012,7 @@ export class AcpClientManager {
 
         // Antigravity evaluates permissions using its native settings. Relay requests to the user.
         const permId = crypto.randomUUID();
-        const subagentMeta = classifySubagentToolCall({
-          name: (params.toolCall as { name?: string }).name,
-          title: params.toolCall.title ?? undefined,
-          kind: params.toolCall.kind ?? undefined,
-          rawInput: params.toolCall.rawInput,
-        });
+        const subagentMeta = classifySubagentToolCall(params.toolCall);
         const requestToolCall: ToolCallItem = {
           toolCallId: params.toolCall.toolCallId,
           title:
@@ -2136,19 +2037,11 @@ export class AcpClientManager {
           name: o.name,
           kind: o.kind,
         }));
-        // Temporary ACP compatibility only; never update settings or pending approval state here.
-        if (!signal.aborted) {
-          const response = temporaryMcpPermissionResponse(
-            workerRef.profileDir, requestToolCall, options, mcpServers.map(({ name }) => name)
-          );
-          if (response) return response;
-        }
-
         const prior = nativeSessionId
           ? this.toolApprovalSnapshots.get(turn)?.get(nativeSessionId)?.get(requestToolCall.toolCallId)
           : undefined;
-        // ACP v1 sends a sparse ToolCallUpdate here. This projection is for review only;
-        // the compatibility exception above must see just the original request fields.
+        // ACP v1 sends a sparse ToolCallUpdate here. Use earlier notifications
+        // from the same native session to complete the review display.
         const toolCall: ToolCallItem = prior ? {
           ...requestToolCall,
           title: params.toolCall.title ?? prior.title ?? requestToolCall.title,
@@ -2381,26 +2274,20 @@ export class AcpClientManager {
       }
     ))) as InitializeResponse;
 
-    const supportsSystemPrompt = Boolean(init.agentCapabilities?.sessionCapabilities?.systemPrompt);
-    let systemPromptPayload:
-      | { mode: 'append'; content: Array<{ type: 'text'; text: string }> }
-      | undefined;
+    let sessionInstructions: ReturnType<typeof buildSessionInstructions> = null;
 
     // User-authored project instructions are a native new-session option.
     // Restoration keeps the old native context, not newer project text.
     if ((!chat.acpSessionId || replacement) && chat.projectId) {
       const project = this.db.getProject(userId, chat.projectId);
       if (project?.instructions.trim()) {
-        if (!supportsSystemPrompt) {
+        sessionInstructions = buildSessionInstructions(init.agentCapabilities, project.instructions);
+        if (!sessionInstructions) {
           throw new BuiltinReadinessError(
             'ACP_STARTUP_UNAVAILABLE',
             'この Antigravity はプロジェクト指示の設定に対応していません。管理者に確認し、対応版で再試行してください。',
           );
         }
-        systemPromptPayload = {
-          mode: 'append',
-          content: [{ type: 'text', text: project.instructions }],
-        };
       }
     }
 
@@ -2501,7 +2388,7 @@ export class AcpClientManager {
       const newRes = (await withinStartup(() => conn.agent.request(methods.agent.session.new, {
         cwd: spec.sandboxWorkspaceRoot,
         mcpServers,
-        ...(systemPromptPayload ? { systemPrompt: systemPromptPayload } : {}),
+        ...sessionInstructions,
       }))) as NewSessionResponse;
       acpSessionId = newRes.sessionId;
       parsedOptions = normalizeConfigOptions(
@@ -2512,31 +2399,40 @@ export class AcpClientManager {
 
     if (!acpSessionId) throw new Error('ACP did not provide a session ID');
     const sessionId = acpSessionId;
+    // new/load/resume consumed the initial snapshot. Only notifications received
+    // during a subsequent operation may supersede that operation's response.
+    earlyOptionsBySession.delete(sessionId);
+    const useLatest = (response?: SessionConfigOption[] | null) => {
+      const raw = earlyOptionsBySession.get(sessionId) ?? response;
+      earlyOptionsBySession.delete(sessionId);
+      if (raw) parsedOptions = normalizeConfigOptions(raw, earlyCommandsBySession.get(sessionId));
+    };
 
-    if (chat.modelId && parsedOptions.modelOptionId && parsedOptions.currentModelId !== chat.modelId) {
-      const res = await withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
-          sessionId,
-          configId: parsedOptions.modelOptionId!,
-          value: chat.modelId!,
-        })).catch(fallbackOptionalConfig);
-      if (res) {
-        parsedOptions = normalizeConfigOptions(res.configOptions, earlyCommandsBySession.get(sessionId));
-      }
+    const setConfig = (configId: string, value: string) =>
+      withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
+        sessionId, configId, value,
+      }).then((response) => {
+        // Reception of the complete response supersedes earlier updates, but
+        // updates arriving while startup finishes still take precedence.
+        earlyOptionsBySession.delete(sessionId);
+        return response;
+      }));
+
+    // A restored session already owns its choices; old database preferences
+    // must not reconfigure that native session.
+    if (!restoredExistingSession && chat.modelId != null && parsedOptions.currentModelId !== chat.modelId &&
+        advertisesValue(parsedOptions, parsedOptions.modelOptionId, chat.modelId)) {
+      const res = await setConfig(parsedOptions.modelOptionId!, chat.modelId);
+      useLatest(res.configOptions);
     }
 
     if (
-      chat.effortValue &&
-      parsedOptions.effortOptionId &&
+      !restoredExistingSession && chat.effortValue != null &&
+      advertisesValue(parsedOptions, parsedOptions.effortOptionId, chat.effortValue) &&
       parsedOptions.currentEffortValue !== chat.effortValue
     ) {
-      const res = await withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
-          sessionId,
-          configId: parsedOptions.effortOptionId!,
-          value: chat.effortValue!,
-        })).catch(fallbackOptionalConfig);
-      if (res) {
-        parsedOptions = normalizeConfigOptions(res.configOptions, earlyCommandsBySession.get(sessionId));
-      }
+      const res = await setConfig(parsedOptions.effortOptionId!, chat.effortValue);
+      useLatest(res.configOptions);
     }
 
     // Agy ACP can report Default on session/new even when the profile specifies another mode.
@@ -2556,23 +2452,10 @@ export class AcpClientManager {
         modeOption.currentValue !== requestedMode &&
         modeOption.options.some((item) => item.value === requestedMode)
       ) {
-        const res = await withinStartup(() => conn.agent.request(methods.agent.session.setConfigOption, {
-            sessionId,
-            configId: modeOption.id,
-            value: requestedMode,
-          })).catch(fallbackOptionalConfig);
-        if (res) {
-          parsedOptions = normalizeConfigOptions(res.configOptions, earlyCommandsBySession.get(sessionId));
-        }
+        const res = await setConfig(modeOption.id, requestedMode).catch(fallbackOptionalConfig);
+        useLatest(res?.configOptions);
       }
     }
-
-    parsedOptions = this.enrichParsedOptions(
-      userId,
-      parsedOptions,
-      { projectId: chat.projectId, chatId: chat.id },
-      earlyCommandsBySession.get(sessionId)
-    );
 
     const verifyCommit = () => {
       startup.signal.throwIfAborted();
@@ -2598,6 +2481,14 @@ export class AcpClientManager {
       assertChatBuiltinProjection(profile.profileDir, chat.workspaceDir, this.config.builtinSkillsDir, spec.sandboxed);
       if (!builtinMcp?.isAvailable()) throw new BuiltinMcpStartupError('startup');
     }
+
+    useLatest();
+    parsedOptions = this.enrichParsedOptions(
+      userId,
+      parsedOptions,
+      { projectId: chat.projectId, chatId: chat.id },
+      earlyCommandsBySession.get(sessionId)
+    );
 
     const publishSession = () => {
       if (!this.db.updateChat(userId, chatId, {
@@ -2636,7 +2527,6 @@ export class AcpClientManager {
       acpSessionId,
       parsedOptions,
       nativeConfigRevision: 0,
-      supportsSystemPrompt,
       inFlight: false,
       lastUsedAt: Date.now(),
       activeTurn: null,
@@ -2923,11 +2813,7 @@ export class AcpClientManager {
       return bridges.find((b) => b.subagents.has(sessionId)) ?? null;
     }
     if (toolCallId) {
-      const byTool = bridges.find(
-        (b) =>
-          b.asyncSubagentToolIds.has(toolCallId) ||
-          b.toolCalls.some((tc) => tc.toolCallId === toolCallId)
-      );
+      const byTool = bridges.find(bridge => bridge.toolCalls.some(tool => tool.toolCallId === toolCallId));
       if (byTool) return byTool;
     }
     if (!sessionId && bridges.some((bridge) => bridge !== worker.activeTurn && this.isBridgeBusy(bridge))) return null;
@@ -2948,13 +2834,7 @@ export class AcpClientManager {
 
     // Explicit toolCallId must match a bridge that owns that tool call; never guess activeTurn.
     if (toolCallId) {
-      return (
-        bridges.find(
-          (b) =>
-            b.asyncSubagentToolIds.has(toolCallId) ||
-            b.toolCalls.some((tc) => tc.toolCallId === toolCallId)
-        ) ?? null
-      );
+      return bridges.find(bridge => bridge.toolCalls.some(tool => tool.toolCallId === toolCallId)) ?? null;
     }
 
     // Without toolCallId / child sessionId, do not attach to activeTurn if any prior
@@ -2977,21 +2857,17 @@ export class AcpClientManager {
     const bridges = this.getBridgesNewestFirst(worker);
 
     if (params.sessionId && worker.acpSessionId && params.sessionId !== worker.acpSessionId) {
-      const byChild = bridges.find((b) => b.subagents.has(params.sessionId));
-      if (byChild) return byChild;
-      return worker.activeTurn ?? this.ensureBackgroundBridge(worker);
+      // An unannounced child has no verified turn, even when a prompt is active.
+      return bridges.find(bridge => bridge.subagents.has(params.sessionId)) ?? null;
     }
 
     if (rawUpdateType === 'subagent_update') {
       const subId = typeof rawUpdate.sessionId === 'string' ? rawUpdate.sessionId : null;
       const tcId = typeof rawUpdate.toolCallId === 'string' ? rawUpdate.toolCallId : null;
-      const bySub = bridges.find(
-        (b) =>
-          (subId && b.subagents.has(subId)) ||
-          (tcId &&
-            (b.asyncSubagentToolIds.has(tcId) || b.toolCalls.some((t) => t.toolCallId === tcId)))
-      );
-      if (bySub) return bySub;
+      const byChild = subId && bridges.find(bridge => bridge.subagents.has(subId));
+      if (byChild) return byChild;
+      const byLaunch = tcId && bridges.find(bridge => bridge.toolCalls.some(tool => tool.toolCallId === tcId));
+      if (byLaunch) return byLaunch;
     }
 
     if (update.sessionUpdate === 'tool_call_update') {
@@ -3019,130 +2895,10 @@ export class AcpClientManager {
   private upsertSubagentToolCall(
     worker: WorkerInstance,
     turn: ActiveTurnBridge,
-    params: {
-      subSessionId: string;
-      toolCallId?: string | null;
-      title?: string | null;
-      description?: string | null;
-      state?: 'running' | 'idle' | 'requires_action' | 'unknown';
-      stopReason?: string | null;
-      thoughtsDelta?: string;
-      contentDelta?: string;
-      childToolCall?: SubagentActivityItem;
-      nativeOriginKnown?: boolean;
-    }
+    params: ChildUpdate
   ): void {
-    const existingTrack = turn.subagents.get(params.subSessionId);
-    const fallbackId = `subagent:${params.subSessionId}`;
-    let targetToolCallId =
-      (params.toolCallId && params.toolCallId.trim()) || existingTrack?.toolCallId;
-
-    if (!targetToolCallId || targetToolCallId === fallbackId) {
-      const boundToolIds = new Set(
-        [...turn.subagents.values()]
-          .filter((s) => s.sessionId !== params.subSessionId)
-          .map((s) => s.toolCallId)
-      );
-      const unboundAsyncId = [...turn.asyncSubagentToolIds].find((id) => !boundToolIds.has(id));
-      if (unboundAsyncId) {
-        if (existingTrack?.toolCallId === fallbackId && unboundAsyncId !== fallbackId) {
-          turn.toolCalls = turn.toolCalls.filter((t) => t.toolCallId !== fallbackId);
-        }
-        targetToolCallId = unboundAsyncId;
-      } else if (!targetToolCallId) {
-        targetToolCallId = fallbackId;
-      }
-    } else if (existingTrack?.toolCallId && existingTrack.toolCallId !== targetToolCallId) {
-      turn.toolCalls = turn.toolCalls.filter((t) => t.toolCallId !== existingTrack.toolCallId);
-    }
-
-    const nextState = params.state ?? existingTrack?.state ?? 'unknown';
-    const nextTitle =
-      (params.title && params.title.trim()) ||
-      existingTrack?.title ||
-      (params.description && params.description.trim()) ||
-      'サブエージェント';
-    const nextDesc =
-      params.description !== undefined
-        ? params.description ?? undefined
-        : existingTrack?.description;
-
-    const nextThoughts = (existingTrack?.thoughtsText ?? '') + (params.thoughtsDelta ?? '');
-    const nextContent = (existingTrack?.contentText ?? '') + (params.contentDelta ?? '');
-    const nextChildTools = existingTrack ? [...existingTrack.toolCalls] : [];
-    if (params.childToolCall) {
-      const cIdx = nextChildTools.findIndex(
-        (c) => c.toolCallId === params.childToolCall!.toolCallId
-      );
-      if (cIdx >= 0) {
-        nextChildTools[cIdx] = { ...nextChildTools[cIdx], ...params.childToolCall };
-      } else {
-        nextChildTools.push(params.childToolCall);
-      }
-    }
-
-    const tracked: TrackedSubagentState = {
-      sessionId: params.subSessionId,
-      toolCallId: targetToolCallId,
-      title: nextTitle,
-      description: nextDesc,
-      state: nextState,
-      stopReason: params.stopReason !== undefined ? params.stopReason : existingTrack?.stopReason,
-      thoughtsText: nextThoughts,
-      contentText: nextContent,
-      toolCalls: nextChildTools,
-      lastActivityAt: Date.now(),
-      nativeOriginKnown: params.nativeOriginKnown || existingTrack?.nativeOriginKnown,
-    };
-    turn.subagents.set(params.subSessionId, tracked);
-
-    const label = nextDesc
-      ? `サブエージェント (${nextTitle}: ${nextDesc})`
-      : `サブエージェント (${nextTitle})`;
-
-    const syntheticStatus: ToolCallItem['status'] =
-      nextState === 'running' || nextState === 'requires_action'
-        ? 'in_progress'
-        : nextState === 'idle'
-          ? tracked.stopReason === 'error' || tracked.stopReason === 'refusal'
-            ? 'failed'
-            : 'completed'
-          : 'pending';
-
-    const idx = turn.toolCalls.findIndex((t) => t.toolCallId === targetToolCallId);
-    if (idx >= 0) {
-      const prev = turn.toolCalls[idx];
-      const isSynthetic = prev.toolCallId.startsWith('subagent:') || prev.toolCallId.startsWith('nested-subagent:');
-      // Preserve native ACP tool_call status; synthetic subagent fallback items follow child lifecycle
-      turn.toolCalls[idx] = {
-        ...prev,
-        ...(isSynthetic ? { status: syntheticStatus } : {}),
-        isSubagent: true,
-        subagentLabel: prev.subagentLabel || label,
-        subagentSessionId: params.subSessionId,
-        subagentState: nextState,
-        ...(tracked.stopReason !== undefined ? { subagentStopReason: tracked.stopReason } : {}),
-        ...(nextThoughts ? { subagentThoughtsText: nextThoughts } : {}),
-        ...(nextContent ? { subagentContentText: nextContent } : {}),
-        ...(nextChildTools.length > 0 ? { subagentToolCalls: nextChildTools } : {}),
-      };
-    } else {
-      turn.toolCalls.push({
-        toolCallId: targetToolCallId,
-        title: nextTitle,
-        isSubagent: true,
-        subagentLabel: label,
-        status: syntheticStatus,
-        subagentSessionId: params.subSessionId,
-        subagentState: nextState,
-        ...(tracked.stopReason !== undefined ? { subagentStopReason: tracked.stopReason } : {}),
-        ...(nextThoughts ? { subagentThoughtsText: nextThoughts } : {}),
-        ...(nextContent ? { subagentContentText: nextContent } : {}),
-        ...(nextChildTools.length > 0 ? { subagentToolCalls: nextChildTools } : {}),
-      });
-    }
-
-    this.publishToolActivity(worker, turn, targetToolCallId);
+    const toolCallId = projectChildUpdate(turn, params);
+    this.publishToolActivity(worker, turn, toolCallId);
   }
 
   private handleChildSessionNotification(
@@ -3154,20 +2910,12 @@ export class AcpClientManager {
     const rawUpdate = update as unknown as Record<string, unknown>;
     const rawUpdateType = String(rawUpdate.sessionUpdate || '');
     if (rawUpdateType === 'state_update') {
-      const hasExplicitNullState = 'state' in rawUpdate && rawUpdate.state === null;
-      const stateObj = rawUpdate as {
-        state?: 'running' | 'idle' | 'requires_action' | 'unknown' | null;
-        stopReason?: string | null;
-      };
-      const resolvedState = hasExplicitNullState
-        ? 'idle'
-        : stateObj.state ?? (stateObj.stopReason ? 'idle' : 'unknown');
+      const activity = rawUpdate as ChildActivity;
       this.upsertSubagentToolCall(worker, turn, {
         subSessionId: childSessionId,
-        state: resolvedState,
-        stopReason: stateObj.stopReason,
+        activity: rawUpdate.state === null ? null : activity,
       });
-      if (resolvedState === 'idle' && stateObj.stopReason === 'cancelled') {
+      if (activity.state === 'idle' && activity.stopReason === 'cancelled') {
         this.cancelNativeSessionInteractions(worker, turn, childSessionId, true);
       }
       return;
@@ -3183,44 +2931,7 @@ export class AcpClientManager {
       const prevChildTool = existingTrack?.toolCalls.find(
         (c) => c.toolCallId === update.toolCallId
       );
-      const rawName = (update as { name?: string }).name ?? prevChildTool?.name;
-      const childTool: SubagentActivityItem = {
-        toolCallId: update.toolCallId,
-        title:
-          update.title !== undefined && update.title !== null
-            ? update.title
-            : prevChildTool?.title ?? 'ツール実行',
-        ...(rawName ? { name: rawName } : {}),
-        ...(update.kind !== undefined && update.kind !== null
-          ? { kind: update.kind }
-          : prevChildTool?.kind
-            ? { kind: prevChildTool.kind }
-            : {}),
-        status:
-          update.status !== undefined && update.status !== null
-            ? update.status
-            : prevChildTool?.status ?? 'in_progress',
-        ...(contentNote !== undefined
-          ? { contentText: contentNote }
-          : prevChildTool?.contentText
-            ? { contentText: prevChildTool.contentText }
-            : {}),
-        ...(update.rawInput !== undefined
-          ? { rawInput: update.rawInput }
-          : prevChildTool?.rawInput !== undefined
-            ? { rawInput: prevChildTool.rawInput }
-            : {}),
-        ...(update.rawOutput !== undefined
-          ? { rawOutput: update.rawOutput }
-          : prevChildTool?.rawOutput !== undefined
-            ? { rawOutput: prevChildTool.rawOutput }
-            : {}),
-        ...(update.locations !== undefined && update.locations !== null
-          ? { locations: update.locations.map((l) => ({ path: l.path, line: l.line })) }
-          : prevChildTool?.locations
-            ? { locations: prevChildTool.locations }
-            : {}),
-      };
+      const childTool = projectToolEvent(update, prevChildTool, contentNote);
       if (existingTrack?.nativeOriginKnown) {
         this.recordCompletedWorkspaceWrite(worker, turn, childTool,
           (update as { content?: unknown }).content);
@@ -3375,13 +3086,11 @@ export class AcpClientManager {
       backgroundSyncChain: Promise.resolve(),
       lastActivityAt: Date.now(),
       subagents: new Map(),
-      asyncSubagentToolIds: new Set(),
       initialPromptDone: true,
       parentWakeupStarted: false,
       receivedWakeupText: false,
       wakeupCount: 0,
       wakeupContentOffset: latestAssistant.contentText.length,
-      lastParentActivityAt: Date.now(),
       parentState: 'idle',
       backgroundWorkCount: 0,
     };
@@ -3692,7 +3401,7 @@ export class AcpClientManager {
     const prior = update.sessionUpdate === 'tool_call_update' ? calls.get(update.toolCallId) : undefined;
     calls.set(update.toolCallId, {
       title: update.title ?? prior?.title,
-      name: (update as { name?: string | null }).name ?? prior?.name,
+      name: update.name ?? prior?.name,
       kind: update.kind ?? prior?.kind,
       rawInput: update.rawInput ?? prior?.rawInput,
       locations: update.locations?.map(({ path, line }) => ({ path, line })) ?? prior?.locations,
@@ -3704,8 +3413,12 @@ export class AcpClientManager {
   private handleSessionNotification(worker: WorkerInstance, params: SessionNotification): void {
     const update: SessionUpdate = params.update;
 
-    if (update.sessionUpdate === 'config_option_update' || update.sessionUpdate === 'available_commands_update') {
-      // A child or retired session must not provide the parent chat's controls.
+    if (
+      update.sessionUpdate === 'config_option_update' ||
+      update.sessionUpdate === 'available_commands_update' ||
+      update.sessionUpdate === 'usage_update'
+    ) {
+      // A child or retired session must not update the parent chat controls or context usage.
       if (params.sessionId !== worker.acpSessionId || this.workers.get(worker.key) !== worker) return;
     }
     if (update.sessionUpdate === 'config_option_update') {
@@ -3764,7 +3477,6 @@ export class AcpClientManager {
     if (update.sessionUpdate === 'usage_update') {
       if (turn) {
         turn.lastActivityAt = Date.now();
-        turn.lastParentActivityAt = Date.now();
       }
       const used = Number(update.used);
       const size = Number(update.size);
@@ -3832,15 +3544,7 @@ export class AcpClientManager {
       // A nested announcement belongs to the immediately enclosing native session,
       // not to whichever foreground prompt happens to be active.
       if (isChildSession && !announcingChild) return;
-      // In ACP v1/v2 (`SubagentUpdate.state`), `state: null` clears the current activity of the subagent.
-      const hasExplicitNullState = 'state' in rawUpdate && rawUpdate.state === null;
-      const subStateObj = rawUpdate.state as
-        | { state?: 'running' | 'idle' | 'requires_action' | 'unknown'; stopReason?: string | null }
-        | null
-        | undefined;
-      const resolvedSubState = hasExplicitNullState
-        ? 'idle'
-        : subStateObj?.state ?? (subStateObj?.stopReason ? 'idle' : undefined);
+      const activity = rawUpdate.state as ChildActivity | null | undefined;
       const nativeToolId = typeof rawUpdate.toolCallId === 'string' ? rawUpdate.toolCallId : null;
       const subSessionId = typeof rawUpdate.sessionId === 'string' ? rawUpdate.sessionId : null;
       if (!subSessionId) return;
@@ -3851,17 +3555,16 @@ export class AcpClientManager {
         // top-level display IDs, where they could replace a parent tool row.
         toolCallId: announcingChild ? `nested-subagent:${subSessionId}` : nativeToolId,
         nativeOriginKnown: announcingChild
-          ? Boolean(announcingChild.nativeOriginKnown && nestedLaunch && classifySubagentToolCall(nestedLaunch).isAsyncSubagentLaunch)
-          : Boolean(nativeToolId && turn.asyncSubagentToolIds.has(nativeToolId)),
-        title: typeof rawUpdate.title === 'string' ? rawUpdate.title : null,
-        description: typeof rawUpdate.description === 'string' ? rawUpdate.description : null,
-        state: resolvedSubState,
-        stopReason: subStateObj?.stopReason,
+          ? Boolean(announcingChild.nativeOriginKnown && nestedLaunch && classifySubagentToolCall(nestedLaunch).isSubagent)
+          : turn.toolCalls.some(tool => tool.toolCallId === nativeToolId && tool.name === 'invoke_subagent'),
+        title: rawUpdate.title as string | null | undefined,
+        description: rawUpdate.description as string | null | undefined,
+        activity,
       });
-      if (resolvedSubState === 'idle' && subStateObj?.stopReason === 'cancelled') {
+      if (activity?.state === 'idle' && activity.stopReason === 'cancelled') {
         this.cancelNativeSessionInteractions(worker, turn, subSessionId, true);
       }
-      finalizeIfBackground(resolvedSubState === 'idle');
+      finalizeIfBackground(activity?.state === 'idle');
       return;
     }
 
@@ -3883,7 +3586,6 @@ export class AcpClientManager {
         stopReason?: string | null;
         background?: Array<{ type?: string; sessionId?: string; toolCallId?: string }> | null;
       };
-      turn.lastParentActivityAt = now;
       if (Array.isArray(stateObj.background)) {
         const activeBg = stateObj.background;
         turn.backgroundWorkCount = activeBg.length;
@@ -3901,8 +3603,7 @@ export class AcpClientManager {
                 item &&
                 ((typeof item.sessionId === 'string' && b.subagents.has(item.sessionId)) ||
                   (typeof item.toolCallId === 'string' &&
-                    (b.asyncSubagentToolIds.has(item.toolCallId) ||
-                      b.toolCalls.some((t) => t.toolCallId === item.toolCallId))))
+                    b.toolCalls.some((t) => t.toolCallId === item.toolCallId)))
             );
             if (!stillHasWorkForB) {
               b.backgroundWorkCount = 0;
@@ -3912,12 +3613,15 @@ export class AcpClientManager {
         for (const item of activeBg) {
           if (item && item.type === 'subagent' && typeof item.sessionId === 'string') {
             const subId = item.sessionId;
-            if (!allBridges.some((b) => b.subagents.has(subId))) {
-              this.upsertSubagentToolCall(worker, turn, {
+            const owner = allBridges.find(bridge => bridge.subagents.has(subId))
+              ?? allBridges.find(bridge => bridge.toolCalls.some(tool => tool.toolCallId === item.toolCallId))
+              ?? turn;
+            const launch = owner.toolCalls.find(tool => tool.toolCallId === item.toolCallId);
+            if (!owner.subagents.has(subId) || launch) {
+              this.upsertSubagentToolCall(worker, owner, {
                 subSessionId: subId,
-                toolCallId: typeof item.toolCallId === 'string' ? item.toolCallId : null,
-                nativeOriginKnown: Boolean(item.toolCallId && turn.asyncSubagentToolIds.has(item.toolCallId)),
-                state: 'running',
+                toolCallId: item.toolCallId,
+                nativeOriginKnown: launch?.name === 'invoke_subagent',
               });
             }
           }
@@ -4005,40 +3709,8 @@ export class AcpClientManager {
       return;
     }
 
-    // Parent session activity arriving after the initial session/prompt resolved means
-    // Antigravity's native Reactive Wakeup has resumed the parent session.
-    const isTerminalToolUpdate =
-      update.sessionUpdate === 'tool_call_update' &&
-      (update.status === 'completed' || update.status === 'failed');
-    const anotherForegroundTurnActive = Boolean(worker.activeTurn && turn !== worker.activeTurn);
-    if (
-      turn.initialPromptDone &&
-      worker.activeTurn !== turn &&
-      !isTerminalToolUpdate &&
-      !anotherForegroundTurnActive &&
-      (update.sessionUpdate === 'agent_message_chunk' ||
-        update.sessionUpdate === 'agent_thought_chunk' ||
-        update.sessionUpdate === 'tool_call' ||
-        update.sessionUpdate === 'tool_call_update')
-    ) {
-      turn.lastParentActivityAt = now;
-      turn.parentState = 'running';
-      if (!turn.parentWakeupStarted) {
-        turn.parentWakeupStarted = true;
-      }
-    }
-
     if (update.sessionUpdate === 'agent_message_chunk') {
-      if (turn.initialPromptDone && !turn.receivedWakeupText) {
-        turn.receivedWakeupText = true;
-        if (turn.contentText.trim().length > 0 && !turn.contentText.endsWith('\n\n')) {
-          this.appendTurnContentChunk(
-            worker,
-            turn,
-            turn.contentText.endsWith('\n') ? '\n' : '\n\n'
-          );
-        }
-      }
+      if (turn.initialPromptDone) turn.receivedWakeupText = true;
       this.appendTurnContentChunk(worker, turn, this.renderContentBlock(worker, turn, update.content));
       finalizeIfBackground(update.content.type !== 'text');
       return;
@@ -4050,112 +3722,20 @@ export class AcpClientManager {
       return;
     }
 
-    if (update.sessionUpdate === 'tool_call') {
-      const rawName = (update as { name?: string }).name;
-      const rawContent = (update as { content?: unknown }).content;
-      const subagentMeta = classifySubagentToolCall({
-        name: rawName,
-        title: update.title,
-        kind: update.kind,
-        rawInput: update.rawInput,
-        rawContent,
-      });
-      if (subagentMeta.isAsyncSubagentLaunch) this.bindAsyncSubagentTool(turn, update.toolCallId);
-      const contentText = this.extractToolCallContentAndSaveAssets(worker, turn, rawContent);
-      const diffStats = summarizeToolDiff(update.content);
-      const boundSubagent = [...turn.subagents.values()].find(
-        (s) => s.toolCallId === update.toolCallId
-      );
+    if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+      const index = turn.toolCalls.findIndex(tool => tool.toolCallId === update.toolCallId);
+      const content = this.extractToolCallContentAndSaveAssets(worker, turn, update.content);
+      const tool = projectToolEvent(update, turn.toolCalls[index], content);
+      if (tool.name === 'invoke_subagent' && tool.subagentSessionId) {
+        const child = turn.subagents.get(tool.subagentSessionId);
+        if (child?.toolCallId === tool.toolCallId) child.nativeOriginKnown = true;
+      }
+      if (index >= 0) turn.toolCalls[index] = tool;
+      else turn.toolCalls.push(tool);
 
-      const nextTool: ToolCallItem = {
-        toolCallId: update.toolCallId,
-        title: update.title,
-        ...(rawName ? { name: rawName } : {}),
-        kind: update.kind,
-        status: update.status ?? 'in_progress',
-        ...(subagentMeta.isSubagent
-          ? { isSubagent: true, subagentLabel: subagentMeta.subagentLabel }
-          : {}),
-        ...(boundSubagent
-          ? {
-              subagentSessionId: boundSubagent.sessionId,
-              subagentState: boundSubagent.state,
-              ...(boundSubagent.stopReason !== undefined
-                ? { subagentStopReason: boundSubagent.stopReason }
-                : {}),
-            }
-          : {}),
-        rawInput: update.rawInput,
-        rawOutput: update.rawOutput,
-        locations: update.locations?.map((l) => ({ path: l.path, line: l.line })),
-        ...(contentText ? { contentText } : {}),
-        ...(diffStats ? { diffStats } : {}),
-      };
-      const idx = turn.toolCalls.findIndex((t) => t.toolCallId === nextTool.toolCallId);
-      if (idx >= 0) turn.toolCalls[idx] = nextTool;
-      else turn.toolCalls.push(nextTool);
-
-
-      this.recordCompletedWorkspaceWrite(worker, turn, nextTool, (update as { content?: unknown }).content);
-      this.publishToolActivity(worker, turn, nextTool.toolCallId);
-      finalizeIfBackground();
-      return;
-    }
-
-    if (update.sessionUpdate === 'tool_call_update') {
-      const idx = turn.toolCalls.findIndex((t) => t.toolCallId === update.toolCallId);
-      const existing: ToolCallItem =
-        idx >= 0
-          ? turn.toolCalls[idx]
-          : { toolCallId: update.toolCallId, title: update.title ?? 'ツール実行', status: 'in_progress' };
-
-      const rawName = (update as { name?: string }).name ?? existing.name;
-      const mergedTitle =
-        update.title !== undefined && update.title !== null ? update.title : existing.title;
-      const mergedKind =
-        update.kind !== undefined && update.kind !== null ? update.kind : existing.kind;
-      const mergedRawInput = update.rawInput !== undefined ? update.rawInput : existing.rawInput;
-      const rawContent = (update as { content?: unknown }).content;
-      const subagentMeta = classifySubagentToolCall({
-        name: rawName,
-        title: mergedTitle,
-        kind: mergedKind,
-        rawInput: mergedRawInput,
-        rawContent,
-      });
-      if (subagentMeta.isAsyncSubagentLaunch) this.bindAsyncSubagentTool(turn, update.toolCallId);
-      const contentText = this.extractToolCallContentAndSaveAssets(worker, turn, rawContent);
-      const diffStats = summarizeToolDiff(update.content);
-
-      const effectiveStatus =
-        update.status !== undefined && update.status !== null ? update.status : existing.status;
-
-      const mergedRaw: ToolCallItem = {
-        ...existing,
-        title: mergedTitle,
-        ...(rawName ? { name: rawName } : {}),
-        ...(mergedKind !== undefined ? { kind: mergedKind } : {}),
-        status: effectiveStatus,
-        ...(subagentMeta.isSubagent
-          ? { isSubagent: true, subagentLabel: subagentMeta.subagentLabel }
-          : {}),
-        ...(update.rawInput !== undefined ? { rawInput: update.rawInput } : {}),
-        ...(update.rawOutput !== undefined ? { rawOutput: update.rawOutput } : {}),
-        ...(update.locations !== undefined && update.locations !== null
-          ? { locations: update.locations.map((l) => ({ path: l.path, line: l.line })) }
-          : {}),
-        ...(contentText ? { contentText } : {}),
-        ...(diffStats ? { diffStats } : {}),
-      };
-      const merged = mergedRaw;
-      const nextIdx = turn.toolCalls.findIndex((t) => t.toolCallId === update.toolCallId);
-      if (nextIdx >= 0) turn.toolCalls[nextIdx] = merged;
-      else turn.toolCalls.push(merged);
-
-
-      this.recordCompletedWorkspaceWrite(worker, turn, merged, rawContent);
-      this.publishToolActivity(worker, turn, merged.toolCallId);
-      finalizeIfBackground(isTerminalToolUpdate);
+      this.recordCompletedWorkspaceWrite(worker, turn, tool, update.content);
+      this.publishToolActivity(worker, turn, tool.toolCallId);
+      finalizeIfBackground(update.status === 'completed' || update.status === 'failed');
     }
   }
 
@@ -4172,26 +3752,12 @@ export class AcpClientManager {
   }
 
   private recordTextActivity(turn: ActiveTurnBridge, kind: 'content' | 'thoughts', offset: number): number {
-    if (turn.activity.at(-1)?.kind !== kind) turn.activity.push({ kind, offset });
-    return turn.activity.length - 1;
-  }
-
-  private bindAsyncSubagentTool(turn: ActiveTurnBridge, toolCallId: string): void {
-    turn.asyncSubagentToolIds.add(toolCallId);
-    const tracked = [...turn.subagents.values()].find((child) => child.toolCallId === `subagent:${child.sessionId}`);
-    if (!tracked) return;
-
-    const fallbackId = tracked.toolCallId;
-    turn.toolCalls = turn.toolCalls.filter((tool) => tool.toolCallId !== fallbackId);
-    const fallbackIndex = turn.activity.findIndex((entry) => entry.kind === 'tool' && entry.toolCallId === fallbackId);
-    if (fallbackIndex >= 0) {
-      if (turn.activity.some((entry) => entry.kind === 'tool' && entry.toolCallId === toolCallId)) {
-        turn.activity.splice(fallbackIndex, 1);
-      } else {
-        turn.activity[fallbackIndex] = { kind: 'tool', toolCallId };
-      }
+    if (turn.activity.at(-1)?.kind !== kind) {
+      turn.activity.push(kind === 'content' && turn.activity.length
+        ? { kind, offset, startedAt: Date.now() }
+        : { kind, offset });
     }
-    tracked.toolCallId = toolCallId;
+    return turn.activity.length - 1;
   }
 
   private publishToolActivity(worker: WorkerInstance, turn: ActiveTurnBridge, toolCallId: string): void {

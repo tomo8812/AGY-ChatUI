@@ -22,6 +22,24 @@
     "start": "node server/dist/index.js"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1"
+    "@playwright/test": "^1.65.1",
+    "zod": "3.25.76"
+  },
+  "allowScripts": {
+    "@openuidev/lang-core": false
+  },
+  "overrides": {
+    "@openuidev/react-lang": {
+      "zod": "4.6.6"
+    },
+    "@openuidev/lang-core": {
+      "zod": "4.6.6"
+    },
+    "@openuidev/intelligent-ui-library": {
+      "zod": "4.6.6"
+    },
+    "@openuidev/react-components": {
+      "zod": "4.6.6"
+    }
   }
 }

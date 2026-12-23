@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -116,7 +117,7 @@ async function download(page: Page, workspace: Locator, name: string) {
   return readFile(location!);
 }
 
-test('[A01] source and grid: chat link, edit, save, reopen, and download the same revision', async ({ page }) => {
+test('[A01] source and grid: chat link, edit, save, reopen, and download the same revision', async ({ page, isMobile }) => {
   const app = await setup([['notes.txt', source], ['counts.csv', 'Item,Count\nApple,7\nPear,10\n']]);
   try {
     await enter(page, app.baseUrl, true);
@@ -124,6 +125,11 @@ test('[A01] source and grid: chat link, edit, save, reopen, and download the sam
     const changed = source.replace('Second original', 'Second edited in Workspace');
     let workspace = await open(page, textName);
     await editSource(page, workspace, changed);
+    // Exercise the actual saving control, not just a standalone component screenshot.
+    const primarySave = saveButton(workspace);
+    if (isMobile) await expect(primarySave).toHaveAttribute('data-mobile-variant', 'primary');
+    else await expect(primarySave).not.toHaveAttribute('data-mobile-variant', /.+/);
+    await test.info().attach('workspace-source-edit', { body: await workspace.screenshot({path: test.info().outputPath('workspace-source-edit.png')}), contentType: 'image/png' });
     await save(workspace, 2);
     await close(workspace);
     workspace = await open(page, textName);
@@ -328,8 +334,8 @@ test('project original and chat copy keep distinct versions through save, confli
       await expect(tab.getByText('Project workspace ready', { exact: true })).toBeVisible();
       if ((tab.viewportSize()?.width ?? 1280) < 700) await expect(tab.locator('.sidebar.open')).toHaveCount(0);
       await showSidebar();
-      await tab.locator('.sidebar .project-row').filter({ hasText: projectName })
-        .getByRole('button', { name: 'プロジェクト設定・資料編集', exact: true }).click();
+      const row = tab.locator('.sidebar .project-row').filter({ hasText: projectName });
+      await (await sidebarAction(tab, row, projectName, 'project-settings')).click();
       const projectSettings = tab.getByRole('dialog', { name: 'プロジェクト設定' });
       await projectSettings.getByRole('tab', { name: /資料/ }).click();
       await projectSettings.getByRole('button', { name, exact: true }).click();

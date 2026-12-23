@@ -1,3 +1,4 @@
+import { ShellButton, ShellPopoverSurface } from './mobile/MobileShell';
 import React, { useEffect, useId, useRef, useState } from 'react';
 
 const tokenFormat = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 0 });
@@ -44,7 +45,7 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
         setOpen(false);
       }
     }}>
-      <button
+      <ShellButton
         ref={triggerRef}
         type="button"
         className={`context-ring-btn is-${tone}`}
@@ -72,9 +73,9 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
           />
         </svg>
         <span className="context-ring-value" aria-hidden="true">{label}</span>
-      </button>
+      </ShellButton>
       {open && (
-        <div
+        <ShellPopoverSurface
           id={panelId}
           ref={panelRef}
           className="context-popover"
@@ -84,7 +85,7 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
           tabIndex={-1}
         >
           <span id={`${panelId}-count`}>{counts} トークン</span>
-        </div>
+        </ShellPopoverSurface>
       )}
     </div>
   );

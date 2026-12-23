@@ -301,3 +301,69 @@ html:not([data-layout-mode='mobile']) .composer-box .composer-toolbar-left {
 html:not([data-layout-mode='mobile']) .composer-box .effort-trigger-btn {
   margin-inline-start: auto;
 }
+
+/* Konsta's page is a flex sibling of the navigation drawer. The conversation
+   transcript remains the only vertical scroller so its live anchor never changes. */
+html[data-layout-mode='mobile'] .main-pane.k-page {
+  position: relative;
+  width: auto;
+  overflow: hidden;
+  min-height: 0;
+}
+html[data-layout-mode='mobile'] .header-bar.k-navbar {
+  display: block;
+  padding: max(16px, var(--k-safe-area-top)) 0 0;
+  min-height: 0;
+  background: transparent;
+}
+/* This slot holds interactive status, not static title text. Keep it centered
+   in the available space without a transform containing its fixed quota panel. */
+html[data-layout-mode='mobile'] .agy-navbar-status { flex: 1; min-width: 0; }
+html[data-layout-mode='mobile'] .agy-navbar-status .header-center { justify-content: center; }
+html[data-layout-mode='mobile'] .agy-navbar-status .popover-panel { white-space: normal; font-weight: normal; }
+/* The navbar's left/right slots already supply the two iOS glass surfaces. */
+html[data-layout-mode='mobile'] .header-bar .k-glass .circle-icon-btn {
+  border: 0;
+  background: transparent;
+}
+html[data-layout-mode='mobile'] .header-bar :is(.circle-icon-btn,.pill-btn).k-button {
+  min-height: 44px;
+  min-width: 44px;
+  flex-shrink: 0;
+}
+html[data-layout-mode='mobile'] .composer-box .k-toolbar {
+  padding: 0;
+  z-index: auto;
+}
+html[data-layout-mode='mobile'] .composer-box .agy-composer-actions {
+  width: 100%;
+  height: auto;
+  gap: 4px;
+  align-items: center;
+}
+html[data-layout-mode='mobile'] .composer-box[data-collapsible='true']:not(:has(textarea:focus, .effort-trigger-btn:focus, .composer-icon-btn:focus-visible)) .agy-composer-actions {
+  display: contents;
+}
+html[data-layout-mode='mobile'] .composer-box .send-btn > .agy-send-preloader {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  color: inherit;
+}
+html[data-layout-mode='mobile'] .agy-effort-sheet {
+  padding: 20px max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  max-height: min(72dvh,560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html[data-layout-mode='mobile'] .agy-effort-sheet .effort-model-item { width: 100%; justify-content: space-between; height: auto; min-height: 44px; }
+html[data-layout-mode='mobile'] .agy-effort-sheet .effort-overlay-label-row { max-width: 100%; }
+/* A running turn makes its model control read-only, not transparent to taps.
+   Keep the disabled native button as the hit target for the still-visible label. */
+html[data-layout-mode='mobile'] .composer-box .effort-trigger-btn.k-button:disabled {
+  pointer-events: auto;
+}
+html[data-layout-mode='mobile'] .k-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  html[data-layout-mode='mobile'] :is(.k-sheet,.k-toolbar,.k-navbar,.k-button,.k-actions,.k-dialog,.effort-view-anim) { animation-duration: 0s; transition-duration: 0s; }
+}

@@ -1,10 +1,11 @@
+import '../../web/src/components/openui/dev-policy';
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import '../../web/src/styles/index.css';
 import '../../web/src/styles/theme.css';
 import 'katex/dist/katex.min.css';
 import {ArtifactWorkspace} from '../../web/src/components/ArtifactWorkspace';
-import {RichRenderer} from '../../web/src/components/shared-ui/RichRenderer';
+import {V1DocumentSurface} from '../../web/src/components/shared-ui/V1DocumentSurface';
 import type {ArtifactRecord} from '../../web/src/types';
 import type {RichDocumentV1} from '../../shared/rich-schema';
 
@@ -43,6 +44,6 @@ function Harness(){
   const [open,setOpen]=useState(true);
   // Only the test harness exposes revision replacement to exercise live updates.
   window.__pr3aApplyArtifactUpdate=setArtifact;
-  return (kind==='rich'||kind==='rich-catalog')?<main style={{padding:16,maxWidth:950,margin:'0 auto'}}><RichRenderer document={window.__pr3aFixtureRichDocument??doc} userId="fixture-user" chatId="fixture-chat" artifacts={window.__pr3aRichArtifacts} actions={kind==='rich-catalog'?catalogActions:undefined}/></main>:open?<ArtifactWorkspace artifact={artifact} onArtifactChanged={setArtifact} onClose={()=>setOpen(false)}/>:<button onClick={()=>setOpen(true)}>開く</button>;
+  return (kind==='rich'||kind==='rich-catalog')?<main style={{padding:16,maxWidth:950,margin:'0 auto'}}><V1DocumentSurface document={window.__pr3aFixtureRichDocument??doc} userId="fixture-user" chatId="fixture-chat" artifacts={window.__pr3aRichArtifacts} actions={kind==='rich-catalog'?catalogActions:undefined}/></main>:open?<ArtifactWorkspace artifact={artifact} onArtifactChanged={setArtifact} onClose={()=>setOpen(false)}/>:<button onClick={()=>setOpen(true)}>開く</button>;
 }
 createRoot(document.getElementById('root')!).render(<Harness/>);

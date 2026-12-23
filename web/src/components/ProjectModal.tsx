@@ -1,3 +1,6 @@
+import { ShellButton } from './mobile/MobileShell';
+import { SettingsField, SettingsAction, SettingsSegment, SettingsSegments } from './mobile/SettingsChrome';
+import { deleteProjectWithConfirmation } from './projectDeletion';
 import { ModalDialog } from './ModalDialog';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
@@ -148,16 +151,8 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
   const handleDeleteProject = async () => {
     if (!currentProject) return;
-    if (
-      !window.confirm(
-        `プロジェクト "${currentProject.name}" を削除しますか？（所属チャット自体は通常のチャットとして残ります）`
-      )
-    ) {
-      return;
-    }
-    setBusy(true);
     try {
-      await api.deleteProject(currentProject.id);
+      if (!await deleteProjectWithConfirmation(currentProject, () => setBusy(true))) return;
       onDeleted?.(currentProject.id);
       onClose();
     } catch (err) {
@@ -192,7 +187,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         </div>
         <div className="row-actions modal-head-actions">
           {currentProject && onStartChatInProject && (
-            <button
+            <SettingsAction intent="primary"
               type="button"
               className="btn btn-primary btn-xs"
               onClick={() => {
@@ -202,19 +197,19 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               }}
             >
               <PlusIcon size={14} /> 新規チャット
-            </button>
+            </SettingsAction>
           )}
-          <button type="button" className="icon-btn" onClick={requestClose} aria-label="閉じる">
+          <ShellButton type="button" className="icon-btn" onClick={requestClose} aria-label="閉じる">
             <CloseIcon size={18} />
-          </button>
+          </ShellButton>
         </div>
       </div>
 
       {currentProject && (
-        <div className="skills-scope-tabs project-settings-tabs" role="tablist" aria-label="プロジェクト設定タブ">
+        <SettingsSegments className="skills-scope-tabs project-settings-tabs" role="tablist" aria-label="プロジェクト設定タブ">
           {tabs.map((tab) => (
-            <button
-              key={tab.id}
+            <SettingsSegment
+              key={tab.id} active={activeTab === tab.id}
               type="button"
               role="tab"
               aria-selected={activeTab === tab.id}
@@ -227,16 +222,15 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             >
               <span>{tab.label}</span>
               {tab.count !== undefined && <span className="skills-tab-count">{tab.count}</span>}
-            </button>
+            </SettingsSegment>
           ))}
-        </div>
+        </SettingsSegments>
       )}
 
       <div className="modal-body stack-gap">
         {(!currentProject || activeTab === 'general') && (
           <form onSubmit={handleSave} className="stack-gap">
-            <label className="field">
-              <span>プロジェクト名</span>
+            <SettingsField heading={<span>プロジェクト名</span>}>
               <input
                 type="text"
                 value={name}
@@ -244,44 +238,42 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                 placeholder="例: Webアプリ開発 / 資格試験対策"
                 required
               />
-            </label>
+            </SettingsField>
 
-            <label className="field">
-              <span>説明（任意）</span>
+            <SettingsField heading={<span>説明（任意）</span>}>
               <input
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="目的や対象リポジトリなどのメモ"
               />
-            </label>
+            </SettingsField>
 
-            <label className="field">
-              <span>共有カスタム指示（System Instructions）</span>
+            <SettingsField heading={<span>共有カスタム指示（System Instructions）</span>}>
               <textarea
                 rows={5}
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value)}
                 placeholder="このプロジェクト内のすべてのチャットで適用したいルール、役割、回答方針などを記述してください。"
               />
-            </label>
+            </SettingsField>
 
             <div className="row-between">
               <div>
                 {currentProject && (
-                  <button
+                  <SettingsAction intent="destructive"
                     type="button"
                     className="btn btn-danger-outline btn-sm"
                     onClick={handleDeleteProject}
                     disabled={busy}
                   >
                     <TrashIcon size={14} /> プロジェクト削除
-                  </button>
+                  </SettingsAction>
                 )}
               </div>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !name.trim()}>
+              <SettingsAction intent="primary" type="submit" className="btn btn-primary btn-sm" disabled={busy || !name.trim()}>
                 {busy ? '保存中...' : currentProject ? '変更を保存' : 'プロジェクトを作成'}
-              </button>
+              </SettingsAction>
             </div>
           </form>
         )}
@@ -293,14 +285,14 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                 <h4>共有資料</h4>
                 <p className="muted-xs">このプロジェクトのチャットで参照できます。</p>
               </div>
-              <button
+              <SettingsAction intent="secondary"
                 type="button"
                 className="btn btn-secondary btn-xs"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={busy}
               >
                 <PlusIcon size={14} /> 資料を追加
-              </button>
+              </SettingsAction>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -319,7 +311,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                     <div className="project-file-main">
                       <FileIcon size={15} />
                       {onOpenArtifact && f.artifactId ? (
-                        <button
+                        <ShellButton
                           type="button"
                           className="btn-link truncate"
                           title={`${f.filename} を開く`}
@@ -335,7 +327,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                           }}
                         >
                           {f.filename}
-                        </button>
+                        </ShellButton>
                       ) : (
                         <span className="truncate" title={f.filename}>
                           {f.filename}
@@ -351,11 +343,12 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                         className="icon-btn-sm"
                         title="ダウンロード"
                         aria-label={`「${f.filename}」をダウンロード`}
+                        data-agy-download-mime={f.mimeType}
                         download={f.filename}
                       >
                         <DownloadIcon size={14} />
                       </a>
-                      <button
+                      <ShellButton mobileVariant="destructive"
                         type="button"
                         className="icon-btn-sm danger"
                         onClick={() => handleDeleteFile(f.id, f.filename)}
@@ -364,7 +357,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                         title="削除"
                       >
                         <TrashIcon size={14} />
-                      </button>
+                      </ShellButton>
                     </div>
                   </div>
                 ))}

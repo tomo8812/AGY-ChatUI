@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -21,8 +22,8 @@ async function openOriginal(page: Page) {
   await expect(page.getByText(seededMessage, { exact: true })).toBeVisible();
   if (mobile) await expect(page.locator('.sidebar.open')).toHaveCount(0);
   await showSidebar();
-  await page.locator('.sidebar .project-row').filter({ hasText: projectTitle })
-    .getByRole('button', { name: 'プロジェクト設定・資料編集', exact: true }).click();
+  const projectRow = page.locator('.sidebar .project-row').filter({ hasText: projectTitle });
+  await (await sidebarAction(page, projectRow, projectTitle, 'project-settings')).click();
   const project = page.getByRole('dialog', { name: 'プロジェクト設定' });
   await expect(project.getByRole('tab', { name: /資料/ })).toBeVisible();
   await project.getByRole('tab', { name: /資料/ }).click();

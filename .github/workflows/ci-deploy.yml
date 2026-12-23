@@ -89,17 +89,6 @@ jobs:
           VITE_APP_COMMIT_SHA: ${{ steps.ver.outputs.short_sha }}
         run: npm run build
 
-      - name: Build the pinned dev beta for the paired UI
-        env:
-          RELEASE_VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          if [ -f beta-source ]; then
-            beta_checkout="$RUNNER_TEMP/agy-paired-beta"
-            bash scripts/build-paired-beta.sh "https://github.com/${GITHUB_REPOSITORY}.git" "$beta_checkout" "$RELEASE_VERSION"
-            printf 'BETA_BUILD_ROOT=%s\nAGY_TEST_PAIRED_BETA_WEB_DIST=%s/web/dist\n' \
-              "$beta_checkout" "$beta_checkout" >> "$GITHUB_ENV"
-          fi
-
       - name: Compute environment cache keys
         id: env-keys
         run: |
@@ -176,7 +165,7 @@ jobs:
 
       - name: Run automated test suite and verify server acceptance
         run: |
-          node --test scripts/check-acceptance-report.test.mjs scripts/check-deployment-workflow.test.mjs scripts/test-apply-bundle.mjs scripts/test-auto-update-activation.mjs scripts/test-runtime-release-publication.mjs scripts/test-beta-auto-update.mjs
+          node --test scripts/check-acceptance-report.test.mjs scripts/check-deployment-workflow.test.mjs scripts/test-apply-bundle.mjs scripts/test-auto-update-activation.mjs scripts/test-runtime-release-publication.mjs
           ARTIFACT_DOC_PYTHON="$HOME/.cache/agy-doc-venv/bin/python" npm --workspace=server test -- \
             --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/agy-server-tests.json"
           node scripts/check-acceptance-report.mjs server "$RUNNER_TEMP/agy-server-tests.json"
@@ -203,7 +192,7 @@ jobs:
           bash scripts/package-runtime-bundle.sh . "$skills_dir" "$RELEASE_VERSION" "$RELEASE_TAG" "$GITHUB_SHA"
 
       - name: Verify packaged runtime from a fresh install
-        run: node scripts/verify-runtime-bundle.mjs . "${BETA_BUILD_ROOT:+$(cat beta-source)}"
+        run: node scripts/verify-runtime-bundle.mjs .
 
       - name: Upload workflow bundle artifact
         uses: actions/upload-artifact@v4
@@ -244,15 +233,6 @@ jobs:
 
       - name: Install workspace dependencies
         run: npm ci
-
-      - name: Build the pinned dev beta for browser acceptance
-        run: |
-          if [ -f beta-source ]; then
-            beta_checkout="$RUNNER_TEMP/agy-browser-beta"
-            version="$(node -p 'require("./package.json").version')"
-            bash scripts/build-paired-beta.sh "https://github.com/${GITHUB_REPOSITORY}.git" "$beta_checkout" "$version"
-            printf 'AGY_TEST_PAIRED_BETA_WEB_DIST=%s/web/dist\n' "$beta_checkout" >> "$GITHUB_ENV"
-          fi
 
       - name: Compute environment cache keys
         id: env-keys
@@ -447,11 +427,7 @@ jobs:
 
       - name: Verify the canonical archive selected for deployment
         run: |
-          if [ -f beta-source ]; then
-            node scripts/verify-runtime-bundle.mjs canonical-bundle "$(cat beta-source)"
-          else
-            node scripts/verify-runtime-bundle.mjs canonical-bundle
-          fi
+          node scripts/verify-runtime-bundle.mjs canonical-bundle
 
       - name: Upload canonical deployment bundle
         uses: actions/upload-artifact@v4

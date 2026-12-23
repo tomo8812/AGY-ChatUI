@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import { isExactXlsxNumber } from '../../../../../shared/xlsx-number';
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {previewFormulas,type FormulaCell} from '../formulaPreview';
@@ -559,8 +560,8 @@ export function GridModule(props:WorkspaceModuleProps){
   const markButton=(mark:CellMark)=>{
     const original=selectedCell?.[mark]===true;
     const active=Boolean(styleEntry?.operation[mark]??original);
-    return <button key={mark} type="button" className="btn btn-secondary btn-xs" aria-pressed={active} disabled={!canStyle}
-      data-keep-open onClick={()=>stageCellStyle(mark,!active,original)}>{CELL_MARKS[mark]}</button>;
+    return <ShellButton mobileVariant="secondary" mobileSize="small" key={mark} type="button" className="btn btn-secondary btn-xs" aria-pressed={active} disabled={!canStyle}
+      data-keep-open onClick={()=>stageCellStyle(mark,!active,original)}>{CELL_MARKS[mark]}</ShellButton>;
   };
   const cellAlignment=selectedCell?.horizontal??'general';
   const selectedAlignment=String(styleEntry?.operation.horizontal??cellAlignment);
@@ -693,8 +694,8 @@ export function GridModule(props:WorkspaceModuleProps){
         {cellMarks.filter(mark=>mark!=='bold').map(markButton)}
         {colorControl('fontColor','文字色','#000000')}
         {colorControl('backgroundColor','塗りつぶし','#ffffff')}
-        <button type="button" className="btn btn-secondary btn-xs" disabled={!canStyle} data-keep-open
-          onClick={()=>stageCellStyle('backgroundColor','none',selectedCell?.backgroundColor)}>塗りつぶしなし</button>
+        <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!canStyle} data-keep-open
+          onClick={()=>stageCellStyle('backgroundColor','none',selectedCell?.backgroundColor)}>塗りつぶしなし</ShellButton>
         <select aria-label="セルの配置" value={selectedAlignment in horizontalAlignment?selectedAlignment:''} disabled={!canStyle}
           onChange={event=>stageCellStyle('horizontal',event.target.value as HorizontalAlignment,cellAlignment)}>
           <option value="" disabled>既存の配置</option>
@@ -703,7 +704,7 @@ export function GridModule(props:WorkspaceModuleProps){
       </>}
       <select aria-label="表の編集操作" disabled={!structuralEnabled} value={editAction} onChange={e=>{setEditAction(e.target.value);setSheetName(e.target.value==='xlsx.rename_sheet'?sheet?.name??'':'')}}><option value="">表の操作…</option>{actions.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select>
       {needsName&&<input aria-label="シート名" value={sheetName} maxLength={31} onChange={e=>setSheetName(e.target.value)}/>}
-      {editAction&&<button type="button" className="btn btn-secondary btn-xs" disabled={!structuralEnabled||!validName} onClick={stageStructure}>適用</button>}
+      {editAction&&<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!structuralEnabled||!validName} onClick={stageStructure}>適用</ShellButton>}
     </>:null;
   const toolbar=<ResponsiveCommandBar primary={primary} secondary={secondary} minInlineWidth={850} closeOnButton/>;
   const selectSheet=(id:string)=>{
@@ -718,21 +719,21 @@ export function GridModule(props:WorkspaceModuleProps){
       {sheets.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
     </select>
     {sheets.length<=3&&<div className="workspace-sheet-tabs" role="group" aria-label="シート">
-      {sheets.map(s=><button key={s.id} type="button" className="btn btn-secondary btn-xs" title={s.name}
-        aria-pressed={s.id===sheet?.id} onClick={()=>selectSheet(s.id)}>{s.name}</button>)}
+      {sheets.map(s=><ShellButton mobileVariant="secondary" mobileSize="small" key={s.id} type="button" className="btn btn-secondary btn-xs" title={s.name}
+        aria-pressed={s.id===sheet?.id} onClick={()=>selectSheet(s.id)}>{s.name}</ShellButton>)}
     </div>}
   </div>;
   const tabs=<ResponsiveCommandBar label="その他の表の移動操作" minInlineWidth={720}
     primary={<>{sheetTabs}<input className="workspace-command-input" aria-label={xlsx?'シート全体を検索':'表全体を検索'} placeholder={xlsx?'シート全体を検索':'表全体を検索'} value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void nextMatch()}}}/>
-      <button type="button" className="btn btn-secondary btn-xs" disabled={!search.trim()||searching||!structure.ready} onClick={()=>void nextMatch()}>{searching?'検索中…':'次の一致'}</button></>}
+      <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!search.trim()||searching||!structure.ready} onClick={()=>void nextMatch()}>{searching?'検索中…':'次の一致'}</ShellButton></>}
     secondary={<><input aria-label="セル範囲へ移動" placeholder="A1:B2" value={jump} onChange={e=>setJump(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();jumpToRange()}}}/>
-      <button type="button" className="btn btn-secondary btn-xs" disabled={!jump.trim()} onClick={jumpToRange}>移動</button></>}/>;
+      <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!jump.trim()} onClick={jumpToRange}>移動</ShellButton></>}/>;
   const filters=!xlsx&&mode!=='pin'&&<form className="workspace-toolbar workspace-toolbar-fields" onSubmit={event=>{
     event.preventDefault();setAppliedFilter(filterInput.trim());move(0,0)
   }}>
     <input aria-label="行を絞り込む" placeholder="行を絞り込む" value={filterInput} onChange={event=>setFilterInput(event.target.value)}/>
-    <button type="submit" className="btn btn-secondary btn-xs">絞り込む</button>
-    {filter&&<button type="button" className="btn btn-ghost btn-xs" onClick={()=>{setFilterInput('');setAppliedFilter('');move(0,0)}}>絞り込み解除</button>}
+    <ShellButton mobileVariant="secondary" mobileSize="small" type="submit" className="btn btn-secondary btn-xs">絞り込む</ShellButton>
+    {filter&&<ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={()=>{setFilterInput('');setAppliedFilter('');move(0,0)}}>絞り込み解除</ShellButton>}
   </form>;
   const downloadUrl=buildArtifactContentUrl(artifact);
   return <UnifiedViewerZoomShell resetKey={artifact.id+':grid'} controlsTop={<>{toolbar}{filters}</>} controlsBottom={tabs}>
@@ -742,12 +743,12 @@ export function GridModule(props:WorkspaceModuleProps){
       onDismiss={pinState.pinError?pinState.clearPinError:undefined}
     />}
     {projectedFormulas?.error&&<div role="status" className="workspace-toolbar workspace-toolbar-fields">
-      <span>{projectedFormulas.error}</span><button type="button" className="btn btn-secondary btn-xs" onClick={()=>setRetry(v=>v+1)}>再試行</button>
+      <span>{projectedFormulas.error}</span><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" onClick={()=>setRetry(v=>v+1)}>再試行</ShellButton>
     </div>}
     {structural.length>0&&<div className="workspace-toolbar workspace-toolbar-fields" role="status">
       <span>{filter?'絞り込み解除で行・列の変更を確認できます。':'行・列・シートの変更を編集中'}</span>
       {structural.map(entry=><span key={entry.key}>{entry.label}</span>)}
-      <button type="button" className="btn btn-secondary btn-xs" disabled={editingLocked} onClick={()=>{
+      <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={editingLocked} onClick={()=>{
         const entry=structural.at(-1);
         const revision=artifact.revision;
         if(!entry||revision===undefined)return;
@@ -757,7 +758,7 @@ export function GridModule(props:WorkspaceModuleProps){
           }
         }
         onDraft(revision,null,entry.key);
-      }}>最後の構造変更を取消</button>
+      }}>最後の構造変更を取消</ShellButton>
     </div>}
     {filter&&structure.ready&&csvRows===0&&<p role="status">一致する行がありません。</p>}
     {!sheet?(

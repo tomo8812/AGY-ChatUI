@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PinModeToolbar,
@@ -366,14 +367,14 @@ export function SvgModule({
       <ResponsiveCommandBar
         primary={
           mode === 'view' ? (
-            <button
+            <ShellButton mobileVariant="secondary" mobileSize="small"
               type="button"
               className="btn btn-secondary btn-xs"
               aria-pressed={showSource}
               onClick={() => setShowSource((v) => !v)}
             >
               {showSource ? 'プレビュー表示' : 'ソースを表示'}
-            </button>
+            </ShellButton>
           ) : (
             <>
               <select
@@ -406,22 +407,22 @@ export function SvgModule({
                 disabled={editingLocked || !resource.ready}
                 onChange={(e) => setNewShapeColor(e.target.value)}
               />
-              <button
+              <ShellButton mobileVariant="secondary" mobileSize="small"
                 type="button"
                 className="btn btn-secondary btn-xs"
                 disabled={editingLocked || !resource.ready}
                 onClick={addBasicShape}
               >
                 図形を追加
-              </button>
-              <button
+              </ShellButton>
+              <ShellButton mobileSize="small"
                 type="button"
                 className="btn btn-ghost btn-xs"
                 disabled={!resource.ready}
                 onClick={() => editorRef.current?.selectAll()}
               >
                 全選択
-              </button>
+              </ShellButton>
             </>
           )
         }
@@ -479,22 +480,22 @@ export function SvgModule({
                 disabled={editingLocked}
                 onChange={(e) => setEditElColor(e.target.value)}
               />
-              <button
+              <ShellButton mobileVariant="secondary" mobileSize="small"
                 type="button"
                 className="btn btn-secondary btn-xs"
                 disabled={editingLocked}
                 onClick={updateSelectedElement}
               >
                 要素を更新
-              </button>
-              <button
+              </ShellButton>
+              <ShellButton mobileSize="small"
                 type="button"
                 className="btn btn-ghost btn-xs"
                 disabled={editingLocked}
                 onClick={removeSelectedElement}
               >
                 要素を削除
-              </button>
+              </ShellButton>
             </>
           ) : null
         }

@@ -1,3 +1,4 @@
+import {pinch} from '../viewer/pages.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   captureRelativeFocalPoint,
@@ -381,7 +382,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
 
     let pinchStartDistance = 0;
     let pinchStartScale = 1;
-    let pinchActive = false;
+    let pinchActive = false, dismiss = false, enlarged = false;
 
     const beginGesture = (clientX: number, clientY: number): ActiveGestureState<TAnchor> | null => {
       const {
@@ -556,12 +557,14 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
           pinchActive = false;
           pinchStartDistance = 0;
           finishGesture();
+          if(dismiss) scrollEl.closest('.artifact-workspace')?.querySelector<HTMLButtonElement>('.workspace-header button[aria-label="閉じる"]')?.click();
+          dismiss=false;
         }
         return;
       }
       if (kind === 'start' || !pinchActive || pinchStartDistance <= 4) {
         if (distance <= 4) return;
-        pinchActive = true;
+        pinchActive = true;dismiss=false;enlarged=false;
         pinchStartDistance = distance;
         const g = gestureRef.current ?? beginGesture(centerX, centerY);
         pinchStartScale = g ? g.liveScale : latestRef.current.committedScale;
@@ -572,6 +575,8 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
 
       const { minScale: minS, maxScale: maxS } = latestRef.current;
       const nextScale = computePinchScale(pinchStartScale, pinchStartDistance, distance, minS, maxS);
+      if(nextScale>minS*1.03)enlarged=true;
+      dismiss=!enlarged&&pinch(pinchStartScale,distance/pinchStartDistance,minS,maxS).dismiss;
       g.liveScale = nextScale;
       g.curPointerX = centerX - g.scrollRectLeft;
       g.curPointerY = centerY - g.scrollRectTop;
@@ -609,6 +614,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
 
     const endPinch = (e: TouchEvent) => {
       if (e.touches.length < 2) {
+        if(e.type==='touchcancel')dismiss=false;
         processPinch('end');
       }
     };

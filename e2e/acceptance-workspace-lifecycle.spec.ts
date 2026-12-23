@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
@@ -64,7 +65,7 @@ async function createProject(page: Page, name: string) {
 
 async function openProject(page: Page, name: string) {
   await revealSidebar(page);
-  await projectRow(page, name).getByRole('button', { name: 'プロジェクト設定・資料編集', exact: true }).click();
+  await (await sidebarAction(page, projectRow(page, name), name, 'project-settings')).click();
   const dialog = projectDialog(page);
   await expect(dialog).toBeVisible();
   return dialog;

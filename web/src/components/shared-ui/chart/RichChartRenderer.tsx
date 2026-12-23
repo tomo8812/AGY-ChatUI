@@ -1,3 +1,4 @@
+import {V1Action} from '../V1MobileChrome';
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { extent, sum } from 'd3-array';
 import { scaleLinear, scaleBand } from 'd3-scale';
@@ -164,9 +165,9 @@ function ChartPointDetails({ points, caption, describe }: {
     <ol start={current * pageSize + 1}>{points.slice(current * pageSize, (current + 1) * pageSize).map(({ series, point }, index) =>
       <li key={index}>{describe(series, point)}</li>)}</ol>
     {lastPage > 0 && <div className="rich-chart-page-controls">
-      <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>前へ</button>
+      <V1Action type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>前へ</V1Action>
       <span aria-live="polite">{current + 1} / {lastPage + 1}</span>
-      <button type="button" disabled={current === lastPage} onClick={() => setPage(current + 1)}>次へ</button>
+      <V1Action type="button" disabled={current === lastPage} onClick={() => setPage(current + 1)}>次へ</V1Action>
     </div>}
   </details>;
 }

@@ -93,7 +93,9 @@ body,
   font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.6;
-  overscroll-behavior-y: none;
+  max-inline-size: 100%;
+  overflow-x: clip;
+  overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -1347,8 +1349,7 @@ pre {
 }
 
 /* Assistant activity */
-.message-activity,
-.activity-tools {
+.message-activity {
   min-width: 0;
 }
 
@@ -1402,26 +1403,6 @@ details[open] > .activity-summary > .activity-chevron {
   padding: 4px 0;
 }
 
-.activity-thoughts,
-.activity-commentary {
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-
-.activity-thoughts {
-  white-space: pre-wrap;
-}
-
-.activity-tools > .owui-tools-list {
-  max-height: min(330px, 45vh);
-  overflow: auto;
-  margin: 2px 0 4px 7px;
-  padding-left: 10px;
-  border-left: 1px solid var(--border);
-}
 
 .owui-tools-list {
   display: flex;
@@ -2039,80 +2020,6 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   margin-left: auto;
 }
 
-.model-trigger-btn {
-  max-width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  padding: 5px 9px 5px 12px;
-  background: var(--bg-subtle);
-  border: 1px solid transparent;
-  border-radius: 18px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1.25;
-  color: var(--text-primary);
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-[data-theme='dark'] .model-trigger-btn {
-  background: rgba(255, 255, 255, 0.08);
-}
-.model-trigger-btn:hover:not(:disabled),
-.model-trigger-btn.active {
-  background: var(--bg-hover);
-}
-[data-theme='dark'] .model-trigger-btn:hover:not(:disabled),
-[data-theme='dark'] .model-trigger-btn.active {
-  background: rgba(255, 255, 255, 0.14);
-}
-.model-trigger-btn:focus-visible {
-  outline: none;
-  border-color: var(--text-muted);
-}
-.model-trigger-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.model-trigger-label {
-  min-width: 0;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.model-trigger-chevron {
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.model-popover-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 86;
-  background: transparent;
-}
-
-.model-popover-panel {
-  position: fixed;
-  left: var(--model-pop-left, 16px);
-  bottom: var(--model-pop-bottom, auto);
-  top: var(--model-pop-top, auto);
-  width: min(312px, calc(100vw - 24px));
-  max-height: var(--model-pop-max-h, 360px);
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: var(--shadow-lg);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: modelPopIn 140ms cubic-bezier(0.2, 0.85, 0.3, 1);
-}
-[data-theme='dark'] .model-popover-panel {
-  border-color: rgba(255, 255, 255, 0.14);
-}
-
 @keyframes modelPopIn {
   from {
     opacity: 0;
@@ -2123,91 +2030,6 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
     transform: translateY(0) scale(1);
   }
 }
-
-.model-sheet-handle {
-  display: none;
-  width: 36px;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--border-strong);
-  margin: 8px auto 2px;
-  flex-shrink: 0;
-}
-
-.model-popover-head {
-  padding: 9px 14px 7px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-muted);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.model-options-list {
-  padding: 6px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.model-option-btn {
-  width: 100%;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border: none;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-  transition: background-color 110ms ease;
-}
-.model-option-btn:hover,
-.model-option-btn:focus-visible {
-  background: var(--bg-subtle);
-  outline: none;
-}
-[data-theme='dark'] .model-option-btn:hover,
-[data-theme='dark'] .model-option-btn:focus-visible {
-  background: rgba(255, 255, 255, 0.08);
-}
-.model-option-btn.selected {
-  background: var(--bg-subtle);
-}
-[data-theme='dark'] .model-option-btn.selected {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.model-option-text {
-  min-width: 0;
-  flex: 1;
-}
-.model-option-name {
-  font-size: 13.5px;
-  font-weight: 550;
-  line-height: 1.3;
-  color: var(--text-primary);
-}
-.model-option-desc {
-  margin-top: 2px;
-  font-size: 11.5px;
-  line-height: 1.35;
-  color: var(--text-muted);
-}
-.model-option-check {
-  width: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-primary);
-  flex-shrink: 0;
-}
-
 /* Effort Trigger + Compact PC Popover + Mobile Concentric Pill Overlay */
 .effort-trigger-btn {
   height: 34px;
@@ -2420,20 +2242,6 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   flex-shrink: 0;
 }
 
-.effort-mobile-model-card {
-  width: 100%;
-  border-radius: 20px;
-  padding: 10px;
-  background: rgba(242, 242, 247, 0.96);
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.16);
-}
-[data-theme='dark'] .effort-mobile-model-card {
-  background: rgba(28, 28, 30, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.65);
-}
-
 .effort-mobile-model-head {
   display: flex;
   align-items: center;
@@ -2454,37 +2262,6 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   padding: 4px 6px;
   border-radius: 8px;
   cursor: pointer;
-}
-
-.effort-overlay-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 85;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 24px 20px clamp(48px, 14dvh, 136px);
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  animation: effortFadeIn 150ms ease-out;
-}
-[data-theme='dark'] .effort-overlay-backdrop {
-  background: rgba(0, 0, 0, 0.62);
-}
-
-@keyframes effortFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.effort-overlay-stage {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: min(320px, calc(100vw - 44px));
-  animation: effortPopUp 180ms cubic-bezier(0.2, 0.85, 0.3, 1);
 }
 
 @keyframes effortPopUp {
@@ -3809,41 +3586,6 @@ html[data-layout-mode='mobile'] textarea,
 html[data-layout-mode='mobile'] select {
     font-size: 16px !important;
   }
-  html[data-layout-mode='mobile'] .model-trigger-btn {
-    min-height: 36px;
-    padding: 5px 8px 5px 11px;
-    font-size: 12.5px;
-  }
-  html[data-layout-mode='mobile'] .model-popover-backdrop {
-    background: rgba(0, 0, 0, 0.45);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-  }
-  html[data-layout-mode='mobile'] .model-popover-panel {
-    position: static;
-    width: 100%;
-    max-width: 100%;
-    max-height: min(68dvh, 460px);
-    border-radius: 18px 18px 0 0;
-    border-bottom: none;
-    padding-bottom: env(safe-area-inset-bottom);
-    animation: modelSheetUp 170ms cubic-bezier(0.2, 0.85, 0.3, 1);
-  }
-  html[data-layout-mode='mobile'] .model-sheet-handle {
-    display: block;
-  }
-  @keyframes modelSheetUp {
-    from {
-      opacity: 0;
-      transform: translateY(18px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
   html[data-layout-mode='mobile'] .icon-btn {
     min-width: 38px;
     min-height: 38px;
@@ -4308,6 +4050,20 @@ html[data-layout-short='true'] .att-chip-row.staged {
     max-height: calc(var(--app-vh, 100dvh) - 108px - env(safe-area-inset-bottom));
     overflow-y: auto;
   }
+  /* Preserve the short viewport's scroll limit, but include the dock gutter
+     inside that scrollport. Otherwise its rectangular edge cuts the Konsta
+     panes' shadows off exactly at the rounded composer's border. */
+  html[data-layout-mode='mobile'][data-layout-short='true'] .composer-dock {
+    --dock-bottom: calc(10px + env(safe-area-inset-bottom));
+    padding: 0;
+  }
+  html[data-layout-mode='mobile'][data-layout-short='true'][data-keyboard-open='true'] .composer-dock {
+    --dock-bottom: 6px;
+  }
+  html[data-layout-mode='mobile'][data-layout-short='true'] .composer-inner {
+    box-sizing: border-box;
+    padding: 6px var(--composer-inline-padding) var(--dock-bottom);
+  }
   html[data-layout-short='true'] .composer-hint {
     display: none;
   }
@@ -4415,7 +4171,7 @@ html[data-layout-short='true'] .att-chip-row.staged {
   min-width: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   scroll-padding-bottom: 24px;
 }
 .mcp-form {
@@ -5186,12 +4942,14 @@ html[data-device-class='mobile-touch'] body {
 }
 
 .messages-scroll {
-  touch-action: pan-y;
+  min-inline-size: 0;
+  overflow-x: hidden;
+  touch-action: pan-y pinch-zoom;
 }
 
 .messages-scroll .md-table-scroll,
 .messages-scroll .code-pre {
-  touch-action: pan-x pan-y;
+  touch-action: manipulation;
 }
 
 /* Unified File Viewer Zoom Surface */

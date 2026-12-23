@@ -1,0 +1,14 @@
+@property --agy-line-natural-height {syntax:"<length>";inherits:true;initial-value:26px}
+[data-agy-line-metrics] {display:block;min-inline-size:0;max-inline-size:100%;--agy-line-natural-height:1lh}
+[data-agy-line-box] {display:block;line-height:0}
+/* Text, decorated text and atomic components share one alignment point on
+   each natural line. Text stays inline, preserving shaping and word wraps. */
+[data-agy-inline-run] {vertical-align:middle;line-height:var(--agy-line-natural-height)}
+[data-agy-inline-run=text] {display:inline}
+[data-agy-inline-run=item], [data-agy-inline-run=flow][data-agy-native-inline] {display:inline-flex;align-items:center;max-inline-size:100%;min-inline-size:0;margin-inline:1px;margin-block:var(--agy-line-half-leading,0px)}
+
+/* Structural prose slots permit both inline components and paragraphs.
+   Preserve each rendered root's own display: vertical-align operates on
+   inline-level boxes, while native block roots keep their line breaks. */
+[data-agy-inline-run=flow]:not([data-agy-native-inline]) {display:contents}
+[data-agy-inline-run=flow] > :where(*) {vertical-align:middle!important}

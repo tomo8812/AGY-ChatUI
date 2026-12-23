@@ -67,27 +67,15 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
 
       // 1. Platform-specific normal-screen zoom policy
       const viewportMeta = await page.locator('meta[name="viewport"]').getAttribute('content');
-      if (isIphoneProject) {
-        // Mobile (iPhone Safari / PWA): normal screen locks page pinch zoom
-        expect(viewportMeta, `[${vpLabel}] mobile viewport meta must lock zoom`).toContain('user-scalable=no');
-        expect(viewportMeta, `[${vpLabel}] mobile viewport meta must lock maximum-scale=1.0`).toContain(
-          'maximum-scale=1.0'
-        );
-      } else {
-        // PC: browser standard zoom is NEVER restricted
-        expect(viewportMeta, `[${vpLabel}] PC viewport meta must not forbid user zoom`).not.toContain(
-          'user-scalable=no'
-        );
-        expect(viewportMeta, `[${vpLabel}] PC viewport meta must not lock maximum-scale=1`).not.toMatch(
-          /maximum-scale=1(\.0)?(\b|,)/
-        );
-      }
+      // Normal app surfaces on both platforms allow browser magnification.
+      expect(viewportMeta).not.toMatch(/user-scalable=no|maximum-scale=1(?:\.0)?(?:\b|,)/);
+      expect(viewportMeta).toContain('width=device-width');
 
       // 2. Chat screen initial layout audit & absence of obsolete custom chat text zoom
       await assertNoLayoutViolations(page, { screen: 'chat-initial', viewport: vpLabel });
       await expect(page.locator('.chat-zoom-pill')).toHaveCount(0);
 
-      // 3. Verify normal-screen zoom behavior (blocked on mobile, native pass-through on PC)
+      // 3. Verify normal-screen zoom behavior (native pass-through on mobile and PC)
       const chromeBeforeNormalZoom = await snapshotUiChrome(page, APP_CHROME_SELECTORS);
       const fontSizeBefore = await page
         .locator('.md-body')
@@ -95,7 +83,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         .evaluate((el) => parseFloat(window.getComputedStyle(el).fontSize));
 
       if (isIphoneProject) {
-        // Two-finger pinch & Safari gesturestart on normal UI must be prevented
+        // Two-finger pinch & Safari gesturestart on normal UI must reach the browser
         const normalPinchResults = await page.evaluate(() => {
           const checkTarget = (selector: string) => {
             const target = document.querySelector(selector);
@@ -156,8 +144,8 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
 
         for (const res of normalPinchResults) {
           expect(res.found, `[${vpLabel}] ${res.selector} must exist`).toBe(true);
-          expect(res.pinchPrevented, `[${vpLabel}] 2-finger pinch on ${res.selector} must be prevented`).toBe(true);
-          expect(res.gesturePrevented, `[${vpLabel}] gesturestart on ${res.selector} must be prevented`).toBe(true);
+          expect(res.pinchPrevented, `[${vpLabel}] 2-finger pinch on ${res.selector} must not be prevented`).toBe(false);
+          expect(res.gesturePrevented, `[${vpLabel}] gesturestart on ${res.selector} must not be prevented`).toBe(false);
           expect(
             res.singleTouchPrevented,
             `[${vpLabel}] single-finger touch on ${res.selector} must NOT be prevented`

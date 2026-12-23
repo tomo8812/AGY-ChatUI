@@ -58,7 +58,10 @@ test('history searches owned titles and Japanese message text and opens the orig
       expect(bounds.x).toBeGreaterThanOrEqual(8);
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(367);
     }
-    await expect(dialog.getByRole('button', { name: /旅の計画/ })).toBeVisible();
+    const recent = dialog.getByRole('button', { name: /旅の計画/ });
+    await expect(recent).toBeVisible();
+    await expect(dialog.locator('.k-sheet')).toHaveCount(hasTouch ? 1 : 0);
+    expect(await recent.evaluate(button => Boolean(button.closest('.k-list-item')))).toBe(hasTouch);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();

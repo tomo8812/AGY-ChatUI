@@ -1,0 +1,97 @@
+/* These rules only adapt AGY content around the real Konsta controls.
+   Desktop keeps its existing DOM, classes and styles. */
+html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel, .account-quota-panel, .artifact-workspace) :is(.agy-settings-segment, .agy-settings-action) {
+  min-height: 44px;
+  min-width: 0;
+  gap: 0.35em;
+}
+html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel) .row-actions { flex-wrap: wrap; }
+html[data-layout-mode="mobile"] .auth-shell {
+  padding: max(16px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+}
+html[data-layout-mode="mobile"] .auth-card {
+  border: 0;
+  border-radius: 22px;
+  gap: 18px;
+  padding: clamp(16px, 5vw, 26px);
+  box-shadow: none;
+}
+html[data-layout-mode="mobile"] .auth-brand h1 { font-size: 24px; letter-spacing: -.03em; }
+html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel) input:not([type="checkbox"]) { min-height: 44px; font-size: 16px; }
+html[data-layout-mode="mobile"] .auth-card .stack-form > .agy-settings-action { align-self: stretch; }
+html[data-layout-mode="mobile"] .account-quota-panel .quota-group-card { margin: 0; }
+html[data-layout-mode="mobile"] .account-quota-panel .row-actions > button { width: 44px; height: 44px; }
+html[data-layout-mode="mobile"] .account-quota-panel .bg-quota-high { background-color: var(--ok); }
+html[data-layout-mode="mobile"] .account-quota-panel .bg-quota-mid { background-color: var(--warn); }
+html[data-layout-mode="mobile"] .account-quota-panel .bg-quota-low { background-color: var(--danger); }
+html[data-layout-mode="mobile"] .artifact-workspace .workspace-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, 44px);
+  gap: 2px 4px;
+  padding: 4px 10px 8px;
+}
+html[data-layout-mode="mobile"] .workspace-header .icon-btn { width: 44px; height: 44px; }
+html[data-layout-mode="mobile"] .workspace-header > .workspace-modes {
+  grid-area: 2 / 1 / 3 / -1;
+  display: flex;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+html[data-layout-mode="mobile"] .workspace-header .workspace-modes > .agy-settings-segments { flex: 1; min-width: 0; }
+html[data-layout-mode="mobile"] .workspace-header .workspace-modes .agy-settings-segment {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 4px;
+  flex: 1;
+  font-size: 14px;
+}
+html[data-layout-mode="mobile"] .workspace-header .workspace-modes > button { min-height: 44px; }
+html[data-layout-mode="mobile"] .workspace-menu button { min-height: 44px; }
+html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel, .account-quota-panel, .artifact-workspace) button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -3px;
+}
+
+/* A read-only file still has a real, focusable View action. It does not need
+   an entire second row when there is no other mode or working-copy command. */
+html[data-layout-mode="mobile"] .workspace-header:has(> .workspace-modes > [data-single-mode]:only-child) {
+  grid-template-columns: minmax(0, 1fr) auto repeat(3, 44px);
+}
+html[data-layout-mode="mobile"] .workspace-header > .workspace-modes:has(> [data-single-mode]:only-child) {
+  grid-area: auto;
+}
+html[data-layout-mode="mobile"] .workspace-header .workspace-modes > [data-single-mode] {
+  flex: 0 0 auto;
+  width: 4.25rem;
+}
+html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel, .account-quota-panel, .artifact-workspace) :is(.agy-settings-action, .agy-settings-segment) {
+  appearance: none;
+  border-style: solid;
+  border-width: 0;
+}
+html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel, .account-quota-panel) .agy-settings-action[data-intent="secondary"] { border-width: 1px; }
+
+/* Text-bearing actions must grow when the agent or document supplies a long label. */
+html[data-layout-mode="mobile"] :is(.agy-shell-reading-row, .pdf-panel-results .k-button) {
+  height: auto;
+  min-height: 44px;
+  white-space: normal;
+  justify-content: start;
+  text-align: start;
+}
+html[data-layout-mode="mobile"] .k-button[data-mobile-variant="destructive"] {
+  color: var(--danger);
+}
+html[data-layout-mode="mobile"] .k-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* Konsta Glass uses touch-none for toolbars. These surfaces contain selectable
+   text/scrollable account details rather than drag handles. */
+html[data-layout-mode="mobile"] :is(.account-quota-panel, .context-popover, .msg-context-menu).k-glass {
+  touch-action: auto;
+}

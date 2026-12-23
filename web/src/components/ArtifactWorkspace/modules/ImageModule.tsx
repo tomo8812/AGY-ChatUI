@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   PinModeToolbar,
@@ -249,14 +250,14 @@ export function ImageModule({
                   <option value={180}>180°</option>
                   <option value={270}>270°</option>
                 </select>
-                <button
+                <ShellButton mobileVariant="secondary" mobileSize="small"
                   type="button"
                   className="btn btn-secondary btn-xs"
                   disabled={editingLocked}
                   onClick={applyRotate}
                 >
                   回転を追加
-                </button>
+                </ShellButton>
               </>
             )}
             {canResize && (
@@ -283,14 +284,14 @@ export function ImageModule({
                     onChange={(e) => setResizeH(e.target.value)}
                   />
                 </label>
-                <button
+                <ShellButton mobileVariant="secondary" mobileSize="small"
                   type="button"
                   className="btn btn-secondary btn-xs"
                   disabled={editingLocked}
                   onClick={applyResize}
                 >
                   リサイズを追加
-                </button>
+                </ShellButton>
               </>
             )}
           </>
@@ -344,14 +345,14 @@ export function ImageModule({
                       onChange={(e) => setCropBox((p) => ({ ...p, h: e.target.value }))}
                     />
                   </label>
-                  <button
+                  <ShellButton mobileVariant="secondary" mobileSize="small"
                     type="button"
                     className="btn btn-secondary btn-xs"
                     disabled={editingLocked}
                     onClick={applyCrop}
                   >
                     切り抜きを追加
-                  </button>
+                  </ShellButton>
                 </>
               )}
               {canAnnotate && (
@@ -395,14 +396,14 @@ export function ImageModule({
                     disabled={editingLocked}
                     onChange={(e) => setAnnotate((p) => ({ ...p, color: e.target.value }))}
                   />
-                  <button
+                  <ShellButton mobileVariant="secondary" mobileSize="small"
                     type="button"
                     className="btn btn-secondary btn-xs"
                     disabled={editingLocked || !annotate.text.trim()}
                     onClick={applyAnnotate}
                   >
                     注釈を追加
-                  </button>
+                  </ShellButton>
                 </>
               )}
             </>
@@ -424,6 +425,7 @@ export function ImageModule({
         <PreviewUnavailableFallback
           filename={artifact.filename}
           downloadUrl={downloadUrl}
+          mimeType={artifact.mimeType}
           reason={loadError}
           onRetry={() => setLoadError(null)}
         />

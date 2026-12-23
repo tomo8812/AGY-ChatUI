@@ -1,3 +1,4 @@
+import {readComponent} from './component-tags.js';
 import type {
   RichAction,
   RichDocumentV1,
@@ -60,7 +61,8 @@ const RICH_VALUE_PROPS = new Set([
 ]);
 
 export type DeclarativeUiSegment =
-  | { kind: 'markdown'; text: string }
+  | { kind: 'component'; inline: boolean; text: string; key: string }
+  | { kind: 'markdown'; text: string; widgets?: {text:string;key:string}[] }
   | { kind: 'ui'; raw: string; document: RichDocumentV1; key: string; chartRevisions?: RichDocumentV1[] }
   | { kind: 'ui_pending'; raw: string; key: string }
   | { kind: 'ui_invalid'; raw: string; error: string; key: string };
@@ -1110,7 +1112,7 @@ export function splitMarkdownWithDeclarativeUi(
   markdown: string,
   options: SplitDeclarativeUiOptions = {}
 ): DeclarativeUiSegment[] {
-  if (!markdown || (!markdown.includes('<ui') && !(options.isStreaming && /<u?$/.test(markdown)))) {
+  if (!markdown || !markdown.includes('<')) {
     return markdown ? [{ kind: 'markdown', text: markdown }] : [];
   }
 
@@ -1283,6 +1285,17 @@ export function splitMarkdownWithDeclarativeUi(
 
     // 5. Declarative UI block start (`<ui` or `<ui:<name>`)
     if (ch === '<') {
+      const native = readComponent(markdown, i, isStreaming);
+      if (native) {
+        flushMarkdown(i);
+        if (native.text) segments.push({
+          kind: 'component', text: native.text, inline: !!native.inline, key: 'component_' + i
+        });
+        mdStart = i = native.end;
+        atLineStart = markdown[i-1] === '\n';
+        inParagraph = false;
+        continue;
+      }
       const tagStart = matchUiTagStart(markdown, i);
       // During streaming, also catch a partial `<ui` or `<ui:foo` right at the tail
       const isPartialTailTag = !tagStart && (

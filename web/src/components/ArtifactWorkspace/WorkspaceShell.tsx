@@ -1,8 +1,9 @@
+import { ShellButton } from '../mobile/MobileShell';
+import { WorkspaceLink, WorkspaceMenu, WorkspaceCommandField } from './WorkspaceChrome';
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ArtifactRecord, ProjectFileRecord, ProjectRecord } from '../../types';
 import { api, ApiError } from '../../api/client';
 import {
-  supportsOperation,
   workspaceApi,
   type EditRequestRecord,
   type WorkspaceCapabilities,
@@ -27,7 +28,7 @@ import { PreviewUnavailableFallback } from '../shared-ui/pin';
 import './workspace.css';
 
 class WorkspaceErrorBoundary extends React.Component<
-  { resetKey: string; filename: string; downloadUrl: string; children: React.ReactNode },
+  { resetKey: string; filename: string; mimeType: string; downloadUrl: string; children: React.ReactNode },
   { error: Error | null; prevResetKey: string }
 > {
   state: { error: Error | null; prevResetKey: string } = { error: null, prevResetKey: this.props.resetKey };
@@ -45,6 +46,7 @@ class WorkspaceErrorBoundary extends React.Component<
     if (this.state.error) {
       return (
         <PreviewUnavailableFallback
+          mimeType={this.props.mimeType}
           filename={this.props.filename}
           downloadUrl={this.props.downloadUrl}
           reason={this.state.error.message}
@@ -112,7 +114,7 @@ function WorkspaceShellInner({
   const [local, setLocal] = useState(incoming);
   const artifact = isStaleArtifactVersion(local, incoming) ? local : incoming;
   const revisionKey = artifactVersionKey(artifact);
-  const [mode, setMode] = useState<WorkspaceMode>(initialMode);
+  const [mode, setMode] = useState<WorkspaceMode>(initialMode==='pin'?'pin':'view');
   const [caps, setCaps] = useState<WorkspaceCapabilities | null>(null);
   const [capKey, setCapKey] = useState('');
   const capsReady = capKey === revisionKey;
@@ -349,7 +351,7 @@ function WorkspaceShellInner({
     return () => controller.abort();
   }, [artifact.id, artifact.previewKind, revisionKey]);
 
-  const canEdit = artifact.revision !== undefined && module.editOperations.some((op) => supportsOperation(caps, op));
+  const canEdit = false;
   const selectorCapabilities = caps?.operations.filter((item) => item.operation.startsWith('target_pin:')) ?? [];
   const canPin = Boolean(
     artifact.chatId &&
@@ -517,20 +519,6 @@ function WorkspaceShellInner({
       setConflictDialog(null);
       pendingAttempt.current = null;
     }
-  };
-
-  const canLeaveEditRequestPanel = () =>
-    !editRequestWork.busy && (!editRequestWork.dirty || window.confirm('未保存の編集依頼を破棄しますか？'));
-  const changeMode = (value: WorkspaceMode) => {
-    if (mode === 'pin' && value !== mode && !canLeaveEditRequestPanel()) return;
-    if (value === 'pin' && draft && mode !== 'pin') {
-      setChooseRequestVersion(true);
-      return;
-    }
-    if (value !== mode) clearTarget();
-    setError(null);
-    setMode(value);
-    setMenu(false);
   };
 
   const createWorkingCopyForPin = async () => {
@@ -737,42 +725,29 @@ function WorkspaceShellInner({
           <div className="workspace-filename" title={artifact.filename}>
             {artifact.filename}
           </div>
-          <div className="workspace-modes" aria-label="ファイル操作" role="group">
-            <button type="button" aria-pressed={mode === 'view'} onClick={() => changeMode('view')}>
-              閲覧
-            </button>
-            {canEdit && (
-              <button type="button" aria-pressed={mode === 'edit'} onClick={() => changeMode('edit')}>
-                編集
-              </button>
-            )}
-            {canPin && (
-              <button type="button" aria-pressed={mode === 'pin'} onClick={() => changeMode('pin')}>
-                依頼
-              </button>
-            )}
+          <div className="workspace-modes">
             {isProjectOriginal && activeChatId && artifact.projectId && (
-              <button
+              <ShellButton
                 type="button"
                 disabled={busy}
                 title="チャット作業コピーを作成して AI へ編集依頼"
                 onClick={() => void createWorkingCopyForPin()}
               >
                 作業コピーで依頼
-              </button>
+              </ShellButton>
             )}
           </div>
-          <a
+          <WorkspaceLink
             className="icon-btn"
             title="ダウンロード"
             aria-label="ダウンロード"
             href={buildArtifactContentUrl(artifact, { download: true })}
-            download={artifact.filename}
+            data-agy-download-mime={artifact.mimeType} download={artifact.filename}
           >
             <DownloadIcon size={17} />
-          </a>
+          </WorkspaceLink>
           <div ref={overflow} className="workspace-overflow">
-            <button
+            <ShellButton
               ref={menuTrigger}
               className="icon-btn"
               type="button"
@@ -781,11 +756,11 @@ function WorkspaceShellInner({
               onClick={() => setMenu((v) => !v)}
             >
               …
-            </button>
+            </ShellButton>
             {menu && (
-              <div className="workspace-menu">
+              <WorkspaceMenu trigger={menuTrigger}>
                 {isProjectWorkingCopy && (
-                  <button
+                  <ShellButton
                     type="button"
                     disabled={busy}
                     aria-label="プロジェクト資料へ反映"
@@ -797,10 +772,10 @@ function WorkspaceShellInner({
                   >
                     <span>プロジェクト資料へ反映</span>
                     {draft && <small className="workspace-menu-note">保存済みの版のみ反映</small>}
-                  </button>
+                  </ShellButton>
                 )}
                 {!isProjectOriginal && projects.length > 0 && (
-                  <button
+                  <ShellButton
                     type="button"
                     onClick={() => {
                       setSelectedProjectId((cur) => cur || projects[0]?.id || '');
@@ -809,9 +784,9 @@ function WorkspaceShellInner({
                     }}
                   >
                     プロジェクト資料へ保存
-                  </button>
+                  </ShellButton>
                 )}
-                <button
+                <ShellButton
                   type="button"
                   onClick={() => {
                     setInspector('details');
@@ -819,45 +794,45 @@ function WorkspaceShellInner({
                   }}
                 >
                   ファイル詳細
-                </button>
-                <button
+                </ShellButton>
+                <ShellButton
                   type="button"
                   onClick={() => {
-                    if (mode === 'pin' && !canLeaveEditRequestPanel()) return;
+
                     setInspector('history');
-                    if (mode === 'pin') setMode('view');
+
                     setMenu(false);
                   }}
                 >
                   バージョン履歴
-                </button>
+                </ShellButton>
                 {artifact.diffPatch && (
-                  <button
+                  <ShellButton
                     type="button"
                     onClick={() => {
-                      if (mode === 'pin' && !canLeaveEditRequestPanel()) return;
+
                       setInspector('diff');
-                      if (mode === 'pin') setMode('view');
+
                       setMenu(false);
                     }}
                   >
                     差分を表示
-                  </button>
+                  </ShellButton>
                 )}
                 {exportFormats.length > 0 && (
-                  <button
+                  <ShellButton
                     type="button"
                     onClick={() => {
-                      if (mode === 'pin' && !canLeaveEditRequestPanel()) return;
+
                       setInspector('export');
-                      if (mode === 'pin') setMode('view');
+
                       setMenu(false);
                     }}
                   >
                     エクスポート
-                  </button>
+                  </ShellButton>
                 )}
-                <button
+                <ShellButton
                   type="button"
                   onClick={() => {
                     setInspector('verify');
@@ -869,8 +844,8 @@ function WorkspaceShellInner({
                   }}
                 >
                   品質検証
-                </button>
-                <button
+                </ShellButton>
+                <ShellButton
                   type="button"
                   onClick={() => {
                     setMenu(false);
@@ -878,42 +853,42 @@ function WorkspaceShellInner({
                   }}
                 >
                   最新を再読込
-                </button>
-              </div>
+                </ShellButton>
+              </WorkspaceMenu>
             )}
           </div>
-          <button type="button" className="icon-btn" aria-label="閉じる" onClick={close}>
+          <ShellButton type="button" className="icon-btn" aria-label="閉じる" onClick={close}>
             <CloseIcon />
-          </button>
+          </ShellButton>
         </header>
 
         {capError && <div className="warn-banner">{capError}</div>}
         {statusNotice && (
           <div className="success-box" role="status">
             {statusNotice}
-            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setStatusNotice(null)}>
+            <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={() => setStatusNotice(null)}>
               閉じる
-            </button>
+            </ShellButton>
           </div>
         )}
         {changed && (
           <div className="warn-banner workspace-conflict-banner">
             <span>別の操作で更新されました。v{draft?.baseRevision} からの変更は保持されています。</span>
-            <button
+            <ShellButton mobileVariant="secondary" mobileSize="small"
               type="button"
               className="btn btn-secondary btn-xs"
               onClick={() => openDirectEditConflict(artifact.revision ?? draft?.baseRevision ?? 1)}
             >
               確認
-            </button>
+            </ShellButton>
           </div>
         )}
         {error && (
           <div className="error-box" role="alert">
             {error}
-            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setError(null)}>
+            <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={() => setError(null)}>
               閉じる
-            </button>
+            </ShellButton>
           </div>
         )}
 
@@ -921,6 +896,7 @@ function WorkspaceShellInner({
           <div className="workspace-canvas">
             <WorkspaceErrorBoundary
               resetKey={revisionKey}
+              mimeType={artifact.mimeType}
               filename={artifact.filename}
               downloadUrl={buildArtifactContentUrl(artifact, { download: true })}
             >
@@ -947,22 +923,12 @@ function WorkspaceShellInner({
             </WorkspaceErrorBoundary>
           </div>
 
-          {(mode === 'pin' || inspector) && (
+          {inspector && (
             <aside className="workspace-inspector">
-              {mode === 'pin' ? (
-                <EditRequestPanel
-                  artifact={artifact}
-                  target={target}
-                  onClear={clearTarget}
-                  onJump={(request) => void jumpToRequest(request)}
-                  onCompare={setComparison}
-                  onWorkChange={setEditRequestWork}
-                />
-              ) : (
                 <>
                   <div className="row-between">
                     <strong>{inspector && inspectorLabels[inspector]}</strong>
-                    <button
+                    <ShellButton
                       type="button"
                       className="icon-btn"
                       aria-label="パネルを閉じる"
@@ -974,7 +940,7 @@ function WorkspaceShellInner({
                       }}
                     >
                       <CloseIcon />
-                    </button>
+                    </ShellButton>
                   </div>
 
                   {inspector === 'details' ? (
@@ -993,7 +959,7 @@ function WorkspaceShellInner({
                       <label className="muted-xs" htmlFor="workspace-save-project-select">
                         保存先プロジェクト
                       </label>
-                      <select
+                      <WorkspaceCommandField><select
                         id="workspace-save-project-select"
                         className="workspace-command-input"
                         value={selectedProjectId}
@@ -1004,15 +970,15 @@ function WorkspaceShellInner({
                             {p.name}
                           </option>
                         ))}
-                      </select>
-                      <button
+                      </select></WorkspaceCommandField>
+                      <ShellButton mobileVariant="primary" mobileSize="small"
                         type="button"
                         className="btn btn-primary btn-xs"
                         disabled={busy || !selectedProjectId}
                         onClick={() => void copyToProject(selectedProjectId)}
                       >
                         共有資料へ保存
-                      </button>
+                      </ShellButton>
                     </div>
                   ) : inspector === 'diff' ? (
                     <pre className="workspace-history-source">{artifact.diffPatch}</pre>
@@ -1038,16 +1004,16 @@ function WorkspaceShellInner({
                             {version.operationSummary && <div>{version.operationSummary}</div>}
                             <div className="row-actions" style={{ flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
                               {version.previewable && canPreviewHistory && (
-                                <a
+                                <WorkspaceLink
                                   href={buildArtifactContentUrl(historicalArtifact(artifact, version), { convertedPdf: true })}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                 >
                                   プレビュー
-                                </a>
+                                </WorkspaceLink>
                               )}
                               {version.previewable && textHistoryPreview && (
-                                <button
+                                <ShellButton mobileVariant="secondary" mobileSize="small"
                                   type="button"
                                   className="btn btn-secondary btn-xs"
                                   aria-expanded={previewVersion?.revision === version.revision}
@@ -1058,10 +1024,10 @@ function WorkspaceShellInner({
                                   }}
                                 >
                                   プレビュー
-                                </button>
+                                </ShellButton>
                               )}
                               {version.diffPatch && (
-                                <button
+                                <ShellButton mobileVariant="secondary" mobileSize="small"
                                   type="button"
                                   className="btn btn-secondary btn-xs"
                                   aria-expanded={diffRevision === version.revision}
@@ -1071,37 +1037,37 @@ function WorkspaceShellInner({
                                   }}
                                 >
                                   差分
-                                </button>
+                                </ShellButton>
                               )}
                               {version.blobAvailable && (
-                                <a
+                                <WorkspaceLink
                                   href={buildArtifactContentUrl(historicalArtifact(artifact, version), { download: true })}
-                                  download={artifact.filename}
+                                  data-agy-download-mime={artifact.mimeType} download={artifact.filename}
                                 >
                                   ダウンロード
-                                </a>
+                                </WorkspaceLink>
                               )}
                               {version.restorable && version.revision !== artifact.revision && (
-                                <button
+                                <ShellButton mobileVariant="secondary" mobileSize="small"
                                   type="button"
                                   className="btn btn-secondary btn-xs"
                                   disabled={busy}
                                   onClick={() => void restoreVersion(version)}
                                 >
                                   復元
-                                </button>
+                                </ShellButton>
                               )}
                               {version.restorable &&
                                 version.dependencyManifestHash &&
                                 version.revision !== artifact.revision && (
-                                  <button
+                                  <ShellButton mobileVariant="secondary" mobileSize="small"
                                     type="button"
                                     className="btn btn-secondary btn-xs"
                                     disabled={busy}
                                     onClick={() => void restoreBundleVersion(version)}
                                   >
                                     依存ごと復元
-                                  </button>
+                                  </ShellButton>
                                 )}
                             </div>
                             {diffRevision === version.revision && version.diffPatch && (
@@ -1128,7 +1094,7 @@ function WorkspaceShellInner({
                     <>
                       {draft && <p>保存済みのバージョン {artifact.revision} を変換します。</p>}
                       {exportFormats.map((format) => (
-                        <button
+                        <ShellButton mobileVariant="secondary" mobileSize="small"
                           type="button"
                           key={format}
                           className="btn btn-secondary btn-xs"
@@ -1136,14 +1102,14 @@ function WorkspaceShellInner({
                           onClick={() => void exportFile(format)}
                         >
                           {format.toUpperCase()}
-                        </button>
+                        </ShellButton>
                       ))}
                       {exporting && <p role="status">変換中…</p>}
                       {exported && (
                         <p>
-                          <a href={buildArtifactContentUrl(exported, { download: true })} download={exported.filename}>
+                          <WorkspaceLink href={buildArtifactContentUrl(exported, { download: true })} data-agy-download-mime={exported.mimeType} download={exported.filename}>
                             {exported.filename} をダウンロード
-                          </a>
+                          </WorkspaceLink>
                         </p>
                       )}
                     </>
@@ -1168,11 +1134,29 @@ function WorkspaceShellInner({
                     <p className="muted-sm">検証中…</p>
                   )}
                 </>
-              )}
             </aside>
           )}
         </div>
 
+        {canPin && <div className="request-dock" hidden={!!inspector}>
+          <button className="target-toggle" type="button" aria-pressed={mode==='pin'} onClick={()=>{clearTarget();setMode(mode==='pin'?'view':'pin')}}>{mode==='pin'?'指定を終了':'位置指定'}</button>
+                <EditRequestPanel
+                  artifact={artifact}
+                  onGeneral={(text)=>{
+                    const field=document.querySelector<HTMLTextAreaElement>('textarea[aria-label="メッセージ"],.composer-box textarea')
+                    if(!field||field.disabled)return false
+                    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(field,[field.value,'【'+artifact.filename+' / v'+artifact.revision+'】 '+text].filter(Boolean).join('\n'))
+                    field.dispatchEvent(new Event('input',{bubbles:true}))
+                    onClose()
+                    return true
+                  }}
+                  target={target}
+                  onClear={clearTarget}
+                  onJump={(request) => void jumpToRequest(request)}
+                  onCompare={setComparison}
+                  onWorkChange={setEditRequestWork}
+                />
+        </div>}
         <footer className="workspace-status">
           <div className="workspace-status-identity">
             <div className="workspace-status-version">
@@ -1189,7 +1173,7 @@ function WorkspaceShellInner({
             {busy ? '処理中…' : draft ? '未保存の変更 ' + draft.entries.length + ' 件' : '保存済み'}
           </span>
           {canEdit && !draft && Boolean(undoState?.undoable) && (
-            <button
+            <ShellButton mobileSize="small"
               type="button"
               className="btn btn-ghost btn-xs"
               disabled={busy}
@@ -1197,10 +1181,10 @@ function WorkspaceShellInner({
               onClick={() => void performUndoRedo('undo')}
             >
               元に戻す
-            </button>
+            </ShellButton>
           )}
           {canEdit && !draft && Boolean(undoState?.redoable) && (
-            <button
+            <ShellButton mobileSize="small"
               type="button"
               className="btn btn-ghost btn-xs"
               disabled={busy}
@@ -1208,14 +1192,14 @@ function WorkspaceShellInner({
               onClick={() => void performUndoRedo('redo')}
             >
               やり直す
-            </button>
+            </ShellButton>
           )}
           {draft && (
             <>
-              <button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={discard}>
+              <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={discard}>
                 破棄
-              </button>
-              <button
+              </ShellButton>
+              <ShellButton mobileVariant="primary" mobileSize="small"
                 type="button"
                 className="btn btn-primary btn-xs"
                 disabled={busy || (!changed && (!capsReady || !canEdit))}
@@ -1224,7 +1208,7 @@ function WorkspaceShellInner({
                 }
               >
                 保存
-              </button>
+              </ShellButton>
             </>
           )}
         </footer>
@@ -1250,7 +1234,7 @@ function WorkspaceShellInner({
               <h3>依頼するバージョン</h3>
               <p>保存済みのバージョン {artifact.revision} に依頼する場合も、未保存の変更は保持されます。</p>
               <div className="row-actions">
-                <button
+                <ShellButton mobileVariant="primary"
                   type="button"
                   className="btn btn-primary"
                   disabled={busy || changed || !capsReady || !canEdit}
@@ -1265,8 +1249,8 @@ function WorkspaceShellInner({
                   }}
                 >
                   先に保存して依頼
-                </button>
-                <button
+                </ShellButton>
+                <ShellButton mobileVariant="secondary"
                   type="button"
                   className="btn btn-secondary"
                   disabled={busy}
@@ -1278,15 +1262,15 @@ function WorkspaceShellInner({
                   }}
                 >
                   保存済み版へ依頼
-                </button>
-                <button
+                </ShellButton>
+                <ShellButton
                   type="button"
                   className="btn btn-ghost"
                   disabled={busy}
                   onClick={() => setChooseRequestVersion(false)}
                 >
                   取消
-                </button>
+                </ShellButton>
               </div>
             </div>
           </ModalDialog>

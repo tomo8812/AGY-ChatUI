@@ -30,8 +30,9 @@ test('native controls retain keyboard, touch targets, and long labels on the qui
     await page.getByRole('button', { name: 'ログイン', exact: true }).click();
     const sliderSwitch = page.getByRole('switch', { name: '通知する', exact: true });
     const checkbox = page.getByRole('checkbox', { name: '追加する', exact: true });
-    const toggleLabel = page.locator('[data-rich-node-id="switch"] label');
-    const checkboxLabel = page.locator('[data-rich-node-id="checkbox"] label');
+    const mobile=info.project.name==='iphone-webkit';
+    const toggleLabel = page.locator('[data-rich-node-id="switch"] label').filter({hasText:'通知する'});
+    const checkboxLabel = mobile?checkbox.locator('xpath=ancestor::label[1]'):page.locator('[data-rich-node-id="checkbox"] .openui-check-box-item-container');
     const radio = page.getByRole('radio', { name: '今回だけ', exact: true });
     const action = page.getByRole('button', { name: long, exact: true });
     if (info.project.name === 'iphone-webkit') {
@@ -56,7 +57,7 @@ test('native controls retain keyboard, touch targets, and long labels on the qui
     await expect(secondTab).toBeFocused();
     await expect(page.getByText('二番目のパネル', { exact: true })).toBeVisible();
 
-    for (const label of [action.locator('.rich-action-text'), initial.locator('..').locator('span'), secondTab.locator('.rich-tab-label')]) {
+    for (const label of [action.locator('.rich-action-text'), mobile?initial.locator('.agy-v1-choice-label'):initial.locator('..').locator('span'), secondTab.locator('.rich-tab-label')]) {
       await expect(label).toHaveText(long);
       const sizes = await label.evaluate(node => ({ viewport: node.getBoundingClientRect().width, content: node.scrollWidth }));
       expect(sizes.content).toBeLessThanOrEqual(Math.ceil(sizes.viewport) + 1);

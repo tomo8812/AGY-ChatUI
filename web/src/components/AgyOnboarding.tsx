@@ -1,6 +1,8 @@
+import { SettingsField } from './mobile/SettingsChrome';
+import { ShellButton, ShellLink } from './mobile/MobileShell';
+import { AdaptiveAction, AdaptiveSegment, AdaptiveSegments } from './mobile/AdaptiveControls';
 import React, { useRef, useState } from 'react';
 import './account-controls.css';
-import { BetaSwitchLink } from './BetaSwitchLink';
 import { ApiError, api } from '../api/client';
 import type { AgyLoginFlowState, AgyProfile, WebUser } from '../types';
 import { CheckIcon, CloseIcon, CopyIcon, ExternalLinkIcon } from './Icons';
@@ -11,7 +13,6 @@ interface AgyOnboardingProps {
   loginFlow: AgyLoginFlowState | null;
   agyMode: 'real' | 'mock';
   isModal?: boolean;
-  betaAvailable?: boolean;
   onClose?: () => void;
   onUpdated: (payload: { profile: AgyProfile; loginFlow?: AgyLoginFlowState | null }) => void;
   onLogout?: () => Promise<void> | void;
@@ -23,7 +24,6 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
   loginFlow,
   agyMode,
   isModal = false,
-  betaAvailable = false,
   onClose,
   onUpdated,
   onLogout,
@@ -155,22 +155,21 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
           <p className="muted-xs">接続をやり直しても、このWebアカウントのチャット履歴は残ります。</p>
         </div>
         {isModal && onClose ? (
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="閉じる">
+          <ShellButton type="button" className="icon-btn" onClick={onClose} aria-label="閉じる">
             <CloseIcon size={18} />
-          </button>
+          </ShellButton>
         ) : (
           onLogout && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleLogout()} disabled={busy}>
+            <AdaptiveAction intent="plain" type="button" className="btn btn-ghost btn-sm" onClick={() => void handleLogout()} disabled={busy}>
               ログアウト
-            </button>
+            </AdaptiveAction>
           )
         )}
       </div>
 
-      {!isModal && betaAvailable && <BetaSwitchLink className="btn btn-ghost btn-sm" />}
 
-      <div className="segmented-tabs" role="tablist" aria-label="Antigravity 認証方式">
-        <button
+      <AdaptiveSegments className="segmented-tabs" role="tablist" aria-label="Antigravity 認証方式">
+        <AdaptiveSegment
           type="button"
           role="tab"
           aria-selected={visibleTab === 'oauth'}
@@ -182,8 +181,8 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
           }}
         >
           Google アカウント
-        </button>
-        <button
+        </AdaptiveSegment>
+        <AdaptiveSegment
           type="button"
           role="tab"
           aria-selected={visibleTab === 'apikey'}
@@ -195,13 +194,12 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
           }}
         >
           Gemini API Key
-        </button>
-      </div>
+        </AdaptiveSegment>
+      </AdaptiveSegments>
 
       {visibleTab === 'oauth' ? (
         <div className="stack-gap">
-          <label className="field">
-            <span>アカウント識別メモ（任意・ヘッダー表示用）</span>
+          <SettingsField heading={<span>アカウント識別メモ（任意・ヘッダー表示用）</span>}>
             <input
               type="text"
               value={accountLabel}
@@ -209,26 +207,26 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
               onChange={(e) => setAccountLabel(e.target.value)}
               placeholder="例: メインGoogle / サブアカウント"
             />
-          </label>
+          </SettingsField>
 
           {awaitingLink ? (
             <div className="step-card account-oauth-wait">
               <p role="status">Google 認証リンクを準備しています…</p>
               <p className="muted-xs">同じ認証を続けています。リンクが表示されるまでお待ちください。</p>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={handleCancelOAuth} disabled={busy}>
+              <AdaptiveAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={handleCancelOAuth} disabled={busy}>
                 認証をキャンセル
-              </button>
+              </AdaptiveAction>
             </div>
           ) : !awaitingCode || !activeUrl ? (
             <div className="step-card">
-              <button
+              <AdaptiveAction intent="primary"
                 type="button"
                 className="btn btn-primary"
                 onClick={handleStartOAuth}
                 disabled={busy}
               >
                 {busy ? 'リンクを発行中…' : 'Google 認証リンクを発行'}
-              </button>
+              </AdaptiveAction>
             </div>
           ) : (
             <div className="stack-gap">
@@ -238,7 +236,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
                   Google にログインし、表示されたコードをコピーしてこの画面に戻ります。
                 </p>
                 <div className="url-box">
-                  <a
+                  <ShellLink
                     href={activeUrl}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -246,18 +244,18 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
                   >
                     <span>Google 認証ページを開く</span>
                     <ExternalLinkIcon size={14} />
-                  </a>
+                  </ShellLink>
                   <div className="row-actions">
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyUrl}>
+                    <AdaptiveAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={handleCopyUrl}>
                       {copiedUrl ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                       <span>{copiedUrl ? 'コピー完了' : 'URLをコピー'}</span>
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={handleStartOAuth} disabled={busy || flowStatus === 'verifying'}>
+                    </AdaptiveAction>
+                    <AdaptiveAction intent="plain" type="button" className="btn btn-ghost btn-sm" onClick={handleStartOAuth} disabled={busy || flowStatus === 'verifying'}>
                       再発行
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={handleCancelOAuth} disabled={busy}>
+                    </AdaptiveAction>
+                    <AdaptiveAction intent="plain" type="button" className="btn btn-ghost btn-sm" onClick={handleCancelOAuth} disabled={busy}>
                       キャンセル
-                    </button>
+                    </AdaptiveAction>
                   </div>
                 </div>
               </div>
@@ -281,13 +279,13 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
                     disabled={busy || flowStatus === 'verifying'}
                     required
                   />
-                  <button
+                  <AdaptiveAction intent="primary"
                     type="submit"
                     className="btn btn-primary"
                     disabled={busy || flowStatus === 'verifying' || !authCode.trim()}
                   >
                     {busy || flowStatus === 'verifying' ? '検証中...' : '認証を完了する'}
-                  </button>
+                  </AdaptiveAction>
                 </div>
               </form>
             </div>
@@ -295,9 +293,9 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
 
           {(loginFlow?.outputLines?.length ?? 0) > 0 && (
             <div className="disclosure">
-              <button type="button" className="disclosure-btn" onClick={() => setShowLogs((v) => !v)}>
+              <ShellButton type="button" className="disclosure-btn" onClick={() => setShowLogs((v) => !v)}>
                 {showLogs ? '▼ CLIログを隠す' : `▶ CLI出力ログ (${loginFlow!.outputLines.length}行)`}
-              </button>
+              </ShellButton>
               {showLogs && (
                 <pre className="cli-log-box">{loginFlow!.outputLines.join('\n')}</pre>
               )}
@@ -306,17 +304,15 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
         </div>
       ) : (
         <form onSubmit={handleSubmitApiKey} className="stack-gap">
-          <label className="field">
-            <span>アカウント識別メモ（任意）</span>
+          <SettingsField heading={<span>アカウント識別メモ（任意）</span>}>
             <input
               type="text"
               value={accountLabel}
               onChange={(e) => setAccountLabel(e.target.value)}
               placeholder="例: Gemini API Key (個人)"
             />
-          </label>
-          <label className="field">
-            <span>GEMINI_API_KEY</span>
+          </SettingsField>
+          <SettingsField heading={<span>GEMINI_API_KEY</span>}>
             <input
               type="password"
               value={apiKey}
@@ -324,10 +320,10 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
               placeholder="AIza..."
               required
             />
-          </label>
-          <button type="submit" className="btn btn-primary" disabled={busy || !apiKey.trim()}>
+          </SettingsField>
+          <AdaptiveAction intent="primary" type="submit" className="btn btn-primary" disabled={busy || !apiKey.trim()}>
             {busy ? '接続検証中...' : 'APIキーで認証'}
-          </button>
+          </AdaptiveAction>
         </form>
       )}
 

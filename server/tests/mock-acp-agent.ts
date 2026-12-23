@@ -16,6 +16,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mockArtifactBytes } from './mock-artifact-fixtures.js';
+import {
+  OPENUI_ACP_STREAM_CHUNKS, OPENUI_ACP_STREAM_GATES, OPENUI_ACP_STREAM_PROMPT,
+  OPENUI_HEAVY_STREAM_CHUNKS, OPENUI_HEAVY_STREAM_GATES, OPENUI_HEAVY_STREAM_PROMPT,
+} from './fixtures/openui-acp-stream.js';
 import readline from 'node:readline';
 import { Readable, Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -569,7 +573,7 @@ function runAcpServer(): void {
 
       // R01: ordinary ACP response chunks. Per-chat test gates let Playwright
       // verify the incomplete and rendered streaming states deterministically.
-      if (['[ACCEPTANCE_RICH_STREAM]', '[ACCEPTANCE_CHART_STREAM]'].includes(promptText)) {
+      if (['[ACCEPTANCE_RICH_STREAM]', '[ACCEPTANCE_CHART_STREAM]', OPENUI_ACP_STREAM_PROMPT, OPENUI_HEAVY_STREAM_PROMPT].includes(promptText)) {
         const sendText = (text: string) => sendUpdate({
           sessionId: state.id,
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
@@ -585,6 +589,16 @@ function runAcpServer(): void {
           }
           return false;
         };
+        if (promptText === OPENUI_ACP_STREAM_PROMPT || promptText === OPENUI_HEAVY_STREAM_PROMPT) {
+          const heavy = promptText === OPENUI_HEAVY_STREAM_PROMPT;
+          const chunks = heavy ? OPENUI_HEAVY_STREAM_CHUNKS : OPENUI_ACP_STREAM_CHUNKS;
+          const gates = heavy ? OPENUI_HEAVY_STREAM_GATES : OPENUI_ACP_STREAM_GATES;
+          await sendText(chunks[0]);
+          if (!await waitForGate(gates[0])) return { stopReason: 'cancelled' as const };
+          await sendText(chunks[1]);
+          if (!await waitForGate(gates[1])) return { stopReason: 'cancelled' as const };
+          return { stopReason: 'end_turn' as const };
+        }
         if (promptText === '[ACCEPTANCE_CHART_STREAM]') {
           const chart = (type: string, categories: string[], values: number[]) =>
             '<ui:chart chartType="' + type + '" streamKey="' + type +
@@ -728,7 +742,7 @@ function runAcpServer(): void {
           update: {
             sessionUpdate: 'tool_call',
             toolCallId: subToolId,
-            title: 'invoke_subagent',
+            name: 'invoke_subagent', title: 'invoke_subagent',
             kind: 'other',
             status: 'in_progress',
             rawInput: {
@@ -838,7 +852,7 @@ function runAcpServer(): void {
         const childId = `${state.id}-file-worker`;
         const toolId = `${childId}-launch`;
         await sendUpdate({ sessionId: state.id, update: {
-          sessionUpdate: 'tool_call', toolCallId: toolId, title: 'invoke_subagent', status: 'completed',
+          sessionUpdate: 'tool_call', toolCallId: toolId, name: 'invoke_subagent', title: 'invoke_subagent', status: 'completed',
           rawInput: { Subagents: [{ Role: 'File Worker' }] },
         } });
         await sendUpdate({ sessionId: state.id, update: {
@@ -962,7 +976,7 @@ function runAcpServer(): void {
           sessionId: state.id,
           update: {
             sessionUpdate: 'tool_call_update',
-            ...(remap ? { title: 'invoke_subagent' } : {}),
+            ...(remap ? { name: 'invoke_subagent', title: 'invoke_subagent' } : {}),
             toolCallId: subToolId,
             status: 'completed',
             rawOutput: { conversationId: childSessionId },
@@ -1244,7 +1258,7 @@ function runAcpServer(): void {
           update: {
             sessionUpdate: 'tool_call',
             toolCallId: subToolId,
-            title: 'invoke_subagent',
+            name: 'invoke_subagent', title: 'invoke_subagent',
             kind: 'other',
             status: 'completed',
             rawInput: { Subagents: [{ TypeName: 'research', Role: 'TurnA Worker', Prompt: 'A' }] },
@@ -1359,7 +1373,7 @@ function runAcpServer(): void {
           update: {
             sessionUpdate: 'tool_call',
             toolCallId: subToolId,
-            title: 'invoke_subagent',
+            name: 'invoke_subagent', title: 'invoke_subagent',
             kind: 'other',
             status: 'completed',
             rawInput: { Subagents: [{ TypeName: 'research', Role: 'BG Elicit Worker', Prompt: 'BG' }] },
@@ -1434,7 +1448,7 @@ function runAcpServer(): void {
           update: {
             sessionUpdate: 'tool_call',
             toolCallId: subToolId,
-            title: 'invoke_subagent',
+            name: 'invoke_subagent', title: 'invoke_subagent',
             kind: 'other',
             status: 'completed',
             rawInput: { Subagents: [{ TypeName: 'research', Role: 'BG MCP Worker', Prompt: 'BG' }] },
@@ -1644,7 +1658,7 @@ function runAcpServer(): void {
         });
         for (const sessionId of [survivingId, withdrawingId, lateId]) {
           await sendUpdate({ sessionId: state.id, update: {
-            sessionUpdate: 'tool_call', toolCallId: sessionId + '-launch', title: 'invoke_subagent', status: 'completed',
+            sessionUpdate: 'tool_call', toolCallId: sessionId + '-launch', name: 'invoke_subagent', title: 'invoke_subagent', status: 'completed',
           } });
           await announce(sessionId, { state: 'requires_action' });
         }
@@ -1691,14 +1705,14 @@ function runAcpServer(): void {
         const toolCallId = 'same-native-tool-id';
         const pathFor = (name: string) => path.join(state.cwd, name + '.txt');
         await sendUpdate({ sessionId: state.id, update: {
-          sessionUpdate: 'tool_call', toolCallId: launchId, title: 'invoke_subagent', status: 'completed',
+          sessionUpdate: 'tool_call', toolCallId: launchId, name: 'invoke_subagent', title: 'invoke_subagent', status: 'completed',
         } });
         await sendUpdate({ sessionId: state.id, update: {
           sessionUpdate: 'subagent_update', sessionId: childId, toolCallId: launchId, state: { state: 'running' },
         } as never });
         const nestedLaunchId = nestedId + '-launch';
         await sendUpdate({ sessionId: childId, update: {
-          sessionUpdate: 'tool_call', toolCallId: nestedLaunchId, title: 'invoke_subagent', status: 'completed',
+          sessionUpdate: 'tool_call', toolCallId: nestedLaunchId, name: 'invoke_subagent', title: 'invoke_subagent', status: 'completed',
         } });
         await sendUpdate({ sessionId: childId, update: {
           sessionUpdate: 'subagent_update', sessionId: nestedId, toolCallId: nestedLaunchId, state: { state: 'running' },

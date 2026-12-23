@@ -43,17 +43,15 @@ function colorAndGeometry(locator: Locator) {
   });
 }
 
-for (const [nativeLabel, theme] of [
-  ['Gemini 4 Hydrogen', 'light'],
-  ['4Hydrogen', 'dark'],
-  ['gemini-4-hydrogen', 'light'],
-] as const) {
-  test(`actual Hydrogen spelling has the requested bold spaced display: ${nativeLabel} (${theme})`, async ({ page, isMobile }, info) => {
+// Visual regression tests for one mock payload with the verified ACP ID.
+const nativeLabel = 'Gemini 4 Hydrogen';
+for (const theme of ['light', 'dark'] as const) {
+  test(`Gemini compact label is bold with a visible version/name space (${theme})`, async ({ page, isMobile }, info) => {
     await fixture(page, nativeLabel, theme);
     await press(input(page), isMobile);
     await expect(modelLabel(page)).toBeVisible();
     await page.locator('.composer-box').screenshot({ path: info.outputPath('composer-label.png'), animations: 'disabled', scale: 'css' });
-    await expect(modelLabel(page)).toHaveText('4 Hydragen');
+    await expect(modelLabel(page)).toHaveText('4 Hydrogen');
     await expect(modelLabel(page)).toHaveCSS('font-weight', '600');
     await expect(trigger(page).locator('.effort-trigger-level')).toHaveText('高');
     const space = await modelLabel(page).evaluate((label) => {

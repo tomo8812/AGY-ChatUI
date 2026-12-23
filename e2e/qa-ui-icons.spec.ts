@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Locator } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -108,9 +109,9 @@ test('familiar navigation and composer symbols keep names and work by click or t
     if (mobile) await act(open);
     const title = app.ctx.db.getChat(userId, chat.id)!.title;
     const row = aside.locator('.chat-item').filter({ hasText: title });
-    if (!mobile) await row.hover();
-    const rename = row.getByRole('button', { name: `「${title}」の名前を変更`, exact: true });
-    await icon(rename);
+    const rename = await sidebarAction(page, row, title, 'rename');
+    if (mobile) await expect(rename).toHaveAccessibleName('名前を変更'); // The sheet uses text, not a bare icon.
+    else await icon(rename);
     await act(rename);
     const titleInput = aside.getByRole('textbox', { name: '新しいチャット名' });
     await expect(titleInput).toHaveValue(title);

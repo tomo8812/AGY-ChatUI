@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type * as PdfJsTypes from 'pdfjs-dist';
 import {PdfNavigationPanel} from './PdfNavigationPanel';
@@ -265,6 +266,7 @@ interface PdfPageFocalAnchor {
 }
 
 export const PdfCanvasViewer: React.FC<{
+  fallback?: React.ReactNode;
   url: string;
   /** Optional original download URL when preview URL is a converted rendition (e.g. PPTX -> PDF). */
   downloadUrl?: string;
@@ -278,7 +280,7 @@ export const PdfCanvasViewer: React.FC<{
   selectedLocation?:Record<string,unknown>;
   selectionMode?:LocationSelection;
   onSelectLocation?:(location:PdfLocation,readPage:()=>Promise<string>)=>void;
-}> = React.memo(({ url, downloadUrl, filename, documentKey = url, onSelectPage, enhancedNavigation=false, selectionMode, onSelectLocation, jumpLocation, selectedLocation }) => {
+}> = React.memo(({ fallback, url, downloadUrl, filename, documentKey = url, onSelectPage, enhancedNavigation=false, selectionMode, onSelectLocation, jumpLocation, selectedLocation }) => {
   const [navigation,setNavigation]=useState(false);
   const [navTab,setNavTab]=useState<'pages'|'outline'|'search'|'text'>('pages');
   const [navSearchQuery,setNavSearchQuery]=useState('');
@@ -565,7 +567,7 @@ export const PdfCanvasViewer: React.FC<{
   const activeSpec = pageBaseSpecs[Math.max(0, Math.min(pageBaseSpecs.length - 1, pageNum - 1))];
   const currentAutoScale = activeSpec?.autoScale ?? computePdfAutoFitScale(pageSizes[0] ?? null, containerSize);
   const committedScale = fitMode === 'auto' ? currentAutoScale : manualScale;
-  const manualMinScale = Math.min(PDF_MANUAL_MIN_SCALE, currentAutoScale);
+  const manualMinScale = currentAutoScale;
   const readyToRender =
     Boolean(pdfDoc) &&
     (fitMode !== 'auto' || (pageSizes[0] !== null && containerSize.width > 0 && containerSize.height > 0));
@@ -1082,9 +1084,9 @@ export const PdfCanvasViewer: React.FC<{
   );
 
   const handleCommitScale = useCallback((nextScale: number) => {
-    setFitMode('manual');
+    setFitMode(nextScale<=currentAutoScale+0.001?'auto':'manual');
     setManualScale(nextScale);
-  }, []);
+  }, [currentAutoScale]);
 
   const { isPanning, commitDiscreteScale, cancelActiveGesture } = useUnifiedViewerZoom({
     scrollEl,
@@ -1171,6 +1173,7 @@ export const PdfCanvasViewer: React.FC<{
   };
 
   if (loading) return <div className="viewer-state muted-sm">PDFを読み込み中...</div>;
+  if (fallback && (error || pageRenderErrorCount > 0)) return <>{fallback}</>;
   if (error) {
     return (
       <PreviewUnavailableFallback
@@ -1187,66 +1190,66 @@ export const PdfCanvasViewer: React.FC<{
     <div className="pdf-viewer-wrap">
       <div className="viewer-toolbar pdf-viewer-toolbar">
         <div className="pdf-toolbar-group pdf-nav-group">
-          <button
+          <ShellButton mobileVariant="secondary"
             type="button"
             className="btn btn-secondary btn-xs"
             disabled={pageNum <= 1}
             onClick={() => scrollToPage(pageNum - 1)}
           >
             <ChevronIcon size={14} dir="left" /> 前
-          </button>
+          </ShellButton>
           <span className="muted-xs pdf-page-indicator">
             {pageNum} / {numPages}
           </span>
-          <button
+          <ShellButton mobileVariant="secondary"
             type="button"
             className="btn btn-secondary btn-xs"
             disabled={pageNum >= numPages}
             onClick={() => scrollToPage(pageNum + 1)}
           >
             次 <ChevronIcon size={14} dir="right" />
-          </button>
-          {enhancedNavigation&&<button type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} onClick={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(v=>!v);}}>ナビゲーション</button>}
-          {onSelectPage && <button type="button" className="btn btn-secondary btn-xs" disabled={!numPages}
-            onClick={() => onSelectPage(pageNumRef.current - 1, numPages, ()=>readPageIdentity(pageNumRef.current-1))}>ページを対象にする</button>}
+          </ShellButton>
+          {enhancedNavigation&&<ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} onClick={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(v=>!v);}}>ナビゲーション</ShellButton>}
+          {onSelectPage && <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" disabled={!numPages}
+            onClick={() => onSelectPage(pageNumRef.current - 1, numPages, ()=>readPageIdentity(pageNumRef.current-1))}>ページを対象にする</ShellButton>}
         </div>
         <div className="pdf-toolbar-group pdf-zoom-group">
-          <button
+          <ShellButton
             type="button"
             className={`btn btn-secondary btn-xs ${fitMode === 'auto' ? 'active' : ''}`}
             onClick={handleResetFit}
             title="画面サイズに合わせて表示"
           >
             画面に合わせる
-          </button>
-          <button
+          </ShellButton>
+          <ShellButton mobileVariant="secondary"
             type="button"
             className="btn btn-secondary btn-xs pdf-zoom-step-btn"
             aria-label="縮小"
             onClick={() => applyStepZoom('out')}
           >
             −
-          </button>
+          </ShellButton>
           <span ref={setScaleBadgeEl} className="muted-xs pdf-scale-indicator">
             {Math.round(committedScale * 100)}%
           </span>
-          <button
+          <ShellButton mobileVariant="secondary"
             type="button"
             className="btn btn-secondary btn-xs pdf-zoom-step-btn"
             aria-label="拡大"
             onClick={() => applyStepZoom('in')}
           >
             ＋
-          </button>
+          </ShellButton>
         </div>
       </div>
       {enhancedNavigation&&navigation&&pdfDoc&&<PdfNavigationPanel doc={pdfDoc} page={pageNum} tab={navTab} onTabChange={setNavTab} query={navSearchQuery} onQueryChange={setNavSearchQuery} searchCommitted={navSearchCommitted} onSearchCommittedChange={setNavSearchCommitted} onJump={scrollToPage} onClose={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(false);}}/>}
       {pageRenderErrorCount > 0 && (
         <div className="warn-banner pdf-render-error-banner" role="status">
           <span>一部ページの描画に失敗しました（他のページは閲覧を継続できます）。</span>
-          <button type="button" className="btn btn-secondary btn-xs" onClick={handleRetryFailedPages}>
+          <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" onClick={handleRetryFailedPages}>
             再試行
-          </button>
+          </ShellButton>
         </div>
       )}
       <div

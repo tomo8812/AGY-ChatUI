@@ -1,0 +1,36 @@
+.agy-openui-ios .agy-v1-ios-boolean{display:inline-flex;align-items:center;gap:.6rem;min-block-size:44px}
+.agy-openui-ios .agy-v1-ios-progress{display:block;inline-size:100%}
+.agy-openui-ios [data-v1-konsta=card]{margin:0;min-inline-size:0}
+.agy-openui-ios .rich-node,.agy-openui-ios .rich-table-wrap{font-family:var(--font-ios,-apple-system,system-ui,sans-serif)}
+.agy-openui-ios [data-v1-konsta=button]{white-space:normal;overflow-wrap:anywhere;max-inline-size:100%}
+.agy-openui-ios .agy-v1-ios-boolean>label:first-child,.agy-openui-ios .rich-options button[role=radio],.agy-openui-ios .rich-tabs button,.agy-openui-ios .rich-widget-action{min-block-size:44px}
+.agy-openui-ios .agy-v1-ios-boolean>label:first-child{display:flex;align-items:center}
+.agy-openui-ios .agy-v1-choice-label,.agy-openui-ios .rich-tab-label{white-space:normal;text-wrap:wrap;overflow-wrap:anywhere;min-inline-size:0}
+.agy-openui-ios .rich-range>[data-v1-konsta=range]{inline-size:100%}
+
+/* The pinned Konsta checkbox hides its actual input; keep it accessible and focusable
+   above the visual glyph. The associated label keeps the whole row a hit target. */
+.agy-openui-ios .rich-list .k-checkbox>input,.agy-openui-ios .agy-v1-ios-boolean :is(.k-checkbox,.k-radio)>input{
+  display:block;position:absolute;inset:0;margin:0;inline-size:100%;block-size:100%;opacity:0;clip-path:none;clip:auto;z-index:1;cursor:pointer;
+}
+.agy-openui-ios .agy-v1-ios-boolean:focus-within,.agy-openui-ios .rich-checklist-action:focus-within{outline:2px solid var(--focus-ring);outline-offset:2px}
+.agy-openui-ios .k-checkbox>input:checked+i,.agy-openui-ios .k-radio>input:checked+i,.agy-openui-ios .rich-checklist-mark[data-checked=true]{background:var(--control-active-fill);border-color:var(--control-active-edge);color:var(--control-active-mark)}
+.agy-openui-ios .k-radio>input:checked+i svg{color:var(--control-active-mark)}
+.agy-openui-ios .agy-v1-choices button[aria-checked=true]{background:var(--control-active-fill);color:var(--control-active-mark)}
+.agy-openui-ios .rich-list [data-v1-konsta=list-item] :is(strong,span,div){overflow-wrap:anywhere;white-space:normal}
+@media(prefers-reduced-motion:reduce){.agy-openui-ios .rich-node :is(.k-checkbox,.k-radio,.k-range,.k-button,.k-segmented,.k-toggle) *{transition-duration:0s!important;animation-duration:0s!important}}
+
+.agy-openui-ios .agy-v1-ios-title{margin:0;white-space:normal;line-height:1.3;overflow-wrap:anywhere}
+.agy-openui-ios h1.agy-v1-ios-title{font-size:1.75rem}
+.agy-openui-ios h2.agy-v1-ios-title{font-size:1.3rem}
+.agy-openui-ios h3.agy-v1-ios-title{font-size:1.125rem}
+.agy-openui-ios h4.agy-v1-ios-title{font-size:1rem}
+.agy-openui-ios .rich-overlay-panel,.agy-openui-ios .rich-kpi,.agy-openui-ios .rich-selectable{margin:0}
+/* Konsta Card defaults to overflow-hidden. Layout containers are not clipping
+   regions: tooltips/keyboard focus can extend beyond their own card. */
+.agy-openui-ios [data-v1-konsta=card],.agy-openui-ios .k-card.rich-kpi,.agy-openui-ios .k-card.rich-selectable{overflow:visible}
+.agy-openui-ios .rich-overlay-panel[hidden]{display:none}
+/* Unlike a wide switch track, the small selected radio needs a visible fill
+   against the canvas as well as a contrasting checkmark. */
+.agy-openui-ios .k-radio>input:checked+i{background:var(--control-active-edge);border-color:var(--control-active-edge)}
+.agy-openui-ios .k-radio>input:checked+i svg{color:var(--bg-canvas)}

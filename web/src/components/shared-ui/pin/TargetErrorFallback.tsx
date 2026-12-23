@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React from 'react';
 
 /**
@@ -33,14 +34,14 @@ export const TargetInspectionErrorBanner: React.FC<TargetInspectionErrorBannerPr
     <span>{formatConciseErrorReason(message) ?? '対象を識別できませんでした。対象を選び直すか再試行してください。'}</span>
     <span className="shared-pin-error-actions">
       {onRetry && (
-        <button type="button" className="btn btn-secondary btn-xs" onClick={onRetry}>
+        <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" onClick={onRetry}>
           再試行
-        </button>
+        </ShellButton>
       )}
       {onDismiss && (
-        <button type="button" className="btn btn-ghost btn-xs" onClick={onDismiss}>
+        <ShellButton type="button" className="btn btn-ghost btn-xs" onClick={onDismiss}>
           閉じる
-        </button>
+        </ShellButton>
       )}
     </span>
   </div>
@@ -49,6 +50,7 @@ export const TargetInspectionErrorBanner: React.FC<TargetInspectionErrorBannerPr
 export interface PreviewUnavailableFallbackProps {
   /** File name shown for context. */
   filename: string;
+  mimeType?: string;
   /** Direct download URL for the artifact. */
   downloadUrl: string;
   /** Known concise reason why preview/rendering failed (omit if unknown). */
@@ -64,6 +66,7 @@ export interface PreviewUnavailableFallbackProps {
  */
 export const PreviewUnavailableFallback: React.FC<PreviewUnavailableFallbackProps> = ({
   filename,
+  mimeType,
   downloadUrl,
   reason,
   onRetry,
@@ -74,13 +77,13 @@ export const PreviewUnavailableFallback: React.FC<PreviewUnavailableFallbackProp
       <p className="shared-preview-unavailable-title">プレビューを表示できません</p>
       {conciseReason && <p className="shared-preview-unavailable-reason">{conciseReason}</p>}
       <div className="shared-preview-unavailable-actions">
-        <a className="btn btn-primary btn-sm" href={downloadUrl} download={filename}>
+        <a className="btn btn-primary btn-sm" href={downloadUrl} data-agy-download-mime={mimeType} download={filename}>
           ダウンロード
         </a>
         {onRetry && (
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
+          <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
             再試行
-          </button>
+          </ShellButton>
         )}
       </div>
     </div>

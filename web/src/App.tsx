@@ -1,3 +1,6 @@
+import { ProjectHistoryHome } from './components/ProjectHistoryHome';
+import { ShellButton } from './components/mobile/MobileShell';
+import { ChatPage } from './components/mobile/MobileShell';
 import { notifyEditRequestsChanged } from './api/workspace';
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api/client';
@@ -136,7 +139,7 @@ export const App: React.FC = () => {
   const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
   const [bootstrapMeta, setBootstrapMeta] = useState<Pick<
     BootstrapResponse,
-    'userCount' | 'allowPublicSignup' | 'agyMode' | 'betaAvailable'
+    'userCount' | 'allowPublicSignup' | 'agyMode'
   >>({
     userCount: 0,
     allowPublicSignup: false,
@@ -424,6 +427,10 @@ export const App: React.FC = () => {
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
   const [wsClientId, setWsClientId] = useState<string>('local');
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
+  const [historyHome, setHistoryHome] = useState<{
+    projectId: string; owner: string; origin: string | null; originDraft: string | null; viewing: boolean; child?: string;
+  } | null>(null);
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [skillsState, setSkillsState] = useState<{
     ownerId: string;
@@ -945,7 +952,6 @@ export const App: React.FC = () => {
         setBootstrapMeta({
           userCount: res.userCount,
           allowPublicSignup: res.allowPublicSignup,
-          betaAvailable: res.betaAvailable,
           agyMode: res.agyMode,
         });
         if (res.authenticated && res.user) {
@@ -1899,7 +1905,9 @@ export const App: React.FC = () => {
             const entries = m.activity ?? [];
             let activity = m.activity;
             if (activityIndex === entries.length) {
-              activity = [...entries, { kind: field, offset }];
+              activity = [...entries, field === 'content' && entries.length
+                ? { kind: field, offset, startedAt: evt.createdAt }
+                : { kind: field, offset }];
             }
             if (m.deltaGap || merged.gapDetected || (activityIndex !== undefined && activityIndex > entries.length)) {
               return m.deltaGap ? m : { ...m, deltaGap: true };
@@ -2115,13 +2123,10 @@ export const App: React.FC = () => {
     void loadSkillsList();
   }, [user?.id, loadSkillsList]);
 
-  // A draft's option probe isn't evidence of another native session's choices.
-  const draftModel = preferences?.defaultModelId || userOptions?.currentModelId || '';
-  const effectiveSessionOptions = activeChatId ? sessionOptions
-    : userOptions && draftModel && draftModel !== userOptions.currentModelId
-      ? { ...userOptions, configOptions: userOptions.configOptions.filter(
-        option => option.id !== userOptions.effortOptionId && option.category !== 'thought_level') }
-      : userOptions;
+  // The saved default is requested during the probe, not evidence of the
+  // native choice. A refusal can retain the old model in the catalog.
+  const draftModel = userOptions?.currentModelId || '';
+  const effectiveSessionOptions = activeChatId ? sessionOptions : userOptions;
   const catalog = skillsState?.ownerId === user?.id ? skillsState : null;
   const globalSkills = catalog?.data;
   const mergedAvailableCommands = React.useMemo<AvailableCommandItem[]>(() => {
@@ -2197,10 +2202,9 @@ export const App: React.FC = () => {
     [openAndTrackArtifact]
   );
 
-  const draftEffortOption = draftModel === userOptions?.currentModelId
-    ? userOptions.configOptions.find(o => o.id === userOptions.effortOptionId || o.category === 'thought_level')
-    : undefined;
-  const defaultEffort = preferences?.defaultEffortValue ?? '';
+  const draftEffortOption = userOptions?.configOptions.find(o => o.id === userOptions.effortOptionId);
+  const defaultEffort = !preferences?.defaultModelId || preferences.defaultModelId === draftModel
+    ? preferences?.defaultEffortValue ?? '' : '';
   const draftEffort = draftEffortOption?.options.some(option => option.value === defaultEffort)
     ? defaultEffort
     : draftEffortOption?.currentValue || '';
@@ -2216,6 +2220,7 @@ export const App: React.FC = () => {
   selectedEffortValueRef.current = draftEffort;
 
   const handleStartDraftChat = useCallback((projectId: string | null = null) => {
+    setHistoryHome(null);
     chatSwitchSeqRef.current += 1;
     cleanupEmptyDraftChat();
     activeChatIdRef.current = null;
@@ -2384,11 +2389,12 @@ export const App: React.FC = () => {
   );
 
   const handleSendPrompt = useCallback(
-    async (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string, onTarget?: (chatId: string) => void): Promise<void> => {
+    async (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string, onTarget?: (chatId: string) => void, expectedScope?:{userId:string;chatId:string}): Promise<void> => {
       const ownerId = userIdRef.current;
       if (!ownerId) throw new Error('ログインしてください。');
       const switchSeq = chatSwitchSeqRef.current;
       const existingId = activeChatIdRef.current;
+      if(expectedScope&&(ownerId!==expectedScope.userId||existingId!==expectedScope.chatId)) throw new Error('会話が切り替わったため、送信しませんでした。');
       if (optionChangesRef.current.has(JSON.stringify([ownerId, existingId ?? null]))) {
         throw new Error('モデル・思考レベルの変更が終わってから送信してください。');
       }
@@ -2756,6 +2762,7 @@ export const App: React.FC = () => {
 
   const handleSelectChat = useCallback(
     (id: string) => {
+      setHistoryHome(null);
       chatSwitchSeqRef.current += 1;
       if (draftCreatedChatRef.current?.id !== id) {
         cleanupEmptyDraftChat();
@@ -2830,6 +2837,10 @@ export const App: React.FC = () => {
 
   const handleCloseSidebarMobile = useCallback(() => setSidebarMobileOpen(false), []);
   const handleOpenSidebar = useCallback(() => setSidebarMobileOpen(true), []);
+  const handleProjectDeleted = useCallback((projectId: string, ownerId: string) => {
+    if (ownerId !== userIdRef.current) return;
+    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+  }, []);
   const handleOpenProjectModal = useCallback((proj: ProjectRecord | null) => setProjectModalTarget(proj), []);
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
   const handleRefreshQuota = useCallback(() => {
@@ -2897,7 +2908,6 @@ export const App: React.FC = () => {
       setBootstrapMeta({
         userCount: refreshed.userCount,
         allowPublicSignup: refreshed.allowPublicSignup,
-        betaAvailable: refreshed.betaAvailable,
         agyMode: refreshed.agyMode,
       });
     }
@@ -2917,11 +2927,11 @@ export const App: React.FC = () => {
         <section className="auth-card" aria-labelledby="bootstrap-error-title">
           <div className="auth-brand"><h1 id="bootstrap-error-title">サーバーの状態を確認できません</h1></div>
           <p className="muted-sm" role="status">通信を確認して、再試行してください。</p>
-          <button type="button" className="btn btn-primary" onClick={() => {
+          <ShellButton mobileVariant="primary" type="button" className="btn btn-primary" onClick={() => {
             setBootstrapFailed(false);
             setBootstrapping(true);
             setBootstrapAttempt((attempt) => attempt + 1);
-          }}>再試行</button>
+          }}>再試行</ShellButton>
         </section>
       </div>
     );
@@ -2939,13 +2949,6 @@ export const App: React.FC = () => {
           setPreferences(payload.preferences);
           setLoginFlow(payload.loginFlow);
           setSandboxStatus(payload.sandbox ?? null);
-          if (payload.user.role === 'admin') {
-            void api.bootstrap().then((res) => {
-              if (res.user?.id === payload.user.id) {
-                setBootstrapMeta((prev) => ({ ...prev, betaAvailable: res.betaAvailable }));
-              }
-            }).catch(() => {});
-          }
         }}
       />
     );
@@ -2959,7 +2962,6 @@ export const App: React.FC = () => {
         profile={agyProfile}
         loginFlow={loginFlow}
         agyMode={bootstrapMeta.agyMode}
-        betaAvailable={user.role === 'admin' && bootstrapMeta.betaAvailable}
         onUpdated={({ profile, loginFlow: nextFlow }) => {
           if (profile.userId !== userIdRef.current) return;
           applyAgyProfile(profile);
@@ -2970,27 +2972,45 @@ export const App: React.FC = () => {
     );
   }
 
+  const hubRoute=historyHome?.owner===user.id ? historyHome : null;
+  const hubProject=hubRoute && projects.find(p=>p.id===hubRoute.projectId&&p.userId===user.id);
+  const viewingHub=Boolean(hubRoute?.viewing && hubProject);
+  const leaveProjectHome=() => {
+    setHistoryHome(null);
+    if(!hubRoute || !hubRoute.child) return;
+    if (hubRoute.origin && chats.some(c=>c.id===hubRoute.origin&&c.userId===user.id)) handleSelectChat(hubRoute.origin);
+    else handleStartDraftChat(hubRoute.originDraft);
+  };
   return (
     <div className="app-shell">
       <Sidebar
         openMobile={sidebarMobileOpen}
-        betaAvailable={user.role === 'admin' && bootstrapMeta.betaAvailable}
         user={user}
         agyProfile={agyProfile}
         chats={chats}
         projects={projects}
         activeChatId={activeChatId}
         onCloseMobile={handleCloseSidebarMobile}
+        onShowProjectHome={project=>setHistoryHome({projectId:project.id,owner:user.id,origin:activeChatId,originDraft:draftProjectId,viewing:true})}
         onNewChat={handleNewChatForProject}
         onSelectChat={handleSelectChat}
         onRenameChat={handleRenameChat}
         onDeleteChat={handleDeleteChat}
+        onProjectDeleted={handleProjectDeleted}
         onOpenProjectModal={handleOpenProjectModal}
         onOpenSettings={handleOpenSettings}
       />
 
-      <main className="main-pane">
-        <HeaderBar
+      <ChatPage>
+        {viewingHub && hubProject && hubRoute ? <ProjectHistoryHome key={hubProject.id}
+          project={hubProject} chats={chats} returnChat={!!hubRoute.origin}
+          onBack={leaveProjectHome}
+          onNew={()=>handleStartDraftChat(hubProject.id)}
+          onChat={id=>{handleSelectChat(id);setHistoryHome({...hubRoute,viewing:false,child:id})}}
+          onSettings={()=>setProjectModalTarget(hubProject)}
+          onFile={async id=>{const owner=user.id;const {artifact}=await api.getArtifact(id);if(userIdRef.current===owner)openAndTrackArtifact(artifact)}}
+        /> : <HeaderBar
+          onBackProject={hubProject && hubRoute?.child===activeChatId && hubRoute.child ? ()=>setHistoryHome({...hubRoute,viewing:true}) : undefined}
           activeChat={activeChat}
           selectedModelId={selectedModelId}
           modelIsSavedOnly={modelIsSavedOnly}
@@ -3004,7 +3024,7 @@ export const App: React.FC = () => {
           contextUsage={contextUsage}
           onRefreshQuota={handleRefreshQuota}
           onOpenQuotaPopover={handleOpenQuotaPopover}
-        />
+        />}
 
         {pendingUpdateBuild && (
           <div className="update-banner" role="status">
@@ -3013,13 +3033,13 @@ export const App: React.FC = () => {
                 ? `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}を検知しました。自動的に最新画面へ更新します...`
                 : `新しいバージョン${pendingUpdateVersion ? ` (v${pendingUpdateVersion})` : ''}が利用可能です。${updateWaitReasons ? '「' + updateWaitReasons + '」が終わるまで自動更新を待機します。' : '作業が終わるまで自動更新を待機します。'}`}
             </span>
-            <button type="button" className="btn btn-secondary btn-xs" onClick={handleManualReloadUpdate}>
+            <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" onClick={handleManualReloadUpdate}>
               今すぐ更新
-            </button>
+            </ShellButton>
           </div>
         )}
 
-        <div className="content-stage">
+        <div className="content-stage" hidden={viewingHub}>
           <ChatView
             plugins={catalog?.plugins ?? []}
             skillChoices={catalogSkillChoices}
@@ -3087,7 +3107,7 @@ export const App: React.FC = () => {
           />
 
         </div>
-      </main>
+      </ChatPage>
 
       {settingsOpen && preferences && (
         <SettingsModal
@@ -3126,9 +3146,7 @@ export const App: React.FC = () => {
               return [saved, ...prev];
             });
           }}
-          onDeleted={(projectId) => {
-            setProjects((prev) => prev.filter((p) => p.id !== projectId));
-          }}
+          onDeleted={(projectId) => handleProjectDeleted(projectId, user.id)}
           onStartChatInProject={(projectId) => {
             handleStartDraftChat(projectId);
           }}
@@ -3144,8 +3162,8 @@ export const App: React.FC = () => {
               <div className="modal-head"><h3>ビューアを開けませんでした</h3></div>
               <p role="status">チャットはそのまま使えます。画面を更新してから、ビューアを開き直してください。</p>
               <div className="row-actions">
-                <button type="button" className="btn btn-secondary" onClick={handleCloseViewer}>閉じる</button>
-                <button type="button" className="btn btn-primary" onClick={handleManualReloadUpdate}>今すぐ更新</button>
+                <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary" onClick={handleCloseViewer}>閉じる</ShellButton>
+                <ShellButton mobileVariant="primary" type="button" className="btn btn-primary" onClick={handleManualReloadUpdate}>今すぐ更新</ShellButton>
               </div>
             </ModalDialog>
           }

@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Locator } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -52,7 +53,28 @@ test('recent chats are easy to reach without pushing Projects out of view, and o
     await expect(sidebar.locator('.chat-item-main[aria-current="page"]')).toHaveCount(1);
     await expect(row(9)).not.toHaveAttribute('aria-current', /.+/);
 
-    const rename = sidebar.getByRole('button', { name: '「会話 8」の名前を変更', exact: true });
+    const editingRow = recent.locator('.chat-item').filter({ has: page.getByRole('button', { name: '会話 8', exact: true }) });
+    if (!hasTouch) {
+      // The modal takes focus and the pointer can leave the row. Compare with
+      // the pre-click button, not a zero rectangle measured after it disappears.
+      await editingRow.hover();
+      const more = editingRow.locator('button[data-sidebar-action="more"]');
+      const origin = await more.boundingBox();
+      expect(origin).not.toBeNull();
+      await more.click();
+      const panel = page.locator('dialog[open] .mobile-row-menu');
+      await expect(panel).toBeVisible();
+      await page.mouse.move(page.viewportSize()!.width - 20, 20);
+      await expect.poll(async () => {
+        const rect = await panel.boundingBox();
+        return Boolean(rect && rect.y >= origin!.y + origin!.height
+          && rect.y <= origin!.y + origin!.height + 9
+          && Math.abs(rect.x - origin!.x) <= 1);
+      }).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(panel).not.toBeVisible();
+    }
+    const rename = await sidebarAction(page, editingRow, '会話 8', 'rename');
     await act(rename);
     const editor = sidebar.getByRole('textbox', { name: '新しいチャット名', exact: true });
     await editor.fill('名前を更新した会話');
@@ -83,7 +105,8 @@ test('a chat becoming recent in another tab does not move the active title edito
     if (hasTouch) await page.getByRole('button', { name: 'メニューを開く', exact: true }).tap();
     const recent = page.getByRole('region', { name: '最近のチャット', exact: true });
     await expect(recent.locator('.chat-item-main')).toHaveText(['連絡事項 5','連絡事項 4','連絡事項 3','連絡事項 2']);
-    const rename = recent.getByRole('button', { name: '「連絡事項 2」の名前を変更', exact: true });
+    const editingRow = recent.locator('.chat-item').filter({ has: page.getByRole('button', { name: '連絡事項 2', exact: true }) });
+    const rename = await sidebarAction(page, editingRow, '連絡事項 2', 'rename');
     if (hasTouch) await rename.tap(); else await rename.click();
     const editor = recent.getByRole('textbox', { name: '新しいチャット名', exact: true });
     await editor.fill('見直し中の連絡事項');

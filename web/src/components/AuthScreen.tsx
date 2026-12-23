@@ -1,3 +1,5 @@
+import { SettingsField } from './mobile/SettingsChrome';
+import { AdaptiveAction, AdaptiveSegment, AdaptiveSegments } from './mobile/AdaptiveControls';
 import React, { useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type { AgyLoginFlowState, AgyProfile, SandboxStatus, UserPreferences, WebUser } from '../types';
@@ -70,8 +72,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         )}
 
         {!isInitialSetup && allowPublicSignup && (
-          <div className="segmented-tabs" role="tablist" aria-label="認証モード">
-            <button
+          <AdaptiveSegments className="segmented-tabs" role="tablist" aria-label="認証モード">
+            <AdaptiveSegment
               type="button"
               role="tab"
               aria-selected={mode === 'login'}
@@ -82,8 +84,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               }}
             >
               ログイン
-            </button>
-            <button
+            </AdaptiveSegment>
+            <AdaptiveSegment
               type="button"
               role="tab"
               aria-selected={mode === 'register'}
@@ -94,13 +96,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               }}
             >
               新規アカウント登録
-            </button>
-          </div>
+            </AdaptiveSegment>
+          </AdaptiveSegments>
         )}
 
         <form onSubmit={handleSubmit} className="stack-form">
-          <label className="field">
-            <span>ユーザー名（英数字・記号 _ . -）</span>
+          <SettingsField heading={<span>ユーザー名（英数字・記号 _ . -）</span>}>
             <input
               type="text"
               value={username}
@@ -111,11 +112,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               required
               minLength={2}
             />
-          </label>
+          </SettingsField>
 
           {mode === 'register' && (
-            <label className="field">
-              <span>表示名（任意）</span>
+            <SettingsField heading={<span>表示名（任意）</span>}>
               <input
                 type="text"
                 value={displayName}
@@ -123,11 +123,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 placeholder="例: Tomo"
                 autoComplete="name"
               />
-            </label>
+            </SettingsField>
           )}
 
-          <label className="field">
-            <span>パスワード{mode === 'register' ? '（6文字以上）' : ''}</span>
+          <SettingsField heading={<span>パスワード{mode === 'register' ? '（6文字以上）' : ''}</span>}>
             <input
               type="password"
               value={password}
@@ -137,7 +136,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               required
               minLength={mode === 'register' ? 6 : 1}
             />
-          </label>
+          </SettingsField>
 
           {error && (
             <div className="error-box" role="alert">
@@ -145,7 +144,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
           )}
 
-          <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+          <AdaptiveAction intent="primary" type="submit" className="btn btn-primary btn-block" disabled={busy}>
             {busy
               ? '処理中...'
               : isInitialSetup
@@ -153,7 +152,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 : mode === 'register'
                   ? 'アカウントを作成して次へ'
                   : 'ログイン'}
-          </button>
+          </AdaptiveAction>
         </form>
 
       </div>

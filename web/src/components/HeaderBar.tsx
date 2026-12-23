@@ -1,3 +1,4 @@
+import { ChatNavbar, ShellButton } from './mobile/MobileShell';
 import React, { useEffect, useRef, useState } from 'react';
 import type { WsConnectionStatus } from '../api/ws';
 import type {
@@ -5,7 +6,7 @@ import type {
   ChatRecord,
   QuotaSnapshotRecord,
 } from '../types';
-import { ComposeIcon, GaugeIcon, SidebarPanelIcon } from './Icons';
+import { ChevronIcon, ComposeIcon, GaugeIcon, SidebarPanelIcon } from './Icons';
 import { ContextUsageIndicator } from './ContextUsageIndicator';
 import { QuotaPopover } from './QuotaPopover';
 import { quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
@@ -19,6 +20,7 @@ interface HeaderBarProps {
   quotaRefreshing: boolean;
   quotaError?: string | null;
   wsStatus: WsConnectionStatus;
+  onBackProject?: () => void;
   onOpenSidebar: () => void;
   onNewChat: () => void;
   contextUsage?: { used: number; size: number } | null;
@@ -36,6 +38,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   quotaError,
   wsStatus,
   onOpenSidebar,
+  onBackProject,
   onNewChat,
   contextUsage,
   onRefreshQuota,
@@ -91,9 +94,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
     : wsStatus === 'synchronizing' ? '同期中…' : '接続中…';
 
   return (
-    <header className="header-bar">
+    <ChatNavbar left={
       <div className="header-left">
-        <button
+        {onBackProject ? <ShellButton type="button" className="circle-icon-btn project-back-trigger" onClick={onBackProject}
+          aria-label="プロジェクトに戻る"><ChevronIcon dir="left" size={20}/></ShellButton> : <ShellButton
           type="button"
           className="circle-icon-btn mobile-only"
           onClick={onOpenSidebar}
@@ -102,13 +106,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           title="サイドバーを開く"
         >
           <SidebarPanelIcon size={19} />
-        </button>
+        </ShellButton>}
 
         {activeChat && (
           <div className="header-title-fallback truncate hide-xs">{activeChat.title}</div>
         )}
       </div>
 
+    } center={
       <div className="header-center">
         {wsStatus !== 'connected' && (
           <span className="sync-badge warn" role="status" title={`リアルタイム: ${syncText}`}>
@@ -117,7 +122,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
         )}
 
         <div className="quota-anchor" ref={quotaAnchorRef}>
-          <button
+          <ShellButton
             type="button"
             ref={quotaTriggerRef}
             className={`pill-btn ${quotaOpen ? 'active' : ''}`}
@@ -146,7 +151,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
                 />
               </span>
             )}
-          </button>
+          </ShellButton>
 
           {quotaOpen && (
             <QuotaPopover
@@ -163,9 +168,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
         </div>
       </div>
 
+    } right={
       <div className="header-right">
         <ContextUsageIndicator key={activeChat?.id ?? 'new-chat'} usage={contextUsage} />
-        <button
+        <ShellButton
           type="button"
           className="circle-icon-btn"
           onClick={onNewChat}
@@ -173,8 +179,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           title="新しいチャットを開始"
         >
           <ComposeIcon size={17} />
-        </button>
+        </ShellButton>
       </div>
-    </header>
+    } />
   );
 });

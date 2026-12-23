@@ -9,7 +9,7 @@
 AGY-ChatUI は **Antigravity（`agy acp`）本来の挙動を一切独自制御しない透過的 ChatUI** である。
 
 - **ネイティブ ACP の忠実な透過**: プロンプト注入、応答本文改変、独自タイマーによるターン制御・強制終了・推測昇格を行わない。インタラクティブ UI の仕様提供は Antigravity ネイティブの Global Rules（`.gemini/config/rules/agy-chatui-ui.md`, `trigger: always_on`）に委任する。
-- **PR #41 の一時的な互換例外**: 利用中の `agy` を更新し、MCP の承認設定をネイティブで扱えることを確認するまでは、分離した互換処理を維持する。ネイティブの `settings.json` にある既知の MCP ルールだけを参照し、ACP が提示した実在の選択肢だけを返す。設定を書き換えず、判断できない要求は通常どおり利用者へ渡す。他の判断・実行に用途を広げない。
+- **MCP の承認**: `agy acp` が `settings.json` の許可ルールを評価する。ChatUI は ACP が発行した承認要求を利用者に渡し、選択結果を返す。Windows の `agy acp` 1.6.3 で、許可・確認・拒否の動作を実測した。
 - **テレメトリ無効化の徹底**: ChatUI 管理の `agy acp` 起動時は常に `--disable-telemetry` を付与する（`server/src/acp/client-manager.ts`）。
 - **明確な責務境界**: ChatUI はマルチユーザー隔離、リソース上限付きキューイング（`ExecutionScheduler` / `ResourceGovernor`）、ユーザー設定済み権限応答、永続化・同期、UI 描画・トランスポートのみを担当する。
 
@@ -20,7 +20,7 @@ AGY-ChatUI は **Antigravity（`agy acp`）本来の挙動を一切独自制御�
 ```text
 Browser (React + Vite, React.lazy コード分割)
  ├─ ChatView / MarkdownContent ──▶ shared/rich-declarative-parser.ts
- │                                 └─ shared-ui (RichInlineBlock, RichStateStore, RichRenderer,
+ │                                 └─ shared-ui (RichInlineBlock, RichStateStore, V1DocumentSurface → OpenUiSurface → OpenUI Renderer,
  │                                               RichChartRenderer, NodeEdgeDiagram, SvgSceneRenderer,
  │                                               PdfCanvasCore, SourceEditor, PinModeToolbar, SpatialPinOverlay)
  └─ ArtifactWorkspace (共通シェル: WorkspaceShell, UnifiedViewerZoomShell,

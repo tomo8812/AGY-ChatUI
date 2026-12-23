@@ -1,0 +1,59 @@
+/* Use the same shell action for both controls, in reading/tab order. */
+#main-sidebar > .sidebar-top {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+#main-sidebar > .sidebar-top > .circle-icon-btn,
+.sidebar-reopen-rail > .sidebar-desktop-reopen {
+  flex: none;
+  inline-size: 40px;
+  block-size: 40px;
+  min-inline-size: 40px;
+  min-block-size: 40px;
+  margin: 0;
+  padding: 0;
+  align-self: center;
+}
+html[data-layout-mode="mobile"] #main-sidebar > .sidebar-top > .circle-icon-btn {
+  inline-size: 44px;
+  block-size: 44px;
+}
+#main-sidebar[hidden] { display:none }
+.sidebar-reopen-rail {
+  flex: none;
+  padding: 14px 4px 0;
+  background: transparent;
+}
+/* Nest only project members, not the containing project or the main archive. */
+.sidebar-project-group { min-inline-size: 0; }
+.sidebar-project-chats {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  padding-inline-start: 1em;
+}
+.sidebar-project-chats[hidden] { display:none }
+.sidebar-project-empty {
+  padding: .35em .5em;
+  color: var(--text-secondary);
+  font-size: .875em;
+}
+.project-history-home {
+  flex: 1; min-block-size: 0; display: flex; flex-direction: column;
+  color: var(--text-primary); background: var(--bg-canvas);
+}
+.project-home-title {display:flex; align-items:center; gap:.4em; font-size:1.1rem; margin:0}
+.project-history-home > nav {display:flex; gap:.5em; padding:.5em 1em}
+.project-home-actions { position: relative; }
+.project-home-actions summary { cursor:pointer; list-style:none; text-align:center; min-width:40px }
+.project-home-actions[open] > div {
+  position:absolute; z-index:3; inset-inline-end:0; min-inline-size:9em; display:grid;
+  background:var(--bg-surface); border:1px solid var(--border); border-radius:.6em; padding:.25em;
+}
+.project-home-content {overflow:auto; flex:1; margin-inline:1em}
+.project-home-content .chat-item {display:flex; align-items:flex-start; flex-direction:column; inline-size:100%}
+.project-home-content .chat-item small {color:var(--text-secondary); max-inline-size:100%}
+.main-pane > .content-stage[hidden] {display:none}

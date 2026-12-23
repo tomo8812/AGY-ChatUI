@@ -517,15 +517,22 @@ describe('ACP transparency & Reactive Wakeup behavior (Issue #2)', () => {
     alice.closeWs();
   });
 
-  it('[B01] forwards only native permission choices without rewriting settings', async () => {
-    const srv = await createTestServer();
+  it('[B01] forwards native permission requests even when the settings allow the MCP tool', async () => {
+    const srv = await createTestServer({ allowPrivateMcpUrls: true });
     cleanups.push(srv.cleanup);
     const { client: alice, userId } = await registerAndSeedAgy(srv, 'native_permission');
     await alice.connectWs();
+    const { status } = await alice.request('POST', '/api/mcp/servers', {
+      name: 'known_mcp',
+      scope: 'shared',
+      transport: 'http',
+      url: 'http://127.0.0.1:4999/mcp',
+    });
+    expect(status).toBe(201);
     const { data: { chat } } = await alice.request<{ chat: { id: string } }>('POST', '/api/chats', {});
     const settingsPath = path.join(srv.ctx.db.getAgyProfile(userId)!.profileDir, '.gemini', 'antigravity-cli', 'settings.json');
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify({ permissions: { allow: ['mcp(another/server)'], ask: ['mcp(known_mcp/safe_fetch)'] } }, null, 2));
+    fs.writeFileSync(settingsPath, JSON.stringify({ permissions: { allow: ['mcp(known_mcp/safe_fetch)'] } }, null, 2));
     const settingsBefore = fs.readFileSync(settingsPath);
     const sent = await alice.request<{ run: { id: string } }>('POST', `/api/chats/${chat.id}/messages`, {
       text: '[MCP_PERMISSION] [NATIVE_ALWAYS]',

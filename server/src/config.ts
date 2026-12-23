@@ -2,6 +2,8 @@ import path from 'node:path';
 import { resolveCanonicalAgyBin } from './acp/env-isolation.js';
 import { resolvePackageVersion } from './version.js';
 
+export const packagedWebDistDir = path.resolve(import.meta.dirname, '..', '..', 'web', 'dist');
+
 export type SandboxMode = 'auto' | 'strict' | 'off';
 
 export interface AppConfig {
@@ -116,7 +118,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     builtinSkillsDir: path.resolve(process.env.BUILTIN_SKILLS_DIR ?? path.join(repoRoot, 'builtin-skills')),
     docRuntimeDir: path.resolve(process.env.DOC_RUNTIME_DIR ?? '/opt/agy-doc-runtime'),
     dbPath: path.resolve(process.env.DB_PATH ?? path.join(dataRoot, 'antigravity-chat.db')),
-    webDistDir: path.resolve(process.env.WEB_DIST_DIR ?? path.join(repoRoot, 'web', 'dist')),
+    webDistDir: path.resolve(process.env.WEB_DIST_DIR ?? packagedWebDistDir),
     agyBin: process.env.AGY_BIN ?? 'agy',
     agyMode,
     mockAgentPath: path.resolve(

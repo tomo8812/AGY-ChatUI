@@ -1,6 +1,10 @@
+import { Sheet } from 'konsta/react';
+import { useMobileLayout } from './mobile/MobileKonsta';
+import { ShellButton } from './mobile/MobileShell';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AcpSelectOption } from '../types';
+import { hasModelName, modelDisplayLabels } from '../../../shared/model-label';
 import { CheckIcon, ChevronIcon } from './Icons';
 import './account-controls.css';
 
@@ -47,20 +51,6 @@ export function formatEffortLabel(opt: AcpSelectOption | undefined, fallbackValu
   return opt.name;
 }
 
-function useIsDesktop(): boolean {
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth > 860 : true
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 861px)');
-    const update = () => setIsDesktop(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, []);
-  return isDesktop;
-}
-
 export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   options,
   value,
@@ -85,7 +75,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   const changeInFlight = useRef(false);
   const [pcAnchorStyle, setPcAnchorStyle] = useState<React.CSSProperties>({});
 
-  const isDesktop = useIsDesktop();
+  const isDesktop = !useMobileLayout();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
@@ -96,21 +86,13 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
   const dragHasMovedRef = useRef(false);
 
   const safeOptions = options ?? [];
-  const safeModelOptions = modelOptions ?? [];
+  const safeModelOptions = (modelOptions ?? []).filter(hasModelName);
   const canSwitchModel = safeModelOptions.length > 0 && Boolean(onChangeModel);
   const hasEffortOptions = safeOptions.length > 0;
 
-  const selectedModelOpt = safeModelOptions.find((option) => option.value === selectedModelId);
-  // Preserve native option identities. Only the compact trigger drops the provider prefix.
-  const modelName = modelIsSavedOnly ? '' : selectedModelOpt?.name || selectedModelId;
-  const providerlessName = modelName.replace(/^gemini[\s_-]+/i, '');
-  // The CLI advertises Hydrogen; honor the chosen Hydragen spelling only
-  // in the compact composer label. The native picker name and ID are unchanged.
-  const hydragenLabel = /^(?:gemini[\s_-]*)?4[\s_\u200b-]*(hydrag(?:en|on)|hydrogen)(?=$|[^\p{L}\p{N}])(.*)$/iu
-    .exec(providerlessName.trim());
-  const shortName = hydragenLabel
-    ? `4 ${hydragenLabel[1].toLowerCase() === 'hydragon' ? 'Hydragon' : 'Hydragen'}${hydragenLabel[2]}`
-    : providerlessName.replace(/^(\d+)[\s_-]+(?=[a-z])/i, '$1');
+  const { name: modelName, compact: shortName } = modelDisplayLabels(
+    safeModelOptions, modelIsSavedOnly ? '' : selectedModelId,
+  );
   const waiting = loading && (!modelName || !optionsModelId);
 
   const foundIndex = safeOptions.findIndex((option) => option.value === value);
@@ -359,7 +341,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
     if (committedIndex < 0) return (
       <div className="effort-model-list" role="group" aria-label="利用できる推論レベル">
         {safeOptions.map(opt => (
-          <button
+          <ShellButton
             type="button"
             className="effort-model-item"
             key={opt.value}
@@ -370,7 +352,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               <span className="effort-model-name">{formatEffortLabel(opt, opt.value)}</span>
               {opt.description && <span className="effort-choice-description">{opt.description}</span>}
             </span>
-          </button>
+          </ShellButton>
         ))}
       </div>
     );
@@ -466,7 +448,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
           const isSelected = !waiting && !modelIsSavedOnly && opt.value === selectedModelId;
           const isApplying = pendingChange?.kind === 'model' && pendingChange.target === opt.value;
           return (
-            <button
+            <ShellButton
               key={opt.value}
               type="button"
               role="option"
@@ -482,6 +464,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
             >
               <span className="effort-choice-copy">
                 <span className="effort-model-name">{opt.name}</span>
+                {opt.group?.name && <span className="effort-choice-description">{opt.group.name}</span>}
                 {opt.description && <span className="effort-choice-description">{opt.description}</span>}
               </span>
               <span className="effort-model-check">
@@ -489,7 +472,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                   ? <span className="owui-tool-spinner" aria-hidden="true" />
                   : isSelected ? <CheckIcon size={15} aria-hidden="true" /> : null}
               </span>
-            </button>
+            </ShellButton>
           );
         })}
       </div>
@@ -531,7 +514,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                 {activeView === 'effort' ? (
                   <div key="effort" className="effort-pc-content effort-view-anim">
                     {scope}
-                    <button
+                    <ShellButton
                       type="button"
                       className={`effort-level-switch-btn ${canSwitchModel ? 'clickable' : ''}`}
                       onClick={() => {
@@ -542,7 +525,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                     >
                       <span className="effort-level-text">{headerText}</span>
                       {canSwitchModel && <ChevronIcon size={13} dir="right" className="effort-level-chevron" />}
-                    </button>
+                    </ShellButton>
                     {effortLabel}
                     {renderSlider()}
                     {errorNotice}
@@ -558,16 +541,9 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
               </div>
             </div>
           ) : (
-            <div
-              className="effort-overlay-backdrop"
-              role="presentation"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) dismiss();
-              }}
-            >
-              <div
+            <Sheet opened onBackdropClick={dismiss}
                 ref={panelRef}
-                className="effort-overlay-stage"
+                className="agy-effort-sheet"
                 role="dialog"
                 aria-modal="true"
                 tabIndex={-1}
@@ -577,7 +553,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                 {activeView === 'effort' ? (
                   <div key="effort" className="effort-mobile-effort-view effort-view-anim">
                     {scope}
-                    <button
+                    <ShellButton
                       type="button"
                       className={`effort-overlay-label-row effort-level-switch-btn ${canSwitchModel ? 'clickable' : ''}`}
                       onClick={() => {
@@ -587,7 +563,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                     >
                       <span className="effort-overlay-label">{headerText}</span>
                       {canSwitchModel && <ChevronIcon size={15} dir="right" className="effort-level-chevron" />}
-                    </button>
+                    </ShellButton>
 
                     {effortLabel}
                     {renderSlider()}
@@ -598,27 +574,26 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
                     {errorNotice}
                   </div>
                 ) : (
-                  <div key="model" className="effort-mobile-model-card effort-view-anim">
+                  <div key="model" className="effort-view-anim">
                     {scope}
                     {modelStatus}
                     {hasEffortOptions && (
                       <div className="effort-mobile-model-head">
-                        <button
+                        <ShellButton
                           type="button"
                           className="effort-mobile-back-btn"
                           onClick={() => setView('effort')}
                         >
                           <ChevronIcon size={14} dir="left" />
                           <span>{headerText}</span>
-                        </button>
+                        </ShellButton>
                       </div>
                     )}
                     {renderModelList()}
                     {errorNotice}
                   </div>
                 )}
-              </div>
-            </div>
+            </Sheet>
           ),
           document.body
         )
@@ -626,7 +601,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
 
   return (
     <>
-      <button
+      <ShellButton
         ref={triggerRef}
         onPointerDown={event => {
           // On WebKit, losing textarea focus on press would collapse the
@@ -657,7 +632,7 @@ export const EffortBar: React.FC<EffortBarProps> = React.memo(({
             {canOpen && <ChevronIcon size={12} dir={open ? 'up' : 'down'} className="effort-level-chevron" />}
           </>
         )}
-      </button>
+      </ShellButton>
 
       {overlayNode}
     </>

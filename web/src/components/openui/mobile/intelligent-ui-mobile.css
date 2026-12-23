@@ -1,0 +1,8 @@
+.agy-openui-desktop-pass-through { display: contents; }
+.agy-openui-ios { min-inline-size: 0; }
+/* Keep the chat surface transparent; Konsta owns the controls' iOS theme. */
+.agy-openui-ios.dark { color: inherit; background: transparent; }
+.agy-openui-ios .agy-openui-ios-button,
+.agy-openui-ios .agy-openui-ios-segment { max-inline-size: 100%; }
+.agy-openui-ios [data-layout="block"] { inline-size: 100%; }
+.agy-openui-ios .agy-openui-ios-segment { overflow-x: auto; }

@@ -1,0 +1,3000 @@
+/* Generated from Konsta 5.6.0 (MIT) and Tailwind CSS; do not edit directly. */
+:where(.agy-openui-ios, .agy-openui-ios [data-openui-intelligent-mode]){
+  --agy-oiu-color-border: var(--openui-intelligent-border, color-mix(in srgb, var(--openui-intelligent-ink, var(--openui-text-neutral-primary, oklch(0.097 0 0))) 8%, transparent));
+  --agy-oiu-color-border-strong: var(--openui-intelligent-border-strong, color-mix(in srgb, var(--openui-intelligent-ink, var(--openui-text-neutral-primary, oklch(0.097 0 0))) 10%, transparent));
+  --agy-oiu-color-canvas: var(--openui-intelligent-canvas, var(--openui-foreground, oklch(0.994 0 89.876)));
+  --agy-oiu-color-surface: var(--openui-intelligent-surface, color-mix(in srgb, var(--openui-intelligent-ink, var(--openui-text-neutral-primary, oklch(0.097 0 0))) 4%, transparent));
+  --agy-oiu-color-ink: var(--openui-intelligent-ink, var(--openui-text-neutral-primary, oklch(0.097 0 0)));
+  --agy-oiu-color-muted: var(--openui-intelligent-muted, var(--openui-text-neutral-secondary, oklch(0.097 0 0 / 0.6)));
+  --agy-oiu-color-faint: var(--openui-intelligent-faint, var(--openui-text-neutral-secondary, oklch(0.097 0 0 / 0.6)));
+  --agy-oiu-color-success: var(--openui-intelligent-success, var(--openui-text-success-primary, oklch(0.448 0.108 151.328)));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile]) button.k-button){
+  border: 0 solid;
+}
+/*! tailwindcss v4.1.11 | MIT License | https://tailwindcss.com */
+@layer properties;
+:is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+  --color-red-500: oklch(63.7% 0.237 25.331);
+  --color-black: #000;
+  --color-white: #fff;
+  --spacing: 0.25rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: calc(1 / 0.75);
+  --text-sm: 0.875rem;
+  --text-sm--line-height: calc(1.25 / 0.875);
+  --text-base: 1rem;
+  --text-base--line-height: calc(1.5 / 1);
+  --text-xl: 1.25rem;
+  --text-xl--line-height: calc(1.75 / 1.25);
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --leading-tight: 1.25;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.5rem;
+  --radius-4xl: 2rem;
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --blur-lg: 16px;
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  --font-ios: -apple-system, SF Pro Text, SF UI Text, system-ui, Helvetica Neue,
+    Helvetica, Arial, sans-serif;
+  --font-material: Roboto, system-ui, Noto, Helvetica, Arial, sans-serif;
+  --text-2xs: 0.625rem;
+  --transition-ios-range-thumb: transform, translate, scale, opacity, rotate, background-color, box-shadow;
+  --ease-material-in: cubic-bezier(0, 0.8, 0.34, 1);
+  --transition-transform-opacity: transform, translate, scale, opacity, rotate;
+  --color-primary: var(--k-color-primary);
+  --color-md-light-primary: var(--k-color-md-light-primary);
+  --color-md-light-on-primary: var(--k-color-md-light-on-primary);
+  --color-md-light-secondary-container: var(
+    --k-color-md-light-secondary-container
+  );
+  --color-md-light-on-secondary-container: var(
+    --k-color-md-light-on-secondary-container
+  );
+  --color-md-light-surface: var(--k-color-md-light-surface);
+  --color-md-light-on-surface: var(--k-color-md-light-on-surface);
+  --color-md-light-surface-variant: var(--k-color-md-light-surface-variant);
+  --color-md-light-on-surface-variant: var(
+    --k-color-md-light-on-surface-variant
+  );
+  --color-md-light-outline: var(--k-color-md-light-outline);
+  --color-md-light-surface-1: var(--k-color-md-light-surface-1);
+  --color-md-light-surface-2: var(--k-color-md-light-surface-2);
+  --color-md-light-surface-3: var(--k-color-md-light-surface-3);
+  --color-md-dark-primary: var(--k-color-md-dark-primary);
+  --color-md-dark-on-primary: var(--k-color-md-dark-on-primary);
+  --color-md-dark-secondary-container: var(
+    --k-color-md-dark-secondary-container
+  );
+  --color-md-dark-on-secondary-container: var(
+    --k-color-md-dark-on-secondary-container
+  );
+  --color-md-dark-surface: var(--k-color-md-dark-surface);
+  --color-md-dark-on-surface: var(--k-color-md-dark-on-surface);
+  --color-md-dark-surface-variant: var(--k-color-md-dark-surface-variant);
+  --color-md-dark-on-surface-variant: var(--k-color-md-dark-on-surface-variant);
+  --color-md-dark-outline: var(--k-color-md-dark-outline);
+  --color-md-dark-surface-1: var(--k-color-md-dark-surface-1);
+  --color-md-dark-surface-2: var(--k-color-md-dark-surface-2);
+  --color-md-dark-surface-3: var(--k-color-md-dark-surface-3);
+  --color-ios-light-surface: #efeff4;
+  --color-ios-light-surface-1: #fff;
+  --color-ios-light-surface-1-shade: #f1f1f5;
+  --color-ios-dark-surface: #000;
+  --color-ios-dark-surface-1: #1c1c1d;
+  --color-ios-dark-surface-1-tint: #444447;
+  --color-ios-light-surface-variant: #f4f4f4;
+  --color-ios-dark-surface-variant: #232323;
+  --color-ios-primary-shade: var(--k-color-ios-primary-shade);
+  --color-ios-hover-highlight: rgba(255, 255, 255, 0.5);
+  --color-ios-light-glass: rgba(255, 255, 255, 0.75);
+  --color-ios-dark-glass: rgba(50, 50, 50, 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pointer-events-auto), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pointer-events-auto {
+  pointer-events: auto;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pointer-events-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pointer-events-none {
+  pointer-events: none;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.invisible), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .invisible {
+  visibility: hidden;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.sr-only), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.absolute), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .absolute {
+  position: absolute;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.fixed), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .fixed {
+  position: fixed;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.relative), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .relative {
+  position: relative;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.sticky), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .sticky {
+  position: sticky;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.inset-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .inset-0 {
+  inset: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.inset-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .inset-1 {
+  inset: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.start-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .start-0 {
+  inset-inline-start: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.start-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .start-0\.5 {
+  inset-inline-start: calc(var(--spacing) * 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.start-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .start-1 {
+  inset-inline-start: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-end-1\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-end-1\.5 {
+  inset-inline-end: calc(var(--spacing) * -1.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.end-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .end-0 {
+  inset-inline-end: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.hairline-t), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .hairline-t {
+  &::before {
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 1px;
+    transform-origin: center top;
+    transform: scaleY(calc(1 / var(--k-device-pixel-ratio, 1)));
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-top-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-top-0\.5 {
+  top: calc(var(--spacing) * -0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-top-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-top-1 {
+  top: calc(var(--spacing) * -1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-top-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-top-2 {
+  top: calc(var(--spacing) * -2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-top-4\.75), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-top-4\.75 {
+  top: calc(var(--spacing) * -4.75);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.top-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .top-0 {
+  top: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.top-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .top-0\.5 {
+  top: calc(var(--spacing) * 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.top-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .top-1 {
+  top: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.top-1\/2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .top-1\/2 {
+  top: calc(1/2 * 100%);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.top-4\.75), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .top-4\.75 {
+  top: calc(var(--spacing) * 4.75);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.top-full), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .top-full {
+  top: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.top-safe-15), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .top-safe-15 {
+  top: calc(var(--k-safe-area-top) + var(--spacing) * 15);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.top-safe-16), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .top-safe-16 {
+  top: calc(var(--k-safe-area-top) + var(--spacing) * 16);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.right-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .right-0 {
+  right: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.right-1\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .right-1\.5 {
+  right: calc(var(--spacing) * 1.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.right-full), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .right-full {
+  right: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.right-safe), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .right-safe {
+  right: var(--k-safe-area-right);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.hairline-b), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .hairline-b {
+  &::after {
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 1px;
+    transform-origin: center bottom;
+    transform: scaleY(calc(1 / var(--k-device-pixel-ratio, 1)));
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bottom-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bottom-0 {
+  bottom: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bottom-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bottom-0\.5 {
+  bottom: calc(var(--spacing) * 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bottom-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bottom-1 {
+  bottom: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bottom-full), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bottom-full {
+  bottom: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-left-4\.75), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-left-4\.75 {
+  left: calc(var(--spacing) * -4.75);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.left-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .left-0 {
+  left: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.left-1\/2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .left-1\/2 {
+  left: calc(1/2 * 100%);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.left-4\.75), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .left-4\.75 {
+  left: calc(var(--spacing) * 4.75);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.left-full), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .left-full {
+  left: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.left-safe), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .left-safe {
+  left: var(--k-safe-area-left);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-z-10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-z-10 {
+  z-index: calc(10 * -1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.z-10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .z-10 {
+  z-index: 10;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.z-20), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .z-20 {
+  z-index: 20;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.z-40), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .z-40 {
+  z-index: 40;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.z-50), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .z-50 {
+  z-index: 50;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-m-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-m-0\.5 {
+  margin: calc(var(--spacing) * -0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-m-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-m-1 {
+  margin: calc(var(--spacing) * -1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.m-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .m-0 {
+  margin: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mx-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mx-1 {
+  margin-inline: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.my-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .my-4 {
+  margin-block: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.my-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .my-8 {
+  margin-block: calc(var(--spacing) * 8);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.\!ms-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .\!ms-0 {
+  margin-inline-start: calc(var(--spacing) * 0) !important;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ms-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ms-2 {
+  margin-inline-start: calc(var(--spacing) * 2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ms-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ms-3 {
+  margin-inline-start: calc(var(--spacing) * 3);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ms-auto), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ms-auto {
+  margin-inline-start: auto;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.me-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .me-1 {
+  margin-inline-end: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.me-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .me-2 {
+  margin-inline-end: calc(var(--spacing) * 2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.me-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .me-3 {
+  margin-inline-end: calc(var(--spacing) * 3);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.me-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .me-4 {
+  margin-inline-end: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-mt-2\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-mt-2\.5 {
+  margin-top: calc(var(--spacing) * -2.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-mt-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-mt-3 {
+  margin-top: calc(var(--spacing) * -3);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-mt-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-mt-4 {
+  margin-top: calc(var(--spacing) * -4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-mt-5\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-mt-5\.5 {
+  margin-top: calc(var(--spacing) * -5.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-mt-6), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-mt-6 {
+  margin-top: calc(var(--spacing) * -6);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-mt-px), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-mt-px {
+  margin-top: -1px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mt-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mt-0\.5 {
+  margin-top: calc(var(--spacing) * 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mt-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mt-1 {
+  margin-top: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mt-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mt-8 {
+  margin-top: calc(var(--spacing) * 8);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mx-safe-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mx-safe-4 {
+  margin-left: calc(var(--k-safe-area-left) + var(--spacing) * 4);
+  margin-right: calc( var(--k-safe-area-right) + var(--spacing) * 4 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mr-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mr-4 {
+  margin-right: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mr-safe-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mr-safe-2 {
+  margin-right: calc( var(--k-safe-area-right) + var(--spacing) * 2 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mr-safe-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mr-safe-4 {
+  margin-right: calc( var(--k-safe-area-right) + var(--spacing) * 4 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-mb-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-mb-2 {
+  margin-bottom: calc(var(--spacing) * -2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-mb-2\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-mb-2\.5 {
+  margin-bottom: calc(var(--spacing) * -2.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-mb-6), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-mb-6 {
+  margin-bottom: calc(var(--spacing) * -6);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mb-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mb-0\.5 {
+  margin-bottom: calc(var(--spacing) * 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mb-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mb-8 {
+  margin-bottom: calc(var(--spacing) * 8);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ml-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ml-4 {
+  margin-left: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ml-10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ml-10 {
+  margin-left: calc(var(--spacing) * 10);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ml-safe-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ml-safe-2 {
+  margin-left: calc(var(--k-safe-area-left) + var(--spacing) * 2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ml-safe-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ml-safe-4 {
+  margin-left: calc(var(--k-safe-area-left) + var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.box-border), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .box-border {
+  box-sizing: border-box;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.line-clamp-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .line-clamp-2 {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.last-child-hairline-b-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .last-child-hairline-b-none {
+  > *:last-child {
+    &::after {
+      display: none;
+    }
+    :not(.hairline-b)::after {
+      display: none;
+    }
+    > * > *::after {
+      display: none;
+    }
+    > *::after {
+      display: none;
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.block), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .block {
+  display: block;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.contents), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .contents {
+  display: contents;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.flex), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .flex {
+  display: flex;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.hidden), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .hidden {
+  display: none;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.inline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .inline {
+  display: inline;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.inline-block), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .inline-block {
+  display: inline-block;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.inline-flex), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .inline-flex {
+  display: inline-flex;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.table), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .table {
+  display: table;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.aspect-square), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .aspect-square {
+  aspect-ratio: 1 / 1;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-0\.5 {
+  height: calc(var(--spacing) * 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-0\.25), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-0\.25 {
+  height: calc(var(--spacing) * 0.25);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-1 {
+  height: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-1\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-1\.5 {
+  height: calc(var(--spacing) * 1.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-3 {
+  height: calc(var(--spacing) * 3);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-3\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-3\.5 {
+  height: calc(var(--spacing) * 3.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-4 {
+  height: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-4\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-4\.5 {
+  height: calc(var(--spacing) * 4.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-5 {
+  height: calc(var(--spacing) * 5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-5\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-5\.5 {
+  height: calc(var(--spacing) * 5.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-6), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-6 {
+  height: calc(var(--spacing) * 6);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-6\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-6\.5 {
+  height: calc(var(--spacing) * 6.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-7), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-7 {
+  height: calc(var(--spacing) * 7);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-8 {
+  height: calc(var(--spacing) * 8);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-8\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-8\.5 {
+  height: calc(var(--spacing) * 8.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-10 {
+  height: calc(var(--spacing) * 10);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-11), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-11 {
+  height: calc(var(--spacing) * 11);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-12), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-12 {
+  height: calc(var(--spacing) * 12);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-13), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-13 {
+  height: calc(var(--spacing) * 13);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-14), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-14 {
+  height: calc(var(--spacing) * 14);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-16), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-16 {
+  height: calc(var(--spacing) * 16);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-20), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-20 {
+  height: calc(var(--spacing) * 20);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-\[5\.5rem\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-\[5\.5rem\] {
+  height: 5.5rem;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-\[calc\(max\(16px\,var\(--k-safe-area-top\)\)_\+_44px_\+70px_\+_16px\)\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-\[calc\(max\(16px\,var\(--k-safe-area-top\)\)_\+_44px_\+70px_\+_16px\)\] {
+  height: calc(max(16px, var(--k-safe-area-top)) + 44px + 70px + 16px);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-\[calc\(max\(16px\,var\(--k-safe-area-top\)\)_\+_44px_\+_16px\)\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-\[calc\(max\(16px\,var\(--k-safe-area-top\)\)_\+_44px_\+_16px\)\] {
+  height: calc(max(16px, var(--k-safe-area-top)) + 44px + 16px);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-\[calc\(var\(--k-safe-area-bottom\)_\+16px_\+_48px_\+_16px\)\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-\[calc\(var\(--k-safe-area-bottom\)_\+16px_\+_48px_\+_16px\)\] {
+  height: calc(var(--k-safe-area-bottom) + 16px + 48px + 16px);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-\[calc\(var\(--k-safe-area-bottom\)_\+16px_\+_64px_\+_16px\)\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-\[calc\(var\(--k-safe-area-bottom\)_\+16px_\+_64px_\+_16px\)\] {
+  height: calc(var(--k-safe-area-bottom) + 16px + 64px + 16px);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-full), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-full {
+  height: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.h-px), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .h-px {
+  height: 1px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.max-h-12), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .max-h-12 {
+  max-height: calc(var(--spacing) * 12);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.min-h-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .min-h-4 {
+  min-height: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.min-h-5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .min-h-5 {
+  min-height: calc(var(--spacing) * 5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.min-h-7), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .min-h-7 {
+  min-height: calc(var(--spacing) * 7);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.min-h-\[3\.5rem\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .min-h-\[3\.5rem\] {
+  min-height: 3.5rem;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.min-h-\[56px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .min-h-\[56px\] {
+  min-height: 56px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-1 {
+  width: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-3 {
+  width: calc(var(--spacing) * 3);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-3\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-3\.5 {
+  width: calc(var(--spacing) * 3.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-3\/4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-3\/4 {
+  width: calc(3/4 * 100%);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-4 {
+  width: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-4\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-4\.5 {
+  width: calc(var(--spacing) * 4.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-5 {
+  width: calc(var(--spacing) * 5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-5\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-5\.5 {
+  width: calc(var(--spacing) * 5.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-6), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-6 {
+  width: calc(var(--spacing) * 6);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-6\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-6\.5 {
+  width: calc(var(--spacing) * 6.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-7), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-7 {
+  width: calc(var(--spacing) * 7);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-8 {
+  width: calc(var(--spacing) * 8);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-9\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-9\.5 {
+  width: calc(var(--spacing) * 9.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-13), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-13 {
+  width: calc(var(--spacing) * 13);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-16), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-16 {
+  width: calc(var(--spacing) * 16);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-60), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-60 {
+  width: calc(var(--spacing) * 60);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-auto), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-auto {
+  width: auto;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-full), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-full {
+  width: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.w-px), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .w-px {
+  width: 1px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.max-w-\[66\%\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .max-w-\[66\%\] {
+  max-width: 66%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.max-w-full), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .max-w-full {
+  max-width: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.min-w-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .min-w-4 {
+  min-width: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.min-w-5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .min-w-5 {
+  min-width: calc(var(--spacing) * 5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.shrink), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .shrink {
+  flex-shrink: 1;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.shrink-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .shrink-0 {
+  flex-shrink: 0;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-collapse), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-collapse {
+  border-collapse: collapse;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.origin-bottom), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .origin-bottom {
+  transform-origin: bottom;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.origin-bottom-left), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .origin-bottom-left {
+  transform-origin: bottom left;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.origin-bottom-right), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .origin-bottom-right {
+  transform-origin: bottom right;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.origin-left), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .origin-left {
+  transform-origin: left;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.origin-right), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .origin-right {
+  transform-origin: right;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.origin-top-left), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .origin-top-left {
+  transform-origin: top left;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.origin-top-right), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .origin-top-right {
+  transform-origin: top right;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-translate-x-1\/2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-translate-x-1\/2 {
+  --agy-oiu-tw-translate-x: calc(calc(1/2 * 100%) * -1);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.translate-x-5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .translate-x-5 {
+  --agy-oiu-tw-translate-x: calc(var(--spacing) * 5);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.translate-x-5\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .translate-x-5\.5 {
+  --agy-oiu-tw-translate-x: calc(var(--spacing) * 5.5);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.translate-x-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .translate-x-8 {
+  --agy-oiu-tw-translate-x: calc(var(--spacing) * 8);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.translate-x-10\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .translate-x-10\.5 {
+  --agy-oiu-tw-translate-x: calc(var(--spacing) * 10.5);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-translate-y-1\/2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-translate-y-1\/2 {
+  --agy-oiu-tw-translate-y: calc(calc(1/2 * 100%) * -1);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-translate-y-20), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-translate-y-20 {
+  --agy-oiu-tw-translate-y: calc(var(--spacing) * -20);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.-translate-y-full), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .-translate-y-full {
+  --agy-oiu-tw-translate-y: -100%;
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.translate-y-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .translate-y-3 {
+  --agy-oiu-tw-translate-y: calc(var(--spacing) * 3);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.translate-y-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .translate-y-4 {
+  --agy-oiu-tw-translate-y: calc(var(--spacing) * 4);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.translate-y-6), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .translate-y-6 {
+  --agy-oiu-tw-translate-y: calc(var(--spacing) * 6);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.translate-y-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .translate-y-8 {
+  --agy-oiu-tw-translate-y: calc(var(--spacing) * 8);
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.translate-3d), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .translate-3d {
+  translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y) var(--agy-oiu-tw-translate-z);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.scale-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .scale-0 {
+  --agy-oiu-tw-scale-x: 0%;
+  --agy-oiu-tw-scale-y: 0%;
+  --agy-oiu-tw-scale-z: 0%;
+  scale: var(--agy-oiu-tw-scale-x) var(--agy-oiu-tw-scale-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.scale-133), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .scale-133 {
+  --agy-oiu-tw-scale-x: 133%;
+  --agy-oiu-tw-scale-y: 133%;
+  --agy-oiu-tw-scale-z: 133%;
+  scale: var(--agy-oiu-tw-scale-x) var(--agy-oiu-tw-scale-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.scale-140), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .scale-140 {
+  --agy-oiu-tw-scale-x: 140%;
+  --agy-oiu-tw-scale-y: 140%;
+  --agy-oiu-tw-scale-z: 140%;
+  scale: var(--agy-oiu-tw-scale-x) var(--agy-oiu-tw-scale-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.scale-x-90), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .scale-x-90 {
+  --agy-oiu-tw-scale-x: 90%;
+  scale: var(--agy-oiu-tw-scale-x) var(--agy-oiu-tw-scale-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.scale-y-75), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .scale-y-75 {
+  --agy-oiu-tw-scale-y: 75%;
+  scale: var(--agy-oiu-tw-scale-x) var(--agy-oiu-tw-scale-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.scale-y-\[2\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .scale-y-\[2\] {
+  --agy-oiu-tw-scale-y: 2;
+  scale: var(--agy-oiu-tw-scale-x) var(--agy-oiu-tw-scale-y);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.scale-\[0\.666\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .scale-\[0\.666\] {
+  scale: 0.666;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rotate-45), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rotate-45 {
+  rotate: 45deg;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.transform), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .transform {
+  transform: var(--agy-oiu-tw-rotate-x,) var(--agy-oiu-tw-rotate-y,) var(--agy-oiu-tw-rotate-z,) var(--agy-oiu-tw-skew-x,) var(--agy-oiu-tw-skew-y,);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.transform-gpu), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .transform-gpu {
+  transform: translateZ(0) var(--agy-oiu-tw-rotate-x,) var(--agy-oiu-tw-rotate-y,) var(--agy-oiu-tw-rotate-z,) var(--agy-oiu-tw-skew-x,) var(--agy-oiu-tw-skew-y,);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.cursor-pointer), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .cursor-pointer {
+  cursor: pointer;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.touch-pan-y), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .touch-pan-y {
+  --agy-oiu-tw-pan-y: pan-y;
+  touch-action: var(--agy-oiu-tw-pan-x,) var(--agy-oiu-tw-pan-y,) var(--agy-oiu-tw-pinch-zoom,);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.touch-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .touch-none {
+  touch-action: none;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.resize), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .resize {
+  resize: both;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.appearance-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .appearance-none {
+  appearance: none;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.items-center), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .items-center {
+  align-items: center;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.items-stretch), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .items-stretch {
+  align-items: stretch;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.justify-between), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .justify-between {
+  justify-content: space-between;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.justify-center), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .justify-center {
+  justify-content: center;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.justify-end), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .justify-end {
+  justify-content: flex-end;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.justify-start), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .justify-start {
+  justify-content: flex-start;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.gap-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .gap-1 {
+  gap: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.gap-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .gap-4 {
+  gap: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.divide-x), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .divide-x {
+  :where(& > :not(:last-child)) {
+    --agy-oiu-tw-divide-x-reverse: 0;
+    border-inline-style: var(--agy-oiu-tw-border-style);
+    border-inline-start-width: calc(1px * var(--agy-oiu-tw-divide-x-reverse));
+    border-inline-end-width: calc(1px * calc(1 - var(--agy-oiu-tw-divide-x-reverse)));
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.divide-x-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .divide-x-2 {
+  :where(& > :not(:last-child)) {
+    --agy-oiu-tw-divide-x-reverse: 0;
+    border-inline-style: var(--agy-oiu-tw-border-style);
+    border-inline-start-width: calc(2px * var(--agy-oiu-tw-divide-x-reverse));
+    border-inline-end-width: calc(2px * calc(1 - var(--agy-oiu-tw-divide-x-reverse)));
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.divide-black\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .divide-black\/10 {
+  :where(& > :not(:last-child)) {
+    border-color: color-mix(in srgb, #000 10%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-black) 10%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.divide-md-light-outline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .divide-md-light-outline {
+  :where(& > :not(:last-child)) {
+    border-color: var(--color-md-light-outline);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.divide-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .divide-primary {
+  :where(& > :not(:last-child)) {
+    border-color: var(--color-primary);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.self-center), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .self-center {
+  align-self: center;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.truncate), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.overflow-auto), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .overflow-auto {
+  overflow: auto;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.overflow-hidden), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .overflow-hidden {
+  overflow: hidden;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.overflow-visible), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .overflow-visible {
+  overflow: visible;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.\!rounded), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .\!rounded {
+  border-radius: 0.25rem !important;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded {
+  border-radius: 0.25rem;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-2xl), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-2xl {
+  border-radius: var(--radius-2xl);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-3xl), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-3xl {
+  border-radius: var(--radius-3xl);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-4xl), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-4xl {
+  border-radius: var(--radius-4xl);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-\[1\.75rem\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-\[1\.75rem\] {
+  border-radius: 1.75rem;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-\[inherit\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-\[inherit\] {
+  border-radius: inherit;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-full), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-full {
+  border-radius: calc(infinity * 1px);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-lg), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-lg {
+  border-radius: var(--radius-lg);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-md), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-md {
+  border-radius: var(--radius-md);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-sm), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-sm {
+  border-radius: var(--radius-sm);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-t), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-t {
+  border-top-left-radius: 0.25rem;
+  border-top-right-radius: 0.25rem;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-t-2xl), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-t-2xl {
+  border-top-left-radius: var(--radius-2xl);
+  border-top-right-radius: var(--radius-2xl);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-t-4xl), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-t-4xl {
+  border-top-left-radius: var(--radius-4xl);
+  border-top-right-radius: var(--radius-4xl);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-l-2xl), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-l-2xl {
+  border-top-left-radius: var(--radius-2xl);
+  border-bottom-left-radius: var(--radius-2xl);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-l-md), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-l-md {
+  border-top-left-radius: var(--radius-md);
+  border-bottom-left-radius: var(--radius-md);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-r-2xl), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-r-2xl {
+  border-top-right-radius: var(--radius-2xl);
+  border-bottom-right-radius: var(--radius-2xl);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rounded-r-md), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rounded-r-md {
+  border-top-right-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border {
+  border-style: var(--agy-oiu-tw-border-style);
+  border-width: 1px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-2 {
+  border-style: var(--agy-oiu-tw-border-style);
+  border-width: 2px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-t), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-t {
+  border-top-style: var(--agy-oiu-tw-border-style);
+  border-top-width: 1px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-b), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-b {
+  border-bottom-style: var(--agy-oiu-tw-border-style);
+  border-bottom-width: 1px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-none {
+  --agy-oiu-tw-border-style: none;
+  border-style: none;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-black\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-black\/10 {
+  border-color: color-mix(in srgb, #000 10%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    border-color: color-mix(in oklab, var(--color-black) 10%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-black\/20), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-black\/20 {
+  border-color: color-mix(in srgb, #000 20%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    border-color: color-mix(in oklab, var(--color-black) 20%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-black\/30), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-black\/30 {
+  border-color: color-mix(in srgb, #000 30%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    border-color: color-mix(in oklab, var(--color-black) 30%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-md-dark-outline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-md-dark-outline {
+  border-color: var(--color-md-dark-outline);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-md-light-on-surface), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-md-light-on-surface {
+  border-color: var(--color-md-light-on-surface);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-md-light-outline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-md-light-outline {
+  border-color: var(--color-md-light-outline);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-md-light-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-md-light-primary {
+  border-color: var(--color-md-light-primary);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-primary {
+  border-color: var(--color-primary);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.border-red-500), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .border-red-500 {
+  border-color: var(--color-red-500);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-black\/5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-black\/5 {
+  background-color: color-mix(in srgb, #000 5%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--color-black) 5%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-black\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-black\/10 {
+  background-color: color-mix(in srgb, #000 10%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--color-black) 10%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-black\/20), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-black\/20 {
+  background-color: color-mix(in srgb, #000 20%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--color-black) 20%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-black\/50), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-black\/50 {
+  background-color: color-mix(in srgb, #000 50%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--color-black) 50%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-ios-light-glass), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-ios-light-glass {
+  background-color: var(--color-ios-light-glass);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-ios-light-surface), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-ios-light-surface {
+  background-color: var(--color-ios-light-surface);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-ios-light-surface-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-ios-light-surface-1 {
+  background-color: var(--color-ios-light-surface-1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-ios-light-surface-1-shade), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-ios-light-surface-1-shade {
+  background-color: var(--color-ios-light-surface-1-shade);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-ios-light-surface-variant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-ios-light-surface-variant {
+  background-color: var(--color-ios-light-surface-variant);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-on-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-on-primary {
+  background-color: var(--color-md-light-on-primary);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-outline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-outline {
+  background-color: var(--color-md-light-outline);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-primary {
+  background-color: var(--color-md-light-primary);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-primary\/30), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-primary\/30 {
+  background-color: var(--color-md-light-primary);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--color-md-light-primary) 30%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-secondary-container), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-secondary-container {
+  background-color: var(--color-md-light-secondary-container);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-surface), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-surface {
+  background-color: var(--color-md-light-surface);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-surface-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-surface-1 {
+  background-color: var(--color-md-light-surface-1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-surface-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-surface-2 {
+  background-color: var(--color-md-light-surface-2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-surface-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-surface-3 {
+  background-color: var(--color-md-light-surface-3);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-md-light-surface-variant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-md-light-surface-variant {
+  background-color: var(--color-md-light-surface-variant);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-primary {
+  background-color: var(--color-primary);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-primary\/15), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-primary\/15 {
+  background-color: var(--color-primary);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in oklab, var(--color-primary) 15%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-transparent), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-transparent {
+  background-color: transparent;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-white), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-white {
+  background-color: var(--color-white);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-gradient-to-b), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-gradient-to-b {
+  --agy-oiu-tw-gradient-position: to bottom in oklab;
+  background-image: linear-gradient(var(--agy-oiu-tw-gradient-stops));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.bg-gradient-to-t), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .bg-gradient-to-t {
+  --agy-oiu-tw-gradient-position: to top in oklab;
+  background-image: linear-gradient(var(--agy-oiu-tw-gradient-stops));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.from-ios-light-surface), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .from-ios-light-surface {
+  --agy-oiu-tw-gradient-from: var(--color-ios-light-surface);
+  --agy-oiu-tw-gradient-stops: var(--agy-oiu-tw-gradient-via-stops, var(--agy-oiu-tw-gradient-position), var(--agy-oiu-tw-gradient-from) var(--agy-oiu-tw-gradient-from-position), var(--agy-oiu-tw-gradient-to) var(--agy-oiu-tw-gradient-to-position));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.to-transparent), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .to-transparent {
+  --agy-oiu-tw-gradient-to: transparent;
+  --agy-oiu-tw-gradient-stops: var(--agy-oiu-tw-gradient-via-stops, var(--agy-oiu-tw-gradient-position), var(--agy-oiu-tw-gradient-from) var(--agy-oiu-tw-gradient-from-position), var(--agy-oiu-tw-gradient-to) var(--agy-oiu-tw-gradient-to-position));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mask-t-from-50\%), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mask-t-from-50\% {
+  mask-image: var(--agy-oiu-tw-mask-linear), var(--agy-oiu-tw-mask-radial), var(--agy-oiu-tw-mask-conic);
+  mask-composite: intersect;
+  --agy-oiu-tw-mask-linear: var(--agy-oiu-tw-mask-left), var(--agy-oiu-tw-mask-right), var(--agy-oiu-tw-mask-bottom), var(--agy-oiu-tw-mask-top);
+  --agy-oiu-tw-mask-top: linear-gradient(to top, var(--agy-oiu-tw-mask-top-from-color) var(--agy-oiu-tw-mask-top-from-position), var(--agy-oiu-tw-mask-top-to-color) var(--agy-oiu-tw-mask-top-to-position));
+  --agy-oiu-tw-mask-top-from-position: 50%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mask-t-to-100\%), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mask-t-to-100\% {
+  mask-image: var(--agy-oiu-tw-mask-linear), var(--agy-oiu-tw-mask-radial), var(--agy-oiu-tw-mask-conic);
+  mask-composite: intersect;
+  --agy-oiu-tw-mask-linear: var(--agy-oiu-tw-mask-left), var(--agy-oiu-tw-mask-right), var(--agy-oiu-tw-mask-bottom), var(--agy-oiu-tw-mask-top);
+  --agy-oiu-tw-mask-top: linear-gradient(to top, var(--agy-oiu-tw-mask-top-from-color) var(--agy-oiu-tw-mask-top-from-position), var(--agy-oiu-tw-mask-top-to-color) var(--agy-oiu-tw-mask-top-to-position));
+  --agy-oiu-tw-mask-top-to-position: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mask-b-from-50\%), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mask-b-from-50\% {
+  mask-image: var(--agy-oiu-tw-mask-linear), var(--agy-oiu-tw-mask-radial), var(--agy-oiu-tw-mask-conic);
+  mask-composite: intersect;
+  --agy-oiu-tw-mask-linear: var(--agy-oiu-tw-mask-left), var(--agy-oiu-tw-mask-right), var(--agy-oiu-tw-mask-bottom), var(--agy-oiu-tw-mask-top);
+  --agy-oiu-tw-mask-bottom: linear-gradient(to bottom, var(--agy-oiu-tw-mask-bottom-from-color) var(--agy-oiu-tw-mask-bottom-from-position), var(--agy-oiu-tw-mask-bottom-to-color) var(--agy-oiu-tw-mask-bottom-to-position));
+  --agy-oiu-tw-mask-bottom-from-position: 50%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.mask-b-to-100\%), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .mask-b-to-100\% {
+  mask-image: var(--agy-oiu-tw-mask-linear), var(--agy-oiu-tw-mask-radial), var(--agy-oiu-tw-mask-conic);
+  mask-composite: intersect;
+  --agy-oiu-tw-mask-linear: var(--agy-oiu-tw-mask-left), var(--agy-oiu-tw-mask-right), var(--agy-oiu-tw-mask-bottom), var(--agy-oiu-tw-mask-top);
+  --agy-oiu-tw-mask-bottom: linear-gradient(to bottom, var(--agy-oiu-tw-mask-bottom-from-color) var(--agy-oiu-tw-mask-bottom-from-position), var(--agy-oiu-tw-mask-bottom-to-color) var(--agy-oiu-tw-mask-bottom-to-position));
+  --agy-oiu-tw-mask-bottom-to-position: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.stroke-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .stroke-4 {
+  stroke-width: 4;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.p-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .p-0 {
+  padding: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.p-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .p-0\.5 {
+  padding: calc(var(--spacing) * 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.p-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .p-1 {
+  padding: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.p-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .p-4 {
+  padding: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.px-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .px-0\.5 {
+  padding-inline: calc(var(--spacing) * 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.px-1\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .px-1\.5 {
+  padding-inline: calc(var(--spacing) * 1.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.px-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .px-2 {
+  padding-inline: calc(var(--spacing) * 2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.px-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .px-3 {
+  padding-inline: calc(var(--spacing) * 3);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.px-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .px-4 {
+  padding-inline: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.px-6), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .px-6 {
+  padding-inline: calc(var(--spacing) * 6);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.px-7), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .px-7 {
+  padding-inline: calc(var(--spacing) * 7);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.py-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .py-0 {
+  padding-block: calc(var(--spacing) * 0);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.py-0\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .py-0\.5 {
+  padding-block: calc(var(--spacing) * 0.5);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.py-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .py-1 {
+  padding-block: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.py-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .py-2 {
+  padding-block: calc(var(--spacing) * 2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.py-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .py-3 {
+  padding-block: calc(var(--spacing) * 3);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.py-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .py-4 {
+  padding-block: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ps-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ps-1 {
+  padding-inline-start: calc(var(--spacing) * 1);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ps-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ps-2 {
+  padding-inline-start: calc(var(--spacing) * 2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ps-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ps-4 {
+  padding-inline-start: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ps-safe-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ps-safe-4 {
+  padding-inline-start: calc( var(--k-safe-area-left) + var(--spacing) * 4 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pe-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pe-2 {
+  padding-inline-end: calc(var(--spacing) * 2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pe-safe-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pe-safe-4 {
+  padding-inline-end: calc( var(--k-safe-area-right) + var(--spacing) * 4 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pt-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pt-2 {
+  padding-top: calc(var(--spacing) * 2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pt-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pt-4 {
+  padding-top: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pt-\[max\(16px\,var\(--k-safe-area-top\)\)\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pt-\[max\(16px\,var\(--k-safe-area-top\)\)\] {
+  padding-top: max(16px, var(--k-safe-area-top));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pt-safe), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pt-safe {
+  padding-top: var(--k-safe-area-top);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.px-safe-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .px-safe-4 {
+  padding-left: calc( var(--k-safe-area-left) + var(--spacing) * 4 );
+  padding-right: calc( var(--k-safe-area-right) + var(--spacing) * 4 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pr-safe), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pr-safe {
+  padding-right: var(--k-safe-area-right);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pr-safe-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pr-safe-2 {
+  padding-right: calc( var(--k-safe-area-right) + var(--spacing) * 2 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pr-safe-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pr-safe-4 {
+  padding-right: calc( var(--k-safe-area-right) + var(--spacing) * 4 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pr-safe-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pr-safe-8 {
+  padding-right: calc( var(--k-safe-area-right) + var(--spacing) * 8 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pb-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pb-2 {
+  padding-bottom: calc(var(--spacing) * 2);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pb-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pb-4 {
+  padding-bottom: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pb-safe), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pb-safe {
+  padding-bottom: var(--k-safe-area-bottom);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pb-safe-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pb-safe-4 {
+  padding-bottom: calc( var(--k-safe-area-bottom) + var(--spacing) * 4 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pl-safe), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pl-safe {
+  padding-left: var(--k-safe-area-left);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pl-safe-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pl-safe-2 {
+  padding-left: calc( var(--k-safe-area-left) + var(--spacing) * 2 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pl-safe-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pl-safe-4 {
+  padding-left: calc( var(--k-safe-area-left) + var(--spacing) * 4 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.pl-safe-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .pl-safe-8 {
+  padding-left: calc( var(--k-safe-area-left) + var(--spacing) * 8 );
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-center), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-center {
+  text-align: center;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-left), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-left {
+  text-align: left;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-start), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-start {
+  text-align: start;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.align-middle), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .align-middle {
+  vertical-align: middle;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-base), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-base {
+  font-size: var(--text-base);
+  line-height: var(--agy-oiu-tw-leading, var(--text-base--line-height));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-sm), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-sm {
+  font-size: var(--text-sm);
+  line-height: var(--agy-oiu-tw-leading, var(--text-sm--line-height));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-xl), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-xl {
+  font-size: var(--text-xl);
+  line-height: var(--agy-oiu-tw-leading, var(--text-xl--line-height));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-xs), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-xs {
+  font-size: var(--text-xs);
+  line-height: var(--agy-oiu-tw-leading, var(--text-xs--line-height));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-2xs), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-2xs {
+  font-size: var(--text-2xs);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[0\.875rem\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[0\.875rem\] {
+  font-size: 0.875rem;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[1\.25rem\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[1\.25rem\] {
+  font-size: 1.25rem;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[1\.375rem\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[1\.375rem\] {
+  font-size: 1.375rem;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[1rem\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[1rem\] {
+  font-size: 1rem;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[15px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[15px\] {
+  font-size: 15px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[16px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[16px\] {
+  font-size: 16px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[17px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[17px\] {
+  font-size: 17px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[22px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[22px\] {
+  font-size: 22px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[24px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[24px\] {
+  font-size: 24px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[28px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[28px\] {
+  font-size: 28px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-\[34px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-\[34px\] {
+  font-size: 34px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.leading-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .leading-4 {
+  --agy-oiu-tw-leading: calc(var(--spacing) * 4);
+  line-height: calc(var(--spacing) * 4);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.leading-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .leading-none {
+  --agy-oiu-tw-leading: 1;
+  line-height: 1;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.leading-tight), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .leading-tight {
+  --agy-oiu-tw-leading: var(--leading-tight);
+  line-height: var(--leading-tight);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.font-bold), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .font-bold {
+  --agy-oiu-tw-font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-bold);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.font-medium), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .font-medium {
+  --agy-oiu-tw-font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-medium);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.font-normal), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .font-normal {
+  --agy-oiu-tw-font-weight: var(--font-weight-normal);
+  font-weight: var(--font-weight-normal);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.font-semibold), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .font-semibold {
+  --agy-oiu-tw-font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-semibold);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-ellipsis), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-ellipsis {
+  text-overflow: ellipsis;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.whitespace-nowrap), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .whitespace-nowrap {
+  white-space: nowrap;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-black), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-black {
+  color: var(--color-black);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-black\/30), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-black\/30 {
+  color: color-mix(in srgb, #000 30%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    color: color-mix(in oklab, var(--color-black) 30%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-black\/45), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-black\/45 {
+  color: color-mix(in srgb, #000 45%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    color: color-mix(in oklab, var(--color-black) 45%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-black\/55), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-black\/55 {
+  color: color-mix(in srgb, #000 55%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    color: color-mix(in oklab, var(--color-black) 55%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-black\/60), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-black\/60 {
+  color: color-mix(in srgb, #000 60%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    color: color-mix(in oklab, var(--color-black) 60%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-black\/90), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-black\/90 {
+  color: color-mix(in srgb, #000 90%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    color: color-mix(in oklab, var(--color-black) 90%, transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-md-light-on-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-md-light-on-primary {
+  color: var(--color-md-light-on-primary);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-md-light-on-secondary-container), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-md-light-on-secondary-container {
+  color: var(--color-md-light-on-secondary-container);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-md-light-on-surface), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-md-light-on-surface {
+  color: var(--color-md-light-on-surface);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-md-light-on-surface-variant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-md-light-on-surface-variant {
+  color: var(--color-md-light-on-surface-variant);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-md-light-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-md-light-primary {
+  color: var(--color-md-light-primary);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-primary {
+  color: var(--color-primary);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-red-500), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-red-500 {
+  color: var(--color-red-500);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.text-white), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .text-white {
+  color: var(--color-white);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.not-italic), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .not-italic {
+  font-style: normal;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.placeholder-black\/30), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .placeholder-black\/30 {
+  &::placeholder {
+    color: color-mix(in srgb, #000 30%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      color: color-mix(in oklab, var(--color-black) 30%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.placeholder-transparent), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .placeholder-transparent {
+  &::placeholder {
+    color: transparent;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.opacity-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .opacity-0 {
+  opacity: 0%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.opacity-20), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .opacity-20 {
+  opacity: 20%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.opacity-45), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .opacity-45 {
+  opacity: 45%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.opacity-50), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .opacity-50 {
+  opacity: 50%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.opacity-75), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .opacity-75 {
+  opacity: 75%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.opacity-85), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .opacity-85 {
+  opacity: 85%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.opacity-100), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .opacity-100 {
+  opacity: 100%;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.shadow), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .shadow {
+  --agy-oiu-tw-shadow: 0 1px 3px 0 var(--agy-oiu-tw-shadow-color, rgb(0 0 0 / 0.1)), 0 1px 2px -1px var(--agy-oiu-tw-shadow-color, rgb(0 0 0 / 0.1));
+  box-shadow: var(--agy-oiu-tw-inset-shadow), var(--agy-oiu-tw-inset-ring-shadow), var(--agy-oiu-tw-ring-offset-shadow), var(--agy-oiu-tw-ring-shadow), var(--agy-oiu-tw-shadow);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.shadow-\[0_0_40px_10px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .shadow-\[0_0_40px_10px\] {
+  --agy-oiu-tw-shadow: 0 0 40px 10px var(--agy-oiu-tw-shadow-color, currentcolor);
+  box-shadow: var(--agy-oiu-tw-inset-shadow), var(--agy-oiu-tw-inset-ring-shadow), var(--agy-oiu-tw-ring-offset-shadow), var(--agy-oiu-tw-ring-shadow), var(--agy-oiu-tw-shadow);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.shadow-ios-light-glass), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .shadow-ios-light-glass {
+  --agy-oiu-tw-shadow: inset -1px -1px 0px -0.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 1)), inset 1px 1px 0px -0.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 1)), inset 3px 3px 10px -3px var(--agy-oiu-tw-shadow-color, #ddd), inset -3px -3px 10px -3px var(--agy-oiu-tw-shadow-color, #ddd), inset 0 0 5px 1px var(--agy-oiu-tw-shadow-color, #fff), inset 0 0 0 0.5px var(--agy-oiu-tw-shadow-color, rgba(0, 0, 0, 0.25)), inset 0 0 24px 0 var(--agy-oiu-tw-shadow-color, rgba(0, 0, 0, 0.1)), 0 0 25px 0 var(--agy-oiu-tw-shadow-color, rgba(0, 0, 0, 0.2));
+  box-shadow: var(--agy-oiu-tw-inset-shadow), var(--agy-oiu-tw-inset-ring-shadow), var(--agy-oiu-tw-ring-offset-shadow), var(--agy-oiu-tw-ring-shadow), var(--agy-oiu-tw-shadow);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.shadow-ios-light-glass-thumb), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .shadow-ios-light-glass-thumb {
+  --agy-oiu-tw-shadow: inset -3px -3px 0px -3.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 1)), inset 3px 3px 0px -3.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 1)), inset 0px 0px 0px 0.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.5)), inset 3px 3px 10px -2px var(--agy-oiu-tw-shadow-color, #eee), inset -3px -3px 10px -2px var(--agy-oiu-tw-shadow-color, #eee), inset 0 0 5px 1px var(--agy-oiu-tw-shadow-color, #fff);
+  box-shadow: var(--agy-oiu-tw-inset-shadow), var(--agy-oiu-tw-inset-ring-shadow), var(--agy-oiu-tw-ring-offset-shadow), var(--agy-oiu-tw-ring-shadow), var(--agy-oiu-tw-shadow);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.shadow-ios-thumb), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .shadow-ios-thumb {
+  --agy-oiu-tw-shadow: 0 0.5px 4px var(--agy-oiu-tw-shadow-color, rgba(0, 0, 0, 0.12)), 0 6px 13px var(--agy-oiu-tw-shadow-color, rgba(0, 0, 0, 0.12));
+  box-shadow: var(--agy-oiu-tw-inset-shadow), var(--agy-oiu-tw-inset-ring-shadow), var(--agy-oiu-tw-ring-offset-shadow), var(--agy-oiu-tw-ring-shadow), var(--agy-oiu-tw-shadow);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.shadow-primary\/75), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .shadow-primary\/75 {
+  --agy-oiu-tw-shadow-color: var(--color-primary);
+  @supports (color: color-mix(in lab, red, red)) {
+    --agy-oiu-tw-shadow-color: color-mix(in oklab, color-mix(in oklab, var(--color-primary) 75%, transparent) var(--agy-oiu-tw-shadow-alpha), transparent);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.\!outline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .\!outline {
+  outline-style: var(--agy-oiu-tw-outline-style) !important;
+  outline-width: 1px !important;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.outline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .outline {
+  outline-style: var(--agy-oiu-tw-outline-style);
+  outline-width: 1px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.backdrop-blur-\[2px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .backdrop-blur-\[2px\] {
+  --agy-oiu-tw-backdrop-blur: blur(2px);
+  -webkit-backdrop-filter: var(--agy-oiu-tw-backdrop-blur,) var(--agy-oiu-tw-backdrop-brightness,) var(--agy-oiu-tw-backdrop-contrast,) var(--agy-oiu-tw-backdrop-grayscale,) var(--agy-oiu-tw-backdrop-hue-rotate,) var(--agy-oiu-tw-backdrop-invert,) var(--agy-oiu-tw-backdrop-opacity,) var(--agy-oiu-tw-backdrop-saturate,) var(--agy-oiu-tw-backdrop-sepia,);
+  backdrop-filter: var(--agy-oiu-tw-backdrop-blur,) var(--agy-oiu-tw-backdrop-brightness,) var(--agy-oiu-tw-backdrop-contrast,) var(--agy-oiu-tw-backdrop-grayscale,) var(--agy-oiu-tw-backdrop-hue-rotate,) var(--agy-oiu-tw-backdrop-invert,) var(--agy-oiu-tw-backdrop-opacity,) var(--agy-oiu-tw-backdrop-saturate,) var(--agy-oiu-tw-backdrop-sepia,);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.backdrop-blur-lg), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .backdrop-blur-lg {
+  --agy-oiu-tw-backdrop-blur: blur(var(--blur-lg));
+  -webkit-backdrop-filter: var(--agy-oiu-tw-backdrop-blur,) var(--agy-oiu-tw-backdrop-brightness,) var(--agy-oiu-tw-backdrop-contrast,) var(--agy-oiu-tw-backdrop-grayscale,) var(--agy-oiu-tw-backdrop-hue-rotate,) var(--agy-oiu-tw-backdrop-invert,) var(--agy-oiu-tw-backdrop-opacity,) var(--agy-oiu-tw-backdrop-saturate,) var(--agy-oiu-tw-backdrop-sepia,);
+  backdrop-filter: var(--agy-oiu-tw-backdrop-blur,) var(--agy-oiu-tw-backdrop-brightness,) var(--agy-oiu-tw-backdrop-contrast,) var(--agy-oiu-tw-backdrop-grayscale,) var(--agy-oiu-tw-backdrop-hue-rotate,) var(--agy-oiu-tw-backdrop-invert,) var(--agy-oiu-tw-backdrop-opacity,) var(--agy-oiu-tw-backdrop-saturate,) var(--agy-oiu-tw-backdrop-sepia,);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.transition-\(--transition-ios-range-thumb\)), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .transition-\(--transition-ios-range-thumb\) {
+  transition-property: var(--transition-ios-range-thumb);
+  transition-timing-function: var(--agy-oiu-tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--agy-oiu-tw-duration, var(--default-transition-duration));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.transition-\(--transition-transform-opacity\)), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .transition-\(--transition-transform-opacity\) {
+  transition-property: var(--transition-transform-opacity);
+  transition-timing-function: var(--agy-oiu-tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--agy-oiu-tw-duration, var(--default-transition-duration));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.transition-colors), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .transition-colors {
+  transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to;
+  transition-timing-function: var(--agy-oiu-tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--agy-oiu-tw-duration, var(--default-transition-duration));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.transition-transform), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .transition-transform {
+  transition-property: transform, translate, scale, rotate;
+  transition-timing-function: var(--agy-oiu-tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--agy-oiu-tw-duration, var(--default-transition-duration));
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.duration-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .duration-0 {
+  --agy-oiu-tw-duration: 0ms;
+  transition-duration: 0ms;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.duration-100), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .duration-100 {
+  --agy-oiu-tw-duration: 100ms;
+  transition-duration: 100ms;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.duration-200), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .duration-200 {
+  --agy-oiu-tw-duration: 200ms;
+  transition-duration: 200ms;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.duration-300), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .duration-300 {
+  --agy-oiu-tw-duration: 300ms;
+  transition-duration: 300ms;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.duration-400), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .duration-400 {
+  --agy-oiu-tw-duration: 400ms;
+  transition-duration: 400ms;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.duration-600), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .duration-600 {
+  --agy-oiu-tw-duration: 600ms;
+  transition-duration: 600ms;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ease-\[cubic-bezier\(0\,1\,0\.2\,1\.05\)\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ease-\[cubic-bezier\(0\,1\,0\.2\,1\.05\)\] {
+  --agy-oiu-tw-ease: cubic-bezier(0,1,0.2,1.05);
+  transition-timing-function: cubic-bezier(0,1,0.2,1.05);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ease-in-out), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ease-in-out {
+  --agy-oiu-tw-ease: var(--ease-in-out);
+  transition-timing-function: var(--ease-in-out);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ease-material-in), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ease-material-in {
+  --agy-oiu-tw-ease: var(--ease-material-in);
+  transition-timing-function: var(--ease-material-in);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ease-out), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ease-out {
+  --agy-oiu-tw-ease: var(--ease-out);
+  transition-timing-function: var(--ease-out);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.no-safe-areas), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .no-safe-areas {
+  --k-safe-area-left: 0px;
+  --k-safe-area-right: 0px;
+  --k-safe-area-top: 0px;
+  --k-safe-area-bottom: 0px;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.select-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .select-none {
+  -webkit-user-select: none;
+  user-select: none;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.touch-ripple-black), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .touch-ripple-black {
+  --k-touch-ripple-color: color-mix(
+    in oklab,
+    #000 15%,
+    transparent 0%
+  );
+  @supports (color: color-mix(in lab, red, red)) {
+    --k-touch-ripple-color: color-mix(
+    in oklab,
+    var(--color-black) 15%,
+    transparent 0%
+  );
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.touch-ripple-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .touch-ripple-primary {
+  --k-touch-ripple-color: var(--color-primary);
+  @supports (color: color-mix(in lab, red, red)) {
+    --k-touch-ripple-color: color-mix(
+    in oklab,
+    var(--color-primary) 15%,
+    transparent 0%
+  );
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.touch-ripple-white), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .touch-ripple-white {
+  --k-touch-ripple-color: color-mix(
+    in oklab,
+    #fff 15%,
+    transparent 0%
+  );
+  @supports (color: color-mix(in lab, red, red)) {
+    --k-touch-ripple-color: color-mix(
+    in oklab,
+    var(--color-white) 15%,
+    transparent 0%
+  );
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-active\:scale-\[0\.75\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-active\:scale-\[0\.75\] {
+  &:is(:where(.group):active *) {
+    scale: 0.75;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-active\:scale-\[1\.1\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-active\:scale-\[1\.1\] {
+  &:is(:where(.group):active *) {
+    scale: 1.1;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-active\:scale-\[1\.4\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-active\:scale-\[1\.4\] {
+  &:is(:where(.group):active *) {
+    scale: 1.4;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-active\:bg-transparent), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-active\:bg-transparent {
+  &:is(:where(.group):active *) {
+    background-color: transparent;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-active\:opacity-100), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-active\:opacity-100 {
+  &:is(:where(.group):active *) {
+    opacity: 100%;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-has-\[input\:active\]\/range\:scale-50), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-has-\[input\:active\]\/range\:scale-50 {
+  &:is(:where(.group\/range):has(*:is(input:active)) *) {
+    --agy-oiu-tw-scale-x: 50%;
+    --agy-oiu-tw-scale-y: 50%;
+    --agy-oiu-tw-scale-z: 50%;
+    scale: var(--agy-oiu-tw-scale-x) var(--agy-oiu-tw-scale-y);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-has-\[input\:active\]\/range\:scale-x-50), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-has-\[input\:active\]\/range\:scale-x-50 {
+  &:is(:where(.group\/range):has(*:is(input:active)) *) {
+    --agy-oiu-tw-scale-x: 50%;
+    scale: var(--agy-oiu-tw-scale-x) var(--agy-oiu-tw-scale-y);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-has-\[input\:active\]\/range\:scale-\[1\.4\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-has-\[input\:active\]\/range\:scale-\[1\.4\] {
+  &:is(:where(.group\/range):has(*:is(input:active)) *) {
+    scale: 1.4;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-has-\[input\:active\]\/range\:bg-transparent), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-has-\[input\:active\]\/range\:bg-transparent {
+  &:is(:where(.group\/range):has(*:is(input:active)) *) {
+    background-color: transparent;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.group-has-\[input\:active\]\/range\:opacity-100), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .group-has-\[input\:active\]\/range\:opacity-100 {
+  &:is(:where(.group\/range):has(*:is(input:active)) *) {
+    opacity: 100%;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.first\:mx-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .first\:mx-2 {
+  &:first-child {
+    margin-inline: calc(var(--spacing) * 2);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.first\:mx-4), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .first\:mx-4 {
+  &:first-child {
+    margin-inline: calc(var(--spacing) * 4);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.first\:rounded-s), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .first\:rounded-s {
+  &:first-child {
+    border-start-start-radius: 0.25rem;
+    border-end-start-radius: 0.25rem;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.first\:px-6), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .first\:px-6 {
+  &:first-child {
+    padding-inline: calc(var(--spacing) * 6);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.last\:rounded-e), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .last\:rounded-e {
+  &:last-child {
+    border-start-end-radius: 0.25rem;
+    border-end-end-radius: 0.25rem;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.last\:hairline-transparent), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .last\:hairline-transparent {
+  &:last-child {
+    --k-hairline-color: transparent;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.hover\:bg-black\/5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .hover\:bg-black\/5 {
+  &:hover {
+    @media (hover: hover) {
+      background-color: color-mix(in srgb, #000 5%, transparent);
+      @supports (color: color-mix(in lab, red, red)) {
+        background-color: color-mix(in oklab, var(--color-black) 5%, transparent);
+      }
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.hover\:bg-md-light-secondary-container), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .hover\:bg-md-light-secondary-container {
+  &:hover {
+    @media (hover: hover) {
+      background-color: var(--color-md-light-secondary-container);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.focus\:outline-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .focus\:outline-none {
+  &:focus {
+    --agy-oiu-tw-outline-style: none;
+    outline-style: none;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:bg-black\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:bg-black\/10 {
+  &:active {
+    background-color: color-mix(in srgb, #000 10%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-black) 10%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:bg-ios-primary-shade), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:bg-ios-primary-shade {
+  &:active {
+    background-color: var(--color-ios-primary-shade);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:bg-primary\/15), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:bg-primary\/15 {
+  &:active {
+    background-color: var(--color-primary);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-primary) 15%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:bg-primary\/25), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:bg-primary\/25 {
+  &:active {
+    background-color: var(--color-primary);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-primary) 25%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:opacity-30), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:opacity-30 {
+  &:active {
+    opacity: 30%;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:opacity-50), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:opacity-50 {
+  &:active {
+    opacity: 50%;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:opacity-55), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:opacity-55 {
+  &:active {
+    opacity: 55%;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:shadow-lg), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:shadow-lg {
+  &:active {
+    --agy-oiu-tw-shadow: 0 10px 15px -3px var(--agy-oiu-tw-shadow-color, rgb(0 0 0 / 0.1)), 0 4px 6px -4px var(--agy-oiu-tw-shadow-color, rgb(0 0 0 / 0.1));
+    box-shadow: var(--agy-oiu-tw-inset-shadow), var(--agy-oiu-tw-inset-ring-shadow), var(--agy-oiu-tw-ring-offset-shadow), var(--agy-oiu-tw-ring-shadow), var(--agy-oiu-tw-shadow);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:duration-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:duration-0 {
+  &:active {
+    --agy-oiu-tw-duration: 0ms;
+    transition-duration: 0ms;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:hairline-transparent), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:hairline-transparent {
+  &:active {
+    --k-hairline-color: transparent;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:not-\[\:has\(\.k-toggle\:active\)\]\:bg-black\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:not-\[\:has\(\.k-toggle\:active\)\]\:bg-black\/10 {
+  &:active {
+    &:not(*:is(:has(.k-toggle:active))) {
+      background-color: color-mix(in srgb, #000 10%, transparent);
+      @supports (color: color-mix(in lab, red, red)) {
+        background-color: color-mix(in oklab, var(--color-black) 10%, transparent);
+      }
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.has-\[\+\:is\(\.k-block\,\.k-block-header\,\.k-block-footer\,\.k-list\,\.k-table\)\]\:-mb-6), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .has-\[\+\:is\(\.k-block\,\.k-block-header\,\.k-block-footer\,\.k-list\,\.k-table\)\]\:-mb-6 {
+  &:has(+:is(.k-block,.k-block-header,.k-block-footer,.k-list,.k-table)) {
+    margin-bottom: calc(var(--spacing) * -6);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.md\:w-auto), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .md\:w-auto {
+  @media (width >= 48rem) {
+    width: auto;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.md\:min-w-12), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .md\:min-w-12 {
+  @media (width >= 48rem) {
+    min-width: calc(var(--spacing) * 12);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.md\:min-w-24), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .md\:min-w-24 {
+  @media (width >= 48rem) {
+    min-width: calc(var(--spacing) * 24);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.md\:px-8), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .md\:px-8 {
+  @media (width >= 48rem) {
+    padding-inline: calc(var(--spacing) * 8);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rtl\:origin-right), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rtl\:origin-right {
+  &:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *) {
+    transform-origin: right;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rtl\:\!-translate-x-5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rtl\:\!-translate-x-5 {
+  &:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *) {
+    --agy-oiu-tw-translate-x: calc(var(--spacing) * -5) !important;
+    translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y) !important;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rtl\:\!-translate-x-5\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rtl\:\!-translate-x-5\.5 {
+  &:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *) {
+    --agy-oiu-tw-translate-x: calc(var(--spacing) * -5.5) !important;
+    translate: var(--agy-oiu-tw-translate-x) var(--agy-oiu-tw-translate-y) !important;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rtl\:rotate-180), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rtl\:rotate-180 {
+  &:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *) {
+    rotate: 180deg;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.rtl\:divide-x-reverse), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .rtl\:divide-x-reverse {
+  &:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *) {
+    :where(& > :not(:last-child)) {
+      --agy-oiu-tw-divide-x-reverse: 1;
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:divide-md-dark-outline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:divide-md-dark-outline {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    :where(& > :not(:last-child)) {
+      border-color: var(--color-md-dark-outline);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:border-md-dark-on-surface), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:border-md-dark-on-surface {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    border-color: var(--color-md-dark-on-surface);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:border-md-dark-outline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:border-md-dark-outline {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    border-color: var(--color-md-dark-outline);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:border-md-dark-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:border-md-dark-primary {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    border-color: var(--color-md-dark-primary);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:border-white\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:border-white\/10 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    border-color: color-mix(in srgb, #fff 10%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-white) 10%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:border-white\/15), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:border-white\/15 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    border-color: color-mix(in srgb, #fff 15%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-white) 15%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:border-white\/20), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:border-white\/20 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    border-color: color-mix(in srgb, #fff 20%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-white) 20%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:border-white\/30), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:border-white\/30 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    border-color: color-mix(in srgb, #fff 30%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-white) 30%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-\[\#323234\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-\[\#323234\] {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: #323234;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-black), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-black {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-black);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-ios-dark-glass), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-ios-dark-glass {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-ios-dark-glass);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-ios-dark-surface), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-ios-dark-surface {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-ios-dark-surface);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-ios-dark-surface-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-ios-dark-surface-1 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-ios-dark-surface-1);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-ios-dark-surface-1-tint), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-ios-dark-surface-1-tint {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-ios-dark-surface-1-tint);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-ios-dark-surface-variant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-ios-dark-surface-variant {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-ios-dark-surface-variant);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-on-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-on-primary {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-on-primary);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-outline), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-outline {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-outline);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-primary {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-primary);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-primary\/30), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-primary\/30 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-primary);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-md-dark-primary) 30%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-secondary-container), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-secondary-container {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-secondary-container);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-surface), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-surface {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-surface);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-surface-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-surface-1 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-surface-1);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-surface-2), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-surface-2 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-surface-2);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-surface-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-surface-3 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-surface-3);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-md-dark-surface-variant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-md-dark-surface-variant {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-md-dark-surface-variant);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-primary {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-primary);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-primary\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-primary\/10 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: var(--color-primary);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-primary) 10%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-transparent), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-transparent {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: transparent;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-white\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-white\/10 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: color-mix(in srgb, #fff 10%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-white) 10%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-white\/15), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-white\/15 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: color-mix(in srgb, #fff 15%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-white) 15%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-white\/20), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-white\/20 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: color-mix(in srgb, #fff 20%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-white) 20%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:bg-white\/75), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:bg-white\/75 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    background-color: color-mix(in srgb, #fff 75%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-white) 75%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:from-ios-dark-surface\/50), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:from-ios-dark-surface\/50 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    --agy-oiu-tw-gradient-from: color-mix(in srgb, #000 50%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      --agy-oiu-tw-gradient-from: color-mix(in oklab, var(--color-ios-dark-surface) 50%, transparent);
+    }
+    --agy-oiu-tw-gradient-stops: var(--agy-oiu-tw-gradient-via-stops, var(--agy-oiu-tw-gradient-position), var(--agy-oiu-tw-gradient-from) var(--agy-oiu-tw-gradient-from-position), var(--agy-oiu-tw-gradient-to) var(--agy-oiu-tw-gradient-to-position));
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-black), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-black {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: var(--color-black);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-md-dark-on-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-md-dark-on-primary {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: var(--color-md-dark-on-primary);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-md-dark-on-secondary-container), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-md-dark-on-secondary-container {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: var(--color-md-dark-on-secondary-container);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-md-dark-on-surface), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-md-dark-on-surface {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: var(--color-md-dark-on-surface);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-md-dark-on-surface-variant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-md-dark-on-surface-variant {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: var(--color-md-dark-on-surface-variant);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-md-dark-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-md-dark-primary {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: var(--color-md-dark-primary);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-white), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-white {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: var(--color-white);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-white\/30), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-white\/30 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: color-mix(in srgb, #fff 30%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      color: color-mix(in oklab, var(--color-white) 30%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-white\/55), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-white\/55 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: color-mix(in srgb, #fff 55%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      color: color-mix(in oklab, var(--color-white) 55%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-white\/60), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-white\/60 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: color-mix(in srgb, #fff 60%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      color: color-mix(in oklab, var(--color-white) 60%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:text-white\/90), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:text-white\/90 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    color: color-mix(in srgb, #fff 90%, transparent);
+    @supports (color: color-mix(in lab, red, red)) {
+      color: color-mix(in oklab, var(--color-white) 90%, transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:placeholder-white\/30), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:placeholder-white\/30 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    &::placeholder {
+      color: color-mix(in srgb, #fff 30%, transparent);
+      @supports (color: color-mix(in lab, red, red)) {
+        color: color-mix(in oklab, var(--color-white) 30%, transparent);
+      }
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:shadow-\[0_0_40px_15px\]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:shadow-\[0_0_40px_15px\] {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    --agy-oiu-tw-shadow: 0 0 40px 15px var(--agy-oiu-tw-shadow-color, currentcolor);
+    box-shadow: var(--agy-oiu-tw-inset-shadow), var(--agy-oiu-tw-inset-ring-shadow), var(--agy-oiu-tw-ring-offset-shadow), var(--agy-oiu-tw-ring-shadow), var(--agy-oiu-tw-shadow);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:shadow-ios-dark-glass), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:shadow-ios-dark-glass {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    --agy-oiu-tw-shadow: inset -2px -2px 0.5px -2.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.4)), inset 3px 3px 0.5px -3.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.4)), inset 2px 2px 0.5px -2px var(--agy-oiu-tw-shadow-color, #262626), inset -2px -2px 0.5px -2px var(--agy-oiu-tw-shadow-color, #262626), inset 0 0 5px 1px var(--agy-oiu-tw-shadow-color, #141414), inset 0 0 0 1px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.15)), inset 0 0 10px 0 var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.075)), inset 0 0 24px 0 var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.05)), 0 0 25px 0 var(--agy-oiu-tw-shadow-color, rgba(0, 0, 0, 0.15));
+    box-shadow: var(--agy-oiu-tw-inset-shadow), var(--agy-oiu-tw-inset-ring-shadow), var(--agy-oiu-tw-ring-offset-shadow), var(--agy-oiu-tw-ring-shadow), var(--agy-oiu-tw-shadow);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:shadow-ios-dark-glass-thumb), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:shadow-ios-dark-glass-thumb {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    --agy-oiu-tw-shadow: inset 3px 3px 0px -3.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 1)), inset -3px -3px 0px -3.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 1)), inset -0.5px -0.5px 0px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.5)), inset 0.5px 0.5px 0px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.1)), inset -3px 3px 0px -3.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.25)), inset 0px -5px 0px -3.5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.25)), inset 0px -5px 5px var(--agy-oiu-tw-shadow-color, rgba(255, 255, 255, 0.25));
+    box-shadow: var(--agy-oiu-tw-inset-shadow), var(--agy-oiu-tw-inset-ring-shadow), var(--agy-oiu-tw-ring-offset-shadow), var(--agy-oiu-tw-ring-shadow), var(--agy-oiu-tw-shadow);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:shadow-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:shadow-primary {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    --agy-oiu-tw-shadow-color: var(--color-primary);
+    @supports (color: color-mix(in lab, red, red)) {
+      --agy-oiu-tw-shadow-color: color-mix(in oklab, var(--color-primary) var(--agy-oiu-tw-shadow-alpha), transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:shadow-primary\/50), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:shadow-primary\/50 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    --agy-oiu-tw-shadow-color: var(--color-primary);
+    @supports (color: color-mix(in lab, red, red)) {
+      --agy-oiu-tw-shadow-color: color-mix(in oklab, color-mix(in oklab, var(--color-primary) 50%, transparent) var(--agy-oiu-tw-shadow-alpha), transparent);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:touch-ripple-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:touch-ripple-primary {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    --k-touch-ripple-color: var(--color-primary);
+    @supports (color: color-mix(in lab, red, red)) {
+      --k-touch-ripple-color: color-mix(
+    in oklab,
+    var(--color-primary) 15%,
+    transparent 0%
+  );
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:touch-ripple-white), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:touch-ripple-white {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    --k-touch-ripple-color: color-mix(
+    in oklab,
+    #fff 15%,
+    transparent 0%
+  );
+    @supports (color: color-mix(in lab, red, red)) {
+      --k-touch-ripple-color: color-mix(
+    in oklab,
+    var(--color-white) 15%,
+    transparent 0%
+  );
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:hover\:bg-md-dark-secondary-container), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:hover\:bg-md-dark-secondary-container {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    &:hover {
+      @media (hover: hover) {
+        background-color: var(--color-md-dark-secondary-container);
+      }
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:hover\:bg-white\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:hover\:bg-white\/10 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    &:hover {
+      @media (hover: hover) {
+        background-color: color-mix(in srgb, #fff 10%, transparent);
+        @supports (color: color-mix(in lab, red, red)) {
+          background-color: color-mix(in oklab, var(--color-white) 10%, transparent);
+        }
+      }
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:active\:bg-white\/5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:active\:bg-white\/5 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    &:active {
+      background-color: color-mix(in srgb, #fff 5%, transparent);
+      @supports (color: color-mix(in lab, red, red)) {
+        background-color: color-mix(in oklab, var(--color-white) 5%, transparent);
+      }
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:active\:bg-white\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:active\:bg-white\/10 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    &:active {
+      background-color: color-mix(in srgb, #fff 10%, transparent);
+      @supports (color: color-mix(in lab, red, red)) {
+        background-color: color-mix(in oklab, var(--color-white) 10%, transparent);
+      }
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.dark\:active\:not-\[\:has\(\.k-toggle\:active\)\]\:bg-white\/10), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .dark\:active\:not-\[\:has\(\.k-toggle\:active\)\]\:bg-white\/10 {
+  &:where(:is(.dark,html[data-layout-mode=mobile][data-theme=dark]), :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) *) {
+    &:active {
+      &:not(*:is(:has(.k-toggle:active))) {
+        background-color: color-mix(in srgb, #fff 10%, transparent);
+        @supports (color: color-mix(in lab, red, red)) {
+          background-color: color-mix(in oklab, var(--color-white) 10%, transparent);
+        }
+      }
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:-mt-1\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:-mt-1\.5 {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    margin-top: calc(var(--spacing) * -1.5);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:-mt-3), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:-mt-3 {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    margin-top: calc(var(--spacing) * -3);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:h-6), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:h-6 {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    height: calc(var(--spacing) * 6);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:h-11), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:h-11 {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    height: calc(var(--spacing) * 11);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:w-1), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:w-1 {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    width: calc(var(--spacing) * 1);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:w-9\.5), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:w-9\.5 {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    width: calc(var(--spacing) * 9.5);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:transform), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:transform {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    transform: var(--agy-oiu-tw-rotate-x,) var(--agy-oiu-tw-rotate-y,) var(--agy-oiu-tw-rotate-z,) var(--agy-oiu-tw-skew-x,) var(--agy-oiu-tw-skew-y,);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:appearance-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:appearance-none {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    appearance: none;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:border-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:border-none {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    --agy-oiu-tw-border-style: none;
+    border-style: none;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-thumb\:opacity-0), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-thumb\:opacity-0 {
+  &::-webkit-slider-thumb, &::-moz-range-thumb {
+    opacity: 0%;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.active\:range-thumb\:scale-150), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .active\:range-thumb\:scale-150 {
+  &:active {
+    &::-webkit-slider-thumb, &::-moz-range-thumb {
+      --agy-oiu-tw-scale-x: 150%;
+      --agy-oiu-tw-scale-y: 150%;
+      --agy-oiu-tw-scale-z: 150%;
+      scale: var(--agy-oiu-tw-scale-x) var(--agy-oiu-tw-scale-y);
+    }
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-track\:h-px), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-track\:h-px {
+  &::-webkit-slider-runnable-track, &::-moz-range-track {
+    height: 1px;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.range-track\:appearance-none), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .range-track\:appearance-none {
+  &::-webkit-slider-runnable-track, &::-moz-range-track {
+    appearance: none;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.\[\&\:nth-child\(2\)\]\:-mt-12), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .\[\&\:nth-child\(2\)\]\:-mt-12 {
+  &:nth-child(2) {
+    margin-top: calc(var(--spacing) * -12);
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.\[\&\>\*\]\:no-safe-areas-left), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .\[\&\>\*\]\:no-safe-areas-left {
+  &>* {
+    --k-safe-area-left: 0px;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.\[\&\>\*\]\:no-safe-areas-right), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .\[\&\>\*\]\:no-safe-areas-right {
+  &>* {
+    --k-safe-area-right: 0px;
+  }
+}
+:is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+  --k-device-pixel-ratio: 1;
+  --k-hairline-color: rgba(0, 0, 0, 0.2);
+  --k-rtl-reverse: 1;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is([dir='rtl']), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) [dir='rtl'] {
+  --k-rtl-reverse: -1;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(:is(.dark,html[data-layout-mode=mobile][data-theme=dark])), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) {
+  background-color: #000;
+  color: #fff;
+  --k-hairline-color: rgba(255, 255, 255, 0.15);
+}
+@media (min-resolution: 1.25dppx) {
+  :is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+    --k-device-pixel-ratio: 1.25;
+  }
+}
+@media (min-resolution: 1.5dppx) {
+  :is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+    --k-device-pixel-ratio: 1.5;
+  }
+}
+@media (min-resolution: 1.75dppx) {
+  :is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+    --k-device-pixel-ratio: 1.75;
+  }
+}
+@media (min-resolution: 2dppx) {
+  :is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+    --k-device-pixel-ratio: 2;
+  }
+}
+@media (min-resolution: 2.25dppx) {
+  :is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+    --k-device-pixel-ratio: 2.25;
+  }
+}
+@media (min-resolution: 2.5dppx) {
+  :is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+    --k-device-pixel-ratio: 2.5;
+  }
+}
+@media (min-resolution: 3dppx) {
+  :is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+    --k-device-pixel-ratio: 3;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(*), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) * {
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+  -webkit-text-size-adjust: 100%;
+}
+:is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(:is(.k-ios,html[data-layout-mode=mobile])), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) :is(.k-ios,html[data-layout-mode=mobile]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.ios), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .ios {
+  font-family: var(--font-ios);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-material), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-material, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.md), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .md {
+  font-family: var(--font-material);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(:is(.dark,html[data-layout-mode=mobile][data-theme=dark])), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) :is(.dark,html[data-layout-mode=mobile][data-theme=dark]) {
+  --color-ios-hover-highlight: rgba(255, 255, 255, 0.3);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is([class*='k-color-brand-']), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) [class*='k-color-brand-'], :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is([class*='k-color-brand-'].k-md-vibrant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) [class*='k-color-brand-'].k-md-vibrant, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is([class*='k-color-brand-'] .k-md-vibrant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) [class*='k-color-brand-'] .k-md-vibrant, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-md-vibrant [class*='k-color-brand-']), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-md-vibrant [class*='k-color-brand-'], :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is([class*='k-color-brand-'].k-md-monochrome), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) [class*='k-color-brand-'].k-md-monochrome, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is([class*='k-color-brand-'] .k-md-monochrome), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) [class*='k-color-brand-'] .k-md-monochrome, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-md-monochrome [class*='k-color-brand-']), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-md-monochrome [class*='k-color-brand-'] {
+  --color-primary: var(--k-color-primary);
+  --color-md-light-primary: var(--k-color-md-light-primary);
+  --color-md-light-on-primary: var(--k-color-md-light-on-primary);
+  --color-md-light-primary-container: var(--k-color-md-light-primary-container);
+  --color-md-light-on-primary-container: var(
+    --k-color-md-light-on-primary-container
+  );
+  --color-md-light-secondary: var(--k-color-md-light-secondary);
+  --color-md-light-on-secondary: var(--k-color-md-light-on-secondary);
+  --color-md-light-secondary-container: var(
+    --k-color-md-light-secondary-container
+  );
+  --color-md-light-on-secondary-container: var(
+    --k-color-md-light-on-secondary-container
+  );
+  --color-md-light-surface: var(--k-color-md-light-surface);
+  --color-md-light-on-surface: var(--k-color-md-light-on-surface);
+  --color-md-light-surface-variant: var(--k-color-md-light-surface-variant);
+  --color-md-light-on-surface-variant: var(
+    --k-color-md-light-on-surface-variant
+  );
+  --color-md-light-outline: var(--k-color-md-light-outline);
+  --color-md-light-outline-variant: var(--k-color-md-light-outline-variant);
+  --color-md-light-surface-1: var(--k-color-md-light-surface-1);
+  --color-md-light-surface-2: var(--k-color-md-light-surface-2);
+  --color-md-light-surface-3: var(--k-color-md-light-surface-3);
+  --color-md-light-surface-4: var(--k-color-md-light-surface-4);
+  --color-md-light-surface-5: var(--k-color-md-light-surface-5);
+  --color-md-dark-primary: var(--k-color-md-dark-primary);
+  --color-md-dark-on-primary: var(--k-color-md-dark-on-primary);
+  --color-md-dark-primary-container: var(--k-color-md-dark-primary-container);
+  --color-md-dark-on-primary-container: var(
+    --k-color-md-dark-on-primary-container
+  );
+  --color-md-dark-secondary: var(--k-color-md-dark-secondary);
+  --color-md-dark-on-secondary: var(--k-color-md-dark-on-secondary);
+  --color-md-dark-secondary-container: var(
+    --k-color-md-dark-secondary-container
+  );
+  --color-md-dark-on-secondary-container: var(
+    --k-color-md-dark-on-secondary-container
+  );
+  --color-md-dark-surface: var(--k-color-md-dark-surface);
+  --color-md-dark-on-surface: var(--k-color-md-dark-on-surface);
+  --color-md-dark-surface-variant: var(--k-color-md-dark-surface-variant);
+  --color-md-dark-on-surface-variant: var(--k-color-md-dark-on-surface-variant);
+  --color-md-dark-outline: var(--k-color-md-dark-outline);
+  --color-md-dark-outline-variant: var(--k-color-md-dark-outline-variant);
+  --color-md-dark-surface-1: var(--k-color-md-dark-surface-1);
+  --color-md-dark-surface-2: var(--k-color-md-dark-surface-2);
+  --color-md-dark-surface-3: var(--k-color-md-dark-surface-3);
+  --color-md-dark-surface-4: var(--k-color-md-dark-surface-4);
+  --color-md-dark-surface-5: var(--k-color-md-dark-surface-5);
+  --color-ios-primary: var(--k-color-ios-primary);
+  --color-ios-primary-tint: var(--k-color-ios-primary-tint);
+  --color-ios-primary-shade: var(--k-color-ios-primary-shade);
+}
+:is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+  --k-touch-ripple-opacity: 0.15;
+  --k-touch-ripple-black: rgba(0, 0, 0, var(--k-touch-ripple-opacity));
+  --k-touch-ripple-white: rgba(255, 255, 255, var(--k-touch-ripple-opacity));
+  --k-touch-ripple-color: var(--k-touch-ripple-black);
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-touch-ripple-wave), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-touch-ripple-wave {
+  left: 0;
+  top: 0;
+  position: absolute !important;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: -1;
+  padding: 0;
+  margin: 0;
+  font-size: 0;
+  transform: translate3d(0px, 0px, 0) scale(0);
+  background-color: var(--k-touch-ripple-color);
+  animation: agy-openui-ios-k-touch-ripple-in 200ms forwards;
+  display: block !important;
+  &.k-touch-ripple-wave-out {
+    transform: var(--k-ripple-transform);
+    animation: agy-openui-ios-k-touch-ripple-out 300ms forwards;
+  }
+}
+@keyframes agy-openui-ios-k-touch-ripple-in {
+  from {
+    transform: translate3d(0px, 0px, 0) scale(0);
+  }
+  to {
+    transform: var(--k-ripple-transform);
+  }
+}
+@keyframes agy-openui-ios-k-touch-ripple-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-ios-preloader > span), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-ios-preloader > span {
+  animation: agy-openui-ios-k-ios-preloader-spin 1s steps(8, end) infinite;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-material-preloader > span), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-material-preloader > span {
+  animation: agy-openui-ios-k-material-preloader-rotate 1.4s linear infinite;
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-material-preloader circle), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-material-preloader circle {
+  stroke-dasharray: 100px;
+  stroke-dashoffset: 80px;
+  stroke-width: 4;
+  transform: rotate(-90deg);
+  transform-origin: 18px 18px;
+  animation: agy-openui-ios-k-material-preloader-circle-rotate 5.6s ease-in-out infinite;
+}
+@keyframes agy-openui-ios-k-ios-preloader-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+@keyframes agy-openui-ios-k-material-preloader-rotate {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+@keyframes agy-openui-ios-k-material-preloader-circle-rotate {
+  0% {
+    transform: rotate(-90deg);
+    stroke-dashoffset: 100px;
+  }
+  12.50% {
+    transform: rotate(-90deg);
+    stroke-dashoffset: 25px;
+  }
+  25% {
+    transform: rotate(180deg);
+    stroke-dashoffset: 100px;
+  }
+  25.10% {
+    transform: rotate(-180deg);
+    stroke-dashoffset: 100px;
+  }
+  37.50% {
+    transform: rotate(-180deg);
+    stroke-dashoffset: 25px;
+  }
+  50% {
+    transform: rotate(90deg);
+    stroke-dashoffset: 100px;
+  }
+  50.10% {
+    transform: rotate(90deg);
+    stroke-dashoffset: 100px;
+  }
+  62.50% {
+    transform: rotate(90deg);
+    stroke-dashoffset: 25px;
+  }
+  75% {
+    transform: rotate(360deg);
+    stroke-dashoffset: 100px;
+  }
+  75.10% {
+    transform: rotate(0deg);
+    stroke-dashoffset: 100px;
+  }
+  87.50% {
+    transform: rotate(0deg);
+    stroke-dashoffset: 25px;
+  }
+  100% {
+    transform: rotate(270deg);
+    stroke-dashoffset: 100px;
+  }
+}
+:where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.hairline-t::before), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .hairline-t::before, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.hairline-l::before), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .hairline-l::before, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.hairline-b::after), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .hairline-b::after, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.hairline-r::after), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .hairline-r::after {
+  position: absolute;
+  background-color: var(--k-hairline-color, rgba(0, 0, 0, 0.2));
+  transition-duration: var(--k-hairline-transition-duration);
+  content: '';
+  z-index: 10;
+}
+:is(.agy-openui-ios,html[data-layout-mode=mobile]) {
+  --k-safe-area-left: 0px;
+  --k-safe-area-right: 0px;
+  --k-safe-area-top: 0px;
+  --k-safe-area-bottom: 0px;
+}
+@supports (left: env(safe-area-inset-left)) {
+  :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.safe-areas), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .safe-areas {
+    --k-safe-area-left: env(safe-area-inset-left);
+    --k-safe-area-right: env(safe-area-inset-right);
+    --k-safe-area-top: env(safe-area-inset-top);
+    --k-safe-area-bottom: env(safe-area-inset-bottom);
+  }
+}
+@layer base {
+  :is(.agy-openui-ios,html[data-layout-mode=mobile]), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-color-brand-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-color-brand-primary {
+    --k-color-primary: rgb(0 122 255);
+    --k-color-ios-primary: rgb(0 122 255);
+    --k-color-ios-primary-tint: rgb(41 143 255);
+    --k-color-ios-primary-shade: rgb(0 102 214);
+    --k-color-md-light-surface: rgb(250 249 254);
+    --k-color-md-light-surface-variant: rgb(216 217 228);
+    --k-color-md-light-surface-1: rgb(243 243 250);
+    --k-color-md-light-surface-2: rgb(237 237 246);
+    --k-color-md-light-surface-3: rgb(231 231 241);
+    --k-color-md-light-surface-4: rgb(224 226 237);
+    --k-color-md-light-on-surface: rgb(47 50 58);
+    --k-color-md-light-on-surface-variant: rgb(92 95 104);
+    --k-color-md-light-outline: rgb(120 122 132);
+    --k-color-md-light-outline-variant: rgb(175 177 188);
+    --k-color-md-light-primary: rgb(73 95 139);
+    --k-color-md-light-on-primary: rgb(249 248 255);
+    --k-color-md-light-primary-container: rgb(179 201 252);
+    --k-color-md-light-on-primary-container: rgb(43 65 108);
+    --k-color-md-light-secondary: rgb(87 95 114);
+    --k-color-md-light-on-secondary: rgb(249 248 255);
+    --k-color-md-light-secondary-container: rgb(219 226 249);
+    --k-color-md-light-on-secondary-container: rgb(74 82 100);
+    --k-color-md-light-surface-5: rgb(216 219 232);
+    --k-color-md-dark-surface: rgb(13 14 18);
+    --k-color-md-dark-surface-variant: rgb(13 14 18);
+    --k-color-md-dark-surface-1: rgb(17 19 24);
+    --k-color-md-dark-surface-2: rgb(23 26 31);
+    --k-color-md-dark-surface-3: rgb(29 32 38);
+    --k-color-md-dark-surface-4: rgb(35 38 45);
+    --k-color-md-dark-on-surface: rgb(227 229 240);
+    --k-color-md-dark-on-surface-variant: rgb(168 171 181);
+    --k-color-md-dark-outline: rgb(115 117 126);
+    --k-color-md-dark-outline-variant: rgb(69 72 80);
+    --k-color-md-dark-primary: rgb(182 198 238);
+    --k-color-md-dark-on-primary: rgb(48 64 96);
+    --k-color-md-dark-primary-container: rgb(66 82 116);
+    --k-color-md-dark-on-primary-container: rgb(217 227 255);
+    --k-color-md-dark-secondary: rgb(191 198 220);
+    --k-color-md-dark-on-secondary: rgb(56 64 82);
+    --k-color-md-dark-secondary-container: rgb(52 59 77);
+    --k-color-md-dark-on-secondary-container: rgb(183 191 213);
+    --k-color-md-dark-surface-5: rgb(42 46 55);
+  }
+  :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-md-vibrant .k-color-brand-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-md-vibrant .k-color-brand-primary, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-md-vibrant.k-color-brand-primary), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-md-vibrant.k-color-brand-primary, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-color-brand-primary .k-md-vibrant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-color-brand-primary .k-md-vibrant, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-md-vibrant), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-md-vibrant {
+    --k-color-md-light-surface: rgb(247 245 255);
+    --k-color-md-light-surface-variant: rgb(202 210 255);
+    --k-color-md-light-surface-1: rgb(239 239 255);
+    --k-color-md-light-surface-2: rgb(228 231 255);
+    --k-color-md-light-surface-3: rgb(221 225 255);
+    --k-color-md-light-surface-4: rgb(213 219 255);
+    --k-color-md-light-on-surface: rgb(35 44 81);
+    --k-color-md-light-on-surface-variant: rgb(81 89 129);
+    --k-color-md-light-outline: rgb(108 117 158);
+    --k-color-md-light-outline-variant: rgb(162 171 215);
+    --k-color-md-light-primary: rgb(0 88 187);
+    --k-color-md-light-on-primary: rgb(240 242 255);
+    --k-color-md-light-primary-container: rgb(108 159 255);
+    --k-color-md-light-on-primary-container: rgb(0 33 79);
+    --k-color-md-light-secondary: rgb(56 83 183);
+    --k-color-md-light-on-secondary: rgb(242 241 255);
+    --k-color-md-light-secondary-container: rgb(198 207 255);
+    --k-color-md-light-on-secondary-container: rgb(32 62 162);
+    --k-color-md-light-surface-5: rgb(202 212 252);
+    --k-color-md-dark-surface: rgb(2 10 47);
+    --k-color-md-dark-surface-variant: rgb(2 10 47);
+    --k-color-md-dark-surface-1: rgb(4 15 56);
+    --k-color-md-dark-surface-2: rgb(8 21 66);
+    --k-color-md-dark-surface-3: rgb(14 27 76);
+    --k-color-md-dark-surface-4: rgb(19 33 86);
+    --k-color-md-dark-on-surface: rgb(225 228 255);
+    --k-color-md-dark-on-surface-variant: rgb(160 169 213);
+    --k-color-md-dark-outline: rgb(107 115 157);
+    --k-color-md-dark-outline-variant: rgb(61 70 108);
+    --k-color-md-dark-primary: rgb(133 173 255);
+    --k-color-md-dark-on-primary: rgb(0 44 101);
+    --k-color-md-dark-primary-container: rgb(108 159 255);
+    --k-color-md-dark-on-primary-container: rgb(0 33 79);
+    --k-color-md-dark-secondary: rgb(127 152 255);
+    --k-color-md-dark-on-secondary: rgb(0 24 94);
+    --k-color-md-dark-secondary-container: rgb(31 61 161);
+    --k-color-md-dark-on-secondary-container: rgb(197 206 255);
+    --k-color-md-dark-surface-5: rgb(25 40 94);
+  }
+  :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(.k-md-monochrome), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) .k-md-monochrome, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(:root.k-md-monochrome), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) :root.k-md-monochrome, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(:root .k-md-monochrome), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) :root .k-md-monochrome {
+    --k-color-md-light-surface: rgb(249 249 249);
+    --k-color-md-light-surface-variant: rgb(218 218 218);
+    --k-color-md-light-surface-1: rgb(243 243 243);
+    --k-color-md-light-surface-2: rgb(238 238 238);
+    --k-color-md-light-surface-3: rgb(232 232 232);
+    --k-color-md-light-surface-4: rgb(226 226 226);
+    --k-color-md-light-on-surface: rgb(50 50 50);
+    --k-color-md-light-on-surface-variant: rgb(95 95 95);
+    --k-color-md-light-surface-5: rgb(219 219 219);
+    --k-color-md-dark-surface: rgb(14 14 14);
+    --k-color-md-dark-surface-variant: rgb(14 14 14);
+    --k-color-md-dark-surface-1: rgb(19 19 19);
+    --k-color-md-dark-surface-2: rgb(25 25 25);
+    --k-color-md-dark-surface-3: rgb(31 31 31);
+    --k-color-md-dark-surface-4: rgb(38 38 38);
+    --k-color-md-dark-on-surface: rgb(229 229 229);
+    --k-color-md-dark-on-surface-variant: rgb(171 171 171);
+    --k-color-md-dark-surface-5: rgb(49 49 49);
+  }
+}
+@property --agy-oiu-tw-translate-x {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --agy-oiu-tw-translate-y {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --agy-oiu-tw-translate-z {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --agy-oiu-tw-scale-x {
+  syntax: "*";
+  inherits: false;
+  initial-value: 1;
+}
+@property --agy-oiu-tw-scale-y {
+  syntax: "*";
+  inherits: false;
+  initial-value: 1;
+}
+@property --agy-oiu-tw-scale-z {
+  syntax: "*";
+  inherits: false;
+  initial-value: 1;
+}
+@property --agy-oiu-tw-rotate-x {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-rotate-y {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-rotate-z {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-skew-x {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-skew-y {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-pan-x {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-pan-y {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-pinch-zoom {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-divide-x-reverse {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --agy-oiu-tw-border-style {
+  syntax: "*";
+  inherits: false;
+  initial-value: solid;
+}
+@property --agy-oiu-tw-gradient-position {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-gradient-from {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #0000;
+}
+@property --agy-oiu-tw-gradient-via {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #0000;
+}
+@property --agy-oiu-tw-gradient-to {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #0000;
+}
+@property --agy-oiu-tw-gradient-stops {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-gradient-via-stops {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-gradient-from-position {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+@property --agy-oiu-tw-gradient-via-position {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+@property --agy-oiu-tw-gradient-to-position {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --agy-oiu-tw-mask-linear {
+  syntax: "*";
+  inherits: false;
+  initial-value: linear-gradient(#fff, #fff);
+}
+@property --agy-oiu-tw-mask-radial {
+  syntax: "*";
+  inherits: false;
+  initial-value: linear-gradient(#fff, #fff);
+}
+@property --agy-oiu-tw-mask-conic {
+  syntax: "*";
+  inherits: false;
+  initial-value: linear-gradient(#fff, #fff);
+}
+@property --agy-oiu-tw-mask-left {
+  syntax: "*";
+  inherits: false;
+  initial-value: linear-gradient(#fff, #fff);
+}
+@property --agy-oiu-tw-mask-right {
+  syntax: "*";
+  inherits: false;
+  initial-value: linear-gradient(#fff, #fff);
+}
+@property --agy-oiu-tw-mask-bottom {
+  syntax: "*";
+  inherits: false;
+  initial-value: linear-gradient(#fff, #fff);
+}
+@property --agy-oiu-tw-mask-top {
+  syntax: "*";
+  inherits: false;
+  initial-value: linear-gradient(#fff, #fff);
+}
+@property --agy-oiu-tw-mask-top-from-position {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0%;
+}
+@property --agy-oiu-tw-mask-top-to-position {
+  syntax: "*";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --agy-oiu-tw-mask-top-from-color {
+  syntax: "*";
+  inherits: false;
+  initial-value: black;
+}
+@property --agy-oiu-tw-mask-top-to-color {
+  syntax: "*";
+  inherits: false;
+  initial-value: transparent;
+}
+@property --agy-oiu-tw-mask-bottom-from-position {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0%;
+}
+@property --agy-oiu-tw-mask-bottom-to-position {
+  syntax: "*";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --agy-oiu-tw-mask-bottom-from-color {
+  syntax: "*";
+  inherits: false;
+  initial-value: black;
+}
+@property --agy-oiu-tw-mask-bottom-to-color {
+  syntax: "*";
+  inherits: false;
+  initial-value: transparent;
+}
+@property --agy-oiu-tw-leading {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-font-weight {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --agy-oiu-tw-shadow-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-shadow-alpha {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --agy-oiu-tw-inset-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --agy-oiu-tw-inset-shadow-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-inset-shadow-alpha {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --agy-oiu-tw-ring-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-ring-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --agy-oiu-tw-inset-ring-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-inset-ring-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --agy-oiu-tw-ring-inset {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-ring-offset-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --agy-oiu-tw-ring-offset-color {
+  syntax: "*";
+  inherits: false;
+  initial-value: #fff;
+}
+@property --agy-oiu-tw-ring-offset-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --agy-oiu-tw-outline-style {
+  syntax: "*";
+  inherits: false;
+  initial-value: solid;
+}
+@property --agy-oiu-tw-backdrop-blur {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-backdrop-brightness {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-backdrop-contrast {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-backdrop-grayscale {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-backdrop-hue-rotate {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-backdrop-invert {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-backdrop-opacity {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-backdrop-saturate {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-backdrop-sepia {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-duration {
+  syntax: "*";
+  inherits: false;
+}
+@property --agy-oiu-tw-ease {
+  syntax: "*";
+  inherits: false;
+}
+@layer properties {
+  @supports ((-webkit-hyphens: none) and (not (margin-trim: inline))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
+    :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(*), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) *, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(::before), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) ::before, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(::after), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) ::after, :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])):is(::backdrop), :where(:is(.agy-openui-ios,html[data-layout-mode=mobile])) ::backdrop {
+      --agy-oiu-tw-translate-x: 0;
+      --agy-oiu-tw-translate-y: 0;
+      --agy-oiu-tw-translate-z: 0;
+      --agy-oiu-tw-scale-x: 1;
+      --agy-oiu-tw-scale-y: 1;
+      --agy-oiu-tw-scale-z: 1;
+      --agy-oiu-tw-rotate-x: initial;
+      --agy-oiu-tw-rotate-y: initial;
+      --agy-oiu-tw-rotate-z: initial;
+      --agy-oiu-tw-skew-x: initial;
+      --agy-oiu-tw-skew-y: initial;
+      --agy-oiu-tw-pan-x: initial;
+      --agy-oiu-tw-pan-y: initial;
+      --agy-oiu-tw-pinch-zoom: initial;
+      --agy-oiu-tw-divide-x-reverse: 0;
+      --agy-oiu-tw-border-style: solid;
+      --agy-oiu-tw-gradient-position: initial;
+      --agy-oiu-tw-gradient-from: #0000;
+      --agy-oiu-tw-gradient-via: #0000;
+      --agy-oiu-tw-gradient-to: #0000;
+      --agy-oiu-tw-gradient-stops: initial;
+      --agy-oiu-tw-gradient-via-stops: initial;
+      --agy-oiu-tw-gradient-from-position: 0%;
+      --agy-oiu-tw-gradient-via-position: 50%;
+      --agy-oiu-tw-gradient-to-position: 100%;
+      --agy-oiu-tw-mask-linear: linear-gradient(#fff, #fff);
+      --agy-oiu-tw-mask-radial: linear-gradient(#fff, #fff);
+      --agy-oiu-tw-mask-conic: linear-gradient(#fff, #fff);
+      --agy-oiu-tw-mask-left: linear-gradient(#fff, #fff);
+      --agy-oiu-tw-mask-right: linear-gradient(#fff, #fff);
+      --agy-oiu-tw-mask-bottom: linear-gradient(#fff, #fff);
+      --agy-oiu-tw-mask-top: linear-gradient(#fff, #fff);
+      --agy-oiu-tw-mask-top-from-position: 0%;
+      --agy-oiu-tw-mask-top-to-position: 100%;
+      --agy-oiu-tw-mask-top-from-color: black;
+      --agy-oiu-tw-mask-top-to-color: transparent;
+      --agy-oiu-tw-mask-bottom-from-position: 0%;
+      --agy-oiu-tw-mask-bottom-to-position: 100%;
+      --agy-oiu-tw-mask-bottom-from-color: black;
+      --agy-oiu-tw-mask-bottom-to-color: transparent;
+      --agy-oiu-tw-leading: initial;
+      --agy-oiu-tw-font-weight: initial;
+      --agy-oiu-tw-shadow: 0 0 #0000;
+      --agy-oiu-tw-shadow-color: initial;
+      --agy-oiu-tw-shadow-alpha: 100%;
+      --agy-oiu-tw-inset-shadow: 0 0 #0000;
+      --agy-oiu-tw-inset-shadow-color: initial;
+      --agy-oiu-tw-inset-shadow-alpha: 100%;
+      --agy-oiu-tw-ring-color: initial;
+      --agy-oiu-tw-ring-shadow: 0 0 #0000;
+      --agy-oiu-tw-inset-ring-color: initial;
+      --agy-oiu-tw-inset-ring-shadow: 0 0 #0000;
+      --agy-oiu-tw-ring-inset: initial;
+      --agy-oiu-tw-ring-offset-width: 0px;
+      --agy-oiu-tw-ring-offset-color: #fff;
+      --agy-oiu-tw-ring-offset-shadow: 0 0 #0000;
+      --agy-oiu-tw-outline-style: solid;
+      --agy-oiu-tw-backdrop-blur: initial;
+      --agy-oiu-tw-backdrop-brightness: initial;
+      --agy-oiu-tw-backdrop-contrast: initial;
+      --agy-oiu-tw-backdrop-grayscale: initial;
+      --agy-oiu-tw-backdrop-hue-rotate: initial;
+      --agy-oiu-tw-backdrop-invert: initial;
+      --agy-oiu-tw-backdrop-opacity: initial;
+      --agy-oiu-tw-backdrop-saturate: initial;
+      --agy-oiu-tw-backdrop-sepia: initial;
+      --agy-oiu-tw-duration: initial;
+      --agy-oiu-tw-ease: initial;
+    }
+  }
+}
