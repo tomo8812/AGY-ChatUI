@@ -97,16 +97,23 @@ for (const mode of ['dark', 'light'] as const) {
       const checkInk = isMobile ? await color(checkbox.locator('..').locator('i'))
         : await color(checkbox.locator('svg'));
       expect(await readContrast(checkInk, checkboxFill)).toBeGreaterThanOrEqual(3);
+      const canvasBg = await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--bg-canvas').trim());
       const radio = rich.getByRole('radio', { name: '優先' });
       await radio.click();
       await expect(radio).toBeChecked();
-      expect(await readContrast((isMobile?await background(radio.locator('..').locator('i')):await radio.evaluate(el => getComputedStyle(el, '::before').backgroundColor)),
-        await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--bg-canvas').trim())))
-        .toBeGreaterThan(3);
+      expect(await readContrast(
+        isMobile ? await background(radio.locator('..').locator('i'))
+          : await radio.locator('.openui-radio-item-path').evaluate(el => getComputedStyle(el).fill),
+        canvasBg,
+      )).toBeGreaterThan(3);
       const segment = rich.getByRole('radio', { name: '今回' });
       await segment.click();
-      const label = isMobile?segment:segment.locator('..');
-      expect(await readContrast(await color(label), await background(label))).toBeGreaterThan(4.5);
+      if (isMobile) {
+        expect(await readContrast(await color(segment), await background(segment))).toBeGreaterThan(4.5);
+      } else {
+        expect(await readContrast(await color(segment.locator('..').locator('.openui-radio-item-label')), canvasBg)).toBeGreaterThan(4.5);
+        expect(await readContrast(await segment.locator('.openui-radio-item-path').evaluate(el => getComputedStyle(el).fill), canvasBg)).toBeGreaterThan(3);
+      }
       const range=rich.locator('[data-v1-konsta=range]');
       expect(await background(isMobile?range.locator(':scope > span').nth(1):rich.locator('.rich-range-fill'))).not.toBe(await background(isMobile?range.locator(':scope > span').first():rich.locator('.rich-range-rail')));
       const mark = rich.locator('.rich-checklist-mark');

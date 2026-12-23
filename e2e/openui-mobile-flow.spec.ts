@@ -31,9 +31,12 @@ test('mobile OpenUI: Swift flow owns gaps and button width, including in forms a
         leading:button('短い'),full:button('全幅'),form:button('確認する')};
     });
     console.log('Swift flow:',JSON.stringify(measure));
-    expect.soft(measure.gaps).toEqual([8,4,12,24,12,12,12,12]);
-    for(const x of [measure.leading,measure.form]){expect.soft(x.left).toBeCloseTo(0,0);expect.soft(x.width).toBeLessThan(x.parentWidth-1);}
+    expect.soft(measure.gaps).toEqual([16,0,16,12,0,12,12,12]);
+    expect.soft(measure.leading.width).toBeLessThan(measure.leading.parentWidth-1);
+    expect.soft(measure.leading.left).toBeCloseTo((measure.leading.parentWidth-measure.leading.width)/2,0);
     expect.soft(measure.full.width).toBeCloseTo(measure.full.parentWidth,0);
+    expect.soft(measure.form.left).toBeCloseTo(0,0);
+    expect.soft(measure.form.width).toBeCloseTo(measure.form.parentWidth,0);
     expect(server.ctx.db.getMessage(u.userId,'flow')?.contentText).toBe(source);
   }finally{await server.cleanup();}
 });

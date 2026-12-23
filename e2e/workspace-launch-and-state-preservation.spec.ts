@@ -294,7 +294,6 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
 
     // --- Launch Path #4: Tool-output Artifact card -> ArtifactWorkspace ---
     await page.locator('.message-activity > summary.activity-summary').first().click();
-    await page.locator('.activity-tools > summary.activity-summary').first().click();
     await page.locator('.owui-tool-head', { hasText: 'Write notes.md' }).first().click();
     await page.locator('.owui-tool-body .workspace-file-link', { hasText: 'notes.md' }).first().click();
     await expect(page.locator('.artifact-workspace')).toBeVisible();
