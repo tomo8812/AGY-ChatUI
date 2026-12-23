@@ -1,0 +1,464 @@
+/* Match the two reference states using the SDK controls and one native dialog. */
+html[data-layout-mode] .composer-box .effort-trigger-btn {
+  min-width: 0;
+  max-width: min(55vw, 290px);
+  height: 38px;
+  font-size: var(--chat-body);
+  border-radius: 999px;
+}
+html .composer-box .effort-trigger-btn .Button_ButtonInner {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+}
+html[data-layout-mode] .composer-box .effort-trigger-btn .effort-level-chevron {
+  width: 16px;
+  height: 16px;
+  display: inline-block;
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+html[data-layout-mode="mobile"] .composer-box .effort-trigger-btn {
+  min-height: 44px;
+  padding-inline: 9px;
+}
+html .composer-box .effort-trigger-level {
+  max-width: 5em;
+}
+body dialog.reasoning-dialog {
+  --reasoning-stage: var(--color-surface);
+  --reasoning-tray: var(--color-surface-tertiary);
+  --reasoning-group: var(--color-surface);
+  --reasoning-accent: #2d7ff9;
+  --reasoning-dot: var(--alpha-20);
+  --sheet-bottom: max(8px, env(safe-area-inset-bottom, 0px) * 0.25);
+  --sheet-gap: max(
+    8px,
+    env(safe-area-inset-left, 0px),
+    env(safe-area-inset-right, 0px)
+  );
+  margin: 0;
+  padding: 0;
+  border: 0;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  height: 100dvh;
+  max-height: none;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+html[data-theme="dark"] .reasoning-dialog {
+  --reasoning-dot: var(--alpha-30);
+  --reasoning-tray: var(--color-surface-tertiary);
+}
+body .reasoning-dialog[open] {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  isolation: isolate;
+}
+body dialog.reasoning-dialog::backdrop {
+  background: transparent;
+}
+body
+  dialog.reasoning-dialog
+  > :is(.reasoning-scrim, .reasoning-panel, .reasoning-sheet) {
+  grid-area: 1/1;
+  position: relative;
+}
+.reasoning-scrim {
+  width: 100%;
+  height: 100%;
+  background: var(--overlay);
+  touch-action: none;
+  transition: background-color 0.17s ease;
+}
+.reasoning-dialog button.Button_Button {
+  appearance: none;
+  color: inherit;
+  border: none;
+  font-family: inherit;
+  letter-spacing: normal;
+  background: transparent;
+  padding: 0;
+}
+body .reasoning-dialog .reasoning-close {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  background: var(--color-surface-elevated);
+  box-shadow: var(--shadow-hairline), var(--shadow-200);
+  width: 40px;
+  height: 40px;
+  color: var(--color-text-secondary);
+  border-radius: 50%;
+}
+body .reasoning-dialog .reasoning-close svg {
+  width: 20px;
+  height: 20px;
+}
+.reasoning-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  width: min(428px, calc(100% - 40px));
+  padding: 22px 32px 34px;
+  border-radius: 36px;
+  background: var(--reasoning-stage);
+  box-shadow: var(--shadow-lg), var(--shadow-hairline);
+}
+body .reasoning-dialog .reasoning-model,
+body .reasoning-dialog .reasoning-title {
+  max-width: 100%;
+  line-height: 1.35;
+  border-radius: 24px;
+  height: 44px;
+  padding: 0 10px;
+  font-size: var(--chat-heading);
+  font-weight: 500;
+}
+body
+  .reasoning-dialog
+  :is(.reasoning-model, .reasoning-title)
+  .Button_ButtonInner {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reasoning-model-name,
+.reasoning-choice-text > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reasoning-model .reasoning-mode {
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+  font-weight: 400;
+  font-size: var(--chat-subheading);
+}
+body .reasoning-dialog :is(.reasoning-model, .reasoning-title) svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-width: 0.75;
+  flex: none;
+}
+.reasoning-model svg {
+  color: var(--color-text-secondary);
+  margin-inline: -2px -5px;
+}
+.reasoning-status {
+  color: var(--color-text-secondary);
+  font-size: var(--chat-small);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+}
+.reasoning-panel .reasoning-status {
+  position: absolute;
+  top: calc(100% - 28px);
+  animation: reasoning-delay 0.22s step-end;
+}
+@keyframes reasoning-delay {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* The reference is 393 CSS px wide. The track is 337 × 72, the blue
+   inner pill is 48 high, and the thumb is 40. Dots mark actual options. */
+.chat-effort {
+  --inner: 48px;
+  --thumb: 40px;
+  --inset: 36px;
+  --diameter: calc(2 * var(--inset));
+  --at: var(--pointer, var(--position));
+  --snap: 140ms cubic-bezier(0.18, 0.8, 0.3, 1);
+  width: 100%;
+  min-width: 0;
+  height: var(--diameter);
+  flex-shrink: 0;
+  position: relative;
+  border-radius: 999px;
+  background: var(--reasoning-tray);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border);
+  touch-action: none;
+  cursor: pointer;
+}
+.chat-effort[data-tracking] {
+  --snap: 0s;
+}
+.chat-effort .Slider_SliderLabel,
+.chat-effort .Slider_MarksContainer {
+  display: none;
+}
+.chat-effort :is(.Slider_SliderWrap, .Slider_SliderContainer) {
+  width: 100%;
+  height: 100%;
+}
+.chat-effort .Slider_Slider {
+  height: 100%;
+  width: calc(100% - var(--diameter));
+  margin-inline: var(--inset);
+  padding: 0;
+  touch-action: none;
+}
+.chat-effort .Slider_Slider::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(-1 * var(--inset));
+}
+.chat-effort .Slider_Track {
+  background: transparent;
+  height: var(--inner);
+  pointer-events: none;
+}
+.chat-effort .Slider_Range {
+  left: calc(-0.5 * var(--inner)) !important;
+  right: auto !important;
+  width: calc(var(--at) + var(--inner));
+  border-radius: 999px;
+  background: var(--reasoning-accent);
+  transition: width var(--snap);
+}
+.chat-effort .Slider_Slider > span:has(> [role="slider"]) {
+  left: var(--at) !important;
+  transition: left var(--snap);
+  z-index: 2;
+}
+.chat-effort .Slider_Thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  background: var(--white);
+  border: 0;
+  outline: none;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.09);
+  transition: transform 0.15s ease;
+}
+.chat-effort:has([role="slider"]:focus-visible) {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 5px;
+}
+.chat-effort[data-tracking] .Slider_Thumb {
+  transform: scale(1.06);
+  cursor: grabbing;
+}
+.reasoning-stops {
+  pointer-events: none;
+  position: absolute;
+  inset: 0 calc(var(--inset) - 6px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0;
+}
+.reasoning-stops span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--reasoning-dot);
+}
+.reasoning-stops span[data-filled] {
+  background: rgb(255 255 255 / 0.2);
+}
+
+.reasoning-dialog .reasoning-sheet {
+  width: min(500px, calc(100% - 2 * var(--sheet-gap)));
+  align-self: end;
+  margin-bottom: var(--sheet-bottom);
+  background: var(--reasoning-tray);
+  border-radius: 40px;
+  box-shadow:
+    inset 0 0 0 var(--hairline) var(--color-border-strong),
+    var(--shadow-lg);
+  height: min(
+    440px,
+    calc(100% - 2 * var(--sheet-bottom) - env(safe-area-inset-top))
+  );
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  padding: 0 15px;
+  touch-action: pan-y;
+}
+.reasoning-grip {
+  height: 67px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  cursor: grab;
+  touch-action: none;
+}
+.reasoning-grip > span {
+  height: 5px;
+  width: 35px;
+  background: var(--alpha-30);
+  border-radius: 99px;
+  margin: 4px 0 6px;
+}
+body .reasoning-dialog .reasoning-title {
+  font-size: var(--chat-body);
+  font-weight: 500;
+}
+body .reasoning-dialog .reasoning-title .Button_ButtonInner {
+  gap: 4px;
+}
+.reasoning-fields {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+.reasoning-options {
+  background: var(--reasoning-group);
+  border-radius: 25px;
+  overflow: hidden;
+  position: relative;
+}
+.reasoning-fields > :not(.reasoning-options) {
+  margin-block: 18px;
+}
+.reasoning-options .reasoning-choice {
+  position: relative;
+  height: 50px;
+  padding: 0 17px 0 15px;
+  width: 100%;
+  font-size: var(--chat-body);
+  font-weight: 400;
+  color: var(--color-text);
+  gap: 6px;
+  border-radius: 0;
+  --indicator-wrapper-gutter: 0;
+  --dropdown-icon-width: 9px;
+  --dropdown-icon-height: 13px;
+}
+.reasoning-choice + .reasoning-choice {
+  background: linear-gradient(
+      var(--color-border-strong),
+      var(--color-border-strong)
+    )
+    center top / calc(100% - 30px) var(--hairline) no-repeat;
+}
+.reasoning-choice
+  :is(.SelectControl_IndicatorWrapper, .SelectControl_DropdownIcon) {
+  color: var(--color-text);
+  opacity: 1;
+}
+.reasoning-choice .SelectControl_TriggerText {
+  flex: 1;
+  min-width: 0;
+}
+.reasoning-choice-text {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.reasoning-choice-text span:first-child {
+  flex-shrink: 0;
+}
+.reasoning-choice-text span:last-child {
+  color: var(--gray-900);
+}
+.reasoning-dialog .reasoning-option {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  font-size: var(--chat-body);
+}
+.reasoning-dialog .Select_MenuList {
+  max-width: calc(100vw - 48px);
+}
+.reasoning-dialog [data-radix-popper-content-wrapper] {
+  z-index: 5 !important;
+}
+html[data-layout-mode="mobile"]
+  .reasoning-dialog[data-view="slider"]
+  .reasoning-scrim {
+  background: var(--reasoning-stage);
+}
+html[data-layout-mode="mobile"] .reasoning-panel {
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  width: min(364px, calc(100% - 56px));
+  margin-top: 52px;
+}
+html[data-layout-mode="mobile"] .reasoning-dialog .reasoning-model {
+  /* Center the two labels, leaving room for the trailing chevron. */
+  padding: 2px 2px 0 18px;
+}
+html[data-layout-mode="mobile"] .reasoning-panel .reasoning-status {
+  top: calc(100% + 12px);
+}
+html[data-layout-mode="mobile"] .reasoning-close:not(:focus-visible) {
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+@media (max-width: 350px) {
+  .chat-effort {
+    --inset: 30px;
+    --thumb: 34px;
+    --inner: 42px;
+  }
+  html[data-layout-mode="mobile"] .reasoning-panel {
+    width: calc(100% - 36px);
+  }
+  .reasoning-options .reasoning-choice {
+    font-size: var(--chat-body);
+  }
+}
+@media (max-height: 460px) {
+  .reasoning-dialog .reasoning-sheet {
+    border-radius: 28px;
+  }
+  .reasoning-grip {
+    height: 58px;
+  }
+  .reasoning-fields {
+    padding-bottom: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-effort {
+    --snap: 0s;
+  }
+  .reasoning-scrim,
+  .chat-effort .Slider_Thumb {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .chat-effort .Slider_Range,
+  .reasoning-stops span {
+    background: Highlight;
+  }
+  .chat-effort .Slider_Thumb {
+    background: HighlightText;
+    border: 2px solid ButtonText;
+  }
+}

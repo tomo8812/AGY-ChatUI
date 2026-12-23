@@ -1,0 +1,185 @@
+/* Layout only; use the existing answer/map button theme in both modes. */
+.oi-sdk .agy-openui-map .iui-map.is-expanded:popover-open {
+  position: fixed;
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  margin: 0;
+}
+.oi-map-controls, .oi-map-open, .oi-map-extras {
+  position: absolute;
+  z-index: 500;
+  display: flex;
+  align-items: flex-start;
+  gap: .375rem;
+}
+.oi-map-controls {
+  top: .65rem;
+  left: .65rem;
+  align-items: center;
+}
+.oi-map-rail {
+  top: calc(max(.65rem, env(safe-area-inset-top)) + 3.125rem);
+  left: max(.65rem, env(safe-area-inset-left));
+  flex-direction: column;
+}
+.oi-map-open {
+  top: .65rem;
+  right: .65rem;
+}
+.is-expanded .oi-map-open {
+  top: max(.65rem, env(safe-area-inset-top));
+  left: max(.65rem, env(safe-area-inset-left));
+  right: auto;
+}
+.oi-map-extras {
+  top: 3.9rem;
+  right: .65rem;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.is-expanded .oi-map-extras {
+  top: calc(max(.65rem, env(safe-area-inset-top)) + 3.25rem);
+  right: max(.65rem, env(safe-area-inset-right));
+}
+.oi-map-extras select { max-width: min(10rem, 40vw); }
+.oi-map-zoom { display: grid; gap: 1px; }
+.oi-sdk .agy-openui-map .iui-map .oi-map-control {
+  position: static;
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  touch-action: manipulation;
+}
+.oi-sdk .agy-openui-map .iui-map .oi-map-control svg,
+.oi-sdk .agy-openui-map .iui-map .oi-map-duration svg {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+.oi-map-duration { cursor: default; pointer-events: none; }
+.oi-sdk .agy-openui-map .iui-map .oi-map-zoom button { border-radius: 0; }
+.oi-sdk .agy-openui-map .iui-map .oi-map-zoom button:first-child { border-radius: .8rem .8rem 0 0; }
+.oi-sdk .agy-openui-map .iui-map .oi-map-zoom button:last-child { border-radius: 0 0 .8rem .8rem; }
+@media (max-height: 500px) and (orientation: landscape) {
+  .oi-map-rail {
+    top: max(.65rem, env(safe-area-inset-top));
+    left: calc(max(.65rem, env(safe-area-inset-left)) + 3.125rem);
+    flex-direction: row;
+  }
+  .oi-map-zoom { display: flex; }
+}
+
+/* The inline renderer keeps its original MapLibre zoom controls. In the
+   expanded view the SDK rail takes their place; attribution is untouched. */
+.oi-sdk .iui-map.is-expanded .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group {
+  display: none;
+}
+.oi-map-inline-zoom {
+  position: absolute;
+  display: flex;
+  gap: .25rem;
+  bottom: .65rem;
+  right: .65rem;
+  z-index: 500;
+}
+
+
+/* The same SVG occupies the top-layer frame; its old inline spacing must
+   not leave a hole or leave the map accessible only in the upper region. */
+.oi-sdk .agy-openui-map .iui-map.is-expanded .agy-openui-map-fallback {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+}
+.oi-sdk .agy-openui-map .iui-map.is-expanded .agy-openui-map-canvas {
+  display: block;
+  width: 100%;
+  height: 100% !important;
+  border-radius: 0;
+}
+/* One actual disclosure in both renderers. Fullscreen gives it a dedicated
+   row BELOW the composer, aligned with the field rather than the map edge.
+   A wrapping credit grows the row instead of covering the field/cards. */
+.oi-sdk .agy-openui-map .iui-map.is-expanded :is(.maplibregl-ctrl-bottom-left, .oi-svg-credits) {
+  position: absolute;
+  inset: auto auto max(.35rem, env(safe-area-inset-bottom))
+    var(--map-chat-left, max(.65rem, env(safe-area-inset-left)));
+  max-width: min(25rem, calc(100% - var(--map-chat-left, .65rem) - 1rem));
+}
+.oi-sdk .agy-openui-map .iui-map.is-expanded .map-chat-composer-slot {
+  padding-block-end: calc(max(28px, var(--map-credit-height, 28px)) + max(.35rem, env(safe-area-inset-bottom)));
+}
+.oi-sdk .agy-openui-map .iui-map.is-expanded .maplibregl-ctrl-bottom-left .maplibregl-ctrl-attrib {
+  max-width: 100%;
+  margin: 0;
+}
+.oi-svg-credits {
+  position: absolute;
+  inset: auto auto .65rem .65rem;
+  z-index: 501;
+  max-width: min(25rem, calc(100% - 5rem));
+}
+.oi-svg-credits a { color: inherit; text-decoration: underline; }
+/* The shipped legacy map surface reduces attribution padding to 4px while
+   MapLibre pins its summary at the left. Reserve a real track in the box,
+   including on WebKit where a details summary isn't a normal flex child. */
+.oi-sdk .agy-openui-map .iui-map :is(.oi-svg-credits,.maplibregl-ctrl-attrib.maplibregl-compact) {
+  box-sizing: border-box;
+  border-radius: 14px;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.oi-sdk .agy-openui-map .iui-map :is(.oi-svg-credits[open],.maplibregl-ctrl-attrib.maplibregl-compact-show) {
+  width: max-content;
+  max-width: 100%;
+  padding: 4px .6rem 4px calc(28px + .3rem);
+  line-height: 20px;
+}
+.oi-sdk .agy-openui-map .iui-map .oi-svg-credits[open] {
+  max-width: min(25rem, calc(100% - 5rem));
+}
+/* MapLibre draws its stock icon as a black data URI with a light background.
+   Only theme the native summary; keep disclosure, keyboard behavior and links. */
+.oi-sdk .agy-openui-map .iui-map :is(.oi-svg-credits > summary, .maplibregl-ctrl-attrib > summary.maplibregl-ctrl-attrib-button) {
+  position: absolute;
+  inset: auto auto 0 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  list-style: none;
+}
+.oi-sdk .agy-openui-map .iui-map summary::-webkit-details-marker { display: none; }
+.oi-sdk .agy-openui-map .iui-map :is(.oi-svg-credits > summary, .maplibregl-ctrl-attrib > summary.maplibregl-ctrl-attrib-button)::before {
+  content: "i";
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: bold 11px/1 Georgia, serif;
+}
+.oi-sdk .agy-openui-map .iui-map .maplibregl-ctrl-attrib.maplibregl-compact::after { content: none; }
+.oi-sdk .agy-openui-map .iui-map :is(.oi-svg-credits summary, .maplibregl-ctrl-attrib summary):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}

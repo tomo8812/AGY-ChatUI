@@ -1,0 +1,22 @@
+/* Direct children retain their real element, role, state and event handlers. */
+.oi-sdk{--bx-surface:var(--openui-surface-background,#fff)}
+.oi-sdk[data-theme=dark]{--bx-surface:#303030}
+.oi-sdk [data-oi-box]{box-sizing:border-box;min-width:0;border:0 solid currentColor;color:var(--cw-ink);font:400 16px/26px -apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";white-space:pre-line}
+.oi-sdk [data-box-axis=row] > [data-box-width]{flex-shrink:0}
+.oi-sdk [data-oi-box] > *{margin:0}
+.oi-sdk [data-oi-box] > .openui-intelligent-text--size-default{font-family:inherit;font-size:16px;line-height:26px;letter-spacing:normal;white-space:pre-line;overflow-wrap:anywhere;color:inherit;--_openui-intelligent-strong-weight:600}
+.oi-sdk [data-oi-box] > .openui-intelligent-text--size-default:not([class*="--weight-"]){font-weight:400}
+.oi-sdk [data-box-axis=col][data-box-auto] > * + *{margin-block-start:8px}
+.oi-sdk [data-box-axis=col][data-box-auto] > * + :where(.openui-intelligent-text,.openui-intelligent-list){margin-block-start:12px}
+.oi-sdk [data-box-axis=col][data-box-auto] > :where(.openui-intelligent-title) + *{margin-block-start:16px}
+.oi-sdk [data-box-axis=col][data-box-auto] > :where(.openui-intelligent-title) + :where(.openui-intelligent-text,.openui-intelligent-list){margin-block-start:8px}
+.oi-sdk [data-box-axis=col][data-box-auto] > :where(.openui-intelligent-text,.openui-intelligent-caption) + :where(.openui-intelligent-text){margin-block-start:0}
+.oi-sdk [data-box-axis=col][data-box-auto] > * + :where(.openui-intelligent-caption),.oi-sdk [data-box-axis=col][data-box-auto][data-box-align=center] > :where(.openui-intelligent-caption) + :where(.openui-intelligent-text){margin-block-start:4px}
+.oi-sdk [data-box-axis=col][data-box-auto] > * + :where(.openui-intelligent-button,.Button_Button){margin-block-start:12px}
+.oi-sdk [data-box-axis=col][data-box-auto] > :where(.openui-intelligent-button,.Button_Button) + :where(.openui-intelligent-button,.Button_Button){margin-block-start:8px}
+.oi-sdk [data-box-axis=col][data-box-auto] > :where(.openui-intelligent-image,.iui-map,iframe) + *{margin-block-start:16px}
+.oi-sdk [data-box-axis=col][data-box-auto] > :where(.openui-intelligent-label) + *{margin-block-start:2px}
+.oi-sdk [data-box-axis=col][data-box-auto] > * + :where(.openui-intelligent-divider,hr),.oi-sdk [data-box-axis=col][data-box-auto] > :where(.openui-intelligent-divider,hr) + *{margin-block-start:16px}
+.oi-sdk [data-box-axis=row][data-box-auto] > * + *{margin-inline-start:8px}
+.oi-sdk [data-box-axis=row][data-box-auto] > :where(.openui-intelligent-icon) + :where(.openui-intelligent-icon){margin-inline-start:2px}
+.oi-sdk [data-box-axis=row][data-box-auto] > :where(.openui-intelligent-label) + *,.oi-sdk [data-box-axis=row][data-box-auto] > :where(.openui-intelligent-divider,hr) + *,.oi-sdk [data-box-axis=row][data-box-auto] > * + :where(.openui-intelligent-divider,hr){margin-inline-start:12px}

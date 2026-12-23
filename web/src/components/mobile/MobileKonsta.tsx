@@ -1,17 +1,15 @@
 import { useSyncExternalStore, type PropsWithChildren } from 'react';
-import { KonstaProvider } from 'konsta/react';
-import '../openui/mobile/konsta-ios.generated.css';
+import { Root, useMobile } from '../../v87/chat.jsx';
 
-// Layout and appearance are already resolved by AGY (including desktop zoom).
-// One observer serves all responsive controls, including portals to document.body.
 const listeners = new Set<() => void>();
 let observer: MutationObserver | undefined;
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (!observer) {
-    observer = new MutationObserver(() => listeners.forEach(notify => notify()));
+    observer = new MutationObserver(() => listeners.forEach((notify) => notify()));
     observer.observe(document.documentElement, {
-      attributes: true, attributeFilter: ['data-layout-mode', 'data-theme'],
+      attributes: true,
+      attributeFilter: ['data-layout-mode', 'data-theme'],
     });
   }
   return () => {
@@ -22,13 +20,12 @@ function subscribe(listener: () => void) {
     }
   };
 }
-const mobile = () => document.documentElement.dataset.layoutMode === 'mobile';
 const dark = () => document.documentElement.dataset.theme === 'dark';
 const fallback = () => false;
-export const useMobileLayout = () => useSyncExternalStore(subscribe, mobile, fallback);
+
+export const useMobileLayout = (): boolean => Boolean(useMobile());
 export const useMobileDark = () => useSyncExternalStore(subscribe, dark, fallback);
 
 export function MobileKonstaProvider({ children }: PropsWithChildren) {
-  // A React context, not a conditional DOM wrapper: resizing cannot reset a draft.
-  return <KonstaProvider theme="ios" dark={useMobileDark()}>{children}</KonstaProvider>;
+  return <Root>{children}</Root>;
 }

@@ -4,7 +4,7 @@ import './sidebar-row-tools.css';
 import { ShellButton } from './mobile/MobileShell';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
-import { Button, ListItem } from 'konsta/react';
+import { Action as Button, Row as ListItem } from '../v87/chat.jsx';
 import { DialogSheet } from './ModalDialog';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import { MobileSidebarActions, MobileSidebarRow, type RowTarget } from './mobile/MobileSidebarActions';

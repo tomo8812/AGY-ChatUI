@@ -30,7 +30,7 @@ import { SkillsSettings } from './SkillsModal';
 import { McpSettings } from './McpModal';
 import './settings.css';
 import { ToggleSwitch } from './ToggleSwitch';
-import { Button, List, ListItem, Navbar } from 'konsta/react';
+import { Action as Button, Group as List, Row as ListItem, Header as Navbar } from '../v87/chat.jsx';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import { SettingsAction, SettingsField } from './mobile/SettingsChrome';
 

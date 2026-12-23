@@ -1,0 +1,50 @@
+.oi-sdk .oi-route .oi-route-modes {
+  max-width: 100%;
+}
+.oi-sdk .oi-route-lookup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .5rem;
+}
+.oi-sdk .oi-route-lookup small {
+  font-size: .75rem;
+}
+.oi-sdk .iui-map .oi-route-inline,
+.oi-sdk .iui-map .oi-route-expanded {
+  position: absolute;
+  z-index: 501;
+  inset-block-start: max(.65rem, env(safe-area-inset-top));
+  inset-inline-end: max(.65rem, env(safe-area-inset-right));
+  max-width: min(17rem, calc(100% - 4.375rem));
+  display: grid;
+  justify-items: start;
+  gap: .375rem;
+  padding: .375rem .5rem;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.oi-sdk .iui-map .oi-route-expanded .oi-route-category select {
+  max-width: min(12rem, 48vw);
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .oi-sdk .iui-map .oi-route-expanded {
+    inset-block-start: calc(max(.65rem, env(safe-area-inset-top)) + 3.125rem);
+  }
+}
+
+/* Leave the clock, recenter and expand buttons on the first row. Only the
+   selector is over the inline map; permission and search stay below it. */
+.oi-sdk .iui-map .oi-route-inline {
+  inset: 3.85rem auto auto .65rem;
+  display: flex;
+  flex-flow: row wrap;
+  gap: .25rem;
+  max-width: calc(100% - 1.3rem);
+  padding: .2rem;
+}
+.oi-sdk .iui-map .oi-route-inline .oi-route-category select {
+  max-width: 7rem;
+}

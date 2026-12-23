@@ -1,0 +1,76 @@
+/* Flow type is local to component output: do not restyle normal chat or the
+   page theme. The light palette retains the previously validated label values.
+   The dark palette uses the supplied component computed values, not :root. */
+.oi-sdk {
+ --ft-prose:var(--cw-ink,#0d0d0d);--ft-secondary:var(--cw-caption,#5d5d5d);
+ --ft-tertiary:var(--color-text-tertiary,#8f8f8f);--ft-info:#0169cc;
+ --ft-success:#00692a;--ft-warning:#923b0f;--ft-danger:#911e1b;--ft-pink:#ba437a;
+}
+.oi-sdk[data-theme=dark],[data-theme=dark] .oi-sdk:not([data-theme]),.oi-sdk [data-theme=dark] {
+ --ft-prose:#ededed;--ft-secondary:#cdcdcd;--ft-tertiary:#afafaf;--ft-info:#339cff;
+ --ft-success:#04b84c;--ft-warning:#e25507;--ft-danger:#ff6764;--ft-pink:#ba437a;
+}
+/* Parent gap/adjacency owns the margins. A low-specificity reset avoids
+   flattening the explicit Box/Card relationships. */
+:where(.oi-sdk [data-oi-flow]) {margin:0;padding:0;border:0}
+.oi-sdk [data-oi-flow] {
+ display:block;min-width:0;overflow-wrap:anywhere;white-space:pre-line;
+ font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";
+ letter-spacing:normal;
+}
+.oi-sdk [data-oi-flow=title] {font-optical-sizing:auto}
+.oi-sdk [data-oi-flow=text][data-flow-align=start] {text-align:left}
+.oi-sdk [data-oi-flow=text][data-flow-align=center] {text-align:center}
+.oi-sdk [data-oi-flow=text][data-flow-align=end] {text-align:right}
+.oi-sdk [data-oi-flow=text][data-flow-align=start]:is(:lang(ae),:lang(ar),:lang(arc),:lang(bcc),:lang(bqi),:lang(ckb),:lang(dv),:lang(fa),:lang(glk),:lang(he),:lang(ku),:lang(mzn),:lang(nqo),:lang(pnb),:lang(ps),:lang(sd),:lang(ug),:lang(ur),:lang(yi)) {text-align:right}
+.oi-sdk [data-oi-flow=text][data-flow-align=end]:is(:lang(ae),:lang(ar),:lang(arc),:lang(bcc),:lang(bqi),:lang(ckb),:lang(dv),:lang(fa),:lang(glk),:lang(he),:lang(ku),:lang(mzn),:lang(nqo),:lang(pnb),:lang(ps),:lang(sd),:lang(ug),:lang(ur),:lang(yi)) {text-align:left}
+.oi-sdk [data-oi-flow=text] [data-oi-decoration]{display:inline;font-family:inherit;line-height:inherit;color:inherit}
+.oi-sdk [data-oi-decoration=bold]{font-weight:var(--_openui-intelligent-strong-weight,600)}
+.oi-sdk [data-oi-decoration=italic]{font-style:italic}
+.oi-sdk [data-oi-decoration=underline],.oi-sdk [data-flow-underline] {
+ text-decoration-skip-ink:auto;text-underline-offset:2px;text-underline-position:from-font;text-decoration-thickness:1px;
+}
+.oi-sdk [data-oi-decoration=underline] {text-decoration-line:underline}
+.oi-sdk [data-oi-decoration=strikethrough] {text-decoration-line:line-through}
+
+/* Table cells use the response's next smaller type token, not a scale
+   transform. The cell keeps its natural 8px padding regardless of type. */
+.oi-sdk .agy-reference-table :is(th,td)[data-d-component=table-cell] {
+ --ft-text-xs-size:10px;--ft-text-xs-line:12px;--ft-text-xs-strong:500;
+ --ft-text-sm-size:12px;--ft-text-sm-line:16px;--ft-text-sm-strong:500;
+ --ft-text-md-size:14px;--ft-text-md-line:20px;--ft-text-md-strong:500;
+ --ft-text-lg-size:16px;--ft-text-lg-line:26px;--ft-text-lg-strong:600;
+ --ft-text-xl-size:16px;--ft-text-xl-line:26px;
+ --ft-title-sm-size:16px;--ft-title-sm-line:24px;
+ --ft-title-md-size:16px;--ft-title-md-line:26px;
+ --ft-title-lg-size:16px;--ft-title-lg-line:26px;
+ --ft-title-xl-size:18px;--ft-title-xl-line:28px;
+ --ft-title-2xl-size:20px;--ft-title-2xl-line:28px;
+ --ft-title-3xl-size:24px;--ft-title-3xl-line:32px;
+ --ft-caption-size:12px;--ft-body-weight:400;
+}
+.oi-sdk .agy-reference-table th[data-d-component=table-cell] {--ft-body-weight:600}
+
+/* Renderer-state selectors discovered in the supplied CSS. These are NOT
+   new OpenLang positional arguments, nor evidence the guest model emitted
+   each combination. Spacing tokens change locally in table cells. */
+.oi-sdk [data-oi-flow][data-flow-inline] {display:inline}
+.oi-sdk [data-oi-flow]:is([data-flow-width],[data-flow-truncate],[data-flow-min-lines]) {display:inline-block}
+.oi-sdk :is([data-oi-flow=caption],[data-oi-flow=title]):is([data-flow-width],[data-flow-truncate],[data-flow-min-lines]) {display:block}
+.oi-sdk [data-oi-flow][data-flow-width] {max-width:100%}
+.oi-sdk [data-oi-flow][data-flow-truncate] {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.oi-sdk [data-oi-flow][data-flow-whitespace=preserve]:not([data-flow-clamp]) {white-space:break-spaces}
+.oi-sdk [data-oi-flow][data-flow-decoration=underline-dotted] {text-decoration-line:underline;text-decoration-style:dotted;text-decoration-color:var(--ft-tertiary);
+ text-decoration-skip-ink:auto;text-underline-offset:2px;text-underline-position:from-font;text-decoration-thickness:1px}
+.oi-sdk [data-oi-flow=text][data-flow-highlight] {--ft-hl-light:color-mix(in srgb,#0285ff 13%,transparent);--ft-hl-dark:color-mix(in srgb,#0285ff 25%,transparent);
+ background-color:light-dark(var(--ft-hl-light),var(--ft-hl-dark));-webkit-box-decoration-break:clone;box-decoration-break:clone;border-radius:.32em;padding:.03em .16em}
+.oi-sdk [data-oi-flow=text][data-flow-highlight=green] {--ft-hl-light:color-mix(in srgb,#04b84c 15%,transparent);--ft-hl-dark:color-mix(in srgb,#04b84c 29%,transparent)}
+.oi-sdk [data-oi-flow=text][data-flow-highlight=orange] {--ft-hl-light:color-mix(in srgb,#fb6a22 16%,transparent);--ft-hl-dark:color-mix(in srgb,#fb6a22 33%,transparent)}
+.oi-sdk [data-oi-flow=text][data-flow-highlight=pink] {--ft-hl-light:color-mix(in oklab,#ff66ad 16%,transparent);--ft-hl-dark:color-mix(in oklab,#ff66ad 28%,transparent)}
+.oi-sdk [data-oi-flow=text][data-flow-inline][data-flow-width]:has(> .openui-intelligent-icon) {overflow-wrap:normal;white-space:nowrap}
+.oi-sdk [data-oi-flow=text][data-flow-inline][data-flow-width=max-content]:not([data-flow-truncate],[data-flow-clamp],[data-flow-min-lines]):has(> .openui-intelligent-icon) {display:inline}
+.oi-sdk .agy-reference-table :is(th,td)[data-d-component=table-cell] {
+ --ft-text-2xs-size:9px;--ft-text-2xs-line:9px;--ft-text-3xs-size:9px;--ft-text-3xs-line:9px;
+ --ft-title-4xl-size:48px;--ft-title-4xl-line:48px;--ft-title-5xl-size:60px;--ft-title-5xl-line:60px;
+ --ft-caption-sm-size:9px;--ft-caption-md-size:10px;
+}

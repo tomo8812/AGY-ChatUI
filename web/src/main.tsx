@@ -16,6 +16,7 @@ if (typeof (Promise as unknown as { withResolvers?: unknown }).withResolvers !==
 import 'katex/dist/katex.min.css';
 import './styles/index.css';
 import './styles/theme.css';
+import './v87/styles';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { MobileKonstaProvider } from './components/mobile/MobileKonsta';

@@ -309,9 +309,20 @@ export interface ParsedSessionOptions {
   availableCommands?: AvailableCommandItem[];
 }
 
+export interface RawSessionModelState {
+  currentModelId?: string | null;
+  availableModels?: Array<{
+    modelId?: string;
+    id?: string;
+    name?: string;
+    description?: string | null;
+  }>;
+}
+
 export function normalizeConfigOptions(
   rawList: SessionConfigOption[] | null | undefined,
-  availableCommands?: AvailableCommandItem[]
+  availableCommands?: AvailableCommandItem[],
+  rawModels?: RawSessionModelState | null
 ): ParsedSessionOptions {
   const normalized: AcpConfigOption[] = [];
   if (Array.isArray(rawList)) {
@@ -342,6 +353,34 @@ export function normalizeConfigOptions(
         category: item.category ?? null,
         currentValue: item.currentValue,
         options: flatOptions,
+      });
+    }
+  }
+
+  // Fallback for ACP agents that expose `models.availableModels` without a
+  // `model` select entry in `configOptions`.
+  const hasModelConfig = normalized.some(
+    (option) => option.category === 'model' || (option.category == null && option.id === 'model')
+  );
+  if (!hasModelConfig && rawModels && Array.isArray(rawModels.availableModels) && rawModels.availableModels.length > 0) {
+    const modelOptions: AcpSelectOption[] = [];
+    for (const entry of rawModels.availableModels) {
+      const value = (entry.modelId ?? entry.id ?? '').trim();
+      const name = (entry.name ?? '').trim();
+      if (!value || !name) continue;
+      modelOptions.push({
+        value,
+        name,
+        description: entry.description ?? null,
+      });
+    }
+    if (modelOptions.length > 0) {
+      normalized.unshift({
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        currentValue: (rawModels.currentModelId ?? '').trim() || modelOptions[0].value,
+        options: modelOptions,
       });
     }
   }
@@ -801,9 +840,13 @@ export class AcpClientManager {
       const created = (await conn.agent.request(methods.agent.session.new, {
         cwd: tempProbeCwd,
         mcpServers: [],
-      })) as NewSessionResponse;
+      })) as NewSessionResponse & { models?: RawSessionModelState | null };
       const id = created.sessionId;
-      let parsed = normalizeConfigOptions(created.configOptions ?? optionsBySession.get(id), commandsBySession.get(id));
+      let parsed = normalizeConfigOptions(
+        created.configOptions ?? optionsBySession.get(id),
+        commandsBySession.get(id),
+        created.models
+      );
       let rejected = false;
       optionsBySession.delete(id);
       if (desiredModelId != null && parsed.currentModelId !== desiredModelId
@@ -2343,24 +2386,26 @@ export class AcpClientManager {
             sessionId: storedSessionId,
             cwd: spec.sandboxWorkspaceRoot,
             mcpServers,
-          }))) as LoadSessionResponse | undefined;
+          }))) as (LoadSessionResponse & { models?: RawSessionModelState | null }) | undefined;
           acpSessionId = chat.acpSessionId;
           restoredExistingSession = true;
           parsedOptions = normalizeConfigOptions(
             loadRes?.configOptions ?? earlyOptionsBySession.get(storedSessionId),
-            earlyCommandsBySession.get(storedSessionId)
+            earlyCommandsBySession.get(storedSessionId),
+            loadRes?.models
           );
         } else if (init.agentCapabilities?.sessionCapabilities?.resume) {
           const resumeRes = (await withinStartup(() => conn.agent.request(methods.agent.session.resume, {
             sessionId: storedSessionId,
             cwd: spec.sandboxWorkspaceRoot,
             mcpServers,
-          }))) as ResumeSessionResponse | undefined;
+          }))) as (ResumeSessionResponse & { models?: RawSessionModelState | null }) | undefined;
           acpSessionId = chat.acpSessionId;
           restoredExistingSession = true;
           parsedOptions = normalizeConfigOptions(
             resumeRes?.configOptions ?? earlyOptionsBySession.get(storedSessionId),
-            earlyCommandsBySession.get(storedSessionId)
+            earlyCommandsBySession.get(storedSessionId),
+            resumeRes?.models
           );
         } else {
           throw new SessionRestoreError(
@@ -2389,11 +2434,12 @@ export class AcpClientManager {
         cwd: spec.sandboxWorkspaceRoot,
         mcpServers,
         ...sessionInstructions,
-      }))) as NewSessionResponse;
+      }))) as NewSessionResponse & { models?: RawSessionModelState | null };
       acpSessionId = newRes.sessionId;
       parsedOptions = normalizeConfigOptions(
         newRes.configOptions ?? earlyOptionsBySession.get(newRes.sessionId),
-        earlyCommandsBySession.get(newRes.sessionId)
+        earlyCommandsBySession.get(newRes.sessionId),
+        newRes.models
       );
     }
 

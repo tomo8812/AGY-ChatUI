@@ -1,0 +1,847 @@
+.oi-sdk {
+  font-family: var(--font-sans);
+  color: var(--color-text);
+  min-width: 0;
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.oi-layer {
+  position: relative;
+  z-index: 2147483640;
+}
+.oi-sdk .oi-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  width: 100%;
+}
+.oi-field label,
+.oi-field small {
+  font-size: 14px;
+}
+.oi-field small[role="alert"] {
+  font-size: 13px;
+  color: var(--danger);
+}
+.oi-time {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.oi-sdk .react-colorful {
+  width: 100%;
+  height: 208px;
+}
+.oi-sdk .react-colorful__hue {
+  height: 14px;
+  border-radius: 20px;
+  margin-block: 20px 8px;
+}
+.oi-track {
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+  cursor: grab;
+  width: 100%;
+}
+/* Perspective is applied to the faces themselves. A scrolling or clipping
+   ancestor cannot flatten an intermediate preserve-3d wrapper this way. */
+.oi-card {
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  border-radius: 18px;
+  cursor: pointer;
+  width: 100%;
+  container-type: inline-size;
+}
+.oi-card .oi-rotor {
+  display: grid;
+  pointer-events: none;
+}
+.oi-card .oi-face {
+  --turn: 0deg;
+  transform: perspective(920px) rotateY(var(--turn));
+  transform: perspective(265cqw) rotateY(var(--turn));
+  transform-origin: center;
+  transition: transform 480ms cubic-bezier(0.32, 0.05, 0.22, 1);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  gap: 18px;
+  grid-area: 1/1;
+  min-height: 205px;
+  min-width: 0;
+  padding: 20px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 18px;
+}
+.oi-card .oi-face + .oi-face {
+  --turn: -180deg;
+}
+.oi-card[aria-pressed="true"] .oi-face:first-child {
+  --turn: 180deg;
+}
+.oi-card[aria-pressed="true"] .oi-face:last-child {
+  --turn: 0deg;
+}
+.oi-card .oi-face-body {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 52px;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+/* Match intelligent-ui-library's plain word fallback only. Authored
+   Title, Text and Markdown children own their sizes on either face. */
+.oi-card .oi-face-body[data-word] {
+  font-size: var(--_openui-intelligent-flashcard-word-size, 21px);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+.oi-card .oi-face:last-child .oi-face-body[data-word] {
+  --_openui-intelligent-flashcard-word-size: 16px;
+}
+.oi-card .oi-face > small {
+  font-size: 11px;
+}
+.oi-card .oi-face-label {
+  font-size: 12px;
+}
+.oi-card :is(.oi-face-label, .oi-face > small) {
+  color: var(--color-text-secondary);
+  line-height: 18px;
+}
+.oi-card:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -3px;
+}
+.oi-deck {
+  width: min(100%, 520px);
+  margin-inline: auto;
+  padding-inline: 11px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.oi-deck .oi-track {
+  overflow: clip visible;
+  margin-block: 10px 18px;
+}
+.oi-deck .oi-face-body {
+  touch-action: pan-y pinch-zoom;
+  justify-content: safe center;
+  pointer-events: auto;
+  max-width: 100%;
+}
+.oi-deck .oi-face-body > * {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.oi-deck .oi-deck-nav button {
+  touch-action: manipulation;
+}
+.oi-deck-count {
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+.oi-chart {
+  width: 100%;
+  min-width: 0;
+  user-select: none;
+  touch-action: pan-y pinch-zoom;
+}
+.oi-legend,
+.oi-legend button,
+.oi-tip div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.oi-legend {
+  flex-wrap: wrap;
+}
+.oi-legend button {
+  padding: 6px;
+  font-size: 13px;
+  min-height: 36px;
+  cursor: pointer;
+  color: inherit;
+}
+.oi-legend button[aria-pressed="false"] {
+  color: var(--color-text-secondary);
+  text-decoration: line-through;
+}
+.oi-legend button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.oi-tip {
+  padding: 9px 12px;
+  border-radius: 11px;
+  color: var(--color-text);
+  background: var(--color-surface-elevated);
+  font-size: 13px;
+  line-height: 1.7;
+  box-shadow: var(--shadow-hairline), var(--shadow);
+}
+.oi-tip div {
+  justify-content: flex-start;
+}
+.oi-tip strong {
+  margin-left: auto;
+  padding-left: 6px;
+}
+.oi-chart i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.oi-sdk [role="timer"] {
+  display: grid;
+  justify-content: stretch;
+  text-align: center;
+  gap: 15px;
+}
+.oi-sdk [role="timer"] > div {
+  justify-content: center;
+}
+.oi-sdk [role="timer"] button {
+  flex: 1;
+}
+@media (pointer: coarse) {
+  .oi-sdk input,
+  .oi-sdk textarea {
+    font-size: 16px;
+  }
+  .oi-legend button {
+    min-height: 44px;
+  }
+}
+.oi-range,
+.oi-range > span:first-child {
+  display: flex;
+  position: relative;
+  align-items: center;
+}
+.oi-range {
+  height: 40px;
+  touch-action: none;
+  user-select: none;
+  margin: 0 10px;
+}
+.oi-range > span:first-child {
+  flex: 1;
+  background: var(--alpha-15);
+  height: 5px;
+  border-radius: 8px;
+}
+.oi-range > span:first-child > span {
+  position: absolute;
+  height: 100%;
+  background: var(--color-ring);
+  border-radius: 8px;
+}
+.oi-range [role="slider"] {
+  display: block;
+  width: 22px;
+  height: 22px;
+  background: var(--white);
+  border-radius: 50%;
+  box-shadow: var(--shadow-200), var(--shadow-hairline);
+}
+.oi-sdk.agy-openui-html-content {
+  display: flow-root;
+  background: var(--color-surface);
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+.oi-sdk.agy-openui-html-content table {
+  border-collapse: collapse;
+}
+.oi-sdk.agy-openui-html-content :is(td, th) {
+  border: 1px solid var(--alpha-20);
+  padding: 5px;
+}
+.oi-sdk.agy-openui-html-content :is(h1, h2, h3, h4) {
+  font-weight: 600;
+  font-size: 1.2em;
+  margin-block: 0.5em;
+}
+.oi-sdk.agy-openui-html-content p {
+  margin-block: 0.7em;
+}
+.oi-sdk.agy-openui-html-content a {
+  text-decoration: underline;
+}
+.oi-sdk .oi-field [aria-invalid="true"] {
+  outline: 1px solid var(--danger);
+}
+
+.oi-deck-nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.oi-deck .oi-deck-nav button {
+  height: 50px;
+  font-size: 16px;
+}
+.oi-deck .oi-deck-nav button svg {
+  width: 18px;
+  height: 18px;
+}
+.oi-sdk input.Slider_ValueInput {
+  min-width: 3ch;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.oi-pie {
+  position: relative;
+  --pie-0: var(--theme-series-1);
+  --pie-1: var(--theme-series-2);
+  --pie-2: var(--theme-series-3);
+  --pie-3: #ce921c;
+  --pie-border: var(--color-surface);
+}
+.oi-sdk[data-theme="dark"] .oi-pie {
+  --pie-0: #204487;
+  --pie-1: #317837;
+  --pie-2: #a34620;
+  --pie-3: #d69a31;
+  --pie-border: #292929;
+}
+.oi-pie .recharts-sector {
+  cursor: pointer;
+  outline: none;
+}
+.oi-pie .recharts-surface {
+  touch-action: pan-y pinch-zoom;
+}
+.oi-pie-tip {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(24rem, calc(100% - 8px));
+  padding: 7px 12px;
+  line-height: 1.5;
+  font-size: 12px;
+  border-radius: 8px;
+  pointer-events: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.oi-sdk[data-theme="dark"] .oi-pie-tip {
+  background: #292929;
+}
+.oi-pie-tip b {
+  display: block;
+  margin-bottom: 2px;
+}
+.oi-pie-tip b i {
+  margin-inline-end: 6px;
+}
+.oi-pie-tip div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.oi-pie-tip span {
+  color: var(--color-text-secondary);
+}
+.oi-pie-tip strong,
+.oi-pie-tip b {
+  font-weight: 500;
+}
+.oi-pie-tip strong {
+  margin: 0;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+.oi-pie .recharts-surface {
+  overflow: visible;
+}
+.oi-pie .oi-legend {
+  margin-top: 22px;
+  gap: 18px;
+}
+.oi-pie-tip {
+  box-shadow: none;
+}
+.oi-sdk textarea {
+  line-height: 1.5;
+}
+
+/* Size only the authored OpenUI Markdown surface. Do not change the chat's
+   ordinary Markdown renderer or the shared inline formatting used by Text. */
+.oi-sdk .openui-intelligent-markdown .openui-intelligent-markdown-heading--level-1 {
+  font-size: 20px;
+}
+.oi-sdk .openui-intelligent-markdown .openui-intelligent-markdown-heading--level-2 {
+  font-size: 18px;
+}
+.oi-sdk .openui-intelligent-markdown .openui-intelligent-markdown-code {
+  font-size: 0.93em;
+}
+.oi-sdk .openui-intelligent-markdown .openui-intelligent-markdown-code-block,
+.oi-sdk .openui-intelligent-markdown .openui-intelligent-markdown-code-block > code {
+  font-size: 16px;
+}
+.oi-sdk .openui-intelligent-markdown .openui-intelligent-markdown-head-cell {
+  font-size: 14px;
+}
+
+/* Answer tables share the existing scroll containers and native cell markup. */
+.assistant-markdown .md-body .rich-block.table-card,
+.assistant-markdown .md-table-scroll,
+.oi-sdk .openui-table-container {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  overflow-x: auto;
+}
+.assistant-markdown .md-body .rich-block.table-card {
+  position: relative;
+  overflow: visible;
+}
+.assistant-markdown .md-table-scroll table,
+.oi-sdk .openui-table-container .openui-table {
+  font-size: 14px;
+  line-height: 20px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  border-collapse: collapse;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+.assistant-markdown .md-table-scroll :is(th, td),
+.oi-sdk .openui-table :is(th, td) {
+  background: transparent;
+  border: 0;
+  height: auto;
+  padding: 8px;
+  line-height: 20px;
+  font-size: 14px;
+  vertical-align: middle;
+}
+.assistant-markdown .md-table-scroll :is(th, td):first-child,
+.oi-sdk .openui-table :is(th, td):first-child {
+  padding-left: 0;
+}
+.assistant-markdown .md-table-scroll :is(th, td):last-child,
+.oi-sdk .openui-table :is(th, td):last-child {
+  padding-right: 0;
+}
+.assistant-markdown .md-table-scroll tr,
+.oi-sdk .openui-table tr {
+  background: transparent;
+  border: none;
+  height: auto;
+}
+.assistant-markdown
+  .md-table-scroll
+  :is(thead tr, tbody tr:not(:last-child))
+  > *,
+.oi-sdk .openui-table :is(thead tr, tbody tr:not(:last-child)) > * {
+  border-bottom: 1px solid var(--color-border);
+}
+.assistant-markdown .md-table-scroll th {
+  font-weight: 600;
+  font-size: 13px;
+}
+.oi-sdk .openui-table .openui-table-head-label {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--color-text);
+}
+.oi-sdk .openui-table td > p {
+  margin: 0;
+}
+/* Size the SDK replacements like their Intelligent UI counterparts. */
+.oi-sdk .RadioGroup_RadioLabel {
+  font-size: 15px;
+}
+.oi-sdk .RadioGroup_RadioLabel small {
+  font-size: 14px;
+}
+.oi-sdk .SegmentedControl_SegmentedControlOption {
+  font-size: 13px;
+}
+/* RichInlineBlock still uses the SDK panel directly. Retain that older surface
+   without letting it set the OpenLang Card's paint or child metrics. */
+.oi-sdk .openui-intelligent-card:not([data-oi-card]) {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2xl, 16px);
+  background: var(--color-surface-elevated);
+  padding: 16px;
+}
+.oi-sdk .openui-intelligent-card--variant-soft:not([data-oi-card]) {
+  background: var(--color-surface-secondary);
+}
+.oi-sdk[data-theme="dark"] .openui-intelligent-card--variant-outline:not([data-oi-card]) {
+  background: var(--bg-canvas);
+}
+.oi-sdk[data-theme="dark"] .openui-intelligent-card--variant-soft:not([data-oi-card]) {
+  background: var(--bg-subtle);
+}
+/* Keep the library's title/body hierarchy, but use a legible dark foreground
+   for default Text after a Card title. Authored inline Text colors still win. */
+.oi-sdk[data-theme="dark"] .openui-intelligent-card:not([data-oi-card])
+  > :is(.openui-intelligent-title--size-sm, .openui-intelligent-title--size-md):first-child
+  + .openui-intelligent-text,
+.oi-sdk[data-theme="dark"] .openui-intelligent-card:not([data-oi-card])
+  > .openui-intelligent-row:first-child
+  :is(.openui-intelligent-title--size-sm, .openui-intelligent-title--size-md)
+  + .openui-intelligent-text {
+  color: var(--color-text);
+}
+
+.oi-sdk
+  .openui-intelligent-card:has(> .openui-table-container)
+  .SelectControl_SelectControl {
+  height: 40px;
+  padding-inline: 16px;
+  font-size: 13px;
+}
+.oi-sdk .openui-intelligent-card:has(> .openui-table-container) .Button_Button {
+  flex-shrink: 0;
+  min-height: 36px;
+}
+.oi-sdk .Checkbox_Container {
+  padding: 2px;
+  gap: 10px;
+}
+.oi-sdk .Checkbox_Container .Checkbox_Label {
+  font-size: inherit;
+  line-height: 22px;
+  padding: 0;
+  margin: 0;
+}
+.oi-sdk .Checkbox_Container .Checkbox_Checkbox {
+  width: 20px;
+  max-width: 20px;
+  height: 20px;
+  border-radius: var(--oi-checkbox-radius, 50%);
+}
+:is(.oi-sdk, .oi-sdk *)[data-checkbox-shape="square"] {
+  --oi-checkbox-radius: 4px;
+}
+.oi-sdk
+  .openui-intelligent-card:has(> .openui-table-container)
+  > .openui-intelligent-row {
+  gap: 6px;
+  align-items: center;
+}
+.oi-sdk
+  .openui-intelligent-card:has(> .openui-table-container)
+  > .openui-intelligent-row
+  .Button_Button {
+  padding-inline: 15px;
+  font-size: 13px;
+}
+.oi-sdk
+  .openui-intelligent-card:has(> .openui-table-container)
+  > .openui-intelligent-caption {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.oi-sdk
+  .openui-table
+  .openui-table-head--align-right
+  .openui-table-head-content {
+  justify-content: flex-end;
+}
+.oi-sdk .openui-table .openui-table-head-label {
+  line-height: 20px;
+}
+.oi-sdk .openui-table .openui-table-cell {
+  line-height: 20px;
+}
+.oi-sdk .openui-table .openui-table-cell .openui-intelligent-text {
+  line-height: inherit;
+}
+
+.oi-sdk figure.agy-openui-map {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  grid-template-columns: minmax(0,1fr);
+  color: var(--color-text);
+  border: 0;
+  padding: 0;
+}
+.oi-sdk .agy-openui-map>figcaption {
+  font-size: 14px;
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+.oi-sdk .agy-openui-map .iui-map {
+  border-radius: 18px;
+  border: 1px solid var(--color-border-subtle);
+  border-color: color-mix(in srgb,currentColor 12%,transparent);
+}
+.oi-sdk .agy-openui-map .iui-map .iui-map-expand {
+  font-size: 13px;
+  min-height: 36px;
+  padding-inline: 12px;
+}
+.oi-sdk .agy-openui-map .iui-map .maplibregl-ctrl-attrib {
+  font-size: 10px;
+  line-height: 1.4;
+  max-width: 74vw;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+}
+.oi-sdk .agy-openui-map .iui-map .maplibregl-ctrl-bottom-left {
+  max-width: calc(100% - 46px);
+}
+.oi-sdk .oi-route {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--color-text-secondary);
+}
+.oi-sdk .oi-route small {
+  font-size: 11px;
+  line-height: 1.5;
+}
+.oi-sdk .oi-route a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  display: inline-block;
+}
+.oi-sdk .agy-openui-map ol.oi-stops {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  grid-template-columns: repeat(auto-fit,minmax(min(94px,100%),1fr));
+}
+.oi-sdk .oi-stops li {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.oi-sdk .oi-stops li>button {
+  justify-content: center;
+  border-radius: 999px;
+  min-height: 46px;
+  height: auto;
+  padding: 8px 4px;
+}
+.oi-sdk .oi-stop {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: 13px;
+}
+.oi-sdk .oi-stop b {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  background: var(--color-text);
+  color: var(--color-surface);
+  border-radius: 50%;
+  font-size: 12px;
+}
+.oi-sdk [aria-pressed=true] .oi-stop b {
+  background: #176de5;
+  color: white;
+}
+.oi-sdk .oi-stop small {
+  color: var(--color-text-secondary);
+}
+.oi-sdk .agy-openui-map button {
+  text-decoration: none;
+}
+.oi-sdk .agy-openui-map .iui-map .maplibregl-ctrl-attrib a {
+  color: inherit;
+}
+/* A point name is map text, not a pill. The shared MapLibre pin already
+   provides a theme-aware text halo and a separate selection ring. */
+.oi-sdk .agy-openui-map .agy-openui-map-canvas .agy-map-pin-name {
+  fill: var(--iui-ink);
+  stroke: var(--iui-canvas);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  font: 600 10px/1 system-ui, sans-serif;
+  pointer-events: none;
+}
+
+
+/* Map controls use the same appearance as the answer. */
+.oi-sdk .agy-openui-map .iui-map :is(.iui-map-pill, .oi-svg-credits, .maplibregl-ctrl-attrib:where(.maplibregl-compact)) {
+  color: #17202b;
+  background: rgb(255 255 255 / 94%);
+  box-shadow: inset 0 0 0 1px #17202b24, 0 2px 10px #17202b24;
+}
+.oi-sdk .agy-openui-map .iui-map :is(.iui-map-pill, .oi-svg-credits, .maplibregl-ctrl-attrib:where(.maplibregl-compact)):hover {
+  background: #edf2f7;
+}
+.oi-sdk[data-theme="dark"] .agy-openui-map .iui-map :is(.iui-map-pill, .oi-svg-credits, .maplibregl-ctrl-attrib:where(.maplibregl-compact)) {
+  color: #fff;
+  background: rgb(12 17 24 / 92%);
+  box-shadow: 0 2px 8px #0003;
+}
+.oi-sdk .agy-openui-map .iui-map .maplibregl-ctrl-attrib.maplibregl-compact {
+  white-space: normal;
+  font-size: 11px;
+}
+
+/* P08: match measured light label colors; keep the site palette in dark. */
+.oi-sdk .oi-openlang-label {
+  font-size: 14px;
+  color: var(--color-text-secondary);
+}
+.oi-sdk .oi-openlang-label[data-label-size="md"] { font-size: 16px; }
+.oi-sdk .oi-openlang-label[data-label-size="lg"] { font-size: 18px; }
+.oi-sdk .oi-openlang-label[data-label-tone="primary"] { color: var(--color-text); }
+.oi-sdk .oi-openlang-label[data-label-tone="success"] { color: var(--ok); }
+.oi-sdk .oi-openlang-label[data-label-tone="warning"] { color: var(--warn); }
+.oi-sdk .oi-openlang-label[data-label-tone="danger"] { color: var(--danger); }
+.oi-sdk .oi-openlang-label[data-label-tone="info"] { color: var(--color-text-info); }
+.oi-sdk[data-theme="light"] .oi-openlang-label { color: #5d5d5d; }
+.oi-sdk[data-theme="light"] .oi-openlang-label[data-label-tone="primary"] { color: #0d0d0d; }
+.oi-sdk[data-theme="light"] .oi-openlang-label[data-label-tone="success"] { color: #00692a; }
+.oi-sdk[data-theme="light"] .oi-openlang-label[data-label-tone="warning"] { color: #923b0f; }
+.oi-sdk[data-theme="light"] .oi-openlang-label[data-label-tone="danger"] { color: #911e1b; }
+.oi-sdk[data-theme="light"] .oi-openlang-label[data-label-tone="info"] { color: #0169cc; }
+
+/* Badge Web contract: typography and paints are local to this renderer. */
+.oi-sdk, .oi-sdk [data-theme="light"] {
+  --bw-secondary-soft-bg: var(--app-color-background-button-secondary-hover,rgba(13,13,13,.08));
+  --bw-secondary-soft-ink: #0d0d0d;
+  --bw-secondary-solid-bg: #f3f3f3;
+  --bw-secondary-solid-ink: #5d5d5d;
+  --bw-secondary-outline-ink: var(--app-color-text-secondary,color-mix(in srgb, #0d0d0d 65%, transparent));
+  --bw-secondary-outline-border: var(--app-color-border-heavy,color-mix(in oklab, #0d0d0d 12%, transparent));
+  --bw-success-soft-bg: color-mix(in srgb, #04b84c 15%, transparent);
+  --bw-success-soft-ink: #008635;
+  --bw-success-solid-bg: #00a240;
+  --bw-success-solid-ink: #fff;
+  --bw-success-outline-ink: #00a240;
+  --bw-success-outline-border: #00a240;
+  --bw-warning-soft-bg: color-mix(in srgb, #fb6a22 16%, transparent);
+  --bw-warning-soft-ink: #923b0f;
+  --bw-warning-solid-bg: #e25507;
+  --bw-warning-solid-ink: #fff;
+  --bw-warning-outline-ink: #e25507;
+  --bw-warning-outline-border: #e25507;
+  --bw-danger-soft-bg: color-mix(in srgb, #fa423e 16%, transparent);
+  --bw-danger-soft-ink: #ba2623;
+  --bw-danger-solid-bg: #e02e2a;
+  --bw-danger-solid-ink: #fff;
+  --bw-danger-outline-ink: #e02e2a;
+  --bw-danger-outline-border: #e02e2a;
+  --bw-info-soft-bg: color-mix(in srgb, #0285ff 13%, transparent);
+  --bw-info-soft-ink: #004f99;
+  --bw-info-solid-bg: #0285ff;
+  --bw-info-solid-ink: #fff;
+  --bw-info-outline-ink: #0169cc;
+  --bw-info-outline-border: #0169cc;
+  --bw-discovery-soft-bg: color-mix(in srgb, #924ff7 15%, transparent);
+  --bw-discovery-soft-ink: #6b3ab4;
+  --bw-discovery-solid-bg: #924ff7;
+  --bw-discovery-solid-ink: #fff;
+  --bw-discovery-outline-ink: #8046d9;
+  --bw-discovery-outline-border: #8046d9;
+  --bw-name-red: color-mix(in srgb, #fa423e 16%, transparent);
+  --bw-name-orange: color-mix(in srgb, #fb6a22 16%, transparent);
+  --bw-name-yellow: #fff0cc;
+  --bw-name-green: color-mix(in srgb, #04b84c 15%, transparent);
+  --bw-name-blue: color-mix(in srgb, #0285ff 13%, transparent);
+  --bw-name-purple: color-mix(in srgb, #924ff7 15%, transparent);
+  --bw-name-pink: color-mix(in oklab, #ff66ad 16%, transparent);
+  --bw-name-gray: #e8edf3;
+  --bw-name-black: #000;
+  --bw-name-white: #fff;
+  --bw-name-transparent: transparent;
+}
+.oi-sdk[data-theme="dark"],[data-theme="dark"] .oi-sdk:not([data-theme]),.oi-sdk [data-theme="dark"] {
+  --bw-secondary-soft-bg: #ffffff1a;
+  --bw-secondary-soft-ink: #ededed;
+  --bw-secondary-solid-bg: #303030;
+  --bw-secondary-solid-ink: #cdcdcd;
+  --bw-secondary-outline-ink: #cdcdcd;
+  --bw-secondary-outline-border: #ffffff33;
+  --bw-success-soft-bg: color-mix(in srgb, #04b84c 15%, transparent);
+  --bw-success-soft-ink: #04b84c;
+  --bw-success-solid-bg: #008635;
+  --bw-success-solid-ink: #fff;
+  --bw-success-outline-ink: #00a240;
+  --bw-success-outline-border: #008635;
+  --bw-warning-soft-bg: color-mix(in srgb, #fb6a22 16%, transparent);
+  --bw-warning-soft-ink: #fb6a22;
+  --bw-warning-solid-bg: #e25507;
+  --bw-warning-solid-ink: #fff;
+  --bw-warning-outline-ink: #e25507;
+  --bw-warning-outline-border: #e25507;
+  --bw-danger-soft-bg: color-mix(in srgb, #fa423e 16%, transparent);
+  --bw-danger-soft-ink: #ff6764;
+  --bw-danger-solid-bg: #fa423e;
+  --bw-danger-solid-ink: #fff;
+  --bw-danger-outline-ink: #ff6764;
+  --bw-danger-outline-border: #e02e2a;
+  --bw-info-soft-bg: color-mix(in srgb, #0285ff 13%, transparent);
+  --bw-info-soft-ink: #339cff;
+  --bw-info-solid-bg: #0285ff;
+  --bw-info-solid-ink: #fff;
+  --bw-info-outline-ink: #66b5ff;
+  --bw-info-outline-border: #66b5ff;
+  --bw-discovery-soft-bg: color-mix(in srgb, #924ff7 15%, transparent);
+  --bw-discovery-soft-ink: #be95fa;
+  --bw-discovery-solid-bg: #924ff7;
+  --bw-discovery-solid-ink: #fff;
+  --bw-discovery-outline-ink: #be95fa;
+  --bw-discovery-outline-border: #be95fa;
+  --bw-name-red: color-mix(in srgb, #fa423e 16%, transparent);
+  --bw-name-orange: color-mix(in srgb, #fb6a22 16%, transparent);
+  --bw-name-yellow: #43331b;
+  --bw-name-green: color-mix(in srgb, #04b84c 15%, transparent);
+  --bw-name-blue: color-mix(in srgb, #0285ff 13%, transparent);
+  --bw-name-purple: color-mix(in srgb, #924ff7 15%, transparent);
+  --bw-name-pink: color-mix(in oklab, #ff66ad 16%, transparent);
+  --bw-name-gray: #283543;
+  --bw-name-black: #000;
+  --bw-name-white: #fff;
+  --bw-name-transparent: transparent;
+}
+.oi-sdk .oi-badge { box-sizing:border-box; display:inline-flex; align-items:center; align-self:flex-start; vertical-align:middle; gap:4px; height:var(--bw-h); padding:0 var(--bw-g); border-radius:var(--bw-radius); font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol"; font-size:var(--bw-font); line-height:26px; letter-spacing:var(--bw-tracking); white-space:nowrap; overflow:visible; text-overflow:clip; }
+.oi-sdk .oi-badge[data-size="sm"] { --bw-h:calc(22px - 2px); --bw-g:calc(6px - 1px); --bw-font:12px; --bw-tracking:.025em; --bw-radius:2px; --bw-icon:12px; }
+.oi-sdk .oi-badge[data-size="md"] { --bw-h:22px; --bw-g:6px; --bw-font:14px; --bw-tracking:0em; --bw-radius:2px; --bw-icon:16px; }
+.oi-sdk .oi-badge[data-size="lg"] { --bw-h:24px; --bw-g:8px; --bw-font:14px; --bw-tracking:0em; --bw-radius:4px; --bw-icon:16px; }
+.oi-sdk .oi-badge[data-pill] {border-radius:9999px; padding-inline:calc(var(--bw-g) * 1.33);}
+.oi-sdk .oi-badge .oi-badge-icon {display:inline-flex;align-items:center;flex:none;font-size:var(--bw-icon);}
+.oi-sdk .oi-badge .oi-badge-icon svg {width:1em;height:1em;}
+.oi-sdk .oi-badge .oi-badge-icon:first-child:not(:only-child) {margin-left:-1px;}
+.oi-sdk .oi-badge .oi-badge-icon:last-child:not(:only-child) {margin-right:-1px;}
+.oi-sdk .oi-badge[data-d-hoverable] {transition:background-color .15s ease-in-out;}
+
+.oi-sdk :is(.openui-intelligent-row,[data-box-axis=row]) > .oi-badge { align-self: auto; }
