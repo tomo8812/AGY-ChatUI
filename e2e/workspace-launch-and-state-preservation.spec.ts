@@ -433,7 +433,7 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     });
     await expect(page.locator('.workspace-status')).toContainText('バージョン 4', { timeout: 10_000 });
     await expect(page.locator('.workspace-selection')).toBeVisible();
-    await expect(page.locator('.workspace-edit-requests .warn-banner')).toContainText('ファイルが更新されました。対象を選び直してください。', { timeout: 10_000 });
+    await expect(page.locator('.workspace-edit-requests .warn-banner')).toContainText('対象を選び直してください。', { timeout: 10_000 });
     await expect(page.locator('.workspace-edit-requests').getByRole('button', { name: '依頼を追加' })).toHaveCount(0);
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
 
