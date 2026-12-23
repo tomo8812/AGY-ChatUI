@@ -30,12 +30,7 @@ test('same saved assistant answer: upstream desktop and Konsta PWA preserve stat
     await page.getByRole('button',{name:'ログイン',exact:true}).click();
     const host=page.locator('[data-native-openui]'),answer=host.locator('.agy-openui-surface');
     await expect(answer.getByRole('heading',{name:'共同計測'})).toBeVisible({timeout:45000});
-    if(info.project.name==='pc-chromium'){
-      await expect(answer.locator('.agy-openui-ios')).toHaveCount(0);
-      await expect(answer.locator('.agy-openui-desktop-pass-through')).toHaveCount(1);
-    }else{
-      await expect(answer.locator('.agy-openui-ios.k-ios')).toHaveCount(1);
-    }
+    await expect(answer.locator('.oi-sdk')).toHaveCount(1);
     await expect(answer.getByText('記録 1 / 開始',{exact:true})).toBeVisible();
     await answer.getByRole('button',{name:'1増やす'}).click();
     await answer.getByRole('textbox',{name:'記録名'}).fill('更新');

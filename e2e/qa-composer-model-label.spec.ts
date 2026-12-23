@@ -76,8 +76,8 @@ for (const [modelId, nativeLabel, display] of cases) {
       await expect(effortDialog).toBeVisible();
       await effortDialog.locator('.reasoning-model').click();
       const details = page.getByRole('dialog', { name: '詳細設定' });
-      await details.getByRole('combobox', { name: 'モデル' }).click();
-      await expect(details.getByRole('listbox', { name: 'モデル' }).getByRole('option', { name: nativeLabel })).toHaveAttribute('aria-selected', 'true');
+      await details.getByRole('button', { name: /^モデル/ }).click();
+      await expect(details.getByRole('listbox').getByRole('option', { name: nativeLabel })).toHaveAttribute('aria-selected', 'true');
     }
     // Keep provider labels in the native picker/accessible name; this is display-only.
     expect(await trigger.getAttribute('aria-label')).toContain('思考レベル 高');
@@ -97,10 +97,10 @@ test('choosing a model with compact text sends its native ID, not its display te
   await trigger.click();
   await page.getByRole('dialog', { name: '思考レベル' }).locator('.reasoning-model').click();
   const details = page.getByRole('dialog', { name: '詳細設定' });
-  await details.getByRole('combobox', { name: 'モデル' }).click();
+  await details.getByRole('button', { name: /^モデル/ }).click();
   await page.route('**/api/preferences', route => route.fulfill({ status: 403, json: {error: 'test rejection'} }));
   const change = page.waitForRequest(req => new URL(req.url()).pathname === '/api/preferences' && req.method() === 'PATCH');
-  await details.getByRole('listbox', { name: 'モデル' }).getByRole('option', { name: 'Gemini 4 Hydrogen' }).click();
+  await details.getByRole('listbox').getByRole('option', { name: 'Gemini 4 Hydrogen' }).click();
   expect((await change).postDataJSON()).toEqual({ defaultModelId: 'gemini-4-hydrogen' });
   await expect(trigger.locator('.effort-trigger-label')).toHaveText('Other model');
 });
@@ -117,8 +117,8 @@ test('a refused but still offered saved default is probed, not displayed or subm
   await trigger.click();
   await page.getByRole('dialog', { name: '思考レベル' }).locator('.reasoning-model').click();
   const details = page.getByRole('dialog', { name: '詳細設定' });
-  await details.getByRole('combobox', { name: 'モデル' }).click();
-  const list = details.getByRole('listbox', { name: 'モデル' });
+  await details.getByRole('button', { name: /^モデル/ }).click();
+  const list = details.getByRole('listbox');
   await expect(list.getByRole('option', { name: 'Saved model' })).toHaveAttribute('aria-selected', 'false');
   await expect(list.getByRole('option', { name: 'Confirmed model' })).toHaveAttribute('aria-selected', 'true');
   await details.getByRole('button', { name: '閉じる' }).click();
@@ -140,8 +140,8 @@ test('a nameless option cannot be selected by its opaque identifier', async ({ p
   await trigger.click();
   await page.getByRole('dialog', { name: '思考レベル' }).locator('.reasoning-model').click();
   const details = page.getByRole('dialog', { name: '詳細設定' });
-  await details.getByRole('combobox', { name: 'モデル' }).click();
-  const list = details.getByRole('listbox', { name: 'モデル' });
+  await details.getByRole('button', { name: /^モデル/ }).click();
+  const list = details.getByRole('listbox');
   await expect(list.getByRole('option')).toHaveCount(1);
   await expect(list.getByRole('option', { name: 'Confirmed model' })).toBeVisible();
   await expect(page.getByText('opaque-unlabeled-model', { exact: true })).toHaveCount(0);

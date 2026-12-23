@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
 const answer = `<col>
@@ -16,15 +16,8 @@ const answer = `<col>
   <svg viewBox="0 0 100 40" label="構成図"><rect x="0" y="0" width="70" height="30" fill="info" /></svg>
 </col>`;
 
-// Konsta's stock Card chooses its own iOS light/dark surface. Gate on the
-// rendered theme actually changing, not a hand-picked recreation of its ink.
-async function cardAppearance(card: Locator) {
-  return card.evaluate(el => { const style=getComputedStyle(el); return [style.backgroundColor,style.color,style.borderColor].join(' / '); });
-}
-
-test('OpenUI visual views use real mobile Konsta chrome but keep table, link, list, chart and drawing contracts', async ({ page }, info) => {
+test('OpenUI visual views keep table, link, list, chart and drawing contracts across PC and mobile', async ({ page }, info) => {
   test.setTimeout(110_000);
-  const mobile = info.project.name === 'iphone-webkit';
   const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const username = 'openui_konsta_visuals';
@@ -59,41 +52,20 @@ test('OpenUI visual views use real mobile Konsta chrome but keep table, link, li
     await expect(table.getByRole('cell', { name: '12,345.13' })).toBeVisible();
     await expect(table.locator('strong')).toHaveText('基準');
     await expect(table.getByText('状態の説明')).toBeVisible();
-    const plot = mobile ? surface.locator('[data-pwa-view=Chart]') : surface.getByRole('img', { name: /^bar chart$/i });
+    const plot = surface.getByRole('img', { name: /^bar chart$/i });
     await expect(plot).toBeVisible();
     await expect(surface.locator('svg[aria-label="構成図"]')).toBeVisible();
     let confirmation: string | undefined;
     page.once('dialog', async (dialog) => { confirmation = dialog.message(); await dialog.dismiss(); });
     await surface.getByRole('link', { name: '確認資料' }).click();
     expect(confirmation).toContain('https://example.invalid/source');
-    let lightCard = '';
-    if (mobile) {
-      const card = surface.locator('.k-card[data-pwa-view=Card]');
-      await expect(card.locator('.k-block-title').getByRole('heading',{level:3, name:'操作の内訳'})).toHaveText('操作の内訳');
-      await expect(card.locator('.pwa-oiu-card-content')).toHaveCSS('padding-top', '12px');
-      await expect(card.locator('.pwa-oiu-card-content')).toHaveCSS('gap', '8px');
-      lightCard = await cardAppearance(card);
-      const scroll = surface.getByRole('region', { name: '表' });
-      await expect(scroll.locator('table.k-table')).toHaveCount(1);
-      const numeric = scroll.getByRole('cell', { name: '12,345.13' });
-      await expect(numeric).toHaveCSS('font-variant-numeric', 'tabular-nums');
-      expect(await scroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
-      await scroll.focus();
-      await scroll.press('ArrowRight');
-      await expect.poll(() => scroll.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
-      expect(await plot.evaluate((element) =>
-        [element, ...element.querySelectorAll('*')].some((node) => getComputedStyle(node).fill === 'rgb(2, 133, 255)'))).toBe(true);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    } else {
-      await expect(surface.locator('.agy-openui-ios-card, .agy-openui-ios-list, .agy-openui-ios-table-scroll')).toHaveCount(0);
-    }
-    const tableFrame = mobile ? surface.getByRole('region', { name: '表' }) : table;
+    await expect(surface.locator('.oi-sdk')).toHaveCount(1);
+    const tableFrame = table;
     await page.screenshot({ path: info.outputPath('visuals-light.png') });
     await tableFrame.screenshot({ path: info.outputPath('table-light.png') });
     await plot.screenshot({ path: info.outputPath('chart-light.png') });
     await page.emulateMedia({ colorScheme: 'dark' });
     await expect(surface).toHaveAttribute('data-openui-mode', 'dark');
-    if (mobile) await expect.poll(() => cardAppearance(surface.locator('.k-card[data-pwa-view=Card]'))).not.toBe(lightCard);
     await page.screenshot({ path: info.outputPath('visuals-dark.png') });
     await tableFrame.screenshot({ path: info.outputPath('table-dark.png') });
     await plot.screenshot({ path: info.outputPath('chart-dark.png') });

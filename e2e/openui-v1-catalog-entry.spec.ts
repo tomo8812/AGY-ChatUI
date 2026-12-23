@@ -66,8 +66,8 @@ test('the saved assistant Markdown entry preserves and renders the complete V1 c
     const mobile=info.project.use.hasTouch;
     // Test the actual saved answer, not an isolated story or date-based checklist.
     const count=await view.locator('[data-v1-konsta]').count();
-    if(mobile){expect(count).toBeGreaterThan(12);await expect(view.locator('[data-rich-node-id="table"] table')).toBeVisible();}
-    else expect(count).toBe(0);
+    expect(count).toBe(0);
+    await expect(view.locator('[data-rich-node-id="table"] table')).toBeVisible();
     const check=view.getByRole('checkbox',{name:'Check entry',exact:true});
     await check.click();await expect(view.getByRole('switch',{name:'Toggle entry'})).toBeChecked();
     await view.getByRole('switch',{name:'Toggle entry'}).press('Space');await expect(check).not.toBeChecked();

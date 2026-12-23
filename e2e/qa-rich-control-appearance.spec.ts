@@ -57,7 +57,7 @@ test('native controls retain keyboard, touch targets, and long labels on the qui
     await expect(secondTab).toBeFocused();
     await expect(page.getByText('二番目のパネル', { exact: true })).toBeVisible();
 
-    for (const label of [action.locator('.rich-action-text'), mobile?initial.locator('.agy-v1-choice-label'):initial.locator('..').locator('span'), secondTab.locator('.rich-tab-label')]) {
+    for (const label of [action.locator('.rich-action-text'), initial.locator('..').locator('span'), secondTab.locator('.rich-tab-label')]) {
       await expect(label).toHaveText(long);
       const sizes = await label.evaluate(node => ({ viewport: node.getBoundingClientRect().width, content: node.scrollWidth }));
       expect(sizes.content).toBeLessThanOrEqual(Math.ceil(sizes.viewport) + 1);

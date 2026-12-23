@@ -48,9 +48,7 @@ test('checklist feedback and inline navigation stay in the answer', async ({ pag
     await ticket.press('Space');
     await expect(ticket).not.toBeChecked();
     await expect(node('static').getByRole('checkbox')).toHaveCount(0);
-    const completed = info.project.name === 'iphone-webkit'
-      ? node('static').getByLabel('完了', { exact: true })
-      : node('static').getByText('完了', { exact: true });
+    const completed = node('static').getByText('完了', { exact: true });
     await expect(completed).toHaveCount(1);
 
     const tabs=node('sections');

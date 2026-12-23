@@ -23,7 +23,7 @@ for (const theme of ['light', 'dark'] as const) {
     const settings = page.getByRole('dialog', { name: '設定', exact: true });
     const sheet = settings.locator('.settings-window');
     await expect(sheet.locator(isMobile ? '.agy-settings-navbar' : '.settings-head')).toBeVisible();
-    await expect(settings.locator('.agy-settings-index .k-list-item')).toHaveCount(isMobile ? 6 : 0);
+    await expect(settings.locator('.agy-settings-index .chat-row')).toHaveCount(isMobile ? 6 : 0);
     await sheet.screenshot({ scale: 'css', path: info.outputPath('settings-index-' + theme + '.png') });
     const general = settings.getByRole('button', { name: '一般', exact: true });
     await general.click();
@@ -31,8 +31,7 @@ for (const theme of ['light', 'dark'] as const) {
     const toggle = settings.getByRole('switch', { name: '生成停止時に振動' });
     await expect(toggle).toHaveCount(1);
     await expect(toggle).not.toBeChecked();
-    if (isMobile) await expect(toggle).toHaveJSProperty('tagName', 'INPUT');
-    else await expect(toggle).toHaveJSProperty('tagName', 'BUTTON');
+    await expect(toggle).toHaveJSProperty('tagName', 'BUTTON');
     await toggle.press('Space');
     await expect(toggle).toBeChecked();
     expect(preferenceWrites).toEqual([{ hapticFeedback: true }]);
@@ -79,10 +78,6 @@ test('OpenUI IconButton keeps local actions and never sends a label without an a
     const openui = page.locator('[data-native-openui]');
     const button = openui.getByRole('button', { name: '個数を増やす' });
     await expect(button).toBeVisible();
-    if (isMobile) {
-      await expect(button).toHaveClass(/agy-openui-ios-icon-button/);
-      expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(44);
-    } else await expect(button).not.toHaveClass(/agy-openui-ios-icon-button/);
     await expect(openui.getByText('アイコンの値: 0')).toBeVisible();
     await openui.getByRole('button', { name: 'info' }).click();
     await expect(openui.getByText('アイコンの値: 0')).toBeVisible();

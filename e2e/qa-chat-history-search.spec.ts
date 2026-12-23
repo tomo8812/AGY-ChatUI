@@ -60,8 +60,9 @@ test('history searches owned titles and Japanese message text and opens the orig
     }
     const recent = dialog.getByRole('button', { name: /旅の計画/ });
     await expect(recent).toBeVisible();
-    await expect(dialog.locator('.k-sheet')).toHaveCount(hasTouch ? 1 : 0);
-    expect(await recent.evaluate(button => Boolean(button.closest('.k-list-item')))).toBe(hasTouch);
+    if (hasTouch) {
+      expect(await recent.evaluate(button => Boolean(button.closest('.chat-row')))).toBe(true);
+    }
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();

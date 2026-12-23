@@ -81,8 +81,8 @@ test('a saved default model survives a failed native options check without borro
     const target='gemini-2.5-flash';
     await page.route(url=>url.pathname==='/api/agy/options'&&url.searchParams.get('modelId')===target,
       route=>route.fulfill({status:503,json:{error:'TEMPORARY',message:'一時的な確認エラー'}}));
-    await details.getByRole('combobox', { name: 'モデル' }).click();
-    await details.getByRole('listbox', { name: 'モデル' }).getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
+    await details.getByRole('button', { name: /^モデル/ }).click();
+    await details.getByRole('listbox').getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
     await expect.poll(()=>app.ctx.db.getPreferences(account.userId).defaultModelId).toBe(target);
     await expect(model).toHaveAccessibleName('モデルを選択');
     await details.getByRole('button', { name: '閉じる' }).click();

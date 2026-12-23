@@ -173,7 +173,7 @@ test('a stale MCP editor cannot regrant a tool and manual addition keeps the exi
   await settings.getByRole('button', { name: 'MCP', exact: true }).click();
   const item = settings.getByRole('button', { name: 'policy-fixture', exact: true });
   await item.click();
-  const always = (tool: string) => settings.getByRole('radiogroup', { name: tool + ' の許可設定', exact: true })
+  const always = (tool: string) => settings.getByRole('group', { name: tool + ' の許可設定', exact: true })
     .getByRole('radio', { name: '常に許可', exact: true });
   await expect(always('read')).toBeChecked();
   server = { ...server, revision: version2, alwaysAllowTools: [] };

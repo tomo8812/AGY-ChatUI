@@ -6,6 +6,9 @@ html[data-layout-mode] .composer-box .effort-trigger-btn {
   font-size: var(--chat-body);
   border-radius: 999px;
 }
+html[data-layout-mode] .composer-box .effort-trigger-btn[aria-expanded="true"] {
+  background: transparent;
+}
 html .composer-box .effort-trigger-btn .Button_ButtonInner {
   display: flex;
   align-items: center;

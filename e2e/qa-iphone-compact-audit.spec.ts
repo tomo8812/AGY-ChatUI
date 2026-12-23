@@ -41,7 +41,7 @@ async function expectEffortReadable(page: Page) {
   const trigger = page.locator('.effort-trigger-btn');
   const level = trigger.locator('.effort-trigger-level');
   await expect(level).toHaveText('中');
-  await expect(trigger).toHaveAccessibleName(new RegExp(longName + '.*思考: 中'));
+  await expect(trigger).toHaveAccessibleName(new RegExp(longName + '.*思考レベル 中'));
   await expect.poll(() => level.evaluate((node) => {
     const r = node.getBoundingClientRect();
     const button = node.closest('button')!;

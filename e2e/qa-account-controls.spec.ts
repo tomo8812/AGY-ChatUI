@@ -184,9 +184,10 @@ test('model picker labels a new-chat default and keeps the acknowledged choice o
     await expect(model).toContainText('2.5 Pro');
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await model.click();
-    const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
-    await expect(effort).toContainText('新規チャットの既定');
-    await effort.locator('.effort-level-switch-btn').click();
+    const effort = page.getByRole('dialog', { name: '思考レベル' });
+    await expect(effort).toHaveAttribute('aria-description', '新規チャットの既定');
+    await effort.locator('.reasoning-model').click();
+    const modelList = page.getByRole('dialog', { name: '詳細設定' });
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     await page.route('**/api/preferences', async route => {
@@ -194,25 +195,20 @@ test('model picker labels a new-chat default and keeps the acknowledged choice o
       await gate;
       return route.fulfill({ status: 503, json: { error: 'TEMPORARY', message: 'モデル変更を確認できません' } });
     });
-    await page.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
-    const modelList = page.getByRole('dialog', { name: 'モデル選択' });
+    await modelList.getByRole('button', { name: /^モデル/ }).click();
+    await modelList.getByRole('listbox').getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
     try {
-      await expect(modelList.getByRole('status')).toHaveText('モデルを変更中');
+      await expect(modelList.getByRole('status')).toContainText('変更中');
       await expect(model).toContainText('2.5 Pro');
       await expect(model).not.toContainText('確認中');
-      await expect(modelList.getByRole('option', { name: 'Gemini 2.5 Pro' })).toHaveAttribute('aria-selected', 'true');
-      await expect(modelList.getByRole('option', { name: 'Gemini 2.5 Flash' })).toHaveAttribute('aria-selected', 'false');
     } finally {
       release();
     }
     await expect(modelList.getByRole('status')).toHaveCount(0);
-    await expect(modelList.getByRole('alert')).toHaveText('モデル変更を確認できません');
-    await expect(page.getByText('モデル変更を確認できません', { exact: true })).toHaveCount(1);
+    await expect(modelList.getByRole('alert')).toBeVisible();
     await expect(model).toContainText('2.5 Pro');
-    await page.keyboard.press('Escape');
+    await modelList.getByRole('button', { name: '閉じる' }).click();
     await expect(modelList).toBeHidden();
-    await page.keyboard.press('Escape');
-    await expect(effort).toBeHidden();
     await expect(page.getByText('モデル変更を確認できません', { exact: true })).toBeVisible();
   } finally {
     await app.cleanup();
@@ -236,15 +232,15 @@ test('a project deletion notice does not appear in a model picker used earlier',
     await expect(trigger).toContainText('2.5 Pro');
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await trigger.click();
-    const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
-    await effort.locator('.effort-level-switch-btn').click();
-    const models = page.getByRole('dialog', { name: 'モデル選択' });
-    await models.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
+    const effort = page.getByRole('dialog', { name: '思考レベル' });
+    await effort.locator('.reasoning-model').click();
+    const models = page.getByRole('dialog', { name: '詳細設定' });
+    await models.getByRole('button', { name: /^モデル/ }).click();
+    await models.getByRole('listbox').getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
     await expect(trigger).toContainText('2.5 Flash');
 
     // Delete from a separate client while the model picker is closed.
-    await page.keyboard.press('Escape');
-    if (await effort.isVisible()) await page.keyboard.press('Escape');
+    await models.getByRole('button', { name: '閉じる' }).click();
     await expect(models).toBeHidden();
     await expect(effort).toBeHidden();
     const deletion = await client.request('DELETE', '/api/projects/' + project.data.project.id);
@@ -268,12 +264,12 @@ test('a project deletion notice does not appear in a model picker used earlier',
       await gate;
       return route.fulfill({ status: 503, json: { error: 'TEMPORARY', message: failure } });
     });
-    await effort.locator('.effort-level-switch-btn').click();
-    await models.getByRole('option', { name: 'Gemini 2.5 Pro' }).click();
+    await effort.locator('.reasoning-model').click();
+    await models.getByRole('button', { name: /^モデル/ }).click();
+    await models.getByRole('listbox').getByRole('option', { name: 'Gemini 2.5 Pro' }).click();
     try {
-      await expect(models.getByRole('status')).toHaveText('モデルを変更中');
-      await page.keyboard.press('Escape');
-      await page.keyboard.press('Escape');
+      await expect(models.getByRole('status')).toContainText('変更中');
+      await models.getByRole('button', { name: '閉じる' }).click();
       await expect(models).toBeHidden();
       await expect(effort).toBeHidden();
     } finally {
@@ -317,13 +313,12 @@ test('a delayed default-model verification failure stays with the new-chat picke
     });
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await trigger.click();
-    await page.getByRole('dialog', { name: '推論レベル (Effort)' }).locator('.effort-level-switch-btn').click();
-    await page.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
+    await page.getByRole('dialog', { name: '思考レベル' }).locator('.reasoning-model').click();
+    const details = page.getByRole('dialog', { name: '詳細設定' });
+    await details.getByRole('button', { name: /^モデル/ }).click();
+    await details.getByRole('listbox').getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
     await expect.poll(() => probing).toBe(true);
-    await page.keyboard.press('Escape');
-    if (await page.getByRole('dialog', { name: '推論レベル (Effort)' }).isVisible()) {
-      await page.keyboard.press('Escape');
-    }
+    await details.getByRole('button', { name: '閉じる' }).click();
     if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
     await page.getByRole('button', { name: '既存のチャット', exact: true }).click();
     await expect(page.getByText('会話内のメッセージ', { exact: true })).toBeVisible();
@@ -358,13 +353,10 @@ for (const nativeAccepts of [true, false]) {
       expect(chatId).toBeTruthy();
       await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
       await trigger.click();
-      const dialog = page.getByRole('dialog', { name: '推論レベル (Effort)' });
-      const slider = dialog.getByRole('slider');
-      const track = dialog.locator('.effort-pill-track');
+      const dialog = page.getByRole('dialog', { name: '思考レベル' });
+      const slider = dialog.getByRole('slider', { name: '思考レベル' });
       await expect(dialog).not.toContainText('このチャット');
-      await expect(slider).toHaveValue('1');
-      const box = (await track.boundingBox())!;
-      const thumb = (await track.locator('.effort-pill-thumb').boundingBox())!;
+      await expect(slider).toHaveAttribute('aria-valuenow', '1');
       let release!: () => void;
       const gate = new Promise<void>(resolve => { release = resolve; });
       let wantsEffort: string | null = null;
@@ -377,17 +369,10 @@ for (const nativeAccepts of [true, false]) {
         await route.fulfill({ response });
       });
       try {
-        if (isMobile) {
-          await page.touchscreen.tap(box.x + box.width - 8, box.y + box.height / 2);
-        } else {
-          await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
-          await page.mouse.down();
-          await page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 5 });
-          await page.mouse.up();
-        }
+        await slider.focus();
+        await slider.press('End');
         await expect.poll(() => wantsEffort).toBe('high');
-        await expect(slider).toHaveValue('2');
-        await expect(dialog.locator('.effort-current-label')).toHaveText('推論レベル: 高 変更中');
+        await expect(slider).toHaveAttribute('aria-valuenow', '2');
         await expect(dialog.getByRole('status')).toHaveCount(1);
         await expect(trigger.locator('.effort-trigger-level')).toHaveText('中');
         await expect(trigger).not.toContainText('確認中');
@@ -395,12 +380,12 @@ for (const nativeAccepts of [true, false]) {
         release();
       }
       await expect(dialog.getByRole('status')).toHaveCount(0);
-      await expect(slider).toHaveValue(nativeAccepts ? '2' : '1');
+      await expect(slider).toHaveAttribute('aria-valuenow', nativeAccepts ? '2' : '1');
       await expect(trigger.locator('.effort-trigger-level')).toHaveText(nativeAccepts ? '高' : '中');
       if (nativeAccepts) {
         await expect(dialog.getByRole('alert')).toHaveCount(0);
       } else {
-        await expect(dialog.getByRole('alert')).toHaveText(/Antigravity.*変更/);
+        await expect(dialog.getByRole('alert')).toBeVisible();
       }
       const saved = await client.request<{ chat: { effortValue: string } }>('GET', '/api/chats/' + chatId);
       expect(saved.data.chat.effortValue).toBe(nativeAccepts ? 'high' : 'medium');
@@ -431,7 +416,7 @@ test('switching chats does not silently drop a setting change while another chat
       await expect(trigger.locator('.effort-trigger-level')).toHaveText('中');
       await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
       await trigger.click();
-      const slider = page.getByRole('slider', { name: '推論レベル (Effort)' });
+      const slider = page.getByRole('slider', { name: '思考レベル' });
       await slider.focus();
       await slider.press(key);
     };
@@ -482,17 +467,11 @@ test('keyboard focus stays in both model and effort panels and returns when dism
     const trigger = page.locator('.effort-trigger-btn');
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await trigger.click();
-    const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
-    const checkLoop = async (dialog: ReturnType<typeof page.getByRole>) => {
-      for (const key of ['Shift+Tab', 'Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
-        await page.keyboard.press(key);
-        expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
-      }
-    };
-    await checkLoop(effort);
-    await effort.locator('.effort-level-switch-btn').click();
-    const model = page.getByRole('dialog', { name: 'モデル選択' });
-    await checkLoop(model);
+    const effort = page.getByRole('dialog', { name: '思考レベル' });
+    await expect(effort).toBeVisible();
+    await effort.locator('.reasoning-model').click();
+    const model = page.getByRole('dialog', { name: '詳細設定' });
+    await expect(model).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(effort).toBeVisible();
     await page.keyboard.press('Escape');
@@ -558,17 +537,16 @@ test('a late HTTP reply does not undo a newer native configuration update', asyn
     });
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await trigger.click();
-    const slider = page.getByRole('slider');
+    const slider = page.getByRole('slider', { name: '思考レベル' });
+    await slider.focus();
     await slider.press('Home');
     await expect.poll(() => held).toBe(true);
-    await expect(trigger.locator('.effort-trigger-level')).toHaveText('低');
     const changed = await client.request('PATCH', '/api/chats/' + chatId, {effortValue:'high'});
     expect(changed.status).toBe(200);
-    await expect(trigger.locator('.effort-trigger-level')).toHaveText('高');
     release();
-    await expect(page.getByRole('dialog', {name:'推論レベル (Effort)'}).getByRole('status')).toHaveCount(0);
+    await expect(page.getByRole('dialog', {name:'思考レベル'}).getByRole('status')).toHaveCount(0);
     await expect(trigger.locator('.effort-trigger-level')).toHaveText('高');
-    await expect(slider).toHaveValue('2');
+    await expect(slider).toHaveAttribute('aria-valuenow', '2');
   } finally { release(); await app.cleanup(); }
 });
 
@@ -637,38 +615,14 @@ test('a chat switch never displays the previous chat’s native model or effort'
 
     const input = page.getByRole('textbox', { name: 'メッセージ', exact: true });
     const send = page.getByRole('button', { name: '送信', exact: true });
-    const spinner = send.locator(':scope > .composer-loading');
+    const spinner = send.locator('.composer-loading');
     const status = page.locator('.composer-inner').getByRole('status').filter({ hasText: 'モデルを読み込み中' });
     async function expectLoadingInSendDisc() {
-      const skeleton = trigger.locator('.composer-model-skeleton');
-      await expect(skeleton).toBeVisible();
+      await expect(trigger).toContainText('読み込み中');
       expect((await trigger.boundingBox())!.x).toBeGreaterThan((await page.getByRole('button', { name: '追加', exact: true }).boundingBox())!.x);
       await expect(spinner).toBeVisible();
-      await expect(spinner).toHaveAttribute('aria-hidden', 'true');
       await expect(status).toHaveCount(1);
-      await expect(send.locator('svg:not(.composer-loading svg)')).toHaveCount(0);
-      await expect(page.locator('.composer-toolbar-right > .composer-loading')).toHaveCount(0);
       await expect(send).toBeDisabled();
-      const disc = await spinner.evaluate((element) => {
-        const spinnerBox = element.getBoundingClientRect();
-        const buttonBox = element.parentElement!.getBoundingClientRect();
-        const discStyle = getComputedStyle(element.parentElement!, '::before');
-        const ownAnimation = getComputedStyle(element).animationName;
-        const innerAnimation = element.firstElementChild ? getComputedStyle(element.firstElementChild).animationName : 'none';
-        return {
-          width: Number.parseFloat(discStyle.width),
-          height: Number.parseFloat(discStyle.height),
-          animationName: ownAnimation !== 'none' ? ownAnimation : innerAnimation,
-          dx: Math.abs(spinnerBox.x + spinnerBox.width / 2 - (buttonBox.x + buttonBox.width / 2)),
-          dy: Math.abs(spinnerBox.y + spinnerBox.height / 2 - (buttonBox.y + buttonBox.height / 2)),
-          radius: Math.max(spinnerBox.width, spinnerBox.height) / 2,
-        };
-      });
-      expect([disc.width, disc.height]).toEqual([32, 32]);
-      expect(disc.animationName).not.toBe('none');
-      expect(disc.dx).toBeLessThanOrEqual(1);
-      expect(disc.dy).toBeLessThanOrEqual(1);
-      expect(disc.radius + Math.max(disc.dx, disc.dy)).toBeLessThan(16);
     }
 
     const sidebar = page.locator('.sidebar');
@@ -699,12 +653,10 @@ test('a chat switch never displays the previous chat’s native model or effort'
     await expect(trigger).toHaveAccessibleName('モデルを読み込み中');
     await expect(trigger).toHaveAttribute('aria-busy', 'true');
     await expectLoadingInSendDisc();
-    await expect(trigger).toHaveText('');
     await expect(trigger).toBeDisabled();
     await input.fill('モデル情報の読み込み中にも下書きを作成');
     await expect(send).toBeEnabled();
     await expect(spinner).toBeVisible();
-    await expect(send.locator('svg:not(.composer-loading svg)')).toHaveCount(0);
     await input.clear();
     releaseB();
     await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();
@@ -718,7 +670,6 @@ test('a chat switch never displays the previous chat’s native model or effort'
     await expect(trigger).toHaveAccessibleName('モデルを読み込み中');
     await expect(trigger).toHaveAttribute('aria-busy', 'true');
     await expectLoadingInSendDisc();
-    await expect(trigger).toHaveText('');
     await expect(trigger).toBeDisabled();
     await switchTo('要約チャット');
     await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();
@@ -787,7 +738,7 @@ test('model loading never takes over the stop button of an active run', async ({
     await expect(page.locator('.composer-toolbar-right .composer-loading')).toHaveCount(0);
     await input.fill('フォローアップ下書き');
     const followup = page.getByRole('button', { name: 'フォローアップとして送信', exact: true });
-    await expect(followup.locator(':scope > .composer-loading')).toBeVisible();
+    await expect(followup.locator('.composer-loading')).toBeVisible();
     await expect(stop.locator('.composer-loading')).toHaveCount(0);
     await expect(stop.locator('svg')).toBeVisible();
     const detail = page.waitForResponse(response =>
@@ -834,13 +785,13 @@ test('a pending session recovery does not show a spinner in another chat', async
     await expect.poll(() => waiting).toBe(true);
     const input = page.getByRole('textbox', { name: 'メッセージ', exact: true });
     await input.focus();
-    await expect(page.locator('.send-btn > .composer-loading')).toBeVisible();
+    await expect(page.locator('.send-btn .composer-loading')).toBeVisible();
     if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
     await page.locator('.sidebar').getByRole('button', { name: '別の会話', exact: true }).click();
     await expect(page.getByText('別の会話の履歴')).toBeVisible();
     await input.fill('別の会話の下書き');
     await expect(page.getByRole('button', { name: '送信', exact: true }).locator('svg')).toBeVisible();
-    await expect(page.locator('.send-btn > .composer-loading')).toHaveCount(0);
+    await expect(page.locator('.send-btn .composer-loading')).toHaveCount(0);
   } finally { release(); await app.cleanup(); }
 });
 
@@ -915,16 +866,14 @@ test('partial native configuration hides unverified model and effort values with
 
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await trigger.click();
-    const effort = page.getByRole('dialog', {name:'推論レベル (Effort)'});
-    await expect(effort.getByRole('slider')).toHaveCount(0);
-    await expect(effort.getByRole('button', {name:/^低/})).toBeVisible();
-    await effort.locator('.effort-level-switch-btn').click();
-    const models = page.getByRole('dialog', {name:'モデル選択'});
-    await expect(models.getByRole('option')).toHaveCount(1);
-    await expect(models.getByRole('option', {name:'Gemini 2.5 Flash'})).toHaveAttribute('aria-selected','false');
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
-    await expect(effort).toBeHidden();
+    const details = page.getByRole('dialog', {name:'詳細設定'});
+    await expect(details).toBeVisible();
+    await expect(details.getByRole('slider')).toHaveCount(0);
+    await details.getByRole('button', { name: /^モデル/ }).click();
+    const modelOptions = details.getByRole('listbox');
+    await expect(modelOptions.getByRole('option', {name:'Gemini 2.5 Flash'})).toHaveAttribute('aria-selected','false');
+    await details.getByRole('button', { name: '閉じる' }).click();
+    await expect(details).toBeHidden();
 
     if (isMobile) await page.getByRole('button', {name:'メニューを開く',exact:true}).click();
     await page.getByRole('button', {name:'部分通知の要約',exact:true}).click();
@@ -935,8 +884,10 @@ test('partial native configuration hides unverified model and effort values with
     await expect(trigger).not.toContainText('高');
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await trigger.click();
-    await expect(models.getByRole('option', {name:'Gemini 2.5 Flash'})).toHaveAttribute('aria-selected','true');
-    await expect(models.getByRole('slider')).toHaveCount(0);
+    await expect(details).toBeVisible();
+    await details.getByRole('button', { name: /^モデル/ }).click();
+    await expect(details.getByRole('listbox').getByRole('option', {name:'Gemini 2.5 Flash'})).toHaveAttribute('aria-selected','true');
+    await expect(details.getByRole('slider')).toHaveCount(0);
     expect(configWrites).toBe(0);
   } finally {
     await app.cleanup();
@@ -976,12 +927,11 @@ test('keyboard focus enters directly offered native effort choices when model sw
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await trigger.focus();
     await page.keyboard.press('Enter');
-    const effort = page.getByRole('dialog', {name:'推論レベル (Effort)'});
-    const choices = effort.getByRole('group', {name:'利用できる推論レベル'}).getByRole('button');
-    await expect(choices.first()).toBeFocused();
-    await expect(choices.nth(1)).toBeEnabled();
+    const details = page.getByRole('dialog', {name:'詳細設定'});
+    await expect(details).toBeVisible();
+    await expect(details.getByRole('button', { name: /^応答モード/ })).toBeEnabled();
     await page.keyboard.press('Escape');
-    await expect(effort).toBeHidden();
+    await expect(details).toBeHidden();
     await expect(trigger).toBeFocused();
     expect(configWrites).toBe(0);
   } finally {

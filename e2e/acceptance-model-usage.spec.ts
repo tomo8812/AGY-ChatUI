@@ -30,8 +30,8 @@ test('[M02] select a model and compatible effort before the first send, then reo
   const effort = page.getByRole('dialog', { name: '思考レベル' });
   await effort.locator('.reasoning-model').click();
   const details = page.getByRole('dialog', { name: '詳細設定' });
-  await details.getByRole('combobox', { name: 'モデル' }).click();
-  await details.getByRole('listbox', { name: 'モデル' }).getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
+  await details.getByRole('button', { name: /^モデル/ }).click();
+  await details.getByRole('listbox').getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
   await details.getByRole('button', { name: '詳細設定から戻る' }).click();
   const slider = effort.getByRole('slider', { name: '思考レベル' });
   await expect(slider).toHaveAttribute('aria-valuemax', '1');

@@ -432,7 +432,7 @@ export function AddMenu({ trigger, items, opened, menuRef, open, close }) {
   );
 }
 import { Alert } from "@openai/apps-sdk-ui/components/Alert";
-export function Notice({ children, role, className }) {
+export function Notice({ children, role, className = "" }) {
   return (
     <Alert
       role={role}
@@ -441,7 +441,7 @@ export function Notice({ children, role, className }) {
       description={children}
       className={
         "chat-notice " +
-        (className.includes("composer-notice") ? "composer-notice" : "")
+        (typeof className === "string" && className.includes("composer-notice") ? "composer-notice" : "")
       }
     />
   );

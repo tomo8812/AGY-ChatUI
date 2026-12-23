@@ -412,6 +412,12 @@ html[data-layout-mode="mobile"]
   grid-area: 1/2;
   padding: 2px 6px;
 }
+html[data-layout-mode="mobile"] .composer-toolbar .composer-icon-btn,
+html[data-layout-mode="mobile"] .composer-toolbar .send-btn,
+html[data-layout-mode="mobile"] .composer-toolbar .stop-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
 html[data-layout-mode="mobile"] .chat-input input,
 html[data-layout-mode="mobile"] .chat-notes textarea {
   font-size: var(--chat-body);

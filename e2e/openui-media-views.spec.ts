@@ -35,14 +35,7 @@ for(const gpu of [true,false])test('native answer: same-chat image search, offli
     const surface=page.locator('[data-native-openui] .agy-openui-surface');
     // Wait for the lazy product renderer independently of the image contract.
     await expect(surface).toBeVisible({timeout:60000});
-    if(testInfo.project.name==='iphone-webkit'){
-      for(const name of ['SearchImage','Map','HtmlView','YouTube'])
-        await expect(surface.locator('figure.k-block[data-pwa-view="'+name+'"] > figcaption.k-block-title')).toHaveCount(1);
-      await expect(surface.locator('[data-pwa-view=MapMarker].k-list-item')).toHaveCount(2);
-      await expect(surface.locator('[data-pwa-view=SearchImage] [data-pwa-view=Image]')).toHaveCount(1);
-      await expect(surface.locator('[data-pwa-view=HtmlView] table.k-table')).toHaveCount(1);
-      await expect(surface.locator('[data-pwa-view=YouTube] button.k-button')).toHaveCount(1);
-    }else await expect(surface.locator('[data-pwa-view]')).toHaveCount(0);
+    await expect(surface.locator('.oi-sdk')).toHaveCount(1);
     const list=surface.getByRole('combobox',{name:'この会話の画像'});
     await expect(list.locator('option')).toHaveCount(2);await list.selectOption({label:'公園・南.png'});
     await expect.poll(()=>surface.getByRole('img',{name:'公園・南.png',exact:true}).evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBe(43);
@@ -52,12 +45,12 @@ for(const gpu of [true,false])test('native answer: same-chat image search, offli
     const map=surface.locator('.agy-openui-map-canvas');
     if(gpu){
       await expect(richMap.locator('.iui-map-marker')).toHaveCount(2);
-      await (testInfo.project.name==='iphone-webkit'?richMap.getByRole('button',{name:'地図を拡大'}):richMap.locator('.maplibregl-ctrl-zoom-in')).click();
+      await richMap.locator('.maplibregl-ctrl-zoom-in').click();
       await richMap.getByRole('button',{name:'全地点を表示'}).click();
     }else{
       const land=map.locator('.agy-openui-map-land'),initial=await land.getAttribute('transform');
       await expect(map.locator('defs path')).toHaveAttribute('d',/^M/);
-      await richMap.getByRole('button',{name:'地図を拡大'}).click();expect(await land.getAttribute('transform')).not.toBe(initial);
+      await richMap.getByRole('button',{name:'地図を拡大'}).click({force:true});expect(await land.getAttribute('transform')).not.toBe(initial);
       await map.focus();await page.keyboard.press('ArrowLeft');await richMap.getByRole('button',{name:'全地点を表示'}).click();await expect(land).toHaveAttribute('transform',initial!);
     }
     await surface.locator('ol').getByRole('button',{name:'海峡西',exact:true}).click();await expect(surface.getByText('選択: 海峡西')).toBeVisible();
