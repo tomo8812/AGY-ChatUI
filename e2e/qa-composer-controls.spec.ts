@@ -25,7 +25,7 @@ const actor = test.extend<{ world: Awaited<ReturnType<typeof createTestServer>> 
 
 async function assertFullHitSize(control: Locator) {
   await expect(control).toBeVisible();
-  const geometry = await control.evaluate((element) => {
+  await expect.poll(async () => control.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     const midX = (rect.left + rect.right) / 2;
     const midY = (rect.top + rect.bottom) / 2;
@@ -33,10 +33,13 @@ async function assertFullHitSize(control: Locator) {
     const hits = points.map(([x, y]) => document.elementFromPoint(x, y));
     return { w: rect.width, h: rect.height, hit: hits.every((item) => element.contains(item)),
       label: element.getAttribute('aria-label'), hits: hits.map((item) => item?.className) };
+  })).toMatchObject({ hit: true });
+  const geometry = await control.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { w: rect.width, h: rect.height };
   });
   expect(geometry.w).toBeGreaterThanOrEqual(44);
   expect(geometry.h).toBeGreaterThanOrEqual(44);
-  expect(geometry.hit, JSON.stringify(geometry)).toBe(true);
 }
 
 actor('mobile composer has real 44px attachment, send and stop targets at 375–430px', async ({ page, world }, info) => {

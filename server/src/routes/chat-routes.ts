@@ -85,7 +85,9 @@ export async function registerChatRoutes(app: FastifyInstance, deps: ChatRouteDe
       return reply.code(400).send({ error: 'INVALID_INPUT', message: 'モデルIDが不正です。' });
     }
     // Blank input means no override. Nonblank ACP identifiers are opaque.
-    const desiredModel = query.modelId?.trim() ? query.modelId : prefs.defaultModelId || null;
+    const desiredModel = typeof query.modelId === 'string' && /\S/.test(query.modelId)
+      ? query.modelId
+      : prefs.defaultModelId || null;
     try {
       const sessionOptions = await acp.getOrProbeUserOptions(session.user.id, desiredModel);
       return { sessionOptions };
