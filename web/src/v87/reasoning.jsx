@@ -88,8 +88,10 @@ function LevelSlider({ levels, index, disabled, preview, commit }) {
     if (gesture.current?.pointer !== e.pointerId) return;
     const { next } = gesture.current;
     gesture.current = null;
-    delete root.current.dataset.tracking;
-    root.current.style.removeProperty("--pointer");
+    if (root.current) {
+      delete root.current.dataset.tracking;
+      root.current.style.removeProperty("--pointer");
+    }
     preview(null);
     if (save) commit(levels[next].value);
   }

@@ -97,7 +97,7 @@ export function Action({
         label={props["aria-label"]}
         disabled={props.disabled}
         checked={props["aria-checked"]}
-        onChange={props.onClick}
+        onChange={props.onClick ? () => props.onClick() : undefined}
       />
     );
   return (

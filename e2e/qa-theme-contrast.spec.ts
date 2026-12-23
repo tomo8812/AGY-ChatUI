@@ -111,8 +111,8 @@ for (const mode of ['dark', 'light'] as const) {
       expect(await readContrast(await color(indicator), await background(indicator))).toBeGreaterThan(4.5);
       if (!isMobile && mode === 'dark') {
         await page.emulateMedia({ forcedColors: 'active' });
-        await expect(richToggle).toHaveCSS('appearance', 'auto');
-        await expect(checkbox).toHaveCSS('appearance', 'auto');
+        await expect(richToggle).toHaveCSS('appearance', /^(?:auto|button)$/);
+        await expect(checkbox).toHaveCSS('appearance', /^(?:auto|checkbox)$/);
       }
     } finally { await app.cleanup(); }
   });

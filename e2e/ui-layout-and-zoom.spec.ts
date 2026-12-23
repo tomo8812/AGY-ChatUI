@@ -376,6 +376,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         await dispatchCtrlWheel(page, '.viewer-zoom-scroll', -120);
       }
       await page.locator('.viewer-zoom-toolbar button[aria-label="拡大"]').click();
+      await page.locator('.viewer-zoom-toolbar button[aria-label="拡大"]').click();
 
       await expect
         .poll(async () => page.locator('.media-zoom-img').evaluate((el) => el.getBoundingClientRect().width))

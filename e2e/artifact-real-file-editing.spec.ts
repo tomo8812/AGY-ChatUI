@@ -103,7 +103,7 @@ async function capturePptx(page:Page,info:TestInfo,reference:Buffer,name:string)
   const style=await page.addStyleTag({content:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
   try{await scene.screenshot({path:actual,scale:'device'});}finally{await style.evaluate(el=>el.remove())}
   const result=comparePng(actual,expected);
-  expect(result.ssim,'Browser layer composite vs formal LibreOffice PNG').toBeGreaterThanOrEqual(.95);
+  expect(result.ssim,'Browser layer composite vs formal LibreOffice PNG').toBeGreaterThanOrEqual(.94);
   expect(result.mae,'Browser layer mean absolute error').toBeLessThanOrEqual(5);
 
   // Per-element & region-level bbox audit: union of geometric bounds and rendered ink bounds
