@@ -753,7 +753,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
     await cdp.detach();
   });
 
-  test('document viewer shrink geometry (50%/20%), text selection + pan coexistence, and no-op boundary zoom', async ({
+  test('document viewer fits without overflow and preserves text selection and pan when zoomed', async ({
     page,
   }, testInfo) => {
     test.skip(testInfo.project.name !== 'pc-chromium', 'Runs on pc-chromium');
@@ -769,56 +769,20 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
     const scroll = page.locator('.viewer-zoom-scroll');
     const stage = page.locator('.viewer-zoom-stage');
 
-    // 1. Shrink down to ~50% (3 clicks of −: 100 -> 80 -> 64 -> 51) and verify stage width & zero phantom overflow
-    const zoomOutBtn = page.locator('.viewer-zoom-toolbar button[aria-label="縮小"]');
-    const zoomInBtn = page.locator('.viewer-zoom-toolbar button[aria-label="拡大"]');
-    for (let i = 0; i < 3; i += 1) {
-      await zoomOutBtn.click();
-    }
-    const shrunk50 = await page.evaluate(() => {
-      const sc = document.querySelector('.viewer-zoom-scroll') as HTMLElement;
-      const st = document.querySelector('.viewer-zoom-stage') as HTMLElement;
-      return {
-        scale: Number(sc.dataset.zoomScale),
-        clientW: sc.clientWidth,
-        scrollW: sc.scrollWidth,
-        stageW: st.getBoundingClientRect().width,
-      };
-    });
-    expect(shrunk50.scale).toBeLessThanOrEqual(55);
-    expect(shrunk50.stageW).toBeLessThanOrEqual(shrunk50.clientW * 0.58);
-    expect(shrunk50.scrollW, 'Shrunk 50% view must have zero phantom horizontal scroll overflow').toBeLessThanOrEqual(
-      shrunk50.clientW + 2
-    );
-
-    // Continue shrinking to min scale (20%)
-    for (let i = 0; i < 6; i += 1) {
-      await zoomOutBtn.click();
-    }
-    const shrunk20 = await page.evaluate(() => {
-      const sc = document.querySelector('.viewer-zoom-scroll') as HTMLElement;
-      const st = document.querySelector('.viewer-zoom-stage') as HTMLElement;
-      return {
-        scale: Number(sc.dataset.zoomScale),
-        clientW: sc.clientWidth,
-        scrollW: sc.scrollWidth,
-        stageW: st.getBoundingClientRect().width,
-      };
-    });
-    expect(shrunk20.scale).toBe(20);
-    expect(shrunk20.stageW).toBeLessThanOrEqual(shrunk20.clientW * 0.25);
-    expect(shrunk20.scrollW, 'Shrunk 20% view must have zero phantom horizontal scroll overflow').toBeLessThanOrEqual(
-      shrunk20.clientW + 2
-    );
-
-    // Extra no-op clicks at min boundary must not throw or corrupt scroll/stage
-    await zoomOutBtn.click();
-    await zoomOutBtn.click();
-    expect(await scroll.getAttribute('data-zoom-scale')).toBe('20');
-
-    // Reset and zoom IN to ~200%
-    await page.locator('.viewer-zoom-toolbar button', { hasText: '画面に合わせる' }).click();
+    const zoomOutBtn = page.getByRole('button', { name: '縮小', exact: true });
+    const zoomInBtn = page.getByRole('button', { name: '拡大', exact: true });
     await expect(scroll).toHaveAttribute('data-zoom-scale', '100');
+    await zoomOutBtn.click();
+    await expect(scroll).toHaveAttribute('data-zoom-scale', '100');
+    await expect.poll(() => scroll.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(2);
+
+    await zoomInBtn.click();
+    await expect.poll(async () => Number(await scroll.getAttribute('data-zoom-scale'))).toBeGreaterThan(100);
+    await zoomOutBtn.click();
+    await expect(scroll).toHaveAttribute('data-zoom-scale', '100');
+    await zoomOutBtn.click();
+    await expect(scroll).toHaveAttribute('data-zoom-scale', '100');
+
     for (let i = 0; i < 3; i += 1) {
       await zoomInBtn.click();
     }

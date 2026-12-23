@@ -151,30 +151,27 @@ test('[U02] a dirty project editor is kept open until the actor saves, before au
   }
 });
 
-test('[U02] a dirty Workspace is kept open while an update waits and saves the actual edited file', async ({ page }) => {
+test('[U02] a general file instruction survives a pending update and moves to the chat draft', async ({ page }) => {
   const app = await enter(page);
   try {
     await selectChat(page, second);
     await chatLink(page).click();
     const viewer = page.getByRole('dialog', { name: fileName, exact: true });
-    await viewer.getByRole('button', { name: '編集', exact: true }).click();
-    const editor = viewer.getByRole('textbox', { name: 'ソース' });
-    await expect(editor).toBeEditable();
-    await editor.focus();
-    await viewer.getByRole('button', { name: '全選択', exact: true }).click();
-    await page.keyboard.insertText('Saved Workspace after update');
-    await expect(viewer.locator('.workspace-status')).toContainText('未保存の変更');
+    const instruction = 'Review this whole file after the release';
+    const field = viewer.getByRole('textbox', { name: '依頼内容', exact: true });
+    await field.fill(instruction);
     await page.clock.install();
     await announceUpdate(page);
     await assertStillWaiting(page);
-    await expect(viewer.locator('.cm-line')).toHaveText('Saved Workspace after update');
-    const reloaded = page.waitForEvent('request', (r) => r.resourceType() === 'document' && r.isNavigationRequest());
-    await viewer.getByRole('button', { name: '保存', exact: true }).click();
-    await expect(page.locator('.update-banner')).toContainText('自動的に最新画面へ更新');
-    await page.clock.runFor(1_250);
-    await reloaded;
+    await expect(field).toHaveValue(instruction);
+    await viewer.getByRole('button', { name: '下書きへ', exact: true }).click();
+    await expect(viewer).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: 'メッセージ', exact: true })).toHaveValue(
+      '【' + fileName + ' / v1】 ' + instruction,
+    );
+    await assertStillWaiting(page);
     const persisted = await app.client.request<string>('GET', '/api/files/' + app.b.file!.id + '/content');
-    expect(persisted.data).toBe('Saved Workspace after update');
+    expect(persisted.data).toBe('Before update');
   } finally {
     await app.cleanup();
   }
@@ -186,11 +183,11 @@ test('[U02] an unsaved pin instruction survives a pending update until the reque
     await selectChat(page, second);
     await chatLink(page).click();
     const viewer = page.getByRole('dialog', { name: fileName, exact: true });
-    await viewer.getByRole('button', { name: '依頼', exact: true }).click();
+    await viewer.getByRole('button', { name: '位置指定', exact: true }).click();
     await viewer.locator('.cm-line').filter({ hasText: 'Before update' }).click();
     await viewer.getByRole('button', { name: '選択行を対象にする', exact: true }).click();
     const instruction = 'Adjust the selected line after the release';
-    const field = viewer.getByRole('textbox', { name: '変更内容', exact: true });
+    const field = viewer.getByRole('textbox', { name: '依頼内容', exact: true });
     await field.fill(instruction);
     await page.clock.install();
     await announceUpdate(page);

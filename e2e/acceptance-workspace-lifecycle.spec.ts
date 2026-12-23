@@ -252,7 +252,7 @@ scenario('[W02] upload and download an unsupported shared file; cancel overwrite
   expect(gone.status()).toBe(404);
 });
 
-scenario('[W03] undo and redo a saved edit, inspect history, cancel then explicitly restore an old version', async ({ page, app }) => {
+scenario('[W03] inspect revision history, cancel then explicitly restore an old version', async ({ page, app }) => {
   const name = 'working-file.txt';
   const source = 'Original heading\nKeep this paragraph.';
   const edited = 'Owner revised heading\nKeep this paragraph.';
@@ -283,19 +283,11 @@ scenario('[W03] undo and redo a saved edit, inspect history, cancel then explici
   };
   await saved(1, source);
 
-  await workspace.getByRole('button', { name: '編集', exact: true }).click();
-  const editor = workspace.getByRole('textbox', { name: 'ソース' });
-  await expect(editor).toBeEditable();
-  await editor.focus();
-  await workspace.getByRole('button', { name: '全選択', exact: true }).click();
-  await page.keyboard.insertText(edited);
-  await workspace.getByRole('button', { name: '保存', exact: true }).click();
+  const updated = await page.request.post(app.baseUrl + '/api/files/' + artifact.id + '/edit', {
+    data: { expectedRevision: 1, operations: [{ op: 'replace_source', content: edited }] },
+  });
+  expect(updated.ok(), await updated.text()).toBe(true);
   await saved(2, edited);
-
-  await status.getByRole('button', { name: '元に戻す', exact: true }).click();
-  await saved(3, source);
-  await status.getByRole('button', { name: 'やり直す', exact: true }).click();
-  await saved(4, edited);
 
   await workspace.getByRole('button', { name: 'その他の操作', exact: true }).click();
   await workspace.getByRole('button', { name: 'バージョン履歴', exact: true }).click();
@@ -310,13 +302,13 @@ scenario('[W03] undo and redo a saved edit, inspect history, cancel then explici
 
   const restore = () => first.getByRole('button', { name: '復元', exact: true }).click();
   await decide(page, restore, 'dismiss');
-  await saved(4, edited);
+  await saved(2, edited);
   await decide(page, restore, 'accept');
-  await saved(5, source);
+  await saved(3, source);
 
   await page.goto(url);
   await fileLink.click();
-  await saved(5, source);
+  await saved(3, source);
   await expect(workspace.locator('pre code')).toContainText('Original heading');
   const retained = await page.request.get(app.baseUrl + `/api/files/${artifact.id}/revisions/2/content`);
   expect(retained.status()).toBe(200);

@@ -88,6 +88,11 @@ it('uses session-scoped catalogs over real stdio and HTTP, without guessing valu
     expect(stale.data.sessionOptions).toMatchObject({currentModelId:'A', currentEffortValue:'basic'});
     const chosen = await get('B / trial');
     expect(chosen.data.sessionOptions).toMatchObject({currentModelId:'B / trial', currentEffortValue:'extra'});
+    srv.ctx.db.updatePreferences(userId, { defaultModelId: 'B / trial' });
+    for (const blank of ['', '   ']) {
+      expect((await get(blank)).data.sessionOptions.currentModelId).toBe('B / trial');
+    }
+    srv.ctx.db.updatePreferences(userId, { defaultModelId: null });
     for (let attempt = 0; attempt < 2; attempt++) {
       const rejected = await get('reject');
       expect(rejected.status).toBe(200);

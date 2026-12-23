@@ -4,7 +4,6 @@ import React, { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSt
 import type { ArtifactRecord, ProjectFileRecord, ProjectRecord } from '../../types';
 import { api, ApiError } from '../../api/client';
 import {
-  supportsOperation,
   workspaceApi,
   type EditRequestRecord,
   type WorkspaceCapabilities,
@@ -115,7 +114,7 @@ function WorkspaceShellInner({
   const [local, setLocal] = useState(incoming);
   const artifact = isStaleArtifactVersion(local, incoming) ? local : incoming;
   const revisionKey = artifactVersionKey(artifact);
-  const [mode, setMode] = useState<WorkspaceMode>(initialMode);
+  const [mode, setMode] = useState<WorkspaceMode>(initialMode==='pin'?'pin':'view');
   const [caps, setCaps] = useState<WorkspaceCapabilities | null>(null);
   const [capKey, setCapKey] = useState('');
   const capsReady = capKey === revisionKey;
@@ -352,7 +351,7 @@ function WorkspaceShellInner({
     return () => controller.abort();
   }, [artifact.id, artifact.previewKind, revisionKey]);
 
-  const canEdit = artifact.revision !== undefined && module.editOperations.some((op) => supportsOperation(caps, op));
+  const canEdit = false;
   const selectorCapabilities = caps?.operations.filter((item) => item.operation.startsWith('target_pin:')) ?? [];
   const canPin = Boolean(
     artifact.chatId &&
@@ -520,22 +519,6 @@ function WorkspaceShellInner({
       setConflictDialog(null);
       pendingAttempt.current = null;
     }
-  };
-
-  const changeMode = (value: WorkspaceMode) => {
-    if (value !== mode && (editRequestWork.busy || (target && editRequestWork.dirty))) {
-      setError('依頼を追加するか、入力を消してから切り替えてください。');
-      return;
-    }
-    if (value === 'pin' && draft && mode !== 'pin') {
-      setChooseRequestVersion(true);
-      return;
-    }
-    if (value !== mode) clearTarget();
-    setError(null);
-    setInspector(null);
-    setMode(value);
-    setMenu(false);
   };
 
   const createWorkingCopyForPin = async () => {
@@ -742,20 +725,7 @@ function WorkspaceShellInner({
           <div className="workspace-filename" title={artifact.filename}>
             {artifact.filename}
           </div>
-          <div className="workspace-modes" aria-label="ファイル操作" role="group">
-            <button type="button" aria-pressed={mode === 'view'} onClick={() => changeMode('view')}>
-              閲覧
-            </button>
-            {canEdit && (
-              <button type="button" aria-pressed={mode === 'edit'} onClick={() => changeMode('edit')}>
-                編集
-              </button>
-            )}
-            {canPin && (
-              <button type="button" aria-pressed={mode === 'pin'} onClick={() => changeMode('pin')}>
-                依頼
-              </button>
-            )}
+          <div className="workspace-modes">
             {isProjectOriginal && activeChatId && artifact.projectId && (
               <ShellButton
                 type="button"
@@ -1169,6 +1139,7 @@ function WorkspaceShellInner({
         </div>
 
         {canPin && <div className="request-dock" hidden={!!inspector}>
+          <button className="target-toggle" type="button" aria-pressed={mode==='pin'} onClick={()=>{clearTarget();setMode(mode==='pin'?'view':'pin')}}>{mode==='pin'?'指定を終了':'位置指定'}</button>
                 <EditRequestPanel
                   artifact={artifact}
                   onGeneral={(text)=>{

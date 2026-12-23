@@ -102,14 +102,11 @@ test('[A04] two tabs and agy edit a copy and reconcile the project original thro
 
     const originalB = await openOriginal(anotherTab);
     await expect(originalB.locator('.workspace-status')).toContainText('バージョン 1');
-    await originalB.getByRole('button', { name: '編集', exact: true }).click();
-    const editor = originalB.getByRole('textbox', { name: 'ソース' });
-    await expect(editor).toBeEditable();
-    await editor.focus();
-    await originalB.getByRole('button', { name: '全選択', exact: true }).click();
-    const ownerText = '# Original edited by tab B';
-    await anotherTab.keyboard.insertText(ownerText);
-    await originalB.getByRole('button', { name: '保存', exact: true }).click();
+    const ownerText = '# Original updated by the owner';
+    const edited = await anotherTab.request.post(srv.baseUrl + '/api/files/' + originalId + '/edit', {
+      data: { expectedRevision: 1, operations: [{ op: 'replace_source', content: ownerText }] },
+    });
+    expect(edited.ok(), await edited.text()).toBe(true);
     await expect(originalB.locator('.workspace-status')).toContainText('バージョン 2');
 
     await copyWorkspace.getByRole('button', { name: 'その他の操作' }).click();

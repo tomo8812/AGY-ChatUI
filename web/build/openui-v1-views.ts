@@ -1,7 +1,8 @@
 import { verifiedOpenUiRenderer } from './openui-store-boundary';
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
+import { dirname, normalize, resolve } from 'node:path';
 // The pinned upstream catalog exports its stateful registrations, not its
 // controlled views. Reuse that very same installed ESM module (no copy, extra
 // store or additional browser bundle). Missing after a bump must fail the build.
@@ -11,18 +12,22 @@ const chartDist=dirname(require.resolve('@openuidev/react-components'));
 const checkedRenderer=verifiedOpenUiRenderer();
 // A named export only: PC MarkdownBlocks and PWA Konsta both call the exact
 // already-installed block parser. Check the pinned module before exposing it.
+const svg=resolve(dist,"components/Svg/Svg.mjs");
 const markdown=resolve(dist,"components/Markdown/markdownBlocks.mjs");
 export const openUiMarkdownExpose={
   name:'agy-openui-markdown-blocks',
   enforce:'pre' as const,
-  transform(code:string,id:string){
-    if(id.split('?')[0] === resolve(dist,"components/Svg/Svg.mjs")){
+  // Verify the installed source before Vite strips source-map comments in dev.
+  load(id:string){
+    const file = normalize(id.split('?')[0]);
+    if(file !== svg && file !== markdown) return;
+    const code = readFileSync(file, 'utf8');
+    if(file === svg){
       if(createHash('sha256').update(code).digest('hex') !== '0312dd85aaf47338972a10083e26ec943f15c95a1019569a10330d7c6322d117'){
         throw new Error('Unsupported OpenUI SVG context. Review the shape rendering path before upgrading.');
       }
       return code.replace('export { Svg, useInSvg };','export { InSvg, Svg, useInSvg };');
     }
-    if(id.split('?')[0]!==markdown)return;
     if(createHash('sha256').update(code).digest('hex')!=='030c1f15440a8348788672d99550943c7b2c8ff92accbb8634545d92fb756db3'){
       throw new Error('Unsupported OpenUI Markdown parser. Review its block contract before upgrading.');
     }
@@ -36,7 +41,7 @@ export const v1ViewAliases={
   "@openuidev/react-lang":checkedRenderer,
   "@agy/openui-verified-runtime":checkedRenderer,
   "@agy/openui-glyph":resolve(dist,"components/Icon/Glyph.mjs"),
-  "@agy/openui-svg-painter":resolve(dist,"components/Svg/Svg.mjs"),
+  "@agy/openui-svg-painter":svg,
   "@agy/openui-intelligent-theme":resolve(dist,"components/ThemeProvider/ThemeProvider.mjs"),
   "@agy/openui-chart-number":resolve(chartDist,"components/Charts/shared/core/PortalTooltip/utils/index.mjs"),
   "@agy/openui-photo":resolve(dist,"components/Photo/Photo.mjs"),

@@ -20,15 +20,15 @@ evidence for the checks below, not for real agy, real iPhone, or minimum RAM.
 | C12 | Observe the first native completion, stop the process before adoption, restart, and write the same path in a second turn | HTTP, WS, independent processes, real SQLite and files, deterministic ACP |
 | C13 | Lose both acknowledgements after acceptance; reconcile or retry with the original ID, keep new text, show actionable refusals, and retain copyable recovery text if the owning chat is deleted | Chromium and WebKit |
 | C14 | Preserve ordinary unsent text and files across refresh and account changes, keep attachments with their originating chat during in-flight switches, restore project context, handle storage refusal, and retain the partial answer and cancellation indicator | Chromium and WebKit |
-| A01 | Open a chat artifact; edit, save, reopen and compare downloaded content | Chromium and WebKit |
-| A02 | Save competing revisions from two Workspace tabs; resolve and reopen | Chromium and WebKit |
+| A01 | View an external artifact revision, reopen it, and compare the downloaded bytes | Chromium and WebKit |
+| A02 | Show the winning revision in two Workspace tabs and reject a stale writer at the revision endpoint | Chromium and WebKit |
 | A03 | Pin a target, change it from another tab, and require confirmation before applying | Chromium and WebKit |
 | A04 | Edit a project copy, change the original, explicitly reflect and check access boundaries | Chromium, WebKit, HTTP and real Streamable HTTP MCP |
 | A05 | Save through the normal endpoint, interrupt the commit, restart, retry and restore history | HTTP, database and filesystem |
 | A06 | Complete a native turn with one failed artifact and one successful sibling; keep the response complete and the warning visible after reload | Chromium and WebKit |
 | W01 | Create and rename a project, refresh context, and dismiss or confirm project deletion without losing the chat | Chromium and WebKit |
 | W02 | Upload and download a shared file, replace then delete it with confirmation, and leave a sibling file unchanged | Chromium and WebKit |
-| W03 | Save, undo/redo, compare revisions, cancel and confirm restore, then reopen and verify bytes | Chromium and WebKit |
+| W03 | Compare revisions, cancel and confirm restore, then reopen and verify bytes | Chromium and WebKit |
 | W04 | Update project context from a second tab while the first awaits native approval; also cover queued work and a detached native child before refreshing | Chromium, WebKit, HTTP and deterministic ACP |
 | S01 | Register, retry rejected native login, use product login, and revoke one or all sessions | Chromium and WebKit |
 | S02 | Persist appearance and preferences, then complete authentication for a second account on a scrolled form without inheriting the first account's settings | Chromium and WebKit |
@@ -42,7 +42,7 @@ evidence for the checks below, not for real agy, real iPhone, or minimum RAM.
 | M03 | Refresh usage through the UI and reopen it; keep native settings unchanged | Chromium and WebKit |
 | P01 | Reach a document budget limit while normal chat/viewing continue; retry after release | Chromium, WebKit, HTTP and deterministic worker |
 | U01 | Upgrade a released database, reopen its data and edit it without changing its IDs | HTTP, database and filesystem |
-| U02 | Detect an update with unsaved chat, project, Workspace or pin work; survive a missing chunk, and release only drafts for an explicitly deleted chat | Chromium and WebKit |
+| U02 | Detect an update with unsent chat, project, whole-file request or pinned request work; survive a missing chunk, and release only drafts for an explicitly deleted chat | Chromium and WebKit |
 | B01 | Open a chat when a required built-in cannot be prepared, read remediation, retain unsent input and native session identity, repair the cause, retry the same chat, and reload without restoring an already resubmitted draft | Chromium, WebKit, HTTP/WS, actual installed files and deterministic ACP |
 
 Begin each test title with `[ID] `; for multi-case IDs, keep the exact subcase titles in the matching layer of `requiredSubcases` in `scripts/check-acceptance-report.mjs`. Every tagged result in a required layer must pass
