@@ -21,24 +21,29 @@ test('Konsta PWA media: table window, chart touch/legend, SVG geometry, and auth
     const photo = await server.ctx.artifactService.createArtifact({ chatId: id, userId, scopeKind: 'chat', relPath: 'local.png', content: buildSyntheticPng(29, 17), actorKind:'user' });
     const locked = await server.ctx.artifactService.createArtifact({ chatId: other, userId, scopeKind: 'chat', relPath: 'other.png', content: buildSyntheticPng(71, 19), actorKind:'user' });
     const rows = Array.from({ length: 112 }, (_, i) => [`Entry ${i}`, i + 1000.257]);
-    const media = [
-      'root = Col([photo, boxed, unavailable, remote, icon, drawing, singles, plot, donut, line, area, scatter, pie, table])',
-      `photo = Row([Image("/api/files/${photo.artifact.id}/content", "Local image", 2, "lg", "contain"), Text("Note")])`,
-      `boxed = Row([Box([Image("/api/files/${photo.artifact.id}/content", "Boxed photo", 2)]), Text("Box note")])`,
-      `unavailable = Image("/api/files/${locked.artifact.id}/content", "Other conversation", 1.5)`,
-      'remote = Image("https://example.invalid/image.jpg", "Remote resource", 5)',
-      'icon = Icon("map-pin", "lg", "info")',
-      'drawing = Svg([G([Circle(22, 20, 10, "chart1"), Ellipse(42, 20, 8, 5), Rect(20, 44, 25, 16, "none", "ink"), Line(10, 5, 45, 7), Path("M0 0 A 10 10 0 01 15 20", "none", "ink"), Polyline("2,6 12,22 21,5"), Polygon("50,40 61,21 81,48"), SvgText("svg label",60, 64, 13, "muted", "middle", "semibold")], "translate(5, 5) rotate(2 50 50)", 0.5)], "0 0 100 80", "Measured drawing", 220)',
-      'singles = Circle(20, 20, 12, "chart2")',
-      'plot = Chart("bar", [{name:"A", first:2, second:123499},{name:"B", first:4, second:5}], "name", ["first", "second"], null, true, 220)',
-      'donut = Chart("donut", [{name:"A", count:15},{name:"B", count:25}], "name", ["count"], "percent")',
-      'line = Chart("line", [{name:"A", first:2, second:15},{name:"B", first:7, second:5}], "name", ["first", "second"], null, false, 180)',
-      'area = Chart("area", [{name:"A", first:6, second:12},{name:"B", first:8, second:3}], "name", ["first", "second"], null, true, 180)',
-      'scatter = Chart("scatter", [{x:1, first:4, second:7},{x:3, first:6, second:11}], "x", ["first", "second"], null, false, 180)',
-      'pie = Chart("pie", [{name:"A", n:86},{name:"B", n:3},{name:"C", n:2},{name:"D", n:2},{name:"E", n:1},{name:"F", n:1},{name:"G", n:1},{name:"H", n:1},{name:"I", n:1},{name:"J", n:1},{name:"K", n:1}], "name", ["n"], "number")',
-      `table = Table(["Entry", "Value"], ${JSON.stringify(rows)})`,
-    ].join('\n');
-    const source = '```openui\n' + media + '\n```';
+    const source = `<col>
+  <row><image src="/api/files/${photo.artifact.id}/content" alt="Local image" aspectRatio="2" radius="lg" fit="contain" /><text>Note</text></row>
+  <row><box><image src="/api/files/${photo.artifact.id}/content" alt="Boxed photo" aspectRatio="2" /></box><text>Box note</text></row>
+  <image src="/api/files/${locked.artifact.id}/content" alt="Other conversation" aspectRatio="1.5" />
+  <image src="https://example.invalid/image.jpg" alt="Remote resource" aspectRatio="5" />
+  <icon name="map-pin" size="lg" color="info" />
+  <svg viewBox="0 0 100 80" label="Measured drawing" width="220">
+    <g transform="translate(5, 5) rotate(2 50 50)" opacity="0.5">
+      <circle cx="22" cy="20" r="10" fill="chart1" /><ellipse cx="42" cy="20" rx="8" ry="5" />
+      <rect x="20" y="44" width="25" height="16" fill="none" stroke="ink" /><line x1="10" y1="5" x2="45" y2="7" />
+      <path d="M0 0 A 10 10 0 01 15 20" fill="none" stroke="ink" /><polyline points="2,6 12,22 21,5" />
+      <polygon points="50,40 61,21 81,48" /><svg-text x="60" y="64" size="13" fill="muted" anchor="middle" weight="semibold">svg label</svg-text>
+    </g>
+  </svg>
+  <circle cx="20" cy="20" r="12" fill="chart2" />
+  <chart type="bar" data='[{"name":"A","first":2,"second":123499},{"name":"B","first":4,"second":5}]' x="name" series='["first","second"]' stacked="true" height="220" />
+  <chart type="donut" data='[{"name":"A","count":15},{"name":"B","count":25}]' x="name" series='["count"]' format="percent" />
+  <chart type="line" data='[{"name":"A","first":2,"second":15},{"name":"B","first":7,"second":5}]' x="name" series='["first","second"]' stacked="false" height="180" />
+  <chart type="area" data='[{"name":"A","first":6,"second":12},{"name":"B","first":8,"second":3}]' x="name" series='["first","second"]' stacked="true" height="180" />
+  <chart type="scatter" data='[{"x":1,"first":4,"second":7},{"x":3,"first":6,"second":11}]' x="x" series='["first","second"]' stacked="false" height="180" />
+  <chart type="pie" data='[{"name":"A","n":86},{"name":"B","n":3},{"name":"C","n":2},{"name":"D","n":2},{"name":"E","n":1},{"name":"F","n":1},{"name":"G","n":1},{"name":"H","n":1},{"name":"I","n":1},{"name":"J","n":1},{"name":"K","n":1}]' x="name" series='["n"]' format="number" />
+  <table columns='["Entry","Value"]' rows='${JSON.stringify(rows)}' />
+</col>`;
     server.ctx.db.createMessage({ id:'swift-media-1', userId, chatId:id, role:'assistant', status:'completed', contentText:source });
     const crossed: string[] = [];
     page.on('request', (request) => { if (new URL(request.url()).pathname === `/api/files/${locked.artifact.id}/content`) crossed.push(request.url()); });

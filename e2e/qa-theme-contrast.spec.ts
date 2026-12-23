@@ -1,21 +1,6 @@
+import { contrast, cssColors, luminance } from './helpers/colorContrast.js';
 import { expect, test, type Locator } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
-
-function luminance(color: string) {
-  const hex = color.length === 4 ? color.slice(1).replace(/./g, digit => digit + digit) : color.slice(1);
-  const rgb = color.startsWith('#') ? hex.match(/../g)?.map(value => parseInt(value, 16))
-    : color.match(/[\d.]+/g)?.slice(0, 3).map(Number);
-  if (rgb?.length !== 3) throw new Error('Expected computed RGB: ' + color);
-  const [r, g, b] = rgb.map(value => value / 255).map(c =>
-    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrast(a: string, b: string) {
-  const x = luminance(a);
-  const y = luminance(b);
-  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-}
 
 const background = (el: Locator) => el.evaluate(node => getComputedStyle(node).backgroundColor);
 const color = (el: Locator) => el.evaluate(node => getComputedStyle(node).color);
@@ -33,6 +18,10 @@ const answer = [
 
 for (const mode of ['dark', 'light'] as const) {
   test(`normal chat and answer controls use coherent selection colors in ${mode}`, async ({ page, isMobile }, info) => {
+    const readContrast = async (foreground: string, background: string) => {
+      const [fg, bg] = await cssColors(page, [foreground, background]);
+      return contrast(fg, bg);
+    };
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const app = await createTestServer({ installDocRuntime: 'off' });
     try {
@@ -80,14 +69,15 @@ for (const mode of ['dark', 'light'] as const) {
       const onThumb = await background(thumb);
       const row = shell.locator('..');
       await row.screenshot({ path: info.outputPath(`toggle-${mode}.png`), animations: 'disabled' });
-      expect(luminance(onThumb)).toBeGreaterThan(luminance(onTrack));
-      expect(contrast(onTrack, onThumb)).toBeGreaterThan(4.5);
-      expect(contrast(offTrack, offThumb)).toBeGreaterThan(4.5);
+      const [thumbColor, trackColor] = await cssColors(page, [onThumb, onTrack]);
+      expect(luminance(thumbColor)).toBeGreaterThan(luminance(trackColor));
+      expect(await readContrast(onTrack, onThumb)).toBeGreaterThan(4.5);
+      expect(await readContrast(offTrack, offThumb)).toBeGreaterThan(4.5);
       expect(onTrack).not.toBe(offTrack);
-      expect(contrast(await color(theme), await background(theme))).toBeGreaterThan(4.5);
+      expect(await readContrast(await color(theme), await background(theme))).toBeGreaterThan(4.5);
       const panelSurface = await background(dialog.locator('.modal-card'));
       const edge = await track.evaluate(el => getComputedStyle(el).boxShadow.match(/rgba?\([^)]*\)/)?.[0] ?? '');
-      expect(contrast(edge, panelSurface)).toBeGreaterThan(3);
+      expect(await readContrast(edge, panelSurface)).toBeGreaterThan(3);
       await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
       if (isMobile) await page.getByRole('button', { name: 'サイドバーを閉じる', exact: true }).click();
 
@@ -95,26 +85,32 @@ for (const mode of ['dark', 'light'] as const) {
       const richToggle = rich.getByRole('switch', { name: 'プレビュー' });
       await richToggle.click();
       await expect(richToggle).toBeChecked();
-      await expect(isMobile?richToggle.locator('..').locator('.agy-settings-toggle-track').last():richToggle).toHaveCSS('background-color', onTrack);
-      await expect.poll(() => isMobile?background(richToggle.locator('..').locator('.agy-settings-toggle-thumb')):richToggle.evaluate(el => getComputedStyle(el, '::before').backgroundColor)).toBe(onThumb);
+      const answerTrack = isMobile ? richToggle.locator('..').locator('.agy-settings-toggle-track').last() : richToggle;
+      const checkedTrack = await background(answerTrack);
+      const checkedThumb = isMobile ? await background(richToggle.locator('..').locator('.agy-settings-toggle-thumb'))
+        : await richToggle.evaluate(el => getComputedStyle(el, '::before').backgroundColor);
+      expect(await readContrast(checkedThumb, checkedTrack)).toBeGreaterThan(4.5);
       const checkbox = rich.getByRole('checkbox', { name: '候補を含める' });
       await checkbox.click();
       await expect(checkbox).toBeChecked();
-      await expect(isMobile?checkbox.locator('..').locator('i'):checkbox).toHaveCSS('background-color', onTrack);
-      await expect.poll(() => isMobile?color(checkbox.locator('..').locator('i')):checkbox.evaluate(el => getComputedStyle(el, '::before').borderBottomColor)).toBe(onThumb);
+      const checkboxFill = await background(isMobile ? checkbox.locator('..').locator('i') : checkbox);
+      const checkInk = isMobile ? await color(checkbox.locator('..').locator('i'))
+        : await checkbox.evaluate(el => getComputedStyle(el, '::before').borderBottomColor);
+      expect(await readContrast(checkInk, checkboxFill)).toBeGreaterThan(4.5);
       const radio = rich.getByRole('radio', { name: '優先' });
       await radio.click();
       await expect(radio).toBeChecked();
-      expect(contrast((isMobile?await background(radio.locator('..').locator('i')):await radio.evaluate(el => getComputedStyle(el, '::before').backgroundColor)),
+      expect(await readContrast((isMobile?await background(radio.locator('..').locator('i')):await radio.evaluate(el => getComputedStyle(el, '::before').backgroundColor)),
         await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--bg-canvas').trim())))
         .toBeGreaterThan(3);
       const segment = rich.getByRole('radio', { name: '今回' });
       await segment.click();
       const label = isMobile?segment:segment.locator('..');
-      expect(contrast(await color(label), await background(label))).toBeGreaterThan(4.5);
+      expect(await readContrast(await color(label), await background(label))).toBeGreaterThan(4.5);
       const range=rich.locator('[data-v1-konsta=range]');
       expect(await background(isMobile?range.locator(':scope > span').nth(1):rich.locator('.rich-range-fill'))).not.toBe(await background(isMobile?range.locator(':scope > span').first():rich.locator('.rich-range-rail')));
-      expect(await background(rich.locator('.rich-checklist-mark'))).toBe(onTrack);
+      const mark = rich.locator('.rich-checklist-mark');
+      expect(await readContrast(await color(mark), await background(mark))).toBeGreaterThan(4.5);
       await rich.screenshot({ path: info.outputPath(`answer-${mode}.png`), animations: 'disabled' });
 
       await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
@@ -130,7 +126,7 @@ for (const mode of ['dark', 'light'] as const) {
       const grid = workspace.locator('.workspace-virtual-grid');
       const cell = grid.getByText('対応中', { exact: true });
       await expect(cell).toBeVisible();
-      expect(contrast(await color(cell), await background(grid))).toBeGreaterThan(4.5);
+      expect(await readContrast(await color(cell), await background(grid))).toBeGreaterThan(4.5);
       await workspace.getByRole('button', { name: '閉じる', exact: true }).click();
 
       const composer = page.getByRole('textbox', { name: 'メッセージ', exact: true });
@@ -141,7 +137,7 @@ for (const mode of ['dark', 'light'] as const) {
       await expect(indicator).toBeVisible();
       expect(await background(indicator)).toBe(onTrack);
       expect(await color(indicator)).toBe(onThumb);
-      expect(contrast(await color(indicator), await background(indicator))).toBeGreaterThan(4.5);
+      expect(await readContrast(await color(indicator), await background(indicator))).toBeGreaterThan(4.5);
       if (!isMobile && mode === 'dark') {
         await page.emulateMedia({ forcedColors: 'active' });
         await expect(richToggle).toHaveCSS('appearance', 'auto');

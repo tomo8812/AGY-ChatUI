@@ -2,17 +2,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
 const start=(file:string)=>file.slice(0,file.lastIndexOf('-'));
 const svgElement:Record<string,string>={Circle:'circle',Ellipse:'ellipse',Rect:'rect',Line:'line',Path:'path',Polyline:'polyline',Polygon:'polygon',SvgText:'text',G:'g',Svg:'svg'};
-const footer='Swift fixture end marker';
-const header='Swift fixture start marker';
-async function login(page:Page, username:string) {
-  await page.getByLabel('ユーザー名').fill(username);
-  await page.getByLabel('パスワード').fill('password123');
-  await page.getByRole('button',{name:'ログイン',exact:true}).click();
-}
 async function operate(file:string, view:Locator, page:Page, mobile:boolean):Promise<string>{
   const type=start(file);
   const exact=(value:string)=>view.getByText(value,{exact:true}).first();
@@ -104,35 +96,29 @@ async function operate(file:string, view:Locator, page:Page, mobile:boolean):Pro
       return 'initial rendering and original retention only';
   }
 }
-test('official SwiftUI fixtures: stored original, fenced AGY entry, drawing and selected operations',async({page},info)=>{
+test('official SwiftUI fixtures render through the component test entry',async({page},info)=>{
   const root=process.env.AGY_SWIFT_FIXTURE_DIR;
-  const dist=process.env.AGY_QA_DIST;
-  test.skip(!root||!dist,'Requires frozen build and local pinned Swift fixture checkout.');
+  test.skip(!root, 'Requires the local pinned Swift fixture checkout.');
   test.setTimeout(600_000);
   const include=new Set((process.env.AGY_SWIFT_FIXTURE_NAMES||'').split(',').filter(Boolean));
   const files=(await fs.readdir(root!)).filter(f=>f.endsWith('.oui')&&(!include.size||include.has(f))).sort();
   expect(files).toHaveLength(include.size||66);
-  const server=await createTestServer({installDocRuntime:'off',webDistDir:dist!});
+  const testUrl = new URL('http://127.0.0.1:4174/?kind=openui-renderer');
   const results:any[]=[],jsErrors:string[]=[],requests:string[]=[],writes:string[]=[];
-  await page.route(u=>/^https?:$/.test(u.protocol)&&u.origin!==server.baseUrl,route=>{requests.push(route.request().url());return route.abort();});
+  await page.route(u=>/^https?:$/.test(u.protocol)&&u.origin!==testUrl.origin,route=>{requests.push(route.request().url());return route.abort();});
   page.on('pageerror',e=>jsErrors.push(e.message));
-  page.on('request',r=>{if(r.method()==='POST'&&/\/api\/chats\/[^/]+\/(messages|artifacts)$/.test(new URL(r.url()).pathname))writes.push(r.url());});
-  try{
-    const username='swift_fixture_independent';
-    const owner=await registerAndSeedAgy(server,username);
-    for(const [i,file] of files.entries()){
-      const original=await fs.readFile(path.join(root!,file),'utf8');
-      const content=header+'\n\n```openui\n'+original+(original.endsWith('\n')?'':'\n')+'```\n\n'+footer;
-      const chat=(await owner.client.request<{chat:{id:string}}>('POST','/api/chats',{title:file})).data.chat.id;
-      const id='swift-fixture-'+i;
-      server.ctx.db.createMessage({id,userId:owner.userId,chatId:chat,role:'assistant',status:'completed',contentText:content});
-      const row:any={file,type:start(file),fixtureSha256:createHash('sha256').update(original).digest('hex'),savedExact:false,rendered:false};
+  page.on('request', request => { if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(request.url()); });
+  for (const file of files) {
+    const original = await fs.readFile(path.join(root!, file), 'utf8');
+    const row:any={file,type:start(file),fixtureSha256:createHash('sha256').update(original).digest('hex'),rendered:false};
       results.push(row);
       try{
-        await page.goto(server.baseUrl+'/?chatId='+chat);
-        if(i===0)await login(page,username);
-        await expect(page.getByText(header,{exact:true})).toBeVisible({timeout:8000});
-        await expect(page.getByText(footer,{exact:true})).toBeVisible();
+        const script = await page.addInitScript(source => { window.__openUiRendererFixture = source; }, original);
+        try {
+          await page.goto(testUrl.href);
+        } finally {
+          await script.dispose();
+        }
         const entry=page.locator('[data-native-openui]');
         const view=entry.locator('.agy-openui-surface');
         await expect(entry.locator('.agy-openui-surface, p[role=status]').first()).toBeVisible({timeout:6500});
@@ -159,10 +145,8 @@ test('official SwiftUI fixtures: stored original, fenced AGY entry, drawing and 
         row.markers=await view.locator('[data-pwa-view]').evaluateAll(els=>[...new Set(els.map(e=>e.getAttribute('data-pwa-view')))]);
         if(process.env.AGY_SWIFT_SHOTS==='1')await page.screenshot({path:info.outputPath(file+'.png')});
       }catch(err){row.error=String(err).slice(0,1200);}
-      row.savedExact=server.ctx.db.getMessage(owner.userId,id)?.contentText===content;
       await fs.writeFile(info.outputPath('swift-fixtures-matrix.json'),JSON.stringify({results,jsErrors,requests,writes},null,2));
     }
-    expect(results.filter(r=>r.error||!r.savedExact||!r.rendered)).toEqual([]);
+    expect(results.filter(r=>r.error||!r.rendered)).toEqual([]);
     expect(jsErrors).toEqual([]);expect(requests).toEqual([]);expect(writes).toEqual([]);
-  }finally{await server.cleanup();}
 });

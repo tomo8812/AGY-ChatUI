@@ -5,6 +5,8 @@ import '../../web/src/styles/index.css';
 import '../../web/src/styles/theme.css';
 import 'katex/dist/katex.min.css';
 import {ArtifactWorkspace} from '../../web/src/components/ArtifactWorkspace';
+import {initLayoutMode} from '../../web/src/utils/layoutMode';
+import {NativeOpenUiAnswer} from '../../web/src/components/openui/answerEntry';
 import {V1DocumentSurface} from '../../web/src/components/shared-ui/V1DocumentSurface';
 import type {ArtifactRecord} from '../../web/src/types';
 import type {RichDocumentV1} from '../../shared/rich-schema';
@@ -36,7 +38,7 @@ const doc:RichDocumentV1={schemaVersion:1,title:'円形散水器の面積設計'
   {id:'chart',type:'chart',chartType:'bar',categories:['基準','現在'],series:[{key:'area',label:'面積',data:{expr:'[12, $computed.area]'}}]},
   {id:'reset',type:'button',label:'リセット',onClick:[{type:'reset_state'}]},
 ]}};
-declare global { interface Window { __pr3aActionLog?:unknown[][]; __pr3aRichArtifacts?:ArtifactRecord[]; __pr3aFixtureRichDocument?: RichDocumentV1; __pr3aFixtureArtifact?: ArtifactRecord; __pr3aApplyArtifactUpdate?: (artifact:ArtifactRecord)=>void } }
+declare global { interface Window { __openUiRendererFixture?: string; __pr3aActionLog?:unknown[][]; __pr3aRichArtifacts?:ArtifactRecord[]; __pr3aFixtureRichDocument?: RichDocumentV1; __pr3aFixtureArtifact?: ArtifactRecord; __pr3aApplyArtifactUpdate?: (artifact:ArtifactRecord)=>void } }
 function Harness(){
   const f=formats[kind]??formats.markdown;
   if(kind==='rich-catalog')window.__pr3aActionLog=actionLog;
@@ -46,4 +48,9 @@ function Harness(){
   window.__pr3aApplyArtifactUpdate=setArtifact;
   return (kind==='rich'||kind==='rich-catalog')?<main style={{padding:16,maxWidth:950,margin:'0 auto'}}><V1DocumentSurface document={window.__pr3aFixtureRichDocument??doc} userId="fixture-user" chatId="fixture-chat" artifacts={window.__pr3aRichArtifacts} actions={kind==='rich-catalog'?catalogActions:undefined}/></main>:open?<ArtifactWorkspace artifact={artifact} onArtifactChanged={setArtifact} onClose={()=>setOpen(false)}/>:<button onClick={()=>setOpen(true)}>開く</button>;
 }
-createRoot(document.getElementById('root')!).render(<Harness/>);
+// Renderer fixtures enter here explicitly, without passing through assistant Markdown.
+const fixture = kind === 'openui-renderer' ? window.__openUiRendererFixture : undefined;
+if (fixture !== undefined) initLayoutMode();
+createRoot(document.getElementById('root')!).render(fixture === undefined ? <Harness /> : (
+  <main style={{ padding: 16 }}><NativeOpenUiAnswer source={fixture} status="completed" /></main>
+));

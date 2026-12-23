@@ -8,22 +8,38 @@ test('saved native OpenUI: mobile iOS controls use the real store, accessible ed
   try {
     const user=await registerAndSeedAgy(server,'konsta_controls');
     const {chat}= (await user.client.request<{chat:{id:string}}>('POST','/api/chats',{title:'操作を検証'})).data;
-    const source=[
-      'root = Col([form, timer, flip, pop, press, Text("回数: " + $count), seg, Text("選択: " + $part), icon, Button("明示赤",null,"solid","danger"), Button("明示緑",null,"solid","success")])',
-      'form = Form([qty, note, pick, date, range, checked, radio, confirm])',
-      '$qty = 1','$note = ""','$pick = "A"','$date = "2026-04-16"','$level = 0.25','$agreed = false',
-      '$radio = "L"','$seconds = 6','$count = 0','$part = "One"',
-      'qty = Input($qty,"数量","number","",{required:true})','note = TextArea($note,"メモ","内容",4)',
-      'pick = Select($pick,["A","B"],"候補")','date = DatePicker($date,"日付","2026-04-05","2026-04-28")',
-      'range = Slider($level,0,1,0.125,"強度","%",[{value:1,label:"最大"}])',
-      'checked = Checkbox($agreed,"承諾",true,{required:true})',
-      'radio = RadioGroup($radio,[{value:"L",label:"左",description:"左側"},{value:"R",label:"右",description:"右側"}],"方向","cards")',
-      'confirm = Button("入力確認",Action([@ToAssistant("確認した本文")]))',
-      'timer = Timer($seconds,"残り時間")','flip = Flashcard("表面","裏面","反転する")',
-      'pop = Popover(Button("詳細",Action([@ToAssistant("誤送信")])),Button("詳細内",Action([@Set($count,$count+1)])))',
-      'press = Pressable([Text("タイル"),Button("内側",Action([@Set($count,$count+1)]))],Action([@Set($count,$count+10)]),false,2,"surface","md")',
-      'seg = SegmentedControl($part,["One","Two"])','icon = IconButton("plus",Action([@Set($count,$count+1)]),"追加")'
-    ].join('\n');
+    const source = `<col>
+  <define name="$qty" value="1" /><define name="$note" value="&quot;&quot;" />
+  <define name="$pick" value="&quot;A&quot;" /><define name="$date" value="&quot;2026-04-16&quot;" />
+  <define name="$level" value="0.25" /><define name="$agreed" value="false" />
+  <define name="$radio" value="&quot;L&quot;" /><define name="$seconds" value="6" />
+  <define name="$count" value="0" /><define name="$part" value="&quot;One&quot;" />
+  <form>
+    <input :value="$qty" label="数量" type="number" placeholder="" rules='{"required":true}' />
+    <text-area :value="$note" label="メモ" placeholder="内容" rows="4" />
+    <select :value="$pick" options='["A","B"]' label="候補" />
+    <date-picker :value="$date" label="日付" min="2026-04-05" max="2026-04-28" />
+    <slider :value="$level" min="0" max="1" step="0.125" label="強度" unit="%" marks='[{"value":1,"label":"最大"}]' />
+    <checkbox :checked="$agreed" label="承諾" lineThrough="true" rules='{"required":true}' />
+    <radio-group :value="$radio" options='[{"value":"L","label":"左","description":"左側"},{"value":"R","label":"右","description":"右側"}]' label="方向" variant="cards" />
+    <button :action="Action([@ToAssistant(&quot;確認した本文&quot;)])">入力確認</button>
+  </form>
+  <timer :seconds="$seconds" label="残り時間" />
+  <flashcard front="表面" back="裏面" hint="反転する" />
+  <popover>
+    <slot name="trigger"><button :action="Action([@ToAssistant(&quot;誤送信&quot;)])">詳細</button></slot>
+    <slot name="content"><button :action="Action([@Set($count,$count+1)])">詳細内</button></slot>
+  </popover>
+  <pressable :action="Action([@Set($count,$count+10)])" selected="false" padding="2" background="surface" radius="md">
+    <text>タイル</text><button :action="Action([@Set($count,$count+1)])">内側</button>
+  </pressable>
+  <text :text="&quot;回数: &quot; + $count" />
+  <segmented-control :value="$part" options='["One","Two"]' />
+  <text :text="&quot;選択: &quot; + $part" />
+  <icon-button icon="plus" :action="Action([@Set($count,$count+1)])" label="追加" />
+  <button variant="solid" color="danger">明示赤</button>
+  <button variant="solid" color="success">明示緑</button>
+</col>`;
     server.ctx.db.createMessage({id:'controls',chatId:chat.id,userId:user.userId,role:'assistant',status:'completed',contentText:source});
     let posts=0;
     await page.route('**/api/chats/'+chat.id+'/messages',r=>{if(r.request().method()==='POST'){posts++;return r.abort();}return r.continue();});

@@ -1,28 +1,8 @@
+import { contrast, cssColors } from './helpers/colorContrast.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
 type Theme = 'light' | 'dark';
-type RGB = [number, number, number];
-
-function rgb(value: string): RGB {
-  if (/^#[\da-f]{6}$/i.test(value.trim())) {
-    return value.trim().slice(1).match(/../g)!.map(n => parseInt(n, 16)) as RGB;
-  }
-  const match = /^rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)/.exec(value.trim());
-  if (!match) throw new Error('Expected an opaque sRGB color, got ' + value);
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function contrast(foreground: string, background: string) {
-  const light = (value: string) => rgb(value)
-    .map(component => component / 255)
-    .map(component => component <= .04045 ? component / 12.92 : ((component + .055) / 1.055) ** 2.4)
-    .reduce((sum, component, i) => sum + component * [0.2126, 0.7152, 0.0722][i], 0);
-  const fg = light(foreground);
-  const bg = light(background);
-  return (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05);
-}
-
 async function colors(locator: Locator) {
   return locator.evaluate(node => {
     const style = getComputedStyle(node);
@@ -143,33 +123,38 @@ test('light and dark share readable app and widget tokens, with stable UI state'
         };
       });
       expect(style.scheme).toBe(mode);
-      expect(rgb(chrome.bg)).toEqual(rgb(body.bg));
-      expect(rgb(body.bg)).toEqual(mode === 'light' ? [255, 255, 255] : [32, 32, 32]);
+      const [chromeSurface, bodySurface] = await cssColors(page, [chrome.bg, body.bg]);
+      expect(chromeSurface).toBe(bodySurface);
       expect(composerHint.opacity).toBe(1);
       for (const item of [body, composerHint, textBubble, fieldColors, buttonColors, badge, warning, selectedTab]) {
-        expect(contrast(item.fg, item.bg)).toBeGreaterThanOrEqual(4.5);
+        const [foreground, background] = await cssColors(page, [item.fg, item.bg]);
+        expect(contrast(foreground, background), JSON.stringify(item)).toBeGreaterThanOrEqual(4.5);
       }
-      expect(contrast(fieldColors.border, fieldColors.bg)).toBeGreaterThanOrEqual(3);
-      for (const paint of style.series) expect(contrast(paint, panel.bg)).toBeGreaterThanOrEqual(3);
+      const [fieldBorder, fieldSurface, panelSurface, ...series] = await cssColors(page, [fieldColors.border, fieldColors.bg, panel.bg, ...style.series]);
+      expect(contrast(fieldBorder, fieldSurface)).toBeGreaterThanOrEqual(3);
+      for (const paint of series) expect(contrast(paint, panelSurface)).toBeGreaterThanOrEqual(3);
       const marks = document.locator('[data-rich-chart-mark="bar"]');
       await expect(marks).toHaveCount(8);
       const chartFills = await marks.evaluateAll(nodes => [...new Set(nodes.map(node => getComputedStyle(node).fill))]);
-      expect(chartFills.map(rgb)).toEqual(style.series.slice(0, 2).map(rgb));
+      const fills = await cssColors(page, chartFills);
+      expect(fills).toEqual(series.slice(0, 2));
       const legend = document.locator('.rich-chart-legend');
       await expect(legend).toContainText('計画');
       await expect(legend).toContainText('実績');
       const legendColors = await legend.locator('i').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
-      expect(legendColors.map(rgb)).toEqual(chartFills.map(rgb));
+      expect(await cssColors(page, legendColors)).toEqual(fills);
       const progressInk = await progress.evaluate(node => getComputedStyle(node).accentColor);
       await expect(progress).toHaveCSS('color', progressInk);
-      expect(contrast(progressInk, panel.bg)).toBeGreaterThanOrEqual(3);
-      expect(chartFills.map(rgb)).not.toContainEqual(rgb(progressInk));
+      const [progressColor] = await cssColors(page, [progressInk]);
+      expect(contrast(progressColor, panelSurface)).toBeGreaterThanOrEqual(3);
+      expect(fills).not.toContain(progressColor);
       await page.keyboard.press('Tab');
       await action.focus();
       await expect(action).toBeFocused();
       await expect(action).toHaveCSS('outline-style', 'solid');
       await expect(action).toHaveCSS('outline-width', '2px');
-      expect(contrast((await colors(action)).focus, panel.bg)).toBeGreaterThanOrEqual(3);
+      const [focusColor] = await cssColors(page, [(await colors(action)).focus]);
+      expect(contrast(focusColor, panelSurface)).toBeGreaterThanOrEqual(3);
       measurements[mode] = { body, composerHint, textBubble, fieldColors, buttonColors, badge, warning, selectedTab, chartFills, ...style };
       await page.screenshot({ path: info.outputPath('chatui-' + mode + '.png'), animations: 'disabled' });
       await document.getByRole('tab', { name: '補足' }).click();

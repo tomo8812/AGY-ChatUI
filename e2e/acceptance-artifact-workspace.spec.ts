@@ -45,7 +45,7 @@ async function setup(files: Array<[string, string | Buffer]>, office = false) {
       status: 'completed', runId: null, errorMessage: null, createdAt: now, updatedAt: now,
     });
     return {
-      ...server, userId, chatId, ids,
+      ...server, api, userId, chatId, ids,
       read: (name: string, revision: number) => readFile(
         server.ctx.artifactService.getRevisionContentBlob(userId, ids[name], revision).blobPath),
     };
@@ -81,10 +81,8 @@ async function open(page: Page, name: string) {
 const status = (workspace: Locator) => workspace.locator('.workspace-status');
 const lines = (workspace: Locator) => workspace.locator('.cm-line');
 
-async function revise(page: Page, artifactId: string, expectedRevision: number, operation: { op: string } & Record<string, unknown>) {
-  return page.request.post(new URL('/api/files/' + artifactId + '/edit', page.url()).href, {
-    data: { expectedRevision, operations: [operation] },
-  });
+async function revise(api: TestApiClient, artifactId: string, expectedRevision: number, operation: { op: string } & Record<string, unknown>) {
+  return api.request('POST', '/api/files/' + artifactId + '/edit', { expectedRevision, operations: [operation] });
 }
 
 async function expectReadOnly(workspace: Locator) {
@@ -113,11 +111,11 @@ test('[A01] source and grid: view an external revision, reopen, and download the
   try {
     await enter(page, app.baseUrl, true);
     const textName = 'notes.txt';
-    const changed = source.replace('Second original', 'Second edited in Workspace');
+    const changed = source.replace('Second original', 'Second revised externally');
     let workspace = await open(page, textName);
     await expectReadOnly(workspace);
     await expect(workspace.locator('pre code')).toHaveText(source);
-    expect((await revise(page, app.ids[textName], 1, { op: 'replace_source', content: changed })).ok()).toBe(true);
+    expect(await revise(app.api, app.ids[textName], 1, { op: 'replace_source', content: changed })).toHaveProperty('status', 200);
     await expect(status(workspace)).toContainText('バージョン 2');
     await close(workspace);
     workspace = await open(page, textName);
@@ -133,7 +131,7 @@ test('[A01] source and grid: view an external revision, reopen, and download the
     await expectReadOnly(workspace);
     const cell = () => workspace.getByRole('gridcell', { name: 'B2', exact: true });
     await expect(cell()).toHaveText('7');
-    expect((await revise(page, app.ids[gridName], 1, { op: 'set_cell', row: 1, col: 1, value: '8' })).ok()).toBe(true);
+    expect(await revise(app.api, app.ids[gridName], 1, { op: 'set_cell', row: 1, col: 1, value: '8' })).toHaveProperty('status', 200);
     await expect(cell()).toHaveText('8');
     await close(workspace);
     workspace = await open(page, gridName);
@@ -157,22 +155,22 @@ test('[A01] page: view and download a revised slide through the chat-link Worksp
     await enter(page, app.baseUrl, true);
     let workspace = await open(page, name);
     await expectReadOnly(workspace);
-    await expect(workspace.locator('[data-slide-canvas]')).toHaveAttribute('data-preview-ready', 'true', { timeout: 45_000 });
+    await expect(workspace.getByRole('img', { name: 'スライド背景' })).toBeVisible({ timeout: 45_000 });
     const slidePart = 'ppt/slides/slide1.xml';
     const original = await JSZip.loadAsync(await app.read(name, 1));
     const xml = await original.file(slidePart)!.async('string');
     const titleId = xml.match(/<p:cNvPr\b[^>]*\bid="(\d+)"[^>]*\bname="Title"/);
     expect(titleId).toBeTruthy();
     const updated = 'Acceptance slide revised';
-    const response = await revise(page, app.ids[name], 1, {
+    const response = await revise(app.api, app.ids[name], 1, {
       op: 'pptx.set_shape_text', slidePart, shapeId: Number(titleId![1]), text: updated,
     });
-    expect(response.ok(), await response.text()).toBe(true);
+    expect(response.status, JSON.stringify(response.data)).toBe(200);
     await expect(status(workspace)).toContainText('バージョン 2');
     await close(workspace);
     workspace = await open(page, name);
     await expect(status(workspace)).toContainText('バージョン 2');
-    await expect(workspace.locator('[data-slide-canvas]')).toHaveAttribute('data-preview-ready', 'true', { timeout: 45_000 });
+    await expect(workspace.getByRole('img', { name: 'スライド背景' })).toBeVisible({ timeout: 45_000 });
     const bytes = await download(page, workspace, name);
     expect(bytes).toEqual(await app.read(name, 2));
     const zip = await JSZip.loadAsync(bytes);
@@ -196,8 +194,8 @@ test('[A02] two tabs see the winning revision and a stale writer cannot overwrit
 
     const fromA = source.replace('Second original', 'Second change from tab A');
     const fromB = source.replace('Second original', 'Second change from tab B');
-    expect((await revise(page, app.ids[name], 1, { op: 'replace_source', content: fromA })).ok()).toBe(true);
-    expect((await revise(tabB, app.ids[name], 1, { op: 'replace_source', content: fromB })).status()).toBe(409);
+    expect(await revise(app.api, app.ids[name], 1, { op: 'replace_source', content: fromA })).toHaveProperty('status', 200);
+    expect(await revise(app.api, app.ids[name], 1, { op: 'replace_source', content: fromB })).toHaveProperty('status', 409);
     await expect(status(b)).toContainText('バージョン 2');
     await close(a);
     await close(b);
@@ -214,15 +212,12 @@ test('[A02] two tabs see the winning revision and a stale writer cannot overwrit
   }
 });
 
-test('[A03] a second tab changes the selected content: require user reconfirmation before sending to agy', async ({ page, context }) => {
+test('[A03] a newer revision requires reconfirming a pinned request before sending to agy', async ({ page }) => {
   const name = 'target.txt';
   const app = await setup([[name, source]]);
   try {
-    const tabB = await context.newPage();
     await enter(page, app.baseUrl, true);
-    await enter(tabB, app.baseUrl, false);
     const a = await open(page, name);
-    await open(tabB, name);
     await a.getByRole('button', { name: '位置指定', exact: true }).click();
     const pinLine = async (label: string) => {
       await lines(a).filter({ hasText: label }).click();
@@ -238,21 +233,21 @@ test('[A03] a second tab changes the selected content: require user reconfirmati
     const [draft] = app.ctx.editRequestService.listRequests(app.userId, app.chatId);
     expect(draft).toMatchObject({ baseRevision: 1, selectedContentSnapshot: 'Second original', sentMessageId: null });
 
-    const changed = source.replace('Second original', 'Second revised by other tab');
-    expect((await revise(tabB, app.ids[name], 1, { op: 'replace_source', content: changed })).ok()).toBe(true);
+    const changed = source.replace('Second original', 'Second revised externally');
+    expect(await revise(app.api, app.ids[name], 1, { op: 'replace_source', content: changed })).toHaveProperty('status', 200);
     await expect(status(a)).toContainText('バージョン 2');
     await expect(request).toContainText('再確認が必要');
     await expect(a.getByRole('button', { name: '編集依頼を一括送信' })).toHaveCount(0);
     expect(app.ctx.editRequestService.getRequest(app.userId, app.chatId, draft.id)?.sentMessageId).toBeNull();
     expect((await app.read(name, 2)).toString()).toBe(changed);
 
-    await pinLine('Second revised by other tab');
+    await pinLine('Second revised externally');
     await request.getByRole('button', { name: '選択した対象で再確認' }).click();
     await expect(request).toContainText('未送信 · v2');
     await a.getByRole('button', { name: '編集依頼を一括送信' }).click();
     await expect(request).toContainText('送信済み · v2');
     expect(app.ctx.editRequestService.getRequest(app.userId, app.chatId, draft.id)).toMatchObject({
-      baseRevision: 2, selectedContentSnapshot: 'Second revised by other tab', sentMessageId: expect.any(String),
+      baseRevision: 2, selectedContentSnapshot: 'Second revised externally', sentMessageId: expect.any(String),
     });
     expect(app.ctx.db.getArtifact(app.userId, app.ids[name])?.revision).toBe(2);
   } finally {
@@ -327,14 +322,14 @@ test('project original and chat copy keep distinct versions through reflection c
     await expect(status(copy)).toContainText('原本の基準: v1');
     await expectReadOnly(copy);
     const more = copy.getByRole('button', { name: 'その他の操作' });
-    expect((await revise(page, copyId, 1, { op: 'replace_source', content: fromCopy })).ok()).toBe(true);
+    expect(await revise(client, copyId, 1, { op: 'replace_source', content: fromCopy })).toHaveProperty('status', 200);
     await expect(status(copy)).toContainText('バージョン 2');
     await expect(status(copy)).toContainText('原本の基準: v1');
     expect(app.ctx.db.getArtifact(userId, originalId)?.revision).toBe(1);
 
     const original = await openOriginal(b);
     await expectReadOnly(original);
-    expect((await revise(b, originalId, 1, { op: 'replace_source', content: fromOriginal })).ok()).toBe(true);
+    expect(await revise(client, originalId, 1, { op: 'replace_source', content: fromOriginal })).toHaveProperty('status', 200);
     await expect(status(original)).toContainText('バージョン 2');
 
     const reflect = async () => {

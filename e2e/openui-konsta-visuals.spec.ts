@@ -1,14 +1,20 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
-const answer = [
-  'root = Col([card, timeline, table, chart, drawing])',
-  'card = Card([Title("操作の内訳", "md"), Row([Icon("check"), Text("**準備済み**"), Link("確認資料", "https://example.invalid/source")], 2)], "soft", 2, 3)',
-  'timeline = List([ListItem("第一工程", "本文を確認", "09:10"), ListItem("第二工程", "次の本文を確認", "09:30", [Caption("工程の注釈")])], "number", true)',
-  'table = Table(["区分", "数値", "備考", "担当", "確認"], [["**基準**", 12345.126, Caption("状態の説明"), "長い担当者ラベル", "初回確認"], ["比較", "−$4.5k", "n/a", "確認係", "完了"]])',
-  'chart = Chart("bar", [{label:"第一工程", score:12}, {label:"第二工程", score:18}], "label", ["score"], "number", false, 200)',
-  'drawing = Svg([Rect(0,0,70,30,"info")], "0 0 100 40", "構成図")',
-].join('\n');
+const answer = `<col>
+  <card variant="soft" gap="2" padding="3">
+    <title size="md">操作の内訳</title>
+    <row gap="2"><icon name="check" /><text>**準備済み**</text><link url="https://example.invalid/source">確認資料</link></row>
+  </card>
+  <list marker="number" timeline="true">
+    <list-item title="第一工程" description="本文を確認" marker="09:10" />
+    <list-item title="第二工程" description="次の本文を確認" marker="09:30"><caption>工程の注釈</caption></list-item>
+  </list>
+  <caption define="status">状態の説明</caption>
+  <table columns='["区分","数値","備考","担当","確認"]' :rows='[["**基準**",12345.126,status,"長い担当者ラベル","初回確認"],["比較","−$4.5k","n/a","確認係","完了"]]' />
+  <chart type="bar" data='[{"label":"第一工程","score":12},{"label":"第二工程","score":18}]' x="label" series='["score"]' format="number" stacked="false" height="200" />
+  <svg viewBox="0 0 100 40" label="構成図"><rect x="0" y="0" width="70" height="30" fill="info" /></svg>
+</col>`;
 
 // Konsta's stock Card chooses its own iOS light/dark surface. Gate on the
 // rendered theme actually changing, not a hand-picked recreation of its ink.

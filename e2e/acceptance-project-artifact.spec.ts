@@ -103,10 +103,10 @@ test('[A04] two tabs and agy edit a copy and reconcile the project original thro
     const originalB = await openOriginal(anotherTab);
     await expect(originalB.locator('.workspace-status')).toContainText('バージョン 1');
     const ownerText = '# Original updated by the owner';
-    const edited = await anotherTab.request.post(srv.baseUrl + '/api/files/' + originalId + '/edit', {
-      data: { expectedRevision: 1, operations: [{ op: 'replace_source', content: ownerText }] },
+    const edited = await client.request('POST', '/api/files/' + originalId + '/edit', {
+      expectedRevision: 1, operations: [{ op: 'replace_source', content: ownerText }],
     });
-    expect(edited.ok(), await edited.text()).toBe(true);
+    expect(edited.status, JSON.stringify(edited.data)).toBe(200);
     await expect(originalB.locator('.workspace-status')).toContainText('バージョン 2');
 
     await copyWorkspace.getByRole('button', { name: 'その他の操作' }).click();

@@ -9,19 +9,29 @@ test('Konsta PWA layout and text: real parts, layout and existing answer functio
   const server=await createTestServer({installDocRuntime:'off'});
   const rawCode='a\tb\r\nc\n';
   const md='# H\n\nProse **B**.\n\n3. A\n4. B\n\n> quote\n\n```text\n<raw>\n```\n\n---\n\n| Head | H2 |\n| - | - |\n| R | S |';
-  const answer=[
-    'root = Col([panel, flow, responsive, gallery, marks, equation, q, ls, md, src, colors])',
-    'panel = Card([Title("Opening","md"), Text("Subtitle"), Caption("Small")], "soft")',
-    'flow = Box([Row([Label("**literal**"), Spacer(), Badge("Note", "info","check")]), Divider()], "col", 2, 3, "surface", "md", true)',
-    'responsive = Grid([Text("g1"),Text("g2"),Text("g3")], 3, 119, 2)',
-    'gallery = Carousel([Card([Text("First")]),Card([Text("Second")]),Card([Text("Third")])], 640,3)',
-    'marks = Text(["**marked** ", Link("source","https://example.invalid/demo"), Math("x^2",true)], "sm", "ink", "medium", true, false, true, 2)',
-    'equation = Math("x^{2} + y", false)',
-    'q = Quote("Words","Origin")',
-    'ls = List([ListItem("Title","Desc","09:00",[Caption("End")]),ListItem("Other","more","09:30")],"number",true)',
-    'md = Markdown('+JSON.stringify(md)+')','src = Code('+JSON.stringify(rawCode)+',"ts")',
-    'colors = Row([Badge("Default"),Badge("Neutral","neutral"),Badge("Info","info"),Badge("Success","success"),Badge("Warning","warning"),Badge("Danger","danger"),Badge("Purple","purple"),Badge("Pink","pink")], 1, "center", "start", true)',
-  ].join('\n');
+  const answer = `<col>
+  <card variant="soft"><title size="md">Opening</title><text>Subtitle</text><caption>Small</caption></card>
+  <box direction="col" gap="2" padding="3" background="surface" radius="md" border="true">
+    <row><label>**literal**</label><spacer /><badge color="info" icon="check">Note</badge></row><divider />
+  </box>
+  <grid columns="3" minChildWidth="119" gap="2"><text>g1</text><text>g2</text><text>g3</text></grid>
+  <carousel itemWidth="640" gap="3">
+    <card><text>First</text></card><card><text>Second</text></card><card><text>Third</text></card>
+  </carousel>
+  <text size="sm" color="ink" weight="medium" italic="true" lineThrough="false" tabularNums="true" maxLines="2">**marked** <link url="https://example.invalid/demo">source</link><math inline="true">x^2</math></text>
+  <math inline="false">x^{2} + y</math>
+  <quote cite="Origin">Words</quote>
+  <list marker="number" timeline="true">
+    <list-item title="Title" description="Desc" marker="09:00"><caption>End</caption></list-item>
+    <list-item title="Other" description="more" marker="09:30" />
+  </list>
+  <markdown>${md}</markdown><code language="ts">${rawCode}</code>
+  <row gap="1" align="center" justify="start" wrap="true">
+    <badge>Default</badge><badge color="neutral">Neutral</badge><badge color="info">Info</badge>
+    <badge color="success">Success</badge><badge color="warning">Warning</badge><badge color="danger">Danger</badge>
+    <badge color="purple">Purple</badge><badge color="pink">Pink</badge>
+  </row>
+</col>`;
   try {
     const {client,userId}=await registerAndSeedAgy(server,'swift_layout');
     const r=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'Swift layout'});

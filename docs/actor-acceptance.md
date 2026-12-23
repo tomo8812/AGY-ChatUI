@@ -22,7 +22,7 @@ evidence for the checks below, not for real agy, real iPhone, or minimum RAM.
 | C14 | Preserve ordinary unsent text and files across refresh and account changes, keep attachments with their originating chat during in-flight switches, restore project context, handle storage refusal, and retain the partial answer and cancellation indicator | Chromium and WebKit |
 | A01 | View an external artifact revision, reopen it, and compare the downloaded bytes | Chromium and WebKit |
 | A02 | Show the winning revision in two Workspace tabs and reject a stale writer at the revision endpoint | Chromium and WebKit |
-| A03 | Pin a target, change it from another tab, and require confirmation before applying | Chromium and WebKit |
+| A03 | Pin a target, receive a changed revision, and require reconfirmation before sending | Chromium and WebKit |
 | A04 | Edit a project copy, change the original, explicitly reflect and check access boundaries | Chromium, WebKit, HTTP and real Streamable HTTP MCP |
 | A05 | Save through the normal endpoint, interrupt the commit, restart, retry and restore history | HTTP, database and filesystem |
 | A06 | Complete a native turn with one failed artifact and one successful sibling; keep the response complete and the warning visible after reload | Chromium and WebKit |

@@ -283,10 +283,10 @@ scenario('[W03] inspect revision history, cancel then explicitly restore an old 
   };
   await saved(1, source);
 
-  const updated = await page.request.post(app.baseUrl + '/api/files/' + artifact.id + '/edit', {
-    data: { expectedRevision: 1, operations: [{ op: 'replace_source', content: edited }] },
+  const updated = await app.client.request('POST', '/api/files/' + artifact.id + '/edit', {
+    expectedRevision: 1, operations: [{ op: 'replace_source', content: edited }],
   });
-  expect(updated.ok(), await updated.text()).toBe(true);
+  expect(updated.status, JSON.stringify(updated.data)).toBe(200);
   await saved(2, edited);
 
   await workspace.getByRole('button', { name: 'その他の操作', exact: true }).click();

@@ -1,22 +1,33 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
-const source = [
-  'root = Col([Title("スマホ操作検証"), panel, actions, table, Text("操作結果: " + $volume)])',
-  'panel = Form([Input($text, "短文"), TextArea($memo, "長文"), Slider($volume, 0, 10, 2, "音量", "%", [{value:0,label:"最小"},{value:10,label:"最大"}]), Checkbox($checked, "状態切替", true, {required:true}), Select($choice, ["甲","乙"], "選択"), RadioGroup($radio, ["赤","青"], "色"), DatePicker($day, "日付", "2027-01-01", "2027-01-31", {required:true}), Popover("詳細を開く", "詳細本文"), Flashcard("カードの表", "カードの裏"), Button("送信の準備", Action([@ToAssistant("公開用試験文", {extra:"非公開試験値"})]))])',
-  'actions = Row([Pressable([Text("値を変える")], Action([@Set($n, $n + 1)])), Text("操作回数: " + $n), SegmentedControl($segment, ["一段目", "二段目"]), Timer($seconds, "計測")])',
-  '$n = 0',
-  '$segment = "一段目"',
-  '$seconds = 3',
-  'table = Table(["識別子", "第2列ヘッダー", "第3列ヘッダー", "第4列ヘッダー", "第5列ヘッダー", "第6列ヘッダー"], [["AA11111111","BB22222222","CC33333333","DD44444444","EE55555555","FF66666666"]])',
-  '$text = "入力前"',
-  '$memo = "編集前"',
-  '$volume = 4',
-  '$checked = true',
-  '$choice = "甲"',
-  '$radio = "赤"',
-  '$day = "2027-01-15"',
-].join('\n');
+const source = `<col>
+  <title>スマホ操作検証</title>
+  <define name="$text" value="&quot;入力前&quot;" /><define name="$memo" value="&quot;編集前&quot;" />
+  <define name="$volume" value="4" /><define name="$checked" value="true" />
+  <define name="$choice" value="&quot;甲&quot;" /><define name="$radio" value="&quot;赤&quot;" />
+  <define name="$day" value="&quot;2027-01-15&quot;" /><define name="$n" value="0" />
+  <define name="$segment" value="&quot;一段目&quot;" /><define name="$seconds" value="3" />
+  <form>
+    <input :value="$text" label="短文" /><text-area :value="$memo" label="長文" />
+    <slider :value="$volume" min="0" max="10" step="2" label="音量" unit="%" marks='[{"value":0,"label":"最小"},{"value":10,"label":"最大"}]' />
+    <checkbox :checked="$checked" label="状態切替" lineThrough="true" rules='{"required":true}' />
+    <select :value="$choice" options='["甲","乙"]' label="選択" />
+    <radio-group :value="$radio" options='["赤","青"]' label="色" />
+    <date-picker :value="$day" label="日付" min="2027-01-01" max="2027-01-31" rules='{"required":true}' />
+    <popover trigger="詳細を開く" content="詳細本文" />
+    <flashcard front="カードの表" back="カードの裏" />
+    <button :action="Action([@ToAssistant(&quot;公開用試験文&quot;, {extra:&quot;非公開試験値&quot;})])">送信の準備</button>
+  </form>
+  <row>
+    <pressable :action="Action([@Set($n, $n + 1)])"><text>値を変える</text></pressable>
+    <text :text="&quot;操作回数: &quot; + $n" />
+    <segmented-control :value="$segment" options='["一段目","二段目"]' />
+    <timer :seconds="$seconds" label="計測" />
+  </row>
+  <table columns='["識別子","第2列ヘッダー","第3列ヘッダー","第4列ヘッダー","第5列ヘッダー","第6列ヘッダー"]' rows='[["AA11111111","BB22222222","CC33333333","DD44444444","EE55555555","FF66666666"]]' />
+  <text :text="&quot;操作結果: &quot; + $volume" />
+</col>`;
 
 async function verifyNativeContent(page: Page, fn: (surface: ReturnType<Page['locator']>, writes: string[]) => Promise<void>) {
   const server = await createTestServer({ installDocRuntime: 'off' });
