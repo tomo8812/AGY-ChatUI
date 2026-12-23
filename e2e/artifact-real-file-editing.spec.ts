@@ -940,7 +940,10 @@ test('Base ChatUI opens DOCX, XLSX and PDF and creates targets without the docum
       await page.goto(base+'?kind='+kind);
       await expect(page.getByRole('dialog',{name:'sample.'+kind})).toBeVisible();
       await expect(page.getByRole('button',{name:'編集',exact:true})).toHaveCount(0);
-      if(kind==='docx')await expect(page.locator('.docx-preview')).toContainText('Keep table');
+      if(kind==='docx'){
+        await page.getByRole('button',{name:'読取表示',exact:true}).click();
+        await expect(page.locator('.docx-preview')).toContainText('Keep table');
+      }
       if(kind==='xlsx'){
         await expect(page.getByRole('gridcell',{name:'A1',exact:true})).toHaveText('7');
         await expect(page.getByRole('gridcell',{name:'B1',exact:true})).toHaveText('未評価');

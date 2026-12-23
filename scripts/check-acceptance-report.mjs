@@ -85,7 +85,7 @@ export const requiredSubcases = {
       'a second tab can read native approval while changed external MCP settings wait for idle',
       'refuses a chat without native HTTP MCP support until the runtime can supply all built-ins',
       'rechecks the registration generation immediately before sending to native ACP',
-      'forwards only native permission choices without rewriting settings',
+      'forwards native permission requests even when the settings allow the MCP tool',
       ...['initialize', 'session/new', 'session/load', 'session/resume', 'session/set_config_option'].map((phase) =>
         `bounds a stalled ${phase}, releases the child, and allows retry without discarding the saved session`),
     ],

@@ -381,17 +381,12 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       html.data!=null?<div className="docx-preview" dangerouslySetInnerHTML={{__html:html.data}}/>:<div className="workspace-loading">読み込み中…</div>}
   </UnifiedViewerZoomShell>;
 
-  if(mode!=='edit'&&reading==='page'){
+  if(mode==='view'&&reading==='page'){
     const local=<WordPages key={revisionKey} url={buildArtifactContentUrl(artifact)} onRead={()=>setReading('text')}/>
     return <div className="workspace-page-view">
-      {mode==='pin'&&<div className="workspace-toolbar">
-        <select aria-label="対象の段落" value={selected??''} onChange={e=>setSelected(Number(e.target.value))} style={{minWidth:0,flex:1}}>
-          <option disabled value="">段落を選択</option>
-          {Array.from({length:blockCount},(_,i)=><option key={i} value={i}>段落 {i+1}　{(i<CHUNK_SIZE?resource.data?.blocks:activeChunks?.get(Math.floor(i/CHUNK_SIZE)))?.find(b=>b.blockIndex===i)?.text.slice(0,40)}</option>)}
-        </select>
-        <button type="button" disabled={block?.type!=='p'} onClick={()=>{if(block)void pinParagraph(block)}}>指定</button>
-      </div>}
-      {mode==='pin'&&pin.pinError&&<div role="alert">{pin.pinError}</div>}
+      <div className="workspace-toolbar">
+        <ShellButton type="button" className="btn btn-secondary btn-xs" onClick={()=>setReading('text')}>読取表示</ShellButton>
+      </div>
       {canRender&&artifact.revision!==undefined?<PdfCanvasViewer fallback={local} enhancedNavigation documentKey={artifact.id} filename={artifact.filename} url={buildArtifactContentUrl(artifact,{convertedPdf:true})} downloadUrl={downloadUrl}/>:local}
     </div>
   }

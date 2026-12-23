@@ -92,7 +92,10 @@ scenario('[W01] create and rename a project; cancel edits and deletion; confirme
   await hideSidebar(page);
 
   // Creating the project opens its composer. The first message creates a real chat.
+  await expect(page.getByRole('heading', { name: oldName, exact: true })).toBeVisible();
+  if ((page.viewportSize()?.width ?? 1280) < 700) await expect(page.locator('.sidebar.open')).toHaveCount(0);
   await composer(page).fill(prompt);
+  await expect(composer(page)).toHaveValue(prompt);
   const [chatCreated] = await Promise.all([
     page.waitForResponse(res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/chats'),
     page.getByRole('button', { name: '送信', exact: true }).click(),

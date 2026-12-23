@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import crypto from 'node:crypto';
 import type { RichDocumentV1 } from '../shared/rich-schema.js';
@@ -295,7 +296,8 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     await expect(page.locator('.artifact-workspace')).toHaveCount(0);
 
     // --- Launch Path #3: ProjectModal shared file -> ArtifactWorkspace -> Working Copy for AI edit request ---
-    await page.locator('.sidebar button[title="プロジェクト設定・資料編集"]').first().click();
+    const projectRow = page.locator('.sidebar .project-row').filter({ hasText: 'Shared Docs' });
+    await (await sidebarAction(page, projectRow, 'Shared Docs', 'project-settings')).click();
     await page.getByRole('tab', { name: /資料/ }).click();
     await page.getByRole('button', { name: 'project-guide.md', exact: true }).click();
     await expect(page.locator('.artifact-workspace')).toBeVisible();

@@ -221,7 +221,7 @@ async function deleteFromHistory(page: Page, title: string, confirm: boolean) {
     }),
     remove.click(),
   ]);
-  if (!confirm && await page.evaluate(() => document.documentElement.dataset.layoutMode === 'mobile')) {
+  if (!confirm) {
     const sheet = page.getByRole('dialog', { name: `「${title}」の操作`, exact: true });
     await sheet.getByRole('button', { name: 'キャンセル', exact: true }).click();
     await expect(sheet).not.toBeVisible();

@@ -336,6 +336,7 @@ jobs:
           key: apt-debs-${{ runner.os }}-${{ steps.env-keys.outputs.ubuntu_codename }}-ui-${{ matrix.browser }}-${{ steps.env-keys.outputs.apt_hash }}-${{ steps.setup-ui-env.outputs.debs_hash }}
 
       - name: Build web production bundle
+        id: web-build
         run: npm --workspace=web run build
 
       - name: Run product actor acceptance
@@ -348,7 +349,7 @@ jobs:
           node scripts/check-acceptance-report.mjs browser "$PLAYWRIGHT_JSON_OUTPUT_FILE" "${{ matrix.project }}"
 
       - name: Run Chromium real-document and zoom tests without competing browsers
-        if: matrix.project == 'pc-chromium'
+        if: ${{ !cancelled() && steps.web-build.outcome == 'success' && matrix.project == 'pc-chromium' }}
         env:
           AGY_PR3A_PROFILE: full
           AGY_PLAYWRIGHT_LEGACY_ONLY: '1'
@@ -356,6 +357,7 @@ jobs:
         run: npx playwright test '(artifact-real-file-editing|ui-layout-and-zoom)\.spec\.ts$' --project=pc-chromium --workers=1 --retries=0 --output=test-results-isolated
 
       - name: Run mechanical UI layout, zoom & real-file integration tests
+        if: ${{ !cancelled() && steps.web-build.outcome == 'success' }}
         env:
           AGY_PR3A_PROFILE: full
           AGY_PLAYWRIGHT_LEGACY_ONLY: '1'
