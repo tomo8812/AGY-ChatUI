@@ -653,10 +653,12 @@ test('a chat switch never displays the previous chat’s native model or effort'
         const spinnerBox = element.getBoundingClientRect();
         const buttonBox = element.parentElement!.getBoundingClientRect();
         const discStyle = getComputedStyle(element.parentElement!, '::before');
+        const ownAnimation = getComputedStyle(element).animationName;
+        const innerAnimation = element.firstElementChild ? getComputedStyle(element.firstElementChild).animationName : 'none';
         return {
           width: Number.parseFloat(discStyle.width),
           height: Number.parseFloat(discStyle.height),
-          animationName: getComputedStyle(element).animationName,
+          animationName: ownAnimation !== 'none' ? ownAnimation : innerAnimation,
           dx: Math.abs(spinnerBox.x + spinnerBox.width / 2 - (buttonBox.x + buttonBox.width / 2)),
           dy: Math.abs(spinnerBox.y + spinnerBox.height / 2 - (buttonBox.y + buttonBox.height / 2)),
           radius: Math.max(spinnerBox.width, spinnerBox.height) / 2,
@@ -702,7 +704,7 @@ test('a chat switch never displays the previous chat’s native model or effort'
     await input.fill('モデル情報の読み込み中にも下書きを作成');
     await expect(send).toBeEnabled();
     await expect(spinner).toBeVisible();
-    await expect(send.locator('svg')).toHaveCount(0);
+    await expect(send.locator('svg:not(.composer-loading svg)')).toHaveCount(0);
     await input.clear();
     releaseB();
     await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();

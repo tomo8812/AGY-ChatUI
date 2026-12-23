@@ -23,7 +23,7 @@ test('mobile OpenUI: Swift flow owns gaps and button width, including in forms a
     await expect(h.getByRole('button',{name:'確認する'})).toBeVisible({timeout:30000});
     const measure=await h.evaluate(el=>{
       const rect=(x:Element)=>x.getBoundingClientRect();
-      const find=(s:string)=>Array.from(el.querySelectorAll('[data-pwa-view]')).find(x=>x.textContent===s)!;
+      const find=(s:string)=>Array.from(el.querySelectorAll('[data-pwa-view], [data-d-component="blockquote"]')).find(x=>x.textContent===s)!;
       const gap=(a:string,b:string)=>Math.round(100*(rect(find(b)).top-rect(find(a)).bottom))/100;
       const button=(s:string)=>{const b=Array.from(el.querySelectorAll('button')).find(x=>x.textContent===s)!,c=b.parentElement!,cs=getComputedStyle(c),p=rect(c),r=rect(b);
         return {left:r.left-p.left-parseFloat(cs.paddingLeft),width:r.width,parentWidth:p.width-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)};};

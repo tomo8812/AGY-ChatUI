@@ -51,10 +51,11 @@ test('Konsta PWA layout and text: real parts, layout and existing answer functio
     const surface=page.locator('[data-native-openui] .agy-openui-surface');
     const by = (kind: string) => kind === 'List' ? surface.locator('[data-d-component=list]')
       : kind === 'ListItem' ? surface.locator('[data-d-component=list-item]')
+      : kind === 'Quote' ? surface.locator('[data-d-component=blockquote]')
       : surface.locator('[data-pwa-view="' + kind + '"]');
     await expect(by('Title')).toHaveText('Opening',{timeout:60000});
     const names=await surface.locator('[data-pwa-view]').evaluateAll(ns=>ns.map(n=>n.getAttribute('data-pwa-view')));
-    for(const n of 'Col Row Box Card Grid Carousel Spacer Divider Title Text Caption Label Link Badge Math Code Markdown Quote'.split(' '))expect(names).toContain(n);
+    for(const n of 'Col Row Box Card Grid Carousel Spacer Divider Title Text Caption Label Link Badge Math Code Markdown'.split(' '))expect(names).toContain(n);
     await expect(by('Card').first()).toHaveClass(/k-card/);
     await expect(by('Card').first().locator('.k-block-title').getByRole('heading',{level:3,name:'Opening'})).toBeVisible();
     await expect(by('Card').first().getByText('Subtitle')).toBeVisible();

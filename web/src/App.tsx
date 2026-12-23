@@ -172,6 +172,7 @@ export const App: React.FC = () => {
     setNativeSession(options ? { chatId, options } : null);
   }, []);
   const [userOptions, setUserOptions] = useState<ParsedSessionOptions | null>(null);
+  const [userOptionsVerifiedFor, setUserOptionsVerifiedFor] = useState<string | null | undefined>(undefined);
   const [draftOptionsLoading, setDraftOptionsLoading] = useState(false);
   const [pendingChatOptions, setPendingChatOptions] = useState<{ chatId: string; request: number } | null>(null);
   const [contextUsage, setContextUsage] = useState<{ used: number; size: number } | null>(null);
@@ -1210,6 +1211,7 @@ export const App: React.FC = () => {
     if (!user || !isAgyAuthenticated) {
       setDraftOptionsLoading(false);
       setUserOptions(null);
+      setUserOptionsVerifiedFor(undefined);
       setUserBuiltinReadinessError(null);
       return;
     }
@@ -1230,11 +1232,17 @@ export const App: React.FC = () => {
     void api.getAgyOptions(modelId).then((res) => {
       if (!isCurrent()) return;
       setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
-      if (res.sessionOptions) setUserOptions(res.sessionOptions);
+      if (res.sessionOptions) {
+        setUserOptions(res.sessionOptions);
+        setUserOptionsVerifiedFor(modelId);
+      } else {
+        setUserOptionsVerifiedFor(undefined);
+      }
       if (!res.builtinReadinessError && (!res.sessionOptions ||
         (modelId && res.sessionOptions.currentModelId !== modelId))) reportUnverified();
     }).catch((error: unknown) => {
       if (!isCurrent()) return;
+      setUserOptionsVerifiedFor(undefined);
       const readiness = builtinReadinessFrom(error);
       if (readiness) setUserBuiltinReadinessError(readiness);
       else reportUnverified();
@@ -1961,6 +1969,7 @@ export const App: React.FC = () => {
       applyAgyProfile(null);
       setSandboxStatus(null);
       setUserOptions(null);
+      setUserOptionsVerifiedFor(undefined);
       setNativeSession(null);
       setQuota(null);
       setSkillsState(null);
@@ -2123,9 +2132,9 @@ export const App: React.FC = () => {
     void loadSkillsList();
   }, [user?.id, loadSkillsList]);
 
-  const savedDraftModel = preferences?.defaultModelId;
-  const draftOptionsMatch = !savedDraftModel || userOptions?.currentModelId === savedDraftModel;
-  const draftModel = draftOptionsMatch ? userOptions?.currentModelId || '' : '';
+  const savedDraftModel = preferences?.defaultModelId ?? null;
+  const draftOptionsMatch = userOptions !== null && userOptionsVerifiedFor === savedDraftModel;
+  const draftModel = draftOptionsMatch ? userOptions.currentModelId || '' : '';
   // Keep the last advertised model catalog available while the new default is unverified.
   const draftOptions = userOptions && !draftOptionsMatch ? { ...userOptions, effortOptionId: null } : userOptions;
   const effectiveSessionOptions = activeChatId ? sessionOptions : draftOptions;
@@ -2691,14 +2700,18 @@ export const App: React.FC = () => {
     if (!ownerId) return;
     const finishRecovery = trackSessionRecovery(ownerId, null);
     try {
-      const res = await api.getAgyOptions(preferencesRef.current?.defaultModelId ?? null);
+      const probedModelId = preferencesRef.current?.defaultModelId ?? null;
+      const res = await api.getAgyOptions(probedModelId);
       if (userIdRef.current !== ownerId) return;
       if (res.builtinReadinessError || res.sessionOptions) {
         setUserBuiltinReadinessError(res.builtinReadinessError ?? null);
       }
       if (res.sessionOptions) {
         setUserOptions(res.sessionOptions);
+        setUserOptionsVerifiedFor(probedModelId);
         if (!activeChatIdRef.current) setActionError(null);
+      } else {
+        setUserOptionsVerifiedFor(undefined);
       }
     } catch (err) {
       if (userIdRef.current !== ownerId) return;
@@ -2888,6 +2901,7 @@ export const App: React.FC = () => {
     applyAgyProfile(null);
     setSandboxStatus(null);
     setUserOptions(null);
+    setUserOptionsVerifiedFor(undefined);
     setNativeSession(null);
     setQuota(null);
     setSkillsState(null);

@@ -46,7 +46,7 @@ test('saved native OpenUI: mobile iOS controls use the real store, accessible ed
     await page.goto(server.baseUrl+'/?chatId='+chat.id);
     await page.getByLabel('ユーザー名').fill('konsta_controls');await page.getByLabel('パスワード').fill('password123');
     await page.getByRole('button',{name:'ログイン',exact:true}).click();
-    const host=page.locator('[data-native-openui]'),ui=host.locator('.agy-openui-surface'), form=ui.locator('form').filter({has:ui.getByRole('textbox',{name:'数量'})});
+    const host=page.locator('[data-native-openui]'),ui=host.locator('.agy-openui-surface'), form=ui.locator('form');
     await expect(form).toBeVisible({timeout:45000});
     const n=form.getByRole('textbox',{name:'数量'});await n.fill('1,250.25');await n.blur();await expect(n).toHaveValue('1250.25');
     const memo=form.getByRole('textbox',{name:'メモ'});await memo.fill('一行目\n二行目');await expect(memo).toHaveAttribute('rows','4');

@@ -95,7 +95,7 @@ for (const mode of ['dark', 'light'] as const) {
       await expect(checkbox).toBeChecked();
       const checkboxFill = await background(isMobile ? checkbox.locator('..').locator('i') : checkbox);
       const checkInk = isMobile ? await color(checkbox.locator('..').locator('i'))
-        : await checkbox.evaluate(el => getComputedStyle(el, '::before').borderBottomColor);
+        : await color(checkbox.locator('svg'));
       expect(await readContrast(checkInk, checkboxFill)).toBeGreaterThanOrEqual(3);
       const radio = rich.getByRole('radio', { name: '優先' });
       await radio.click();

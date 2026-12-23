@@ -64,7 +64,7 @@ test('Konsta PWA media: table window, chart touch/legend, SVG geometry, and auth
     await expect(view('Image').last()).toHaveCSS('aspect-ratio',/^1\.5(?: \/ 1)?$/);
     await expect(answer.getByRole('img', {name:'Other conversation'})).toBeVisible();
     await expect(answer.getByRole('img', {name:'Remote resource'})).toBeVisible();
-    await expect(view('Icon')).toHaveCSS('width','24px');
+    await expect(view('Icon').locator('svg')).toHaveCSS('width','24px');
 
     const svg = answer.getByRole('img', { name:'Measured drawing' });
     await expect(svg).toHaveAttribute('viewBox','0 0 100 80');

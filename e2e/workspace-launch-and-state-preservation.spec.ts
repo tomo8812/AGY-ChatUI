@@ -293,7 +293,7 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     await page.getByRole('dialog', { name: 'プロジェクト設定' }).getByRole('button', { name: '閉じる', exact: true }).click();
 
     // --- Launch Path #4: Tool-output Artifact card -> ArtifactWorkspace ---
-    await page.getByText('作業の履歴').first().click();
+    await page.locator('.message-activity > summary.activity-summary').first().click();
     await page.locator('.activity-tools > summary.activity-summary').first().click();
     await page.locator('.owui-tool-head', { hasText: 'Write notes.md' }).first().click();
     await page.locator('.owui-tool-body .workspace-file-link', { hasText: 'notes.md' }).first().click();
