@@ -63,11 +63,9 @@ test('OpenUI IconButton keeps local actions and never sends a label without an a
     expect(chat.status).toBe(201);
     const chatId = chat.data.chat.id;
     const source = [
-      'root = Col([plus, info, output])',
-      '$count = 0',
-      'plus = IconButton("plus", Action([@Set($count, $count + 1)]), "個数を増やす")',
-      'info = IconButton("info")',
-      'output = Text("アイコンの値: " + $count)',
+      '<col><define name="$count" value="0" />',
+      '<icon-button icon="plus" :action="Action([@Set($count, $count + 1)])" label="個数を増やす" />',
+      '<icon-button icon="info" /><text :text="&quot;アイコンの値: &quot; + $count" /></col>',
     ].join('\n');
     app.ctx.db.createMessage({ id: 'konsta-icon', chatId, userId: user.userId, role: 'assistant', status: 'completed', contentText: source });
     const writes: string[] = [];

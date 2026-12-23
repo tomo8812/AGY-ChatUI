@@ -127,9 +127,9 @@ export function readComponent(source,start,streaming=false) {
       if (stack.length>32 || ++count>8192 || pos-start>200000) invalid();
       const parent=stack.at(-1);
       if (parent && rawBody.has(parent.name)) {
-        const close = new RegExp('</'+parent.name+'>','i').exec(source.slice(pos));
+        const close = parent.closeBody.exec(source.slice(pos));
         if (!close) {
-          parent.children.push(source.slice(pos).replace(/<\/?[a-z]*$/i,''));
+          parent.children.push(source.slice(pos).replace(/<\/?(?:[a-z][\w-]*)?$/i,''));
           return partial();
         }
         parent.children.push(source.slice(pos,pos+close.index));
@@ -183,6 +183,7 @@ export function readComponent(source,start,streaming=false) {
         stack.pop();
       } else {
         const node={name,attributes,children:[]};
+        if (rawBody.has(name)) node.closeBody = new RegExp('</'+match[2]+'\\s*>', 'i');
         if (parent) parent.children.push(node);
         else root=node;
         if (!end[1]) stack.push(node);

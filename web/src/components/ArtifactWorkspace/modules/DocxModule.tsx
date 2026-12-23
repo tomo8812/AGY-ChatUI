@@ -160,12 +160,12 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     setLoaded(previous=>{
       const chunks=new Map(previous.revisionKey===revisionKey?previous.chunks:undefined);
       for(const index of chunks.keys())if(!displayed||!retained.has(index)||index>=totalChunks)chunks.delete(index);
-      return {revisionKey,chunks};
+      return previous.revisionKey===revisionKey&&chunks.size===previous.chunks.size ? previous : {revisionKey,chunks};
     });
     setChunkErrors(previous=>{
       const errors=new Map(previous.revisionKey===revisionKey?previous.errors:undefined);
       for(const index of errors.keys())if(!displayed||!retained.has(index)||index>=totalChunks)errors.delete(index);
-      return {revisionKey,errors};
+      return previous.revisionKey===revisionKey&&errors.size===previous.errors.size ? previous : {revisionKey,errors};
     });
     if(!displayed||!resource.ready)return;
     const currentArtifact=latest.current.artifact;
@@ -173,6 +173,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       if(index<=0||index>=totalChunks||current.has(index)||activeChunkErrors?.has(index))continue;
       const publish=(blocks:WordBlock[])=>{
         setLoaded(previous=>{
+          if(previous.revisionKey===revisionKey&&previous.chunks.get(index)===blocks)return previous;
           const chunks=new Map(previous.revisionKey===revisionKey?previous.chunks:undefined);
           chunks.set(index,blocks);
           return {revisionKey,chunks};

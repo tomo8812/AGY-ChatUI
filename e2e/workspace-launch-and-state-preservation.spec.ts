@@ -250,13 +250,13 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     await page.getByRole('button', { name: '左右比較' }).click();
     await expect(page.locator('.workspace-diff-split')).toBeVisible();
     await expect(page.locator('.workspace-diff-split .cm-mergeView .cm-editor')).toHaveCount(2);
-    await page.getByRole('button', { name: '閉じる' }).click();
+    await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
 
     await page.locator('.artifact-pill', { hasText: 'archive.bin' }).first().click();
     await expect(page.locator('.workspace-binary-card')).toBeVisible();
     await expect(page.locator('.workspace-modes button', { hasText: '編集' })).toHaveCount(0);
     await expect(page.locator('.workspace-modes button', { hasText: '依頼' })).toHaveCount(0);
-    await page.getByRole('button', { name: '閉じる' }).click();
+    await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
 
     // Open a link, preserve a whole-file instruction across a revision and hand it to the composer.
     await page.locator('.workspace-file-link', { hasText: 'notes.md' }).first().click();
@@ -473,7 +473,7 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     await expect(page.locator('.artifact-workspace iframe.html-sandbox-frame')).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(overflow).toBe(false);
-    await page.getByRole('button', { name: '閉じる' }).click();
+    await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
   } finally {
     await server.cleanup();
   }

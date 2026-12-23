@@ -12,12 +12,13 @@ export function AnchoredPopover({trigger,children,disabled,initialOpen=false,sid
  useEffect(()=>{setOpen(initialOpen&&!disabled)},[initialOpen,disabled]);
  useLayoutEffect(()=>{
   if(!open||disabled||!anchor.current||!panel.current)return;
-  const a=anchor.current,p=panel.current;let alive=true,epoch=0;
+  const a=anchor.current,p=panel.current;let alive=true,epoch=0,positioned=false;
   const release=autoUpdate(a,p,async()=>{
    const own=++epoch,r=await computePosition(a,p,{strategy:'fixed',placement:(side+(align==='center'?'':'-'+align)) as Placement,middleware:[offset(8),flip({padding:12}),shift({padding:12})]});
-   if(!alive||own!==epoch)return;Object.assign(p.style,{left:r.x+'px',top:r.y+'px',visibility:'visible'});setPlacement(r.placement);
+   if(!alive||own!==epoch)return;
+   Object.assign(p.style,{left:r.x+'px',top:r.y+'px',visibility:'visible'});setPlacement(r.placement);
+   if(!positioned){positioned=true;p.focus({preventScroll:true});}
   });
-  p.focus({preventScroll:true});
   const pointer=(e:PointerEvent)=>{if(e.target instanceof Node&&!a.contains(e.target)&&!p.contains(e.target))close()};
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();close(true)}};
   document.addEventListener('pointerdown',pointer);document.addEventListener('keydown',key);

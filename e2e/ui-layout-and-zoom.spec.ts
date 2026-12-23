@@ -59,6 +59,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
     test(`${vp.name}: chat, viewers, content-only zoom, pan, and modals`, async ({ page }, testInfo) => {
       test.skip(testInfo.project.name !== vp.project, `Viewport ${vp.name} runs on ${vp.project}`);
 
+      await page.emulateMedia({ reducedMotion: 'reduce' });
       const isIphoneProject = vp.isIphone;
       const vpLabel = `${vp.name} (${testInfo.project.name})`;
       await installMockApi(page, { authenticated: true });

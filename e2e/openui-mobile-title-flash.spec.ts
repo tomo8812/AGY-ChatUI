@@ -15,7 +15,7 @@ const textBounds=(l:Locator)=>l.evaluate(el=>{
 
 test('mobile OpenUI: title and caption do not overlap; only the facing flashcard side paints',async({page},info)=>{
   test.skip(!info.project.use.isMobile,'Desktop continues to use the upstream React renderer.');
-  const server=await createTestServer({installDocRuntime:'off',webDistDir:process.env.AGY_QA_DIST});
+  const server=await createTestServer({installDocRuntime:'off',...(process.env.AGY_QA_DIST ? {webDistDir:process.env.AGY_QA_DIST} : {})});
   try {
     const u=await registerAndSeedAgy(server,'fliptest');
     const {chat}=(await u.client.request<{chat:{id:string}}>('POST','/api/chats',{title:'図形の練習'})).data;

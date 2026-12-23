@@ -525,12 +525,12 @@ test('jumping to a saved edit request clears previous confirmed target in EditRe
   await page.getByRole('button', { name: '全選択' }).click();
   await page.getByRole('button', { name: '選択行を対象にする' }).click();
 
-  // Confirmed target A should be shown in EditRequestPanel
-  await expect(page.locator('.workspace-inspector')).toContainText('1–3 行');
+  const confirmed = page.locator('.request-dock .workspace-selection');
+  await expect(confirmed).toContainText('1–3 行');
 
   // Now click jump to saved request B -> old confirmed target A MUST be cleared from EditRequestPanel!
   await page.getByRole('button', { name: '対象へ移動' }).click();
-  await expect(page.locator('.workspace-inspector')).not.toContainText('1–3 行');
+  await expect(confirmed).toHaveCount(0);
 });
 
 test('KaTeX SVG-only accounting distinguishes HTML/MathML from SVG across math_block, markdown, and diagrams', async ({ page }, info) => {

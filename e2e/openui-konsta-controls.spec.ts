@@ -46,7 +46,7 @@ test('saved native OpenUI: mobile iOS controls use the real store, accessible ed
     await page.goto(server.baseUrl+'/?chatId='+chat.id);
     await page.getByLabel('ユーザー名').fill('konsta_controls');await page.getByLabel('パスワード').fill('password123');
     await page.getByRole('button',{name:'ログイン',exact:true}).click();
-    const host=page.locator('[data-native-openui]'),ui=host.locator('.agy-openui-surface'), form=ui.getByRole('form');
+    const host=page.locator('[data-native-openui]'),ui=host.locator('.agy-openui-surface'), form=ui.locator('form').filter({has:ui.getByRole('textbox',{name:'数量'})});
     await expect(form).toBeVisible({timeout:45000});
     const n=form.getByRole('textbox',{name:'数量'});await n.fill('1,250.25');await n.blur();await expect(n).toHaveValue('1250.25');
     const memo=form.getByRole('textbox',{name:'メモ'});await memo.fill('一行目\n二行目');await expect(memo).toHaveAttribute('rows','4');
@@ -59,8 +59,8 @@ test('saved native OpenUI: mobile iOS controls use the real store, accessible ed
     await expect(calendar.getByRole('button',{name:'2026-04-04'})).toBeDisabled();
     await expect(calendar.getByRole('button',{name:'2026-04-29'})).toBeDisabled();
     await expect(calendar.getByRole('button',{name:'2026-04-16'})).toHaveAttribute('aria-pressed','true');
-    await page.keyboard.press('Escape');await expect(date).toContainText('Apr 16, 2026');
-    await date.click();await calendar.getByRole('button',{name:'2026-04-27'}).click();await expect(date).toContainText('Apr 27, 2026');
+    await page.keyboard.press('Escape');await expect(date).toContainText('26/04/16');
+    await date.click();await calendar.getByRole('button',{name:'2026-04-27'}).click();await expect(date).toContainText('26/04/27');
     const s=form.getByRole('slider',{name:'強度'});await s.focus();await s.press('ArrowRight');await expect(s).toHaveValue('0.375');await expect(s).toHaveAttribute('aria-valuetext','0.38%');await expect(form.getByText('最大')).toBeVisible();
     const check=form.getByRole('checkbox',{name:'承諾'});await expect(check).toHaveAttribute('aria-required','true');
     const confirm=form.getByRole('button',{name:'入力確認'}),intent=host.getByRole('group',{name:'操作の確認'});

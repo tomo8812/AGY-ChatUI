@@ -58,9 +58,9 @@ test('Konsta PWA media: table window, chart touch/legend, SVG geometry, and auth
     await photoBox.scrollIntoViewIfNeeded();
     await expect.poll(() => photoBox.locator('img').evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(29);
     await expect(photoBox).toHaveCSS('border-radius','12px');
-    await expect(photoBox).toHaveCSS('aspect-ratio','4 / 3');
+    await expect(photoBox).toHaveCSS('aspect-ratio','2 / 1');
     const boxed = view('Box').locator('[data-pwa-view="Image"]');
-    await expect(boxed).toHaveCSS('aspect-ratio','4 / 3');
+    await expect(boxed).toHaveCSS('aspect-ratio','2 / 1');
     await expect(view('Image').last()).toHaveCSS('aspect-ratio',/^1\.5(?: \/ 1)?$/);
     await expect(answer.getByRole('img', {name:'Other conversation'})).toBeVisible();
     await expect(answer.getByRole('img', {name:'Remote resource'})).toBeVisible();

@@ -454,6 +454,8 @@ pre {
   background: var(--bg-sidebar);
 }
 
+.auth-card [role="tab"] { white-space: nowrap; }
+
 .auth-card {
   width: 100%;
   max-width: 440px;

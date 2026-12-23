@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy, TestApiClient } from '../server/tests/helpers/test-harness.js';
 import type { AgyLoginFlowState, ParsedSessionOptions, QuotaBucket } from '../web/src/types.js';
@@ -226,7 +227,8 @@ test('a project deletion notice does not appear in a model picker used earlier',
     expect(project.status).toBe(201);
     await signIn(page, app.baseUrl);
     if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
-    await page.getByRole('button', { name: '削除されるプロジェクト', exact: true }).click();
+    const row = page.locator('.project-row').filter({ hasText: '削除されるプロジェクト' });
+    await (await sidebarAction(page, row, '削除されるプロジェクト', 'project-home')).click();
     const projectHome = page.getByRole('region', { name: '削除されるプロジェクト', exact: true });
     await projectHome.getByLabel('プロジェクトの操作', { exact: true }).click();
     await projectHome.getByRole('button', { name: '新規チャット', exact: true }).click();
@@ -644,7 +646,7 @@ test('a chat switch never displays the previous chat’s native model or effort'
       await expect(spinner).toBeVisible();
       await expect(spinner).toHaveAttribute('aria-hidden', 'true');
       await expect(status).toHaveCount(1);
-      await expect(send.locator('svg')).toHaveCount(0);
+      await expect(send.locator('svg:not(.composer-loading svg)')).toHaveCount(0);
       await expect(page.locator('.composer-toolbar-right > .composer-loading')).toHaveCount(0);
       await expect(send).toBeDisabled();
       const disc = await spinner.evaluate((element) => {

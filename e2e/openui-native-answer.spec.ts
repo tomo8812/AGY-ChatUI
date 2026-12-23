@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { mkdtemp } from 'node:fs/promises';
+import path from 'node:path';
 import { buildSyntheticPng } from './fixtures/syntheticAssets.js';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -6,9 +8,12 @@ test('assistant tags render while code examples, user tags and old history stay 
   const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const user = await registerAndSeedAgy(server, 'native_openui');
-    const created = await user.client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'OpenUI' });
-    expect(created.status).toBe(201);
-    const chatId = created.data.chat.id;
+    const chatId = 'saved-openui-answer';
+    const workspaceDir = await mkdtemp(path.join(server.dataRoot, 'saved-openui-'));
+    server.ctx.db.createChat({
+      id: chatId, userId: user.userId, projectId: null, title: 'OpenUI',
+      workspaceDir, modelId: '', effortValue: '', projectContextVersion: 0,
+    });
     const fence = String.fromCharCode(96).repeat(3);
     const messages = [
       { id: 'tag-answer', role: 'assistant', contentText: '前の段落\n\n<col><text>装飾された回答</text></col>\n\n後の段落' },
@@ -148,4 +153,33 @@ test('switching conversations revokes an outstanding native send confirmation',a
     await expect(page.getByText('切替先の本文',{exact:true})).toBeVisible();
     expect(writes).toEqual([]);
   }finally{release?.();await server.cleanup();}
+});
+
+test('renderer link and clipboard intents require confirmation before reaching the host', async ({ page }) => {
+  const source = 'root = Col([copy, reference])\n' +
+    'copy = Button("コピーの用意", Action([@CopyToClipboard("コピーする本文")]))\n' +
+    'reference = Button("参照先", Action([@OpenUrl("https://example.invalid/reference")]))';
+  const copied: string[] = [];
+  await page.exposeFunction('observeOpenUiCopy', (value: string) => { copied.push(value); });
+  await page.addInitScript(program => {
+    window.__openUiRendererFixture = program;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: async (text: string) => {
+        await (window as Window & { observeOpenUiCopy: (value: string) => Promise<void> }).observeOpenUiCopy(text);
+      } },
+    });
+  }, source);
+  await page.goto('http://127.0.0.1:4174/?kind=openui-renderer');
+  const intent = page.getByRole('group', { name: '操作の確認' });
+  await page.getByRole('button', { name: 'コピーの用意', exact: true }).click();
+  await expect(intent.locator('pre')).toHaveText('コピーする本文');
+  expect(copied).toEqual([]);
+  await intent.getByRole('button', { name: 'この本文をコピー', exact: true }).click();
+  await expect.poll(() => copied).toEqual(['コピーする本文']);
+  await intent.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: '参照先', exact: true }).click();
+  await expect(intent.getByRole('link')).toHaveAttribute('href', 'https://example.invalid/reference');
+  await intent.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(intent).toHaveCount(0);
+  expect(await page.evaluate(() => window.__pr3aActionLog)).toEqual([]);
 });

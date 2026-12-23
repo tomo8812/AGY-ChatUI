@@ -91,9 +91,15 @@ export function MobileSidebarActions({ anchor, keyboard, project, name, pinned, 
     const el = ref.current!;
     el.showModal();
     const release=bindPopup(panel.current,anchor,{belowFirst:true});
-    if (keyboard) el.querySelector<HTMLButtonElement>('[data-row-cancel]')?.focus({ preventScroll: true });
-    else el.focus({ preventScroll: true });
-    return () => { release(); if (el.open) el.close(); };
+    if (!keyboard) el.focus({ preventScroll: true });
+    const focusFrame = keyboard ? requestAnimationFrame(() => {
+      if (el.open) el.querySelector<HTMLButtonElement>('[data-row-cancel]')?.focus({ preventScroll: true });
+    }) : null;
+    return () => {
+      if (focusFrame !== null) cancelAnimationFrame(focusFrame);
+      release();
+      if (el.open) el.close();
+    };
   }, [keyboard,anchor]);
   const close = () => { if (!busy) { ref.current?.close(); onClose(); } };
   return <dialog className="mobile-row-action-dialog" aria-label={`「${name}」の操作`} ref={ref}

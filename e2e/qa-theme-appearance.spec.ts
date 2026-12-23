@@ -78,6 +78,7 @@ test('light and dark share readable app and widget tokens, with stable UI state'
     const field = document.getByRole('textbox', { name: 'シナリオ名' });
     const action = document.getByRole('button', { name: '予測を進める' });
     const progress = document.getByRole('progressbar');
+    const progressValue = info.project.name === 'iphone-webkit' ? 'aria-valuenow' : 'value';
     const chartTab = document.getByRole('tab', { name: '推移' });
     const header = page.locator('.header-bar');
     const bubble = page.locator('.user-bubble');
@@ -86,7 +87,7 @@ test('light and dark share readable app and widget tokens, with stable UI state'
     await expect(field).toHaveValue('標準');
     await field.fill('確認用');
     await action.click();
-    await expect(progress).toHaveAttribute('value', '69');
+    await expect(progress).toHaveAttribute(progressValue, '69');
     await document.getByRole('tab', { name: '補足' }).click();
     await expect(document.getByText('ローカル状態は維持されます。')).toBeVisible();
 
@@ -94,7 +95,7 @@ test('light and dark share readable app and widget tokens, with stable UI state'
     for (const mode of ['light', 'dark'] as const) {
       await selectTheme(page, mode);
       await expect(field).toHaveValue('確認用');
-      await expect(progress).toHaveAttribute('value', '69');
+      await expect(progress).toHaveAttribute(progressValue, '69');
       await expect(document.getByRole('tab', { name: '補足' })).toHaveAttribute('aria-selected', 'true');
       await chartTab.click();
       await expect(document.locator('.rich-chart svg')).toBeVisible();
@@ -143,8 +144,12 @@ test('light and dark share readable app and widget tokens, with stable UI state'
       await expect(legend).toContainText('実績');
       const legendColors = await legend.locator('i').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
       expect(await cssColors(page, legendColors)).toEqual(fills);
-      const progressInk = await progress.evaluate(node => getComputedStyle(node).accentColor);
-      await expect(progress).toHaveCSS('color', progressInk);
+      const progressInk = await progress.evaluate(node => {
+        if (node instanceof HTMLProgressElement) return getComputedStyle(node).accentColor;
+        const fill = node.firstElementChild;
+        if (!fill) throw new Error('Progress fill is missing');
+        return getComputedStyle(fill).backgroundColor;
+      });
       const [progressColor] = await cssColors(page, [progressInk]);
       expect(contrast(progressColor, panelSurface)).toBeGreaterThanOrEqual(3);
       expect(fills).not.toContain(progressColor);

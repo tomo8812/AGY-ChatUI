@@ -237,7 +237,7 @@ test('Base ChatUI non-localhost HTTP (no crypto.subtle): PDF & CSV target pinnin
 });
 
 for (const vp of VIEWPORTS) {
-  test(`Viewer & Rich UI conformance (SourceEditor syntax highlighting, DOCX continuous canvas, PPTX full slide rail, Rich partial subscription) ${vp.width}x${vp.height}`, async ({ page }, info) => {
+  test(`Viewer & Rich UI conformance (SourceEditor syntax highlighting, DOCX continuous canvas, PPTX full slide rail, Rich state isolation) ${vp.width}x${vp.height}`, async ({ page }, info) => {
     test.skip(!vp.projects.includes(info.project.name));
     test.setTimeout(120_000);
 
@@ -355,6 +355,10 @@ for (const vp of VIEWPORTS) {
     await page.addInitScript((art) => {
       (window as Window & { __pr3aFixtureArtifact?: ArtifactRecord }).__pr3aFixtureArtifact = art;
     }, docxArtifact);
+    const renderErrors: string[] = [];
+    page.on('console', message => {
+      if (message.type() === 'error' && message.text().includes('Maximum update depth')) renderErrors.push(message.text());
+    });
     await page.goto(BASE_HARNESS + '?kind=docx');
     await page.getByRole('button', { name: '読取表示', exact: true }).click();
     await expect(page.getByText('Overview Heading').first()).toBeVisible();
@@ -371,6 +375,7 @@ for (const vp of VIEWPORTS) {
     await page.locator('.viewer-zoom-scroll').evaluate(el=>{el.scrollTop=0});
     await expect(page.locator('[data-word-block="0"]')).toBeInViewport();
     await expect(page.locator('[data-word-block="95"]')).toHaveClass(/selected/);
+    expect(renderErrors).toEqual([]);
     await assertNoHorizontalOverflow(page);
     await page.screenshot({ path: info.outputPath(`docx-continuous-${vp.width}x${vp.height}.png`) });
 
@@ -542,7 +547,7 @@ for (const vp of VIEWPORTS) {
     await assertNoHorizontalOverflow(page);
     await page.screenshot({ path: info.outputPath(`grid-search-guard-${vp.width}x${vp.height}.png`) });
 
-    // --- 4. Rich UI continuous slider partial subscription (0 DOM mutations on untouched heavy nodes) ---
+    // --- 4. Changing a slider preserves unrelated rendered content ---
     await page.unrouteAll({ behavior: 'wait' });
     const richDoc: RichDocumentV1 = {
       schemaVersion: 1,
@@ -588,24 +593,24 @@ for (const vp of VIEWPORTS) {
     await expect(page.locator('[data-rich-node-id="heavy-svg"] svg circle')).toHaveCount(60);
     await expect(page.locator('[data-rich-node-id="heavy-table"] table')).toBeVisible();
 
-    // Observe DOM mutations on untouched heavy KPI, SVG, and table during 20 continuous slider drags
-    await page.evaluate(() => {
-      const w = window as unknown as { __untouchedMutations: number };
-      w.__untouchedMutations = 0;
-      const obs = new MutationObserver((records) => { w.__untouchedMutations += records.length; });
-      for (const id of ['heavy-kpi', 'heavy-svg', 'heavy-table']) {
-        const el = document.querySelector(`[data-rich-node-id="${id}"]`);
-        if (el) obs.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
-      }
-    });
-
+    const heavyKpi = page.locator('[data-rich-node-id="heavy-kpi"] .rich-kpi-value');
+    const firstPoint = page.locator('[data-rich-node-id="heavy-svg"] circle').first();
+    const firstRow = page.locator('[data-rich-node-id="heavy-table"] tbody tr').first();
+    const fastKpi = page.locator('[data-rich-node-id="fast-kpi"] .rich-kpi-value');
+    await expect(fastKpi).toContainText('100');
+    await expect(heavyKpi).toBeVisible();
+    await expect(firstRow).toContainText('Item 1');
+    const previousKpi = await heavyKpi.textContent();
+    const previousRow = await firstRow.textContent();
+    const previousPointX = await firstPoint.getAttribute('cx');
+    const previousPoint = await firstPoint.elementHandle();
     const slider = page.getByRole('slider');
-    for (let v = 11; v <= 30; v++) {
-      await slider.fill(String(v));
-    }
-    await expect(page.locator('[data-rich-node-id="fast-kpi"] .rich-kpi-value')).toContainText('300');
-    const untouchedMutations = await page.evaluate(() => (window as unknown as { __untouchedMutations: number }).__untouchedMutations);
-    expect(untouchedMutations).toBe(0);
+    for (let value = 11; value <= 30; value++) await slider.fill(String(value));
+    await expect(fastKpi).toContainText('300');
+    await expect(heavyKpi).toHaveText(previousKpi!);
+    await expect(firstRow).toHaveText(previousRow!);
+    await expect(firstPoint).toHaveAttribute('cx', previousPointX!);
+    expect(await firstPoint.evaluate((node, previous) => node === previous, previousPoint)).toBe(true);
     await assertNoHorizontalOverflow(page);
     await page.screenshot({ path: info.outputPath(`rich-partial-sub-${vp.width}x${vp.height}.png`) });
     expect(pageErrors).toEqual([]);

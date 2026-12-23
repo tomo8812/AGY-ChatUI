@@ -3,7 +3,7 @@ import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-
 
 test('mobile OpenUI: Swift flow owns gaps and button width, including in forms and centered Col',async({page},info)=>{
   test.skip(!info.project.use.isMobile,'Mobile composition only');
-  const server=await createTestServer({installDocRuntime:'off',webDistDir:process.env.AGY_QA_DIST});
+  const server=await createTestServer({installDocRuntime:'off',...(process.env.AGY_QA_DIST ? {webDistDir:process.env.AGY_QA_DIST} : {})});
   try {
     const u=await registerAndSeedAgy(server,'flowtest');
     const {chat}=(await u.client.request<{chat:{id:string}}>('POST','/api/chats',{title:'Flow'})).data;

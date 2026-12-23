@@ -1,6 +1,6 @@
 # AGYのOpenUI処理経路：PCとスマホPWA
 
-PCは指定された汎用Web登録を上流Reactで表示する。スマホは同じOpenUI Langを読み、上流SwiftUIの表示・操作を参照して、Konstaの標準iOS部品で再実装する。スマホ用Swiftパーサーやネイティブアプリは作らない。入力の分岐と、画面サイズによる表示の分岐は別々の場所にある。
+PCは指定された汎用Web登録を上流Reactで表示する。スマホは同じ装飾タグから変換した内部表現を使い、SwiftUIの表示・操作を参照したKonstaの標準iOS部品で表示する。スマホ用Swiftパーサーやネイティブアプリは作らない。入力の分岐と、画面サイズによる表示の分岐は別々の場所にある。
 
 ```text
 AGY/ACP：agent_message_chunk → サーバー → WebSocket → 生成中の回答
@@ -29,7 +29,7 @@ AGY履歴：SQLiteの保存原文 → 履歴API → 保存済みの回答
                                                 標準部品がない中核は専用描画器を利用
 ```
 
-**入力と副作用。** 二つの端末とも同じTSの解析器とReactの状態を使う。値の変更・再描画にはモデルの呼び出しは不要。ホスト操作は確定後の `onAction → NativeOpenUiAnswer.stageAction → ユーザー確認` を通す。URL、画像認可、外部動画の同意は両端末ともAGYの境界を通る。HTMLの任意スクリプト実行、会話外の画像読み込み、固有ドメインの自動連携は追加しない。PWAの操作ボタン・選択・表示状態をモデルの文章に書き戻さない。「NativeOpenUiAnswer」は生のOpenUI Langを受け取るAGY内部の名前で、ネイティブiOSコードではない。
+**入力と副作用。** 二つの端末とも同じTSの解析器とReactの状態を使う。値の変更・再描画にはモデルの呼び出しは不要。ホスト操作は確定後の `onAction → NativeOpenUiAnswer.stageAction → ユーザー確認` を通す。URL、画像認可、外部動画の同意は両端末ともAGYの境界を通る。HTMLの任意スクリプト実行、会話外の画像読み込み、固有ドメインの自動連携は追加しない。PWAの操作ボタン・選択・表示状態をモデルの文章に書き戻さない。「NativeOpenUiAnswer」は装飾タグから変換済みの内部表現を表示する。
 
 **原典と対象外。** Swift側の [IntelligentUI.swift](https://github.com/thesysdev/openui/blob/ddaec487191b83cdc67dfe665b518485098eaeab/packages/libraries/intelligent-ui-swift/Sources/OpenUIIntelligentUI/IntelligentUI.swift) は6グループ50部品。WebにはさらにHtmlViewとYouTubeがあり、AGYの指定汎用拡張はMap、MapMarker、SearchImage。これら5件はSwift移植物ではない。MapMarkerは単独の画面を出さず、Mapのピンと選択リストを構成する。描画・操作はSwiftコードを確認し、対応するKonsta標準があればそのコンポーネントを使う。無いものに限り既存の描画中核と必要な見た目調整を使う。PCとPWAで同じ入力を処理できることと、実機上のSafari・ホーム画面・触感が同じことは別の検証である。
 
@@ -53,4 +53,8 @@ AGY履歴：SQLiteの保存原文 → 履歴API → 保存済みの回答
 午後は <badge color="warning">残りわずか</badge> です。
 ```
 
-コードスパンとコードブロックではタグをそのまま表示します。受信中のタグは開始タグが揃ったところから順次描画します。
+コードスパン、コードブロック、ユーザーの発言では装飾タグをそのまま表示します。旧 OpenUI Lang も履歴に原文のまま残ります。受信中のタグは開始タグが揃ったところから順次描画します。
+
+## テストで使う入口
+
+ブラウザーの受け入れテストでは、保存した回答と ACP のストリームを通常のチャット画面で開きます。表示、再読み込み、確認と送信の順序、旧形式から副作用が起きないことを確認します。レンダラー内部の式、状態の上限、保存済みのローカル応答の再生は、テスト専用のコンポーネント入口に固定データを渡して検証します。

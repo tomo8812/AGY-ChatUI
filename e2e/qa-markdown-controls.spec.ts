@@ -856,7 +856,7 @@ test('file preview dismisses the topmost options before returning to the source 
     if (info.project.name === 'iphone-webkit') {
       await options.tap();
       await expect(infoButton).toBeVisible();
-      await viewer.getByRole('button', { name: '閲覧', exact: true }).tap();
+      await options.tap();
       await expect(viewer).toBeVisible();
       await expect(infoButton).toHaveCount(0);
     }

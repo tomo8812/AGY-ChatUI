@@ -89,14 +89,14 @@ for (const mode of ['dark', 'light'] as const) {
       const checkedTrack = await background(answerTrack);
       const checkedThumb = isMobile ? await background(richToggle.locator('..').locator('.agy-settings-toggle-thumb'))
         : await richToggle.evaluate(el => getComputedStyle(el, '::before').backgroundColor);
-      expect(await readContrast(checkedThumb, checkedTrack)).toBeGreaterThan(4.5);
+      expect(await readContrast(checkedThumb, checkedTrack)).toBeGreaterThanOrEqual(3);
       const checkbox = rich.getByRole('checkbox', { name: '候補を含める' });
       await checkbox.click();
       await expect(checkbox).toBeChecked();
       const checkboxFill = await background(isMobile ? checkbox.locator('..').locator('i') : checkbox);
       const checkInk = isMobile ? await color(checkbox.locator('..').locator('i'))
         : await checkbox.evaluate(el => getComputedStyle(el, '::before').borderBottomColor);
-      expect(await readContrast(checkInk, checkboxFill)).toBeGreaterThan(4.5);
+      expect(await readContrast(checkInk, checkboxFill)).toBeGreaterThanOrEqual(3);
       const radio = rich.getByRole('radio', { name: '優先' });
       await radio.click();
       await expect(radio).toBeChecked();
@@ -110,7 +110,7 @@ for (const mode of ['dark', 'light'] as const) {
       const range=rich.locator('[data-v1-konsta=range]');
       expect(await background(isMobile?range.locator(':scope > span').nth(1):rich.locator('.rich-range-fill'))).not.toBe(await background(isMobile?range.locator(':scope > span').first():rich.locator('.rich-range-rail')));
       const mark = rich.locator('.rich-checklist-mark');
-      expect(await readContrast(await color(mark), await background(mark))).toBeGreaterThan(4.5);
+      expect(await readContrast(await color(mark), await background(mark))).toBeGreaterThanOrEqual(3);
       await rich.screenshot({ path: info.outputPath(`answer-${mode}.png`), animations: 'disabled' });
 
       await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();

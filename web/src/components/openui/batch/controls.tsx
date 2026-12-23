@@ -19,7 +19,7 @@ const tag={'data-agy-batch':'controls'};
 // library. The common schema is used on both platforms.
 export const controlsMobileNames=['Radio','Form'];
 function Field({id,label,required,error,children}:{id:string,label?:string,required?:boolean,error?:string|null,children:ReactNode}){
- return <div className="oi-field">{label&&<label htmlFor={id}>{label}{required?' *':''}</label>}{children}{error&&<small role="alert">{error}</small>}</div>;
+ return <div className="oi-field">{label&&<label htmlFor={id}>{label}{required?' *':''}</label>}{children}{error&&<small id={id+'-error'} role="alert">{error}</small>}</div>;
 }
 function ButtonView({props:p,renderNode}:View){
  const action=useRunAction(),paused=useIsStreaming(),label=String(p.label??'');
@@ -38,6 +38,7 @@ function FieldCheck({props:p,statementId}:View){
  const id=useId(),name=useFieldName(p.label,statementId),field=useStateField(name,p.checked),paused=useIsStreaming();
  const checked=field.value===true,rules=useFieldRules(name,p.rules,checked||'');
  return <Field id={id} error={rules.error}><Checkbox {...tag} id={id} disabled={paused||p.disabled} checked={checked} required={rules.required}
+ aria-invalid={rules.error?true:undefined} aria-describedby={rules.error?id+'-error':undefined}
  label={p.lineThrough&&checked?<s>{p.label}</s>:p.label} onChange={v=>{rules.clear();field.setValue(v);}}/></Field>;
 }
 function FieldChoices({props:p,statementId,kind}:View&{kind:'Select'|'Radio'|'RadioGroup'|'SegmentedControl'}){

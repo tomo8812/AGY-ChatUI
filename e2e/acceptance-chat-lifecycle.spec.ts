@@ -34,6 +34,7 @@ const lifecycle = test.extend<{ world: World }>({
 });
 
 async function showHistory(page: Page) {
+  await expect(page.locator('.header-bar')).toBeVisible();
   if (await toggleSidebar(page).isVisible() &&
       !(await history(page).evaluate((element) => element.classList.contains('open')))) {
     await toggleSidebar(page).click();

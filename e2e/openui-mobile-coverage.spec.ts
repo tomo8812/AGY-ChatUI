@@ -107,7 +107,7 @@ test('OpenUI mobile: native keyboard range, state, form preview, local-only acti
     const cal=page.getByRole('dialog',{name:'日付'});
     await expect(cal.getByRole('button',{name:'Previous month'})).toBeDisabled();
     await expect(cal.getByRole('button',{name:'Next month'})).toBeDisabled();
-    await cal.getByRole('button',{name:'2027-01-30'}).click();await expect(day).toContainText('Jan 30, 2027');
+    await cal.getByRole('button',{name:'2027-01-30'}).click();await expect(day).toContainText('27/01/30');
     await surface.getByRole('button',{name:'送信の準備'}).click();
     const intent=page.getByRole('group',{name:'操作の確認'});
     await expect(intent).toBeVisible();

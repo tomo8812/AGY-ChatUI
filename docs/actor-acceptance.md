@@ -45,6 +45,13 @@ evidence for the checks below, not for real agy, real iPhone, or minimum RAM.
 | U02 | Detect an update with unsent chat, project, whole-file request or pinned request work; survive a missing chunk, and release only drafts for an explicitly deleted chat | Chromium and WebKit |
 | B01 | Open a chat when a required built-in cannot be prepared, read remediation, retain unsent input and native session identity, repair the cause, retry the same chat, and reload without restoring an already resubmitted draft | Chromium, WebKit, HTTP/WS, actual installed files and deterministic ACP |
 
+Browser acceptance covers the normal entry point and visible outcomes. In the
+Workspace this includes reading revisions, selecting a target, preserving
+unsent requests, and explicitly restoring or reflecting a saved version.
+Authenticated API, MCP, and document-worker tests exercise mutations,
+conflicts, native file contents, and interrupted commits. Renderer-only
+fixtures exercise layout and state that do not require an ACP conversation.
+
 Begin each test title with `[ID] `; for multi-case IDs, keep the exact subcase titles in the matching layer of `requiredSubcases` in `scripts/check-acceptance-report.mjs`. Every tagged result in a required layer must pass
 on the first attempt; a missing ID, skipped case, expected failure, or flaky
 pass does not meet the gate. Tests retain their normal application commands

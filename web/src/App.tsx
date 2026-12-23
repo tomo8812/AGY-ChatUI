@@ -2123,10 +2123,12 @@ export const App: React.FC = () => {
     void loadSkillsList();
   }, [user?.id, loadSkillsList]);
 
-  // The saved default is requested during the probe, not evidence of the
-  // native choice. A refusal can retain the old model in the catalog.
-  const draftModel = userOptions?.currentModelId || '';
-  const effectiveSessionOptions = activeChatId ? sessionOptions : userOptions;
+  const savedDraftModel = preferences?.defaultModelId;
+  const draftOptionsMatch = !savedDraftModel || userOptions?.currentModelId === savedDraftModel;
+  const draftModel = draftOptionsMatch ? userOptions?.currentModelId || '' : '';
+  // Keep the last advertised model catalog available while the new default is unverified.
+  const draftOptions = userOptions && !draftOptionsMatch ? { ...userOptions, effortOptionId: null } : userOptions;
+  const effectiveSessionOptions = activeChatId ? sessionOptions : draftOptions;
   const catalog = skillsState?.ownerId === user?.id ? skillsState : null;
   const globalSkills = catalog?.data;
   const mergedAvailableCommands = React.useMemo<AvailableCommandItem[]>(() => {
@@ -2202,7 +2204,7 @@ export const App: React.FC = () => {
     [openAndTrackArtifact]
   );
 
-  const draftEffortOption = userOptions?.configOptions.find(o => o.id === userOptions.effortOptionId);
+  const draftEffortOption = draftOptions?.configOptions.find(o => o.id === draftOptions.effortOptionId);
   const defaultEffort = !preferences?.defaultModelId || preferences.defaultModelId === draftModel
     ? preferences?.defaultEffortValue ?? '' : '';
   const draftEffort = draftEffortOption?.options.some(option => option.value === defaultEffort)

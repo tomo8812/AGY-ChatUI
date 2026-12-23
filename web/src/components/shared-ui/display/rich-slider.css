@@ -12,3 +12,5 @@
 
 /* The original kit owns the range; V1 adds exact-entry and bound-value metadata. */
 .rich-range > .openui-intelligent-slider{display:contents}
+
+.rich-range > [data-v1-konsta="range"] { block-size: 100%; }

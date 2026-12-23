@@ -70,7 +70,7 @@ export function List({
       }}
     >
       <Tag
-        data-agy-batch="structure" data-d-component="list"
+        role="list" data-agy-batch="structure" data-d-component="list"
         data-d-marker={normalizedMarker}
         data-d-marker-layout={markerLayout}
         data-d-connector={normalizedConnector}
@@ -112,7 +112,7 @@ export function ListItem({
 
   return (
     <li
-      data-d-component="list-item"
+      role="listitem" data-d-component="list-item"
       data-d-marker-layout={markerLayout}
       data-d-connector={ctx.connector}
       data-d-marker={rich ? "rich" : isConnected || itemMarker !== undefined ? effectiveMarker : undefined}

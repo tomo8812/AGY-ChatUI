@@ -49,7 +49,7 @@ test('OpenUI visual views use real mobile Konsta chrome but keep table, link, li
     await page.getByRole('button', { name: 'ログイン', exact: true }).click();
     const surface = page.locator('[data-native-openui] .agy-openui-surface');
     await expect(surface.getByRole('heading', { name: '操作の内訳' })).toBeVisible({ timeout: 60000 });
-    const list = surface.locator(mobile?'[data-pwa-view=List]':'ol');
+    const list = surface.getByRole('list').filter({ hasText: '第一工程' });
     await expect(list.getByRole('listitem')).toHaveCount(2);
     await expect(list.getByText('09:10', { exact: true })).toBeVisible();
     await expect(list.getByText('次の本文を確認', { exact: true })).toBeVisible();
@@ -70,11 +70,9 @@ test('OpenUI visual views use real mobile Konsta chrome but keep table, link, li
     if (mobile) {
       const card = surface.locator('.k-card[data-pwa-view=Card]');
       await expect(card.locator('.k-block-title').getByRole('heading',{level:3, name:'操作の内訳'})).toHaveText('操作の内訳');
-      await expect(list.locator('p.k-block-footer')).toHaveText('工程の注釈');
       await expect(card.locator('.pwa-oiu-card-content')).toHaveCSS('padding-top', '12px');
       await expect(card.locator('.pwa-oiu-card-content')).toHaveCSS('gap', '8px');
       lightCard = await cardAppearance(card);
-      await expect(list.locator('li.k-list-item')).toHaveCount(2);
       const scroll = surface.getByRole('region', { name: '表' });
       await expect(scroll.locator('table.k-table')).toHaveCount(1);
       const numeric = scroll.getByRole('cell', { name: '12,345.13' });

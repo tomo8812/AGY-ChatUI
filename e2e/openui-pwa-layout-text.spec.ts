@@ -49,10 +49,12 @@ test('Konsta PWA layout and text: real parts, layout and existing answer functio
     await page.getByLabel('パスワード').fill('password123');
     await page.getByRole('button',{name:'ログイン',exact:true}).click();
     const surface=page.locator('[data-native-openui] .agy-openui-surface');
-    const by=(kind:string)=>surface.locator('[data-pwa-view="'+kind+'"]');
+    const by = (kind: string) => kind === 'List' ? surface.locator('[data-d-component=list]')
+      : kind === 'ListItem' ? surface.locator('[data-d-component=list-item]')
+      : surface.locator('[data-pwa-view="' + kind + '"]');
     await expect(by('Title')).toHaveText('Opening',{timeout:60000});
     const names=await surface.locator('[data-pwa-view]').evaluateAll(ns=>ns.map(n=>n.getAttribute('data-pwa-view')));
-    for(const n of 'Col Row Box Card Grid Carousel Spacer Divider Title Text Caption Label Link Badge Math Code List ListItem Markdown Quote'.split(' '))expect(names).toContain(n);
+    for(const n of 'Col Row Box Card Grid Carousel Spacer Divider Title Text Caption Label Link Badge Math Code Markdown Quote'.split(' '))expect(names).toContain(n);
     await expect(by('Card').first()).toHaveClass(/k-card/);
     await expect(by('Card').first().locator('.k-block-title').getByRole('heading',{level:3,name:'Opening'})).toBeVisible();
     await expect(by('Card').first().getByText('Subtitle')).toBeVisible();
@@ -83,10 +85,10 @@ test('Konsta PWA layout and text: real parts, layout and existing answer functio
     await expect(by('Math').locator('.katex')).toHaveCount(2);
     await expect(by('Math').last().locator('.katex-display')).toBeVisible();
     await expect(by('Quote').locator('cite')).toHaveText('Origin');
-    await expect(by('List')).toHaveClass(/k-list/);
-    await expect(by('List')).toHaveAttribute('data-timeline','true');
+    await expect(by('List')).toHaveAttribute('data-d-connector', 'solid');
+    await expect(by('List').getByRole('listitem')).toHaveCount(2);
     await expect(by('ListItem').first().getByText('Desc')).toBeVisible();
-    await expect(by('List').locator('.pwa-oiu-marker')).toHaveText(['09:00','09:30']);
+    await expect(by('List').locator('.dil-list-item-marker')).toHaveText(['09:00','09:30']);
     await expect(by('Markdown').getByRole('heading',{name:'H',level:2})).toBeVisible();
     await expect(by('Markdown').locator('ol')).toHaveAttribute('start','3');
     await expect(by('Markdown').locator('blockquote')).toHaveText('quote');

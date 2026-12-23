@@ -50,7 +50,15 @@ function Harness(){
 }
 // Renderer fixtures enter here explicitly, without passing through assistant Markdown.
 const fixture = kind === 'openui-renderer' ? window.__openUiRendererFixture : undefined;
-if (fixture !== undefined) initLayoutMode();
+if (fixture !== undefined) {
+  initLayoutMode();
+  window.__pr3aActionLog = actionLog;
+}
+const rendererHost = {
+  scope: 'renderer-fixture',
+  send: async (text: string) => { recordAction('submit', text); },
+  resolveImage: () => undefined,
+};
 createRoot(document.getElementById('root')!).render(fixture === undefined ? <Harness /> : (
-  <main style={{ padding: 16 }}><NativeOpenUiAnswer source={fixture} status="completed" /></main>
+  <main style={{ padding: 16 }}><NativeOpenUiAnswer source={fixture} status="completed" host={rendererHost} /></main>
 ));
