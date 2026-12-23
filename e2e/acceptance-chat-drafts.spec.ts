@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -490,10 +491,10 @@ scenario('[C13] deleting the chat in another tab retains the unresolved request 
     }
     const title = chat.ctx.db.getChat(chat.userId, chat.chatId)!.title;
     const row = sidebar.locator('.chat-item').filter({ has: other.getByRole('button', { name: title, exact: true }) });
-    if (!(await toggle.isVisible())) await row.hover();
+    const remove = await sidebarAction(other, row, title, 'delete');
     await Promise.all([
       other.waitForEvent('dialog').then((dialog) => dialog.accept()),
-      row.getByRole('button', { name: `「${title}」を削除`, exact: true }).click(),
+      remove.click(),
     ]);
     await expect.poll(() => chat.ctx.db.getChat(chat.userId, chat.chatId) ?? null).toBeNull();
     await page.bringToFront();
@@ -605,10 +606,10 @@ scenario('[C14] unsent text and attachment survive reload, and confirmed send cl
     }
     const title = chat.ctx.db.getChat(chat.userId, chat.chatId)!.title;
     const row = sidebar.locator('.chat-item').filter({ has: otherTab.getByRole('button', { name: title, exact: true }) });
-    if (!(await toggle.isVisible())) await row.hover();
+    const remove = await sidebarAction(otherTab, row, title, 'delete');
     await Promise.all([
       otherTab.waitForEvent('dialog').then((dialog) => dialog.accept()),
-      row.getByRole('button', { name: `「${title}」を削除`, exact: true }).click(),
+      remove.click(),
     ]);
     await page.bringToFront();
     await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeNull();
@@ -770,7 +771,11 @@ scenario('[C14] a new project draft keeps its project on reload and never silent
   const startInProject = async (name: string) => {
     const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true });
     if (await toggle.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await toggle.click();
-    await page.getByRole('button', { name, exact: true }).click();
+    const row = page.locator('.project-row').filter({ hasText: name });
+    await (await sidebarAction(page, row, name, 'project-home')).click();
+    const home = page.locator('[data-project-hub]');
+    await home.getByLabel('プロジェクトの操作').click();
+    await home.getByRole('button', { name: '新規チャット', exact: true }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeNull();
   };
 
@@ -814,7 +819,11 @@ for (const destination of ['a created chat', 'no created chat'] as const) {
     const startInProject = async (name: string) => {
       const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true });
       if (await toggle.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await toggle.click();
-      await page.getByRole('button', { name, exact: true }).click();
+      const row = page.locator('.project-row').filter({ hasText: name });
+      await (await sidebarAction(page, row, name, 'project-home')).click();
+      const home = page.locator('[data-project-hub]');
+      await home.getByLabel('プロジェクトの操作').click();
+      await home.getByRole('button', { name: '新規チャット', exact: true }).click();
     };
     const first = 'Original first prompt from project A';
     const fresh = 'A separate project B draft';

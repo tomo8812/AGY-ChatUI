@@ -88,7 +88,7 @@ for (const [width, height] of [[375, 812], [390, 844], [430, 932]]) {
       await expect(input(page)).toBeVisible();
       const fullHeight = await page.evaluate(() => window.innerHeight);
       await input(page).focus();
-      await expect(page.locator('.effort-trigger-label')).toHaveText(longName.replace(/^Gemini /, ''));
+      await expect(page.locator('.effort-trigger-label')).toHaveText(longName);
       await expectEffortReadable(page);
       await page.locator('.composer-box input[type=file]').setInputFiles(filenames.map((name, index) => ({
         name, mimeType: 'text/plain', buffer: Buffer.from(`Attachment number ${index}`),
@@ -136,6 +136,7 @@ for (const [width, height] of [[375, 812], [390, 844], [430, 932]]) {
       await expect(page.locator('.assistant-markdown .stream-cursor')).toBeVisible();
       await input(page).tap();
       await setKeyboard(page, 350, 63);
+      await expect(page.locator('html')).toHaveAttribute('data-keyboard-open', 'true');
       await input(page).fill('Distinct follow-up');
       const stop = btn(page, '生成を停止');
       const follow = btn(page, 'フォローアップとして送信');

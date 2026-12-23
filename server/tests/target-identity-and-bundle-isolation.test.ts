@@ -1150,10 +1150,12 @@ describe('Conformance Gap Fixes', () => {
     walkStatic(path.join(webSrc, 'main.tsx'));
     const relVisited = [...visited].map((f) => path.relative(repoRoot, f).split(path.sep).join('/'));
 
-    // Normal chat entry must NOT statically load ArtifactWorkspace, RichRenderer, or heavy editor/chart/PDF libraries
+    // Normal chat entry must NOT statically load ArtifactWorkspace, the OpenUI renderer (native or V1), or heavy editor/chart/PDF libraries
     expect(relVisited.some((f) => f.includes('ArtifactWorkspace'))).toBe(false);
-    expect(relVisited.some((f) => f.includes('RichRenderer'))).toBe(false);
-    for (const forbiddenPkg of ['d3', 'dagre', '@tiptap/react', '@codemirror/view', 'pdfjs-dist', '@tanstack/react-virtual']) {
+    for (const name of ['V1DocumentSurface', 'OpenUiSurface', 'NativeOpenUiAnswer']) {
+      expect(relVisited.some((f) => f.endsWith('/' + name + '.tsx'))).toBe(false);
+    }
+    for (const forbiddenPkg of ['@openuidev/react-lang', '@openuidev/intelligent-ui-library', 'd3', 'dagre', '@tiptap/react', '@codemirror/view', 'pdfjs-dist', '@tanstack/react-virtual']) {
       expect([...staticPackages].some((p) => p === forbiddenPkg || p.startsWith(`${forbiddenPkg}/`))).toBe(false);
     }
 

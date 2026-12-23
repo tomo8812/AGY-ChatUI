@@ -65,13 +65,13 @@ export const requiredSubcases = {
       'progressively updates bar and pie charts without exposing ACP declarations',
     ],
     A01: [
-      'source and grid: chat link, edit, save, reopen, and download the same revision',
-      'page: edit a slide through the chat-link Workspace and reopen/download revision 2',
+      'source and grid: view an external revision, reopen, and download the same bytes',
+      'page: view and download a revised slide through the chat-link Workspace',
     ],
     U02: [
       'a retired viewer chunk contains its error, keeps an off-chat draft, and permits safe recovery after the draft is cleared',
       'a dirty project editor is kept open until the actor saves, before automatic update',
-      'a dirty Workspace is kept open while an update waits and saves the actual edited file',
+      'a general file instruction survives a pending update and moves to the chat draft',
       'an unsaved pin instruction survives a pending update until the request is saved',
       'cancelling deletion keeps another chat draft protected, while acknowledged deletion releases that draft',
     ],
@@ -85,7 +85,7 @@ export const requiredSubcases = {
       'a second tab can read native approval while changed external MCP settings wait for idle',
       'refuses a chat without native HTTP MCP support until the runtime can supply all built-ins',
       'rechecks the registration generation immediately before sending to native ACP',
-      'forwards only native permission choices without rewriting settings',
+      'forwards native permission requests even when the settings allow the MCP tool',
       ...['initialize', 'session/new', 'session/load', 'session/resume', 'session/set_config_option'].map((phase) =>
         `bounds a stalled ${phase}, releases the child, and allows retry without discarding the saved session`),
     ],

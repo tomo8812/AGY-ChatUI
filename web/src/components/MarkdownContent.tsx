@@ -1,3 +1,6 @@
+import './component-inline.css';
+import {groupInline,inlinePlugin} from '../../../shared/component-tags.js';
+import { ShellButton } from './mobile/MobileShell';
 import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
 import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -21,6 +24,7 @@ import { CheckIcon, CopyIcon, DownloadIcon } from './Icons';
 import { UnifiedViewerZoomShell } from './UnifiedViewerZoomShell';
 import './shared-ui/chart/rich-figures.css';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { NativeOpenUiAnswer, type NativeAnswerHost } from './openui/answerEntry';
 import { deferStreamingTableTail } from '../utils/streamingMarkdown';
 import { isValidHttpUrl, validateRichMermaidCode } from './shared-ui/RichExprEvaluator';
 import { countHastSvgElements, countSanitizedSvgMarkupElements } from '../../../shared/rich-svg-accounting';
@@ -378,16 +382,16 @@ export const MermaidBlock: React.FC<{
     const toolbar = <div className="mermaid-toolbar-author">
       <span className="mermaid-toolbar-title">Mermaid 図</span>
       {!awaitingFence && <div className="mermaid-author-tools">
-        {!failed && diagram && <button type="button" className="mermaid-tool" aria-expanded={sourceVisible}
+        {!failed && diagram && <ShellButton type="button" className="mermaid-tool" aria-expanded={sourceVisible}
           aria-controls={uid + '-mermaid-source'} aria-label={switchName} title={switchName}
           onClick={() => setShowSource(value => !value)}>
           <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24">
             <path d={sourceVisible ? 'M5 6h5v5H5zm9 7h5v5h-5zm-4-4h3v6h1' : 'm9 6-6 6 6 6m6-12 6 6-6 6'} />
           </svg>
-        </button>}
-        <button type="button" className="mermaid-tool" aria-label={copyName} title={copyName} onClick={handleCopy}>
+        </ShellButton>}
+        <ShellButton type="button" className="mermaid-tool" aria-label={copyName} title={copyName} onClick={handleCopy}>
           <span aria-hidden="true">{copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />}</span>
-        </button>
+        </ShellButton>
       </div>}
     </div>;
     const notices = <>
@@ -474,21 +478,21 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
             {language || 'text'} ({lineCount}行)
           </span>
           <div className="row-actions code-card-actions">
-            <button type="button" className="chip-btn" aria-pressed={wrapped} onClick={() => setWrapped((w) => !w)}>
+            <ShellButton type="button" className="chip-btn" aria-pressed={wrapped} onClick={() => setWrapped((w) => !w)}>
               折り返し
-            </button>
+            </ShellButton>
             {lineCount > 14 && (
-              <button type="button" className="chip-btn" aria-expanded={!collapsed} onClick={() => setCollapsed((c) => !c)}>
+              <ShellButton type="button" className="chip-btn" aria-expanded={!collapsed} onClick={() => setCollapsed((c) => !c)}>
                 {collapsed ? '展開' : '畳む'}
-              </button>
+              </ShellButton>
             )}
-            <button type="button" className="chip-btn" onClick={handleDownload} title="ファイルとして保存" aria-label="コードをファイルとして保存">
+            <ShellButton type="button" className="chip-btn" onClick={handleDownload} title="ファイルとして保存" aria-label="コードをファイルとして保存">
               <DownloadIcon size={13} />
-            </button>
-            {copyable && <button type="button" className="chip-btn" onClick={handleCopy}>
+            </ShellButton>
+            {copyable && <ShellButton type="button" className="chip-btn" onClick={handleCopy}>
               {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
               <span>{copied ? 'コピー済' : 'コピー'}</span>
-            </button>}
+            </ShellButton>}
           </div>
         </div>
         <MarkdownCopyFailure failed={copyFailed} />
@@ -562,14 +566,14 @@ const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ chi
       <div className="rich-block-head">
         <span className="lang-pill">テーブル</span>
         <div className="row-actions">
-          <button type="button" className="chip-btn" onClick={handleCopyMarkdown}>
+          <ShellButton type="button" className="chip-btn" onClick={handleCopyMarkdown}>
             {copiedMode === 'md' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
             <span>{copiedMode === 'md' ? 'MDコピー済' : 'Markdown'}</span>
-          </button>
-          <button type="button" className="chip-btn" onClick={handleCopyCsv}>
+          </ShellButton>
+          <ShellButton type="button" className="chip-btn" onClick={handleCopyCsv}>
             {copiedMode === 'csv' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
             <span>{copiedMode === 'csv' ? 'CSVコピー済' : 'CSV'}</span>
-          </button>
+          </ShellButton>
         </div>
       </div>
       <MarkdownCopyFailure failed={copyFailed} />
@@ -592,9 +596,9 @@ const CopyableBlockquote: React.FC<{ children: React.ReactNode }> = React.memo((
   return (
     <div className="quote-wrap">
       <blockquote ref={quoteRef}>{children}</blockquote>
-      <button type="button" className="quote-copy-btn" onClick={handleCopy} title={copied ? '引用文をコピー済' : '引用文をコピー'}>
+      <ShellButton type="button" className="quote-copy-btn" onClick={handleCopy} title={copied ? '引用文をコピー済' : '引用文をコピー'}>
         {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-      </button>
+      </ShellButton>
       <MarkdownCopyFailure failed={copyFailed} />
     </div>
   );
@@ -834,6 +838,7 @@ const WorkspaceImage: React.FC<{
 });
 
 export interface InteractiveUiContext {
+  nativeActionHost?: NativeAnswerHost;
   renderDocument: (document: RichDocumentV1, chartRevisions?: readonly RichDocumentV1[]) => React.ReactNode;
 }
 
@@ -1103,12 +1108,10 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
     );
 
     const isStreaming = messageStatus === 'streaming';
+    const enabled = Boolean(!strictRich && interactiveUi);
     const segments = useMemo(
-      () =>
-        !strictRich && interactiveUi
-          ? splitMarkdownWithDeclarativeUi(content, { isStreaming })
-          : null,
-      [content, strictRich, interactiveUi, isStreaming]
+      () => enabled ? groupInline(splitMarkdownWithDeclarativeUi(content, {isStreaming})) : null,
+      [content, enabled, isStreaming]
     );
 
     const contextValue = useMemo<MarkdownRenderContextValue>(
@@ -1128,28 +1131,42 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
       ? (url: string, key: string) => (key === 'href' && isValidHttpUrl(url) ? url : '')
       : markdownUrlTransform;
 
+
     // Keep the same first Markdown subtree when the first declarative
     // block arrives; a visible diagram's focus and zoom must not reset.
-    const renderSegments = segments ?? [{ kind: 'markdown' as const, text: content }];
+    const renderSegments: ReturnType<typeof splitMarkdownWithDeclarativeUi> = segments ?? [{ kind: 'markdown' as const, text: content }];
 
     return (
       <div className="md-body">
         <MarkdownRenderContext.Provider value={contextValue}>
           {renderSegments.map((seg, idx) => {
             if (seg.kind === 'markdown') {
+              const widgets = seg.widgets;
+              const components = widgets?.length ? {
+                ...MARKDOWN_COMPONENTS,
+                'answer-widget': ({index}:{index:number}) => {
+                  const widget = widgets[index];
+                  return widget ? <span className="answer-inline"><NativeOpenUiAnswer
+                    host={interactiveUi?.nativeActionHost} source={widget.text} status={messageStatus}
+                  /></span> : null;
+                }
+              } : MARKDOWN_COMPONENTS;
               return (
                 <MarkdownRenderContext.Provider key={`md_${idx}`} value={{...contextValue,markdownSource:seg.text}}>
                   <ReactMarkdown
                     skipHtml={strictRich}
                     urlTransform={urlTransform}
-                    remarkPlugins={REMARK_PLUGINS}
+                    remarkPlugins={widgets?.length ? [...REMARK_PLUGINS,inlinePlugin] : REMARK_PLUGINS}
                     rehypePlugins={rehypePlugins}
-                    components={MARKDOWN_COMPONENTS}
+                    components={components}
                   >
                     {isStreaming && idx === renderSegments.length - 1 ? deferStreamingTableTail(seg.text) : seg.text}
                   </ReactMarkdown>
                 </MarkdownRenderContext.Provider>
               );
+            }
+            if (seg.kind === 'component') {
+              return <NativeOpenUiAnswer key={seg.key} host={interactiveUi?.nativeActionHost} source={seg.text} status={messageStatus} />;
             }
             if (seg.kind === 'ui_pending') {
               return (

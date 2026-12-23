@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React from 'react';
 import type { RegisteredUiMode } from '../../../../../shared/target-selection-registry';
 import { PinModeToolbar } from './PinModeToolbar';
@@ -36,7 +37,7 @@ export const GridTargetControl: React.FC<GridTargetControlProps> = ({
       value={active.id}
       onChange={onModeChange}
     >
-      <button
+      <ShellButton mobileVariant="secondary"
         type="button"
         className="btn btn-secondary btn-xs shared-pin-action"
         disabled={disabled}
@@ -44,7 +45,7 @@ export const GridTargetControl: React.FC<GridTargetControlProps> = ({
         onClick={onConfirm}
       >
         {active.actionLabel ?? `${active.label}を対象にする`}
-      </button>
+      </ShellButton>
     </PinModeToolbar>
   );
 };

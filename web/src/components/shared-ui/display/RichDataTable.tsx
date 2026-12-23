@@ -1,3 +1,6 @@
+import {Table,TableHead,TableBody,TableRow,TableCell} from 'konsta/react';
+import {useIntelligentUiMobile} from '../../openui/mobile/IntelligentUiMobile';
+import {V1Action} from '../V1MobileChrome';
 import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {useVirtualizer} from '@tanstack/react-virtual';
 import type { RichCellObject, RichPrimitive, RichDisplayNode, RichSourceEntry } from '../../../../../shared/rich-schema';
@@ -60,6 +63,8 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
   selectedRowIndex?: number;
   onSelect?: (row: Row, index: number) => void;
 }) {
+  const mobile=useIntelligentUiMobile();
+  const T=mobile?Table:'table',Head=mobile?TableHead:'thead',Body=mobile?TableBody:'tbody',Row=mobile?TableRow:'tr',Cell=mobile?TableCell:'td',Header=mobile?TableCell:'th';
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<Sort | null>(null);
   const [page, setPage] = useState(0);
@@ -178,8 +183,8 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
               if (!event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) event.preventDefault();
             }} />
         </label>
-        {search && <button type="button" className="btn btn-ghost btn-xs rich-table-clear" aria-label="検索をクリア"
-          onClick={() => { setQuery(''); searchInput.current?.focus(); }}><CloseIcon size={15} /></button>}
+        {search && <V1Action type="button" className="btn btn-ghost btn-xs rich-table-clear" aria-label="検索をクリア"
+          onClick={() => { setQuery(''); searchInput.current?.focus(); }}><CloseIcon size={15} /></V1Action>}
       </div></div>}
     {hasHorizontalOverflow && <div id={scrollHintId} className="rich-table-scroll-hint">
       <span className="rich-table-hint-icon" aria-hidden="true"><ChevronIcon size={12} dir="left" /><ChevronIcon size={12} dir="right" /></span>
@@ -188,25 +193,25 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
     <div className="rich-table-scroll" ref={scroll} tabIndex={scrollable ? 0 : undefined}
       role={scrollable ? 'region' : undefined} aria-label={scrollable ? '表のスクロール領域' : undefined}
       aria-describedby={hasHorizontalOverflow ? scrollHintId : undefined}>
-      <table className={virtual ? 'rich-virtual-table' : undefined} aria-rowcount={visibleRows.length + 1}
+      <T className={virtual ? 'rich-virtual-table' : undefined} aria-rowcount={visibleRows.length + 1}
         style={virtual ? { tableLayout: 'fixed', minWidth: node.columns.length * 125 } : undefined}>
-        <thead ref={header}><tr>{node.columns.map(column => {
+        <Head ref={header}><Row>{node.columns.map(column => {
           const activeSort = sortableColumn?.key === column.key ? sort : null;
-          return <th key={column.key} scope="col" data-align={column.align} style={{ textAlign: column.align }}
+          return <Header {...(mobile?{header:true}:{})} key={column.key} scope="col" data-align={column.align} style={{ textAlign: column.align }}
             aria-sort={activeSort ? activeSort.desc ? 'descending' : 'ascending' : undefined}>
             {node.sortable || column.sortable
-              ? <button type="button" className="btn btn-ghost btn-xs rich-table-sort" onClick={() => changeSort(column.key)}>
+              ? <V1Action type="button" className="btn btn-ghost btn-xs rich-table-sort" onClick={() => changeSort(column.key)}>
                 {column.label}<span className="rich-table-sort-icon" aria-hidden="true">
                   {activeSort ? <ChevronIcon size={12} dir={activeSort.desc ? 'down' : 'up'} />
                     : <span className="rich-table-sort-pair"><ChevronIcon size={10} dir="up" /><ChevronIcon size={10} dir="down" /></span>}
                 </span>
-              </button>
+              </V1Action>
               : column.label}
-          </th>;
-        })}</tr></thead>
-        <tbody>
-          {virtual && top > 0 && <tr aria-hidden="true"><td colSpan={node.columns.length} className="rich-table-spacer" style={{ height: top }} /></tr>}
-          {renderRows.map(({ entry: { row, index }, position }) => <tr key={index} data-index={position}
+          </Header>;
+        })}</Row></Head>
+        <Body>
+          {virtual && top > 0 && <Row aria-hidden="true"><Cell colSpan={node.columns.length} className="rich-table-spacer" style={{ height: top }} /></Row>}
+          {renderRows.map(({ entry: { row, index }, position }) => <Row key={index} data-index={position}
             aria-rowindex={position + 2} ref={virtual ? rowVirtualizer.measureElement : undefined}
             data-selectable={Boolean(onSelect) || undefined}
             data-selected={selectedRowIndex === index || undefined}
@@ -221,20 +226,20 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
               const cellContent = column.format === 'badge' && cellValue(cell) != null
                 ? <RichBadge tone={meta?.tone}>{label}</RichBadge>
                 : <span className={toneClass(meta?.tone)}>{label}</span>;
-              return <td key={column.key} style={{ textAlign: column.align }}>
+              return <Cell key={column.key} style={{ textAlign: column.align }}>
                 {columnIndex === 0 && onSelect
-                  ? <button type="button" className="rich-table-row-select"
+                  ? <V1Action type="button" className="rich-table-row-select"
                     aria-label={rowNames?.[index]}
                     aria-pressed={node.selectedRowBind ? selectedRowIndex === index : undefined}
-                    onClick={event => { event.stopPropagation(); onSelect(row, index); }}>{cellContent}</button>
+                    onClick={event => { event.stopPropagation(); onSelect(row, index); }}>{cellContent}</V1Action>
                   : cellContent}
                 {metaText && <small className="rich-cell-meta">{metaText}</small>}
-              </td>;
+              </Cell>;
             })}
-          </tr>)}
-          {virtual && bottom > 0 && <tr aria-hidden="true"><td colSpan={node.columns.length} className="rich-table-spacer" style={{ height: bottom }} /></tr>}
-        </tbody>
-      </table>
+          </Row>)}
+          {virtual && bottom > 0 && <Row aria-hidden="true"><Cell colSpan={node.columns.length} className="rich-table-spacer" style={{ height: bottom }} /></Row>}
+        </Body>
+      </T>
       {!ordered.length && <p className="rich-table-empty" role={node.searchable ? undefined : 'status'}>
         {terms.length ? '検索条件に一致する行がありません。' : '表示できるデータがありません。'}
       </p>}
@@ -245,11 +250,11 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
         {hiddenSelection && <span className="rich-table-selection-note">{hiddenSelection}</span>}
       </span>
       {pageCount > 1 && <nav className="rich-table-page" aria-label="表のページ">
-        <button type="button" className="btn btn-ghost btn-xs" aria-label="前へ" aria-disabled={current === 0}
-          onClick={() => { if (current > 0) setPage(current - 1); }}><ChevronIcon size={16} dir="left" /></button>
+        <V1Action type="button" className="btn btn-ghost btn-xs" aria-label="前へ" aria-disabled={current === 0}
+          onClick={() => { if (current > 0) setPage(current - 1); }}><ChevronIcon size={16} dir="left" /></V1Action>
         <span>{formatCount(current + 1)} / {formatCount(pageCount)} ページ</span>
-        <button type="button" className="btn btn-ghost btn-xs" aria-label="次へ" aria-disabled={current + 1 === pageCount}
-          onClick={() => { if (current + 1 < pageCount) setPage(current + 1); }}><ChevronIcon size={16} dir="right" /></button>
+        <V1Action type="button" className="btn btn-ghost btn-xs" aria-label="次へ" aria-disabled={current + 1 === pageCount}
+          onClick={() => { if (current + 1 < pageCount) setPage(current + 1); }}><ChevronIcon size={16} dir="right" /></V1Action>
       </nav>}
     </footer>}
   </div>;

@@ -30,6 +30,9 @@ import { SkillsSettings } from './SkillsModal';
 import { McpSettings } from './McpModal';
 import './settings.css';
 import { ToggleSwitch } from './ToggleSwitch';
+import { Button, List, ListItem, Navbar } from 'konsta/react';
+import { useMobileLayout } from './mobile/MobileKonsta';
+import { SettingsAction, SettingsField } from './mobile/SettingsChrome';
 
 const AGENT_MODE_OPTIONS: { value: AgyAgentMode; label: string }[] = [
   { value: 'auto', label: 'Auto' },
@@ -91,6 +94,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onLogout,
   onCatalogChanged,
 }) => {
+  const mobile = useMobileLayout();
   const [showReauth, setShowReauth] = useState(false);
   const [busy, setBusy] = useState(false);
   const [logoutMode, setLogoutMode] = useState<'current' | 'all' | null>(null);
@@ -475,16 +479,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <ModalDialog label="設定" size="settings-window" onClose={() => { if (!logoutMode) onClose(); }}>
       <div className="settings-shell" data-index={page === null}>
-        <header className="settings-head">
+        {mobile ? (
+          <Navbar component="header" className="agy-settings-navbar" centerTitle
+            left={page ? <Button type="button" clear rounded aria-label="設定に戻る"
+              disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}>
+              <ChevronIcon dir="left" size={19} />
+            </Button> : null}
+            title={page ? <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3> : <h2>設定</h2>}
+            right={<Button type="button" clear rounded aria-label="閉じる" onClick={onClose}
+              disabled={Boolean(logoutMode)}><CloseIcon size={19} /></Button>}
+          />
+        ) : <header className="settings-head">
           {page && <button className="icon-btn settings-previous" type="button" aria-label="設定に戻る"
             disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}><ChevronIcon dir="left" size={19} /></button>}
           <h2>設定</h2>
           <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3>
           <button className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={onClose}
             disabled={Boolean(logoutMode)}><CloseIcon size={19} /></button>
-        </header>
+        </header>}
         <nav className="settings-nav" aria-label="設定の項目" ref={nav}>
-          {pages.map(({ id, label, icon: Icon }) => (
+          {mobile ? (
+            <List strong inset className="agy-settings-index">
+              {pages.map(({ id, label, icon: Icon }) => (
+                <ListItem key={id} title={label} media={<Icon size={19} />} link linkComponent="button"
+                  contentClassName="agy-settings-list-button" innerClassName="agy-settings-list-inner" titleWrapClassName="agy-settings-list-title"
+                  linkProps={{ type: 'button', 'data-category': id, disabled: busy || Boolean(logoutMode),
+                    'aria-current': page === id ? 'page' : undefined, onClick: () => selectPage(id) }} />
+              ))}
+            </List>
+          ) : pages.map(({ id, label, icon: Icon }) => (
             <button type="button" key={id} data-category={id} disabled={busy || Boolean(logoutMode)}
               aria-current={current.id === id ? 'page' : undefined}
               onClick={() => selectPage(id)}>
@@ -496,18 +519,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <section className="settings-content" ref={content} aria-labelledby="settings-current">
           {current.id === 'general' && (
             <div className="preference-group">
-              <div className="preference">
-                <label htmlFor="settings-theme">外観</label>
+              <SettingsField explicit desktopClassName="preference" heading={<label htmlFor="settings-theme">外観</label>}>
                 <select id="settings-theme" className="compact-select" value={preferences.theme}
                   onChange={e => void handlePrefChange({ theme: e.target.value as UserPreferences['theme'] })}>
                   <option value="system">システム</option>
                   <option value="light">ライト</option>
                   <option value="dark">ダーク</option>
                 </select>
-              </div>
+              </SettingsField>
               {themeError && <div className="error-box" role="alert">{themeError}</div>}
-              <div className="preference">
-                <label htmlFor="agy-agent-mode">エージェントモード</label>
+              <SettingsField explicit desktopClassName="preference" heading={<label htmlFor="agy-agent-mode">エージェントモード</label>}>
                 <select id="agy-agent-mode" aria-label="Antigravity エージェントモード" className="compact-select"
                   value={selectedAgentMode ?? 'current'} disabled={agentModeLoading || agentModeSaving}
                   onChange={e => void handleAgentModeChange(e.target.value)}>
@@ -518,7 +539,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                   {AGENT_MODE_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                 </select>
-              </div>
+              </SettingsField>
               {agentModeError && <div className="error-box" role="alert">{agentModeError}</div>}
               <ToggleSwitch checked={preferences.notifyOnResponse} disabled={notifBusy} label="応答完了時に通知"
                 onChange={next => void handleToggleNotification(next)} />
@@ -529,11 +550,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </span>
                   <div className="row-actions">
                     {needsDeviceActivation && (
-                      <button className="btn btn-secondary btn-sm" type="button" disabled={notifBusy}
-                        onClick={() => void handleEnablePushOnThisDevice()}>この端末で許可</button>
+                      <SettingsAction intent="secondary" className="btn btn-secondary btn-sm" type="button" disabled={notifBusy}
+                        onClick={() => void handleEnablePushOnThisDevice()}>この端末で許可</SettingsAction>
                     )}
-                    <button className="btn btn-secondary btn-sm" type="button" disabled={notifBusy}
-                      onClick={() => void handleTestNotification()}>テスト通知</button>
+                    <SettingsAction intent="secondary" className="btn btn-secondary btn-sm" type="button" disabled={notifBusy}
+                      onClick={() => void handleTestNotification()}>テスト通知</SettingsAction>
                   </div>
                 </div>
               )}
@@ -542,7 +563,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <ToggleSwitch checked={preferences.hapticFeedback} label="生成停止時に振動"
                 onChange={next => void handlePrefChange({ hapticFeedback: next })} />
               {preferences.hapticFeedback && isVibrationApiSupported() && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => triggerHaptic('stop', true)}>振動を試す</button>
+                <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={() => triggerHaptic('stop', true)}>振動を試す</SettingsAction>
               )}
               {hapticError && <div className="error-box" role="alert">{hapticError}</div>}
             </div>
@@ -569,10 +590,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   : agyProfile.authMethod === 'gemini-api-key' ? 'Gemini API キー' : agyProfile.authMethod}</span>
               </div>}
               <div className="preference">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowReauth(true)} disabled={busy}>
+                <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={() => setShowReauth(true)} disabled={busy}>
                   アカウント切替 / 再認証
-                </button>
-                <button type="button" className="btn btn-danger-outline btn-sm" onClick={handleDisconnect} disabled={busy}>連携解除</button>
+                </SettingsAction>
+                <SettingsAction intent="destructive" type="button" className="btn btn-danger-outline btn-sm" onClick={handleDisconnect} disabled={busy}>連携解除</SettingsAction>
               </div>
             </>
           )}
@@ -583,13 +604,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="preference"><span>ユーザー名</span><span>{user.username}</span></div>
               <div className="preference">
                 <span>この端末</span>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={busy || Boolean(logoutMode)}
-                  onClick={() => void handleLogout(false)}>ログアウト</button>
+                <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-sm" disabled={busy || Boolean(logoutMode)}
+                  onClick={() => void handleLogout(false)}>ログアウト</SettingsAction>
               </div>
               <div className="preference">
                 <span>全端末</span>
-                <button type="button" className="btn btn-danger-outline btn-sm" disabled={busy || Boolean(logoutMode)}
-                  onClick={() => void handleLogout(true)}>全端末からログアウト</button>
+                <SettingsAction intent="destructive" type="button" className="btn btn-danger-outline btn-sm" disabled={busy || Boolean(logoutMode)}
+                  onClick={() => void handleLogout(true)}>全端末からログアウト</SettingsAction>
               </div>
               {logoutMode && <p role="status">{logoutMode === 'all' ? '全端末のログアウトを確認しています…' : 'ログアウト中…'}</p>}
               {logoutError && <div className="error-box" role="alert">{logoutError}</div>}
@@ -600,7 +621,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     aria-label="新規ユーザー名" placeholder="ユーザー名" minLength={2} required />
                   <input type="password" disabled={busy || Boolean(logoutMode)} value={newPassword} autoComplete="new-password" onChange={e => setNewPassword(e.target.value)}
                     aria-label="新規ユーザーのパスワード" placeholder="パスワード（6文字以上）" minLength={6} required />
-                  <button type="submit" className="btn btn-secondary btn-sm" disabled={busy || Boolean(logoutMode)}>追加</button>
+                  <SettingsAction intent="secondary" type="submit" className="btn btn-secondary btn-sm" disabled={busy || Boolean(logoutMode)}>追加</SettingsAction>
                 </form>
               )}
               {adminMsg && <div className="success-box" role="status">{adminMsg}</div>}

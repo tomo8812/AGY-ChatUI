@@ -1,0 +1,15 @@
+/* Only a host boundary; component colors, typography, layouts, controls,
+ * and portals come from the upstream Intelligent UI scoped ThemeProvider. */
+.agy-openui-surface { min-width: 0; max-width: 100%; isolation:isolate; overflow-wrap:anywhere; }
+.agy-openui-diagnostic { margin-block:.5em; font-size:.875em; }
+
+.agy-openui-map { margin:0; padding:.8em 1em; border:1px solid currentColor; border-radius:1em; }
+.agy-openui-map figcaption { font-weight:600; }
+.agy-openui-map svg { display:block; width:100%; max-width:100%; margin-block:.5em; }
+.agy-openui-map circle { fill:Canvas; stroke:currentColor; stroke-width:2; }
+.agy-openui-map .is-selected { stroke-width:4; }
+.agy-openui-map svg text { font:12px system-ui,sans-serif; fill:CanvasText; }
+.agy-openui-map ol { padding-inline-start:1.75em; margin:0; }
+.agy-openui-map button, .agy-openui-map select { color:inherit; font:inherit; }
+.agy-openui-map button { background:transparent; border:none; text-decoration:underline; cursor:pointer; }
+.agy-openui-map button[aria-pressed=true] { font-weight:700; }

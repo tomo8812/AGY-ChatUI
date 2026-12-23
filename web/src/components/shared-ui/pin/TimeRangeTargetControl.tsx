@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React from 'react';
 
 export interface TimeRangeTargetControlProps {
@@ -57,14 +58,14 @@ export const TimeRangeTargetControl: React.FC<TimeRangeTargetControlProps> = ({
           onChange={(event) => onChangeEnd(event.target.valueAsNumber)}
         />
       </label>
-      <button
+      <ShellButton mobileVariant="secondary"
         type="button"
         className="btn btn-secondary btn-xs shared-pin-action"
         disabled={disabled || !valid}
         onClick={onConfirm}
       >
         時間区間を対象にする
-      </button>
+      </ShellButton>
     </div>
   );
 };

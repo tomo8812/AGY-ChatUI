@@ -46,6 +46,7 @@ test('read-only Word preview keeps the reader’s zoom and scroll while the docu
     await page.locator('.workspace-file-link').filter({ hasText: filename }).click();
 
     const viewer = page.getByRole('dialog', { name: filename, exact: true });
+    await viewer.getByRole('button', { name: '読取表示', exact: true }).click();
     const preview = viewer.locator('.docx-preview');
     const scroller = viewer.locator('[data-viewer-zoom-surface]');
     await expect(preview).toContainText(firstText);

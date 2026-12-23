@@ -140,7 +140,9 @@ graph LR
   });
 
   it('keeps partial streaming tag prefixes private without hiding literal examples', () => {
-    for (const fragment of ['<', '<u', '<ui', '<ui:', '<ui:chart', '<ui:chart categories={["東京"']) {
+    expect(splitMarkdownWithDeclarativeUi('説明です。\n\n<', { isStreaming: true }))
+      .toEqual([{ kind: 'markdown', text: '説明です。\n\n' }]);
+    for (const fragment of ['<u', '<ui', '<ui:', '<ui:chart', '<ui:chart categories={["東京"']) {
       const parts = splitMarkdownWithDeclarativeUi('説明です。\n\n' + fragment, { isStreaming: true });
       expect(parts).toMatchObject([{ kind: 'markdown', text: '説明です。\n\n' }, { kind: 'ui_pending' }]);
     }

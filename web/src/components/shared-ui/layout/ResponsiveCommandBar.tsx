@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 
 /** The primary controls retain usable width. Secondary controls move as a group
@@ -16,7 +17,7 @@ export function ResponsiveCommandBar({primary,secondary,minInlineWidth=960,label
   return <div ref={root} className={'workspace-commandbar'+(compact?' compact':'')} onKeyDown={e=>{if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();close()}}}>
     <div className="workspace-commandbar-row">
       <div className="workspace-toolbar workspace-commandbar-primary">{primary}</div>
-      {compact&&secondary&&<button ref={toggle} type="button" className="btn btn-secondary btn-xs workspace-commandbar-toggle" aria-label={label} aria-expanded={open} onClick={()=>setOpen(v=>!v)}>…</button>}
+      {compact&&secondary&&<ShellButton mobileVariant="secondary" ref={toggle} type="button" className="btn btn-secondary btn-xs workspace-commandbar-toggle" aria-label={label} aria-expanded={open} onClick={()=>setOpen(v=>!v)}>…</ShellButton>}
       {!compact&&secondary&&<div className="workspace-toolbar workspace-commandbar-inline">{secondary}</div>}
     </div>
     {compact&&open&&secondary&&<div className="workspace-commandbar-panel" role="group" aria-label={label} onClick={e=>{const el=e.target as HTMLElement;if(closeOnButton&&el.closest('button')&&!el.closest('button')?.hasAttribute('data-keep-open'))setOpen(false)}} onChange={e=>{if(closeOnSelect&&e.target instanceof HTMLSelectElement)setOpen(false)}}>{secondary}</div>}

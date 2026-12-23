@@ -1,0 +1,220 @@
+/* Adapted from the delivered Batch 3. Values corrected using S1–S6. */
+/* Batch 3: Table, TableSection, TableRow, TableCell */
+
+.dil-table-wrapper[data-d-component="table"] {
+  width: 100%;
+  max-width: 100%;
+  color: var(--color-text-prose);
+}
+
+.dil-table-viewport[data-d-table-viewport="true"] {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.dil-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 16px;
+  line-height: 26px;
+  color: inherit;
+}
+
+.dil-table [data-d-component="table-cell"] {
+  font-size:14px;line-height:20px;max-width:576px;padding:8px;
+  text-align: start;
+  vertical-align: top;
+}
+
+.dil-table th[data-d-component="table-cell"] {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+
+.dil-table [data-d-component="table-cell"]:first-child{padding-inline-start:0}
+.dil-table [data-d-component="table-cell"]:last-child{padding-inline-end:0}
+.dil-table[data-d-dividers] tr:not(:last-child)>*,.dil-table[data-d-dividers] thead tr>*{border-bottom:1px solid var(--color-border)}
+.dil-table [data-d-component="table-cell"][data-d-align="start"] {
+  text-align: start;
+}
+.dil-table [data-d-component="table-cell"][data-d-align="center"] {
+  text-align: center;
+}
+.dil-table [data-d-component="table-cell"][data-d-align="end"] {
+  text-align: end;
+}
+
+.dil-table [data-d-component="table-cell"][data-d-valign="start"] {
+  vertical-align: top;
+}
+.dil-table [data-d-component="table-cell"][data-d-valign="center"] {
+  vertical-align: middle;
+}
+.dil-table [data-d-component="table-cell"][data-d-valign="end"] {
+  vertical-align: bottom;
+}
+
+.dil-table [data-d-component="table-cell"][data-d-break-long-token] {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.oi-sdk .agy-reference-table .openui-table[data-d-column-sizing=equal]{table-layout:fixed}
+.oi-sdk .agy-reference-table .openui-table:not([data-d-dividers]) tr>*{border-bottom:0}
+.oi-sdk .agy-reference-table .openui-table [data-d-align=center]{text-align:center}
+.oi-sdk .agy-reference-table .openui-table [data-d-align=end]{text-align:end}
+.oi-sdk .agy-reference-table .openui-table [data-d-valign=center]{vertical-align:middle}
+.oi-sdk .agy-reference-table .openui-table [data-d-valign=end]{vertical-align:bottom}
+.oi-sdk .agy-reference-table .openui-table [data-d-break-long-token]{overflow-wrap:anywhere}
+/* Batch 3: List, ListItem */
+
+.dil-list[data-d-component="list"] {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  color: var(--color-text-prose);
+  list-style-position: outside;
+}
+
+.dil-list[data-d-marker="bullet"][data-d-marker-layout="native"] {
+  list-style-type: disc;
+  padding-inline-start: 2em;
+}
+
+.dil-list[data-d-marker="number"][data-d-marker-layout="native"] {
+  list-style-type: decimal;
+  padding-inline-start: 2em;
+}
+
+.dil-list[data-d-marker-layout="custom"] {
+  list-style-type: none;
+  padding-inline-start: 0;
+}
+
+.dil-list-item[data-d-component="list-item"] {
+  position: relative;
+}
+
+.dil-list-item[data-d-marker-layout="custom"] {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--spacing, 0.25em) * 2);
+}
+
+.dil-list[data-d-marker="bullet"] > .dil-list-item[data-d-marker-layout="native"] { margin-inline-start:-.25em; padding-inline-start:.25em }
+.dil-list[data-d-marker="number"] > .dil-list-item::marker {font-weight:600}
+.dil-list-item[data-d-marker-layout="native"] > .dil-list-item-body {display:inline-grid;width:100%;vertical-align:top}
+.dil-list[data-d-marker-layout="native"] > .dil-list-item[data-d-marker-layout="custom"] {margin-inline-start:-2em}
+.dil-list-item[data-d-connector=solid]{--lane:1.5em;--slot:max(26px,1.5em);--offset:4px;}
+.dil-list-item[data-d-marker=number]{--offset:0;counter-increment:agy-structure-ordinal}
+.dil-list{counter-reset:agy-structure-ordinal}
+.dil-list-item[data-d-connector="solid"]:not(:last-child):not([data-d-marker=none])::after {
+ content:"";position:absolute;inset-inline-start:calc((var(--lane) - 2px)/2 + var(--offset));inset-block-start:calc(var(--slot) + 2px);inline-size:2px;
+ block-size:max(0px,calc(100% + var(--d-list-row-gap,16px) - var(--slot) - 4px));border-radius:100px;
+ background:color-mix(in srgb,currentColor 10%,transparent);pointer-events:none;
+}
+.dil-list-item-marker {display:flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:1.5em;min-height:26px}
+.dil-list-item-marker[data-d-marker=bullet]::before {content:"";width:.5em;height:.5em;border-radius:50%;box-shadow:inset 0 0 0 1.5px currentColor}
+.dil-list-item[data-d-connector=solid] > .dil-list-item-marker[data-d-marker=bullet] {position:relative;inset-inline-start:var(--offset)}
+.dil-list-item-marker[data-d-marker=number]::before {content:counter(agy-structure-ordinal);font-variant-numeric:tabular-nums}
+.dil-list-item-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dil-list-item-content {
+  min-width: 0;
+}
+
+.dil-list-item-description[data-d-component="list-item-description"] {
+  margin:0;max-width:max-content;white-space:pre-line;
+  font-size:14px;line-height:20px;
+  color: var(--color-text-secondary);
+}
+/* Pressable */
+.dil-pressable[data-d-component="pressable"] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-prose);
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+
+.dil-pressable[data-d-component="pressable"]:hover:not(:disabled) {
+  background-image:linear-gradient(color-mix(in srgb,currentColor 4%,transparent),color-mix(in srgb,currentColor 4%,transparent));
+}
+
+.dil-pressable[data-d-component="pressable"]:focus-visible {
+  outline: none;
+  box-shadow: var(--dil-focus-ring);
+}
+
+.dil-pressable[data-d-component="pressable"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Carousel */
+.dil-carousel[data-d-component="carousel"] {
+  display: flex;
+  flex-direction: row;
+  overflow-x: auto;
+  width: 100%;
+  min-width: 0;
+  scroll-behavior: smooth;
+  scrollbar-width:none; padding-block:8px;overflow-y:hidden;
+}
+
+.dil-carousel[data-d-snap="proximity"] {
+  scroll-snap-type: x proximity;
+}
+.dil-carousel[data-d-snap="mandatory"] {
+  scroll-snap-type: x mandatory;
+}
+.dil-carousel[data-d-snap="none"] {
+  scroll-snap-type: none;
+}
+
+.dil-carousel-item[data-d-component="carousel-item"] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;max-width:100%;
+}
+
+.dil-carousel-item[data-d-snap-align="start"] {
+  scroll-snap-align: start;
+}
+.dil-carousel-item[data-d-snap-align="center"] {
+  scroll-snap-align: center;
+}
+.dil-carousel-item[data-d-snap-align="end"] {
+  scroll-snap-align: end;
+}
+.dil-pressable[aria-pressed=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 20%,transparent)}
+.dil-pressable:focus-visible,.dil-carousel:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.dil-pressable[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.dil-carousel::-webkit-scrollbar{display:none}
+@media(prefers-reduced-motion:reduce){.dil-carousel{scroll-behavior:auto}}
+.dil-blockquote[data-d-component=blockquote]{margin:0;position:relative;padding-inline-start:16px;color:var(--color-text-secondary,var(--cw-muted));white-space:pre-line}
+.dil-blockquote::before{content:"";position:absolute;inset-block:0;inset-inline-start:0;width:4px;box-sizing:border-box;border:2px solid var(--color-border,var(--cw-border));border-radius:2px}
+.dil-blockquote cite{display:block;font-size:.875em}
+.dil-pressable[data-d-component=pressable],.dil-blockquote,.dil-list,.dil-carousel,.dil-pop-trigger{font-family:inherit;font-size:16px;line-height:26px}
+.dil-pop-trigger{display:inline-flex;max-width:100%;align-items:center;background:none;color:inherit;border:0;padding:0;cursor:pointer;white-space:pre-line;text-align:start}
+.dil-pop-content{position:fixed;z-index:50;visibility:hidden;inset:auto;padding:14px;max-width:min(340px,85vw);max-height:min(70dvh,32rem);overflow:auto;box-shadow:0 4px 20px #0002;border:1px solid var(--color-border,#9994);border-radius:12px;background:var(--color-background-elevated,Canvas);color:var(--color-text-prose,CanvasText);outline:0}
+.dil-pop-content.dark{color-scheme:dark}
+
+/* Rem resolves against a 15px AGY application root; the recorded answer uses
+ * a 16px design basis. Do not change the chat shell or other components. */
+[data-agy-batch=structure].dil-list,[data-agy-batch=structure].dil-carousel {--spacing:4px}
+[data-agy-batch=structure].dil-pressable {--dil-radius-lg:12px}

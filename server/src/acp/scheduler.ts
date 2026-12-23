@@ -117,6 +117,9 @@ export class ExecutionScheduler {
     }
 
     const now = Date.now();
+    // Sites compares assistant and stopped-run createdAt with a strict >.
+    // Use one ordered creation stamp per turn while leaving ACP times on the wall clock.
+    const createdAt = Math.max(now, chat.lastMessageAt + 1);
     const runId = crypto.randomUUID();
     const userMessageId = crypto.randomUUID();
     const assistantMessageId = crypto.randomUUID();
@@ -138,7 +141,7 @@ export class ExecutionScheduler {
         attachments: params.attachments,
         status: 'completed',
         runId,
-        createdAt: now,
+        createdAt,
       });
 
       const assistantMessage = this.db.createMessage({
@@ -149,7 +152,7 @@ export class ExecutionScheduler {
         contentText: '',
         status: 'queued',
         runId,
-        createdAt: now + 1,
+        createdAt,
       });
 
       const run = this.db.createRun({
@@ -162,10 +165,11 @@ export class ExecutionScheduler {
         queuePosition,
         modelId: chat.modelId,
         effortValue: chat.effortValue,
+        createdAt,
       });
 
       updatedChat = this.db.updateChat(params.userId, params.chatId, {
-        lastMessageAt: now,
+        lastMessageAt: createdAt,
         title:
           chat.title === '新しいチャット' && params.userText.trim()
             ? params.userText.trim().slice(0, 48)
@@ -457,6 +461,7 @@ export class ExecutionScheduler {
         !isCancelled &&
         (err instanceof SessionRestoreError || err instanceof AttachmentPrepareError || err instanceof BuiltinReadinessError);
 
+      if (preserveUnsent) this.db.markUserInputReturnedToDraft(job.userId, job.userMessageId);
       if (!isCancelled && err instanceof BuiltinReadinessError) {
         // The local queue receipt remains idempotent, but this is not a native
         // user turn. Keep it visibly failed rather than a completed duplicate.
@@ -541,6 +546,7 @@ export class ExecutionScheduler {
       });
       const message = this.db.updateMessage(userId, queued.assistantMessageId, { status: 'error', errorMessage: recovery.message });
       if (!run || !message) continue;
+      this.db.markUserInputReturnedToDraft(userId, queued.userMessageId);
       this.hub.emitDurable({
         userId, chatId, runId: queued.runId, type: 'run.finished',
         payload: {

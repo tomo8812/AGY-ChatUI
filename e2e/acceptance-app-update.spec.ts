@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -129,9 +130,8 @@ test('[U02] a dirty project editor is kept open until the actor saves, before au
   const app = await enter(page);
   try {
     await revealSidebar(page);
-    await page.locator('.project-row').filter({ hasText: projectName }).getByRole('button', {
-      name: 'プロジェクト設定・資料編集', exact: true,
-    }).click();
+    const row = page.locator('.project-row').filter({ hasText: projectName });
+    await (await sidebarAction(page, row, projectName, 'project-settings')).click();
     const project = page.getByRole('dialog', { name: 'プロジェクト設定', exact: true });
     const label = project.getByLabel('プロジェクト名');
     await label.fill('Saved project after update');
@@ -151,30 +151,27 @@ test('[U02] a dirty project editor is kept open until the actor saves, before au
   }
 });
 
-test('[U02] a dirty Workspace is kept open while an update waits and saves the actual edited file', async ({ page }) => {
+test('[U02] a general file instruction survives a pending update and moves to the chat draft', async ({ page }) => {
   const app = await enter(page);
   try {
     await selectChat(page, second);
     await chatLink(page).click();
     const viewer = page.getByRole('dialog', { name: fileName, exact: true });
-    await viewer.getByRole('button', { name: '編集', exact: true }).click();
-    const editor = viewer.getByRole('textbox', { name: 'ソース' });
-    await expect(editor).toBeEditable();
-    await editor.focus();
-    await viewer.getByRole('button', { name: '全選択', exact: true }).click();
-    await page.keyboard.insertText('Saved Workspace after update');
-    await expect(viewer.locator('.workspace-status')).toContainText('未保存の変更');
+    const instruction = 'Review this whole file after the release';
+    const field = viewer.getByRole('textbox', { name: '依頼内容', exact: true });
+    await field.fill(instruction);
     await page.clock.install();
     await announceUpdate(page);
     await assertStillWaiting(page);
-    await expect(viewer.locator('.cm-line')).toHaveText('Saved Workspace after update');
-    const reloaded = page.waitForEvent('request', (r) => r.resourceType() === 'document' && r.isNavigationRequest());
-    await viewer.getByRole('button', { name: '保存', exact: true }).click();
-    await expect(page.locator('.update-banner')).toContainText('自動的に最新画面へ更新');
-    await page.clock.runFor(1_250);
-    await reloaded;
+    await expect(field).toHaveValue(instruction);
+    await viewer.getByRole('button', { name: '下書きへ', exact: true }).click();
+    await expect(viewer).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: 'メッセージ', exact: true })).toHaveValue(
+      '【' + fileName + ' / v1】 ' + instruction,
+    );
+    await assertStillWaiting(page);
     const persisted = await app.client.request<string>('GET', '/api/files/' + app.b.file!.id + '/content');
-    expect(persisted.data).toBe('Saved Workspace after update');
+    expect(persisted.data).toBe('Before update');
   } finally {
     await app.cleanup();
   }
@@ -186,11 +183,11 @@ test('[U02] an unsaved pin instruction survives a pending update until the reque
     await selectChat(page, second);
     await chatLink(page).click();
     const viewer = page.getByRole('dialog', { name: fileName, exact: true });
-    await viewer.getByRole('button', { name: '依頼', exact: true }).click();
+    await viewer.getByRole('button', { name: '位置指定', exact: true }).click();
     await viewer.locator('.cm-line').filter({ hasText: 'Before update' }).click();
     await viewer.getByRole('button', { name: '選択行を対象にする', exact: true }).click();
     const instruction = 'Adjust the selected line after the release';
-    const field = viewer.getByRole('textbox', { name: '変更内容', exact: true });
+    const field = viewer.getByRole('textbox', { name: '依頼内容', exact: true });
     await field.fill(instruction);
     await page.clock.install();
     await announceUpdate(page);
@@ -219,21 +216,19 @@ test('[U02] cancelling deletion keeps another chat draft protected, while acknow
     await announceUpdate(page);
     await assertStillWaiting(page);
     await revealSidebar(page);
-    if ((page.viewportSize()?.width ?? 1280) >= 700) {
-      await page.locator('.sidebar .chat-item').filter({ hasText: first }).hover();
-    }
-
-    const remove = page.getByRole('button', { name: `「${first}」を削除`, exact: true });
+    const row = page.locator('.sidebar .chat-item').filter({ hasText: first });
+    const remove = await sidebarAction(page, row, first, 'delete');
     const reject = page.waitForEvent('dialog').then((dialog) => dialog.dismiss());
     await Promise.all([reject, remove.click()]);
-    await expect(remove).toBeVisible();
+    await expect(row).toBeVisible();
     await assertStillWaiting(page);
     expect(app.ctx.db.getChat(app.userId, app.a.chatId)).not.toBeNull();
 
     const reloaded = page.waitForEvent('request', (r) => r.resourceType() === 'document' && r.isNavigationRequest());
+    await expect(remove).toBeVisible();
     const accept = page.waitForEvent('dialog').then((dialog) => dialog.accept());
     await Promise.all([accept, remove.click()]);
-    await expect(remove).toHaveCount(0);
+    await expect(row).toHaveCount(0);
     await expect(page.locator('.update-banner')).toContainText('自動的に最新画面へ更新');
     await page.clock.runFor(1_250);
     await reloaded;

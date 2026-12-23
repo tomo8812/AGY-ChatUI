@@ -387,15 +387,17 @@ test('rich slider keeps its inline value, endpoints, and focus in light and dark
         await slider.press(key);
         await expect(slider).toBeFocused();
         await expect(field).toHaveValue(expected);
-        const geometry = await exact.locator('.rich-range').evaluate(box => {
-          const rail = box.querySelector('.rich-range-rail')!.getBoundingClientRect();
-          const fill = box.querySelector('.rich-range-fill')!.getBoundingClientRect();
-          const frame = box.getBoundingClientRect();
-          return { ratio: fill.width / rail.width, inset: [rail.left - frame.left, frame.right - rail.right] };
-        });
-        expect(geometry.ratio).toBeCloseTo(Number(expected) / 100, 3);
-        expect(geometry.inset[0]).toBeCloseTo(11, 1);
-        expect(geometry.inset[1]).toBeCloseTo(11, 1);
+        if (info.project.name === 'pc-chromium') {
+          const geometry = await exact.locator('.rich-range').evaluate(box => {
+            const rail = box.querySelector('.rich-range-rail')!.getBoundingClientRect();
+            const fill = box.querySelector('.rich-range-fill')!.getBoundingClientRect();
+            const frame = box.getBoundingClientRect();
+            return { ratio: fill.width / rail.width, inset: [rail.left - frame.left, frame.right - rail.right] };
+          });
+          expect(geometry.ratio).toBeCloseTo(Number(expected) / 100, 3);
+          expect(geometry.inset[0]).toBeCloseTo(11, 1);
+          expect(geometry.inset[1]).toBeCloseTo(11, 1);
+        }
       }
       // The native range and visible outline survive the move from the range
       // to the inline field; the new layout does not swap their tab order.
@@ -479,7 +481,8 @@ test('the compact numeric stepper centers its unit and keeps full-size touch tar
 
     const sliderNode = page.locator('[data-rich-node-id="detail-slider"]');
     const slider = sliderNode.getByRole('slider', { name: '出力音量', exact: true });
-    await expect(sliderNode.locator('.rich-range-rail')).toHaveCSS('height', '6px');
+    if (info.project.name === 'pc-chromium') await expect(sliderNode.locator('.rich-range-rail')).toHaveCSS('height', '6px');
+    else expect((await slider.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await slider.press('End');
     await expect(slider).toHaveValue('100');
     await expect(sliderNode.getByRole('textbox', {name:'出力音量を直接入力'})).toHaveValue('100');

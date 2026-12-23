@@ -1,15 +1,4 @@
-/**
- * Layout mode & mobile normal-screen zoom guard.
- *
- * Responsibilities:
- * 1. Distinguish PC browser zoom from actual window resizing so PC browser zoom
- *    (Ctrl+Wheel / Ctrl +/-) never switches the desktop UI into mobile UI, while
- *    actual window resizing still adapts responsively — WITHOUT applying any
- *    zoom-specific UI style overrides or hiding elements.
- * 2. On mobile touch devices (iPhone Safari & standalone PWA), prevent pinch-zoom
- *    on the normal UI (chat, header, sidebar, composer, settings) while preserving
- *    single-finger scrolling, text selection, copy, long-press, typing, and
- *    file-viewer content zoom inside `[data-viewer-zoom-surface="true"]`.
+/** Responsive layout tracking. Browser magnification is native; viewer-specific gestures stay local.
  *
  * Known browser-API estimation limits:
  * - Standard web APIs do not expose an explicit `browserZoomLevel` property.
@@ -52,7 +41,6 @@ export interface LayoutModeSnapshot {
 }
 
 const STANDARD_OS_DPRS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3];
-const VIEWER_ZOOM_SURFACE_SELECTOR = '[data-viewer-zoom-surface="true"]';
 
 export function nearestStandardDpr(value: number): number | null {
   let best: number | null = null;
@@ -246,25 +234,8 @@ export function applyLayoutModeToDocument(snapshot?: LayoutModeSnapshot): Layout
   return next;
 }
 
-function isInsideViewerZoomSurface(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return Boolean(target.closest(VIEWER_ZOOM_SURFACE_SELECTOR));
-}
-
-function applyMobileViewportMeta(): void {
-  const meta = document.querySelector('meta[name="viewport"]');
-  if (!meta) return;
-  meta.setAttribute(
-    'content',
-    'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover'
-  );
-}
-
-/**
- * Initializes responsive layout mode tracking and mobile-only normal-screen pinch guard.
- * Safe to call once before React mounts so there is no layout flash.
- */
-export function initLayoutModeAndMobileZoomGuard(): void {
+/** Install once before React mounts to avoid a layout flash. */
+export function initLayoutMode(): void {
   if (typeof window === 'undefined' || installed) return;
   installed = true;
 
@@ -291,7 +262,6 @@ export function initLayoutModeAndMobileZoomGuard(): void {
   };
 
   window.addEventListener('resize', scheduleSync, { passive: true });
-  window.visualViewport?.addEventListener('resize', scheduleSync, { passive: true });
 
   const watchDprChange = () => {
     const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
@@ -303,28 +273,5 @@ export function initLayoutModeAndMobileZoomGuard(): void {
   };
   if (typeof window.matchMedia === 'function') {
     watchDprChange();
-  }
-
-  // Mobile-only normal-screen pinch-zoom guard (iPhone Safari + Standalone PWA).
-  // Never runs on PC so PC Ctrl+Wheel / Ctrl +/- browser zoom is completely untouched.
-  if (initialInput.isTouchMobile) {
-    applyMobileViewportMeta();
-
-    const preventNonViewerPinchTouch = (e: TouchEvent) => {
-      if (e.touches.length < 2) return;
-      if (isInsideViewerZoomSurface(e.target)) return;
-      e.preventDefault();
-    };
-
-    const preventNonViewerGesture = (e: Event) => {
-      if (isInsideViewerZoomSurface(e.target)) return;
-      e.preventDefault();
-    };
-
-    document.addEventListener('touchstart', preventNonViewerPinchTouch, { passive: false });
-    document.addEventListener('touchmove', preventNonViewerPinchTouch, { passive: false });
-    document.addEventListener('gesturestart', preventNonViewerGesture, { passive: false });
-    document.addEventListener('gesturechange', preventNonViewerGesture, { passive: false });
-    document.addEventListener('gestureend', preventNonViewerGesture, { passive: false });
   }
 }

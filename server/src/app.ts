@@ -13,7 +13,7 @@ import { ExecutionScheduler } from './acp/scheduler.js';
 import { ArtifactService } from './artifacts/artifact-service.js';
 import { AgyAuthManager } from './auth/agy-auth.js';
 import { authenticateRequest } from './auth/session.js';
-import { loadConfig, type AppConfig } from './config.js';
+import { loadConfig, packagedWebDistDir, type AppConfig } from './config.js';
 import { AppDatabase } from './db/database.js';
 import { EditRequestService } from './edit-requests/edit-request-service.js';
 import { McpService } from './mcp/mcp-service.js';
@@ -33,7 +33,6 @@ import { SkillService } from './skills/skill-service.js';
 import { removeLegacyCatalogs } from './skills/legacy-catalog-migration.js';
 import { SyncHub } from './sync/hub.js';
 import { loadAppBuildInfo, type AppBuildInfo } from './version.js';
-import { isBetaPath, registerPairedBeta } from './paired-beta-host.js';
 
 export interface AppContext {
   app: FastifyInstance;
@@ -136,7 +135,6 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     },
   });
   await app.register(websocket);
-  const betaAvailable = await registerPairedBeta(app, config, db);
 
   app.get('/api/health', async () => {
     return {
@@ -176,7 +174,7 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     editRequestService,
   };
 
-  await registerAuthRoutes(app, { ...sharedRouteDeps, skillService, mcpService, buildId, buildInfo, betaAvailable });
+  await registerAuthRoutes(app, { ...sharedRouteDeps, skillService, mcpService, buildId, buildInfo });
   await registerProjectRoutes(app, { ...sharedRouteDeps, acp });
   await registerChatRoutes(app, { ...sharedRouteDeps, acp, scheduler });
   await registerFileRoutes(app, sharedRouteDeps);
@@ -274,6 +272,9 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
 
   // Serve built frontend bundle when present
   if (fs.existsSync(config.webDistDir)) {
+    // Vite fingerprints the packaged assets. External UI builds may edit a module
+    // in place without changing its URL, even when its name looks fingerprinted.
+    const packagedAssets = path.resolve(config.webDistDir) === packagedWebDistDir;
     await app.register(fastifyStatic, {
       root: config.webDistDir,
       prefix: '/',
@@ -286,14 +287,14 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
         ) {
           reply.header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
         } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
-          reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+          reply.header('Cache-Control', packagedAssets ? 'public, max-age=31536000, immutable' : 'public, no-cache');
         }
       },
     });
 
     app.setNotFoundHandler((req, reply) => {
       const routePath = req.url.split('?')[0];
-      if (isBetaPath(req.url)) {
+      if (/^\/beta(?:[/?]|$)/.test(req.url)) {
         return reply.code(404).header('Cache-Control', 'no-store').send({ error: 'BETA_UNAVAILABLE' });
       }
       if (routePath.startsWith('/api/')) {

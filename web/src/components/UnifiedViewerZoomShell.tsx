@@ -1,3 +1,4 @@
+import { ShellButton } from './mobile/MobileShell';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   clampZoomScale,
@@ -168,7 +169,7 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
     anchorEl: stageEl,
     scaleBadgeEl,
     committedScale: scale,
-    minScale: VIEWER_MIN_SCALE,
+    minScale: VIEWER_DEFAULT_SCALE,
     maxScale: VIEWER_MAX_SCALE,
     enableDragPan: isZoomedIn,
     dragPanMode,
@@ -303,7 +304,7 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
         role={compactMermaid ? 'group' : undefined} aria-label={compactMermaid ? '図の操作' : undefined}>
         {toolbarLeft}
         <div className={compactMermaid ? 'mermaid-zoom-tools' : 'pdf-toolbar-group pdf-zoom-group'} hidden={surfaceHidden}>
-          <button
+          <ShellButton
             type="button"
             className={compactMermaid ? 'mermaid-tool' : `btn btn-secondary btn-xs ${isDefault ? 'active' : ''}`}
             onClick={handleResetFit}
@@ -312,26 +313,26 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
             aria-pressed={compactMermaid ? isDefault : undefined}
           >
             {compactMermaid ? <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 5v14m16-14v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3" /></svg> : (fitLabel ?? "画面に合わせる")}
-          </button>
-          <button
+          </ShellButton>
+          <ShellButton
             type="button"
             className={compactMermaid ? "mermaid-tool" : "btn btn-secondary btn-xs pdf-zoom-step-btn"}
             aria-label="縮小" title={compactMermaid ? '縮小' : undefined}
             onClick={() => applyStepZoom('out')}
           >
             {compactMermaid ? <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 12h12" /></svg> : '−'}
-          </button>
+          </ShellButton>
           <span ref={setScaleBadgeEl} className={compactMermaid ? 'mermaid-zoom-level' : 'muted-xs pdf-scale-indicator'}>
             {Math.round(scale * 100)}%
           </span>
-          <button
+          <ShellButton
             type="button"
             className={compactMermaid ? "mermaid-tool" : "btn btn-secondary btn-xs pdf-zoom-step-btn"}
             aria-label="拡大" title={compactMermaid ? '拡大' : undefined}
             onClick={() => applyStepZoom('in')}
           >
             {compactMermaid ? <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 12h12m-6-6v12" /></svg> : '＋'}
-          </button>
+          </ShellButton>
         </div>
       </div>
       {controlsTop && <div className="viewer-controls-top">{controlsTop}</div>}

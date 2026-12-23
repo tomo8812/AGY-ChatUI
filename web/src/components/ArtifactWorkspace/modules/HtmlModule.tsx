@@ -1,3 +1,5 @@
+import { ShellButton } from '../../mobile/MobileShell';
+import { AdaptiveSegment, AdaptiveSegments } from '../../mobile/AdaptiveControls';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   PreviewUnavailableFallback,
@@ -178,14 +180,14 @@ export function HtmlModule({
       <ResponsiveCommandBar
         primary={
           <>
-            <button
+            <ShellButton mobileVariant="secondary" mobileSize="small"
               type="button"
               className="btn btn-secondary btn-xs"
               disabled={!resource.ready}
               onClick={() => editorRef.current?.selectAll()}
             >
               全選択
-            </button>
+            </ShellButton>
             <TextRangeTargetControl
               modes={pin.modes}
               disabled={!resource.ready}
@@ -199,27 +201,27 @@ export function HtmlModule({
         primary={
           <>
             {mode === 'view' && (
-              <button
+              <ShellButton mobileVariant="secondary" mobileSize="small"
                 type="button"
                 className="btn btn-secondary btn-xs"
                 aria-pressed={showSource}
                 onClick={() => setShowSource((v) => !v)}
               >
                 {showSource ? 'プレビュー表示' : 'ソースを表示'}
-              </button>
+              </ShellButton>
             )}
             {(!showSource || mode === 'edit') && (
-              <div className="workspace-modes" role="group" aria-label="表示幅">
-                <button type="button" aria-pressed={viewport === 'full'} onClick={() => setViewport('full')}>
+              <AdaptiveSegments className="workspace-modes" role="group" aria-label="表示幅">
+                <AdaptiveSegment type="button" aria-pressed={viewport === 'full'} onClick={() => setViewport('full')}>
                   全幅
-                </button>
-                <button type="button" aria-pressed={viewport === 'desktop'} onClick={() => setViewport('desktop')}>
+                </AdaptiveSegment>
+                <AdaptiveSegment type="button" aria-pressed={viewport === 'desktop'} onClick={() => setViewport('desktop')}>
                   PC幅
-                </button>
-                <button type="button" aria-pressed={viewport === 'mobile'} onClick={() => setViewport('mobile')}>
+                </AdaptiveSegment>
+                <AdaptiveSegment type="button" aria-pressed={viewport === 'mobile'} onClick={() => setViewport('mobile')}>
                   モバイル幅
-                </button>
-              </div>
+                </AdaptiveSegment>
+              </AdaptiveSegments>
             )}
           </>
         }

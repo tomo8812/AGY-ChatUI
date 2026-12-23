@@ -1,3 +1,4 @@
+import { WorkspaceCard, WorkspaceLink } from '../WorkspaceChrome';
 import React, { useMemo } from 'react';
 import { buildArtifactContentUrl } from '../../../utils/viewerCache';
 import { DownloadIcon, FileIcon } from '../../Icons';
@@ -6,7 +7,7 @@ import type { WorkspaceModuleProps } from '../types';
 export function BinaryModule({ artifact }: WorkspaceModuleProps) {
   const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
   return (
-    <div className="workspace-binary-card">
+    <WorkspaceCard className="workspace-binary-card">
       <div className="workspace-binary-icon">
         <FileIcon size={36} />
       </div>
@@ -26,10 +27,10 @@ export function BinaryModule({ artifact }: WorkspaceModuleProps) {
           </>
         )}
       </dl>
-      <a className="btn btn-primary" href={downloadUrl} download={artifact.filename}>
+      <WorkspaceLink className="btn btn-primary" href={downloadUrl} data-agy-download-mime={artifact.mimeType} download={artifact.filename}>
         <DownloadIcon size={16} />
         ダウンロード
-      </a>
-    </div>
+      </WorkspaceLink>
+    </WorkspaceCard>
   );
 }

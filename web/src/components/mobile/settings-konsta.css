@@ -1,0 +1,231 @@
+
+/* Konsta owns the mobile sheet contents; native dialog still owns the top
+   layer, the keyboard/visual viewport, cancellation and focus restoration. */
+html[data-layout-mode='mobile'] .modal-card.agy-settings-sheet {
+  position: relative;
+  inset: auto;
+  border-start-start-radius: var(--radius-4xl, 2rem);
+  border-start-end-radius: var(--radius-4xl, 2rem);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  min-inline-size: 0;
+  color: var(--text-primary);
+}
+
+html[data-layout-mode='mobile'][data-keyboard-open='true'] .modal-card.agy-settings-sheet {
+  border-radius: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-layout-mode='mobile'] .modal-card.agy-settings-sheet {
+    animation: agy-settings-sheet-in 250ms cubic-bezier(.23, .67, .37, 1) both;
+  }
+}
+
+@keyframes agy-settings-sheet-in {
+  from { opacity: .55; translate: 0 24px; }
+  to { opacity: 1; translate: none; }
+}
+
+html[data-layout-mode='mobile'] .agy-settings-navbar {
+  grid-column: 1 / -1;
+  min-block-size: 56px;
+  z-index: 1;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-navbar :is(h2, h3) {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  outline: none;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-navbar button {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  color: var(--text-primary);
+}
+
+html[data-layout-mode='mobile'] .agy-settings-index {
+  margin: 6px 0 12px;
+}
+
+/* The shared Konsta build deliberately does not load Tailwind's preflight. */
+html[data-layout-mode='mobile'] .agy-settings-index > ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-index .agy-settings-list-button,
+html[data-layout-mode='mobile'] .agy-settings-catalog-row .agy-settings-list-button {
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-index .agy-settings-list-button {
+  min-block-size: 52px;
+}
+
+/* Konsta puts the chevron next to an inner w-full flex item. The text must
+   yield to that sibling at narrow widths, not push the chevron outside. */
+html[data-layout-mode='mobile'] .agy-settings-list-inner {
+  flex: 1;
+  inline-size: auto;
+  min-inline-size: 0;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-list-title > :first-child {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-list-title .truncate { display: block; }
+
+html[data-layout-mode='mobile'] .agy-settings-index .agy-settings-list-button:disabled,
+html[data-layout-mode='mobile'] .agy-settings-catalog-row .agy-settings-list-button:disabled { opacity: .55; }
+
+html[data-layout-mode='mobile'] .agy-settings-catalog-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  column-gap: 7px;
+  padding-inline-end: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+html[data-layout-mode='mobile'] .agy-settings-catalog-row > .k-list-item {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-catalog-row .agy-settings-list-button {
+  min-block-size: 48px;
+  padding-inline: 6px 9px;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-search {
+  min-block-size: 44px;
+  background: var(--bg-subtle);
+}
+
+html[data-layout-mode='mobile'] .agy-settings-search input { min-block-size: 32px; }
+
+html[data-layout-mode='mobile'] .agy-settings-konsta-toggle { flex: none; }
+
+/* Keep the native checkbox hit target over Konsta's presentation instead of
+   the stock visually hidden target. There is only one focusable control. */
+html[data-layout-mode='mobile'] .agy-settings-konsta-toggle > input[role='switch'] {
+  position: absolute;
+  inset: -8px 0;
+  z-index: 1;
+  width: 100%;
+  height: calc(100% + 16px);
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  opacity: 0;
+  cursor: inherit;
+}
+html[data-layout-mode='mobile'] .agy-settings-konsta-toggle:has(input:focus-visible),
+html[data-layout-mode='mobile'] :is(.agy-settings-navbar, .agy-settings-index, .agy-settings-catalog-row, .settings-window, .project-settings-modal) :is(button:focus-visible, .agy-settings-action:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-sheet .agy-settings-action {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-sheet .agy-settings-action[data-intent='destructive'] {
+  color: var(--danger);
+}
+
+html[data-layout-mode='mobile'] .settings-catalog [data-catalog-back] {
+  margin-block: 2px 4px;
+}
+
+html[data-layout-mode='mobile'] :is(.settings-window, .project-settings-modal) .agy-settings-segments {
+  margin-block: 8px;
+  max-width: 100%;
+}
+
+html[data-layout-mode='mobile'] .project-settings-modal > .agy-settings-segments {
+  margin-inline: 12px;
+}
+
+html[data-layout-mode='mobile'] :is(.settings-window, .project-settings-modal) .agy-settings-segment {
+  min-block-size: 44px;
+  min-inline-size: 0;
+  gap: 5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-layout-mode='mobile'] :is(.agy-settings-sheet, .agy-settings-sheet *) {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}
+
+html[data-layout-mode='mobile'] .agy-settings-toggle-track {
+  background: var(--control-rest);
+  box-shadow: inset 0 0 0 1px var(--control-outline);
+}
+
+html[data-layout-mode='mobile'] .agy-settings-toggle-track.is-on {
+  background: var(--control-active-fill);
+  box-shadow: inset 0 0 0 1px var(--control-active-edge);
+}
+
+html[data-layout-mode='mobile'] .agy-settings-toggle-thumb { background: var(--control-rest-mark); }
+html[data-layout-mode='mobile'] .agy-settings-konsta-toggle:has(input:checked) .agy-settings-toggle-thumb {
+  background: var(--control-active-mark);
+}
+
+@media (forced-colors: active) {
+  html[data-layout-mode='mobile'] .agy-settings-konsta-toggle > input[role='switch'] {
+    opacity: 1;
+    appearance: auto;
+    inset: 0;
+    margin: auto;
+    inline-size: 26px;
+    block-size: 26px;
+  }
+  html[data-layout-mode='mobile'] .agy-settings-konsta-toggle > span { visibility: hidden; }
+}
+
+/* The shared utilities intentionally omit Tailwind preflight. Remove only the
+   browser's default button chrome from the actual Konsta settings controls. */
+html[data-layout-mode='mobile'] .agy-settings-sheet :is(.agy-settings-navbar .k-button, .agy-settings-list-button, .agy-settings-action, .agy-settings-segment) {
+  appearance: none;
+  border-style: solid;
+  border-width: 0;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-sheet .agy-settings-list-button:not(:active) {
+  background-color: transparent;
+}
+
+html[data-layout-mode='mobile'] .agy-settings-sheet .agy-settings-action[data-intent='secondary'] {
+  border-width: 1px;
+  border-color: currentColor;
+}
+
+html[data-layout-mode="mobile"] .agy-settings-field {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-layout-mode="mobile"] .agy-settings-field :is(input, select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+}
+html[data-layout-mode="mobile"] .agy-settings-field :is(input, select) {
+  min-height: 44px;
+}

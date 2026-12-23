@@ -1,3 +1,5 @@
+import { ShellButton } from './mobile/MobileShell';
+import { SettingsField, SettingsAction, SettingsCatalogRow } from './mobile/SettingsChrome';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type {
@@ -475,14 +477,12 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
   const row = (item: SkillSummary) => {
     const label = item.name || item.slug;
     return (
-      <div className="catalog-item" key={`${item.origin}:${item.slug}`}>
-        <button type="button" disabled={busy} onClick={() => void openSkillDetail(item)}>
-          <span className="truncate">{label}</span>
-        </button>
-        {item.origin !== 'builtin' &&
+      <SettingsCatalogRow key={`${item.origin}:${item.slug}`} title={label} busy={busy}
+        onOpen={() => void openSkillDetail(item)}
+        control={item.origin !== 'builtin' &&
           <ToggleSwitch checked={item.enabled} label="" disabled={busy}
             ariaLabel={`スキル「${label}」を有効にする`} onChange={next => void handleToggleItem(item, next)} />}
-      </div>
+      />
     );
   };
 
@@ -499,12 +499,12 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
         setNewFileRelPath('');
         setNewFileContent('');
       }}
-      actions={<button type="button" className="btn btn-primary btn-sm" disabled={busy}
-        onClick={openNewDraft} aria-label="新規スキルを作成"><PlusIcon size={15} />作成</button>}
+      actions={<SettingsAction intent="primary" type="button" className="btn btn-primary btn-sm" disabled={busy}
+        onClick={openNewDraft} aria-label="新規スキルを作成"><PlusIcon size={15} />作成</SettingsAction>}
       list={loadingList ? <p role="status">読み込み中…</p> : listError ? (
         <div className="error-box" role="alert">
           {listError}
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshSkills()}>再読み込み</button>
+          <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshSkills()}>再読み込み</SettingsAction>
         </div>
       ) : currentList.length ? (
         <>
@@ -529,7 +529,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
               </strong>
             </div>
             <div className="row-actions">
-              {canToggleEditor && <button
+              {canToggleEditor && <ShellButton
                 type="button"
                 className={`chip-btn ${rawMode ? 'active' : ''}`}
                 onClick={() => {
@@ -554,13 +554,12 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                 {isBuiltinReadOnly
                   ? (rawMode ? '詳細表示' : 'SKILL.md 原文')
                   : (rawMode ? 'フォーム編集へ' : '直接編集')}
-              </button>}
+              </ShellButton>}
             </div>
           </div>
 
           {editorMode === 'new' && (
-            <label className="field">
-              <span>コマンド名（半角英小文字・数字・ハイフン）</span>
+            <SettingsField heading={<span>コマンド名（半角英小文字・数字・ハイフン）</span>}>
               <input
                 type="text"
                 value={slug}
@@ -568,12 +567,11 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                 placeholder="例: code-review / daily-report"
                 required
               />
-            </label>
+            </SettingsField>
           )}
 
           {rawMode ? (
-            <label className="field">
-              <span>スキル定義</span>
+            <SettingsField heading={<span>スキル定義</span>}>
               <textarea
                 rows={13}
                 className="mono-textarea"
@@ -583,11 +581,10 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                 placeholder={`---\nname: code-review\ndescription: いつ・何に使うかを記述（必須）\n---\n\n# 指示内容\nここに詳細な手順を書きます。`}
                 required={!isBuiltinReadOnly}
               />
-            </label>
+            </SettingsField>
           ) : (
             <>
-              <label className="field">
-                <span>表示名（任意）</span>
+              <SettingsField heading={<span>表示名（任意）</span>}>
                 <input
                   type="text"
                   value={name}
@@ -595,10 +592,9 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                   onChange={isBuiltinReadOnly ? undefined : (e) => setName(e.target.value)}
                   placeholder="例: コードレビュー"
                 />
-              </label>
+              </SettingsField>
 
-              <label className="field">
-                <span>説明（必須）</span>
+              <SettingsField heading={<span>説明（必須）</span>}>
                 <input
                   type="text"
                   value={description}
@@ -607,10 +603,9 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                   placeholder="例: コードやPRをレビューするときに使う"
                   required={!isBuiltinReadOnly}
                 />
-              </label>
+              </SettingsField>
 
-              <label className="field">
-                <span>指示内容</span>
+              <SettingsField heading={<span>指示内容</span>}>
                 <textarea
                   rows={8}
                   value={instructions}
@@ -618,7 +613,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                   onChange={isBuiltinReadOnly ? undefined : (e) => setInstructions(e.target.value)}
                   placeholder="従わせたいルール・手順・出力形式などを記述してください。"
                 />
-              </label>
+              </SettingsField>
 
               <ToggleSwitch
                 checked={disableModelInvocation}
@@ -644,19 +639,19 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
             <div className="row-between">
               <div>
                 {editorMode === 'edit' && (
-                  <button
+                  <SettingsAction intent="destructive"
                     type="button"
                     className="btn btn-danger-outline btn-sm"
                     disabled={busy}
                     onClick={() => void handleDeleteSkill()}
                   >
                     <TrashIcon size={14} /> 削除
-                  </button>
+                  </SettingsAction>
                 )}
               </div>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+              <SettingsAction intent="primary" type="submit" className="btn btn-primary btn-sm" disabled={busy}>
                 {busy ? '保存中...' : editorMode === 'new' ? '全員用に作成' : '変更を保存'}
-              </button>
+              </SettingsAction>
             </div>
           )}
 
@@ -677,15 +672,15 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                         <option key={f} value={f}>{f}/</option>
                       ))}
                     </select>
-                    <button
+                    <SettingsAction intent="secondary"
                       type="button"
                       className="btn btn-secondary btn-xs"
                       disabled={busy}
                       onClick={() => resourceInputRef.current?.click()}
                     >
                       <PlusIcon size={13} /> ファイル添付
-                    </button>
-                    <button
+                    </SettingsAction>
+                    <SettingsAction intent="secondary"
                       type="button"
                       className="btn btn-secondary btn-xs"
                       onClick={() => {
@@ -694,7 +689,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                       }}
                     >
                       新規テキスト
-                    </button>
+                    </SettingsAction>
                     <input
                       ref={resourceInputRef}
                       type="file"
@@ -722,21 +717,21 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                     placeholder="ファイル内容を入力..."
                   />
                   <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-                    <button
+                    <SettingsAction intent="plain"
                       type="button"
                       className="btn btn-ghost btn-xs"
                       onClick={() => setShowNewFileBox(false)}
                     >
                       キャンセル
-                    </button>
-                    <button
+                    </SettingsAction>
+                    <SettingsAction intent="primary"
                       type="button"
                       className="btn btn-primary btn-xs"
                       disabled={busy || !newFileRelPath.trim()}
                       onClick={() => void handleCreateTextResource()}
                     >
                       保存
-                    </button>
+                    </SettingsAction>
                   </div>
                 </div>
               )}
@@ -747,7 +742,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                 <div className="project-files-list">
                   {selectedDetail.resources.map((rf) => (
                     <div key={rf.relPath} className="project-file-row">
-                      <button
+                      <ShellButton
                         type="button"
                         className="skill-resource-link"
                         onClick={() => void handleReadResource(rf.relPath)}
@@ -755,16 +750,16 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                         <FileIcon size={14} />
                         <span>{rf.relPath}</span>
                         <span className="muted-xs">({rf.sizeBytes} B)</span>
-                      </button>
+                      </ShellButton>
                       {!isBuiltinReadOnly && (
-                        <button
+                        <ShellButton mobileVariant="destructive"
                           type="button"
                           className="icon-btn-sm danger"
                           title="削除"
                           onClick={() => void handleDeleteResource(rf.relPath)}
                         >
                           <TrashIcon size={13} />
-                        </button>
+                        </ShellButton>
                       )}
                     </div>
                   ))}
@@ -775,14 +770,14 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                 <div className="skill-resource-preview">
                   <div className="row-between" style={{ marginBottom: 6 }}>
                     <strong className="muted-xs">{previewResource.relPath}</strong>
-                    <button
+                    <ShellButton
                       type="button"
                       className="icon-btn-sm"
                       onClick={() => setPreviewResource(null)}
                       aria-label="閉じる"
                     >
                       <CloseIcon size={13} />
-                    </button>
+                    </ShellButton>
                   </div>
                   <pre className="cli-log-box">{previewResource.content}</pre>
                 </div>

@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React from 'react';
 import type { RegisteredUiMode } from '../../../../../shared/target-selection-registry';
 
@@ -19,7 +20,7 @@ export const TextRangeTargetControl: React.FC<TextRangeTargetControlProps> = ({
 }) => (
   <>
     {modes.map((mode) => (
-      <button
+      <ShellButton mobileVariant="secondary"
         key={mode.id}
         type="button"
         className="btn btn-secondary btn-xs shared-pin-action"
@@ -27,7 +28,7 @@ export const TextRangeTargetControl: React.FC<TextRangeTargetControlProps> = ({
         onClick={() => onSelectMode(mode)}
       >
         {mode.actionLabel ?? `${mode.label}を対象にする`}
-      </button>
+      </ShellButton>
     ))}
   </>
 );

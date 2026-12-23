@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -33,6 +34,7 @@ const lifecycle = test.extend<{ world: World }>({
 });
 
 async function showHistory(page: Page) {
+  await expect(page.locator('.header-bar')).toBeVisible();
   if (await toggleSidebar(page).isVisible() &&
       !(await history(page).evaluate((element) => element.classList.contains('open')))) {
     await toggleSidebar(page).click();
@@ -58,9 +60,7 @@ async function selectChat(page: Page, title: string) {
 async function rename(page: Page, title: string, next: string, key: 'Enter' | 'Escape' = 'Enter') {
   await showHistory(page);
   const row = chatRow(page, title);
-  // The touch drawer shows row actions persistently; pointer layouts also reveal them on hover.
-  if (!(await toggleSidebar(page).isVisible())) await row.hover();
-  await row.getByRole('button', { name: `「${title}」の名前を変更`, exact: true }).click();
+  await (await sidebarAction(page, row, title, 'rename')).click();
   const editor = history(page).locator('.chat-rename-input');
   await editor.fill(next);
   await editor.press(key);
@@ -211,7 +211,7 @@ lifecycle('[C10] composer presents slash commands, respects multiline entry, sto
 async function deleteFromHistory(page: Page, title: string, confirm: boolean) {
   await showHistory(page);
   const row = chatRow(page, title);
-  if (!(await toggleSidebar(page).isVisible())) await row.hover();
+  const remove = await sidebarAction(page, row, title, 'delete');
   const dialog = page.waitForEvent('dialog');
   await Promise.all([
     dialog.then(async (prompt) => {
@@ -220,8 +220,13 @@ async function deleteFromHistory(page: Page, title: string, confirm: boolean) {
       if (confirm) await prompt.accept();
       else await prompt.dismiss();
     }),
-    row.getByRole('button', { name: `「${title}」を削除`, exact: true }).click(),
+    remove.click(),
   ]);
+  if (!confirm) {
+    const sheet = page.getByRole('dialog', { name: `「${title}」の操作`, exact: true });
+    await sheet.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(sheet).not.toBeVisible();
+  }
 }
 
 lifecycle('[C11] cancel deletion, then confirm in one tab and re-open the unaffected chat in another', async ({ page, world }) => {

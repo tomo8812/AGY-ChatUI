@@ -1,3 +1,5 @@
+import { ShellButton } from '../../mobile/MobileShell';
+import { AdaptiveSegment, AdaptiveSegments } from '../../mobile/AdaptiveControls';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ElementTargetControl,
@@ -300,17 +302,17 @@ export function DiffModule({
         primary={
           mode === 'view' ? (
             <>
-              <div className="workspace-modes" role="group" aria-label="差分表示形式">
-                <button type="button" aria-pressed={layout === 'unified'} onClick={() => setLayout('unified')}>
+              <AdaptiveSegments className="workspace-modes" role="group" aria-label="差分表示形式">
+                <AdaptiveSegment type="button" aria-pressed={layout === 'unified'} onClick={() => setLayout('unified')}>
                   統合表示
-                </button>
-                <button type="button" aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
+                </AdaptiveSegment>
+                <AdaptiveSegment type="button" aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
                   左右比較
-                </button>
-              </div>
+                </AdaptiveSegment>
+              </AdaptiveSegments>
               {viewHunkCount > 0 && (
                 <div className="row-actions" role="group" aria-label="ハンク移動" style={{ gap: 4 }}>
-                  <button
+                  <ShellButton mobileVariant="secondary" mobileSize="small"
                     type="button"
                     className="btn btn-secondary btn-xs"
                     onClick={() => {
@@ -319,11 +321,11 @@ export function DiffModule({
                     }}
                   >
                     前のハンク
-                  </button>
+                  </ShellButton>
                   <span className="muted-xs" aria-live="polite">
                     {Math.min(viewHunkIdx + 1, viewHunkCount)} / {viewHunkCount}
                   </span>
-                  <button
+                  <ShellButton mobileVariant="secondary" mobileSize="small"
                     type="button"
                     className="btn btn-secondary btn-xs"
                     onClick={() => {
@@ -332,19 +334,19 @@ export function DiffModule({
                     }}
                   >
                     次のハンク
-                  </button>
+                  </ShellButton>
                 </div>
               )}
             </>
           ) : (
-            <button
+            <ShellButton mobileVariant="secondary" mobileSize="small"
               type="button"
               className="btn btn-secondary btn-xs"
               disabled={!resource.ready}
               onClick={() => editorRef.current?.selectAll()}
             >
               全選択
-            </button>
+            </ShellButton>
           )
         }
       />
@@ -408,7 +410,7 @@ export function DiffModule({
             <p className="muted-sm">選択可能なハンクが見つかりません。</p>
           ) : (
             hunks.map((hunk, idx) => (
-              <button
+              <ShellButton
                 key={`${hunk.filePath}:${hunk.headerLine}`}
                 type="button"
                 role="option"
@@ -420,7 +422,7 @@ export function DiffModule({
                   <strong>{hunk.filePath}</strong> <code>{hunk.hunkHeader}</code>
                 </div>
                 <pre className="workspace-diff-hunk-preview">{hunk.content.slice(0, 600)}</pre>
-              </button>
+              </ShellButton>
             ))
           )}
         </div>

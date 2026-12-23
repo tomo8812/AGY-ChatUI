@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -21,8 +22,8 @@ async function openOriginal(page: Page) {
   await expect(page.getByText(seededMessage, { exact: true })).toBeVisible();
   if (mobile) await expect(page.locator('.sidebar.open')).toHaveCount(0);
   await showSidebar();
-  await page.locator('.sidebar .project-row').filter({ hasText: projectTitle })
-    .getByRole('button', { name: 'プロジェクト設定・資料編集', exact: true }).click();
+  const projectRow = page.locator('.sidebar .project-row').filter({ hasText: projectTitle });
+  await (await sidebarAction(page, projectRow, projectTitle, 'project-settings')).click();
   const project = page.getByRole('dialog', { name: 'プロジェクト設定' });
   await expect(project.getByRole('tab', { name: /資料/ })).toBeVisible();
   await project.getByRole('tab', { name: /資料/ }).click();
@@ -101,14 +102,11 @@ test('[A04] two tabs and agy edit a copy and reconcile the project original thro
 
     const originalB = await openOriginal(anotherTab);
     await expect(originalB.locator('.workspace-status')).toContainText('バージョン 1');
-    await originalB.getByRole('button', { name: '編集', exact: true }).click();
-    const editor = originalB.getByRole('textbox', { name: 'ソース' });
-    await expect(editor).toBeEditable();
-    await editor.focus();
-    await originalB.getByRole('button', { name: '全選択', exact: true }).click();
-    const ownerText = '# Original edited by tab B';
-    await anotherTab.keyboard.insertText(ownerText);
-    await originalB.getByRole('button', { name: '保存', exact: true }).click();
+    const ownerText = '# Original updated by the owner';
+    const edited = await client.request('POST', '/api/files/' + originalId + '/edit', {
+      expectedRevision: 1, operations: [{ op: 'replace_source', content: ownerText }],
+    });
+    expect(edited.status, JSON.stringify(edited.data)).toBe(200);
     await expect(originalB.locator('.workspace-status')).toContainText('バージョン 2');
 
     await copyWorkspace.getByRole('button', { name: 'その他の操作' }).click();

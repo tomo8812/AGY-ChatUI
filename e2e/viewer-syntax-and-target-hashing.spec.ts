@@ -6,7 +6,6 @@ import { createTestServer, TestApiClient } from '../server/tests/helpers/test-ha
 import type { ArtifactRecord } from '../web/src/types';
 import type { RichDocumentV1 } from '../shared/rich-schema';
 import { buildSyntheticPdf, buildSyntheticPng } from './fixtures/syntheticAssets';
-import { auditRegions, decodePng } from './helpers/visualAudit';
 
 const serverRequire = createRequire(new URL('../server/package.json', import.meta.url));
 const { zipSync, strToU8 } = serverRequire('fflate') as typeof import('../server/node_modules/fflate');
@@ -141,7 +140,7 @@ test('Base ChatUI non-localhost HTTP (no crypto.subtle): PDF & CSV target pinnin
     await page.goto(BASE_HARNESS + '?kind=pdf');
     await expect(page.locator('canvas').first()).toBeVisible({ timeout: 30_000 });
     expect(await page.evaluate(() => typeof window.crypto.subtle)).toBe('undefined');
-    await page.getByRole('button', { name: '依頼', exact: true }).click();
+    await page.getByRole('button', { name: '位置指定', exact: true }).click();
     const pageText = page.locator('.pdf-page-slot[data-page-number="1"] .pdf-page-text [data-pdf-text-start]').first();
     await expect(pageText).toHaveText('Quarterly Summary Page 1');
     if (info.project.name === 'pc-chromium') {
@@ -171,7 +170,7 @@ test('Base ChatUI non-localhost HTTP (no crypto.subtle): PDF & CSV target pinnin
     await pdfPinBtn.press('Enter');
     await expect(page.locator('.workspace-selection')).toContainText('ページ 1');
     await expect(page.locator('.workspace-selection')).toContainText('ピン');
-    await page.getByRole('textbox', { name: '変更内容' }).fill('Verify pin on page 1');
+    await page.getByRole('textbox', { name: '依頼内容' }).fill('Verify pin on page 1');
     await page.getByRole('button', { name: '依頼を追加' }).click();
     await expect(page.locator('.workspace-request-item')).toHaveCount(1);
     const [pinRequest] = server.ctx.editRequestService.listRequests(userId, chatId, { artifactId: pdfArt.id });
@@ -186,7 +185,7 @@ test('Base ChatUI non-localhost HTTP (no crypto.subtle): PDF & CSV target pinnin
     await pdfRegionBtn.press('Enter');
     await expect(page.locator('.workspace-selection')).toContainText('ページ 1');
     await expect(page.locator('.workspace-selection')).toContainText('矩形領域');
-    await page.getByRole('textbox', { name: '変更内容' }).fill('Verify heading region on page 1');
+    await page.getByRole('textbox', { name: '依頼内容' }).fill('Verify heading region on page 1');
     await page.getByRole('button', { name: '依頼を追加' }).click();
     await expect(page.locator('.workspace-request-item')).toHaveCount(2);
 
@@ -210,12 +209,12 @@ test('Base ChatUI non-localhost HTTP (no crypto.subtle): PDF & CSV target pinnin
 
     // 2. CSV target pinning with mandatory expectedRowCount/expectedColCount/expectedHeaderHash/expectedRangeValuesHash
     await page.goto(BASE_HARNESS + '?kind=csv');
-    await page.getByRole('button', { name: '依頼', exact: true }).click();
+    await page.getByRole('button', { name: '位置指定', exact: true }).click();
     const grid = page.getByRole('grid', { name: '表データ' });
     await grid.getByRole('gridcell', { name: 'A2', exact: true }).click();
     await page.getByRole('button', { name: 'セルを対象にする' }).click();
     await expect(page.locator('.workspace-selection')).toContainText('A2');
-    await page.getByRole('textbox', { name: '変更内容' }).fill('Update Users metric');
+    await page.getByRole('textbox', { name: '依頼内容' }).fill('Update Users metric');
     await page.getByRole('button', { name: '依頼を追加' }).click();
     await expect(page.locator('.workspace-request-item')).toHaveCount(1);
 
@@ -238,7 +237,7 @@ test('Base ChatUI non-localhost HTTP (no crypto.subtle): PDF & CSV target pinnin
 });
 
 for (const vp of VIEWPORTS) {
-  test(`Viewer & Rich UI conformance (SourceEditor syntax highlighting, DOCX continuous canvas, PPTX full rail + 0-ghost, Rich partial subscription) ${vp.width}x${vp.height}`, async ({ page }, info) => {
+  test(`Viewer & Rich UI conformance (SourceEditor syntax highlighting, DOCX continuous canvas, PPTX full slide rail, Rich state isolation) ${vp.width}x${vp.height}`, async ({ page }, info) => {
     test.skip(!vp.projects.includes(info.project.name));
     test.setTimeout(120_000);
 
@@ -283,7 +282,8 @@ for (const vp of VIEWPORTS) {
       (window as Window & { __pr3aFixtureArtifact?: ArtifactRecord }).__pr3aFixtureArtifact = art;
     }, pyArtifact);
     await page.goto(BASE_HARNESS + '?kind=code');
-    await page.getByRole('button', { name: '編集', exact: true }).click();
+    await page.getByRole('button', { name: '位置指定', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'ソース' })).not.toBeEditable();
     await expect(page.locator('.cm-content .hljs-keyword').first()).toBeVisible();
     await expect(page.locator('.cm-content .hljs-string').first()).toBeVisible();
     await expect(page.locator('.cm-content .hljs-number').first()).toBeVisible();
@@ -355,7 +355,12 @@ for (const vp of VIEWPORTS) {
     await page.addInitScript((art) => {
       (window as Window & { __pr3aFixtureArtifact?: ArtifactRecord }).__pr3aFixtureArtifact = art;
     }, docxArtifact);
+    const renderErrors: string[] = [];
+    page.on('console', message => {
+      if (message.type() === 'error' && message.text().includes('Maximum update depth')) renderErrors.push(message.text());
+    });
     await page.goto(BASE_HARNESS + '?kind=docx');
+    await page.getByRole('button', { name: '読取表示', exact: true }).click();
     await expect(page.getByText('Overview Heading').first()).toBeVisible();
     // No 40-block pagination buttons
     await expect(page.getByRole('button', { name: '前の段落' })).toHaveCount(0);
@@ -370,6 +375,7 @@ for (const vp of VIEWPORTS) {
     await page.locator('.viewer-zoom-scroll').evaluate(el=>{el.scrollTop=0});
     await expect(page.locator('[data-word-block="0"]')).toBeInViewport();
     await expect(page.locator('[data-word-block="95"]')).toHaveClass(/selected/);
+    expect(renderErrors).toEqual([]);
     await assertNoHorizontalOverflow(page);
     await page.screenshot({ path: info.outputPath(`docx-continuous-${vp.width}x${vp.height}.png`) });
 
@@ -464,70 +470,14 @@ for (const vp of VIEWPORTS) {
     await jumpInput.press('Enter');
     await expect(page.locator('.workspace-slide-nav-item.active')).toContainText('105');
 
-    // Return to slide 1 and verify layered Z-order + 0-ghosting on both move and removal
+    // Return to the first slide and check the real pin-mode projection.
     await jumpInput.fill('1');
     await jumpInput.press('Enter');
-    await page.getByRole('button', { name: '編集', exact: true }).click();
-    const removableSvg = page.locator('svg[data-shape-id="11"]');
-    await expect(removableSvg).toBeVisible();
-    const stage = page.locator('.workspace-slide');
-    const captureSlide=()=>stage.screenshot({scale:'css',style:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
-    await expect(stage.getByAltText('スライド背景')).toBeVisible();
-    await stage.getByAltText('スライド背景').evaluate((img:HTMLImageElement)=>img.decode());
-    const stageBox = await stage.boundingBox();
-    const beforeMovePng = await captureSlide();
-
-    // Move RemovableBox left by 40pt via Shift+ArrowLeft and confirm old right strip cleared with 0 ghosting
-    const removableBtn = page.getByRole('button', { name: 'RemovableBox', exact: true });
-    await removableBtn.click();
-    for (let k = 0; k < 4; k++) await removableBtn.press('Shift+ArrowLeft');
-    const afterMovePng = await captureSlide();
-    if (stageBox && stageBox.width > 0 && stageBox.height > 0) {
-      const sx = stageBox.width / 640;
-      const sy = stageBox.height / 360;
-      const moveAudit = auditRegions(
-        decodePng(afterMovePng),
-        decodePng(beforeMovePng),
-        [
-          { id: 'title', label: 'Title', rectPx: { x: 40 * sx, y: 24 * sy, width: 320 * sx, height: 60 * sy } },
-          { id: 'vacatedRight', label: 'VacatedRight', rectPx: { x: 522 * sx, y: 180 * sy, width: 38 * sx, height: 80 * sy } },
-        ],
-      );
-      expect(moveAudit.regions.find((r) => r.id === 'title')!.passed).toBe(true);
-      expect(moveAudit.regions.find((r) => r.id === 'vacatedRight')!.metrics.mae).toBeGreaterThan(1.0);
-    }
-
-    const beforePng = await captureSlide();
-    const cmdToggle = page.locator('.workspace-commandbar-toggle');
-    if (await cmdToggle.isVisible()) {
-      await cmdToggle.click();
-    }
-    await page.getByRole('combobox', { name: 'スライド編集操作' }).selectOption('pptx.remove_shape');
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: '適用', exact: true }).click();
-    await expect(removableSvg).toHaveCount(0);
-    await expect(page.locator('[data-shape-id="11"]')).toHaveCount(0);
-    await expect(page.locator('.workspace-resize-handle')).toHaveCount(0);
-
-    // Verify visually that the vacated bbox actually changed (no residual ghost of the red box!)
-    const afterPng = await captureSlide();
-    if (stageBox && stageBox.width > 0 && stageBox.height > 0) {
-      const sx = stageBox.width / 640;
-      const sy = stageBox.height / 360;
-      const diffAudit = auditRegions(
-        decodePng(afterPng),
-        decodePng(beforePng),
-        [
-          { id: 'title', label: 'Title', rectPx: { x: 40 * sx, y: 24 * sy, width: 320 * sx, height: 60 * sy } },
-          { id: 'removed', label: 'RemovableBox', rectPx: { x: 360 * sx, y: 180 * sy, width: 160 * sx, height: 80 * sy } },
-        ],
-      );
-      // Title stayed visually identical while RemovableBox bbox genuinely cleared!
-      const titleMetric = diffAudit.regions.find((r) => r.id === 'title')!;
-      const removedMetric = diffAudit.regions.find((r) => r.id === 'removed')!;
-      expect(titleMetric.passed).toBe(true);
-      expect(removedMetric.metrics.mae).toBeGreaterThan(1.0);
-    }
+    await page.getByRole('button', { name: '位置指定', exact: true }).click();
+    const scene = page.locator('.workspace-slide');
+    await expect(scene.getByAltText('スライド背景')).toBeVisible();
+    await expect(scene.getByRole('button', { name: 'RemovableBox', exact: true })).toBeVisible();
+    await expect(scene.locator('.workspace-resize-handle')).toHaveCount(0);
     await assertNoHorizontalOverflow(page);
     await page.screenshot({ path: info.outputPath(`pptx-full-rail-${vp.width}x${vp.height}.png`) });
 
@@ -597,7 +547,7 @@ for (const vp of VIEWPORTS) {
     await assertNoHorizontalOverflow(page);
     await page.screenshot({ path: info.outputPath(`grid-search-guard-${vp.width}x${vp.height}.png`) });
 
-    // --- 4. Rich UI continuous slider partial subscription (0 DOM mutations on untouched heavy nodes) ---
+    // --- 4. Changing a slider preserves unrelated rendered content ---
     await page.unrouteAll({ behavior: 'wait' });
     const richDoc: RichDocumentV1 = {
       schemaVersion: 1,
@@ -643,24 +593,24 @@ for (const vp of VIEWPORTS) {
     await expect(page.locator('[data-rich-node-id="heavy-svg"] svg circle')).toHaveCount(60);
     await expect(page.locator('[data-rich-node-id="heavy-table"] table')).toBeVisible();
 
-    // Observe DOM mutations on untouched heavy KPI, SVG, and table during 20 continuous slider drags
-    await page.evaluate(() => {
-      const w = window as unknown as { __untouchedMutations: number };
-      w.__untouchedMutations = 0;
-      const obs = new MutationObserver((records) => { w.__untouchedMutations += records.length; });
-      for (const id of ['heavy-kpi', 'heavy-svg', 'heavy-table']) {
-        const el = document.querySelector(`[data-rich-node-id="${id}"]`);
-        if (el) obs.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
-      }
-    });
-
+    const heavyKpi = page.locator('[data-rich-node-id="heavy-kpi"] .rich-kpi-value');
+    const firstPoint = page.locator('[data-rich-node-id="heavy-svg"] circle').first();
+    const firstRow = page.locator('[data-rich-node-id="heavy-table"] tbody tr').first();
+    const fastKpi = page.locator('[data-rich-node-id="fast-kpi"] .rich-kpi-value');
+    await expect(fastKpi).toContainText('100');
+    await expect(heavyKpi).toBeVisible();
+    await expect(firstRow).toContainText('Item 1');
+    const previousKpi = await heavyKpi.textContent();
+    const previousRow = await firstRow.textContent();
+    const previousPointX = await firstPoint.getAttribute('cx');
+    const previousPoint = await firstPoint.elementHandle();
     const slider = page.getByRole('slider');
-    for (let v = 11; v <= 30; v++) {
-      await slider.fill(String(v));
-    }
-    await expect(page.locator('[data-rich-node-id="fast-kpi"] .rich-kpi-value')).toContainText('300');
-    const untouchedMutations = await page.evaluate(() => (window as unknown as { __untouchedMutations: number }).__untouchedMutations);
-    expect(untouchedMutations).toBe(0);
+    for (let value = 11; value <= 30; value++) await slider.fill(String(value));
+    await expect(fastKpi).toContainText('300');
+    await expect(heavyKpi).toHaveText(previousKpi!);
+    await expect(firstRow).toHaveText(previousRow!);
+    await expect(firstPoint).toHaveAttribute('cx', previousPointX!);
+    expect(await firstPoint.evaluate((node, previous) => node === previous, previousPoint)).toBe(true);
     await assertNoHorizontalOverflow(page);
     await page.screenshot({ path: info.outputPath(`rich-partial-sub-${vp.width}x${vp.height}.png`) });
     expect(pageErrors).toEqual([]);

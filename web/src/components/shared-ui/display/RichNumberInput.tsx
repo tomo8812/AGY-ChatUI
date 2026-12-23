@@ -1,3 +1,4 @@
+import {V1Action} from '../V1MobileChrome';
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import './rich-number-input.css';
 import { matchesSliderStep } from './slider-step';
@@ -107,9 +108,9 @@ export function RichNumberInput({label, value, min, max, step, unit, sliderEntry
   return <div className={`field rich-number-input${sliderEntry ? ' rich-number-slider-entry' : ''}`}>
     {!sliderEntry && <label id={`${id}-label`} htmlFor={id}>{name}</label>}
     <div className="rich-number-controls" style={controlSize}>
-      {!sliderEntry && <button type="button" className="btn btn-secondary rich-number-step" aria-label={`${name}を減らす`}
+      {!sliderEntry && <V1Action type="button" className="btn btn-secondary rich-number-step" aria-label={`${name}を減らす`}
         disabled={min === max || stepNumber(value, step, min, max, -1) === value}
-        onClick={() => applyStep(-1)}><span className="rich-number-step-face" aria-hidden="true">−</span></button>}
+        onClick={() => applyStep(-1)}><span className="rich-number-step-face" aria-hidden="true">−</span></V1Action>}
       <label className="rich-number-unit-row" htmlFor={id}>
         {sliderEntry && <span className="rich-visually-hidden">{name}</span>}
         <input id={id} ref={inputRef} type="text" role={sliderEntry ? undefined : 'spinbutton'} inputMode="decimal" autoComplete="off"
@@ -151,9 +152,9 @@ export function RichNumberInput({label, value, min, max, step, unit, sliderEntry
         />
         {unit && <span className="rich-input-unit" aria-hidden="true">{unit}</span>}
       </label>
-      {!sliderEntry && <button type="button" className="btn btn-secondary rich-number-step" aria-label={`${name}を増やす`}
+      {!sliderEntry && <V1Action type="button" className="btn btn-secondary rich-number-step" aria-label={`${name}を増やす`}
         disabled={min === max || stepNumber(value, step, min, max, 1) === value}
-        onClick={() => applyStep(1)}><span className="rich-number-step-face" aria-hidden="true">+</span></button>}
+        onClick={() => applyStep(1)}><span className="rich-number-step-face" aria-hidden="true">+</span></V1Action>}
     </div>
     {sliderEntry && <span className="rich-number-hint" id={`${id}-hint`}>{range} {amount(min)}から{amount(step)}刻みです。</span>}
     {/* Reserve the actual message's height before blur. Otherwise pressing a

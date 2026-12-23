@@ -1,5 +1,7 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { ChevronIcon, SearchIcon } from './Icons';
+import { SettingsAction, SettingsSearchFrame } from './mobile/SettingsChrome';
+import { useMobileLayout } from './mobile/MobileKonsta';
 
 interface CatalogProps {
   search: string;
@@ -21,25 +23,32 @@ export function SettingsCatalog({
   const returnTo = useRef<HTMLElement | null>(null);
   const editing = Boolean(editor);
   const lastMode = useRef(editing);
+  const mobile = useMobileLayout();
+  const focusWhenReady = useRef(false);
 
   useLayoutEffect(() => {
-    if (lastMode.current === editing) return;
-    lastMode.current = editing;
-    if (editing) {
-      container.current?.querySelector<HTMLElement>('.catalog-back')?.focus();
-    } else {
-      const node = returnTo.current;
-      if (node?.isConnected) node.focus();
-      else container.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    if (lastMode.current !== editing) {
+      lastMode.current = editing;
+      focusWhenReady.current = mobile && editing && busy;
+      if (editing) {
+        if (!focusWhenReady.current) container.current?.querySelector<HTMLElement>('[data-catalog-back]')?.focus();
+      } else {
+        const node = returnTo.current;
+        if (node?.isConnected) node.focus();
+        else container.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+      }
+    } else if (mobile && editing && !busy && focusWhenReady.current) {
+      focusWhenReady.current = false;
+      container.current?.querySelector<HTMLElement>('[data-catalog-back]')?.focus();
     }
-  }, [editing]);
+  }, [editing, busy, mobile]);
 
   return (
     <div ref={container} className="settings-catalog">
       {editing && (
-        <button type="button" className="catalog-back" aria-label="一覧に戻る" disabled={busy} onClick={onBack}>
+        <SettingsAction type="button" intent="plain" className="catalog-back" data-catalog-back aria-label="一覧に戻る" disabled={busy} onClick={onBack}>
           <ChevronIcon dir="left" size={19} /><span>一覧に戻る</span>
-        </button>
+        </SettingsAction>
       )}
       {error && <div className="error-box" role="alert">{error}</div>}
       {notice && <div className="success-box" role="status">{notice}</div>}
@@ -47,11 +56,11 @@ export function SettingsCatalog({
         if (event.target instanceof Element) returnTo.current = event.target.closest('button');
       }}>
         <div className="catalog-toolbar">
-          <label className="catalog-search">
+          <SettingsSearchFrame>
             <SearchIcon size={16} />
             <input type="search" aria-label={searchLabel} placeholder={searchLabel} value={search}
               onChange={(event) => onSearch(event.target.value)} />
-          </label>
+          </SettingsSearchFrame>
           {actions}
         </div>
         {list}

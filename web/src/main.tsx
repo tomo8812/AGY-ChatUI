@@ -1,3 +1,5 @@
+import './components/openui/dev-policy';
+import { installImageDownload } from './utils/imageSave';
 // Polyfill Promise.withResolvers for Safari < 17.4 / older iPhone iOS builds required by pdfjs-dist v5
 if (typeof (Promise as unknown as { withResolvers?: unknown }).withResolvers !== 'function') {
   (Promise as unknown as { withResolvers: unknown }).withResolvers = function <T>() {
@@ -16,10 +18,12 @@ import './styles/index.css';
 import './styles/theme.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { MobileKonstaProvider } from './components/mobile/MobileKonsta';
 import { App } from './App';
-import { initLayoutModeAndMobileZoomGuard } from './utils/layoutMode';
+import { initLayoutMode } from './utils/layoutMode';
 
-initLayoutModeAndMobileZoomGuard();
+initLayoutMode();
+installImageDownload();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
@@ -65,6 +69,6 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <MobileKonstaProvider><App /></MobileKonstaProvider>
   </React.StrictMode>
 );

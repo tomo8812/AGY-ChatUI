@@ -1,5 +1,11 @@
+import './activity.css';
+import {currentActivity, historyLabel, splitToolInput, toolIsActive} from '../utils/activityStatus.js';
+import { ComposerPane, ComposerSpinner, ComposerToolbar, ShellButton, ShellPopoverSurface } from './mobile/MobileShell';
+import { nativeImageResolver } from './openui/authorizedImage';
 import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
+import './shell-scroll.css';
+import { bindComposerSizing } from '../utils/composerSizing';
 import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { RenderBoundary } from './RenderBoundary';
@@ -142,7 +148,7 @@ interface ChatViewProps {
   onRetrySessionRestore?: () => Promise<void> | void;
   onResetChatSession?: () => Promise<void> | void;
   onDismissActionError?: () => void;
-  onSendPrompt: (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string, onTarget?: (chatId: string) => void) => Promise<void>;
+  onSendPrompt: (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string, onTarget?: (chatId: string) => void, expectedScope?: {userId:string;chatId:string}) => Promise<void>;
   pendingPrompts?: PendingPrompt[];
   onOpenPendingPromptChat?: (chatId: string) => void;
   onDismissUnavailablePrompt?: (clientMessageId: string) => void;
@@ -185,11 +191,6 @@ const EMPTY_PERMS: PendingPermissionRecord[] = [];
 const EMPTY_ARTIFACTS: ArtifactRecord[] = [];
 const EMPTY_SELECT_OPTIONS: NonNullable<ParsedSessionOptions['configOptions']>[number]['options'] = [];
 
-function toolIsActive(tool: ToolCallItem): boolean {
-  return tool.status === 'pending' || tool.status === 'in_progress' ||
-    tool.subagentState === 'running' || tool.subagentState === 'requires_action';
-}
-
 function toolIcon(kind: ToolCallItem['kind']) {
   switch (kind) {
     case 'execute': return TerminalIcon;
@@ -198,53 +199,6 @@ function toolIcon(kind: ToolCallItem['kind']) {
     case 'search': return SearchIcon;
     default: return SparklesIcon;
   }
-}
-
-function toolSummary(tools: ToolCallItem[]): string {
-  const counts = new Map<string, number>();
-  for (const tool of tools) {
-    let label: string;
-    switch (tool.kind) {
-      case 'edit': label = 'ファイル編集'; break;
-      case 'execute': label = 'コマンド'; break;
-      case 'read': label = '読み取り'; break;
-      case 'search': label = '検索'; break;
-      default: label = 'ツール実行';
-    }
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  return [...counts].map(([label, count]) => `${label} ${count}件`).join(' · ');
-}
-
-const ToolActivity: React.FC<FileLinkProps & { tools: ToolCallItem[]; onActivityToggle: TranscriptAnchor }> = ({ tools, onActivityToggle, ...fileLinks }) => {
-  const [open, setOpen] = useState(false);
-  const captureAnchor = useTranscriptAnchor(onActivityToggle);
-  const active = tools.findLast(toolIsActive);
-  const Icon = toolIcon(tools[0].kind);
-
-  return (
-    <details className="activity-tools" open={open}>
-      <summary className="activity-summary" onClick={event => {
-        event.preventDefault();
-        captureAnchor(event.currentTarget);
-        setOpen(!open);
-      }}>
-        {active ? <span className="owui-tool-spinner" aria-hidden="true" /> : <Icon size={15} />}
-        <span className="truncate" title={active?.title}>
-          {active ? `実行中 · ${active.subagentLabel || active.title}` : toolSummary(tools)}
-        </span>
-        <ChevronIcon size={13} dir="right" className="activity-chevron" />
-      </summary>
-      <ToolCallsList toolCalls={tools} onActivityToggle={onActivityToggle} {...fileLinks} />
-    </details>
-  );
-};
-
-function isSubagentTool(tc: ToolCallItem): boolean {
-  if (tc.isSubagent) return true;
-  return /subagent|invoke_subagent|define_subagent|manage_subagents|generate_image|image_gen|画像生成|サブエージェント/i.test(
-    `${tc.name ?? ''} ${tc.title ?? ''}`
-  );
 }
 
 function toolOutputStatus(tool: ToolCallItem): MessageRecord['status'] {
@@ -274,12 +228,12 @@ const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[]; onAct
     <div className="owui-tools-list">
       {toolCalls.map((tc) => {
         const isOpen = Boolean(openIds[tc.toolCallId]);
-        const subagent = isSubagentTool(tc);
+        const subagent = tc.isSubagent || Boolean(tc.subagentSessionId);
         const messageStatus = toolOutputStatus(tc);
         const isRunning = messageStatus === 'streaming';
         const Icon = toolIcon(tc.kind);
         const isFailed = tc.status === 'failed';
-        const displayTitle = tc.subagentLabel || tc.title;
+        const displayTitle = tc.subagentLabel || tc.title?.trim() || tc.name || 'ツール';
         const hasDetails =
           Boolean(tc.locations && tc.locations.length > 0) ||
           Boolean(tc.contentText) ||
@@ -294,7 +248,7 @@ const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[]; onAct
             key={tc.toolCallId}
             className={`owui-tool-item ${isRunning ? 'is-running' : ''} ${isFailed ? 'is-failed' : ''}`}
           >
-            <button
+            <ShellButton mobileClassName="agy-shell-reading-row"
               type="button"
               className="owui-tool-head"
               disabled={!hasDetails}
@@ -330,7 +284,7 @@ const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[]; onAct
               {hasDetails && (
                 <ChevronIcon size={13} dir={isOpen ? 'down' : 'right'} className="owui-disclosure-chevron" />
               )}
-            </button>
+            </ShellButton>
             {isOpen && hasDetails && (
               <div className="owui-tool-body">
                 <ToolLocations locations={tc.locations} {...fileLinks} />
@@ -394,13 +348,6 @@ function approvalChoices(options: PendingPermissionRecord['options']) {
   const reject = options.find(option => option.kind === 'reject_once');
   const always = options.find(option => option.kind === 'allow_always');
   return allow && reject && always ? [allow, reject, always] : options;
-}
-
-function splitApprovalSummary(rawInput: unknown) {
-  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) return { args: rawInput };
-  const { toolSummary, ...rest } = rawInput as Record<string, unknown>;
-  if (typeof toolSummary !== 'string' || !toolSummary.trim()) return { args: rawInput };
-  return { summary: toolSummary, args: Object.keys(rest).length ? rest : undefined };
 }
 
 function PermissionArguments({ value }: { value: unknown }) {
@@ -500,7 +447,7 @@ const PermissionCard: React.FC<{
         {perm.options.length > 0 && (
           <div className="question-options-list">
             {perm.options.map((opt) => (
-              <button
+              <ShellButton
                 key={opt.optionId}
                 type="button"
                 disabled={busy}
@@ -508,7 +455,7 @@ const PermissionCard: React.FC<{
                 onClick={() => void handleAction(opt.optionId)}
               >
                 {opt.name}
-              </button>
+              </ShellButton>
             ))}
           </div>
         )}
@@ -518,7 +465,7 @@ const PermissionCard: React.FC<{
     );
   }
 
-  const { summary, args } = splitApprovalSummary(perm.toolCall.rawInput);
+  const { summary, args } = splitToolInput(perm.toolCall.rawInput);
 
   return (
     <div className="permission-card" role="region" aria-label="ツール実行の承認待ち">
@@ -556,7 +503,7 @@ const PermissionCard: React.FC<{
           const tone = opt.kind.startsWith('reject') ? 'btn-danger-outline'
             : opt.kind === 'allow_once' ? 'btn-primary' : 'btn-secondary';
           return (
-            <button
+            <ShellButton
               key={opt.optionId}
               type="button"
               disabled={busy}
@@ -564,7 +511,7 @@ const PermissionCard: React.FC<{
               onClick={() => void handleAction(opt.optionId)}
             >
               {opt.name}
-            </button>
+            </ShellButton>
           );
         })}
       </div>}
@@ -825,30 +772,30 @@ const ElicitationCard: React.FC<{
           </div>
         )}
         <div className="question-actions">
-          <button
+          <ShellButton mobileVariant="secondary"
             type="button"
             disabled={busy}
             className="btn btn-secondary btn-sm"
             onClick={() => void submitAction('accept', null)}
           >
             同意して続行
-          </button>
-          <button
+          </ShellButton>
+          <ShellButton
             type="button"
             disabled={busy}
             className="btn btn-ghost btn-sm"
             onClick={() => void submitAction('decline')}
           >
             スキップ
-          </button>
-          <button
+          </ShellButton>
+          <ShellButton
             type="button"
             disabled={busy}
             className="btn btn-ghost btn-sm"
             onClick={() => void submitAction('cancel')}
           >
             キャンセル
-          </button>
+          </ShellButton>
         </div>
         {notice && <div className="question-notice" role="alert">{notice}</div>}
       </div>
@@ -887,7 +834,7 @@ const ElicitationCard: React.FC<{
                     {choices.map((opt) => {
                       const checked = selected === opt.value;
                       return (
-                        <button
+                        <ShellButton mobileClassName="agy-shell-reading-row"
                           key={opt.value}
                           type="button"
                           disabled={busy}
@@ -912,7 +859,7 @@ const ElicitationCard: React.FC<{
                               <span className="question-choice-desc">{opt.description}</span>
                             )}
                           </span>
-                        </button>
+                        </ShellButton>
                       );
                     })}
                   </div>
@@ -955,7 +902,7 @@ const ElicitationCard: React.FC<{
                     {choices.map((opt) => {
                       const checked = selectedArr.includes(opt.value);
                       return (
-                        <button
+                        <ShellButton mobileClassName="agy-shell-reading-row"
                           key={opt.value}
                           type="button"
                           disabled={busy}
@@ -980,7 +927,7 @@ const ElicitationCard: React.FC<{
                               <span className="question-choice-desc">{opt.description}</span>
                             )}
                           </span>
-                        </button>
+                        </ShellButton>
                       );
                     })}
                   </div>
@@ -992,7 +939,7 @@ const ElicitationCard: React.FC<{
               const checked = Boolean(formValues[key]);
               return (
                 <div key={key} className="question-field">
-                  <button
+                  <ShellButton mobileClassName="agy-shell-reading-row"
                     type="button"
                     disabled={busy}
                     role="switch"
@@ -1010,7 +957,7 @@ const ElicitationCard: React.FC<{
                       </span>
                       {desc && <span className="question-choice-desc">{desc}</span>}
                     </span>
-                  </button>
+                  </ShellButton>
                 </div>
               );
             }
@@ -1090,25 +1037,25 @@ const ElicitationCard: React.FC<{
       )}
 
       <div className="question-actions">
-        <button type="submit" disabled={busy} className="btn btn-primary btn-sm">
+        <ShellButton mobileVariant="primary" type="submit" disabled={busy} className="btn btn-primary btn-sm">
           回答を送信
-        </button>
-        <button
+        </ShellButton>
+        <ShellButton mobileVariant="secondary"
           type="button"
           disabled={busy}
           className="btn btn-secondary btn-sm"
           onClick={() => void submitAction('decline')}
         >
           スキップ
-        </button>
-        <button
+        </ShellButton>
+        <ShellButton
           type="button"
           disabled={busy}
           className="btn btn-ghost btn-sm"
           onClick={() => void submitAction('cancel')}
         >
           キャンセル
-        </button>
+        </ShellButton>
       </div>
       {notice && <div className="question-notice" role="alert">{notice}</div>}
     </form>
@@ -1135,7 +1082,6 @@ const MessageRow: React.FC<{
   onResolveError: (msg: string) => void;
   onOpenLongPressMenu: (menu: LongPressMenuState) => void;
   onActivityToggle: TranscriptAnchor;
-  holdLiveProgress: boolean;
   interactiveUi?: InteractiveUiContext;
 }> = React.memo(
   ({
@@ -1156,7 +1102,6 @@ const MessageRow: React.FC<{
     onResolveError,
     onOpenLongPressMenu,
     onActivityToggle,
-    holdLiveProgress,
     interactiveUi,
   }) => {
     const [messageCopyStatus, setMessageCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
@@ -1173,32 +1118,12 @@ const MessageRow: React.FC<{
     const suppressContextUntilRef = useRef<number>(0);
 
     const { blocks, answer, hasCurrentAnswer } = useMemo(() => getMessageActivity(msg), [msg]);
-    const isWorking = msg.status === 'streaming' && !syncNotice &&
-      (!hasCurrentAnswer || blocks.some(block => block.kind === 'tools' && block.tools.some(toolIsActive)));
-    const failedTool = blocks.some(block => block.kind === 'tools' && block.tools.some(tool => tool.status === 'failed'));
+    const current = currentActivity(blocks, msg.status, hasCurrentAnswer);
+    const activityLabel = syncNotice ? '作業の履歴' : current ?? historyLabel(msg);
     const [activityOpen, setActivityOpen] = useState(false);
     const [activityWasOpened, setActivityWasOpened] = useState(false);
     const captureActivityAnchor = useTranscriptAnchor(onActivityToggle);
 
-    const latestProgress = useMemo(() => {
-      if (msg.status !== 'streaming') return undefined;
-      type TextBlock = Exclude<(typeof blocks)[number], { kind: 'tools' }>;
-      const entry = blocks.findLast((block): block is TextBlock =>
-        block.kind === 'commentary' || (block.kind === 'thoughts' && isWorking),
-      );
-      if (!entry) return undefined;
-      // This is native progress text, not another place to mount an answer UI.
-      return splitMarkdownWithDeclarativeUi(entry.text, { isStreaming: true })
-        .every(segment => segment.kind === 'markdown') ? entry : undefined;
-    }, [blocks, isWorking, msg.status]);
-    const lastShownProgress = useRef(latestProgress);
-    // Do not remove the paragraph a history reader is looking at just because
-    // the first answer chunk (or terminal state) arrived below it.
-    const shownProgress = !activityOpen
-      ? (holdLiveProgress ? lastShownProgress.current ?? latestProgress : latestProgress)
-      : undefined;
-    useLayoutEffect(() => { lastShownProgress.current = shownProgress; }, [shownProgress]);
-    const activityLabel = syncNotice ? '作業の履歴' : isWorking ? '作業中' : '作業の履歴';
     const messageKey = getMessageKey(msg);
     const isUserMessage = msg.role === 'user';
 
@@ -1220,9 +1145,10 @@ const MessageRow: React.FC<{
     const formatAssistantCopy = useCallback((text: string) => {
       if (!interactiveUi) return text;
       const parts = splitMarkdownWithDeclarativeUi(text, { isStreaming: msg.status === 'streaming' });
-      if (parts.every(part => part.kind === 'markdown')) return text;
+      if (parts.every(part => part.kind === 'markdown')) return parts.map(part => part.text).join('');
       return parts.map(part => {
         if (part.kind === 'markdown') return part.text;
+        if (part.kind === 'component') return '\n\n［インタラクティブUI］\n\n';
         if (part.kind === 'ui') return part.chartRevisions ? '\n\n［グラフ］\n\n' : '\n\n［インタラクティブUI］\n\n';
         return '';
       }).join('').trim();
@@ -1319,7 +1245,7 @@ const MessageRow: React.FC<{
             {msg.attachments.length > 0 && (
               <div className="att-chip-row">
                 {msg.attachments.map((att) => (
-                  <button
+                  <ShellButton
                     key={att.artifactId}
                     type="button"
                     className="att-chip"
@@ -1327,7 +1253,7 @@ const MessageRow: React.FC<{
                   >
                     <FileIcon size={13} />
                     <span>{att.filename}</span>
-                  </button>
+                  </ShellButton>
                 ))}
               </div>
             )}
@@ -1369,17 +1295,16 @@ const MessageRow: React.FC<{
                 setActivityOpen(!activityOpen);
                 if (!activityOpen) setActivityWasOpened(true);
               }}>
-                {isWorking ? <span className="owui-tool-spinner" aria-hidden="true" /> : <SparklesIcon size={15} />}
-                <span>{activityLabel}{failedTool ? '（失敗した操作あり）' : ''}</span>
+                <span dir="auto">{activityLabel}</span>
                 <ChevronIcon size={13} dir="right" className="activity-chevron" />
               </summary>
               {activityWasOpened && <div className="activity-timeline">
                 {blocks.map((block) => {
                   if (block.kind === 'tools') {
                     return (
-                      <ToolActivity
+                      <ToolCallsList
                         key={block.key}
-                        tools={block.tools}
+                        toolCalls={block.tools}
                         onActivityToggle={onActivityToggle}
                         chatId={chatId}
                         onOpenArtifact={onOpenArtifact}
@@ -1388,26 +1313,18 @@ const MessageRow: React.FC<{
                     );
                   }
                   return (
-                    <div key={block.key} className={block.kind === 'thoughts' ? 'activity-thoughts' : 'activity-commentary'}>
-                      <MarkdownContent
-                        content={block.text}
-                        chatId={chatId}
-                        messageStatus={msg.status}
-                        onOpenArtifact={onOpenArtifact}
-                        onResolveError={onResolveError}
-                      />
-                    </div>
+                    <MarkdownContent
+                      key={block.key}
+                      content={block.text}
+                      chatId={chatId}
+                      messageStatus={msg.status}
+                      onOpenArtifact={onOpenArtifact}
+                      onResolveError={onResolveError}
+                    />
                   );
                 })}
               </div>}
             </details>
-          )}
-
-          {shownProgress && (
-            <div className={`activity-${shownProgress.kind} activity-current-preview`}>
-              <MarkdownContent content={shownProgress.text} chatId={chatId}
-                messageStatus={msg.status} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError} />
-            </div>
           )}
 
           {msg.sessionMessages && msg.sessionMessages.length > 0 && (
@@ -1505,7 +1422,7 @@ const MessageRow: React.FC<{
           {msgArtifacts.length > 0 && (
             <div className="artifacts-bar">
               {msgArtifacts.map((art) => (
-                <button
+                <ShellButton
                   key={art.id}
                   type="button"
                   className="artifact-pill"
@@ -1514,14 +1431,14 @@ const MessageRow: React.FC<{
                   <FileIcon size={14} />
                   <span>{art.filename}</span>
                   {art.diffPatch && <span className="diff-tag">Diff</span>}
-                </button>
+                </ShellButton>
               ))}
             </div>
           )}
 
           {answer && msg.status !== 'streaming' && msg.status !== 'queued' && (
             <div className="msg-actions">
-              <button
+              <ShellButton
                 type="button"
                 className={`msg-action-icon-btn${messageCopyStatus === 'copied' ? ' copied' : ''}`}
                 onClick={() => void copyMessage(formatAssistantCopy(answer))}
@@ -1529,7 +1446,7 @@ const MessageRow: React.FC<{
                 title={messageCopyStatus === 'copied' ? 'コピー済' : '回答をコピー'}
               >
                 {messageCopyStatus === 'copied' ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
-              </button>
+              </ShellButton>
               {copyFailure}
             </div>
           )}
@@ -1606,7 +1523,7 @@ interface ChatComposerProps {
   onRetrySessionRestore?: () => Promise<void> | void;
   onResetChatSession?: () => Promise<void> | void;
   onDismissActionError?: () => void;
-  onSendPrompt: (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string, onTarget?: (chatId: string) => void) => Promise<void>;
+  onSendPrompt: (text: string, files: AttachmentRef[], retry?: PendingPrompt, recoveryEventId?: string, onTarget?: (chatId: string) => void, expectedScope?: {userId:string;chatId:string}) => Promise<void>;
   pendingPrompts?: PendingPrompt[];
   onOpenPendingPromptChat?: (chatId: string) => void;
   onDismissUnavailablePrompt?: (clientMessageId: string) => void;
@@ -1856,24 +1773,9 @@ const ChatComposer = React.memo(
         onDraftChange?.(activeDraft || offChatDraft || sending || uploading);
       }, [draftKey, draftProjectId, inputText, stagedAttachments, sending, uploading, deletedDraftChats, onDraftChange, saveDraft]);
 
-      // Auto-resize composer textarea (bounded on compact mobile viewports so toolbar stays reachable)
+      // Auto-resize without showing scrollbars unless draft text actually overflows.
       useLayoutEffect(() => {
-        const el = textareaRef.current;
-        if (!el) return;
-        const viewport = window.visualViewport;
-        const resizeTextarea = () => {
-          const viewportHeight = viewport?.height ?? window.innerHeight;
-          const maxHeight = Math.min(180, Math.max(68, Math.floor(viewportHeight * 0.22)));
-          el.style.height = 'auto';
-          el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
-        };
-        resizeTextarea();
-        window.addEventListener('resize', resizeTextarea);
-        viewport?.addEventListener('resize', resizeTextarea);
-        return () => {
-          window.removeEventListener('resize', resizeTextarea);
-          viewport?.removeEventListener('resize', resizeTextarea);
-        };
+        if (textareaRef.current) return bindComposerSizing(textareaRef.current);
       }, [inputText]);
 
       const handleFilesSelected = useCallback(
@@ -2331,16 +2233,16 @@ const ChatComposer = React.memo(
           }}
         >
           {jumpToLatest && (
-            <button type="button" className="composer-jump-latest" onClick={jumpToLatest}>
+            <ShellButton type="button" className="composer-jump-latest" onClick={jumpToLatest}>
               <span aria-hidden="true">↓</span> 最新へ
-            </button>
+            </ShellButton>
           )}
           <div className="composer-inner" ref={composerInnerRef}>
             {stopNotice && (
               <div className="composer-notice composer-stop-state" role="status" data-stop-phase={stopNotice.phase}>
                 <span>{stopNotice.wasQueued && stopNotice.phase === 'cancelled' ? '待機を取り消しました' : STOP_FEEDBACK[stopNotice.phase]}</span>
                 {onCheckStopStatus && (stopNotice.phase === 'waiting' || stopNotice.phase === 'unknown') && (
-                  <button type="button" className="chip-btn" onClick={() => onCheckStopStatus(stopNotice.runId)}>状態を確認</button>
+                  <ShellButton type="button" className="chip-btn" onClick={() => onCheckStopStatus(stopNotice.runId)}>状態を確認</ShellButton>
                 )}
               </div>
             )}
@@ -2358,12 +2260,12 @@ const ChatComposer = React.memo(
                       <p>添付ファイル（復元できません）: {prompt.attachments.map((file) => file.filename).join('、')}</p>
                     )}
                     {prompt.text && (
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={async () => {
+                      <ShellButton type="button" className="btn btn-secondary btn-sm" onClick={async () => {
                         setUiNotice(await copyTextToClipboard(prompt.text) ? '依頼の本文をコピーしました。' : '本文を選択してコピーしてください。');
-                      }}>本文をコピー</button>
+                      }}>本文をコピー</ShellButton>
                     )}
-                    <button type="button" className="btn btn-secondary btn-sm"
-                      onClick={() => onDismissUnavailablePrompt?.(prompt.clientMessageId)}>この依頼を破棄</button>
+                    <ShellButton type="button" className="btn btn-secondary btn-sm"
+                      onClick={() => onDismissUnavailablePrompt?.(prompt.clientMessageId)}>この依頼を破棄</ShellButton>
                   </div>
                 ) : prompt.chatId === chatId ? (
                   <>
@@ -2373,28 +2275,28 @@ const ChatComposer = React.memo(
                       {prompt.attachments.map((file) => ` [${file.filename}]`).join('')}
                       {prompt.retryFailureMessage && <strong style={{ display: 'block' }}>前回の再試行: {prompt.retryFailureMessage}</strong>}
                     </span>
-                    <button type="button" className="btn btn-secondary btn-sm"
+                    <ShellButton type="button" className="btn btn-secondary btn-sm"
                       disabled={sending || uploadingHere || retryingPrompt !== null}
                       onClick={() => void retryUnconfirmedPrompt(prompt)}>
                       {retryingPrompt === prompt.clientMessageId ? '送信結果を確認中…' : '同じ依頼を再試行'}
-                    </button>
+                    </ShellButton>
                   </>
                 ) : (
-                  <button type="button" className="btn btn-secondary btn-sm"
+                  <ShellButton type="button" className="btn btn-secondary btn-sm"
                     onClick={() => onOpenPendingPromptChat?.(prompt.chatId)}>
                     送信結果を確認できないチャットを開く
-                  </button>
+                  </ShellButton>
                 )}
               </div>
             ))}
             {hasDraft && recoveryEventIdRef.current && (
               <div className="composer-notice" data-active-recovered-draft="true">
                 <span>未送信の依頼を復元しました。</span>
-                <button type="button" className="btn btn-ghost btn-sm"
+                <ShellButton type="button" className="btn btn-ghost btn-sm"
                   disabled={sending || uploading}
                   onClick={handleDiscardActiveRecovery}>
                   復元した依頼を破棄
-                </button>
+                </ShellButton>
               </div>
             )}
             {heldRecoveredDraft && (
@@ -2410,22 +2312,22 @@ const ChatComposer = React.memo(
                   。編集中の下書きとは自動合成していません。
                 </span>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', flexShrink: 0 }}>
-                  <button
+                  <ShellButton
                     type="button"
                     className="btn btn-secondary btn-sm"
                     style={{ whiteSpace: 'nowrap' }}
                     onClick={handleRestoreHeldRecoveredDraft}
                   >
                     前回の依頼を復元
-                  </button>
-                  <button
+                  </ShellButton>
+                  <ShellButton
                     type="button"
                     className="btn btn-ghost btn-sm"
                     style={{ whiteSpace: 'nowrap' }}
                     onClick={handleDiscardHeldRecoveredDraft}
                   >
                     破棄
-                  </button>
+                  </ShellButton>
                 </div>
               </div>
             )}
@@ -2437,11 +2339,11 @@ const ChatComposer = React.memo(
                   {builtinReadinessError.message}
                 </span>
                 {onRetryBuiltinReadiness && (
-                  <button type="button" className="btn btn-secondary btn-sm"
+                  <ShellButton type="button" className="btn btn-secondary btn-sm"
                     disabled={sessionRecoveryBusy || sending || uploading}
                     onClick={() => void onRetryBuiltinReadiness()}>
                     準備を再試行
-                  </button>
+                  </ShellButton>
                 )}
               </div>
             )}
@@ -2458,7 +2360,7 @@ const ChatComposer = React.memo(
                 </span>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', flexShrink: 0 }}>
                   {onRetrySessionRestore && (
-                    <button
+                    <ShellButton
                       type="button"
                       className="btn btn-secondary btn-sm"
                       style={{ whiteSpace: 'nowrap' }}
@@ -2466,10 +2368,10 @@ const ChatComposer = React.memo(
                       onClick={() => void onRetrySessionRestore()}
                     >
                       復元を再試行
-                    </button>
+                    </ShellButton>
                   )}
                   {onResetChatSession && (
-                    <button
+                    <ShellButton
                       type="button"
                       className="btn btn-primary btn-sm"
                       style={{ whiteSpace: 'nowrap' }}
@@ -2477,7 +2379,7 @@ const ChatComposer = React.memo(
                       onClick={() => void onResetChatSession()}
                     >
                       新しい会話に切り替え
-                    </button>
+                    </ShellButton>
                   )}
                 </div>
               </div>
@@ -2486,7 +2388,7 @@ const ChatComposer = React.memo(
               {activeNotice && activeNotice !== builtinReadinessError?.message && (
                 <div className={`composer-notice ${isErrorNotice ? 'is-error' : ''}`}>
                   <span>{activeNotice}</span>
-                  <button
+                  <ShellButton
                     type="button"
                     className="icon-btn-sm"
                     aria-label="通知を閉じる"
@@ -2496,7 +2398,7 @@ const ChatComposer = React.memo(
                     }}
                   >
                     <CloseIcon size={14} />
-                  </button>
+                  </ShellButton>
                 </div>
               )}
             </div>
@@ -2504,14 +2406,14 @@ const ChatComposer = React.memo(
             {closedPickerError && (
               <div className="composer-notice is-error" role="alert">
                 <span>{closedPickerError}</span>
-                <button
+                <ShellButton
                   type="button"
                   className="icon-btn-sm"
                   aria-label="モデル・思考レベルの通知を閉じる"
                   onClick={onDismissOptionChangeError}
                 >
                   <CloseIcon size={14} />
-                </button>
+                </ShellButton>
               </div>
             )}
 
@@ -2519,28 +2421,28 @@ const ChatComposer = React.memo(
               <div ref={toolPanelRef} className="slash-palette composer-add-menu" id="composer-add-menu"
                 role="group" aria-label="追加" tabIndex={-1} onKeyDown={navigateTools}
                 onPointerDown={event => event.preventDefault()}>
-                <button type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('camera')}>
+                <ShellButton type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('camera')}>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                     <path d="M8 6 9.5 3h5L16 6h3a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3Z" />
                     <circle cx="12" cy="13" r="4" />
                   </svg>
                   カメラ
-                </button>
-                <button type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('photos')}>
+                </ShellButton>
+                <ShellButton type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('photos')}>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                     <rect x="3" y="3" width="18" height="18" rx="4" />
                     <circle cx="15.5" cy="8.5" r="1.9" /><path d="m3 16 4-3.5a3 3 0 0 1 4 0l8 8" />
                   </svg>
                   写真
-                </button>
-                <button type="button" disabled={uploading} aria-label="ファイルを添付" onClick={() => pickFile('file')}>
+                </ShellButton>
+                <ShellButton type="button" disabled={uploading} aria-label="ファイルを添付" onClick={() => pickFile('file')}>
                   <PaperclipIcon size={22} />
                   ファイル
-                </button>
-                <button type="button" onClick={event => openTools('plugins', event)}>
+                </ShellButton>
+                <ShellButton type="button" onClick={event => openTools('plugins', event)}>
                   <PlugIcon size={22} />
                   プラグイン
-                </button>
+                </ShellButton>
               </div>
             )}
 
@@ -2563,7 +2465,7 @@ const ChatComposer = React.memo(
                       const label = plugin ? choice.displayName : browsingSkills ? choice.name : `/${choice.name}`;
                       const Icon = plugin ? PlugIcon : skill ? SparklesIcon : TerminalIcon;
                       return (
-                        <button key={choiceKey(choice)} type="button" role="option"
+                        <ShellButton key={choiceKey(choice)} type="button" role="option"
                           aria-label={`${kind} ${label}`} aria-selected={idx === activeChoiceIndex}
                           className={`slash-palette-item ${idx === activeChoiceIndex ? 'active' : ''}`}
                           onFocus={() => setActiveChoiceKey(choiceKey(choice))}
@@ -2573,7 +2475,7 @@ const ChatComposer = React.memo(
                           <Icon size={21} />
                           <span className="choice-name">{label}</span>
                           <span className="choice-kind">{kind}</span>
-                        </button>
+                        </ShellButton>
                       );
                     })}
                   </div>
@@ -2582,11 +2484,11 @@ const ChatComposer = React.memo(
                 {browsingSkills && catalogError && (
                   <div className="slash-palette-empty" role="status">
                     一部の候補を取得できませんでした
-                    {onRetryCatalog && <button type="button" className="btn btn-secondary btn-sm"
+                    {onRetryCatalog && <ShellButton type="button" className="btn btn-secondary btn-sm"
                       onPointerDown={keepInputFocus} onClick={() => {
                         textareaRef.current?.focus({ preventScroll: true });
                         onRetryCatalog();
-                      }}>再試行</button>}
+                      }}>再試行</ShellButton>}
                   </div>
                 )}
               </div>
@@ -2612,7 +2514,7 @@ const ChatComposer = React.memo(
                     <div key={att.artifactId} className="att-chip staged-item">
                       <FileIcon size={13} />
                       <span title={att.filename}>{att.filename}</span>
-                      <button
+                      <ShellButton
                         type="button"
                         className="icon-btn-sm"
                         onClick={() =>
@@ -2623,7 +2525,7 @@ const ChatComposer = React.memo(
                         aria-label={`${att.filename} を添付から除外`}
                       >
                         <CloseIcon size={12} />
-                      </button>
+                      </ShellButton>
                     </div>
                   ))}
                 </div>
@@ -2652,20 +2554,22 @@ const ChatComposer = React.memo(
                 disabled={uploadingHere}
               />
 
-              <div className="composer-toolbar">
+              <ComposerToolbar>
                 <div className="composer-toolbar-left">
-                  <button
-                    type="button"
-                    ref={addButtonRef}
-                    className={`composer-icon-btn ${toolPanel ? 'active' : ''}`}
-                    onPointerDown={event => event.preventDefault()}
-                    onClick={event => toolPanel ? closeTools() : openTools('add', event)}
-                    aria-label="追加"
-                    aria-expanded={Boolean(toolPanel)}
-                    aria-controls={toolPanel === 'add' ? 'composer-add-menu' : browsingSkills ? 'composer-skills-menu' : undefined}
-                  >
-                    <PlusIcon size={24} />
-                  </button>
+                  <ComposerPane>
+                    <ShellButton
+                      type="button"
+                      ref={addButtonRef}
+                      className={`composer-icon-btn ${toolPanel ? 'active' : ''}`}
+                      onPointerDown={event => event.preventDefault()}
+                      onClick={event => toolPanel ? closeTools() : openTools('add', event)}
+                      aria-label="追加"
+                      aria-expanded={Boolean(toolPanel)}
+                      aria-controls={toolPanel === 'add' ? 'composer-add-menu' : browsingSkills ? 'composer-skills-menu' : undefined}
+                    >
+                      <PlusIcon size={24} />
+                    </ShellButton>
+                  </ComposerPane>
                   {showPicker && (
                     <EffortBar
                       key={pickerScope}
@@ -2687,10 +2591,10 @@ const ChatComposer = React.memo(
                     />
                   )}
                 </div>
-                <div className="composer-toolbar-right">
+                <ComposerPane className="composer-toolbar-right">
                   {canStopRun && activeRunId && (
                     <div className="haptic-btn-shell">
-                      <button
+                      <ShellButton
                         type="button"
                         className="stop-btn"
                         onClick={() => void onCancelRun(activeRunId)}
@@ -2699,12 +2603,12 @@ const ChatComposer = React.memo(
                         aria-label={stopLabel}
                       >
                         <StopIcon size={25} />
-                      </button>
+                      </ShellButton>
                     </div>
                   )}
 
                   {!showStopOnly && (
-                    <button
+                    <ShellButton
                       type="submit"
                       className={`send-btn${isFollowupSendMode ? ' followup-btn' : ''}${modelOptionsPending ? ' is-model-loading' : ''}`}
                       disabled={!canSend}
@@ -2712,16 +2616,16 @@ const ChatComposer = React.memo(
                       aria-label={sendLabel}
                     >
                       {modelOptionsPending ? (
-                        <span className="owui-tool-spinner composer-loading" aria-hidden="true" />
+                        <ComposerSpinner loading />
                       ) : optionChangePending ? (
-                        <span className="owui-tool-spinner" aria-hidden="true" />
+                        <ComposerSpinner />
                       ) : (
                         <SendIcon size={24} />
                       )}
-                    </button>
+                    </ShellButton>
                   )}
-                </div>
-              </div>
+                </ComposerPane>
+              </ComposerToolbar>
             </form>
             <span className="composer-loading-status" role="status">
               {modelOptionsPending ? 'モデルを読み込み中' : ''}
@@ -2991,6 +2895,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     () =>
       chat?.id && userId
         ? {
+            nativeActionHost: {scope: JSON.stringify([userId,chat.id]),send:(text:string)=>onSendPrompt(text,[],undefined,undefined,undefined,{userId,chatId:chat.id}),resolveImage:nativeImageResolver(artifacts,userId,chat.id)},
             renderDocument: (document, chartRevisions) => (
               <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
                 <Suspense
@@ -3017,7 +2922,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             ),
           }
         : undefined,
-    [chat?.id, userId, artifacts, openArtifactById, onSaveUiAsArtifact, sendRichChatMessage, handleActivityToggle]
+    [chat?.id, userId, artifacts, openArtifactById, onSaveUiAsArtifact, sendRichChatMessage, onSendPrompt, handleActivityToggle]
   );
 
   const handlePromptSubmitting = useCallback(() => {
@@ -3244,14 +3149,14 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const modelOption = useMemo(
     () =>
       sessionOptions?.configOptions.find(
-        (o) => o.id === sessionOptions.modelOptionId || o.category === 'model'
+        (o) => o.id === sessionOptions.modelOptionId
       ),
     [sessionOptions]
   );
   const effortOption = useMemo(
     () =>
       sessionOptions?.configOptions.find(
-        (o) => o.id === sessionOptions.effortOptionId || o.category === 'thought_level'
+        (o) => o.id === sessionOptions.effortOptionId
       ),
     [sessionOptions]
   );
@@ -3297,7 +3202,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               プロジェクト「{project?.name}」の共有指示または資料が更新されました（現在 Ver.{chat?.projectContextVersion} → 最新 Ver.{project?.contextVersion}）。
             </span>
           </div>
-          <button
+          <ShellButton mobileVariant="secondary"
             type="button"
             className="btn btn-secondary btn-xs"
             disabled={syncingProj}
@@ -3319,7 +3224,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           >
             <RefreshIcon size={13} className={syncingProj ? 'spin' : ''} />
             <span>{syncingProj ? '更新中...' : 'このチャットを最新化'}</span>
-          </button>
+          </ShellButton>
           {projectSyncError && projectSyncError.chatId === chat?.id && (
             <span role="alert">{projectSyncError.message}</span>
           )}
@@ -3366,13 +3271,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             <div className="error-box chat-load-error" role="alert">
               <span>{chatLoadError}</span>
               {onRetryLoadChat && (
-                <button
+                <ShellButton mobileVariant="secondary"
                   type="button"
                   className="btn btn-secondary btn-xs"
                   onClick={onRetryLoadChat}
                 >
                   再読み込み
-                </button>
+                </ShellButton>
               )}
             </div>
           )}
@@ -3419,9 +3324,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 onElicitationUpdated={onElicitationUpdated}
                 onResolveError={handleResolveError}
                 onActivityToggle={handleActivityToggle}
-                holdLiveProgress={readingHistory && msg === lastMsg}
                 onOpenLongPressMenu={handleOpenLongPressMenu}
-                interactiveUi={interactiveUiContext}
+                interactiveUi={msg.role==='assistant' && msg.userId===userId && msg.chatId===chat?.id ? interactiveUiContext : undefined}
               />
             ))
           )}
@@ -3519,8 +3423,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             onContextMenu={(e) => e.preventDefault()}
           >
             <div className="msg-context-backdrop" onClick={() => setLongPressMenu(null)} />
-            <div ref={copyMenuRef} className="msg-context-menu" role="menu" aria-label="メッセージ操作">
-              <button
+            <ShellPopoverSurface ref={copyMenuRef} className="msg-context-menu" role="menu" aria-label="メッセージ操作">
+              <ShellButton
                 type="button"
                 role="menuitem"
                 className="msg-context-item"
@@ -3534,8 +3438,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               >
                 <CopyIcon size={15} />
                 <span>コピーする</span>
-              </button>
-            </div>
+              </ShellButton>
+            </ShellPopoverSurface>
           </div>,
           document.body
         )}

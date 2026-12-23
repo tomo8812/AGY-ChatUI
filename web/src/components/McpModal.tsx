@@ -1,3 +1,5 @@
+import { ShellButton, ShellLink } from './mobile/MobileShell';
+import { SettingsField, SettingsAction, SettingsCatalogRow, SettingsSegment, SettingsSegments } from './mobile/SettingsChrome';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type {
@@ -952,8 +954,7 @@ export function McpSettings() {
   const renderConnectionFields = (idPrefix: string, includeDescription: boolean) => (
     <>
       <div className="mcp-grid-2">
-        <div className="form-group">
-          <label htmlFor={`${idPrefix}-name`}>サーバー名 *</label>
+        <SettingsField explicit heading={<label htmlFor={`${idPrefix}-name`}>サーバー名 *</label>}>
           <input
             id={`${idPrefix}-name`}
             type="text"
@@ -963,10 +964,9 @@ export function McpSettings() {
             pattern="^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
             required
           />
-        </div>
+        </SettingsField>
 
-        <div className="form-group">
-          <label htmlFor={`${idPrefix}-transport`}>接続方法</label>
+        <SettingsField explicit heading={<label htmlFor={`${idPrefix}-transport`}>接続方法</label>}>
           <select
             id={`${idPrefix}-transport`}
             value={transport}
@@ -981,12 +981,11 @@ export function McpSettings() {
             <option value="sse">{TRANSPORT_LABELS.sse}</option>
             <option value="stdio">{TRANSPORT_LABELS.stdio}</option>
           </select>
-        </div>
+        </SettingsField>
       </div>
 
       {includeDescription && (
-        <div className="form-group">
-          <label htmlFor={`${idPrefix}-desc`}>メモ（任意）</label>
+        <SettingsField explicit heading={<label htmlFor={`${idPrefix}-desc`}>メモ（任意）</label>}>
           <input
             id={`${idPrefix}-desc`}
             type="text"
@@ -994,13 +993,12 @@ export function McpSettings() {
             onChange={(e) => setDescription(e.target.value)}
             placeholder="用途や補足"
           />
-        </div>
+        </SettingsField>
       )}
 
       {transport === 'stdio' ? (
         <>
-          <div className="form-group">
-            <label htmlFor={`${idPrefix}-cmd`}>コマンド *</label>
+          <SettingsField explicit heading={<label htmlFor={`${idPrefix}-cmd`}>コマンド *</label>}>
             <input
               id={`${idPrefix}-cmd`}
               type="text"
@@ -1009,10 +1007,9 @@ export function McpSettings() {
               placeholder="例: npx / uvx / node"
               required
             />
-          </div>
+          </SettingsField>
 
-          <div className="form-group">
-            <label htmlFor={`${idPrefix}-args`}>引数（1行に1つ）</label>
+          <SettingsField explicit heading={<label htmlFor={`${idPrefix}-args`}>引数（1行に1つ）</label>}>
             <textarea
               id={`${idPrefix}-args`}
               rows={3}
@@ -1020,12 +1017,12 @@ export function McpSettings() {
               onChange={(e) => setArgsText(e.target.value)}
               placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/path/to/dir'}
             />
-          </div>
+          </SettingsField>
 
           <div className="form-group">
             <div className="mcp-kv-header">
               <span className="mcp-kv-label">環境変数</span>
-              <button
+              <SettingsAction intent="secondary"
                 type="button"
                 className="btn btn-secondary btn-xs"
                 onClick={() =>
@@ -1036,7 +1033,7 @@ export function McpSettings() {
                 }
               >
                 <PlusIcon size={12} /> 追加
-              </button>
+              </SettingsAction>
             </div>
             {envRows.map((row) => (
               <div key={row.id} className="mcp-kv-row">
@@ -1066,14 +1063,14 @@ export function McpSettings() {
                   placeholder={row.keepExisting ? `設定済 (${row.maskedValue}) — 変更時のみ入力` : '値'}
                   aria-label="環境変数の値"
                 />
-                <button
+                <ShellButton
                   type="button"
                   className="icon-btn"
                   aria-label="環境変数を削除"
                   onClick={() => setEnvRows((prev) => prev.filter((r) => r.id !== row.id))}
                 >
                   <TrashIcon size={14} />
-                </button>
+                </ShellButton>
               </div>
             ))}
           </div>
@@ -1081,8 +1078,7 @@ export function McpSettings() {
       ) : (
         <>
           <div className="mcp-grid-2">
-            <div className="form-group">
-              <label htmlFor={`${idPrefix}-url`}>サーバー URL *</label>
+            <SettingsField explicit heading={<label htmlFor={`${idPrefix}-url`}>サーバー URL *</label>}>
               <input
                 id={`${idPrefix}-url`}
                 type="url"
@@ -1091,10 +1087,9 @@ export function McpSettings() {
                 placeholder="https://mcp.example.com/mcp"
                 required
               />
-            </div>
+            </SettingsField>
 
-            <div className="form-group">
-              <label htmlFor={`${idPrefix}-auth`}>認証方法</label>
+            <SettingsField explicit heading={<label htmlFor={`${idPrefix}-auth`}>認証方法</label>}>
               <select
                 id={`${idPrefix}-auth`}
                 value={authType}
@@ -1106,12 +1101,11 @@ export function McpSettings() {
                 <option value="headers">{AUTH_LABELS.headers}</option>
                 <option value="none">{AUTH_LABELS.none}</option>
               </select>
-            </div>
+            </SettingsField>
           </div>
 
           {authType === 'bearer' && (
-            <div className="form-group">
-              <label htmlFor={`${idPrefix}-bearer`}>Bearer トークン</label>
+            <SettingsField explicit heading={<label htmlFor={`${idPrefix}-bearer`}>Bearer トークン</label>}>
               <input
                 id={`${idPrefix}-bearer`}
                 type="password"
@@ -1122,13 +1116,12 @@ export function McpSettings() {
                 }}
                 placeholder={keepExistingBearer ? `設定済 (${existingBearerMask}) — 変更時のみ入力` : 'トークンを入力'}
               />
-            </div>
+            </SettingsField>
           )}
 
           {authType === 'api_key' && (
             <div className="mcp-grid-2">
-              <div className="form-group">
-                <label htmlFor={`${idPrefix}-apikey-name`}>ヘッダー名</label>
+              <SettingsField explicit heading={<label htmlFor={`${idPrefix}-apikey-name`}>ヘッダー名</label>}>
                 <input
                   id={`${idPrefix}-apikey-name`}
                   type="text"
@@ -1136,9 +1129,8 @@ export function McpSettings() {
                   onChange={(e) => setApiKeyHeaderName(e.target.value)}
                   placeholder="X-API-Key"
                 />
-              </div>
-              <div className="form-group">
-                <label htmlFor={`${idPrefix}-apikey-val`}>API キー</label>
+              </SettingsField>
+              <SettingsField explicit heading={<label htmlFor={`${idPrefix}-apikey-val`}>API キー</label>}>
                 <input
                   id={`${idPrefix}-apikey-val`}
                   type="password"
@@ -1149,7 +1141,7 @@ export function McpSettings() {
                   }}
                   placeholder={keepExistingApiKey ? `設定済 (${existingApiKeyMask}) — 変更時のみ入力` : 'API キーを入力'}
                 />
-              </div>
+              </SettingsField>
             </div>
           )}
 
@@ -1159,7 +1151,7 @@ export function McpSettings() {
                 <span className="mcp-kv-label">
                   {authType === 'headers' ? 'HTTP ヘッダー' : '追加ヘッダー（任意）'}
                 </span>
-                <button
+                <SettingsAction intent="secondary"
                   type="button"
                   className="btn btn-secondary btn-xs"
                   onClick={() =>
@@ -1170,7 +1162,7 @@ export function McpSettings() {
                   }
                 >
                   <PlusIcon size={12} /> 追加
-                </button>
+                </SettingsAction>
               </div>
               {headerRows.map((row) => (
                 <div key={row.id} className="mcp-kv-row">
@@ -1200,14 +1192,14 @@ export function McpSettings() {
                     placeholder={row.keepExisting ? `設定済 (${row.maskedValue}) — 変更時のみ入力` : '値'}
                     aria-label="HTTPヘッダー値"
                   />
-                  <button
+                  <ShellButton
                     type="button"
                     className="icon-btn"
                     aria-label="ヘッダーを削除"
                     onClick={() => setHeaderRows((prev) => prev.filter((r) => r.id !== row.id))}
                   >
                     <TrashIcon size={14} />
-                  </button>
+                  </ShellButton>
                 </div>
               ))}
             </div>
@@ -1217,8 +1209,7 @@ export function McpSettings() {
             <section className="mcp-oauth-advanced">
               <h4>OAuth クライアント（任意）</h4>
               <div className="mcp-grid-2">
-                <div className="form-group">
-                  <label htmlFor={`${idPrefix}-oauth-cid`}>Client ID</label>
+                <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-cid`}>Client ID</label>}>
                   <input
                     id={`${idPrefix}-oauth-cid`}
                     type="text"
@@ -1226,9 +1217,8 @@ export function McpSettings() {
                     onChange={(e) => setOAuthClientId(e.target.value)}
                     placeholder="自動取得"
                   />
-                </div>
-                <div className="form-group">
-                  <label htmlFor={`${idPrefix}-oauth-csec`}>Client Secret</label>
+                </SettingsField>
+                <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-csec`}>Client Secret</label>}>
                   <input
                     id={`${idPrefix}-oauth-csec`}
                     type="password"
@@ -1239,11 +1229,10 @@ export function McpSettings() {
                     }}
                     placeholder={selectedServer?.oauth?.hasClientSecret ? '設定済 — 変更時のみ入力' : '任意'}
                   />
-                </div>
+                </SettingsField>
               </div>
               <div className="mcp-grid-2">
-                <div className="form-group">
-                  <label htmlFor={`${idPrefix}-oauth-authurl`}>Authorization URL</label>
+                <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-authurl`}>Authorization URL</label>}>
                   <input
                     id={`${idPrefix}-oauth-authurl`}
                     type="url"
@@ -1251,9 +1240,8 @@ export function McpSettings() {
                     onChange={(e) => setOAuthAuthUrl(e.target.value)}
                     placeholder="自動取得"
                   />
-                </div>
-                <div className="form-group">
-                  <label htmlFor={`${idPrefix}-oauth-tokurl`}>Token URL</label>
+                </SettingsField>
+                <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-tokurl`}>Token URL</label>}>
                   <input
                     id={`${idPrefix}-oauth-tokurl`}
                     type="url"
@@ -1261,10 +1249,9 @@ export function McpSettings() {
                     onChange={(e) => setOAuthTokenUrl(e.target.value)}
                     placeholder="自動取得"
                   />
-                </div>
+                </SettingsField>
               </div>
-              <div className="form-group">
-                <label htmlFor={`${idPrefix}-oauth-scopes`}>スコープ</label>
+              <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-scopes`}>スコープ</label>}>
                 <input
                   id={`${idPrefix}-oauth-scopes`}
                   type="text"
@@ -1272,9 +1259,8 @@ export function McpSettings() {
                   onChange={(e) => setOAuthScopes(e.target.value)}
                   placeholder="例: mcp:tools"
                 />
-              </div>
-              <div className="form-group">
-                <label htmlFor={`${idPrefix}-oauth-extra`}>追加パラメータ（key=value）</label>
+              </SettingsField>
+              <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-extra`}>追加パラメータ（key=value）</label>}>
                 <textarea
                   id={`${idPrefix}-oauth-extra`}
                   rows={2}
@@ -1282,7 +1268,7 @@ export function McpSettings() {
                   onChange={(e) => setOAuthExtraParamsText(e.target.value)}
                   placeholder="resource=https://example.com"
                 />
-              </div>
+              </SettingsField>
             </section>
           )}
         </>
@@ -1313,39 +1299,34 @@ export function McpSettings() {
       error={error} notice={statusNote} busy={busy || Boolean(toolSavingName)}
       onBack={exitEditor}
       actions={<>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={openImportForm} disabled={busy}>JSON 取込</button>
-        <button type="button" className="btn btn-primary btn-sm" aria-label="サーバーを追加"
-          disabled={busy} onClick={() => openConnectScreen('http')}><PlusIcon size={15} />追加</button>
+        <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={openImportForm} disabled={busy}>JSON 取込</SettingsAction>
+        <SettingsAction intent="primary" type="button" className="btn btn-primary btn-sm" aria-label="サーバーを追加"
+          disabled={busy} onClick={() => openConnectScreen('http')}><PlusIcon size={15} />追加</SettingsAction>
       </>}
       list={loading ? <p role="status">読み込み中…</p> : listError ? (
         <div className="error-box" role="alert">
           {listError}
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadServers()}>再読み込み</button>
+          <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={() => void loadServers()}>再読み込み</SettingsAction>
         </div>
       ) : !filteredServers.length ? (
         <p className="muted-sm">{search.trim() ? '一致するサーバーはありません' : 'サーバーはありません'}</p>
       ) : filteredServers.map(srv => {
         const badge = formatServerStatusBadge(srv);
         return (
-          <div key={srv.id} className="catalog-item">
-            <button type="button" disabled={busy} aria-label={srv.name} onClick={() => {
-              const needsAuth = srv.transport !== 'stdio' && srv.authType === 'oauth' && srv.oauth?.status !== 'connected';
-              populateServerState(srv, needsAuth ? 'auth' : 'configure');
-            }}>
-              <span className="truncate">{srv.name}</span>
-              {srv.authType === 'oauth' && <span className={`mcp-badge mcp-badge-${badge.tone}`}>{badge.label}</span>}
-            </button>
-            <ToggleSwitch checked={srv.enabled} label="" disabled={busy}
-              ariaLabel={`${srv.name} を有効にする`} onChange={next => void handleToggleEnabled(srv, next)} />
-          </div>
+          <SettingsCatalogRow key={srv.id} title={srv.name} labelled busy={busy} onOpen={() => {
+            const needsAuth = srv.transport !== 'stdio' && srv.authType === 'oauth' && srv.oauth?.status !== 'connected';
+            populateServerState(srv, needsAuth ? 'auth' : 'configure');
+          }} trailing={srv.authType === 'oauth' && <span className={`mcp-badge mcp-badge-${badge.tone}`}>{badge.label}</span>}
+            control={<ToggleSwitch checked={srv.enabled} label="" disabled={busy}
+              ariaLabel={`${srv.name} を有効にする`} onChange={next => void handleToggleEnabled(srv, next)} />}
+          />
         );
       })}
       editor={viewMode === 'idle' ? null : (
         <>
           {viewMode === 'import' && (
             <form onSubmit={handleImportJson} className="mcp-form">
-              <div className="form-group">
-                <label htmlFor="mcp-import-json">JSON 設定</label>
+              <SettingsField explicit heading={<label htmlFor="mcp-import-json">JSON 設定</label>}>
                 <textarea
                   id="mcp-import-json"
                   rows={10}
@@ -1354,7 +1335,7 @@ export function McpSettings() {
                   placeholder={`{\n  "mcpServers": {\n    "linear": {\n      "url": "https://mcp.linear.app/mcp"\n    }\n  }\n}`}
                   required
                 />
-              </div>
+              </SettingsField>
 
               <ToggleSwitch
                 checked={importOverwrite}
@@ -1363,9 +1344,9 @@ export function McpSettings() {
               />
 
               <div className="row-actions mcp-form-actions" style={{ marginTop: 10 }}>
-                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                <SettingsAction intent="primary" type="submit" className="btn btn-primary btn-sm" disabled={busy}>
                   全員用に取り込む
-                </button>
+                </SettingsAction>
               </div>
             </form>
           )}
@@ -1376,13 +1357,13 @@ export function McpSettings() {
               {renderConnectionFields('mcp-connect', false)}
 
               <div className="row-actions mcp-form-actions" style={{ marginTop: 6 }}>
-                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                <SettingsAction intent="primary" type="submit" className="btn btn-primary btn-sm" disabled={busy}>
                   {busy
                     ? '処理中...'
                     : transport !== 'stdio' && authType === 'oauth'
                       ? '全員用に追加して認証へ'
                       : '全員用に追加して接続'}
-                </button>
+                </SettingsAction>
               </div>
             </form>
           )}
@@ -1417,7 +1398,7 @@ export function McpSettings() {
                 )}
 
                 <div className="row-actions" style={{ flexWrap: 'wrap' }}>
-                  <button
+                  <SettingsAction intent="primary"
                     type="button"
                     className="btn btn-primary btn-sm"
                     disabled={busy}
@@ -1427,10 +1408,10 @@ export function McpSettings() {
                     <span>
                       {selectedServer.oauth?.status === 'connected' ? '共有接続を再認証' : '共有接続を認証'}
                     </span>
-                  </button>
+                  </SettingsAction>
 
                   {oauthPendingUrl && (
-                    <a
+                    <ShellLink
                       href={oauthPendingUrl}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -1438,11 +1419,11 @@ export function McpSettings() {
                     >
                       <span>ページをもう一度開く</span>
                       <ExternalLinkIcon size={13} />
-                    </a>
+                    </ShellLink>
                   )}
 
                   {selectedServer.oauth?.status === 'connected' && (
-                    <button
+                    <SettingsAction intent="secondary"
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={busy}
@@ -1451,7 +1432,7 @@ export function McpSettings() {
                       }
                     >
                       ツール設定へ進む
-                    </button>
+                    </SettingsAction>
                   )}
                 </div>
 
@@ -1467,14 +1448,14 @@ export function McpSettings() {
                       onChange={(e) => setOAuthManualInput(e.target.value)}
                       placeholder="https://... または code を貼り付け"
                     />
-                    <button
+                    <SettingsAction intent="secondary"
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={busy || !oauthManualInput.trim()}
                       onClick={() => void handleCompleteOAuthManual()}
                     >
                       共有接続の認証を完了
-                    </button>
+                    </SettingsAction>
                   </div>
                 </div>
               </div>
@@ -1486,37 +1467,37 @@ export function McpSettings() {
                     <span className="mcp-kv-label">コールバック URL</span>
                     <div className="mcp-callback-copy">
                       <code>{callbackUrl}</code>
-                      <button type="button" className="btn btn-secondary btn-xs" onClick={copyCallbackUrl}>
+                      <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-xs" onClick={copyCallbackUrl}>
                         コピー
-                      </button>
+                      </SettingsAction>
                     </div>
                   </div>
                   {renderConnectionFields('mcp-auth-edit', false)}
                   <div className="row-actions">
-                    <button type="submit" className="btn btn-secondary btn-sm" disabled={busy}>
+                    <SettingsAction intent="secondary" type="submit" className="btn btn-secondary btn-sm" disabled={busy}>
                       共有接続を保存
-                    </button>
+                    </SettingsAction>
                   </div>
                 </form>
               </section>
 
               <div className="row-actions" style={{ justifyContent: 'space-between' }}>
-                <button
+                <SettingsAction intent="plain"
                   type="button"
                   className="btn btn-ghost btn-sm"
                   disabled={busy}
                   onClick={() => populateServerState(selectedServer, 'configure')}
                 >
                   あとで認証して設定画面へ
-                </button>
-                <button
+                </SettingsAction>
+                <SettingsAction intent="destructive"
                   type="button"
                   className="btn btn-danger-outline btn-sm"
                   disabled={busy}
                   onClick={() => void handleDelete()}
                 >
                   削除
-                </button>
+                </SettingsAction>
               </div>
             </div>
           )}
@@ -1548,46 +1529,46 @@ export function McpSettings() {
                 </div>
               </div>
 
-              <div className="segmented-tabs" role="group" aria-label="MCP の設定">
-                <button type="button" aria-pressed={connectionTab === 'tools'}
+              <SettingsSegments className="segmented-tabs" role="group" aria-label="MCP の設定">
+                <SettingsSegment type="button" active={connectionTab === 'tools'} aria-pressed={connectionTab === 'tools'}
                   className={connectionTab === 'tools' ? 'seg-btn active' : 'seg-btn'}
-                  onClick={() => setConnectionTab('tools')}>ツール</button>
-                <button type="button" aria-pressed={connectionTab === 'connection'}
+                  onClick={() => setConnectionTab('tools')}>ツール</SettingsSegment>
+                <SettingsSegment type="button" active={connectionTab === 'connection'} aria-pressed={connectionTab === 'connection'}
                   className={connectionTab === 'connection' ? 'seg-btn active' : 'seg-btn'}
-                  onClick={() => setConnectionTab('connection')}>接続・認証</button>
-              </div>
+                  onClick={() => setConnectionTab('connection')}>接続・認証</SettingsSegment>
+              </SettingsSegments>
               <div className="row-actions mcp-config-toolbar">
-                <button
+                <SettingsAction intent="secondary"
                   type="button"
                   className="btn btn-secondary btn-xs"
                   disabled={busy}
                   onClick={() => void handleTestAndRefreshTools()}
                 >
                   <RefreshIcon size={13} /> ツール一覧を更新
-                </button>
+                </SettingsAction>
                 {selectedServer.transport !== 'stdio' && selectedServer.authType === 'oauth' && (
                   <>
-                    <button
+                    <SettingsAction intent="secondary"
                       type="button"
                       className="btn btn-secondary btn-xs"
                       disabled={busy}
                       onClick={() => populateServerState(selectedServer, 'auth')}
                     >
                       {selectedServer.oauth?.status === 'connected' ? '再認証' : '認証する'}
-                    </button>
+                    </SettingsAction>
                     {selectedServer.oauth?.status === 'connected' && (
-                      <button
+                      <SettingsAction intent="destructive"
                         type="button"
                         className="btn btn-danger-outline btn-xs"
                         disabled={busy}
                         onClick={() => void handleDisconnectOAuth()}
                       >
                         認証解除
-                      </button>
+                      </SettingsAction>
                     )}
                   </>
                 )}
-                <button
+                <SettingsAction intent="destructive"
                   type="button"
                   className="btn btn-danger-outline btn-xs"
                   style={{ marginLeft: 'auto' }}
@@ -1595,14 +1576,14 @@ export function McpSettings() {
                   onClick={() => void handleDelete()}
                 >
                   <TrashIcon size={13} /> 削除
-                </button>
+                </SettingsAction>
               </div>
 
               {testResult && !testResult.ok && (
                 <div className="error-box" role="alert">
                   <div>{testResult.message}</div>
                   {testResult.status === 'oauth_required' && selectedServer.authType !== 'oauth' && (
-                    <button
+                    <SettingsAction intent="secondary"
                       type="button"
                       className="btn btn-secondary btn-xs"
                       style={{ marginTop: 8 }}
@@ -1623,7 +1604,7 @@ export function McpSettings() {
                       }}
                     >
                       OAuth 認証に切り替える
-                    </button>
+                    </SettingsAction>
                   )}
                 </div>
               )}
@@ -1643,24 +1624,24 @@ export function McpSettings() {
                   {mergedTools.length > 0 && (
                     <div className="row-actions">
                       {enabledToolsCount < mergedTools.length && (
-                        <button
+                        <SettingsAction intent="secondary"
                           type="button"
                           className="btn btn-secondary btn-xs"
                           disabled={toolSavingName !== null}
                           onClick={handleEnableAllTools}
                         >
                           すべて有効
-                        </button>
+                        </SettingsAction>
                       )}
                       {effectiveAlwaysCount > 0 && (
-                        <button
+                        <SettingsAction intent="secondary"
                           type="button"
                           className="btn btn-secondary btn-xs"
                           disabled={toolSavingName !== null}
                           onClick={handleResetAllToAsk}
                         >
                           すべて確認に戻す
-                        </button>
+                        </SettingsAction>
                       )}
                     </div>
                   )}
@@ -1696,30 +1677,30 @@ export function McpSettings() {
                             </div>
 
                             {toolEnabled ? (
-                              <div
+                              <SettingsSegments
                                 className="mcp-policy-segmented"
                                 role="group"
                                 aria-label={`${tool.name} の許可設定`}
                               >
-                                <button
-                                  type="button"
+                                <SettingsSegment
+                                  type="button" active={!isAlways}
                                   className={`mcp-policy-btn ${!isAlways ? 'active' : ''}`}
                                   aria-pressed={!isAlways}
                                   disabled={isSavingThis}
                                   onClick={() => handleSetToolPolicy(tool.name, 'ask')}
                                 >
                                   確認
-                                </button>
-                                <button
-                                  type="button"
+                                </SettingsSegment>
+                                <SettingsSegment
+                                  type="button" active={isAlways}
                                   className={`mcp-policy-btn is-always ${isAlways ? 'active' : ''}`}
                                   aria-pressed={isAlways}
                                   disabled={isSavingThis}
                                   onClick={() => handleSetToolPolicy(tool.name, 'always')}
                                 >
                                   常に許可
-                                </button>
-                              </div>
+                                </SettingsSegment>
+                              </SettingsSegments>
                             ) : (
                               <span className="mcp-tool-disabled-pill">無効</span>
                             )}
@@ -1745,23 +1726,23 @@ export function McpSettings() {
                       placeholder="ツール名（カンマ区切りで複数可）"
                       aria-label="追加するツール名"
                     />
-                    <button
+                    <SettingsAction intent="secondary"
                       type="button"
                       className="btn btn-secondary btn-xs"
                       disabled={!toolInputDraft.trim() || toolSavingName !== null}
                       onClick={handleAddManualTools}
                     >
                       追加
-                    </button>
+                    </SettingsAction>
                   </div>
               </section>
               ) : (
                 <form onSubmit={handleSaveConnectionSettings} className="mcp-settings-edit-form">
                   {renderConnectionFields('mcp-edit', true)}
                   <div className="row-actions mcp-form-actions" style={{ marginTop: 6 }}>
-                    <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                    <SettingsAction intent="primary" type="submit" className="btn btn-primary btn-sm" disabled={busy}>
                       {busy ? '保存中...' : '共有接続を保存'}
-                    </button>
+                    </SettingsAction>
                   </div>
                 </form>
               )}

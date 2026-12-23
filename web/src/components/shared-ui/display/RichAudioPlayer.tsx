@@ -1,3 +1,4 @@
+import {V1Action} from '../V1MobileChrome';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import './rich-audio-player.css';
 
@@ -132,18 +133,18 @@ function AudioSource({ src, label }: RichAudioPlayerProps) {
         </svg>
         <span>{title}</span>
       </span>
-      <button ref={mode} type="button" onClick={() => setNative(value => !value)}
+      <V1Action ref={mode} type="button" onClick={() => setNative(value => !value)}
         className="rich-audio-mode" aria-expanded={native} aria-controls={mediaId}
         aria-label={native ? '通常表示に戻す' : '標準プレーヤー'}>
         {native ? '通常' : '標準'}
-      </button>
+      </V1Action>
     </div>
     {!native && <div className="rich-audio-custom">
-      <button type="button" className="rich-audio-play" aria-label={playing ? '一時停止' : '再生'} onClick={togglePlayback}>
+      <V1Action type="button" className="rich-audio-play" aria-label={playing ? '一時停止' : '再生'} onClick={togglePlayback}>
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           {playing ? <path d="M6.5 4.5h4v15h-4zm7 0h4v15h-4z" /> : <path d="M8 5.2v13.6l11-6.8z" />}
         </svg>
-      </button>
+      </V1Action>
       <div className="rich-audio-timeline">
         <div className="rich-audio-times" aria-hidden="true">
           <span>{timeLabel(displayTime)}</span>

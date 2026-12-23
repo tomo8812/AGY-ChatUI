@@ -34,6 +34,7 @@ export interface AgyLoginFlowState {
 }
 
 export interface AcpSelectOption {
+  group?: { id: string; name: string };
   value: string;
   name: string;
   description?: string | null;
@@ -78,6 +79,7 @@ export interface ChatRecord {
   projectId: string | null;
   title: string;
   searchSnippet?: string;
+  latestUserPrompt?: string; // Scoped project listing only; transport-bounded user text prefix.
   workspaceDir: string;
   acpSessionId: string | null;
   modelId: string | null;
@@ -167,7 +169,7 @@ export type PreviewKind =
   | 'binary';
 
 export type MessageActivity =
-  | { kind: 'content'; offset: number }
+  | { kind: 'content'; offset: number; startedAt?: number }
   | { kind: 'thoughts'; offset: number }
   | { kind: 'tool'; toolCallId: string }
   | { kind: 'answer_end' };

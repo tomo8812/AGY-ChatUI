@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React from 'react';
 
 export interface SelectableElementOption {
@@ -50,14 +51,14 @@ export const ElementTargetControl: React.FC<ElementTargetControlProps> = ({
           ))}
         </select>
       )}
-      <button
+      <ShellButton mobileVariant="secondary"
         type="button"
         className="btn btn-secondary btn-xs shared-pin-action"
         disabled={actionDisabled || (hasPicker && !selectedId)}
         onClick={onConfirm}
       >
         {actionLabel}
-      </button>
+      </ShellButton>
     </>
   );
 };

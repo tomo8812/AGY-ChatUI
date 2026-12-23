@@ -1,0 +1,19 @@
+#main-sidebar .sidebar-row-tools { display:none; flex:none; align-items:center; gap:2px; }
+/* A mouse click selects a chat and normally leaves its button focused. Plain
+   focus must not pin the hover tools to the selected chat. Keyboard focus and
+   the actual open menu's anchor remain operable, independent of selection. */
+#main-sidebar .sidebar-row-tools[data-menu-open="true"],
+#main-sidebar :is(.chat-item,.project-row):is(:hover,[data-keyboard-active="true"]) > .sidebar-row-tools {display:inline-flex;}
+#main-sidebar .sidebar-row-tools button {color:var(--text-secondary);inline-size:28px;block-size:28px;min-inline-size:28px;padding:0;display:grid;place-items:center;}
+#main-sidebar .sidebar-row-tools button:is(:hover,:focus-visible) {background:var(--bg-hover);color:var(--text-primary);}
+#main-sidebar .sidebar-row-tools button[aria-pressed="true"] {color:var(--text-primary);}
+.mobile-row-action-dialog {position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:none;background:transparent;color:inherit;}
+.mobile-row-action-dialog::backdrop {background:rgb(0 0 0 / .42);}
+.mobile-row-action-dialog .mobile-row-menu button:focus-visible {outline:2px solid var(--focus-ring);outline-offset:-4px;}
+.mobile-row-action-dialog .mobile-row-menu .mobile-row-delete {color:var(--danger);}
+
+/* Konsta still renders the action list; one common geometry owner positions
+   the panel on both platforms using the visible viewport, not the dialog box. */
+.sidebar-anchored-panel {box-sizing:border-box;position:fixed;width:245px;padding:6px;border:1px solid var(--border);border-radius:20px;background:var(--bg-surface);color:var(--text-primary);box-shadow:0 10px 40px #0002;}
+.sidebar-anchored-panel ul {list-style:none;padding:0;margin:0;}
+.sidebar-anchored-panel button {width:100%;min-height:44px;text-align:start;color:inherit;font:inherit;}

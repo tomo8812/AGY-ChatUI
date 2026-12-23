@@ -59,6 +59,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
     test(`${vp.name}: chat, viewers, content-only zoom, pan, and modals`, async ({ page }, testInfo) => {
       test.skip(testInfo.project.name !== vp.project, `Viewport ${vp.name} runs on ${vp.project}`);
 
+      await page.emulateMedia({ reducedMotion: 'reduce' });
       const isIphoneProject = vp.isIphone;
       const vpLabel = `${vp.name} (${testInfo.project.name})`;
       await installMockApi(page, { authenticated: true });
@@ -67,27 +68,15 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
 
       // 1. Platform-specific normal-screen zoom policy
       const viewportMeta = await page.locator('meta[name="viewport"]').getAttribute('content');
-      if (isIphoneProject) {
-        // Mobile (iPhone Safari / PWA): normal screen locks page pinch zoom
-        expect(viewportMeta, `[${vpLabel}] mobile viewport meta must lock zoom`).toContain('user-scalable=no');
-        expect(viewportMeta, `[${vpLabel}] mobile viewport meta must lock maximum-scale=1.0`).toContain(
-          'maximum-scale=1.0'
-        );
-      } else {
-        // PC: browser standard zoom is NEVER restricted
-        expect(viewportMeta, `[${vpLabel}] PC viewport meta must not forbid user zoom`).not.toContain(
-          'user-scalable=no'
-        );
-        expect(viewportMeta, `[${vpLabel}] PC viewport meta must not lock maximum-scale=1`).not.toMatch(
-          /maximum-scale=1(\.0)?(\b|,)/
-        );
-      }
+      // Normal app surfaces on both platforms allow browser magnification.
+      expect(viewportMeta).not.toMatch(/user-scalable=no|maximum-scale=1(?:\.0)?(?:\b|,)/);
+      expect(viewportMeta).toContain('width=device-width');
 
       // 2. Chat screen initial layout audit & absence of obsolete custom chat text zoom
       await assertNoLayoutViolations(page, { screen: 'chat-initial', viewport: vpLabel });
       await expect(page.locator('.chat-zoom-pill')).toHaveCount(0);
 
-      // 3. Verify normal-screen zoom behavior (blocked on mobile, native pass-through on PC)
+      // 3. Verify normal-screen zoom behavior (native pass-through on mobile and PC)
       const chromeBeforeNormalZoom = await snapshotUiChrome(page, APP_CHROME_SELECTORS);
       const fontSizeBefore = await page
         .locator('.md-body')
@@ -95,7 +84,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
         .evaluate((el) => parseFloat(window.getComputedStyle(el).fontSize));
 
       if (isIphoneProject) {
-        // Two-finger pinch & Safari gesturestart on normal UI must be prevented
+        // Two-finger pinch & Safari gesturestart on normal UI must reach the browser
         const normalPinchResults = await page.evaluate(() => {
           const checkTarget = (selector: string) => {
             const target = document.querySelector(selector);
@@ -156,8 +145,8 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
 
         for (const res of normalPinchResults) {
           expect(res.found, `[${vpLabel}] ${res.selector} must exist`).toBe(true);
-          expect(res.pinchPrevented, `[${vpLabel}] 2-finger pinch on ${res.selector} must be prevented`).toBe(true);
-          expect(res.gesturePrevented, `[${vpLabel}] gesturestart on ${res.selector} must be prevented`).toBe(true);
+          expect(res.pinchPrevented, `[${vpLabel}] 2-finger pinch on ${res.selector} must not be prevented`).toBe(false);
+          expect(res.gesturePrevented, `[${vpLabel}] gesturestart on ${res.selector} must not be prevented`).toBe(false);
           expect(
             res.singleTouchPrevented,
             `[${vpLabel}] single-finger touch on ${res.selector} must NOT be prevented`
@@ -765,7 +754,7 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
     await cdp.detach();
   });
 
-  test('document viewer shrink geometry (50%/20%), text selection + pan coexistence, and no-op boundary zoom', async ({
+  test('document viewer fits without overflow and preserves text selection and pan when zoomed', async ({
     page,
   }, testInfo) => {
     test.skip(testInfo.project.name !== 'pc-chromium', 'Runs on pc-chromium');
@@ -781,56 +770,20 @@ test.describe('UI Layout & Content-Only Zoom Verification', () => {
     const scroll = page.locator('.viewer-zoom-scroll');
     const stage = page.locator('.viewer-zoom-stage');
 
-    // 1. Shrink down to ~50% (3 clicks of −: 100 -> 80 -> 64 -> 51) and verify stage width & zero phantom overflow
-    const zoomOutBtn = page.locator('.viewer-zoom-toolbar button[aria-label="縮小"]');
-    const zoomInBtn = page.locator('.viewer-zoom-toolbar button[aria-label="拡大"]');
-    for (let i = 0; i < 3; i += 1) {
-      await zoomOutBtn.click();
-    }
-    const shrunk50 = await page.evaluate(() => {
-      const sc = document.querySelector('.viewer-zoom-scroll') as HTMLElement;
-      const st = document.querySelector('.viewer-zoom-stage') as HTMLElement;
-      return {
-        scale: Number(sc.dataset.zoomScale),
-        clientW: sc.clientWidth,
-        scrollW: sc.scrollWidth,
-        stageW: st.getBoundingClientRect().width,
-      };
-    });
-    expect(shrunk50.scale).toBeLessThanOrEqual(55);
-    expect(shrunk50.stageW).toBeLessThanOrEqual(shrunk50.clientW * 0.58);
-    expect(shrunk50.scrollW, 'Shrunk 50% view must have zero phantom horizontal scroll overflow').toBeLessThanOrEqual(
-      shrunk50.clientW + 2
-    );
-
-    // Continue shrinking to min scale (20%)
-    for (let i = 0; i < 6; i += 1) {
-      await zoomOutBtn.click();
-    }
-    const shrunk20 = await page.evaluate(() => {
-      const sc = document.querySelector('.viewer-zoom-scroll') as HTMLElement;
-      const st = document.querySelector('.viewer-zoom-stage') as HTMLElement;
-      return {
-        scale: Number(sc.dataset.zoomScale),
-        clientW: sc.clientWidth,
-        scrollW: sc.scrollWidth,
-        stageW: st.getBoundingClientRect().width,
-      };
-    });
-    expect(shrunk20.scale).toBe(20);
-    expect(shrunk20.stageW).toBeLessThanOrEqual(shrunk20.clientW * 0.25);
-    expect(shrunk20.scrollW, 'Shrunk 20% view must have zero phantom horizontal scroll overflow').toBeLessThanOrEqual(
-      shrunk20.clientW + 2
-    );
-
-    // Extra no-op clicks at min boundary must not throw or corrupt scroll/stage
-    await zoomOutBtn.click();
-    await zoomOutBtn.click();
-    expect(await scroll.getAttribute('data-zoom-scale')).toBe('20');
-
-    // Reset and zoom IN to ~200%
-    await page.locator('.viewer-zoom-toolbar button', { hasText: '画面に合わせる' }).click();
+    const zoomOutBtn = page.getByRole('button', { name: '縮小', exact: true });
+    const zoomInBtn = page.getByRole('button', { name: '拡大', exact: true });
     await expect(scroll).toHaveAttribute('data-zoom-scale', '100');
+    await zoomOutBtn.click();
+    await expect(scroll).toHaveAttribute('data-zoom-scale', '100');
+    await expect.poll(() => scroll.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(2);
+
+    await zoomInBtn.click();
+    await expect.poll(async () => Number(await scroll.getAttribute('data-zoom-scale'))).toBeGreaterThan(100);
+    await zoomOutBtn.click();
+    await expect(scroll).toHaveAttribute('data-zoom-scale', '100');
+    await zoomOutBtn.click();
+    await expect(scroll).toHaveAttribute('data-zoom-scale', '100');
+
     for (let i = 0; i < 3; i += 1) {
       await zoomInBtn.click();
     }

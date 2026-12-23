@@ -1,3 +1,5 @@
+import {WordPages} from '../WordPages';
+import { ShellButton } from '../../mobile/MobileShell';
 import {
   ElementTargetControl,
   PinModeToolbar,
@@ -110,7 +112,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     assertRevision(artifact,data);
     return data;
   });
-  const useHtml=mode==='view'&&!!capabilities&&!capabilities.directEditUiSupported&&!canRender;
+  const useHtml=reading==='text'&&mode==='view'&&!!capabilities&&!capabilities.directEditUiSupported&&!canRender;
   // Keep the same query scope while the same document is revised. The HTML
   // fetch is pinned to its revision and does not depend on the range response.
   const html=useRevisionResource(artifact,'docx:html:'+useHtml,async signal=>{
@@ -158,12 +160,12 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     setLoaded(previous=>{
       const chunks=new Map(previous.revisionKey===revisionKey?previous.chunks:undefined);
       for(const index of chunks.keys())if(!displayed||!retained.has(index)||index>=totalChunks)chunks.delete(index);
-      return {revisionKey,chunks};
+      return previous.revisionKey===revisionKey&&chunks.size===previous.chunks.size ? previous : {revisionKey,chunks};
     });
     setChunkErrors(previous=>{
       const errors=new Map(previous.revisionKey===revisionKey?previous.errors:undefined);
       for(const index of errors.keys())if(!displayed||!retained.has(index)||index>=totalChunks)errors.delete(index);
-      return {revisionKey,errors};
+      return previous.revisionKey===revisionKey&&errors.size===previous.errors.size ? previous : {revisionKey,errors};
     });
     if(!displayed||!resource.ready)return;
     const currentArtifact=latest.current.artifact;
@@ -171,6 +173,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       if(index<=0||index>=totalChunks||current.has(index)||activeChunkErrors?.has(index))continue;
       const publish=(blocks:WordBlock[])=>{
         setLoaded(previous=>{
+          if(previous.revisionKey===revisionKey&&previous.chunks.get(index)===blocks)return previous;
           const chunks=new Map(previous.revisionKey===revisionKey?previous.chunks:undefined);
           chunks.set(index,blocks);
           return {revisionKey,chunks};
@@ -287,8 +290,8 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   const primary=<>
     {mode==='view'&&blockCount>0&&<span className="muted-xs">全 {blockCount} ブロック</span>}
     {mode==='edit'&&<>
-      <button type="button" className="btn btn-secondary btn-xs" disabled={locked||!editableSelection} onMouseDown={e=>e.preventDefault()} onClick={()=>{const ed=activeEditor.current;if(ed&&!ed.isDestroyed&&ed.isEditable)ed.chain().focus().selectAll().run()}}>段落全選択</button>
-      {([['bold','太字'],['italic','斜体'],['underline','下線']] as const).map(([mark,label])=><button key={mark} type="button" className="btn btn-secondary btn-xs" disabled={locked||!editableSelection} onMouseDown={e=>e.preventDefault()} onClick={()=>{const ed=activeEditor.current;if(ed&&!ed.isDestroyed&&ed.isEditable)ed.chain().focus().toggleMark(mark).run()}}>{label}</button>)}
+      <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={locked||!editableSelection} onMouseDown={e=>e.preventDefault()} onClick={()=>{const ed=activeEditor.current;if(ed&&!ed.isDestroyed&&ed.isEditable)ed.chain().focus().selectAll().run()}}>段落全選択</ShellButton>
+      {([['bold','太字'],['italic','斜体'],['underline','下線']] as const).map(([mark,label])=><ShellButton mobileVariant="secondary" mobileSize="small" key={mark} type="button" className="btn btn-secondary btn-xs" disabled={locked||!editableSelection} onMouseDown={e=>e.preventDefault()} onClick={()=>{const ed=activeEditor.current;if(ed&&!ed.isDestroyed&&ed.isEditable)ed.chain().focus().toggleMark(mark).run()}}>{label}</ShellButton>)}
     </>}
     {mode==='pin'&&pin.activeMode&&(
       <PinModeToolbar
@@ -307,8 +310,8 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     )}
   </>;
 
-  const outlineButton=<button type="button" className="btn btn-secondary btn-xs" aria-expanded={outlineOpen}
-    onClick={()=>setOutlineOpen(open=>!open)}>見出し一覧</button>;
+  const outlineButton=<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" aria-expanded={outlineOpen}
+    onClick={()=>setOutlineOpen(open=>!open)}>見出し一覧</ShellButton>;
   const secondary=mode==='edit'?<>
     {outlineButton}
     <select aria-label="見出しレベル" disabled={!editableSelection||!can('docx.set_paragraph_style')}
@@ -327,9 +330,9 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       <option value="lowerLetter">英小文字リスト</option>
       <option value="upperRoman">ローマ数字リスト</option>
     </select>
-    <button type="button" className="btn btn-secondary btn-xs" disabled={!can('docx.add_paragraph')} onClick={()=>stage(additionKey('new-paragraph'),{op:'docx.add_paragraph',text:''},'段落を追加')}>段落を追加</button>
-    <button type="button" className="btn btn-secondary btn-xs" disabled={!can('docx.add_table')} onClick={()=>stage(additionKey('new-table'),{op:'docx.add_table',rows:[['',''],['','']]},'表を追加')}>表を追加</button>
-    <button type="button" className="btn btn-secondary btn-xs" disabled={!block?.editableText||!can('docx.add_image')} onClick={()=>imageInput.current?.click()}>画像を追加</button>
+    <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!can('docx.add_paragraph')} onClick={()=>stage(additionKey('new-paragraph'),{op:'docx.add_paragraph',text:''},'段落を追加')}>段落を追加</ShellButton>
+    <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!can('docx.add_table')} onClick={()=>stage(additionKey('new-table'),{op:'docx.add_table',rows:[['',''],['','']]},'表を追加')}>表を追加</ShellButton>
+    <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!block?.editableText||!can('docx.add_image')} onClick={()=>imageInput.current?.click()}>画像を追加</ShellButton>
     <input ref={imageInput} type="file" hidden accept="image/png,image/jpeg" aria-label="画像ファイル" onChange={e=>{
       const file=e.target.files?.[0],index=block?.blockIndex,revision=artifact.revision;
       e.target.value='';
@@ -364,10 +367,10 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     if(resource.ready&&typeof index==='number'&&index>=0&&index<blockCount)revealBlock(index);
   },[jumpTarget,resource.ready,blockCount]);
   const outline=outlineOpen&&<nav className="workspace-source-outline" aria-label="文書の見出し">
-    {resource.data?.headings?.length?resource.data.headings.map(heading=><button type="button" key={heading.blockIndex}
+    {resource.data?.headings?.length?resource.data.headings.map(heading=><ShellButton type="button" key={heading.blockIndex}
       style={{paddingInlineStart:heading.level*8}} onClick={()=>{
         revealBlock(heading.blockIndex);setOutlineOpen(false);
-      }}>{heading.text}</button>):<span className="muted-xs">見出しがありません。</span>}
+      }}>{heading.text}</ShellButton>):<span className="muted-xs">見出しがありません。</span>}
   </nav>;
 
   const downloadUrl=buildArtifactContentUrl(artifact,{download:true});
@@ -375,14 +378,19 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   const htmlRefreshing=useHtml&&html.loading&&html.data!==null&&!resource.error&&!html.error;
   if(useHtml)return <UnifiedViewerZoomShell resetKey={artifact.id+':docx-html'} contentKey={revisionKey}
     controlsTop={htmlRefreshing&&<div role="status" className="workspace-loading">前のバージョンを表示中。最新版を読み込んでいます。</div>}>
-    {resource.error||html.error?<PreviewUnavailableFallback filename={artifact.filename} downloadUrl={downloadUrl} reason={resource.error||html.error} onRetry={()=>{resource.retry();html.retry()}}/>:
+    {html.error?<PreviewUnavailableFallback filename={artifact.filename} downloadUrl={downloadUrl} reason={html.error} onRetry={()=>{resource.retry();html.retry()}}/>:
       html.data!=null?<div className="docx-preview" dangerouslySetInnerHTML={{__html:html.data}}/>:<div className="workspace-loading">読み込み中…</div>}
   </UnifiedViewerZoomShell>;
 
-  if(mode==='view'&&reading==='page'&&canRender)return <div className="workspace-page-view">
-    <div className="workspace-toolbar"><button className="btn btn-secondary btn-xs" type="button" onClick={()=>setReading('text')}>読取表示</button></div>
-    <PdfCanvasViewer enhancedNavigation documentKey={artifact.id} filename={artifact.filename} url={buildArtifactContentUrl(artifact,{convertedPdf:true})} downloadUrl={downloadUrl}/>
-  </div>;
+  if(mode==='view'&&reading==='page'){
+    const local=<WordPages key={revisionKey} url={buildArtifactContentUrl(artifact)} onRead={()=>setReading('text')}/>
+    return <div className="workspace-page-view">
+      <div className="workspace-toolbar">
+        <ShellButton type="button" className="btn btn-secondary btn-xs" onClick={()=>setReading('text')}>読取表示</ShellButton>
+      </div>
+      {canRender&&artifact.revision!==undefined?<PdfCanvasViewer fallback={local} enhancedNavigation documentKey={artifact.id} filename={artifact.filename} url={buildArtifactContentUrl(artifact,{convertedPdf:true})} downloadUrl={downloadUrl}/>:local}
+    </div>
+  }
 
   const renderBlock=(b:WordBlock)=>{
     const k='paragraph:'+b.blockIndex,entry=draft?.entries.find(e=>e.key===k);
@@ -433,7 +441,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
             const widthPt=event.target.valueAsNumber;
             if(Number.isInteger(widthPt)&&widthPt>=1&&widthPt<=1000)stage(image.key,{...image.operation,widthPt},image.label);
           }}/></label>
-          <button type="button" className="btn btn-ghost btn-xs" disabled={locked} onClick={()=>artifact.revision!==undefined&&onDraft(artifact.revision,null,image.key)}>取消</button></figcaption>
+          <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={locked} onClick={()=>artifact.revision!==undefined&&onDraft(artifact.revision,null,image.key)}>取消</ShellButton></figcaption>
       </figure>)}
     </div>;
   };
@@ -449,7 +457,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     );
   }
 
-  return <UnifiedViewerZoomShell resetKey={artifact.id+':docx'} controlsTop={<>{mode==='view'&&canRender&&<div className="workspace-toolbar"><button className="btn btn-secondary btn-xs" type="button" onClick={()=>setReading('page')}>ページ表示</button></div>}{toolbar}{outline}</>}>
+  return <UnifiedViewerZoomShell resetKey={artifact.id+':docx'} controlsTop={<>{mode==='view'&&canRender&&<div className="workspace-toolbar"><ShellButton mobileVariant="secondary" mobileSize="small" className="btn btn-secondary btn-xs" type="button" onClick={()=>setReading('page')}>ページ表示</ShellButton></div>}{toolbar}{outline}</>}>
     {imageError&&<p role="alert">{imageError}</p>}
     {pin.pinError&&mode==='pin'&&<TargetInspectionErrorBanner message={pin.pinError} onRetry={()=>{if(block)void pinParagraph(block)}} onDismiss={pin.clearPinError}/>}
     {resource.error&&<TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry}/>}
@@ -476,16 +484,16 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
               runs={(entry.operation.runs as WordRun[]|undefined)??[{text:String(entry.operation.text??'')}]}
               readOnly={locked} onFocus={ed=>{activeEditor.current=ed;setActiveAddition(entry.key);setSelected(null)}}
               onChange={runs=>stage(entry.key,{...entry.operation,runs:runs.map(({originIndex,...run})=>run)},entry.label)}/>
-            <button type="button" className="btn btn-ghost btn-xs" disabled={locked} onClick={cancel}>取消</button>
+            <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={locked} onClick={cancel}>取消</ShellButton>
           </div>;
         }
         const rows=entry.operation.rows as string[][],update=(next:string[][])=>stage(entry.key,{op:'docx.add_table',rows:next},entry.label);
         return <div key={entry.key} className="workspace-pptx-table"><table className="workspace-word-table"><tbody>{rows.map((row,r)=><tr key={r}>{row.map((cell,c)=><td key={c}><input aria-label={(index===0?'追加表':'追加表 '+(index+1))+' '+(r+1)+'行 '+(c+1)+'列'} value={cell} readOnly={locked} onChange={e=>update(rows.map((line,i)=>line.map((value,j)=>i===r&&j===c?e.target.value:value)))}/></td>)}</tr>)}</tbody></table>
-          <button type="button" className="btn btn-secondary btn-xs" disabled={locked||rows.length>=100} onClick={()=>update([...rows,Array(rows[0].length).fill('')])}>行を追加</button>
-          <button type="button" className="btn btn-secondary btn-xs" disabled={locked||rows[0].length>=30} onClick={()=>update(rows.map(row=>[...row,'']))}>列を追加</button>
-          <button type="button" className="btn btn-secondary btn-xs" disabled={locked||rows.length<=1} onClick={()=>update(rows.slice(0,-1))}>末尾の行を削除</button>
-          <button type="button" className="btn btn-secondary btn-xs" disabled={locked||rows[0].length<=1} onClick={()=>update(rows.map(row=>row.slice(0,-1)))}>末尾の列を削除</button>
-          <button type="button" className="btn btn-ghost btn-xs" disabled={locked} onClick={cancel}>取消</button>
+          <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={locked||rows.length>=100} onClick={()=>update([...rows,Array(rows[0].length).fill('')])}>行を追加</ShellButton>
+          <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={locked||rows[0].length>=30} onClick={()=>update(rows.map(row=>[...row,'']))}>列を追加</ShellButton>
+          <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={locked||rows.length<=1} onClick={()=>update(rows.slice(0,-1))}>末尾の行を削除</ShellButton>
+          <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={locked||rows[0].length<=1} onClick={()=>update(rows.map(row=>row.slice(0,-1)))}>末尾の列を削除</ShellButton>
+          <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={locked} onClick={cancel}>取消</ShellButton>
         </div>;
       })}
     </article>}

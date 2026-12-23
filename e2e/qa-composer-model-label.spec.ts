@@ -1,33 +1,35 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from './fixtures/mockApi.js';
 
-const variants = [
-  ['Gemini 4Hydragen ', '4 Hydragen'],
-  ['Gemini 4 Hydragen (Preview)', '4 Hydragen (Preview)'],
-  ['gemini-4-hydragen', '4 Hydragen'],
-  ['Gemini4Hydragen', '4 Hydragen'],
-  ['Gemini 4 Hydrogen', '4 Hydragen'],
-  ['Gemini 4Hydrogen', '4 Hydragen'],
-  ['gemini-4-hydrogen', '4 Hydragen'],
-  ['Gemini 4 Hydrogen (Preview)', '4 Hydragen (Preview)'],
-  ['Gemini 4 Neon', '4Neon'],
-  ['Gemini 4 Hydragon', '4 Hydragon'],
-  ['Gemini 2.5 Pro', '2.5 Pro'],
+// These test identity boundaries, not guesses about native model spellings.
+const cases = [
+  ['gemini-4-hydrogen', 'Gemini 4 Hydrogen', '4 Hydrogen'],
+  ['other-id', 'Gemini 4 Hydrogen', '4 Hydrogen'],
+  ['gemini-4-hydrogen', 'Gemini 2.5 Flash', '2.5 Flash'],
+  ['custom-spaces', 'Gemini 4  Unlisted Model', '4  Unlisted Model'],
+  ['custom-punctuation', '4-Future_Name (試験)', '4-Future_Name (試験)'],
+  ['gemini-4-hydrogen-preview', 'Gemini 4 Hydrogen (Preview)', '4 Hydrogen (Preview)'],
+  ['custom-brand', 'Other Gemini 4 Flash', 'Other Gemini 4 Flash'],
+  ['gemini-unversioned', 'Gemini Flash', 'Gemini Flash'],
 ] as const;
 
-async function displayNativeModel(page: Page, nativeLabel: string, theme: 'light' | 'dark' = 'light') {
-  const modelId = /hydrogen/i.test(nativeLabel) ? 'gemini-4-hydrogen' : 'gemini-4-hydragen';
-  await installMockApi(page, { draftPreferences: { theme, defaultModelId: modelId, defaultEffortValue: 'high' } });
+async function displayNativeModel(
+  page: Page, modelId: string, nativeLabel: string | null,
+  otherOption?: { value: string; name: string },
+  response: { savedModel?: string; currentEffort?: string } = {},
+) {
+  const { savedModel = modelId, currentEffort = 'high' } = response;
+  await installMockApi(page, { draftPreferences: { theme: 'light', defaultModelId: savedModel, defaultEffortValue: 'high' } });
   await page.route('**/api/agy/options*', (route) => route.fulfill({ json: {
     sessionOptions: {
       configOptions: [
         { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: modelId,
-          options: [{ value: modelId, name: nativeLabel }] },
-        { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high',
+          options: [...(nativeLabel === null ? [] : [{ value: modelId, name: nativeLabel }]), ...(otherOption ? [otherOption] : [])] },
+        { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: currentEffort,
           options: [{ value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
       ],
       modelOptionId: 'model', effortOptionId: 'effort',
-      currentModelId: modelId, currentEffortValue: 'high', availableCommands: [],
+      currentModelId: modelId, currentEffortValue: currentEffort, availableCommands: [],
     },
   } }));
   await page.goto('/');
@@ -37,9 +39,9 @@ async function displayNativeModel(page: Page, nativeLabel: string, theme: 'light
   return page.locator('.composer-box .effort-trigger-btn');
 }
 
-for (const [nativeLabel, display] of variants) {
-  test(`uses a readable composer model label for ${JSON.stringify(nativeLabel)}`, async ({ page }, info) => {
-    const trigger = await displayNativeModel(page, nativeLabel);
+for (const [modelId, nativeLabel, display] of cases) {
+  test(`uses a readable composer model label for ${modelId} with ${nativeLabel}`, async ({ page }, info) => {
+    const trigger = await displayNativeModel(page, modelId, nativeLabel);
     await expect(trigger).toBeVisible();
     const model = trigger.locator('.effort-trigger-label');
     const effort = trigger.locator('.effort-trigger-level');
@@ -48,7 +50,7 @@ for (const [nativeLabel, display] of variants) {
     await expect(effort).toHaveText('高');
     await expect(model).toHaveCSS('font-weight', '600');
     await expect(effort).toHaveCSS('font-weight', '500');
-    if (display.startsWith('4 ')) {
+    if (nativeLabel === 'Gemini 4 Hydrogen') {
       const spaceWidth = await model.evaluate(el => {
         const r = document.createRange();
         r.setStart(el.firstChild!, 1);
@@ -57,7 +59,7 @@ for (const [nativeLabel, display] of variants) {
       });
       expect(spaceWidth).toBeGreaterThanOrEqual(3);
     }
-    if (nativeLabel === 'Gemini 4 Hydrogen') {
+    if (modelId === 'gemini-4-hydrogen' && nativeLabel === 'Gemini 4 Hydrogen') {
       const input = page.getByRole('textbox', { name: 'メッセージ', exact: true });
       const touch = await page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches);
       await input.blur();
@@ -79,3 +81,60 @@ for (const [nativeLabel, display] of variants) {
     expect(await trigger.getAttribute('aria-label')).toContain('思考: 高');
   });
 }
+
+test('an ID with no advertised option has no model label or compact label', async ({ page }) => {
+  const trigger = await displayNativeModel(page, 'gemini-4-hydrogen', null);
+  await expect(trigger.locator('.effort-trigger-label')).toHaveText('モデル');
+  await expect(trigger).not.toHaveAccessibleName(/gemini-4-hydrogen|Hydrogen/i);
+});
+
+test('choosing a model with compact text sends its native ID, not its display text', async ({ page }) => {
+  const trigger = await displayNativeModel(page, 'another-model', 'Other model', {
+    value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen',
+  });
+  await trigger.click();
+  await page.getByRole('dialog', { name: '推論レベル (Effort)' }).getByRole('button', { name: 'Other model' }).click();
+  await page.route('**/api/preferences', route => route.fulfill({ status: 403, json: {error: 'test rejection'} }));
+  const change = page.waitForRequest(req => new URL(req.url()).pathname === '/api/preferences' && req.method() === 'PATCH');
+  await page.getByRole('option', { name: 'Gemini 4 Hydrogen' }).click();
+  expect((await change).postDataJSON()).toEqual({ defaultModelId: 'gemini-4-hydrogen' });
+  await expect(trigger.locator('.effort-trigger-label')).toHaveText('Other model');
+});
+
+test('a refused but still offered saved default is probed, not displayed or submitted as current', async ({ page }) => {
+  const saved = 'saved-opaque-model';
+  const probe = page.waitForRequest(req => new URL(req.url()).pathname === '/api/agy/options');
+  const trigger = await displayNativeModel(page, 'confirmed-opaque-model', 'Confirmed model', {
+    value: saved, name: 'Saved model',
+  }, { savedModel: saved, currentEffort: 'medium' });
+  expect(new URL((await probe).url()).searchParams.get('modelId')).toBe(saved);
+  await expect(trigger.locator('.effort-trigger-label')).toHaveText('Confirmed model');
+  await expect(trigger.locator('.effort-trigger-level')).toHaveText('中');
+  await trigger.click();
+  const options = page.getByRole('dialog', { name: '推論レベル (Effort)' });
+  await options.getByRole('button', { name: 'Confirmed model' }).click();
+  await expect(page.getByRole('option', { name: 'Saved model' })).toHaveAttribute('aria-selected', 'false');
+  await expect(page.getByRole('option', { name: 'Confirmed model' })).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.route('**/api/chats', route =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 503, json: { error: 'test rejection' } })
+      : route.fallback(),
+  );
+  const creation = page.waitForRequest(req => new URL(req.url()).pathname === '/api/chats' && req.method() === 'POST');
+  await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill('新しいチャットを作る');
+  await page.getByRole('button', { name: '送信', exact: true }).click();
+  expect((await creation).postDataJSON()).toMatchObject({ modelId: 'confirmed-opaque-model', effortValue: 'medium' });
+});
+
+test('a nameless option cannot be selected by its opaque identifier', async ({ page }) => {
+  const trigger = await displayNativeModel(page, 'confirmed-opaque-model', 'Confirmed model', {
+    value: 'opaque-unlabeled-model', name: '',
+  });
+  await trigger.click();
+  await page.getByRole('dialog', { name: '推論レベル (Effort)' }).getByRole('button', { name: 'Confirmed model' }).click();
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await expect(page.getByRole('option', { name: 'Confirmed model' })).toBeVisible();
+  await expect(page.getByText('opaque-unlabeled-model', { exact: true })).toHaveCount(0);
+});

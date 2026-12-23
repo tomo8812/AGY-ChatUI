@@ -354,7 +354,7 @@ test('mixed LF+CRLF source selection, edit request creation, and jump-back match
     });
 
     await page.goto(origin + '/?kind=code');
-    await page.getByRole('button', { name: '依頼', exact: true }).click();
+    await page.getByRole('button', { name: '位置指定', exact: true }).click();
 
     // Verify CodeMirror displays 4 logical lines (A, B, C, D)
     const cmLines = page.locator('.cm-line');
@@ -366,7 +366,7 @@ test('mixed LF+CRLF source selection, edit request creation, and jump-back match
     await page.getByRole('button', { name: '選択行を対象にする' }).click();
     await expect(page.locator('.workspace-selection')).toContainText('4–4 行');
 
-    await page.getByRole('textbox', { name: '変更内容' }).fill('Update line D');
+    await page.getByRole('textbox', { name: '依頼内容' }).fill('Update line D');
     await page.getByRole('button', { name: '依頼を追加' }).click();
     await expect(page.locator('.workspace-request-item')).toContainText('Update line D');
 
@@ -384,7 +384,7 @@ test('mixed LF+CRLF source selection, edit request creation, and jump-back match
     await page.getByRole('button', { name: '選択文字を対象にする' }).click();
     await expect(page.locator('.workspace-selection')).toContainText('4–4 行の選択文字列');
 
-    await page.getByRole('textbox', { name: '変更内容' }).fill('Update char D');
+    await page.getByRole('textbox', { name: '依頼内容' }).fill('Update char D');
     await page.getByRole('button', { name: '依頼を追加' }).click();
     await expect(page.locator('.workspace-request-item').filter({ hasText: 'Update char D' })).toHaveCount(1);
     const requests = server.ctx.editRequestService.listRequests(userId, chat.id);

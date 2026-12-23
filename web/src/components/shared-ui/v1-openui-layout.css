@@ -1,0 +1,15 @@
+.rich-document .agy-v1-stack{flex-direction:var(--v1-direction);flex-wrap:var(--v1-wrap);--v1-direction:var(--v1-pc-dir);--v1-wrap:var(--v1-pc-wrap)}
+.agy-v1-grid{--v1-cols:var(--v1-cols-pc)}
+.agy-v1-cols{--v1-weighted-cols:var(--v1-col-weights)}
+@container (max-width:540px){
+  .rich-document .agy-v1-stack{--v1-direction:var(--v1-mobile-dir);--v1-wrap:var(--v1-mobile-wrap)}
+  .agy-v1-grid{--v1-cols:var(--v1-cols-mobile)}
+  .agy-v1-cols:not(.agy-v1-keep){--v1-weighted-cols:minmax(0,1fr)}
+}
+
+.rich-document .agy-v1-choice-label{display:block;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.rich-document .agy-v1-choices :is(.openui-radio-item-container,.openui-radio-item-content,.openui-radio-item-label){min-width:0;max-width:100%}
+@media (pointer:coarse){
+  .rich-document :is(.openui-switch-item-label,.openui-check-box-item-label,.openui-check-box-item-container){display:flex;align-items:center;min-block-size:44px}
+  .rich-document .agy-v1-choices button[role=radio]{min-block-size:44px;min-inline-size:44px}
+}

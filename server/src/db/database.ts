@@ -240,6 +240,7 @@ export class AppDatabase {
         client_message_id TEXT,
         role TEXT NOT NULL,
         content_text TEXT NOT NULL DEFAULT '',
+        returned_to_draft INTEGER NOT NULL DEFAULT 0,
         thoughts_text TEXT NOT NULL DEFAULT '',
         tool_calls_json TEXT NOT NULL DEFAULT '[]',
         session_messages_json TEXT NOT NULL DEFAULT '[]',
@@ -635,6 +636,33 @@ export class AppDatabase {
     if (!msgCols.some((col) => col.name === 'artifact_sync_warnings_json')) {
       this.db.exec('ALTER TABLE messages ADD COLUMN artifact_sync_warnings_json TEXT;');
     }
+    if (!msgCols.some((col) => col.name === 'returned_to_draft')) {
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        this.db.exec(`
+          ALTER TABLE messages ADD COLUMN returned_to_draft INTEGER NOT NULL DEFAULT 0;
+          UPDATE messages SET returned_to_draft = 1 WHERE role = 'user' AND status = 'error';
+          WITH restored AS (
+            SELECT user_id, chat_id, run_id FROM sync_events
+            WHERE event_type = 'run.finished'
+              AND json_type(CASE WHEN json_valid(payload_json) THEN payload_json ELSE '{}' END, '$.unsentInput') = 'object'
+          )
+          UPDATE messages SET returned_to_draft = 1
+          FROM runs JOIN restored ON restored.run_id = runs.id
+            AND restored.user_id = runs.user_id AND restored.chat_id = runs.chat_id
+          WHERE messages.id = runs.user_message_id AND messages.user_id = runs.user_id
+            AND messages.chat_id = runs.chat_id AND messages.role = 'user';
+          UPDATE messages SET returned_to_draft = 1
+          FROM runs WHERE runs.stop_reason = 'WORKSPACE_RECOVERY_REQUIRED'
+            AND messages.id = runs.user_message_id AND messages.user_id = runs.user_id
+            AND messages.chat_id = runs.chat_id AND messages.role = 'user';
+          COMMIT;
+        `);
+      } catch (error) {
+        this.db.exec('ROLLBACK;');
+        throw error;
+      }
+    }
     const permCols = this.db.prepare('PRAGMA table_info(pending_permissions)').all() as Array<{ name: string }>;
     if (!permCols.some((col) => col.name === 'always_allow_rule')) {
       this.db.exec('ALTER TABLE pending_permissions ADD COLUMN always_allow_rule TEXT;');
@@ -979,7 +1007,7 @@ export class AppDatabase {
           `UPDATE messages
            SET status = 'error',
                error_message = COALESCE(error_message, 'サーバー再起動のため生成が中断されました。'),
-               updated_at = ?
+               updated_at = MAX(updated_at, ?)
            WHERE status IN ('queued', 'streaming')`
         )
         .run(now);
@@ -1614,8 +1642,9 @@ export class AppDatabase {
 
   // ---- Chats ----
 
-  listChats(userId: string, opts: { search?: string; projectId?: string | null } = {}): ChatRecord[] {
+  listChats(userId: string, opts: { search?: string; projectId?: string | null; includeLatestUserPrompt?: boolean } = {}): ChatRecord[] {
     const search = opts.search?.trim();
+    const projectId = opts.projectId || null;
     if (search) {
       // SQLite's lower() folds ASCII like the existing LIKE search, while
       // instr() treats %, _, and backslashes as ordinary query characters.
@@ -1629,32 +1658,44 @@ export class AppDatabase {
                 WHERE m.chat_id = c.id AND m.user_id = c.user_id
                   AND m.role IN ('user', 'assistant')
                   AND instr(lower(m.content_text), lower(:search)) > 0
-                ORDER BY m.created_at DESC, m.id DESC
+                ORDER BY m.created_at DESC, m.rowid DESC
                 LIMIT 1) AS search_snippet
              FROM chats c
              WHERE c.user_id = :userId
+               AND (:projectId IS NULL OR c.project_id = :projectId)
                AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.user_id = c.user_id)
            )
            WHERE instr(lower(title), lower(:search)) > 0 OR search_snippet IS NOT NULL
            ORDER BY last_message_at DESC, created_at DESC`
         )
-        .all({ userId, search }) as Array<Record<string, unknown>>;
+        .all({ userId, projectId, search }) as Array<Record<string, unknown>>;
       return rows.map((row) => ({
         ...this.mapChat(row),
         ...(typeof row.search_snippet === 'string' ? { searchSnippet: row.search_snippet } : {}),
       }));
     }
-    if (opts.projectId) {
+    if (projectId) {
+      // Cap transport, not layout. The client fits the actual one-line width.
+      const previewCodePoints = 1024;
       const rows = this.db
         .prepare(
-          `SELECT c.*
+          `SELECT c.*${opts.includeLatestUserPrompt ? `,
+             (SELECT substr(m.content_text, 1, ${previewCodePoints + 1}) FROM messages m
+              WHERE m.chat_id = c.id AND m.user_id = c.user_id AND m.role = 'user' AND m.returned_to_draft = 0
+              ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS latest_user_prompt` : ''}
            FROM chats c
            WHERE c.user_id = ? AND c.project_id = ?
              AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.user_id = c.user_id)
            ORDER BY c.last_message_at DESC, c.created_at DESC`
         )
-        .all(userId, opts.projectId) as Array<Record<string, unknown>>;
-      return rows.map((r) => this.mapChat(r));
+        .all(userId, projectId) as Array<Record<string, unknown>>;
+      return rows.map((r) => {
+        const chat = this.mapChat(r);
+        if (typeof r.latest_user_prompt !== 'string') return chat;
+        const prefix = Array.from(r.latest_user_prompt);
+        return { ...chat, latestUserPrompt: prefix.length > previewCodePoints
+          ? prefix.slice(0, previewCodePoints).join('') + '…' : r.latest_user_prompt };
+      });
     }
     const rows = this.db
       .prepare(
@@ -1779,7 +1820,7 @@ export class AppDatabase {
 
   listMessages(userId: string, chatId: string): MessageRecord[] {
     const rows = this.db
-      .prepare('SELECT * FROM messages WHERE chat_id = ? AND user_id = ? ORDER BY created_at ASC')
+      .prepare('SELECT * FROM messages WHERE chat_id = ? AND user_id = ? ORDER BY created_at ASC, rowid ASC')
       .all(chatId, userId) as Array<Record<string, unknown>>;
     return rows.map((r) => this.mapMessage(r));
   }
@@ -1859,7 +1900,9 @@ export class AppDatabase {
   ): MessageRecord | null {
     const cur = this.getMessage(userId, messageId);
     if (!cur) return null;
-    const now = Date.now();
+    // A same-tick follow-up may have an ordered creation stamp just ahead of
+    // wall time. Never make its newer status look older to the client merge.
+    const now = Math.max(Date.now(), cur.updatedAt);
     this.db
       .prepare(
         `UPDATE messages
@@ -1882,6 +1925,13 @@ export class AppDatabase {
         userId
       );
     return this.getMessage(userId, messageId);
+  }
+
+  /** Distinguish a recovered composer draft from a sent turn without changing its history or status. */
+  markUserInputReturnedToDraft(userId: string, messageId: string): void {
+    this.db.prepare(
+      "UPDATE messages SET returned_to_draft = 1 WHERE id = ? AND user_id = ? AND role = 'user'"
+    ).run(messageId, userId);
   }
 
   /** Must not change the native run/message status; caller may already hold a transaction. */
@@ -1967,8 +2017,9 @@ export class AppDatabase {
     queuePosition: number;
     modelId: string | null;
     effortValue: string | null;
+    createdAt?: number;
   }): RunRecord {
-    const now = Date.now();
+    const now = params.createdAt ?? Date.now();
     this.db
       .prepare(
         `INSERT INTO runs (
@@ -2003,7 +2054,7 @@ export class AppDatabase {
       .prepare(
         `SELECT * FROM runs
          WHERE chat_id = ? AND user_id = ? AND status IN ('queued', 'running', 'awaiting_permission')
-         ORDER BY CASE WHEN status IN ('running', 'awaiting_permission') THEN 0 ELSE 1 END ASC, created_at ASC, id ASC LIMIT 1`
+         ORDER BY CASE WHEN status IN ('running', 'awaiting_permission') THEN 0 ELSE 1 END ASC, created_at ASC, rowid ASC LIMIT 1`
       )
       .get(chatId, userId) as Record<string, unknown> | undefined;
     return row ? this.mapRun(row) : null;
@@ -2858,7 +2909,7 @@ export class AppDatabase {
            SELECT runs.*, ROW_NUMBER() OVER (
              PARTITION BY chat_id ORDER BY
              CASE WHEN status IN ('running', 'awaiting_permission') THEN 0 ELSE 1 END,
-             created_at, id
+             created_at, runs.rowid
            ) AS active_rank
            FROM runs WHERE user_id = ? AND status IN ('queued', 'running', 'awaiting_permission')
          ) WHERE active_rank = 1`

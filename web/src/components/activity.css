@@ -1,0 +1,29 @@
+.message-activity > .activity-summary {
+  color: #909197;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+html[data-theme="dark"] .message-activity > .activity-summary { color: #aaaab0; }
+.message-activity > .activity-summary:hover { color: var(--text-primary); }
+.activity-timeline > .md-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.activity-timeline > .owui-tools-list {
+  min-width: 0;
+  gap: 6px;
+}
+.activity-timeline .owui-tool-item {
+  min-width: 0;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  padding: 4px 10px;
+}
+.activity-timeline .owui-tool-head { max-width: 100%; }
+.activity-timeline .owui-tool-body { max-height: min(330px, 45vh); overflow: auto; }

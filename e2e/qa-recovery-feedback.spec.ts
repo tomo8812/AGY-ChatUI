@@ -82,7 +82,8 @@ test('a saved default model survives a failed native options check without borro
       route=>route.fulfill({status:503,json:{error:'TEMPORARY',message:'一時的な確認エラー'}}));
     await page.getByRole('option',{name:'Gemini 2.5 Flash'}).click();
     await expect.poll(()=>app.ctx.db.getPreferences(account.userId).defaultModelId).toBe(target);
-    await expect(model).toContainText('2.5 Flash');
+    await expect(model).toHaveAccessibleName('モデルを選択');
+    await expect(page.getByRole('option', { name: 'Gemini 2.5 Flash' })).not.toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Escape');
     await expect(page.getByText('既定のモデルを保存しました。利用できるか確認できませんでした。',{exact:true})).toBeVisible();
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();

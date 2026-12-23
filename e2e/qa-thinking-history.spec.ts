@@ -73,25 +73,26 @@ async function scenario(page: Page, args: { longHistory?: boolean; historyLines?
   }
 }
 
-test('shows a native thought during generation without opening the work history', async ({ page }) => {
+test('native thoughts stay in the collapsible history during generation and after cancellation', async ({ page }) => {
   const app = await scenario(page);
   try {
     await page.getByRole('textbox', { name: 'メッセージ' }).fill('この手順を確認してください。[SLEEP_MS:7500]');
     await page.getByRole('button', { name: '送信', exact: true }).click();
     const panel = page.locator('.messages-scroll .message-activity');
-    const summary = panel.locator(':scope > summary.activity-summary').first();
+    const summary = panel.locator(':scope > summary.activity-summary');
     const thought = /でリクエストを確認しています/;
-    await expect(summary).toContainText('作業中');
+    await expect(summary).toHaveText('考えています');
     await expect(panel).not.toHaveAttribute('open', '');
-    await expect(page.locator('.activity-current-preview').getByText(thought)).toBeVisible({timeout: 3000});
+    await expect(page.getByText(thought)).toBeHidden();
     await summary.click();
     await expect(panel.locator('.activity-timeline').getByText(thought)).toBeVisible();
-    await expect(page.locator('.activity-current-preview')).toBeHidden();
+    await expect(page.getByText(thought)).toHaveCount(1);
     await summary.click();
-    await expect(page.locator('.activity-current-preview').getByText(thought)).toBeVisible();
+    await expect(page.getByText(thought)).toBeHidden();
     await page.getByRole('button', { name: '生成を停止' }).click();
     await expect(page.getByText('（生成がキャンセルされました）')).toBeVisible();
-    await expect(page.locator('.activity-current-preview')).toBeHidden();
+    await expect(summary).toHaveText('停止しました');
+    await expect(page.getByText(thought)).toBeHidden();
     await summary.click();
     await expect(panel.locator('.activity-timeline').getByText(thought)).toBeVisible();
   } finally { await app.cleanup(); }
@@ -145,10 +146,10 @@ test('completed work with a tool and no native thoughts does not invent thoughts
   try {
     const panel = page.locator('.messages-scroll .message-activity');
     await panel.locator(':scope > summary.activity-summary').click();
-    await expect(panel.getByText('読み取り 1件')).toBeVisible();
+    const timeline = panel.locator('.activity-timeline');
+    await expect(timeline.getByRole('button', { name: '設定を確認', exact: true })).toBeVisible();
+    await expect(timeline).toHaveText('設定を確認');
     await expect(page.getByText('項目を読み取りました。')).toBeVisible();
-    await expect(panel.locator('.activity-thoughts')).toHaveCount(0);
-    await expect(page.locator('.activity-current-preview')).toHaveCount(0);
   } finally { await app.cleanup(); }
 });
 
@@ -158,11 +159,10 @@ for (const count of [1, 18]) {
     try {
       const scroll = page.locator('.messages-scroll');
       const panel = scroll.locator('.message-activity');
-      await panel.locator(':scope > summary').click();
-      const group = panel.locator('.activity-tools');
-      const groupSummary = group.locator(':scope > summary');
-      if (count === 1) await groupSummary.click();
-      const chosen = count === 1 ? group.getByRole('button', { name: '記録 1', exact: true }) : groupSummary;
+      const summary = panel.locator(':scope > summary');
+      const timeline = panel.locator('.activity-timeline');
+      if (count === 1) await summary.click();
+      const chosen = count === 1 ? timeline.getByRole('button', { name: '記録 1', exact: true }) : summary;
       await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
       await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(3);
       await expect(chosen).toBeInViewport();
@@ -177,7 +177,8 @@ for (const count of [1, 18]) {
         return y;
       });
       expect(Math.max(...positions.map(y => Math.abs(y - before)))).toBeLessThan(3);
-      await expect(group.getByText(count === 1 ? '結果行 1' : '記録 1', {exact: true})).toBeVisible();
+      await expect(timeline.locator('.owui-tool-item')).toHaveCount(count);
+      await expect(timeline.getByText(count === 1 ? '結果行 1' : '記録 1', {exact: true})).toBeVisible();
     } finally { await app.cleanup(); }
   });
 }
@@ -196,11 +197,14 @@ test('the first answer chunk and completion do not move a reader inside live tho
     };
     const thoughts = [{ kind: 'thoughts' as const, offset: 0 }];
     show({ status: 'streaming', thoughtsText: thoughtText, contentText: '', activity: thoughts });
-    const preview = page.locator('.activity-current-preview');
-    const marker = preview.getByText('進捗メモ 42', { exact: true });
+    const panel = page.locator('.message-activity');
+    const marker = panel.locator('.activity-timeline').getByText('進捗メモ 42', { exact: true });
     const scroll = page.locator('.messages-scroll');
     const jump = page.getByRole('button', { name: '最新へ' });
+    await panel.locator(':scope > summary').click();
     await expect(marker).toBeVisible();
+    // Expanding history anchors the summary. Start reading from the tail.
+    await jump.click();
     await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(3);
     await marker.evaluate(el => el.scrollIntoView({ block: 'center' }));
     await expect(jump).toBeVisible();
@@ -215,7 +219,8 @@ test('the first answer chunk and completion do not move a reader inside live tho
     await expect(marker).toBeInViewport();
     expect(Math.abs((await marker.boundingBox())!.y - before)).toBeLessThan(3);
     await jump.click();
-    await expect(preview).toHaveCount(0);
+    await expect(panel).toHaveAttribute('open', '');
+    await expect(marker).not.toBeInViewport();
     await expect(page.locator('.assistant-markdown')).toBeInViewport();
   } finally { await app.cleanup(); }
 });

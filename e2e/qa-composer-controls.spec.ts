@@ -25,7 +25,7 @@ const actor = test.extend<{ world: Awaited<ReturnType<typeof createTestServer>> 
 
 async function assertFullHitSize(control: Locator) {
   await expect(control).toBeVisible();
-  const geometry = await control.evaluate((element) => {
+  await expect.poll(async () => control.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     const midX = (rect.left + rect.right) / 2;
     const midY = (rect.top + rect.bottom) / 2;
@@ -33,10 +33,13 @@ async function assertFullHitSize(control: Locator) {
     const hits = points.map(([x, y]) => document.elementFromPoint(x, y));
     return { w: rect.width, h: rect.height, hit: hits.every((item) => element.contains(item)),
       label: element.getAttribute('aria-label'), hits: hits.map((item) => item?.className) };
+  })).toMatchObject({ hit: true });
+  const geometry = await control.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { w: rect.width, h: rect.height };
   });
   expect(geometry.w).toBeGreaterThanOrEqual(44);
   expect(geometry.h).toBeGreaterThanOrEqual(44);
-  expect(geometry.hit, JSON.stringify(geometry)).toBe(true);
 }
 
 actor('mobile composer has real 44px attachment, send and stop targets at 375–430px', async ({ page, world }, info) => {
@@ -171,21 +174,9 @@ actor('plus and @ offer a compact live catalogue without changing options or sen
       name, description: 'No descriptions in the composer', source: 'skill', scope: 'global',
     })),
   }}));
-  await page.route('**/api/agy/options*', async route => {
-    const response = await route.fetch();
-    const state = await response.json();
-    const native = state.sessionOptions;
-    for (const setting of native?.configOptions ?? []) {
-      if (setting.id === native.modelOptionId) {
-        const active = setting.options.find((opt: {value:string}) => opt.value === native.currentModelId);
-        if (active) active.name = 'Gemini 4 Hydragen';
-      }
-    }
-    await route.fulfill({ response, json: state });
-  });
   await page.reload();
   await expect(box).toBeVisible();
-  await expect(trigger.locator('.effort-trigger-label')).toHaveText('4 Hydragen');
+  await expect(trigger.locator('.effort-trigger-label')).toHaveText('2.5 Pro');
   await box.blur();
   if (mobile) {
     await expect(trigger).toBeHidden();
@@ -198,7 +189,7 @@ actor('plus and @ offer a compact live catalogue without changing options or sen
   await screenshot('composer-idle');
   await press(box);
   await expect(trigger).toBeVisible();
-  await expect(trigger).not.toContainText(/Gemini|保存値|未確認|思考:/);
+  await expect(trigger).not.toContainText(/保存値|未確認|思考:/);
   await expect(trigger.locator('.effort-trigger-level')).toHaveText('中');
   await expect(page.locator('.composer-box').getByRole('button', { name: /マイク|音声|スキル・コマンド一覧/ })).toHaveCount(0);
   await screenshot('composer-focus');

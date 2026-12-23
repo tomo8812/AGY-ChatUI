@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React from 'react';
 
 export interface WholeTargetControlProps {
@@ -15,12 +16,12 @@ export const WholeTargetControl: React.FC<WholeTargetControlProps> = ({
   disabled,
   onSelect,
 }) => (
-  <button
+  <ShellButton mobileVariant="secondary"
     type="button"
     className="btn btn-secondary btn-xs shared-pin-action"
     disabled={disabled}
     onClick={onSelect}
   >
     {label}
-  </button>
+  </ShellButton>
 );

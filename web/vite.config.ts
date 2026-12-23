@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { v1ViewAliases, openUiMarkdownExpose, openUiMarkdownOptimizeDeps } from './build/openui-v1-views';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import {assertProductionModulePaths,assertProductionModuleContent} from './build/production-boundary';
@@ -34,7 +35,9 @@ function resolveWebCommitSha(): string {
 }
 
 export default defineConfig({
-  plugins: [react(),{
+  resolve: {alias:v1ViewAliases},
+  optimizeDeps: openUiMarkdownOptimizeDeps,
+  plugins: [openUiMarkdownExpose, react(),{
     name:'production-module-boundary',
     apply:'build',
     generateBundle(_options,bundle){

@@ -1,3 +1,5 @@
+import { ShellButton } from '../mobile/MobileShell';
+import { WorkspaceLink } from './WorkspaceChrome';
 import React, { useEffect, useState } from 'react';
 import { createTwoFilesPatch } from 'diff';
 import { workspaceApi, type EditRequestRecord, type WorkspaceRevision } from '../../api/workspace';
@@ -119,7 +121,7 @@ export function RequestRevisionComparison({
               const version = versions.find((candidate) => candidate.revision === number);
               const snapshot = version ? atRevision(artifact, version) : null;
               return snapshot && onOpenVersion ? (
-                <button
+                <ShellButton mobileVariant="secondary" mobileSize="small"
                   key={index}
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -127,9 +129,9 @@ export function RequestRevisionComparison({
                   onClick={() => onOpenVersion(snapshot)}
                 >
                   {index === 0 ? '依頼時' : '適用時'} v{number}
-                </button>
+                </ShellButton>
               ) : (
-                <a
+                <WorkspaceLink
                   key={index}
                   className="btn btn-secondary btn-sm"
                   href={snapshot ? buildArtifactContentUrl(snapshot) : undefined}
@@ -137,7 +139,7 @@ export function RequestRevisionComparison({
                   rel="noopener noreferrer"
                 >
                   {index === 0 ? '依頼時' : '適用時'} v{number}
-                </a>
+                </WorkspaceLink>
               );
             })}
             {versions.filter((version) => version.previewable).length < 2 && (

@@ -217,7 +217,13 @@ export async function auditPageLayout(page: Page, options: AuditOptions): Promis
         const cRect = container.getBoundingClientRect();
         if (cRect.right < 0 || cRect.left > vw) continue;
 
-        const children = Array.from(container.children).filter(isVisible);
+        const children = Array.from(container.children).filter(child => {
+          if (!isVisible(child)) return false;
+          const style = getComputedStyle(child);
+          const decorativeLayer = style.position === 'absolute' && style.pointerEvents === 'none' &&
+            !child.textContent?.trim() && !child.querySelector('button, a, input, [role]');
+          return !decorativeLayer;
+        });
         for (let i = 0; i < children.length; i += 1) {
           const a = children[i].getBoundingClientRect();
           for (let j = i + 1; j < children.length; j += 1) {

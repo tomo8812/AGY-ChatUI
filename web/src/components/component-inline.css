@@ -1,0 +1,8 @@
+.md-body .answer-inline {
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.md-body .answer-inline :is([data-native-openui], .agy-openui-surface) {
+  display: contents;
+}

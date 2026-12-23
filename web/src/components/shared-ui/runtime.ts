@@ -32,7 +32,7 @@ interface ScopeContribution {
 /**
  * Block-wide render safety accountant shared across every RichNodeView,
  * repeat instance, partial re-render, and lazy-loaded renderer (SvgScene,
- * RichChart, NodeEdgeDiagram) inside a single RichRenderer block.
+ * RichChart, NodeEdgeDiagram) inside a single V1 document block.
  *
  * Each mounted scope (identified by its deterministic node path) owns its own
  * contribution slot. Before React renders a new state version, invalidated

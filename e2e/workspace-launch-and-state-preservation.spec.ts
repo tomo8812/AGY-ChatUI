@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import crypto from 'node:crypto';
 import type { RichDocumentV1 } from '../shared/rich-schema.js';
@@ -232,7 +233,7 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     await page.locator('.artifact-pill', { hasText: 'chart.png' }).first().click();
     await expect(page.locator('.artifact-workspace')).toBeVisible();
     await expect(page.locator('.artifact-workspace .workspace-image-preview')).toBeVisible();
-    await page.locator('.artifact-workspace').getByRole('button', { name: '依頼', exact: true }).click();
+    await page.locator('.artifact-workspace').getByRole('button', { name: '位置指定', exact: true }).click();
     await expect(page.getByRole('group', { name: '画像の対象選択' })).toBeVisible();
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
 
@@ -249,53 +250,36 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     await page.getByRole('button', { name: '左右比較' }).click();
     await expect(page.locator('.workspace-diff-split')).toBeVisible();
     await expect(page.locator('.workspace-diff-split .cm-mergeView .cm-editor')).toHaveCount(2);
-    await page.getByRole('button', { name: '閉じる' }).click();
+    await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
 
     await page.locator('.artifact-pill', { hasText: 'archive.bin' }).first().click();
     await expect(page.locator('.workspace-binary-card')).toBeVisible();
     await expect(page.locator('.workspace-modes button', { hasText: '編集' })).toHaveCount(0);
     await expect(page.locator('.workspace-modes button', { hasText: '依頼' })).toHaveCount(0);
-    await page.getByRole('button', { name: '閉じる' }).click();
-
-    // --- Launch Path #2: Inline Markdown workspace link -> ArtifactWorkspace + State #4 (Mode) & #7 (Unsaved changes & ConflictResolverDialog) ---
-    await page.locator('.workspace-file-link', { hasText: 'notes.md' }).first().click();
-    await expect(page.locator('.artifact-workspace')).toBeVisible();
-    await expect(page.locator('.workspace-status')).toContainText('バージョン 1');
-    await page.locator('.artifact-workspace').getByRole('button', { name: '編集', exact: true }).click();
-    const editor = page.locator('.cm-content').first();
-    await editor.waitFor({ state: 'visible' });
-    await editor.click();
-    await page.keyboard.type('Unsaved user edit ');
-    await expect(page.locator('.workspace-status')).toContainText('未保存の変更');
-
-    // Trigger external update to notes.md while user has unsaved draft in edit mode
-    await server.ctx.artifactService.editArtifact({
-      userId,
-      artifactId: noteArt.id,
-      expectedRevision: 1,
-      operations: [{ op: 'replace_source', content: '# Notes\nExternal AI update\n' }],
-      actorKind: 'ai',
-    });
-    // Confirm new revision arrived + edit mode preserved + unsaved draft preserved + ConflictResolverDialog works
-    await expect(page.locator('.workspace-status')).toContainText('バージョン 2', { timeout: 10_000 });
-    await expect(page.locator('.workspace-conflict-banner')).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator('.workspace-modes button[aria-pressed="true"]')).toContainText('編集');
-    await expect(page.locator('.workspace-status')).toContainText('未保存の変更');
-    await page.locator('.workspace-conflict-banner').getByRole('button', { name: '確認' }).click();
-    const conflictDialog = page.getByRole('alertdialog', { name: '編集の競合' });
-    await expect(conflictDialog).toBeVisible();
-    await expect(conflictDialog.getByRole('button', { name: '最新を読み直す' })).toBeVisible();
-    await expect(conflictDialog.getByRole('button', { name: /v2 へ明示上書き/ })).toBeVisible();
-    await expect(conflictDialog.getByRole('button', { name: '別名保存' })).toBeVisible();
-    await conflictDialog.getByRole('button', { name: '変更を保持して閉じる' }).click();
-    await expect(conflictDialog).toHaveCount(0);
-    page.once('dialog', (d) => void d.accept());
-    await page.locator('.artifact-workspace').getByRole('button', { name: '破棄', exact: true }).click();
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
-    await expect(page.locator('.artifact-workspace')).toHaveCount(0);
+
+    // Open a link, preserve a whole-file instruction across a revision and hand it to the composer.
+    await page.locator('.workspace-file-link', { hasText: 'notes.md' }).first().click();
+    const noteViewer = page.getByRole('dialog', { name: 'notes.md', exact: true });
+    await expect(noteViewer.locator('.workspace-status')).toContainText('バージョン 1');
+    const noteRequest = noteViewer.getByRole('textbox', { name: '依頼内容' });
+    await noteRequest.fill('Please review the notes');
+    await server.ctx.artifactService.editArtifact({
+      userId, artifactId: noteArt.id, expectedRevision: 1, actorKind: 'ai',
+      operations: [{ op: 'replace_source', content: '# Notes\nExternal AI update\n' }],
+    });
+    await expect(noteViewer.locator('.workspace-status')).toContainText('バージョン 2');
+    await expect(noteViewer.getByText('External AI update', { exact: true })).toBeVisible();
+    await expect(noteRequest).toHaveValue('Please review the notes');
+    await noteViewer.getByRole('button', { name: '下書きへ', exact: true }).click();
+    await expect(noteViewer).toHaveCount(0);
+    const draft = page.getByRole('textbox', { name: 'メッセージ', exact: true });
+    await expect(draft).toHaveValue('【notes.md / v2】 Please review the notes');
+    await draft.clear();
 
     // --- Launch Path #3: ProjectModal shared file -> ArtifactWorkspace -> Working Copy for AI edit request ---
-    await page.locator('.sidebar button[title="プロジェクト設定・資料編集"]').first().click();
+    const projectRow = page.locator('.sidebar .project-row').filter({ hasText: 'Shared Docs' });
+    await (await sidebarAction(page, projectRow, 'Shared Docs', 'project-settings')).click();
     await page.getByRole('tab', { name: /資料/ }).click();
     await page.getByRole('button', { name: 'project-guide.md', exact: true }).click();
     await expect(page.locator('.artifact-workspace')).toBeVisible();
@@ -309,8 +293,7 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     await page.getByRole('dialog', { name: 'プロジェクト設定' }).getByRole('button', { name: '閉じる', exact: true }).click();
 
     // --- Launch Path #4: Tool-output Artifact card -> ArtifactWorkspace ---
-    await page.getByText('作業の履歴').first().click();
-    await page.locator('.activity-tools > summary.activity-summary').first().click();
+    await page.locator('.message-activity > summary.activity-summary').first().click();
     await page.locator('.owui-tool-head', { hasText: 'Write notes.md' }).first().click();
     await page.locator('.owui-tool-body .workspace-file-link', { hasText: 'notes.md' }).first().click();
     await expect(page.locator('.artifact-workspace')).toBeVisible();
@@ -410,8 +393,8 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     expect(scrollAfter).toBeGreaterThan(100);
 
     // State #6: Switch to pin mode ('依頼'), select TargetLine, verify unrelated edit re-resolves & conflicting edit marks stale
-    await page.locator('.artifact-workspace').getByRole('button', { name: '依頼', exact: true }).click();
-    await expect(page.locator('.workspace-modes button[aria-pressed="true"]')).toContainText('依頼');
+    await page.locator('.artifact-workspace').getByRole('button', { name: '位置指定', exact: true }).click();
+    await expect(page.getByRole('button', { name: '指定を終了', exact: true })).toHaveAttribute('aria-pressed', 'true');
     const pinEditor = page.locator('.artifact-workspace .cm-content').first();
     await pinEditor.waitFor({ state: 'visible' });
     // Click on the line containing TargetLine
@@ -450,7 +433,7 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     });
     await expect(page.locator('.workspace-status')).toContainText('バージョン 4', { timeout: 10_000 });
     await expect(page.locator('.workspace-selection')).toBeVisible();
-    await expect(page.locator('.workspace-edit-requests .warn-banner')).toContainText('ファイルが更新されました。対象を選び直してください。', { timeout: 10_000 });
+    await expect(page.locator('.workspace-edit-requests .warn-banner')).toContainText('対象を選び直してください。', { timeout: 10_000 });
     await expect(page.locator('.workspace-edit-requests').getByRole('button', { name: '依頼を追加' })).toHaveCount(0);
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
 
@@ -489,7 +472,7 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     await expect(page.locator('.artifact-workspace iframe.html-sandbox-frame')).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(overflow).toBe(false);
-    await page.getByRole('button', { name: '閉じる' }).click();
+    await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();
   } finally {
     await server.cleanup();
   }

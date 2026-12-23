@@ -25,10 +25,6 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data?.type === 'AGY_BETA_NETWORK_ONLY') {
-    event.ports?.[0]?.postMessage({ type: 'AGY_BETA_NETWORK_ONLY', ok: true });
-    return;
-  }
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }

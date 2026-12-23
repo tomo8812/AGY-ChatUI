@@ -1,3 +1,8 @@
+import { SettingsField } from './mobile/SettingsChrome';
+import { ShellButton, ShellLink, ShellPopoverSurface } from './mobile/MobileShell';
+import { Card, Progressbar } from 'konsta/react';
+import { useMobileLayout } from './mobile/MobileKonsta';
+import { AdaptiveAction } from './mobile/AdaptiveControls';
 import { googleVerificationLink } from '../../../shared/google-verification-link';
 import React from 'react';
 import type { QuotaBucket, QuotaSnapshotRecord } from '../types';
@@ -59,31 +64,32 @@ function AccountVerification({
     {url ? <>
       <p className="muted-sm">Google のページで確認し、戻って利用枠を更新してください。</p>
       <div className="quota-verification-actions">
-        <a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="btn btn-primary btn-sm">
+        <ShellLink href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="btn btn-primary btn-sm">
           Googleで確認 <ExternalLinkIcon size={14} />
-        </a>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copyLink()}>
+        </ShellLink>
+        <AdaptiveAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={() => void copyLink()}>
           <CopyIcon size={14} /> リンクをコピー
-        </button>
+        </AdaptiveAction>
       </div>
       {copyState === 'copied' && <p className="muted-sm" role="status">リンクをコピーしました。</p>}
-      {copyState === 'manual' && <label className="field">
-        <span>自動でコピーできません。リンクを選択してコピーしてください。</span>
+      {copyState === 'manual' && <SettingsField heading={<span>自動でコピーできません。リンクを選択してコピーしてください。</span>}>
         <input ref={manualInput} type="text" readOnly value={url} aria-label="Google 確認リンク"
           autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} />
-      </label>}
+      </SettingsField>}
     </> : <p className="muted-sm">Google の確認リンクを取得できませんでした。利用枠を更新してください。</p>}
     {refreshFailed && <p className="muted-sm" role="status">利用枠を更新できませんでした。再試行してください。</p>}
-    <button type="button" className="btn btn-secondary btn-sm" disabled={refreshing} onClick={onRefresh}>
+    <AdaptiveAction intent="secondary" type="button" className="btn btn-secondary btn-sm" disabled={refreshing} onClick={onRefresh}>
       {refreshing && <RefreshIcon size={13} className="spin" />}
       {url ? '確認後に利用枠を更新' : '利用枠を更新'}
-    </button>
+    </AdaptiveAction>
   </section>;
 }
 
 export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   id, quota, selectedModelId, modelIsSavedOnly = false, refreshing, errorMessage, onRefresh, onClose,
 }) => {
+  const mobile = useMobileLayout();
+  const GroupCard = mobile ? Card : 'div';
   const [now, setNow] = React.useState(Date.now);
   React.useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -120,7 +126,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   const scopeLabel = (scope: 'model' | 'shared') => scope === 'shared' ? '共有枠' : '選択中';
 
   return (
-    <div id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
+    <ShellPopoverSurface id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
       <div className="popover-head">
         <div className="popover-head-text">
           <div className="popover-title">利用枠</div>
@@ -129,13 +135,13 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
           </span>}
         </div>
         <div className="row-actions">
-          {!verification && <button type="button" className="icon-btn-sm" onClick={onRefresh} disabled={refreshing}
+          {!verification && <ShellButton type="button" className="icon-btn-sm" onClick={onRefresh} disabled={refreshing}
             aria-label="利用枠を更新" title="更新">
             <RefreshIcon size={13} className={refreshing ? 'spin' : ''} />
-          </button>}
-          <button type="button" className="icon-btn-sm" onClick={onClose} aria-label="閉じる">
+          </ShellButton>}
+          <ShellButton type="button" className="icon-btn-sm" onClick={onClose} aria-label="閉じる">
             <CloseIcon size={14} />
-          </button>
+          </ShellButton>
         </div>
       </div>
       <div className="popover-body" aria-busy={refreshing || undefined}>
@@ -154,7 +160,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
               {grouped.map(([name, buckets]) => {
                 const firstScope = matchByBucket.get(buckets[0]);
                 const groupScope = firstScope && buckets.every(bucket => matchByBucket.get(bucket) === firstScope) ? firstScope : undefined;
-                return <div key={name} className="quota-group-card">
+                return <GroupCard key={name} className="quota-group-card" {...(mobile ? { contentWrap: false } : {})}>
                   <div className="quota-group-head">
                     <div className="quota-group-title">{name}</div>
                     {groupScope && <span className="quota-scope-tag">{scopeLabel(groupScope)}</span>}
@@ -174,20 +180,21 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
                             {percent !== null ? `${percent}%` : passed ? '回復後未確認' : '未確認'}
                           </strong>
                         </div>
-                        {percent !== null && <div className="quota-bar-track" aria-hidden="true">
+                        {percent !== null && (mobile ? <Progressbar progress={percent / 100} aria-hidden="true"
+                          className="quota-bar-track" colors={{ activeBgIos: percent <= 15 ? 'bg-quota-low' : percent <= 40 ? 'bg-quota-mid' : 'bg-quota-high' }} /> : <div className="quota-bar-track" aria-hidden="true">
                           <div className={`quota-bar-fill ${percent <= 15 ? 'low' : percent <= 40 ? 'mid' : 'high'}`}
                             style={{ width: `${percent}%` }} />
-                        </div>}
+                        </div>)}
                         {!passed && resetAt && <span className="quota-recovery">回復 <time dateTime={bucket.resetAt!}>{resetAt}</time></span>}
                       </div>;
                     })}
                   </div>
-                </div>;
+                </GroupCard>;
               })}
             </div>
           </>
         )}
       </div>
-    </div>
+    </ShellPopoverSurface>
   );
 };

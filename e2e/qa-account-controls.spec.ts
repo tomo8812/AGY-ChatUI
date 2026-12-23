@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy, TestApiClient } from '../server/tests/helpers/test-harness.js';
 import type { AgyLoginFlowState, ParsedSessionOptions, QuotaBucket } from '../web/src/types.js';
@@ -226,7 +227,11 @@ test('a project deletion notice does not appear in a model picker used earlier',
     expect(project.status).toBe(201);
     await signIn(page, app.baseUrl);
     if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
-    await page.getByRole('button', { name: '削除されるプロジェクト', exact: true }).click();
+    const row = page.locator('.project-row').filter({ hasText: '削除されるプロジェクト' });
+    await (await sidebarAction(page, row, '削除されるプロジェクト', 'project-home')).click();
+    const projectHome = page.getByRole('region', { name: '削除されるプロジェクト', exact: true });
+    await projectHome.getByLabel('プロジェクトの操作', { exact: true }).click();
+    await projectHome.getByRole('button', { name: '新規チャット', exact: true }).click();
     const trigger = page.locator('.effort-trigger-btn');
     await expect(trigger).toContainText('2.5 Pro');
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
@@ -641,17 +646,19 @@ test('a chat switch never displays the previous chat’s native model or effort'
       await expect(spinner).toBeVisible();
       await expect(spinner).toHaveAttribute('aria-hidden', 'true');
       await expect(status).toHaveCount(1);
-      await expect(send.locator('svg')).toHaveCount(0);
+      await expect(send.locator('svg:not(.composer-loading svg)')).toHaveCount(0);
       await expect(page.locator('.composer-toolbar-right > .composer-loading')).toHaveCount(0);
       await expect(send).toBeDisabled();
       const disc = await spinner.evaluate((element) => {
         const spinnerBox = element.getBoundingClientRect();
         const buttonBox = element.parentElement!.getBoundingClientRect();
         const discStyle = getComputedStyle(element.parentElement!, '::before');
+        const ownAnimation = getComputedStyle(element).animationName;
+        const innerAnimation = element.firstElementChild ? getComputedStyle(element.firstElementChild).animationName : 'none';
         return {
           width: Number.parseFloat(discStyle.width),
           height: Number.parseFloat(discStyle.height),
-          animationName: getComputedStyle(element).animationName,
+          animationName: ownAnimation !== 'none' ? ownAnimation : innerAnimation,
           dx: Math.abs(spinnerBox.x + spinnerBox.width / 2 - (buttonBox.x + buttonBox.width / 2)),
           dy: Math.abs(spinnerBox.y + spinnerBox.height / 2 - (buttonBox.y + buttonBox.height / 2)),
           radius: Math.max(spinnerBox.width, spinnerBox.height) / 2,
@@ -697,7 +704,7 @@ test('a chat switch never displays the previous chat’s native model or effort'
     await input.fill('モデル情報の読み込み中にも下書きを作成');
     await expect(send).toBeEnabled();
     await expect(spinner).toBeVisible();
-    await expect(send.locator('svg')).toHaveCount(0);
+    await expect(send.locator('svg:not(.composer-loading svg)')).toHaveCount(0);
     await input.clear();
     releaseB();
     await expect(page.getByText('要約チャット の履歴',{exact:true})).toBeVisible();

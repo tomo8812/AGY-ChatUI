@@ -371,6 +371,8 @@ describe('Draft Chat History Filtering & Workspace Sandbox', () => {
           status: string;
           isSubagent?: boolean;
           subagentLabel?: string;
+          subagentSessionId?: string;
+          subagentState?: string;
         }>;
       }>;
       artifacts: Array<{ id: string; filename: string; relPath: string }>;
@@ -379,7 +381,11 @@ describe('Draft Chat History Filtering & Workspace Sandbox', () => {
     const assistantMsgs = detailAfterSubagent.data.messages.filter((m) => m.role === 'assistant');
     const latestAssistant = assistantMsgs[assistantMsgs.length - 1];
     expect(latestAssistant).toBeTruthy();
-    expect(latestAssistant.toolCalls).toHaveLength(1);
+    // The mock gives no toolCallId on the child announcement.
+    expect(latestAssistant.toolCalls).toHaveLength(2);
+    expect(latestAssistant.toolCalls[0].subagentSessionId).toBeUndefined();
+    expect(latestAssistant.toolCalls[1].subagentState).toBe('idle');
+    expect(latestAssistant.toolCalls[1].status).toBe('unknown');
     expect(latestAssistant.toolCalls[0].isSubagent).toBe(true);
     expect(latestAssistant.toolCalls[0].status).toBe('completed');
     expect(latestAssistant.contentText).toContain('サブエージェントによる画像生成が完了しました');

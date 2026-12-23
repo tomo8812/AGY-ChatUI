@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import {
   PreviewUnavailableFallback,
   TargetInspectionErrorBanner,
@@ -96,7 +97,7 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
     }catch{if(isCurrent())pin.setPinError('選択対象の識別情報を作成できませんでした。')}
   }
   const primary=mode==='pin'?<>
-    <button type="button" className="btn btn-secondary btn-xs" disabled={!resource.ready} onClick={()=>editor.current?.selectAll()}>全選択</button>
+    <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!resource.ready} onClick={()=>editor.current?.selectAll()}>全選択</ShellButton>
     <TextRangeTargetControl
       modes={pin.modes}
       disabled={!resource.ready}
@@ -105,18 +106,18 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
   </>:<>
     <input className="workspace-command-input" aria-label="検索" placeholder="検索" value={query}
       onChange={e=>{setQuery(e.target.value);searchOffset.current=0}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();find()}}}/>
-    {query&&<button type="button" className="btn btn-secondary btn-xs" title={matches+' 件（ソース）'} onClick={find}>次の一致</button>}
-    {markdown&&<button type="button" className="btn btn-secondary btn-xs" aria-expanded={outlineOpen} onClick={()=>setOutlineOpen(v=>!v)}>目次</button>}
-    {mode==='edit'&&<button type="button" className="btn btn-secondary btn-xs" disabled={!resource.ready} onClick={()=>editor.current?.selectAll()}>全選択</button>}
+    {query&&<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" title={matches+' 件（ソース）'} onClick={find}>次の一致</ShellButton>}
+    {markdown&&<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" aria-expanded={outlineOpen} onClick={()=>setOutlineOpen(v=>!v)}>目次</ShellButton>}
+    {mode==='edit'&&<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!resource.ready} onClick={()=>editor.current?.selectAll()}>全選択</ShellButton>}
   </>;
   const secondary=mode==='edit'&&markdown
     ?[['太字','**','**'],['斜体','*','*'],['見出し','## ',''],['コード','`','`']].map(([label,a,b])=>
-      <button key={label} type="button" disabled={editingLocked||!resource.ready} className="btn btn-secondary btn-xs"
-        onClick={()=>editor.current?.wrapSelection(a,b)}>{label}</button>)
+      <ShellButton mobileVariant="secondary" mobileSize="small" key={label} type="button" disabled={editingLocked||!resource.ready} className="btn btn-secondary btn-xs"
+        onClick={()=>editor.current?.wrapSelection(a,b)}>{label}</ShellButton>)
     :null;
   const tools=<ResponsiveCommandBar primary={primary} secondary={secondary} minInlineWidth={640}/>;
   const downloadUrl=buildArtifactContentUrl(artifact);
-  return <UnifiedViewerZoomShell resetKey={artifact.id+':source'} controlsTop={<>{tools}{outlineOpen&&markdown&&mode!=='pin'&&<nav className="workspace-source-outline" aria-label="文書目次">{outline.length?outline.map((item,index)=><button key={index} type="button" style={{paddingInlineStart:8+(item.level-1)*10}} onClick={()=>jumpHeading(index)}>{item.label}</button>):<span className="muted-xs">見出しがありません。</span>}</nav>}</>}>
+  return <UnifiedViewerZoomShell resetKey={artifact.id+':source'} controlsTop={<>{tools}{outlineOpen&&markdown&&mode!=='pin'&&<nav className="workspace-source-outline" aria-label="文書目次">{outline.length?outline.map((item,index)=><ShellButton key={index} type="button" style={{paddingInlineStart:8+(item.level-1)*10}} onClick={()=>jumpHeading(index)}>{item.label}</ShellButton>):<span className="muted-xs">見出しがありません。</span>}</nav>}</>}>
     {resource.data!==null&&resource.error&&<TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry}/>}
     {pin.pinError&&<TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError}/>}
     {resource.loading&&<p className="muted-xs">読み込み中…</p>}

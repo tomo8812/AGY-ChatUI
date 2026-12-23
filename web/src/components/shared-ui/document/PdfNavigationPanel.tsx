@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React,{useEffect,useRef,useState} from 'react';
 import type {PDFDocumentProxy,RenderTask} from 'pdfjs-dist';
 type OutlineItem={title:string;page?:number;depth:number};
@@ -200,22 +201,22 @@ export function PdfNavigationPanel({
   const first = Math.max(1, Math.min(page - 2, doc.numPages - 4));
   const numbers = Array.from({ length: Math.min(5, doc.numPages) }, (_, i) => first + i);
   return <section className="pdf-navigation-panel" aria-label="PDFナビゲーション">
-    <div className="pdf-panel-top"><form onSubmit={e=>{e.preventDefault();const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=doc.numPages)onJump(n)}}><label>ページ <input type="number" aria-label="移動先ページ" value={jump} min={1} max={doc.numPages} onChange={e=>setJump(e.target.value)}/></label><button className="btn btn-secondary btn-xs" type="submit">移動</button></form><button className="btn btn-ghost btn-xs" type="button" onClick={onClose}>閉じる</button></div>
-    <div className="pdf-panel-tabs" role="group" aria-label="PDF表示切替">{([['pages','ページ'],['outline','目次'],['search','検索'],['text','本文']] as const).map(([id,label])=><button key={id} type="button" className="btn btn-secondary btn-xs" aria-pressed={tab===id} onClick={()=>{setTab(id);setError('')}}>{label}</button>)}</div>
+    <div className="pdf-panel-top"><form onSubmit={e=>{e.preventDefault();const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=doc.numPages)onJump(n)}}><label>ページ <input type="number" aria-label="移動先ページ" value={jump} min={1} max={doc.numPages} onChange={e=>setJump(e.target.value)}/></label><ShellButton mobileVariant="secondary" className="btn btn-secondary btn-xs" type="submit">移動</ShellButton></form><ShellButton className="btn btn-ghost btn-xs" type="button" onClick={onClose}>閉じる</ShellButton></div>
+    <div className="pdf-panel-tabs" role="group" aria-label="PDF表示切替">{([['pages','ページ'],['outline','目次'],['search','検索'],['text','本文']] as const).map(([id,label])=><ShellButton mobileVariant="secondary" key={id} type="button" className="btn btn-secondary btn-xs" aria-pressed={tab===id} onClick={()=>{setTab(id);setError('')}}>{label}</ShellButton>)}</div>
     {error&&<p role="alert" className="muted-xs">{error}</p>}
     {tab==='pages'&&<div className="pdf-thumbnail-list">{numbers.map(n=><Thumbnail key={n} doc={doc} page={n} active={page===n} onClick={()=>onJump(n)}/>)}</div>}
-    {tab==='outline'&&<div className="pdf-panel-results">{outline===null?<p className="muted-xs">読み込み中…</p>:!outline.length?<p className="muted-xs">目次はありません。</p>:outline.map((item,i)=><button key={i} type="button" disabled={item.page===undefined} onClick={()=>item.page!==undefined&&onJump(item.page)} style={{paddingInlineStart:8+item.depth*10}}>{item.title}{item.page!==undefined&&' · '+item.page}</button>)}</div>}
+    {tab==='outline'&&<div className="pdf-panel-results">{outline===null?<p className="muted-xs">読み込み中…</p>:!outline.length?<p className="muted-xs">目次はありません。</p>:outline.map((item,i)=><ShellButton key={i} type="button" disabled={item.page===undefined} onClick={()=>item.page!==undefined&&onJump(item.page)} style={{paddingInlineStart:8+item.depth*10}}>{item.title}{item.page!==undefined&&' · '+item.page}</ShellButton>)}</div>}
     {tab==='search'&&<>
-      <form className="pdf-panel-search" onSubmit={e=>{e.preventDefault();void search()}}><input type="search" aria-label="PDF全文検索" value={query} maxLength={200} onChange={e=>setQuery(e.target.value)}/><button type="submit" className="btn btn-secondary btn-xs" disabled={!query.trim()}>検索実行</button>{scan.running&&<button className="btn btn-ghost btn-xs" type="button" onClick={()=>{task.current?.abort();setScan(s=>({...s,running:false,stopped:true}))}}>停止</button>}</form>
+      <form className="pdf-panel-search" onSubmit={e=>{e.preventDefault();void search()}}><input type="search" aria-label="PDF全文検索" value={query} maxLength={200} onChange={e=>setQuery(e.target.value)}/><ShellButton mobileVariant="secondary" type="submit" className="btn btn-secondary btn-xs" disabled={!query.trim()}>検索実行</ShellButton>{scan.running&&<ShellButton className="btn btn-ghost btn-xs" type="button" onClick={()=>{task.current?.abort();setScan(s=>({...s,running:false,stopped:true}))}}>停止</ShellButton>}</form>
       <p className="muted-xs" role="status">{scan.done} / {doc.numPages} ページ · {hits.length} 件{scan.stopped?'（停止済み）':''}{scan.errors?' · 読取不可 '+scan.errors+' ページ':''}</p>
       {hits.length > SEARCH_RESULTS_PAGE_SIZE && (
         <div className="pdf-panel-pagination" role="navigation" aria-label="検索結果ページ移動">
-          <button type="button" className="btn btn-ghost btn-xs" disabled={safeResultsPage === 0} onClick={() => setResultsPage(p => Math.max(0, p - 1))}>前へ</button>
+          <ShellButton type="button" className="btn btn-ghost btn-xs" disabled={safeResultsPage === 0} onClick={() => setResultsPage(p => Math.max(0, p - 1))}>前へ</ShellButton>
           <span className="muted-xs">{pageStartIdx + 1}–{Math.min(hits.length, pageStartIdx + SEARCH_RESULTS_PAGE_SIZE)} / {hits.length}</span>
-          <button type="button" className="btn btn-ghost btn-xs" disabled={safeResultsPage >= totalResultPages - 1} onClick={() => setResultsPage(p => Math.min(totalResultPages - 1, p + 1))}>次へ</button>
+          <ShellButton type="button" className="btn btn-ghost btn-xs" disabled={safeResultsPage >= totalResultPages - 1} onClick={() => setResultsPage(p => Math.min(totalResultPages - 1, p + 1))}>次へ</ShellButton>
         </div>
       )}
-      <div className="pdf-panel-results">{visibleHits.map(hit=><button key={hit.page} type="button" onClick={()=>onJump(hit.page)}><strong>ページ {hit.page}</strong><span>{hit.excerpt}</span></button>)}</div>
+      <div className="pdf-panel-results">{visibleHits.map(hit=><ShellButton key={hit.page} type="button" onClick={()=>onJump(hit.page)}><strong>ページ {hit.page}</strong><span>{hit.excerpt}</span></ShellButton>)}</div>
     </>}
     {tab==='text'&&<><p className="muted-xs">ページ {page} の本文</p><textarea aria-label="ページ本文" readOnly value={text} placeholder={textLoading?'読み込み中…':'テキストがありません。'} rows={6}/></>}
   </section>;

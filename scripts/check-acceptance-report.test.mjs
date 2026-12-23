@@ -35,9 +35,12 @@ test('empty reports, skips, expected failures, flaky passes, and failed branches
 test('a passing sibling or duplicate is not evidence for a missing required branch', () => {
   const b = browser();
   const specs = b.suites[0].suites[0].specs;
-  specs.splice(specs.findIndex(({ title }) => title.startsWith('[U02] a dirty Workspace')), 1);
+  const absent = '[U02] ' + requiredSubcases.browser.U02.find(title => title.startsWith('a general file instruction'));
+  const index = specs.findIndex(({ title }) => title === absent);
+  assert.notEqual(index, -1);
+  specs.splice(index, 1);
   assert.deepEqual(auditAcceptanceReport('browser', b, 'pc-chromium'), [
-    '[U02] a dirty Workspace is kept open while an update waits and saves the actual edited file: expected exactly once in pc-chromium report, found 0',
+    absent + ': expected exactly once in pc-chromium report, found 0',
   ]);
 
   const s = server();

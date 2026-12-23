@@ -1,3 +1,5 @@
+import { isAppleMobileBrowser } from './appleMobileBrowser';
+export { isAppleMobileBrowser };
 import { api } from '../api/client';
 
 export function isNotificationSupported(): boolean {
@@ -22,14 +24,6 @@ export function isStandalonePwa(): boolean {
   );
 }
 
-export function isAppleMobileBrowser(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  return (
-    /iPhone|iPad|iPod/i.test(ua) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  );
-}
 
 export function urlBase64ToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64Url.length % 4)) % 4);

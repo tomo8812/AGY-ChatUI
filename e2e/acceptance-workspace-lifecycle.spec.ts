@@ -1,3 +1,4 @@
+import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
@@ -64,7 +65,7 @@ async function createProject(page: Page, name: string) {
 
 async function openProject(page: Page, name: string) {
   await revealSidebar(page);
-  await projectRow(page, name).getByRole('button', { name: 'プロジェクト設定・資料編集', exact: true }).click();
+  await (await sidebarAction(page, projectRow(page, name), name, 'project-settings')).click();
   const dialog = projectDialog(page);
   await expect(dialog).toBeVisible();
   return dialog;
@@ -91,7 +92,14 @@ scenario('[W01] create and rename a project; cancel edits and deletion; confirme
   await hideSidebar(page);
 
   // Creating the project opens its composer. The first message creates a real chat.
+  await expect(page.getByRole('heading', { name: oldName, exact: true })).toBeVisible();
+  if ((page.viewportSize()?.width ?? 1280) < 700) {
+    await expect(page.locator('.sidebar.open')).toHaveCount(0);
+    await expect(page.locator('.sidebar-backdrop')).toHaveCount(0);
+  }
+  await composer(page).click();
   await composer(page).fill(prompt);
+  await expect(composer(page)).toHaveValue(prompt);
   const [chatCreated] = await Promise.all([
     page.waitForResponse(res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/chats'),
     page.getByRole('button', { name: '送信', exact: true }).click(),
@@ -218,7 +226,7 @@ scenario('[W02] upload and download an unsupported shared file; cancel overwrite
   const workspace = page.getByRole('dialog', { name: filename, exact: true });
   await expect(workspace).toBeVisible();
   await expect(workspace.getByRole('button', { name: '編集', exact: true })).toHaveCount(0);
-  await expect(workspace.getByRole('button', { name: '依頼', exact: true })).toHaveCount(0);
+  await expect(workspace.getByRole('button', { name: '位置指定', exact: true })).toHaveCount(0);
   expect(await download(page, workspace.getByRole('link', { name: 'ダウンロード', exact: true }).and(workspace.locator('a.btn-primary')), filename)).toEqual(original);
   await workspace.getByRole('button', { name: '閉じる', exact: true }).click();
   await expect(dialog).toBeVisible();
@@ -248,7 +256,7 @@ scenario('[W02] upload and download an unsupported shared file; cancel overwrite
   expect(gone.status()).toBe(404);
 });
 
-scenario('[W03] undo and redo a saved edit, inspect history, cancel then explicitly restore an old version', async ({ page, app }) => {
+scenario('[W03] inspect revision history, cancel then explicitly restore an old version', async ({ page, app }) => {
   const name = 'working-file.txt';
   const source = 'Original heading\nKeep this paragraph.';
   const edited = 'Owner revised heading\nKeep this paragraph.';
@@ -279,19 +287,11 @@ scenario('[W03] undo and redo a saved edit, inspect history, cancel then explici
   };
   await saved(1, source);
 
-  await workspace.getByRole('button', { name: '編集', exact: true }).click();
-  const editor = workspace.getByRole('textbox', { name: 'ソース' });
-  await expect(editor).toBeEditable();
-  await editor.focus();
-  await workspace.getByRole('button', { name: '全選択', exact: true }).click();
-  await page.keyboard.insertText(edited);
-  await workspace.getByRole('button', { name: '保存', exact: true }).click();
+  const updated = await app.client.request('POST', '/api/files/' + artifact.id + '/edit', {
+    expectedRevision: 1, operations: [{ op: 'replace_source', content: edited }],
+  });
+  expect(updated.status, JSON.stringify(updated.data)).toBe(200);
   await saved(2, edited);
-
-  await status.getByRole('button', { name: '元に戻す', exact: true }).click();
-  await saved(3, source);
-  await status.getByRole('button', { name: 'やり直す', exact: true }).click();
-  await saved(4, edited);
 
   await workspace.getByRole('button', { name: 'その他の操作', exact: true }).click();
   await workspace.getByRole('button', { name: 'バージョン履歴', exact: true }).click();
@@ -306,13 +306,13 @@ scenario('[W03] undo and redo a saved edit, inspect history, cancel then explici
 
   const restore = () => first.getByRole('button', { name: '復元', exact: true }).click();
   await decide(page, restore, 'dismiss');
-  await saved(4, edited);
+  await saved(2, edited);
   await decide(page, restore, 'accept');
-  await saved(5, source);
+  await saved(3, source);
 
   await page.goto(url);
   await fileLink.click();
-  await saved(5, source);
+  await saved(3, source);
   await expect(workspace.locator('pre code')).toContainText('Original heading');
   const retained = await page.request.get(app.baseUrl + `/api/files/${artifact.id}/revisions/2/content`);
   expect(retained.status()).toBe(200);

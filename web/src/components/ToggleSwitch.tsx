@@ -1,4 +1,6 @@
 import React, { useId } from 'react';
+import { useMobileLayout } from './mobile/MobileKonsta';
+import { SettingsMobileSwitch } from './mobile/SettingsChrome';
 
 interface ToggleSwitchProps {
   id?: string;
@@ -20,6 +22,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   onChange,
 }) => {
   const autoId = useId();
+  const mobile = useMobileLayout();
   const switchId = id ?? `toggle-${autoId}`;
   const hasVisibleText = Boolean(label || description);
 
@@ -31,7 +34,10 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
           {description && <span className="muted-xs toggle-setting-desc">{description}</span>}
         </label>
       )}
-      <button
+      {mobile ? (
+        <SettingsMobileSwitch id={switchId} checked={checked} disabled={disabled}
+          label={ariaLabel || label} onChange={onChange} />
+      ) : <button
         id={switchId}
         type="button"
         role="switch"
@@ -42,7 +48,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
         onClick={() => onChange(!checked)}
       >
         <span className="toggle-switch-thumb" aria-hidden="true" />
-      </button>
+      </button>}
     </div>
   );
 };

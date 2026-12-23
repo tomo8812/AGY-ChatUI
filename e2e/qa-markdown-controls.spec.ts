@@ -226,7 +226,8 @@ test('streaming charts keep code private, update in place, and keep the last val
       world.update(id, text, done ? 'completed' : 'streaming');
       await expect.poll(() => frames.some(frame => frame.includes(JSON.stringify(text).slice(1, -1)))).toBe(true);
     };
-    await expect(pending).toHaveCount(1);
+    await expect(answer).toContainText(base.trim());
+    await expect(pending).toHaveCount(0);
     await expect(answer).not.toContainText('<');
     await sendFrame(base + '<u');
     await expect(pending).toHaveCount(1);
@@ -700,14 +701,16 @@ test('answer figures center within their own column without centering their text
     await expect(viewport.locator('svg')).toBeVisible();
     const fit = await center(viewport, '.mermaid-svg-wrap svg');
     expect(fit.start).toBeCloseTo(fit.end, 0);
-    await flow.getByRole('button', { name:'縮小', exact:true }).click();
-    await expect.poll(async () => (await center(viewport, '.mermaid-svg-wrap svg')).start).toBeGreaterThan(fit.start + 3);
-    const reduced = await center(viewport, '.mermaid-svg-wrap svg');
-    // The zoom stage rounds its scaled box to a whole CSS pixel.
-    expect(Math.abs(reduced.start - reduced.end)).toBeLessThanOrEqual(1);
+    const zoomOut = flow.getByRole('button', { name: '縮小', exact: true });
+    await zoomOut.click();
+    await expect(viewport).toHaveAttribute('data-zoom-scale', '100');
+    await flow.getByRole('button', { name: '拡大', exact: true }).click();
+    await expect.poll(async () => Number(await viewport.getAttribute('data-zoom-scale'))).toBeGreaterThan(100);
+    await zoomOut.click();
+    await expect(viewport).toHaveAttribute('data-zoom-scale', '100');
+    const restored = await center(viewport, '.mermaid-svg-wrap svg');
+    expect(restored.start).toBeCloseTo(restored.end, 0);
     await expect.poll(() => viewport.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    await flow.getByRole('button', { name:'幅に合わせる', exact:true }).click();
-    await expect(viewport).toHaveAttribute('data-zoom-scale','100');
     await page.locator('.rich-document').screenshot({ path:info.outputPath('centered-figures.png'), animations:'disabled' });
   } finally { await world.cleanup(); }
 });
@@ -853,7 +856,7 @@ test('file preview dismisses the topmost options before returning to the source 
     if (info.project.name === 'iphone-webkit') {
       await options.tap();
       await expect(infoButton).toBeVisible();
-      await viewer.getByRole('button', { name: '閲覧', exact: true }).tap();
+      await options.tap();
       await expect(viewer).toBeVisible();
       await expect(infoButton).toHaveCount(0);
     }

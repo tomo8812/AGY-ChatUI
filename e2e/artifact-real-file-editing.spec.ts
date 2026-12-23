@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {createTestServer,seedAuthenticatedMockProfile,TestApiClient} from '../server/tests/helpers/test-harness.js';
 import type {ArtifactRecord} from '../web/src/types';
 import {DocWorkerSandbox} from '../server/src/artifacts/sandbox-worker.js';
-import {auditRegions,computeRegionMetrics,decodePng,type RegionAuditSpec} from './helpers/visualAudit.js';
+import {auditRegions,decodePng,type RegionAuditSpec} from './helpers/visualAudit.js';
 
 const runtime=process.env.AGY_PR3A_RUNTIME_DIR;
 const fixtureDir=process.env.AGY_PR3A_FIXTURE_DIR;
@@ -48,12 +48,6 @@ async function withPdfFixtureDiagnostics<T>(render:()=>Promise<T>):Promise<T>{
   try{return await render()}finally{DocWorkerSandbox.prototype.run=run}
 }
 
-async function openCommand(page:Page,control:ReturnType<Page['getByRole']>){
-  const toggle=page.getByRole('button',{name:'その他の編集操作',exact:true});
-  await expect(control.or(toggle).first()).toBeVisible();
-  if(!await control.isVisible())await toggle.click();
-  await expect(control).toBeVisible();
-}
 async function readySlide(page:Page){
   const scene=page.locator('[data-slide-canvas="true"]');
   await expect(scene).toBeVisible({timeout:90000});
@@ -181,7 +175,7 @@ const caseGroups=[
 for(const vp of targets){
   for(const group of caseGroups){
   const groupCases=cases.filter(c=>(group.kinds as readonly string[]).includes(c.kind));
-  test('Real-file rendering, editing, SSIM consistency, and persistence ['+group.name+'] at '+vp.width+'x'+vp.height,async({page},info)=>{
+  test('Real-file viewing, live revisions, and target selection ['+group.name+'] at '+vp.width+'x'+vp.height,async({page},info)=>{
     test.skip(info.project.name!==vp.project||!runtime||!fixtureDir);
     test.setTimeout(600000);
     const srv=await createTestServer({docRuntimeDir:runtime!,installDocRuntime:profile,sandboxMode:'off',allowUnsandboxedDocWorkers:true,docWorkerBudget:6});
@@ -253,7 +247,7 @@ for(const vp of targets){
       }
       expect(svc.getCapabilities(userId,artifacts[groupCases[0].kind].id).runtimeProfile).toBe(profile==='full'?'full_runtime':'compact_doc_runtime');
       if(useProductBuild){
-        // B03: Verify PPTX editing SSIM/MAE and post-delete 0-ghosting directly on the real production build (web/dist served by srv.baseUrl).
+        // Measure the production slide display against the native renderer.
         const now=Date.now();
         srv.ctx.db.createMessage({
           id:'pr3a-real-pptx-msg',
@@ -335,7 +329,7 @@ for(const vp of targets){
             await expect(page.locator('.pdf-page-indicator')).toContainText('2 / 2');
             await page.getByRole('button',{name:'拡大',exact:true}).click();
             const scale=await page.locator('[data-viewer-zoom-surface]').getAttribute('data-zoom-scale');
-            await page.getByRole('button',{name:'依頼',exact:true}).click();
+            await page.getByRole('button',{name:'位置指定',exact:true}).click();
             await expect(page.locator('.pdf-page-indicator')).toContainText('2 / 2');
             await expect.poll(secondPageVisible).toBe(true);
             await page.getByRole('button',{name:'ページを対象にする'}).click();
@@ -350,195 +344,48 @@ for(const vp of targets){
               await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString())).toBe('Original text');
               await page.getByRole('textbox',{name:'検索',exact:true}).fill('');
             }
-            await page.getByRole('button',{name:'編集',exact:true}).click({timeout:30000});
-            if(item.kind==='markdown'||item.kind==='code'){
-              const editor=page.getByRole('textbox',{name:'ソース'});
-              await expect(editor).toBeEditable({timeout:30000});
-              await editor.focus();await page.getByRole('button',{name:'全選択',exact:true}).click();await page.keyboard.insertText(item.updated);
-              await expect.poll(()=>page.locator('.cm-line').allTextContents()).toEqual(item.updated.split('\n'));
-            }else if(item.kind==='xlsx'||item.kind==='csv'){
-              if(item.kind==='csv'){
-                const grid=page.getByRole('grid',{name:'表データ'});
-                await page.getByRole('gridcell',{name:'B2',exact:true}).click({timeout:30000});
-                await grid.press('ArrowRight');await grid.press('ArrowDown');
-                await expect(page.locator('.workspace-cell-address')).toHaveText('B2');
-                await expect(page.getByRole('gridcell',{name:'C2',exact:true})).toHaveCount(0);
-                await page.getByRole('textbox',{name:'表全体を検索'}).fill('Apple');
-                await page.getByRole('button',{name:'次の一致',exact:true}).click();
-                await expect(page.locator('.workspace-cell-address')).toHaveText('A2');
-                await page.getByRole('textbox',{name:'表全体を検索'}).fill('');
-              }
-              if(item.kind==='xlsx'){
-                const jump=page.getByRole('textbox',{name:'セル範囲へ移動'});
-                const navigationMenu=page.getByRole('button',{name:'その他の表の移動操作'});
-                await expect(jump.or(navigationMenu).first()).toBeVisible();
-                if(!await jump.isVisible())await navigationMenu.click();
-                const search=page.getByRole('textbox',{name:'シート全体を検索'});
-                await search.fill('Beyond old grid window');
-                await page.getByRole('button',{name:'次の一致',exact:true}).click();
-                await expect(page.locator('.workspace-cell-address')).toHaveText('U51');
-                await search.fill('');
-                await expect(page.getByRole('gridcell',{name:'U51',exact:true})).toHaveText('Beyond old grid window',{timeout:30000});
-                await jump.fill('A1');await jump.press('Enter');
-                await expect(page.locator('.workspace-cell-address')).toHaveText('A1');
-              }
-              await page.getByRole('gridcell',{name:'A1',exact:true}).click({timeout:30000});
-              await page.getByRole('textbox',{name:'数式・セル値'}).fill(item.updated);
-              if(item.kind==='xlsx'){
-                await expect(page.getByRole('gridcell',{name:'B1',exact:true})).toHaveText('84');
-                await expect(page.getByRole('gridcell',{name:'C1',exact:true})).toHaveText('61',{timeout:30000});
-                await page.getByRole('button',{name:'太字',exact:true}).click();
-                await expect(page.getByRole('button',{name:'太字',exact:true})).toHaveAttribute('aria-pressed','true');
-                const italic=page.getByRole('button',{name:'斜体',exact:true});
-                await openCommand(page,italic);
-                await italic.click();
-                const alignment=page.getByRole('combobox',{name:'セルの配置',exact:true});
-                await expect(alignment).toBeVisible();
-                await alignment.selectOption('right');
-              }
-            }else if(item.kind==='docx'){
-              await openCommand(page,page.getByRole('button',{name:'見出し一覧',exact:true}));
-              await page.getByRole('button',{name:'見出し一覧',exact:true}).click();
-              await page.getByRole('navigation',{name:'文書の見出し'}).getByRole('button',{name:'Editing notes'}).click();
-              await expect(page.locator('[data-word-block="4"]')).toHaveClass(/selected/);
-              await page.getByRole('textbox',{name:'表 3 1行 1列'}).fill('Edited existing table');
-              const word=page.getByRole('textbox',{name:'段落 1',exact:true});
-              await word.fill(item.updated,{timeout:30000});
-              await page.getByRole('button',{name:'段落全選択',exact:true}).click();
-              await page.getByRole('button',{name:'太字',exact:true}).click();
-              await expect(word.locator('strong')).toHaveText(item.updated);
-              const heading=page.getByRole('combobox',{name:'見出しレベル',exact:true});
-              await openCommand(page,heading);
-              await heading.selectOption('3');
-              await page.getByRole('combobox',{name:'リスト形式',exact:true}).selectOption('decimal');
-              const mixed=page.getByRole('textbox',{name:'段落 2',exact:true});
-              await mixed.click();
-              await page.getByRole('button',{name:'段落全選択',exact:true}).click();
-              await page.getByRole('button',{name:'下線',exact:true}).click();
-              await expect(mixed.locator('strong')).toHaveText('Keep ');
-              await expect(mixed.locator('em')).toHaveText('formatting');
-              await expect(page.getByText('書式・埋め込み要素を保持')).toBeVisible();
-              if(vp.width===1280||vp.width===375){
-                const addParagraph=page.getByRole('button',{name:'段落を追加',exact:true}),addTable=page.getByRole('button',{name:'表を追加',exact:true});
-                await openCommand(page,addParagraph);await addParagraph.click();
-                await page.getByRole('textbox',{name:'追加段落',exact:true}).fill('First appended');
-                await openCommand(page,addTable);await addTable.click();
-                await page.getByRole('button',{name:'行を追加',exact:true}).click();
-                await page.getByRole('button',{name:'列を追加',exact:true}).click();
-                await page.getByRole('textbox',{name:'追加表 2 3行 3列',exact:true}).fill('Third row and column');
-                await openCommand(page,addParagraph);await addParagraph.click();
-                await page.getByRole('textbox',{name:'追加段落 3',exact:true}).fill('Last appended');
-                // Revising the first draft must not reorder it after later insertions.
-                await page.getByRole('textbox',{name:'追加段落',exact:true}).fill('First appended revised');
-              }
-            }else{
-              const invalid=await client.request('POST','/api/files/'+artifact.id+'/render-draft-slide',{expectedRevision:1,pageIndex:0,operation:{op:'replace_source',content:'invalid'}});
-              expect(invalid.status).toBe(400);
-              const stale=await client.request('POST','/api/files/'+artifact.id+'/render-draft-slide',{expectedRevision:999,pageIndex:0,operation:{op:'pptx.add_shape',slidePart:'ppt/slides/slide1.xml',kind:'rectangle',text:'Never saved',boundsPt:[10,10,100,50]}});
-              expect(stale.status).toBe(409);
-              // A large slide index is a valid request shape: revision conflict
-              // is checked before resolving slide identity, not an arbitrary UI cap.
-              const highIndex=await client.request('POST','/api/files/'+artifact.id+'/render-draft-slide',{expectedRevision:999,pageIndex:501,operation:{op:'pptx.reorder_slide',index:501,toIndex:502}});
-              expect(highIndex.status).toBe(409);
-              const largerTable=await client.request('POST','/api/files/'+artifact.id+'/render-draft-slide',{expectedRevision:999,pageIndex:0,operation:{op:'pptx.add_table',slidePart:'ppt/slides/slide1.xml',boundsPt:[10,10,100,50],rows:Array.from({length:21},()=>Array(11).fill(''))}});
-              expect(largerTable.status).toBe(409);
-              expect(srv.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(1);
-              const before=await svc.renderPng(userId,artifact.id,{pageIndex:0});
-              record.beforeVisual=await capturePptx(page,info,before.png,'pptx-before');
-              // Record Overlap bbox before moving so we can verify 0-ghosting in its vacated strip
-              const moveStageBox=await page.locator('[data-slide-canvas="true"]').boundingBox();
-              const overlapBtnPre=page.getByRole('button',{name:'Overlap',exact:true});
-              const overlapBoxPre=await overlapBtnPre.boundingBox();
-              await overlapBtnPre.click();
-              await overlapBtnPre.press('Shift+ArrowRight');
-              await overlapBtnPre.press('Shift+ArrowRight');
-              await page.getByRole('button',{name:'Title',exact:true}).click();
-              const textInput=page.getByRole('textbox',{name:'図形テキスト',exact:true});
-              await page.getByRole('button',{name:'Title',exact:true}).press('F2');
-              const canvasText=page.getByRole('textbox',{name:'キャンバス内の図形テキスト'});
-              await canvasText.fill(item.updated);
-              await canvasText.press('Escape');
-              expect((await textInput.boundingBox())!.width).toBeGreaterThanOrEqual(90);
-              const handle=page.getByRole('button',{name:'選択要素をリサイズ',exact:true});
-              await expect(handle).toBeVisible();
-              await handle.press('ArrowRight');
-              await openCommand(page,page.getByRole('button',{name:'太字',exact:true}));
-              await page.getByRole('button',{name:'太字',exact:true}).click();
-              // Await actual worker output for the unsaved text; no document mutation yet.
-              await expect(page.locator('[data-slide-canvas]')).toHaveAttribute('data-preview-ready','true',{timeout:90000});
-              expect(srv.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(1);
-              await expect.poll(()=>page.locator('[data-slide-canvas] img').evaluateAll(imgs=>imgs.length===6&&imgs.every(img=>(img as HTMLImageElement).complete&&(img as HTMLImageElement).naturalWidth>0))).toBe(true);
-              const style=await page.addStyleTag({content:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
-              try{await page.locator('[data-slide-canvas]').screenshot({path:info.outputPath('pptx-draft-canvas.png'),scale:'device'});}finally{await style.evaluate(el=>el.remove())}
-              if(moveStageBox&&overlapBoxPre){
-                record.movedOverlapVacated={stage:moveStageBox,orig:overlapBoxPre};
-              }
+            await expect(page.getByRole('button', { name: '編集', exact: true })).toHaveCount(0);
+            const operations: Array<{ op: string } & Record<string, unknown>> = [];
+            if (item.kind === 'markdown' || item.kind === 'code') operations.push({ op: 'replace_source', content: item.updated });
+            if (item.kind === 'csv') operations.push({ op: 'set_cell', row: 0, col: 0, value: item.updated });
+            if (item.kind === 'xlsx') operations.push({ op: 'xlsx.set_cell', sheetPart: 'xl/worksheets/sheet1.xml', address: 'A1', value: 42 });
+            if (item.kind === 'docx') operations.push({ op: 'docx.set_paragraph_text', blockIndex: 0, runs: [{ originIndex: 0, text: item.updated }] });
+            if (item.kind === 'pptx') {
+              await page.getByRole('button', { name: '位置指定', exact: true }).click();
+              const initial = await svc.renderPng(userId, artifact.id, { pageIndex: 0 });
+              record.initialVisual = await capturePptx(page, info, initial.png, 'pptx-before');
+              const slidePart = 'ppt/slides/slide1.xml';
+              const { shapes } = await svc.readRange(userId, artifact.id, { part: slidePart }) as { shapes: Array<{ id: number | string; name: string }> };
+              const title = shapes.find(shape => shape.name === 'Title');
+              expect(title).toBeDefined();
+              operations.push({ op: 'pptx.set_shape_text', slidePart, shapeId: Number(title!.id), text: item.updated });
             }
-            await expect(page.getByRole('button',{name:'保存',exact:true})).toBeEnabled();
-            await page.getByRole('button',{name:'拡大',exact:true}).click();
-            const zoom=await page.locator('[data-viewer-zoom-surface]').getAttribute('data-zoom-scale');
-            await page.screenshot({path:info.outputPath('real-'+item.kind+'-editing.png')});
-            await page.getByRole('button',{name:'保存',exact:true}).click();
-            await expect(page.locator('.workspace-status')).toContainText('バージョン 2',{timeout:90000});
-            await expect(page.locator('.workspace-status')).toContainText('保存済み');
-            const next=srv.ctx.db.getArtifact(userId,artifact.id)!;
-            expect(next.revision).toBe(2);
-            expect(next.sha256).not.toBe(artifact.sha256);
-            expect(await page.locator('[data-viewer-zoom-surface]').getAttribute('data-zoom-scale')).toBe(zoom);
-            await expect(page.getByRole('button',{name:'編集',exact:true})).toHaveAttribute('aria-pressed','true');
-            record.afterRevision=next.revision;record.zoom=zoom;
-            if(item.kind==='markdown'||item.kind==='code'){
-              const pinned=svc.getRevisionContentBlob(userId,artifact.id,2);
-              expect(fs.readFileSync(pinned.blobPath,'utf8')).toBe(item.updated);
-              await expect.poll(()=>page.locator('.cm-line').allTextContents()).toEqual(item.updated.split('\n'));
-            }else if(item.kind==='xlsx'){
-              expect(await svc.readRange(userId,artifact.id,{sheetId:'1',rangeA1:'A1:B1'})).toMatchObject({cells:[{address:'A1',value:'42',bold:true,italic:true,horizontal:'right'},{address:'B1',formula:'A1*2'}]});
-            }else if(item.kind==='csv'){
-              expect(await svc.readRange(userId,artifact.id,{startRow:0,endRow:1,startCol:0,endCol:1})).toMatchObject({rows:[['Updated item','Quantity'],['Apple','7']]});
-            }else if(item.kind==='docx'){
-              const result=await svc.readRange(userId,artifact.id,{start:0,count:3});
-              expect(result).toMatchObject({blocks:[{text:item.updated,marks:{bold:true},headingLevel:3,listType:'decimal'},{text:'Keep formatting',uiRuns:[{text:'Keep ',bold:true,underline:true},{text:'formatting',italic:true,underline:true}]},{text:'Edited existing table'}]});
-              if(vp.width===1280||vp.width===375){
-                const added=await svc.readRange(userId,artifact.id,{start:0,count:40}) as {blocks:Array<{type:string;text:string}>};
-                expect(added.blocks.filter(block=>block.type!=='sectPr').slice(-3)).toMatchObject([{type:'p',text:'First appended revised'},{type:'tbl',text:expect.stringContaining('Third row and column')},{type:'p',text:'Last appended'}]);
-              }
-            }else{
-              const r=await svc.readRange(userId,artifact.id,{part:'ppt/slides/slide1.xml'});
-              expect(r).toMatchObject({shapes:expect.arrayContaining([{text:item.updated,name:'Title'},{name:'Overlap'}, {name:'Basic 61'},{name:'Grouped diagram'},{name:'Attached image'},{name:'Native table'}].map(shape=>expect.objectContaining(shape)))});
-              const after=await svc.renderPng(userId,artifact.id,{pageIndex:0});
-              // Restore fit for the comparison, without altering the saved file.
-              await page.getByRole('button',{name:'画面に合わせる'}).click();
-              record.afterVisual=await capturePptx(page,info,after.png,'pptx-after');
-              const draftVisual=comparePng(info.outputPath('pptx-draft-canvas.png'),info.outputPath('pptx-after-reference.png'));
-              expect(draftVisual.ssim,'Unsaved sprite preview vs final saved slide').toBeGreaterThanOrEqual(.95);
-              expect(draftVisual.mae).toBeLessThanOrEqual(5);
-              record.draftVisual=draftVisual;
-              // Verify vacated bbox strip from moved Overlap shape has 0 ghosting against saved LibreOffice render
-              const movedInfo=record.movedOverlapVacated as {stage:{x:number;y:number;width:number;height:number};orig:{x:number;y:number;width:number;height:number}}|undefined;
-              if(movedInfo){
-                const actualAfter=decodePng(fs.readFileSync(info.outputPath('pptx-after-canvas.png')));
-                const expectedAfter=decodePng(fs.readFileSync(info.outputPath('pptx-after-reference.png')));
-                const sx=actualAfter.width/Math.max(1,movedInfo.stage.width);
-                const sy=actualAfter.height/Math.max(1,movedInfo.stage.height);
-                const movedVacatedMetrics=computeRegionMetrics(actualAfter,expectedAfter,{
-                  x:(movedInfo.orig.x-movedInfo.stage.x)*sx,
-                  y:(movedInfo.orig.y-movedInfo.stage.y)*sy,
-                  width:Math.max(6,20*sx*(movedInfo.stage.width/720)),
-                  height:movedInfo.orig.height*sy,
-                });
-                expect(movedVacatedMetrics.mae,'Vacated strip after moving Overlap must have 0 ghosting').toBeLessThanOrEqual(4);
-                record.movedVacatedMetrics=movedVacatedMetrics;
-              }
+            const revised = await client.request<{ artifact: ArtifactRecord }>('POST', '/api/files/' + artifact.id + '/edit', {
+              expectedRevision: 1, operations,
+            });
+            expect(revised.status, JSON.stringify(revised.data)).toBe(200);
+            if (!useProductBuild) {
+              await page.evaluate(next => window.__pr3aApplyArtifactUpdate?.(next), revised.data.artifact);
             }
-            await page.getByRole('button',{name:'依頼',exact:true}).click({timeout:30000});
+            await expect(page.locator('.workspace-status')).toContainText('バージョン 2', { timeout: 90_000 });
+            expect(revised.data.artifact.sha256).not.toBe(artifact.sha256);
+            record.afterRevision = revised.data.artifact.revision;
+            if (item.kind === 'pptx') {
+              const after = await svc.renderPng(userId, artifact.id, { pageIndex: 0 });
+              record.afterVisual = await capturePptx(page, info, after.png, 'pptx-after');
+            } else {
+              await page.getByRole('button', { name: '位置指定', exact: true }).click();
+            }
             if(item.kind==='markdown'||item.kind==='code'){
-              const editor=page.getByRole('textbox',{name:'ソース'});
+              await expect(page.getByRole('textbox', { name: 'ソース' })).not.toBeEditable();
               await expect.poll(()=>page.locator('.cm-line').allTextContents()).toEqual(item.updated.split('\n'));
               await page.getByRole('button',{name:'全選択',exact:true}).click();
               await page.getByRole('button',{name:'選択行を対象にする'}).click();
             }else if(item.kind==='xlsx'||item.kind==='csv'){
-              await page.getByRole('gridcell',{name:'A1',exact:true}).click({timeout:30000});
-              await page.getByRole('button',{name:'セルを対象にする'}).click();
+              const cell = page.getByRole('gridcell', { name: 'A1', exact: true });
+              await expect(cell).toHaveText(item.updated);
+              await cell.click();
+              await page.getByRole('button', { name: 'セルを対象にする' }).click();
             }else if(item.kind==='docx'){
               await page.getByText(item.updated,{exact:true}).click({timeout:30000});
               await page.getByRole('button',{name:'選択段落を対象にする'}).click();
@@ -547,7 +394,7 @@ for(const vp of targets){
               await page.getByRole('button',{name:'要素を対象にする'}).click();
             }
           }
-          await page.getByRole('textbox',{name:'変更内容'}).fill('Change this selected target');
+          await page.getByRole('textbox',{name:'依頼内容'}).fill('Change this selected target');
           await page.getByRole('button',{name:'依頼を追加'}).click();
           await expect(page.locator('.workspace-request-item')).toContainText('Change this selected target');
           const requests=srv.ctx.editRequestService.listRequests(userId,chatId,{artifactId:artifact.id});
@@ -602,7 +449,7 @@ for(const vp of targets){
             const region=page.getByRole('button',{name:'ページ 2の範囲',exact:true});
             await region.focus();await region.press('Enter');await region.press('ArrowRight');await region.press('ArrowDown');await region.press('Enter');
             await expect(page.locator('.workspace-selection')).toContainText('領域',{timeout:60000});
-            await page.getByRole('textbox',{name:'変更内容'}).fill('Review PDF region');
+            await page.getByRole('textbox',{name:'依頼内容'}).fill('Review PDF region');
             await page.getByRole('button',{name:'依頼を追加'}).click();
             await expect(page.locator('.workspace-request-item')).toHaveCount(2);
             const regionRequest=srv.ctx.editRequestService.listRequests(userId,chatId,{artifactId:artifact.id}).find(request=>request.selector.kind==='pdf_region');
@@ -621,7 +468,7 @@ for(const vp of targets){
             const pinTarget=page.getByRole('button',{name:'ページ 2のピン位置',exact:true});
             await pinTarget.focus();await pinTarget.press('Enter');
             await expect(page.locator('.workspace-selection')).toContainText('ピン');
-            await page.getByRole('textbox',{name:'変更内容'}).fill('Review pinned PDF location');
+            await page.getByRole('textbox',{name:'依頼内容'}).fill('Review pinned PDF location');
             await page.getByRole('button',{name:'依頼を追加'}).click();
             await expect(page.locator('.workspace-request-item')).toHaveCount(3);
             const pinRequest=srv.ctx.editRequestService.listRequests(userId,chatId,{artifactId:artifact.id}).find(request=>request.selector.kind==='pdf_pin');
@@ -636,7 +483,7 @@ for(const vp of targets){
             // remove the other. Do not pretend a saved draft has been sent.
             await page.getByRole('gridcell',{name:'B1',exact:true}).click();
             await page.getByRole('button',{name:'セルを対象にする'}).click();
-            await page.getByRole('textbox',{name:'変更内容'}).fill('Change column label');
+            await page.getByRole('textbox',{name:'依頼内容'}).fill('Change column label');
             await page.getByRole('button',{name:'依頼を追加'}).click();
             const items=page.locator('.workspace-request-item');
             await expect(items).toHaveCount(2);
@@ -652,22 +499,6 @@ for(const vp of targets){
             await expect(items).toHaveCount(1);
             expect(srv.ctx.editRequestService.listRequests(userId,chatId,{artifactId:artifact.id})).toMatchObject([{instruction:'Revised cell instruction',status:'draft'}]);
             evidence.push({kind:'multiple-target-drafts',count:2,edited:true,reordered:true,deleted:true});
-            await page.getByRole('button',{name:'編集',exact:true}).click();
-            await page.getByRole('gridcell',{name:'A1',exact:true}).click();
-            const structureAction=page.getByRole('combobox',{name:'表の編集操作',exact:true});
-            await openCommand(page,structureAction);
-            await structureAction.selectOption('insert_row');
-            await page.getByRole('button',{name:'適用',exact:true}).click();
-            await page.getByRole('textbox',{name:'数式・セル値'}).fill('New row');
-            await page.getByRole('gridcell',{name:'A2',exact:true}).click();
-            await expect(page.getByRole('textbox',{name:'数式・セル値'})).toHaveValue('Updated item');
-            await page.getByRole('textbox',{name:'数式・セル値'}).fill('Edited after insertion');
-            await page.getByRole('button',{name:'保存',exact:true}).click();
-            await expect(page.locator('.workspace-status')).toContainText('バージョン 3');
-            expect(await svc.readRange(userId,artifact.id,{startRow:0,endRow:2,startCol:0,endCol:1})).toMatchObject({
-              rows:[['New row',''],['Edited after insertion','Quantity'],['Apple','7']],
-            });
-            evidence.push({kind:'grid-edit-after-structure',revision:3});
           }
           if(item.kind==='markdown'&&(vp.width===1280||vp.width===375)){
             await page.getByRole('button',{name:'その他の操作',exact:true}).click();
@@ -681,92 +512,21 @@ for(const vp of targets){
             expect(response.status).toBe(200);
             evidence.push({kind:'workspace-export',targetFormat:'html'});
           }
-          if(item.kind==='xlsx'&&(vp.width===1280||vp.width===375)){
-            await page.getByRole('button',{name:'編集',exact:true}).click();
-            const structureAction=page.getByRole('combobox',{name:'表の編集操作',exact:true});
-            await openCommand(page,structureAction);
-            await structureAction.selectOption('xlsx.add_sheet');
-            await page.getByRole('textbox',{name:'シート名',exact:true}).fill('New sheet');
-            await page.getByRole('button',{name:'適用',exact:true}).click();
-            const activeSheet=()=>vp.width===375
-              ? expect(page.getByRole('combobox',{name:'シート',exact:true}).locator('option:checked')).toHaveText('New sheet')
-              : expect(page.getByRole('button',{name:'New sheet',exact:true})).toHaveAttribute('aria-pressed','true');
-            await activeSheet();
-            const gridCell=(addr:string)=>page.getByRole('gridcell',{name:addr,exact:true});
-            const formulaBar=page.getByRole('textbox',{name:'数式・セル値'});
-            const editCell=async(addr:string,value:string)=>{
-              await gridCell(addr).click();
-              await expect(formulaBar).toBeEditable();
-              await formulaBar.fill(value);
-            };
-            const selectSheet=async(name:string)=>{
-              if(vp.width===375)await page.getByRole('combobox',{name:'シート',exact:true}).selectOption({label:name});
-              else await page.getByRole('button',{name,exact:true}).click();
-            };
-            await editCell('A1','5');
-            await editCell('B1','=Sheet1!$A$1+A1');
-            await selectSheet('Sheet1');
-            await editCell('D1',"='New sheet'!B1");
-            await gridCell('A1').click();
-            for(const action of ['insert_row','insert_col']){
-              await openCommand(page,structureAction);
-              await structureAction.selectOption(action);
-              await page.getByRole('button',{name:'適用',exact:true}).click();
-            }
-            await editCell('B2','11');
-            await expect(gridCell('C2')).toHaveText('22',{timeout:30000});
-            await expect(gridCell('E2')).toHaveText('16');
-            await gridCell('C2').click();
-            await expect(formulaBar).toHaveValue('=B2*2');
-            await selectSheet('New sheet');
-            await gridCell('B1').click();
-            await expect(formulaBar).toHaveValue('=Sheet1!$B$2+A1',{timeout:30000});
-            await expect(gridCell('B1')).toHaveText('16');
-            await expect(gridCell('B1')).toHaveAttribute('data-formula-preview','true');
-            await page.screenshot({path:info.outputPath('real-xlsx-draft-sheet.png')});
-            await page.getByRole('button',{name:'保存',exact:true}).click();
-            await expect(page.locator('.workspace-status')).toContainText('バージョン 3');
-            await activeSheet();
-            const workbook=await svc.getStructure(userId,artifact.id) as {sheets:{id:string;name:string}[]};
-            const saved=workbook.sheets.find(sheet=>sheet.name==='New sheet');
-            expect(saved).toBeDefined();
-            expect(await svc.readRange(userId,artifact.id,{sheetId:saved!.id,rangeA1:'A1'})).toMatchObject({
-              cells:[{address:'A1',value:'5'}],
-            });
-            evidence.push({kind:'xlsx-edit-draft-sheet',revision:3});
-          }
           if(item.kind==='code'&&(vp.width===1280||vp.width===375)){
-            // Actual server revision change delivered through the harness's
-            // same prop update as the workspace would receive from App.
-            // The PR3B launch-path/WebSocket integration remains a separate gate.
-            await page.getByRole('button',{name:'編集',exact:true}).click();
-            const editor=page.getByRole('textbox',{name:'ソース'});
-            await page.getByRole('button',{name:'全選択',exact:true}).click();
-            const local='export const localDraft = 123;';
-            await page.keyboard.insertText(local);
-            await expect.poll(()=>page.locator('.cm-line').allTextContents()).toEqual([local]);
-            const zoomBefore=await page.locator('[data-viewer-zoom-surface]').getAttribute('data-zoom-scale');
-            const remoteText='export const remoteUpdate = 456;\n';
-            const remote=await svc.editArtifact({userId,artifactId:artifact.id,expectedRevision:2,operations:[{op:'replace_source',content:remoteText}],actorKind:'ai',actorId:'pr3a-test-agent'});
-            expect(remote.artifact.revision).toBe(3);
-            await page.evaluate(next=>(window as Window&{__pr3aApplyArtifactUpdate?:(a:ArtifactRecord)=>void}).__pr3aApplyArtifactUpdate?.(next),remote.artifact as unknown as ArtifactRecord);
+            // Keep the reader's position and pin mode as the revision changes.
+            await page.getByRole('button', { name: '拡大', exact: true }).click();
+            const zoomSurface = page.locator('[data-viewer-zoom-surface]');
+            const zoom = await zoomSurface.getAttribute('data-zoom-scale');
+            const remoteText = 'export const remoteUpdate = 456;\n';
+            const remote = await client.request<{ artifact: ArtifactRecord }>('POST', '/api/files/' + artifact.id + '/edit', {
+              expectedRevision: 2, operations: [{ op: 'replace_source', content: remoteText }],
+            });
+            expect(remote.status).toBe(200);
+            await page.evaluate(next => window.__pr3aApplyArtifactUpdate?.(next), remote.data.artifact);
             await expect(page.locator('.workspace-status')).toContainText('バージョン 3');
-            await expect(page.locator('.workspace-conflict-banner')).toBeVisible();
-            await expect.poll(()=>page.locator('.cm-line').allTextContents()).toEqual([local]);
-            expect(await page.locator('[data-viewer-zoom-surface]').getAttribute('data-zoom-scale')).toBe(zoomBefore);
-            await expect(page.getByRole('button',{name:'編集',exact:true})).toHaveAttribute('aria-pressed','true');
-            await page.getByRole('button',{name:'保存',exact:true}).click();
-            const conflict=page.getByRole('alertdialog',{name:'編集の競合'});
-            await expect(conflict).toBeVisible();
-            expect(fs.readFileSync(svc.getRevisionContentBlob(userId,artifact.id,3).blobPath,'utf8')).toBe(remoteText);
-            await conflict.getByRole('button',{name:'変更を保持'}).click();
-            await expect.poll(()=>page.locator('.cm-line').allTextContents()).toEqual([local]);
-            await page.getByRole('button',{name:'保存',exact:true}).click();
-            page.once('dialog',dialog=>void dialog.accept());
-            await conflict.getByRole('button',{name:'最新を読み直す'}).click();
-            await expect.poll(()=>page.locator('.cm-line').allTextContents()).toEqual(remoteText.split('\n'));
-            expect(srv.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(3);
-            evidence.push({kind:'live-revision-conflict',revision:3,draftPreserved:true,zoomPreserved:true,remotePreserved:true});
+            await expect(zoomSurface).toHaveAttribute('data-zoom-scale', zoom!);
+            await expect(page.getByRole('button', { name: '指定を終了', exact: true })).toHaveAttribute('aria-pressed', 'true');
+            await expect.poll(() => page.locator('.cm-line').allTextContents()).toEqual(remoteText.split('\n'));
             await page.getByRole('button',{name:'その他の操作',exact:true}).click();
             await page.getByRole('button',{name:'バージョン履歴',exact:true}).click();
             const latestHistory=page.locator('.workspace-check').filter({has:page.getByText('バージョン 3（現在）',{exact:true})});
@@ -782,116 +542,6 @@ for(const vp of targets){
             await expect(page.locator('.workspace-status')).toContainText('バージョン 4');
             expect(fs.readFileSync(svc.getRevisionContentBlob(userId,artifact.id,4).blobPath,'utf8')).toBe(baseSource);
             evidence.push({kind:'history-preview-restore',sourceRevision:1,restoredRevision:4});
-          }
-          if(item.kind==='pptx'){
-            await page.getByRole('button',{name:'編集',exact:true}).click();
-            const select=page.getByRole('combobox',{name:'スライド編集操作'});
-            let revision=2;
-            const stageStructural=async(op:string,configure:()=>Promise<void>)=>{
-              await openCommand(page,select);
-              await expect(select).toBeEnabled({timeout:90000});
-              await select.selectOption(op);await configure();
-              await page.getByRole('button',{name:'適用',exact:true}).click();
-
-            };
-            const saveStructural=async(op:string,configure:()=>Promise<void>,renderIndex:number,editDraft?:()=>Promise<void>)=>{
-              await stageStructural(op,configure);
-              await editDraft?.();
-              await expect(page.locator('[data-slide-canvas]')).toHaveAttribute('data-preview-ready','true',{timeout:90000});
-              const scene=await readySlide(page);
-              await expect(scene.locator('[data-layer-kind="background"]')).toBeVisible();
-              await expect(scene.locator('[data-layer-kind="draft-shape"]')).toHaveCount(0);
-              expect(srv.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(revision);
-              const previewPath=info.outputPath(op.replace('.','-')+'-draft-'+revision+'.png');
-              const chrome=await page.addStyleTag({content:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
-              try{await scene.screenshot({path:previewPath,scale:'device'});}finally{await chrome.evaluate(el=>el.remove())}
-              await page.getByRole('button',{name:'保存',exact:true}).click();revision++;
-              await expect(page.locator('.workspace-status')).toContainText('バージョン '+revision,{timeout:90000});
-              await expect(page.locator('.workspace-status')).toContainText('保存済み');
-              await readySlide(page);
-              const rendered=await svc.renderPng(userId,artifact.id,{pageIndex:renderIndex});
-              const expectedPath=info.outputPath(op.replace('.','-')+'-saved-'+revision+'.png');
-              fs.writeFileSync(expectedPath,rendered.png);
-              const visual=comparePng(previewPath,expectedPath);
-              expect(visual.ssim).toBeGreaterThanOrEqual(.95);expect(visual.mae).toBeLessThanOrEqual(5);
-              evidence.push({kind:'pptx-structural',op,revision,visual});
-            };
-            await saveStructural('pptx.add_shape',async()=>{
-              await page.getByRole('textbox',{name:'追加図形テキスト'}).fill('Added by editor');
-            },0,async()=>{
-              const newShape=page.locator('.workspace-shape-hit[data-shape-id^="pptx-structure:"]');
-              await expect(newShape).toHaveClass(/selected/);
-              await newShape.press('ArrowRight');
-              await page.getByRole('textbox',{name:'図形テキスト'}).fill('Edited before saving');
-            });
-            expect(await svc.readRange(userId,artifact.id,{part:'ppt/slides/slide1.xml'})).toMatchObject({shapes:expect.arrayContaining([expect.objectContaining({text:'Edited before saving'})])});
-            // The extended native structure operations are covered on both
-            // Chromium and WebKit; the basic addition runs at all five sizes.
-            if(vp.width===1280||vp.width===375){
-              // Verify removing a shape leaves 0 residual ghost in its vacated bbox against the saved slide
-              const overlapBtn=page.getByRole('button',{name:'Overlap',exact:true});
-              const sceneBox=await page.locator('[data-slide-canvas="true"]').boundingBox();
-              const overlapBox=await overlapBtn.boundingBox();
-              await overlapBtn.click();
-              page.once('dialog',d=>void d.accept());
-              await saveStructural('pptx.remove_shape',async()=>{},0);
-              if(sceneBox&&overlapBox){
-                const afterRemovePath=info.outputPath('pptx-after-remove-shape.png');
-                const style=await page.addStyleTag({content:'.workspace-shape-hit,.workspace-resize-handle{visibility:hidden!important}'});
-                try{await page.locator('[data-slide-canvas="true"]').screenshot({path:afterRemovePath,scale:'device'});}finally{await style.evaluate(el=>el.remove())}
-                const savedAfterRemove=await svc.renderPng(userId,artifact.id,{pageIndex:0});
-                const actualRm=decodePng(fs.readFileSync(afterRemovePath));
-                const expectedRm=decodePng(savedAfterRemove.png);
-                const sx=actualRm.width/Math.max(1,sceneBox.width),sy=actualRm.height/Math.max(1,sceneBox.height);
-                const vacatedMetrics=computeRegionMetrics(actualRm,expectedRm,{
-                  x:(overlapBox.x-sceneBox.x)*sx,y:(overlapBox.y-sceneBox.y)*sy,
-                  width:overlapBox.width*sx,height:overlapBox.height*sy,
-                });
-                expect(vacatedMetrics.mae,'Vacated bbox after removing Overlap must have 0 ghosting').toBeLessThanOrEqual(4);
-                evidence.push({kind:'pptx-remove-ghost-check',vacatedMetrics});
-              }
-              await stageStructural('pptx.add_table',async()=>{await page.getByRole('textbox',{name:'追加表 1行 1列'}).fill('Table cell')});
-              await saveStructural('pptx.add_image',async()=>{await page.getByLabel('スライド画像ファイル').setInputFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAIklEQVR4nGO8VKHLQA3ARBVTRg0aNWjUoFGDRg0aNYgiAACvzQGn6yar6wAAAABJRU5ErkJggg==','base64')})},0);
-              await saveStructural('pptx.add_slide',async()=>{},0,async()=>{
-                await expect(page.getByRole('button',{name:'スライド 2',exact:true})).toHaveAttribute('aria-pressed','true');
-                const canvas=page.locator('[data-slide-canvas]');
-                const draftSlide=await canvas.getAttribute('data-slide-id');
-                expect(draftSlide).toMatch(/^pptx-structure:/);
-                await stageStructural('pptx.add_shape',async()=>{
-                  await page.getByRole('textbox',{name:'追加図形テキスト'}).fill('On the draft slide');
-                });
-                await page.getByRole('textbox',{name:'図形テキスト'}).fill('Edited on the draft slide');
-                await stageStructural('pptx.reorder_slide',async()=>{
-                  await page.getByRole('spinbutton',{name:'移動先スライド'}).fill('1');
-                });
-                await expect(canvas).toHaveAttribute('data-slide-id',draftSlide!);
-                await expect(page.getByRole('button',{name:'スライド 1',exact:true})).toHaveAttribute('aria-pressed','true');
-                await expect(page.getByRole('textbox',{name:'図形テキスト'})).toHaveValue('Edited on the draft slide');
-              });
-              const structure=await svc.getStructure(userId,artifact.id);
-              const slideList=structure.slides as Array<{part:string}>;
-              expect(slideList).toHaveLength(2);
-              await expect(page.getByRole('button',{name:'スライド 1',exact:true})).toHaveAttribute('aria-pressed','true');
-              expect(await svc.readRange(userId,artifact.id,{part:slideList[0].part})).toMatchObject({
-                shapes:expect.arrayContaining([expect.objectContaining({text:'Edited on the draft slide'})]),
-              });
-              page.once('dialog',d=>void d.accept());
-              await saveStructural('pptx.remove_slide',async()=>{},0);
-              expect((await svc.getStructure(userId,artifact.id)).slides).toHaveLength(1);
-              await page.getByRole('button',{name:'Native table',exact:true}).click();
-              const table=page.getByRole('group',{name:'Native table のセル'});
-              await table.getByRole('textbox',{name:'2行 2列'}).fill('38');
-              await expect(page.locator('[data-slide-canvas]')).toHaveAttribute('data-preview-ready','true',{timeout:90000});
-              await page.screenshot({path:info.outputPath('pptx-existing-table-edit.png')});
-              await page.getByRole('button',{name:'保存',exact:true}).click();revision++;
-              await expect(page.locator('.workspace-status')).toContainText('バージョン '+revision,{timeout:90000});
-              expect(await svc.readRange(userId,artifact.id,{part:'ppt/slides/slide1.xml'})).toMatchObject({
-                shapes:expect.arrayContaining([expect.objectContaining({name:'Native table',tableRows:[
-                  [{text:'Metric',editable:true},{text:'Value',editable:true}],
-                  [{text:'Count',editable:true},{text:'38',editable:true}],
-                ]})]),
-              });
-            }
           }
         })}catch(error){
           const failure=item.kind+': '+(error instanceof Error?error.message:String(error));
@@ -940,12 +590,15 @@ test('Base ChatUI opens DOCX, XLSX and PDF and creates targets without the docum
       await page.goto(base+'?kind='+kind);
       await expect(page.getByRole('dialog',{name:'sample.'+kind})).toBeVisible();
       await expect(page.getByRole('button',{name:'編集',exact:true})).toHaveCount(0);
-      if(kind==='docx')await expect(page.locator('.docx-preview')).toContainText('Keep table');
+      if(kind==='docx'){
+        await page.getByRole('button',{name:'読取表示',exact:true}).click();
+        await expect(page.locator('.docx-preview')).toContainText('Keep table');
+      }
       if(kind==='xlsx'){
         await expect(page.getByRole('gridcell',{name:'A1',exact:true})).toHaveText('7');
         await expect(page.getByRole('gridcell',{name:'B1',exact:true})).toHaveText('未評価');
       }
-      await page.getByRole('button',{name:'依頼',exact:true}).click();
+      await page.getByRole('button',{name:'位置指定',exact:true}).click();
       if(kind==='docx'){
         await page.getByText('Introduction',{exact:true}).click();
         await page.getByRole('button',{name:'選択段落を対象にする'}).click();
@@ -961,7 +614,7 @@ test('Base ChatUI opens DOCX, XLSX and PDF and creates targets without the docum
         await page.getByRole('button',{name:'ページを対象にする'}).click();
         await expect(page.locator('.workspace-selection')).toContainText('ページ 1');
       }
-      await page.getByRole('textbox',{name:'変更内容'}).fill('Review the selection');
+      await page.getByRole('textbox',{name:'依頼内容'}).fill('Review the selection');
       await page.getByRole('button',{name:'依頼を追加'}).click();
       await expect(page.locator('.workspace-request-item')).toContainText('Review the selection');
       const [request]=server.ctx.editRequestService.listRequests(userId,chatId,{artifactId:artifacts[kind].id});

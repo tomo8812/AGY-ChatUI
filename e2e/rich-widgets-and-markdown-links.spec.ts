@@ -520,17 +520,17 @@ test('jumping to a saved edit request clears previous confirmed target in EditRe
 
   await page.goto('http://127.0.0.1:4174/?kind=code');
   // Switch to Pin/Request mode
-  await page.getByRole('button', { name: '依頼', exact: true }).click();
+  await page.getByRole('button', { name: '位置指定', exact: true }).click();
   // Select all & pin target A
   await page.getByRole('button', { name: '全選択' }).click();
   await page.getByRole('button', { name: '選択行を対象にする' }).click();
 
-  // Confirmed target A should be shown in EditRequestPanel
-  await expect(page.locator('.workspace-inspector')).toContainText('1–3 行');
+  const confirmed = page.locator('.request-dock .workspace-selection');
+  await expect(confirmed).toContainText('1–3 行');
 
   // Now click jump to saved request B -> old confirmed target A MUST be cleared from EditRequestPanel!
   await page.getByRole('button', { name: '対象へ移動' }).click();
-  await expect(page.locator('.workspace-inspector')).not.toContainText('1–3 行');
+  await expect(confirmed).toHaveCount(0);
 });
 
 test('KaTeX SVG-only accounting distinguishes HTML/MathML from SVG across math_block, markdown, and diagrams', async ({ page }, info) => {

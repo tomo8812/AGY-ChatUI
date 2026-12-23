@@ -1,3 +1,5 @@
+import { WorkspaceCommandField } from './WorkspaceChrome';
+import { ShellButton } from '../mobile/MobileShell';
 import React, { useEffect, useMemo, useState } from 'react';
 import { diffLines } from 'diff';
 import type { ArtifactRecord, ProjectRecord } from '../../types';
@@ -297,14 +299,14 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
           <p className="muted-sm">
             別の操作によりファイルが更新されたため、自動上書きは行いません。差分を確認して処理を選択してください。
           </p>
-          <button
+          <ShellButton mobileSize="small"
             type="button"
             className="btn btn-ghost btn-xs"
             aria-expanded={showDetails}
             onClick={() => setShowDetails((v) => !v)}
           >
             {showDetails ? '差分・変更内容を隠す' : `差分・未保存の変更を確認 (${conflict.entries.length} 件)`}
-          </button>
+          </ShellButton>
           {showDetails && (
             <div style={{ marginTop: 8 }}>
               {diffLoading && <p className="muted-xs">最新版との差分を読み込み中…</p>}
@@ -330,19 +332,19 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
             </div>
           )}
           <div className="row-actions" style={{ flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-            <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>
+            <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>
               変更を保持して閉じる
-            </button>
-            <button
+            </ShellButton>
+            <ShellButton mobileVariant="destructive"
               type="button"
               className="btn btn-danger-outline"
               disabled={busy}
               onClick={onReloadLatest}
             >
               最新を読み直す
-            </button>
+            </ShellButton>
             {onForceApply && (
-              <button
+              <ShellButton mobileVariant="primary"
                 type="button"
                 className="btn btn-primary"
                 disabled={!canForceApply}
@@ -351,7 +353,7 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
                 }}
               >
                 v{effectiveRevision} へ明示上書き
-              </button>
+              </ShellButton>
             )}
           </div>
           {onSaveAs && (
@@ -360,22 +362,22 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
                 未保存の変更を別名保存（既存ファイルは上書きしません）:
               </label>
               <div className="row-actions" style={{ gap: 8, marginTop: 4 }}>
-                <input
+                <WorkspaceCommandField><input
                   id="conflict-direct-save-as"
                   type="text"
                   className="workspace-command-input"
                   value={saveAsFilename}
                   onChange={(e) => setSaveAsFilename(e.target.value)}
                   placeholder="新しいファイル名"
-                />
-                <button
+                /></WorkspaceCommandField>
+                <ShellButton mobileVariant="secondary" mobileSize="small"
                   type="button"
                   className="btn btn-secondary btn-xs"
                   disabled={busy || !trimmedSaveAs || trimmedSaveAs === artifact.filename}
                   onClick={() => onSaveAs(trimmedSaveAs)}
                 >
                   別名保存
-                </button>
+                </ShellButton>
               </div>
             </div>
           )}
@@ -427,17 +429,17 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
         </div>
         <div className="row-actions" style={{ flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
           {onOpenSourceOriginal && (
-            <button
+            <ShellButton mobileVariant="secondary"
               type="button"
               className="btn btn-secondary"
               disabled={busy}
               onClick={() => onOpenSourceOriginal(conflict.sourceArtifactId)}
             >
               最新原本を確認
-            </button>
+            </ShellButton>
           )}
           {onForceApply && effectiveProjectRev !== undefined && (
-            <button
+            <ShellButton mobileVariant="destructive"
               type="button"
               className="btn btn-danger-outline"
               disabled={!canForceProjectApply}
@@ -446,11 +448,11 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
               }}
             >
               最新原本 (v{effectiveProjectRev}) を明示上書き
-            </button>
+            </ShellButton>
           )}
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={onClose}>
+          <ShellButton type="button" className="btn btn-ghost" disabled={busy} onClick={onClose}>
             閉じる
-          </button>
+          </ShellButton>
         </div>
         {onSaveToProject && projects.length > 0 && (
           <div className="workspace-conflict-save-as" style={{ marginTop: 12 }}>
@@ -458,7 +460,7 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
               プロジェクト資料として別名・新規保存（既存の原本は上書きしません）:
             </label>
             <div className="row-actions" style={{ flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
-              <select
+              <WorkspaceCommandField><select
                 id="conflict-save-project"
                 className="workspace-command-input"
                 value={targetProjectId}
@@ -469,23 +471,23 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
                     {p.name}
                   </option>
                 ))}
-              </select>
-              <input
+              </select></WorkspaceCommandField>
+              <WorkspaceCommandField><input
                 aria-label="保存先ファイル名"
                 type="text"
                 className="workspace-command-input"
                 value={saveAsFilename}
                 onChange={(e) => setSaveAsFilename(e.target.value)}
                 placeholder="新しいファイル名"
-              />
-              <button
+              /></WorkspaceCommandField>
+              <ShellButton mobileVariant="secondary" mobileSize="small"
                 type="button"
                 className="btn btn-secondary btn-xs"
                 disabled={busy || !targetProjectId || !trimmedProjectSaveAs}
                 onClick={() => onSaveToProject(targetProjectId, trimmedProjectSaveAs)}
               >
                 別名で新規保存
-              </button>
+              </ShellButton>
             </div>
           </div>
         )}

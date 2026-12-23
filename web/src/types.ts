@@ -36,6 +36,7 @@ export interface AcpSelectOption {
   value: string;
   name: string;
   description?: string | null;
+  group?: { id: string; name: string };
 }
 
 export interface AcpConfigOption {
@@ -156,6 +157,7 @@ export interface ChatRecord {
   projectId: string | null;
   title: string;
   searchSnippet?: string;
+  latestUserPrompt?: string; // Scoped project listing only; transport-bounded user text prefix.
   workspaceDir: string;
   acpSessionId: string | null;
   modelId: string | null;
@@ -246,7 +248,7 @@ export interface ToolCallItem {
 }
 
 export type MessageActivity =
-  | { kind: 'content'; offset: number }
+  | { kind: 'content'; offset: number; startedAt?: number }
   | { kind: 'thoughts'; offset: number }
   | { kind: 'tool'; toolCallId: string }
   | { kind: 'answer_end' };
@@ -451,7 +453,6 @@ export interface SandboxStatus {
 export interface BootstrapResponse {
   userCount: number;
   allowPublicSignup: boolean;
-  betaAvailable?: boolean;
   agyMode: 'real' | 'mock';
   buildId?: string;
   version?: string;

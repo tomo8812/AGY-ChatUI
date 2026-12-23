@@ -1,3 +1,4 @@
+import { ShellButton } from '../../mobile/MobileShell';
 import React, { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import {
@@ -146,14 +147,14 @@ export function MermaidModule({
       <ResponsiveCommandBar
         primary={
           <>
-            <button
+            <ShellButton mobileVariant="secondary" mobileSize="small"
               type="button"
               className="btn btn-secondary btn-xs"
               disabled={!resource.ready}
               onClick={() => editorRef.current?.selectAll()}
             >
               全選択
-            </button>
+            </ShellButton>
             <TextRangeTargetControl
               modes={pin.modes}
               disabled={!resource.ready}
@@ -166,23 +167,23 @@ export function MermaidModule({
       <ResponsiveCommandBar
         primary={
           mode === 'view' ? (
-            <button
+            <ShellButton mobileVariant="secondary" mobileSize="small"
               type="button"
               className="btn btn-secondary btn-xs"
               aria-pressed={showSource}
               onClick={() => setShowSource((v) => !v)}
             >
               {showSource ? '図を表示' : 'ソースを表示'}
-            </button>
+            </ShellButton>
           ) : (
-            <button
+            <ShellButton mobileVariant="secondary" mobileSize="small"
               type="button"
               className="btn btn-secondary btn-xs"
               disabled={!resource.ready}
               onClick={() => editorRef.current?.selectAll()}
             >
               全選択
-            </button>
+            </ShellButton>
           )
         }
       />
