@@ -2915,7 +2915,7 @@ export class AcpClientManager {
         subSessionId: childSessionId,
         activity: rawUpdate.state === null ? null : activity,
       });
-      if (activity.state === 'idle' && activity.stopReason === 'cancelled') {
+      if ((activity.state === 'idle' || activity.state == null) && activity.stopReason === 'cancelled') {
         this.cancelNativeSessionInteractions(worker, turn, childSessionId, true);
       }
       return;
