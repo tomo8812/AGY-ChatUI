@@ -1017,7 +1017,8 @@ test('[C04] sparse approval respects explicit empty collections and isolates par
     await expect(card).toHaveCount(0);
     await expect.poll(() => {
       const tools = server.ctx.db.listMessages(userId, chat.id).flatMap(msg => msg.toolCalls);
-      return tools.find(tool => tool.toolCallId.startsWith('nested-subagent:'))?.status;
+      const nested = tools.find(tool => tool.toolCallId.startsWith('nested-subagent:'));
+      return nested?.subagentToolCalls?.find(tool => tool.toolCallId === 'same-native-tool-id')?.status;
     }).toBe('completed');
   } finally { await server.cleanup(); }
 });

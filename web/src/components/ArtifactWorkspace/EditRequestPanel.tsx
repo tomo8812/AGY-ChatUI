@@ -109,7 +109,7 @@ export function EditRequestPanel({artifact,onGeneral,target,onClear,onJump,onCom
   return <div className="workspace-edit-requests">
     {target&&<div className="workspace-selection">{target.label}<button type="button" disabled={busy} onClick={onClear}>解除</button></div>}
     {target&&target.baseRevision!==artifact.revision?<p className="warn-banner">対象を選び直してください。</p>:
-      <div className="inline-request"><textarea aria-label="依頼内容" placeholder="変更を依頼する" rows={1} maxLength={10000} value={instruction} readOnly={busy} onChange={e=>setInstruction(e.target.value)}/>
+      <div className="inline-request"><textarea aria-label={target ? "変更内容" : "依頼内容"} placeholder="変更を依頼する" rows={1} maxLength={10000} value={instruction} readOnly={busy} onChange={e=>setInstruction(e.target.value)}/>
         <button type="button" disabled={busy||!!target&&loading||!instruction.trim()} onClick={()=>{
           if(target)create()
           else if(!onGeneral(instruction.trim()))setError('チャットの入力欄を開いてください。')

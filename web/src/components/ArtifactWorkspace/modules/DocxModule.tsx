@@ -1,4 +1,4 @@
-import {WordPages} from './WordPages';
+import {WordPages} from '../WordPages';
 import { ShellButton } from '../../mobile/MobileShell';
 import {
   ElementTargetControl,

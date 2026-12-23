@@ -604,9 +604,9 @@ function runAcpServer(): void {
             '<ui:chart chartType="' + type + '" streamKey="' + type +
             '" categories={' + JSON.stringify(categories) + '} series={[{ key: "visits", label: "来訪", data: ' +
             JSON.stringify(values) + ' }]} />';
-          await sendText('確認できた来訪数です。\n\n<');
+          await sendText('確認できた来訪数です。\n\n<u');
           if (!await waitForGate('.chart-first')) return { stopReason: 'cancelled' as const };
-          await sendText(chart('bar', ['月', '火'], [10, 30]).slice(1) + '\n\n' + chart('pie', ['月', '火'], [10, 30]) + '\n\n');
+          await sendText(chart('bar', ['月', '火'], [10, 30]).slice(2) + '\n\n' + chart('pie', ['月', '火'], [10, 30]) + '\n\n');
           if (!await waitForGate('.chart-partial')) return { stopReason: 'cancelled' as const };
           const revision = chart('bar', ['月', '火', '水'], [20, 15, 30]);
           await sendText(revision.slice(0, -3));

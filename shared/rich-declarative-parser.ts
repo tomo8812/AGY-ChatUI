@@ -1285,7 +1285,18 @@ export function splitMarkdownWithDeclarativeUi(
 
     // 5. Declarative UI block start (`<ui` or `<ui:<name>`)
     if (ch === '<') {
-      const native = readComponent(markdown, i, isStreaming);
+      // A lone angle bracket can be prose. Reserve the ambiguous <u prefix
+      // for the declarative UI parser until more characters arrive.
+      if (i === markdown.length - 1 && isStreaming) {
+        const lineStart = markdown.lastIndexOf('\n', i - 1) + 1;
+        if (!markdown.slice(lineStart, i).trim()) {
+          flushMarkdown(i);
+          mdStart = markdown.length;
+        }
+        break;
+      }
+      const partialU = i === markdown.length - 2 && markdown[i + 1] === 'u';
+      const native = partialU ? undefined : readComponent(markdown, i, isStreaming);
       if (native) {
         flushMarkdown(i);
         if (native.text) segments.push({
@@ -1300,8 +1311,7 @@ export function splitMarkdownWithDeclarativeUi(
       // During streaming, also catch a partial `<ui` or `<ui:foo` right at the tail
       const isPartialTailTag = !tagStart && (
         /^<ui(?::[a-z0-9_]*)?$/.test(markdown.slice(i)) ||
-        (isStreaming && (markdown.slice(i) === '<u' ||
-          (i === markdown.length - 1 && markdown.slice(markdown.lastIndexOf('\n', i - 1) + 1, i).trim() === '')))
+        (isStreaming && partialU)
       );
 
       if (isPartialTailTag) {

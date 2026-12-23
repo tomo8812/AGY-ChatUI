@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { wordPages } from "../../../viewer/pages.js";
-import { UnifiedViewerZoomShell } from "../../UnifiedViewerZoomShell";
+import { wordPages } from "../../viewer/pages.js";
+import { UnifiedViewerZoomShell } from "../UnifiedViewerZoomShell";
 
 export function WordPages({
   url,

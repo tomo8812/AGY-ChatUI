@@ -212,13 +212,11 @@ html[data-layout-mode="mobile"] .workspace-conflict-save-as .row-actions { flex-
   html[data-layout-mode="mobile"] .workspace-ios-menu { transition-duration: 0s; }
 }
 
-.workspace-modes:empty,.artifact-workspace .viewer-zoom-toolbar:has(> :only-child.pdf-zoom-group),.artifact-workspace .pdf-zoom-group,.artifact-workspace .mermaid-zoom-tools{display:none!important}
 .request-dock:not([hidden]){display:flex;align-items:flex-start;gap:6px;flex:none;width:min(100%,850px);margin:auto;padding:8px;max-height:32%;overflow:auto}
 .request-dock .workspace-edit-requests{flex:1;min-width:0}
 .inline-request{display:flex;align-items:center;padding:4px;border:1px solid var(--border);border-radius:24px;background:var(--bg-subtle)}
 .inline-request textarea{min-width:0;flex:1;border:none;background:transparent;color:inherit;font:16px/24px system-ui;padding:5px 8px;resize:vertical;max-height:100px}
 .request-dock button{white-space:nowrap;padding:8px 10px;border-radius:20px;font-size:13px}
-.target-toggle{margin-top:4px;border:1px solid var(--border)}
-.target-toggle[aria-pressed=true],.inline-request button{color:var(--bg-surface);background:var(--text-primary)}
+.inline-request button{color:var(--bg-surface);background:var(--text-primary)}
 .inline-request button:disabled{opacity:.45}
 @media(max-width:640px){.artifact-workspace-modal{width:100vw!important;height:100dvh!important;max-height:100dvh!important;border-radius:0!important}.workspace-status{padding-bottom:max(6px,env(safe-area-inset-bottom))}}

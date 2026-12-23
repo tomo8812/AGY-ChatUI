@@ -771,7 +771,11 @@ scenario('[C14] a new project draft keeps its project on reload and never silent
   const startInProject = async (name: string) => {
     const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true });
     if (await toggle.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await toggle.click();
-    await page.getByRole('button', { name, exact: true }).click();
+    const row = page.locator('.project-row').filter({ hasText: name });
+    await (await sidebarAction(page, row, name, 'project-home')).click();
+    const home = page.locator('[data-project-hub]');
+    await home.getByLabel('プロジェクトの操作').click();
+    await home.getByRole('button', { name: '新規チャット', exact: true }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeNull();
   };
 
@@ -815,7 +819,11 @@ for (const destination of ['a created chat', 'no created chat'] as const) {
     const startInProject = async (name: string) => {
       const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true });
       if (await toggle.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await toggle.click();
-      await page.getByRole('button', { name, exact: true }).click();
+      const row = page.locator('.project-row').filter({ hasText: name });
+      await (await sidebarAction(page, row, name, 'project-home')).click();
+      const home = page.locator('[data-project-hub]');
+      await home.getByLabel('プロジェクトの操作').click();
+      await home.getByRole('button', { name: '新規チャット', exact: true }).click();
     };
     const first = 'Original first prompt from project A';
     const fresh = 'A separate project B draft';
