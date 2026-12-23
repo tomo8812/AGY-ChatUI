@@ -520,7 +520,7 @@ test('jumping to a saved edit request clears previous confirmed target in EditRe
 
   await page.goto('http://127.0.0.1:4174/?kind=code');
   // Switch to Pin/Request mode
-  await page.getByRole('button', { name: '依頼', exact: true }).click();
+  await page.getByRole('button', { name: '位置指定', exact: true }).click();
   // Select all & pin target A
   await page.getByRole('button', { name: '全選択' }).click();
   await page.getByRole('button', { name: '選択行を対象にする' }).click();

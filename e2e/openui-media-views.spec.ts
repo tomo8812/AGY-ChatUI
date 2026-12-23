@@ -11,10 +11,16 @@ for(const gpu of [true,false])test('native answer: same-chat image search, offli
     for(const [id,name,width] of [[chatId,'公園・北.png',31],[chatId,'公園・南.png',43],[other,'公園・別の会話.png',71]] as const)
       await server.ctx.artifactService.createArtifact({chatId:id,userId,scopeKind:'chat',relPath:name,content:buildSyntheticPng(width,16),actorKind:'user'});
     const html='<h2>工程表</h2><details><summary>作業の内訳</summary><table><tr><th>段階</th><td>品質確認</td></tr></table></details><a href="https://example.invalid/reference">資料を開く</a><form><label for="priority">優先度</label><select id="priority"><optgroup label="候補"><option value="a">低</option><option selected value="b">高</option></optgroup></select><label>量<input type="range" min="2" max="12" step="2" value="4"></label><label><input type="radio" name="channel" checked>一つ目</label><label><input type="radio" name="channel">二つ目</label></form><form><label><input type="radio" name="channel" checked>別枠</label></form>';
-    const source=['root = Col([SearchImage("公園", 1.5, "md", "contain"), map, Text("選択: " + $selected), html, video])',
-      '$selected = ""','map = Map([MapMarker("海峡東", 30, 179, "東"),MapMarker("海峡西", 30, -179, "西")], true, $selected, 280)',
-      'html = HtmlView('+JSON.stringify(html)+', 300, "作業資料")',
-      'video = YouTube("https://youtu.be/Abc12345678","デモ映像")'].join('\n');
+    const source = [
+      '<col><define name="$selected" value="&quot;&quot;" />',
+      '<search-image query="公園" aspectRatio="1.5" radius="md" fit="contain" />',
+      '<map route="true" :selected="$selected" height="280">',
+      '<map-marker label="海峡東" lat="30" lng="179" category="東" />',
+      '<map-marker label="海峡西" lat="30" lng="-179" category="西" /></map>',
+      '<text :text="&quot;選択: &quot; + $selected" />',
+      '<html-view height="300" title="作業資料">' + html + '</html-view>',
+      '<youtube video="https://youtu.be/Abc12345678" title="デモ映像" /></col>',
+    ].join('\n');
     server.ctx.db.createMessage({id:'media-views',chatId,userId,role:'assistant',status:'completed',contentText:source});
     const outside:string[]=[];
     // Never contact an external provider, including the authorized player step.

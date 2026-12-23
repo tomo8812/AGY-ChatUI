@@ -1,9 +1,11 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
-const source=[
-  'root = Col([Title("形のフラッシュカード","lg"),Caption("図形の練習  /  全1問"),flip])',
-  'flip = Flashcard([Title("三つの辺を持つ形は？","md")],[Svg([Polygon("60,10 110,90 10,90","chart1")],"0 0 120 100","三角形",120),Text("三角形","md",null,"semibold")],"タップで答えを表示")',
+const source = [
+  '<col><title size="lg">形のフラッシュカード</title><caption>図形の練習  /  全1問</caption>',
+  '<flashcard hint="タップで答えを表示"><slot name="front"><title size="md">三つの辺を持つ形は？</title></slot>',
+  '<slot name="back"><svg viewBox="0 0 120 100" label="三角形" width="120"><polygon points="60,10 110,90 10,90" fill="chart1" /></svg>',
+  '<text size="md" weight="semibold">三角形</text></slot></flashcard></col>',
 ].join('\n');
 
 const textBounds=(l:Locator)=>l.evaluate(el=>{
@@ -17,7 +19,7 @@ test('mobile OpenUI: title and caption do not overlap; only the facing flashcard
   try {
     const u=await registerAndSeedAgy(server,'fliptest');
     const {chat}=(await u.client.request<{chat:{id:string}}>('POST','/api/chats',{title:'図形の練習'})).data;
-    const text='\x60\x60\x60openui\n'+source+'\n\x60\x60\x60';
+    const text = source;
     server.ctx.db.createMessage({id:'shapes',userId:u.userId,chatId:chat.id,role:'assistant',status:'completed',contentText:text});
     await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
     await page.goto(server.baseUrl+'/?chatId='+chat.id);

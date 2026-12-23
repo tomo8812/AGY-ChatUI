@@ -12,9 +12,9 @@ test('PWA celebration follows answer-local intent, lifetime and reduced motion',
     const {client,userId}=await registerAndSeedAgy(server,username);
     const result=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'演出検証'});
     const chatId=result.data.chat.id;
-    const answer=(n:number)=>[
-      'root = Col([Text("演出 " + $n), Button("進める", Action([@Set($n, $n + 1)])), Celebration($n % 2 == 1)])',
-      '$n = '+n,
+    const answer = (n: number) => [
+      '<col><define name="$n" value="' + n + '" /><text :text="&quot;演出 &quot; + $n" />',
+      '<button :action="Action([@Set($n, $n + 1)])">進める</button><celebration :when="$n % 2 == 1" /></col>',
     ].join('\n');
     for (const n of [0,1]) server.ctx.db.createMessage({id:'celebration-'+n,userId,chatId,role:'assistant',status:'completed',contentText:answer(n)});
     await page.goto(server.baseUrl+'/?chatId='+chatId);

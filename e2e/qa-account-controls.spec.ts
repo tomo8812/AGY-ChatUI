@@ -227,6 +227,9 @@ test('a project deletion notice does not appear in a model picker used earlier',
     await signIn(page, app.baseUrl);
     if (isMobile) await page.getByRole('button', { name: 'メニューを開く', exact: true }).click();
     await page.getByRole('button', { name: '削除されるプロジェクト', exact: true }).click();
+    const projectHome = page.getByRole('region', { name: '削除されるプロジェクト', exact: true });
+    await projectHome.getByLabel('プロジェクトの操作', { exact: true }).click();
+    await projectHome.getByRole('button', { name: '新規チャット', exact: true }).click();
     const trigger = page.locator('.effort-trigger-btn');
     await expect(trigger).toContainText('2.5 Pro');
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();

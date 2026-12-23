@@ -9,7 +9,7 @@ import { nativeProgramBudget } from '../web/src/components/openui/nativeProgramB
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
 for (const outcome of ['completed', 'cancelled'] as const) {
-  test(`OpenUI Lang from ACP: ${outcome} stream keeps source and scopes actions`, async ({ page, browser }, info) => {
+  test(`Assistant tags from ACP: ${outcome} stream keeps source and scopes actions`, async ({ page, browser }, info) => {
     const server = await createTestServer({ installDocRuntime: 'off' });
     try {
       const username = `openui_lang_${outcome}`;
@@ -53,7 +53,7 @@ for (const outcome of ['completed', 'cancelled'] as const) {
       await open(page);
       await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill(OPENUI_ACP_STREAM_PROMPT);
       await page.getByRole('button', { name: '送信', exact: true }).click();
-      await expect.poll(() => wireFrames.some(frame => frame.includes('extra = Bu'))).toBe(true);
+      await expect.poll(() => wireFrames.some(frame => frame.includes('<button :act'))).toBe(true);
       await expect(page.getByText('OpenUI の前の段落 🧭', { exact: true })).toBeVisible();
       await expect(view(page).getByText('途中から見える内容', { exact: true })).toBeVisible();
       await expect(view(page).locator('[inert]')).toHaveCount(1);
@@ -126,7 +126,7 @@ for (const outcome of ['completed', 'cancelled'] as const) {
 }
 
 for (const outcome of ['completed', 'cancelled'] as const) {
-  test(`OpenUI Lang heavy suffix: fusing verified prefix stops when ${outcome}`, async ({ page }, info) => {
+  test(`Legacy OpenUI Lang stays inert when the ACP stream is ${outcome}`, async ({ page }) => {
     // This fixed, pure expression exceeds only the streaming processing
     // budget. It is admissible at completion and never invokes a tool.
     expect(nativeProgramBudget(OPENUI_HEAVY_STREAM_CODE, true).ok).toBe(false);
@@ -140,9 +140,8 @@ for (const outcome of ['completed', 'cancelled'] as const) {
       const chatId = created.data.chat.id;
       const { workspaceDir } = server.ctx.db.getChat(user.userId, chatId)!;
       const assistant = () => server.ctx.db.listMessages(user.userId, chatId).find(message => message.role === 'assistant');
-      const view = page.locator('[data-native-openui] .agy-openui-surface');
-      const beginning = view.getByText('検証済みの途中表示', { exact: true });
-      const ending = view.getByText('平均: 174.5', { exact: true });
+      const view = page.locator('[data-native-openui]');
+      const literal = page.locator('.assistant-markdown pre code').filter({ hasText: '検証済みの途中表示' });
       const outside: string[] = [];
       const errors: string[] = [];
       await page.route(url => /^https?:$/.test(url.protocol) && url.origin !== server.baseUrl, route => {
@@ -156,35 +155,22 @@ for (const outcome of ['completed', 'cancelled'] as const) {
       await page.getByRole('button', { name: 'ログイン', exact: true }).click();
       await page.getByRole('textbox', { name: 'メッセージ', exact: true }).fill(OPENUI_HEAVY_STREAM_PROMPT);
       await page.getByRole('button', { name: '送信', exact: true }).click();
-      await expect(beginning).toBeVisible();
-      await expect(view).toHaveAttribute('data-openui-streaming', 'true');
-      await expect(ending).toHaveCount(0);
+      await expect(literal).toBeVisible();
+      await expect(view).toHaveCount(0);
 
       await fs.writeFile(path.join(workspaceDir, OPENUI_HEAVY_STREAM_GATES[0]), '');
-      // The following paragraph comes from the same ACP update as the
-      // long declaration; its actual visibility synchronizes with React paint.
       await expect(page.getByText('後続文まで受信しました。', { exact: true })).toBeVisible();
-      await expect(beginning).toBeVisible();
-      await expect(view).toHaveAttribute('data-openui-streaming', 'true');
-      await expect(ending).toHaveCount(0);
-      if (process.env.AGY_QA_SCREENSHOTS === '1') await page.screenshot({ path: info.outputPath('confirmed-prefix-retained.png') });
-
+      await expect(view).toHaveCount(0);
       if (outcome === 'completed') {
         await fs.writeFile(path.join(workspaceDir, OPENUI_HEAVY_STREAM_GATES[1]), '');
-        await expect.poll(() => assistant()?.status).toBe('completed');
-        await expect(view).toHaveAttribute('data-openui-streaming', 'false');
-        await expect(ending).toBeVisible();
-        await page.reload();
-        await expect(ending).toBeVisible();
       } else {
         await page.getByRole('button', { name: '生成を停止', exact: true }).click();
-        await expect.poll(() => assistant()?.status).toBe('cancelled');
-        await expect(view).toHaveCount(0);
-        await expect(page.getByText('後続文まで受信しました。', { exact: true })).toBeVisible();
-        await page.reload();
-        await expect(view).toHaveCount(0);
-        await expect(page.getByText('後続文まで受信しました。', { exact: true })).toBeVisible();
       }
+      await expect.poll(() => assistant()?.status).toBe(outcome);
+      await page.reload();
+      await expect(literal).toBeVisible();
+      await expect(page.getByText('後続文まで受信しました。', { exact: true })).toBeVisible();
+      await expect(view).toHaveCount(0);
       expect(assistant()?.contentText).toBe(OPENUI_HEAVY_STREAM_CHUNKS.join(''));
       expect(outside).toEqual([]);
       expect(errors).toEqual([]);

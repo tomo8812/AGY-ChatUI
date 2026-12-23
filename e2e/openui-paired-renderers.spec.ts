@@ -1,14 +1,16 @@
 import {expect,test} from '@playwright/test';
 import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
 
-const ui=[
-  '// title: Shared renderer contract',
-  'root = Row([Card([Title("共同計測", "md"), Text("記録 " + $n + " / " + $tag), actions, field])])',
-  'actions = Row([Button("1増やす", @Set($n,$n+1)), Button("次へ", @ToAssistant("結果を説明して"))])',
-  'field = Input($tag, "記録名")',
-  '$n = 1','$tag = "開始"',
+const markdown = [
+  '回答の前文。', '',
+  '<row><card>',
+  '<define name="$n" value="1" /><define name="$tag" value="&quot;開始&quot;" />',
+  '<title size="md">共同計測</title><text :text="&quot;記録 &quot; + $n + &quot; / &quot; + $tag" />',
+  '<row><button :action="Action([@Set($n,$n+1)])">1増やす</button>',
+  '<button :action="Action([@ToAssistant(&quot;結果を説明して&quot;)])">次へ</button></row>',
+  '<input :value="$tag" label="記録名" /></card></row>',
+  '', '回答の後文。',
 ].join('\n');
-const markdown=['回答の前文。','','```openui',ui,'```','','回答の後文。'].join('\n');
 
 test('same saved assistant answer: upstream desktop and Konsta PWA preserve state, source and the action boundary',async({page},info)=>{
   const server=await createTestServer({installDocRuntime:'off'});

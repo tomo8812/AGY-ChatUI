@@ -7,11 +7,13 @@ test('mobile OpenUI: Swift flow owns gaps and button width, including in forms a
   try {
     const u=await registerAndSeedAgy(server,'flowtest');
     const {chat}=(await u.client.request<{chat:{id:string}}>('POST','/api/chats',{title:'Flow'})).data;
-    const source=[
-      'root = Col([Title("A"),Caption("B"),Title("C"),Quote("D"),Text("E"),Text("F"),inner,box,explicit,center,form])',
-      'inner = Col([Quote("G"),Text("H")])','box = Card([Quote("I"),Text("J")])','explicit = Col([Title("K"),Caption("L")],3)',
-      'center = Col([Button("短い"),Button("全幅",null,null,null,null,null,null,true)],2,"center")',
-      'form = Form([Input($name,"参加名"),Button("確認する")])','$name = "青木"'
+    const source = [
+      '<col><title>A</title><caption>B</caption><title>C</title><quote>D</quote><text>E</text><text>F</text>',
+      '<col><quote>G</quote><text>H</text></col><card><quote>I</quote><text>J</text></card>',
+      '<col gap="3"><title>K</title><caption>L</caption></col>',
+      '<col gap="2" align="center"><button>短い</button><button block="true">全幅</button></col>',
+      '<define name="$name" value="&quot;青木&quot;" />',
+      '<form><input :value="$name" label="参加名" /><button>確認する</button></form></col>',
     ].join('\n');
     server.ctx.db.createMessage({id:'flow',userId:u.userId,chatId:chat.id,role:'assistant',status:'completed',contentText:source});
     await page.goto(server.baseUrl+'/?chatId='+chat.id);

@@ -6,13 +6,11 @@ export const OPENUI_ACP_STREAM_CHUNKS = [
   [
     'OpenUI の前の段落 🧭',
     '',
-    fence + 'openui-lang',
-    'root = Col([Text("途中から見える内容"), extra])',
-    'extra = Bu',
+    '<col><text>途中から見える内容</text>',
+    '<button :act',
   ].join('\n'),
   [
-    'tton("確認に進む", Action([@ToAssistant("確認専用の本文", {scratch:"送らない内部値"})]))',
-    fence,
+    'ion="Action([@ToAssistant(&quot;確認専用の本文&quot;, {scratch:&quot;送らない内部値&quot;})])">確認に進む</button></col>',
     '',
     'OpenUI の後の段落。',
     '',

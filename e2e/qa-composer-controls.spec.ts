@@ -173,7 +173,7 @@ actor('plus and @ offer a compact live catalogue without changing options or sen
   }}));
   await page.reload();
   await expect(box).toBeVisible();
-  await expect(trigger.locator('.effort-trigger-label')).toHaveText('Gemini 2.5 Pro');
+  await expect(trigger.locator('.effort-trigger-label')).toHaveText('2.5 Pro');
   await box.blur();
   if (mobile) {
     await expect(trigger).toBeHidden();

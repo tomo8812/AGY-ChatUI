@@ -37,7 +37,13 @@ test('familiar navigation and composer symbols keep names and work by click or t
       await act(open);
     } else {
       await expect(open).toBeHidden();
-      await expect(close).toBeHidden();
+      await icon(close, 'rect');
+      await act(close);
+      await expect(aside).toBeHidden();
+      const reopen = page.getByRole('button', { name: 'サイドバーを開く', exact: true });
+      await icon(reopen, 'rect');
+      await act(reopen);
+      await expect(close).toBeVisible();
     }
 
     const settings = aside.getByRole('button', { name: '設定を開く', exact: true });

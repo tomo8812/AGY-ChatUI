@@ -50,7 +50,7 @@ test('LAN HTTP submits the latest target and compares applied revisions', async 
     await page.goto(lan + '/?kind=code');
     expect(await page.evaluate(() => ({ secure: isSecureContext, uuid: typeof crypto.randomUUID, random: typeof crypto.getRandomValues })))
       .toEqual({ secure: false, uuid: 'undefined', random: 'function' });
-    await page.getByRole('button', { name: '依頼', exact: true }).click();
+    await page.getByRole('button', { name: '位置指定', exact: true }).click();
     const pin = page.getByRole('button', { name: '選択行を対象にする' });
     await page.locator('.cm-line').nth(0).click();
     await pin.click();
@@ -61,7 +61,7 @@ test('LAN HTTP submits the latest target and compares applied revisions', async 
     releaseFirst.resolve();
     await firstReturned.promise;
 
-    await page.getByRole('textbox', { name: '変更内容' }).fill('Review the second line');
+    await page.getByRole('textbox', { name: '依頼内容' }).fill('Review the second line');
     await page.getByRole('button', { name: '依頼を追加' }).click();
     await expect(page.locator('.workspace-request-item')).toContainText('Review the second line');
     const [request] = server.ctx.editRequestService.listRequests(userId, chat.id);

@@ -222,7 +222,7 @@ scenario('[W02] upload and download an unsupported shared file; cancel overwrite
   const workspace = page.getByRole('dialog', { name: filename, exact: true });
   await expect(workspace).toBeVisible();
   await expect(workspace.getByRole('button', { name: '編集', exact: true })).toHaveCount(0);
-  await expect(workspace.getByRole('button', { name: '依頼', exact: true })).toHaveCount(0);
+  await expect(workspace.getByRole('button', { name: '位置指定', exact: true })).toHaveCount(0);
   expect(await download(page, workspace.getByRole('link', { name: 'ダウンロード', exact: true }).and(workspace.locator('a.btn-primary')), filename)).toEqual(original);
   await workspace.getByRole('button', { name: '閉じる', exact: true }).click();
   await expect(dialog).toBeVisible();

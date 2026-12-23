@@ -8,7 +8,9 @@ test('real AGY launch_url/worker, saved OpenUI answer and Konsta layout on mobil
   const dist=process.env.AGY_QA_DIST;
   test.skip(!dist,'Requires a frozen production dist.');
   const server=await createTestServer({installDocRuntime:'off',webDistDir:dist!});
-  const source='root = Col([Title("PWA save check"), Button("Update label", @Set($checked, true)), Text($checked ? "The value changed" : "The original value")])\n$checked = false';
+  const source = '<col><define name="$checked" value="false" /><title>PWA save check</title>' +
+    '<button :action="Action([@Set($checked, true)])">Update label</button>' +
+    '<text :text="$checked ? &quot;The value changed&quot; : &quot;The original value&quot;" /></col>';
   try{
     const username='pwa_entry_proof';
     const owner=await registerAndSeedAgy(server,username);
