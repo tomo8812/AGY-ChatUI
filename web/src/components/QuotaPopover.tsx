@@ -177,8 +177,8 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
                             {percent !== null ? `残り${percent}%` : passed ? '回復後未確認' : '未確認'}
                           </strong>
                         </div>
-                        {percent !== null && <Progress progress={percent / 100} className="quota-bar-track"
-                          colors={{ activeBgIos: percent <= 15 ? 'bg-quota-low' : percent <= 40 ? 'bg-quota-mid' : 'bg-quota-high' }} />}
+                        {percent !== null && <Progress progress={percent / 100}
+                          className={`quota-bar-track ${percent <= 15 ? 'low' : percent <= 40 ? 'mid' : 'high'}`} />}
                         {!passed && resetAt && <span className="quota-recovery">回復 <time dateTime={bucket.resetAt!}>{resetAt}</time></span>}
                       </div>;
                     })}

@@ -173,9 +173,9 @@ test('a stale MCP editor cannot regrant a tool and manual addition keeps the exi
   await settings.getByRole('button', { name: 'MCP', exact: true }).click();
   const item = settings.getByRole('button', { name: 'policy-fixture', exact: true });
   await item.click();
-  const always = (tool: string) => settings.getByRole('group', { name: tool + ' の許可設定', exact: true })
-    .getByRole('button', { name: '常に許可', exact: true });
-  await expect(always('read')).toHaveAttribute('aria-pressed', 'true');
+  const always = (tool: string) => settings.getByRole('radiogroup', { name: tool + ' の許可設定', exact: true })
+    .getByRole('radio', { name: '常に許可', exact: true });
+  await expect(always('read')).toBeChecked();
   server = { ...server, revision: version2, alwaysAllowTools: [] };
   const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/mcp/servers');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('agy:mcp-updated', { detail: { scope: 'shared' } })));
@@ -186,7 +186,7 @@ test('a stale MCP editor cannot regrant a tool and manual addition keeps the exi
   expect(server.alwaysAllowTools).toEqual([]);
   await settings.getByRole('button', { name: '一覧に戻る' }).click();
   await item.click();
-  await expect(always('read')).toHaveAttribute('aria-pressed', 'false');
+  await expect(always('read')).not.toBeChecked();
   const add = settings.getByRole('textbox', { name: '追加するツール名' });
   await add.fill('manual');
   await settings.getByRole('button', { name: '追加', exact: true }).click();

@@ -19,8 +19,7 @@ describe('explicit slider exact input contract', () => {
       if (parsed.ok) expect(validateRichDocument(parsed.document).issues.some(issue => issue.path.endsWith('.exactInput'))).toBe(true);
     }
     const rules = buildBuiltinUiRulesMarkdown();
-    expect(rules).toContain('exactInput?:bool');
-    expect(rules).toContain('exactInput={true}');
+    expect(rules).toContain('`<slider>` (Slider): value, min, max, step, label, unit, marks, disabled');
   });
 
   it('projects onto a min-anchored decimal step without silently accepting a neighbouring value', () => {

@@ -76,19 +76,20 @@ test('a saved default model survives a failed native options check without borro
     await expect(model).toContainText('2.5 Pro');
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await model.click();
-    await page.getByRole('dialog',{name:'推論レベル (Effort)'}).locator('.effort-level-switch-btn').click();
+    await page.getByRole('dialog', { name: '思考レベル' }).locator('.reasoning-model').click();
+    const details = page.getByRole('dialog', { name: '詳細設定' });
     const target='gemini-2.5-flash';
     await page.route(url=>url.pathname==='/api/agy/options'&&url.searchParams.get('modelId')===target,
       route=>route.fulfill({status:503,json:{error:'TEMPORARY',message:'一時的な確認エラー'}}));
-    await page.getByRole('option',{name:'Gemini 2.5 Flash'}).click();
+    await details.getByRole('combobox', { name: 'モデル' }).click();
+    await details.getByRole('listbox', { name: 'モデル' }).getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
     await expect.poll(()=>app.ctx.db.getPreferences(account.userId).defaultModelId).toBe(target);
     await expect(model).toHaveAccessibleName('モデルを選択');
-    await expect(page.getByRole('option', { name: 'Gemini 2.5 Flash' })).not.toHaveAttribute('aria-selected', 'true');
-    await page.keyboard.press('Escape');
+    await details.getByRole('button', { name: '閉じる' }).click();
     await expect(page.getByText('既定のモデルを保存しました。利用できるか確認できませんでした。',{exact:true})).toBeVisible();
     await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
     await model.click();
-    await expect(page.getByRole('slider',{name:'推論レベル (Effort)'})).toHaveCount(0);
+    await expect(page.getByRole('slider',{name:'思考レベル'})).toHaveCount(0);
   } finally {await app.cleanup();}
 });
 

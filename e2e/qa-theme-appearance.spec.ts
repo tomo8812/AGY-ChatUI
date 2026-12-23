@@ -6,11 +6,23 @@ type Theme = 'light' | 'dark';
 async function colors(locator: Locator) {
   return locator.evaluate(node => {
     const style = getComputedStyle(node);
-    let bg = style.backgroundColor;
-    for (let parent = node.parentElement; bg === 'rgba(0, 0, 0, 0)' && parent; parent = parent.parentElement) {
-      bg = getComputedStyle(parent).backgroundColor;
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d')!;
+    const layers: string[] = [];
+    for (let el: Element | null = node; el; el = el.parentElement) {
+      const bg = getComputedStyle(el).backgroundColor;
+      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') layers.push(bg);
     }
-    return { fg: style.color, bg, border: style.borderTopColor, focus: style.outlineColor };
+    ctx.fillStyle = getComputedStyle(document.documentElement).colorScheme === 'dark' ? '#202020' : '#ffffff';
+    ctx.fillRect(0, 0, 1, 1);
+    for (let i = layers.length - 1; i >= 0; i--) {
+      ctx.fillStyle = layers[i];
+      ctx.fillRect(0, 0, 1, 1);
+    }
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+    return { fg: style.color, bg: `rgb(${r}, ${g}, ${b})`, border: style.borderTopColor, focus: style.outlineColor };
   });
 }
 
@@ -78,7 +90,7 @@ test('light and dark share readable app and widget tokens, with stable UI state'
     const field = document.getByRole('textbox', { name: 'シナリオ名' });
     const action = document.getByRole('button', { name: '予測を進める' });
     const progress = document.getByRole('progressbar');
-    const progressValue = info.project.name === 'iphone-webkit' ? 'aria-valuenow' : 'value';
+    const progressValue = 'value';
     const chartTab = document.getByRole('tab', { name: '推移' });
     const header = page.locator('.header-bar');
     const bubble = page.locator('.user-bubble');

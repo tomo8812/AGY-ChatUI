@@ -73,7 +73,7 @@ test('Google verification opens the original provider URL, copies it, and update
   expect(refreshed).toBe(0);
   await expect(panel.getByText('Google アカウントの確認が必要です。')).toBeVisible();
   await panel.getByRole('button', { name: '確認後に利用枠を更新', exact: true }).click();
-  await expect(panel.getByText('84%', { exact: true })).toBeVisible();
+  await expect(panel.getByText('残り84%', { exact: true })).toBeVisible();
   await expect(open).toHaveCount(0);
   expect(refreshed).toBe(1);
   expect(loginCalls).toEqual([]);

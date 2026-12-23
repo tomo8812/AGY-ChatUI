@@ -201,7 +201,7 @@ test('[K02] corrects invalid MCP import, discovers a real local tool, and verifi
     await expect(modal.getByRole('heading', { name, exact: true })).toBeVisible();
     await modal.getByRole('button', { name: 'ツール一覧を更新', exact: true }).click();
     await expect(modal.getByText('proposal_read', { exact: true })).toBeVisible();
-    await modal.getByRole('button', { name: '接続・認証', exact: true }).click();
+    await modal.getByRole('radio', { name: '接続・認証', exact: true }).click();
     await modal.getByLabel('メモ（任意）').fill('Shared local tool');
     await modal.getByRole('button', { name: '共有接続を保存', exact: true }).click();
     await expect(modal.getByRole('status').filter({ hasText: '接続設定を保存しました' })).toBeVisible();
@@ -215,7 +215,7 @@ test('[K02] corrects invalid MCP import, discovers a real local tool, and verifi
     modal = await openMcp();
     const listed = modal.getByRole('button', { name, exact: true });
     await listed.click();
-    await modal.getByRole('button', { name: '接続・認証', exact: true }).click();
+    await modal.getByRole('radio', { name: '接続・認証', exact: true }).click();
     await expect(modal.getByLabel('メモ（任意）')).toHaveValue('Shared local tool');
     const enabled = modal.getByRole('switch', { name: name + ' の有効・無効を切り替え' });
     await expect(enabled).toBeChecked();

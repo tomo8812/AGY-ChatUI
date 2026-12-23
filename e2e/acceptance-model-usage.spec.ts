@@ -27,14 +27,17 @@ test('[M02] select a model and compatible effort before the first send, then reo
   await expect(selector).toContainText('2.5 Pro');
   await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
   await selector.click();
-  const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
-  await effort.locator('.effort-level-switch-btn').click();
-  const models = page.getByRole('listbox', { name: 'モデルを選択' });
-  await models.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
-  const slider = effort.getByRole('slider', { name: '推論レベル (Effort)' });
-  await expect(slider).toHaveAttribute('max', '1');
+  const effort = page.getByRole('dialog', { name: '思考レベル' });
+  await effort.locator('.reasoning-model').click();
+  const details = page.getByRole('dialog', { name: '詳細設定' });
+  await details.getByRole('combobox', { name: 'モデル' }).click();
+  await details.getByRole('listbox', { name: 'モデル' }).getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
+  await details.getByRole('button', { name: '詳細設定から戻る' }).click();
+  const slider = effort.getByRole('slider', { name: '思考レベル' });
+  await expect(slider).toHaveAttribute('aria-valuemax', '1');
+  await slider.focus();
   await slider.press('Home');
-  await expect(slider).toHaveValue('0');
+  await expect(slider).toHaveAttribute('aria-valuenow', '0');
   await page.keyboard.press('Escape');
   await expect(effort).toBeHidden();
   await expect(selector).toContainText('2.5 Flash');
@@ -56,7 +59,7 @@ test('[M02] select a model and compatible effort before the first send, then reo
   await expect(selector).toContainText('2.5 Flash');
   await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
   await selector.click();
-  await expect(effort.getByRole('slider', { name: '推論レベル (Effort)' })).toHaveValue('0');
+  await expect(effort.getByRole('slider', { name: '思考レベル' })).toHaveAttribute('aria-valuenow', '0');
 });
 
 test('[M03] manually refresh displayed usage without modifying the native profile', async ({ page, account }) => {

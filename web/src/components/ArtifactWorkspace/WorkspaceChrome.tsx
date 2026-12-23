@@ -1,5 +1,6 @@
 import type { ComponentProps, PropsWithChildren, ReactElement, RefObject } from 'react';
 import { Context, TextLink } from '../../v87/chat.jsx';
+import { useMobileLayout } from '../mobile/MobileKonsta';
 
 /** Preserve actual URLs, download attributes and disabled (href-less) snapshots. */
 export function WorkspaceLink(props: ComponentProps<'a'>) {
@@ -20,9 +21,11 @@ export function WorkspaceMenu({
   trigger,
   children,
 }: PropsWithChildren<{ trigger: RefObject<HTMLButtonElement | null> }>) {
-  return (
+  return useMobileLayout() ? (
     <Context target={trigger} className="workspace-ios-menu">
       <div className="workspace-menu">{children}</div>
     </Context>
+  ) : (
+    <div className="workspace-menu">{children}</div>
   );
 }

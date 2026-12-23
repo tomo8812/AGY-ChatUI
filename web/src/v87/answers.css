@@ -287,6 +287,11 @@
 .oi-sdk.agy-openui-html-content a {
   text-decoration: underline;
 }
+.oi-sdk .agy-openui-html-content input[type="radio"],
+.oi-sdk .agy-openui-html-content input[type="checkbox"] {
+  appearance: auto;
+  -webkit-appearance: auto;
+}
 .oi-sdk .oi-field [aria-invalid="true"] {
   outline: 1px solid var(--danger);
 }

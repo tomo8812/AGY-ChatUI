@@ -247,7 +247,7 @@ test('Workspace launch paths, all format viewers, agy-rich:// scope rules, and r
     const prevHunkBtn = page.locator('.artifact-workspace').getByRole('button', { name: '前のハンク' });
     await expect(prevHunkBtn).toBeVisible();
     await prevHunkBtn.click();
-    await page.getByRole('button', { name: '左右比較' }).click();
+    await page.getByRole('radio', { name: '左右比較' }).click();
     await expect(page.locator('.workspace-diff-split')).toBeVisible();
     await expect(page.locator('.workspace-diff-split .cm-mergeView .cm-editor')).toHaveCount(2);
     await page.locator('.artifact-workspace').getByRole('button', { name: '閉じる', exact: true }).click();

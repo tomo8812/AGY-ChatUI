@@ -5,7 +5,7 @@ const modelId = 'gemini-4-hydrogen';
 const input = (page: Page) => page.getByRole('textbox', { name: 'メッセージ', exact: true });
 const trigger = (page: Page) => page.locator('.composer-box .effort-trigger-btn');
 const modelLabel = (page: Page) => trigger(page).locator('.effort-trigger-label');
-const picker = (page: Page) => page.getByRole('dialog', { name: '推論レベル (Effort)', exact: true });
+const picker = (page: Page) => page.getByRole('dialog', { name: '思考レベル', exact: true });
 const press = (locator: Locator, isMobile: boolean) => isMobile ? locator.tap() : locator.click();
 
 async function fixture(page: Page, nativeLabel = 'Gemini 4 Hydrogen', theme: 'light' | 'dark' = 'light') {
@@ -62,7 +62,7 @@ for (const theme of ['light', 'dark'] as const) {
       return range.getBoundingClientRect().width;
     });
     expect(space).toBeGreaterThanOrEqual(2);
-    await expect(trigger(page)).toHaveAttribute('aria-label', `${nativeLabel} · 思考: 高`);
+    await expect(trigger(page)).toHaveAttribute('aria-label', `${nativeLabel} · 思考レベル 高`);
   });
 }
 
@@ -99,7 +99,7 @@ for (const theme of ['light', 'dark'] as const) {
     await press(trigger(page), isMobile);
     await expect(picker(page)).toBeVisible();
     await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('slider', { name: '推論レベル (Effort)', exact: true })).toHaveAttribute('aria-valuetext', '高');
+    await expect(page.getByRole('slider', { name: '思考レベル', exact: true })).toHaveAttribute('aria-valuetext', '高');
     await page.screenshot({ path: info.outputPath('composer-picker.png'), animations: 'disabled', scale: 'css' });
     const appearance = await colorAndGeometry(trigger(page));
     await info.attach('picker-trigger-state', { body: JSON.stringify(appearance, null, 2), contentType: 'application/json' });

@@ -61,7 +61,7 @@ test('the quota UI opens and copies the unmodified native Google CLI link', asyn
   expect(refreshed).toBe(false);
   const update = dialog.getByRole('button', { name: '確認後に利用枠を更新', exact: true });
   await (isMobile ? update.tap() : update.click());
-  await expect(dialog.getByText('84%', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('残り84%', { exact: true })).toBeVisible();
   await expect(open).toHaveCount(0);
   expect(normalLoginRequests).toEqual([]);
 });
