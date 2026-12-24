@@ -121,26 +121,69 @@ function runCliUsage(): number {
       fs.renameSync(temporary, settingsFile);
     }
   }
+  const isRealCatalog = process.env.MOCK_AGY_CATALOG === 'real-v2';
   const suffix = auth.label.includes('b') ? 42 : 84;
-  const payload = {
-    account: auth.label,
-    buckets: [
-      {
-        model: 'gemini-2.5-pro',
-        remainingPercent: suffix,
-        usedPercent: 100 - suffix,
-        resetAt: new Date(Date.now() + 3600_000).toISOString(),
-        status: 'ok',
-      },
-      {
-        model: 'gemini-2.5-flash',
-        remainingPercent: 95,
-        usedPercent: 5,
-        resetAt: new Date(Date.now() + 3600_000).toISOString(),
-        status: 'ok',
-      },
-    ],
-  };
+  const payload = isRealCatalog
+    ? {
+        account: auth.label,
+        buckets: [
+          {
+            model: 'gemini-4-neon',
+            group: 'Gemini models',
+            windowLabel: '5-hour',
+            remainingPercent: suffix,
+            usedPercent: 100 - suffix,
+            resetAt: new Date(Date.now() + 3600_000).toISOString(),
+            status: 'ok',
+          },
+          {
+            model: 'gemini-4-neon',
+            group: 'Gemini models',
+            windowLabel: 'Weekly',
+            remainingPercent: 76,
+            usedPercent: 24,
+            resetAt: new Date(Date.now() + 86_400_000 * 3).toISOString(),
+            status: 'ok',
+          },
+          {
+            model: 'claude-opus-5-5',
+            group: 'Claude and GPT models',
+            windowLabel: '5-hour',
+            remainingPercent: 91,
+            usedPercent: 9,
+            resetAt: new Date(Date.now() + 3600_000).toISOString(),
+            status: 'ok',
+          },
+          {
+            model: 'claude-opus-5-5',
+            group: 'Claude and GPT models',
+            windowLabel: 'Weekly',
+            remainingPercent: 64,
+            usedPercent: 36,
+            resetAt: new Date(Date.now() + 86_400_000 * 3).toISOString(),
+            status: 'ok',
+          },
+        ],
+      }
+    : {
+        account: auth.label,
+        buckets: [
+          {
+            model: 'gemini-2.5-pro',
+            remainingPercent: suffix,
+            usedPercent: 100 - suffix,
+            resetAt: new Date(Date.now() + 3600_000).toISOString(),
+            status: 'ok',
+          },
+          {
+            model: 'gemini-2.5-flash',
+            remainingPercent: 95,
+            usedPercent: 5,
+            resetAt: new Date(Date.now() + 3600_000).toISOString(),
+            status: 'ok',
+          },
+        ],
+      };
   process.stdout.write(JSON.stringify(payload) + '\n');
   return 0;
 }
@@ -159,7 +202,87 @@ interface SessionState {
   pendingMcpReceipt?: { toolCallId: string; name: string; rawOutput: unknown };
 }
 
+const REAL_V2_MODELS = [
+  { value: 'gemini-4-neon-high', name: 'Gemini Neon (High)', description: 'Gemini Neon high reasoning' },
+  { value: 'gemini-4-neon-xhigh', name: 'Gemini Neon (XHigh)', description: 'Gemini Neon extra-high reasoning' },
+  { value: 'gemini-4-neon-medium', name: 'Gemini Neon (Medium)', description: 'Gemini Neon medium reasoning' },
+  { value: 'gemini-4-neon-low', name: 'Gemini Neon (Low)', description: 'Gemini Neon low reasoning' },
+  { value: 'gemini-4-carbon-medium', name: 'Gemini Carbon (Medium)', description: 'Gemini Carbon medium reasoning' },
+  { value: 'gemini-4-carbon-high', name: 'Gemini Carbon (High)', description: 'Gemini Carbon high reasoning' },
+  { value: 'gemini-4-carbon-low', name: 'Gemini Carbon (Low)', description: 'Gemini Carbon low reasoning' },
+  { value: 'gemini-helium-high', name: 'Gemini Helium (High)', description: 'Gemini Helium high reasoning' },
+  { value: 'gemini-helium-xhigh', name: 'Gemini Helium (XHigh)', description: 'Gemini Helium extra-high reasoning' },
+  { value: 'gemini-helium-medium', name: 'Gemini Helium (Medium)', description: 'Gemini Helium medium reasoning' },
+  { value: 'gemini-helium-low', name: 'Gemini Helium (Low)', description: 'Gemini Helium low reasoning' },
+  { value: 'gemini-4-hydrogen-high', name: 'Gemini Hydrogen (High)', description: 'Gemini Hydrogen high reasoning' },
+  { value: 'gemini-4-hydrogen-xhigh', name: 'Gemini Hydrogen (XHigh)', description: 'Gemini Hydrogen extra-high reasoning' },
+  { value: 'gemini-4-hydrogen-medium', name: 'Gemini Hydrogen (Medium)', description: 'Gemini Hydrogen medium reasoning' },
+  { value: 'gemini-4-hydrogen-low', name: 'Gemini Hydrogen (Low)', description: 'Gemini Hydrogen low reasoning' },
+  { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', description: 'Orchestrator Neon' },
+  { value: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', description: 'Orchestrator Carbon' },
+  { value: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 (Low)', description: 'Claude Opus 5.5 low reasoning' },
+  { value: 'claude-opus-5-5-medium', name: 'Claude Opus 5.5 (Medium)', description: 'Claude Opus 5.5 medium reasoning' },
+  { value: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)', description: 'Claude Opus 5.5 high reasoning' },
+  { value: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)', description: 'Claude Sonnet 5.5 low reasoning' },
+  { value: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5 (Medium)', description: 'Claude Sonnet 5.5 medium reasoning' },
+  { value: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)', description: 'Claude Sonnet 5.5 high reasoning' },
+] as const;
+
+const LEGACY_MOCK_MODELS = [
+  { value: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', description: '高度な推論・分析・構成向け' },
+  { value: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', description: '高速レスポンス向け' },
+  { value: 'gemini-3-pro-preview', name: 'Gemini 3 Pro Preview', description: '最新プレビューモデル' },
+] as const;
+
+function isRealV2Catalog(): boolean {
+  return process.env.MOCK_AGY_CATALOG === 'real-v2';
+}
+
+function defaultMockModelId(): string {
+  return isRealV2Catalog() ? 'gemini-4-neon-high' : 'gemini-2.5-pro';
+}
+
+function buildModelsState({ modelId }: SessionState) {
+  const catalog = isRealV2Catalog() ? REAL_V2_MODELS : LEGACY_MOCK_MODELS;
+  return {
+    currentModelId: modelId,
+    availableModels: catalog.map((m) => ({
+      modelId: m.value,
+      name: m.name,
+      description: m.description,
+    })),
+  };
+}
+
 function buildConfigOptions({ modelId, effortValue, mode }: SessionState): SessionConfigOption[] {
+  const modeOption: SessionConfigOption = {
+    id: 'mode',
+    name: 'Agent Mode',
+    category: 'mode',
+    type: 'select',
+    currentValue: mode,
+    options: [
+      { value: 'default', name: 'Default' },
+      { value: 'accept-edits', name: 'Accept Edits' },
+      { value: 'auto', name: 'Auto' },
+      { value: 'plan', name: 'Plan' },
+    ],
+  };
+
+  if (isRealV2Catalog()) {
+    return [
+      modeOption,
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        type: 'select',
+        currentValue: modelId,
+        options: REAL_V2_MODELS.map((m) => ({ ...m })),
+      },
+    ];
+  }
+
   const isFlash = modelId === 'gemini-2.5-flash';
   const effortOptions = isFlash
     ? [
@@ -174,30 +297,14 @@ function buildConfigOptions({ modelId, effortValue, mode }: SessionState): Sessi
   const validEffort = effortOptions.some((o) => o.value === effortValue) ? effortValue : effortOptions[0].value;
 
   return [
-    {
-      id: 'mode',
-      name: 'Agent Mode',
-      category: 'mode',
-      type: 'select',
-      currentValue: mode,
-      options: [
-        { value: 'default', name: 'Default' },
-        { value: 'accept-edits', name: 'Accept Edits' },
-        { value: 'auto', name: 'Auto' },
-        { value: 'plan', name: 'Plan' },
-      ],
-    },
+    modeOption,
     {
       id: 'model',
       name: 'Model',
       category: 'model',
       type: 'select',
       currentValue: modelId,
-      options: [
-        { value: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', description: '高度な推論・分析・構成向け' },
-        { value: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', description: '高速レスポンス向け' },
-        { value: 'gemini-3-pro-preview', name: 'Gemini 3 Pro Preview', description: '最新プレビューモデル' },
-      ],
+      options: LEGACY_MOCK_MODELS.map((m) => ({ ...m })),
     },
     {
       id: 'reasoning_effort',
@@ -371,7 +478,7 @@ function runAcpServer(): void {
       const state: SessionState = {
         id,
         cwd: params.cwd,
-        modelId: 'gemini-2.5-pro',
+        modelId: defaultMockModelId(),
         effortValue: 'medium',
         mode: 'default',
         systemPromptText: sysText,
@@ -389,6 +496,7 @@ function runAcpServer(): void {
       });
       return {
         sessionId: id,
+        models: buildModelsState(state),
         configOptions: buildConfigOptions(state),
       };
     })
@@ -403,7 +511,7 @@ function runAcpServer(): void {
         state = {
           id: params.sessionId,
           cwd: params.cwd,
-          modelId: 'gemini-2.5-pro',
+          modelId: defaultMockModelId(),
           effortValue: 'medium',
           mode: 'default',
           systemPromptText: restoreMockNativePrompt(params.sessionId),
@@ -424,6 +532,7 @@ function runAcpServer(): void {
         },
       });
       return {
+        models: buildModelsState(state),
         configOptions: buildConfigOptions(state),
       };
     })
@@ -437,7 +546,7 @@ function runAcpServer(): void {
         state = {
           id: params.sessionId,
           cwd: params.cwd,
-          modelId: 'gemini-2.5-pro',
+          modelId: defaultMockModelId(),
           effortValue: 'medium',
           mode: 'default',
           systemPromptText: restoreMockNativePrompt(params.sessionId),
@@ -458,6 +567,7 @@ function runAcpServer(): void {
         },
       });
       return {
+        models: buildModelsState(state),
         configOptions: buildConfigOptions(state),
       };
     })

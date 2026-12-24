@@ -17,6 +17,7 @@
     "build": "npm --workspace=web run build && npm --workspace=server run build",
     "typecheck": "npm --workspace=server run typecheck && npm --workspace=web run typecheck",
     "test": "npm --workspace=server run test",
+    "test:frontend": "npm --workspace=server run test -- tests/model-effort-grouping.test.ts tests/quota-presentation.test.ts",
     "test:ui": "playwright test",
     "fetch:skills": "node scripts/fetch-anthropic-skills.mjs",
     "start": "node server/dist/index.js"

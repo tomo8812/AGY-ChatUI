@@ -90,3 +90,50 @@ test('[M03] manually refresh displayed usage without modifying the native profil
   await expect(popover.locator('.quota-group-card').first()).toBeVisible();
   expect(await fs.readFile(settings, 'utf8')).toBe(before);
 });
+
+base('[M04] real agy acp catalog groups parenthesized effort variants and formats 5-hour/weekly quota windows', async ({ page }) => {
+  const prevCatalog = process.env.MOCK_AGY_CATALOG;
+  process.env.MOCK_AGY_CATALOG = 'real-v2';
+  const server = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const username = 'actor_real_acp_catalog';
+    await registerAndSeedAgy(server, username, 'user:real-acp@gmail.com');
+    await page.goto(server.baseUrl);
+    await page.getByLabel('ユーザー名').fill(username);
+    await page.getByLabel('パスワード').fill('password123');
+    await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'メッセージ', exact: true })).toBeVisible();
+
+    const selector = page.locator('.effort-trigger-btn');
+    await expect(selector).toContainText('Neon');
+    await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
+    await selector.click();
+    const effort = page.getByRole('dialog', { name: '思考レベル' });
+    await effort.locator('.reasoning-model').click();
+    const details = page.getByRole('dialog', { name: '詳細設定' });
+    await details.getByRole('button', { name: /^モデル/ }).click();
+    const listbox = details.getByRole('listbox');
+    for (const label of ['Gemini Neon', 'Gemini Carbon', 'Gemini Helium', 'Gemini Hydrogen', 'Orchestrator (Neon)', 'Orchestrator (Carbon)', 'Claude Opus 5.5', 'Claude Sonnet 5.5']) {
+      await expect(listbox.getByRole('option', { name: label, exact: true })).toBeVisible();
+    }
+    await listbox.getByRole('option', { name: 'Claude Opus 5.5', exact: true }).click();
+    await details.getByRole('button', { name: '詳細設定から戻る' }).click();
+    const slider = effort.getByRole('slider', { name: '思考レベル' });
+    await expect(slider).toHaveAttribute('aria-valuemax', '2');
+    await page.keyboard.press('Escape');
+
+    await page.getByTitle('アカウント別の利用枠を確認', { exact: true }).click();
+    const popover = page.getByRole('dialog', { name: '利用枠とアカウント状態' });
+    await popover.getByRole('button', { name: '利用枠を更新', exact: true }).click();
+    await expect(popover).toContainText('Gemini models');
+    await expect(popover).toContainText('Claude and GPT models');
+    await expect(popover).toContainText('5時間の利用制限');
+    await expect(popover).toContainText('週間利用上限');
+    await expect(popover).toContainText('残り91%');
+    await expect(popover).toContainText('残り64%');
+  } finally {
+    await server.cleanup();
+    if (prevCatalog === undefined) delete process.env.MOCK_AGY_CATALOG;
+    else process.env.MOCK_AGY_CATALOG = prevCatalog;
+  }
+});
