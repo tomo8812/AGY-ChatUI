@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -238,7 +239,7 @@ export function ImageModule({
           <>
             {canRotate && (
               <>
-                <select
+                <V87ChatKit.Choice
                   aria-label="回転角度"
                   className="workspace-command-input"
                   style={{ width: 'auto' }}
@@ -249,7 +250,7 @@ export function ImageModule({
                   <option value={90}>90°</option>
                   <option value={180}>180°</option>
                   <option value={270}>270°</option>
-                </select>
+                </V87ChatKit.Choice>
                 <ShellButton mobileVariant="secondary" mobileSize="small"
                   type="button"
                   className="btn btn-secondary btn-xs"
@@ -264,7 +265,7 @@ export function ImageModule({
               <>
                 <label className="workspace-bound">
                   幅
-                  <input
+                  <V87ChatKit.Field
                     type="number"
                     min={1}
                     aria-label="リサイズ幅"
@@ -275,7 +276,7 @@ export function ImageModule({
                 </label>
                 <label className="workspace-bound">
                   高さ
-                  <input
+                  <V87ChatKit.Field
                     type="number"
                     min={1}
                     aria-label="リサイズ高さ"
@@ -303,7 +304,7 @@ export function ImageModule({
                 <>
                   <label className="workspace-bound">
                     X
-                    <input
+                    <V87ChatKit.Field
                       type="number"
                       min={0}
                       aria-label="切り抜きX"
@@ -314,7 +315,7 @@ export function ImageModule({
                   </label>
                   <label className="workspace-bound">
                     Y
-                    <input
+                    <V87ChatKit.Field
                       type="number"
                       min={0}
                       aria-label="切り抜きY"
@@ -325,7 +326,7 @@ export function ImageModule({
                   </label>
                   <label className="workspace-bound">
                     幅
-                    <input
+                    <V87ChatKit.Field
                       type="number"
                       min={1}
                       aria-label="切り抜き幅"
@@ -336,7 +337,7 @@ export function ImageModule({
                   </label>
                   <label className="workspace-bound">
                     高さ
-                    <input
+                    <V87ChatKit.Field
                       type="number"
                       min={1}
                       aria-label="切り抜き高さ"
@@ -359,7 +360,7 @@ export function ImageModule({
                 <>
                   <label className="workspace-bound">
                     注釈X
-                    <input
+                    <V87ChatKit.Field
                       type="number"
                       min={0}
                       aria-label="注釈X"
@@ -370,7 +371,7 @@ export function ImageModule({
                   </label>
                   <label className="workspace-bound">
                     注釈Y
-                    <input
+                    <V87ChatKit.Field
                       type="number"
                       min={0}
                       aria-label="注釈Y"
@@ -379,7 +380,7 @@ export function ImageModule({
                       onChange={(e) => setAnnotate((p) => ({ ...p, y: e.target.value }))}
                     />
                   </label>
-                  <input
+                  <V87ChatKit.Field
                     type="text"
                     aria-label="注釈テキスト"
                     className="workspace-command-input"
@@ -389,7 +390,7 @@ export function ImageModule({
                     disabled={editingLocked}
                     onChange={(e) => setAnnotate((p) => ({ ...p, text: e.target.value }))}
                   />
-                  <input
+                  <V87ChatKit.Field
                     type="color"
                     aria-label="注釈色"
                     value={annotate.color}

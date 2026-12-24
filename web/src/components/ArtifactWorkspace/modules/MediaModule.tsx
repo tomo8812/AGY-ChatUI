@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import { WorkspaceCard } from '../WorkspaceChrome';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -211,7 +212,7 @@ export function MediaModule({
             <>
               <label className="workspace-bound">
                 再生速度
-                <select
+                <V87ChatKit.Choice
                   aria-label="再生速度"
                   value={playbackRate}
                   onChange={(e) => setPlaybackRate(Number(e.target.value))}
@@ -221,13 +222,13 @@ export function MediaModule({
                       {r}x
                     </option>
                   ))}
-                </select>
+                </V87ChatKit.Choice>
               </label>
               {mode === 'edit' && canTrim && (
                 <>
                   <label className="workspace-bound">
                     開始(秒)
-                    <input
+                    <V87ChatKit.Field
                       type="number"
                       min={0}
                       max={durationSec || undefined}
@@ -239,7 +240,7 @@ export function MediaModule({
                   </label>
                   <label className="workspace-bound">
                     終了(秒)
-                    <input
+                    <V87ChatKit.Field
                       type="number"
                       min={0}
                       max={durationSec || undefined}

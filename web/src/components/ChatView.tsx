@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import './activity.css';
 import {currentActivity, historyLabel, splitToolInput, toolIsActive} from '../utils/activityStatus.js';
 import { ComposerPane, ComposerSpinner, ComposerToolbar, ShellButton, ShellPopoverSurface } from './mobile/MobileShell';
@@ -262,7 +263,7 @@ const ToolCallsList: React.FC<FileLinkProps & { toolCalls: ToolCallItem[]; onAct
               aria-expanded={hasDetails ? isOpen : undefined}
             >
               {isRunning ? (
-                <span className="owui-tool-spinner" aria-hidden="true" />
+                <V87ChatKit.LoadingIndicator size={16} className="owui-tool-spinner" aria-hidden="true" />
               ) : isFailed ? (
                 <CloseIcon size={13} className="owui-tool-icon-fail" />
               ) : (
@@ -427,9 +428,9 @@ const PermissionCard: React.FC<{
   };
 
   const missingChoices = perm.options.length === 0 && (
-    <div className="question-notice" role="alert">
+    <V87ChatKit.Notice className="question-notice" role="alert">
       AGYから選択肢が届いていません。実行中の応答は「生成を停止」で止められます。
-    </div>
+    </V87ChatKit.Notice>
   );
 
   const preview = !!perm.toolCall.approvalContent?.length && <ApprovalPreview content={perm.toolCall.approvalContent} />;
@@ -438,7 +439,7 @@ const PermissionCard: React.FC<{
     return (
       <div className="question-card" role="region" aria-label="エージェントからの質問">
         <div className="question-head">
-          <span className="question-badge" aria-hidden="true">?</span>
+          <V87ChatKit.Status className="question-badge" aria-hidden="true">?</V87ChatKit.Status>
           <div className="question-head-text">
             <div className="question-title">エージェントからの質問</div>
           </div>
@@ -463,7 +464,7 @@ const PermissionCard: React.FC<{
           </div>
         )}
         {missingChoices}
-        {notice && <div className="question-notice" role="alert">{notice}</div>}
+        {notice && <V87ChatKit.Notice className="question-notice" role="alert">{notice}</V87ChatKit.Notice>}
       </div>
     );
   }
@@ -519,7 +520,7 @@ const PermissionCard: React.FC<{
         })}
       </div>}
       {missingChoices}
-      {notice && <div className="question-notice" role="alert">{notice}</div>}
+      {notice && <V87ChatKit.Notice className="question-notice" role="alert">{notice}</V87ChatKit.Notice>}
     </div>
   );
 });
@@ -748,7 +749,7 @@ const ElicitationCard: React.FC<{
     return (
       <div className="question-card" role="region" aria-label="エージェントからの外部連携リクエスト">
         <div className="question-head">
-          <span className="question-badge" aria-hidden="true">?</span>
+          <V87ChatKit.Status className="question-badge" aria-hidden="true">?</V87ChatKit.Status>
           <div className="question-head-text">
             <div className="question-title">エージェントからの確認リクエスト</div>
           </div>
@@ -800,7 +801,7 @@ const ElicitationCard: React.FC<{
             キャンセル
           </ShellButton>
         </div>
-        {notice && <div className="question-notice" role="alert">{notice}</div>}
+        {notice && <V87ChatKit.Notice className="question-notice" role="alert">{notice}</V87ChatKit.Notice>}
       </div>
     );
   }
@@ -808,7 +809,7 @@ const ElicitationCard: React.FC<{
   return (
     <form className="question-card" onSubmit={handleFormSubmit} role="region" aria-label="エージェントからの質問">
       <div className="question-head">
-        <span className="question-badge" aria-hidden="true">?</span>
+        <V87ChatKit.Status className="question-badge" aria-hidden="true">?</V87ChatKit.Status>
         <div className="question-head-text">
           <div className="question-title">{schema?.title || 'エージェントからの質問'}</div>
           {schema?.description && <div className="muted-xs">{schema.description}</div>}
@@ -880,7 +881,7 @@ const ElicitationCard: React.FC<{
                       {isReq && <span className="question-required-mark">必須</span>}
                     </label>
                     {desc && <div className="question-field-desc">{desc}</div>}
-                    <textarea
+                    <V87ChatKit.Writing
                       id={`elicit-${elicit.id}-${key}`}
                       rows={3}
                       disabled={busy}
@@ -975,7 +976,7 @@ const ElicitationCard: React.FC<{
                     {isReq && <span className="question-required-mark">必須</span>}
                   </label>
                   {desc && <div className="question-field-desc">{desc}</div>}
-                  <input
+                  <V87ChatKit.Field
                     id={`elicit-${elicit.id}-${key}`}
                     type="number"
                     disabled={busy}
@@ -1013,7 +1014,7 @@ const ElicitationCard: React.FC<{
                 </label>
                 {desc && <div className="question-field-desc">{desc}</div>}
                 {useTextarea ? (
-                  <textarea
+                  <V87ChatKit.Writing
                     id={`elicit-${elicit.id}-${key}`}
                     rows={3}
                     disabled={busy}
@@ -1023,7 +1024,7 @@ const ElicitationCard: React.FC<{
                     onChange={(e) => setFormValues((prev) => ({ ...prev, [key]: e.target.value }))}
                   />
                 ) : (
-                  <input
+                  <V87ChatKit.Field
                     id={`elicit-${elicit.id}-${key}`}
                     type={inputType}
                     disabled={busy}
@@ -1060,7 +1061,7 @@ const ElicitationCard: React.FC<{
           キャンセル
         </ShellButton>
       </div>
-      {notice && <div className="question-notice" role="alert">{notice}</div>}
+      {notice && <V87ChatKit.Notice className="question-notice" role="alert">{notice}</V87ChatKit.Notice>}
     </form>
   );
 });
@@ -1284,10 +1285,10 @@ const MessageRow: React.FC<{
           {...assistantLongPress}
         >
           {msg.status === 'queued' && (
-            <div className="queue-status-pill">
+            <V87ChatKit.Status className="queue-status-pill">
               待機中
               {queuePosition !== null && queuePosition > 0 ? `（順番 #${queuePosition}）` : '...'}
-            </div>
+            </V87ChatKit.Status>
           )}
 
           {blocks.length > 0 && (
@@ -2262,7 +2263,7 @@ const ChatComposer = React.memo(
                   <div style={{ width: '100%' }}>
                     <p>元のチャットが見つからないため、同じ依頼は再試行できません。</p>
                     {prompt.text && (
-                      <textarea readOnly value={prompt.text} aria-label="再試行できない依頼の本文"
+                      <V87ChatKit.Writing readOnly value={prompt.text} aria-label="再試行できない依頼の本文"
                         style={{ display: 'block', width: '100%', marginBottom: 6 }} />
                     )}
                     {prompt.attachments.length > 0 && (
@@ -2341,7 +2342,7 @@ const ChatComposer = React.memo(
               </div>
             )}
             {builtinReadinessError && (
-              <div className="composer-notice is-error" role="alert"
+              <V87ChatKit.Notice className="composer-notice is-error" role="alert"
                 data-builtin-readiness-error={builtinReadinessError.code}
                 style={{ flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
                 <span style={{ flex: '1 1 220px', minWidth: 0 }}>
@@ -2354,10 +2355,10 @@ const ChatComposer = React.memo(
                     準備を再試行
                   </ShellButton>
                 )}
-              </div>
+              </V87ChatKit.Notice>
             )}
             {!builtinReadinessError && sessionRestoreError && (
-              <div
+              <V87ChatKit.Notice
                 className="composer-notice is-error"
                 role="alert"
                 data-session-restore-error="true"
@@ -2391,7 +2392,7 @@ const ChatComposer = React.memo(
                     </ShellButton>
                   )}
                 </div>
-              </div>
+              </V87ChatKit.Notice>
             )}
             <div role={isErrorNotice ? 'alert' : 'status'}>
               {activeNotice && activeNotice !== builtinReadinessError?.message && (
@@ -2413,7 +2414,7 @@ const ChatComposer = React.memo(
             </div>
 
             {closedPickerError && (
-              <div className="composer-notice is-error" role="alert">
+              <V87ChatKit.Notice className="composer-notice is-error" role="alert">
                 <span>{closedPickerError}</span>
                 <ShellButton
                   type="button"
@@ -2423,7 +2424,7 @@ const ChatComposer = React.memo(
                 >
                   <CloseIcon size={14} />
                 </ShellButton>
-              </div>
+              </V87ChatKit.Notice>
             )}
 
             {slashOpen && (
@@ -2431,9 +2432,9 @@ const ChatComposer = React.memo(
                 tabIndex={-1} onKeyDown={navigateTools}>
                 {choices.length === 0 ? (
                   (!browsingSkills || (!catalogLoading && !catalogError)) && (
-                    <div className="slash-palette-empty" role="status">
+                    <V87ChatKit.EmptyMessage className="slash-palette-empty" role="status">
                       {browsingSkills && !mentionQuery ? '利用できるプラグインやスキルはありません' : '一致するコマンドはありません'}
-                    </div>
+                    </V87ChatKit.EmptyMessage>
                   )
                 ) : (
                   <div ref={slashListRef} className="slash-palette-list" role="listbox"
@@ -2460,20 +2461,20 @@ const ChatComposer = React.memo(
                     })}
                   </div>
                 )}
-                {browsingSkills && catalogLoading && <div className="slash-palette-empty" role="status">候補を読み込み中…</div>}
+                {browsingSkills && catalogLoading && <V87ChatKit.EmptyMessage className="slash-palette-empty" role="status">候補を読み込み中…</V87ChatKit.EmptyMessage>}
                 {browsingSkills && catalogError && (
-                  <div className="slash-palette-empty" role="status">
+                  <V87ChatKit.EmptyMessage className="slash-palette-empty" role="status">
                     一部の候補を取得できませんでした
                     {onRetryCatalog && <ShellButton type="button" className="btn btn-secondary btn-sm"
                       onPointerDown={keepInputFocus} onClick={() => onRetryCatalog()}>再試行</ShellButton>}
-                  </div>
+                  </V87ChatKit.EmptyMessage>
                 )}
               </div>
             )}
 
             <form onSubmit={handleSubmit} className="composer-box"
               data-collapsible={!showPicker && !hasDraft && !isRunBusy && !uploadingHere && !pickerOpen && !browsingSkills}>
-              <input
+              <V87ChatKit.Field
                 ref={fileInputRef}
                 type="file"
                 multiple
@@ -2508,7 +2509,7 @@ const ChatComposer = React.memo(
                 </div>
               )}
 
-              <textarea
+              <V87ChatKit.Writing
                 ref={textareaRef}
                 aria-label="メッセージ"
                 rows={1}
@@ -3242,7 +3243,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       >
         <div ref={messagesRailRef} className="messages-rail">
           {chatLoadError && (
-            <div className="error-box chat-load-error" role="alert">
+            <V87ChatKit.Notice className="error-box chat-load-error" role="alert">
               <span>{chatLoadError}</span>
               {onRetryLoadChat && (
                 <ShellButton mobileVariant="secondary"
@@ -3253,7 +3254,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                   再読み込み
                 </ShellButton>
               )}
-            </div>
+            </V87ChatKit.Notice>
           )}
           {messages.length === 0 ? (
             chatLoadError ? null : (

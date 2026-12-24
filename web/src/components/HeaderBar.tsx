@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import { ChatNavbar, ShellButton } from './mobile/MobileShell';
 import React, { useEffect, useRef, useState } from 'react';
 import type { WsConnectionStatus } from '../api/ws';
@@ -116,9 +117,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
     } center={
       <div className="header-center">
         {wsStatus !== 'connected' && (
-          <span className="sync-badge warn" role="status" title={`リアルタイム: ${syncText}`}>
+          <V87ChatKit.Status className="sync-badge warn" role="status" title={`リアルタイム: ${syncText}`}>
             {syncText}
-          </span>
+          </V87ChatKit.Status>
         )}
 
         <div className="quota-anchor" ref={quotaAnchorRef}>

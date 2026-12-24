@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import { ModalDialog } from './ModalDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, api, type AgyAgentMode } from '../api/client';
@@ -490,12 +491,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               disabled={Boolean(logoutMode)}><CloseIcon size={19} /></Button>}
           />
         ) : <header className="settings-head">
-          {page && <button className="icon-btn settings-previous" type="button" aria-label="設定に戻る"
-            disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}><ChevronIcon dir="left" size={19} /></button>}
+          {page && <V87ChatKit.Action className="icon-btn settings-previous" type="button" aria-label="設定に戻る"
+            disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}><ChevronIcon dir="left" size={19} /></V87ChatKit.Action>}
           <h2>設定</h2>
           <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3>
-          <button className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={onClose}
-            disabled={Boolean(logoutMode)}><CloseIcon size={19} /></button>
+          <V87ChatKit.Action className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={onClose}
+            disabled={Boolean(logoutMode)}><CloseIcon size={19} /></V87ChatKit.Action>
         </header>}
         <nav className="settings-nav" aria-label="設定の項目" ref={nav}>
           {mobile ? (
@@ -508,11 +509,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ))}
             </List>
           ) : pages.map(({ id, label, icon: Icon }) => (
-            <button type="button" key={id} data-category={id} disabled={busy || Boolean(logoutMode)}
+            <V87ChatKit.Action type="button" key={id} data-category={id} disabled={busy || Boolean(logoutMode)}
               aria-current={current.id === id ? 'page' : undefined}
               onClick={() => selectPage(id)}>
               <Icon size={19} /><span>{label}</span><ChevronIcon dir="right" size={16} />
-            </button>
+            </V87ChatKit.Action>
           ))}
         </nav>
 
@@ -520,16 +521,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {current.id === 'general' && (
             <div className="preference-group">
               <SettingsField explicit desktopClassName="preference" heading={<label htmlFor="settings-theme">外観</label>}>
-                <select id="settings-theme" className="compact-select" value={preferences.theme}
+                <V87ChatKit.Choice id="settings-theme" className="compact-select" value={preferences.theme}
                   onChange={e => void handlePrefChange({ theme: e.target.value as UserPreferences['theme'] })}>
                   <option value="system">システム</option>
                   <option value="light">ライト</option>
                   <option value="dark">ダーク</option>
-                </select>
+                </V87ChatKit.Choice>
               </SettingsField>
-              {themeError && <div className="error-box" role="alert">{themeError}</div>}
+              {themeError && <V87ChatKit.Notice className="error-box" role="alert">{themeError}</V87ChatKit.Notice>}
               <SettingsField explicit desktopClassName="preference" heading={<label htmlFor="agy-agent-mode">エージェントモード</label>}>
-                <select id="agy-agent-mode" aria-label="Antigravity エージェントモード" className="compact-select"
+                <V87ChatKit.Choice id="agy-agent-mode" aria-label="Antigravity エージェントモード" className="compact-select"
                   value={selectedAgentMode ?? 'current'} disabled={agentModeLoading || agentModeSaving}
                   onChange={e => void handleAgentModeChange(e.target.value)}>
                   {selectedAgentMode === undefined && (
@@ -538,9 +539,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </option>
                   )}
                   {AGENT_MODE_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-                </select>
+                </V87ChatKit.Choice>
               </SettingsField>
-              {agentModeError && <div className="error-box" role="alert">{agentModeError}</div>}
+              {agentModeError && <V87ChatKit.Notice className="error-box" role="alert">{agentModeError}</V87ChatKit.Notice>}
               <ToggleSwitch checked={preferences.notifyOnResponse} disabled={notifBusy} label="応答完了時に通知"
                 onChange={next => void handleToggleNotification(next)} />
               {preferences.notifyOnResponse && (
@@ -559,13 +560,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               )}
               {notifStatusMsg && <div className="success-box" role="status">{notifStatusMsg}</div>}
-              {notifError && <div className="error-box" role="alert">{notifError}</div>}
+              {notifError && <V87ChatKit.Notice className="error-box" role="alert">{notifError}</V87ChatKit.Notice>}
               <ToggleSwitch checked={preferences.hapticFeedback} label="生成停止時に振動"
                 onChange={next => void handlePrefChange({ hapticFeedback: next })} />
               {preferences.hapticFeedback && isVibrationApiSupported() && (
                 <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={() => triggerHaptic('stop', true)}>振動を試す</SettingsAction>
               )}
-              {hapticError && <div className="error-box" role="alert">{hapticError}</div>}
+              {hapticError && <V87ChatKit.Notice className="error-box" role="alert">{hapticError}</V87ChatKit.Notice>}
             </div>
           )}
 
@@ -613,13 +614,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => void handleLogout(true)}>全端末からログアウト</SettingsAction>
               </div>
               {logoutMode && <p role="status">{logoutMode === 'all' ? '全端末のログアウトを確認しています…' : 'ログアウト中…'}</p>}
-              {logoutError && <div className="error-box" role="alert">{logoutError}</div>}
+              {logoutError && <V87ChatKit.Notice className="error-box" role="alert">{logoutError}</V87ChatKit.Notice>}
               {isAdmin && (
                 <form onSubmit={handleAdminCreateUser} className="settings-signup">
                   <h4>ユーザーを追加</h4>
-                  <input type="text" disabled={busy || Boolean(logoutMode)} value={newUsername} autoComplete="off" onChange={e => setNewUsername(e.target.value)}
+                  <V87ChatKit.Field type="text" disabled={busy || Boolean(logoutMode)} value={newUsername} autoComplete="off" onChange={e => setNewUsername(e.target.value)}
                     aria-label="新規ユーザー名" placeholder="ユーザー名" minLength={2} required />
-                  <input type="password" disabled={busy || Boolean(logoutMode)} value={newPassword} autoComplete="new-password" onChange={e => setNewPassword(e.target.value)}
+                  <V87ChatKit.Field type="password" disabled={busy || Boolean(logoutMode)} value={newPassword} autoComplete="new-password" onChange={e => setNewPassword(e.target.value)}
                     aria-label="新規ユーザーのパスワード" placeholder="パスワード（6文字以上）" minLength={6} required />
                   <SettingsAction intent="secondary" type="submit" className="btn btn-secondary btn-sm" disabled={busy || Boolean(logoutMode)}>追加</SettingsAction>
                 </form>
@@ -646,7 +647,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </>
           )}
-          {error && <div className="error-box" role="alert">{error}</div>}
+          {error && <V87ChatKit.Notice className="error-box" role="alert">{error}</V87ChatKit.Notice>}
         </section>
       </div>
       {showReauth && (

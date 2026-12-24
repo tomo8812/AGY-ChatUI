@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import { SettingsField } from './mobile/SettingsChrome';
 import { AdaptiveAction, AdaptiveSegment, AdaptiveSegments } from './mobile/AdaptiveControls';
 import React, { useState } from 'react';
@@ -102,7 +103,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
         <form onSubmit={handleSubmit} className="stack-form">
           <SettingsField heading={<span>ユーザー名（英数字・記号 _ . -）</span>}>
-            <input
+            <V87ChatKit.Field
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -116,7 +117,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           {mode === 'register' && (
             <SettingsField heading={<span>表示名（任意）</span>}>
-              <input
+              <V87ChatKit.Field
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
@@ -127,7 +128,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
 
           <SettingsField heading={<span>パスワード{mode === 'register' ? '（6文字以上）' : ''}</span>}>
-            <input
+            <V87ChatKit.Field
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -139,9 +140,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </SettingsField>
 
           {error && (
-            <div className="error-box" role="alert">
+            <V87ChatKit.Notice className="error-box" role="alert">
               {error}
-            </div>
+            </V87ChatKit.Notice>
           )}
 
           <AdaptiveAction intent="primary" type="submit" className="btn btn-primary btn-block" disabled={busy}>

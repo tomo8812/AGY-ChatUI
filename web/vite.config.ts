@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { v1ViewAliases, openUiMarkdownExpose, openUiMarkdownOptimizeDeps } from './build/openui-v1-views';
-import { appsSdkUiPlugin, v87ChatKitTransformPlugin } from './build/apps-sdk-ui-plugin';
+import { appsSdkUiPlugin } from './build/apps-sdk-ui-plugin';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import {assertProductionModulePaths,assertProductionModuleContent} from './build/production-boundary';
@@ -38,7 +38,7 @@ function resolveWebCommitSha(): string {
 export default defineConfig({
   resolve: {alias:v1ViewAliases},
   optimizeDeps: openUiMarkdownOptimizeDeps,
-  plugins: [appsSdkUiPlugin(import.meta.dirname), openUiMarkdownExpose, react(), v87ChatKitTransformPlugin(import.meta.dirname), {
+  plugins: [appsSdkUiPlugin(import.meta.dirname), openUiMarkdownExpose, react(), {
     name:'production-module-boundary',
     apply:'build',
     generateBundle(_options,bundle){

@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../v87/chat.jsx';
 import { WorkspaceCommandField } from './WorkspaceChrome';
 import { ShellButton } from '../mobile/MobileShell';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -362,7 +363,7 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
                 未保存の変更を別名保存（既存ファイルは上書きしません）:
               </label>
               <div className="row-actions" style={{ gap: 8, marginTop: 4 }}>
-                <WorkspaceCommandField><input
+                <WorkspaceCommandField><V87ChatKit.Field
                   id="conflict-direct-save-as"
                   type="text"
                   className="workspace-command-input"
@@ -460,7 +461,7 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
               プロジェクト資料として別名・新規保存（既存の原本は上書きしません）:
             </label>
             <div className="row-actions" style={{ flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
-              <WorkspaceCommandField><select
+              <WorkspaceCommandField><V87ChatKit.Choice
                 id="conflict-save-project"
                 className="workspace-command-input"
                 value={targetProjectId}
@@ -471,8 +472,8 @@ export const ConflictResolverDialog: React.FC<ConflictResolverDialogProps> = ({
                     {p.name}
                   </option>
                 ))}
-              </select></WorkspaceCommandField>
-              <WorkspaceCommandField><input
+              </V87ChatKit.Choice></WorkspaceCommandField>
+              <WorkspaceCommandField><V87ChatKit.Field
                 aria-label="保存先ファイル名"
                 type="text"
                 className="workspace-command-input"

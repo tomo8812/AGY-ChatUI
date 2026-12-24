@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../v87/chat.jsx';
 import { SettingsField } from '../mobile/SettingsChrome';
 import { ShellButton } from '../mobile/MobileShell';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
@@ -109,7 +110,7 @@ export function EditRequestPanel({artifact,onGeneral,target,onClear,onJump,onCom
   return <div className="workspace-edit-requests">
     {target&&<div className="workspace-selection">{target.label}<button type="button" disabled={busy} onClick={onClear}>解除</button></div>}
     {target&&target.baseRevision!==artifact.revision?<p className="warn-banner">対象を選び直してください。</p>:
-      <div className="inline-request"><textarea aria-label="依頼内容" placeholder="変更を依頼する" rows={1} maxLength={10000} value={instruction} readOnly={busy} onChange={e=>setInstruction(e.target.value)}/>
+      <div className="inline-request"><V87ChatKit.Writing aria-label="依頼内容" placeholder="変更を依頼する" rows={1} maxLength={10000} value={instruction} readOnly={busy} onChange={e=>setInstruction(e.target.value)}/>
         <button type="button" disabled={busy||!!target&&loading||!instruction.trim()} onClick={()=>{
           if(target)create()
           else if(!onGeneral(instruction.trim()))setError('チャットの入力欄を開いてください。')
@@ -118,7 +119,7 @@ export function EditRequestPanel({artifact,onGeneral,target,onClear,onJump,onCom
     {loading&&<p className="muted-xs">読み込み中…</p>}
     {drafts.length>0&&<ShellButton mobileVariant="primary" mobileSize="small" type="button" className="btn btn-primary btn-sm" disabled={disabled||editing!==null} onClick={send}>編集依頼を一括送信</ShellButton>}
     {requests.map(req=><div className="workspace-request-item" key={req.id}>
-      {editing===req.id?<><SettingsField heading={<>依頼の修正</>}><textarea rows={3} maxLength={10000} value={editedInstruction} readOnly={busy} onChange={e=>setEditedInstruction(e.target.value)}/></SettingsField><div className="workspace-request-actions"><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={disabled||!editedInstruction.trim()} onClick={()=>update(req.id)}>修正を保存</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={()=>setEditing(null)}>取消</ShellButton></div></>:<div>{req.instruction}</div>}
+      {editing===req.id?<><SettingsField heading={<>依頼の修正</>}><V87ChatKit.Writing rows={3} maxLength={10000} value={editedInstruction} readOnly={busy} onChange={e=>setEditedInstruction(e.target.value)}/></SettingsField><div className="workspace-request-actions"><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={disabled||!editedInstruction.trim()} onClick={()=>update(req.id)}>修正を保存</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={()=>setEditing(null)}>取消</ShellButton></div></>:<div>{req.instruction}</div>}
       <small>{req.status==='draft'?'未送信':req.status==='applied_unverified'?'確認待ち':req.status==='resolved'?'確認済み':req.status==='sent'?'送信済み':'再確認が必要'} · v{req.baseRevision}{req.appliedRevision!==null&&<> → v{req.appliedRevision}</>}</small>
       {req.selectedContentSnapshot&&<details className="workspace-request-target"><summary>対象の内容</summary><pre>{req.selectedContentSnapshot}</pre></details>}
       <div className="workspace-request-actions">

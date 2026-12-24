@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import { ShellButton } from './mobile/MobileShell';
 import { SettingsField, SettingsAction, SettingsSegment, SettingsSegments } from './mobile/SettingsChrome';
 import { deleteProjectWithConfirmation } from './projectDeletion';
@@ -231,7 +232,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         {(!currentProject || activeTab === 'general') && (
           <form onSubmit={handleSave} className="stack-gap">
             <SettingsField heading={<span>プロジェクト名</span>}>
-              <input
+              <V87ChatKit.Field
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -241,7 +242,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             </SettingsField>
 
             <SettingsField heading={<span>説明（任意）</span>}>
-              <input
+              <V87ChatKit.Field
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -250,7 +251,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             </SettingsField>
 
             <SettingsField heading={<span>共有カスタム指示（System Instructions）</span>}>
-              <textarea
+              <V87ChatKit.Writing
                 rows={5}
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value)}
@@ -293,7 +294,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               >
                 <PlusIcon size={14} /> 資料を追加
               </SettingsAction>
-              <input
+              <V87ChatKit.Field
                 ref={fileInputRef}
                 type="file"
                 multiple
@@ -303,7 +304,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             </div>
 
             {currentProject.files.length === 0 ? (
-              <div className="empty-box muted-sm">共有資料はまだありません</div>
+              <V87ChatKit.EmptyMessage className="empty-box muted-sm">共有資料はまだありません</V87ChatKit.EmptyMessage>
             ) : (
               <div className="project-files-list">
                 {currentProject.files.map((f) => (
@@ -372,9 +373,9 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           </div>
         )}
         {error && (
-          <div className="error-box" role="alert">
+          <V87ChatKit.Notice className="error-box" role="alert">
             {error}
-          </div>
+          </V87ChatKit.Notice>
         )}
       </div>
     </ModalDialog>

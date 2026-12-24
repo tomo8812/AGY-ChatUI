@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../../v87/chat.jsx';
 import {WordPages} from '../WordPages';
 import { ShellButton } from '../../mobile/MobileShell';
 import {
@@ -314,13 +315,13 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     onClick={()=>setOutlineOpen(open=>!open)}>見出し一覧</ShellButton>;
   const secondary=mode==='edit'?<>
     {outlineButton}
-    <select aria-label="見出しレベル" disabled={!editableSelection||!can('docx.set_paragraph_style')}
+    <V87ChatKit.Choice aria-label="見出しレベル" disabled={!editableSelection||!can('docx.set_paragraph_style')}
       value={String(selectedAddition?.operation.headingLevel??draft?.entries.find(e=>e.key==='style:'+block?.blockIndex)?.operation.headingLevel??block?.headingLevel??0)}
       onChange={event=>styleParagraph({op:'docx.set_paragraph_style',headingLevel:Number(event.target.value)},'style')}>
       <option value="0">本文</option>
       {Array.from({length:9},(_,index)=><option key={index+1} value={index+1}>見出し {index+1}</option>)}
-    </select>
-    <select aria-label="リスト形式" disabled={!editableSelection||!can('docx.set_list')}
+    </V87ChatKit.Choice>
+    <V87ChatKit.Choice aria-label="リスト形式" disabled={!editableSelection||!can('docx.set_list')}
       value={String(selectedAddition?.operation.listType??draft?.entries.find(e=>e.key==='list:'+block?.blockIndex)?.operation.listType??block?.listType??(block?.listed?'current':'none'))}
       onChange={event=>styleParagraph({op:'docx.set_list',listType:event.target.value},'list')}>
       <option value="current" disabled>既存のリスト</option>
@@ -329,11 +330,11 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       <option value="decimal">番号付きリスト</option>
       <option value="lowerLetter">英小文字リスト</option>
       <option value="upperRoman">ローマ数字リスト</option>
-    </select>
+    </V87ChatKit.Choice>
     <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!can('docx.add_paragraph')} onClick={()=>stage(additionKey('new-paragraph'),{op:'docx.add_paragraph',text:''},'段落を追加')}>段落を追加</ShellButton>
     <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!can('docx.add_table')} onClick={()=>stage(additionKey('new-table'),{op:'docx.add_table',rows:[['',''],['','']]},'表を追加')}>表を追加</ShellButton>
     <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!block?.editableText||!can('docx.add_image')} onClick={()=>imageInput.current?.click()}>画像を追加</ShellButton>
-    <input ref={imageInput} type="file" hidden accept="image/png,image/jpeg" aria-label="画像ファイル" onChange={e=>{
+    <V87ChatKit.Field ref={imageInput} type="file" hidden accept="image/png,image/jpeg" aria-label="画像ファイル" onChange={e=>{
       const file=e.target.files?.[0],index=block?.blockIndex,revision=artifact.revision;
       e.target.value='';
       if(!file||index===undefined||revision===undefined||!can('docx.add_image'))return;
@@ -424,7 +425,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         const entry=draft?.entries.find(e=>e.key===key);
         const text=String(entry?.operation.text??cell.text);
         return <td key={c}>{mode==='edit'&&cell.editable&&supportsOperation(capabilities,'docx.set_table_cell')
-          ?<textarea rows={Math.max(1,text.split('\n').length)} aria-label={'表 '+(b.blockIndex+1)+' '+(r+1)+'行 '+(c+1)+'列'}
+          ?<V87ChatKit.Writing rows={Math.max(1,text.split('\n').length)} aria-label={'表 '+(b.blockIndex+1)+' '+(r+1)+'行 '+(c+1)+'列'}
             value={text} readOnly={locked} onChange={event=>{
               const value=event.target.value;
               if(locked||artifact.revision===undefined)return;
@@ -436,7 +437,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       {images.map(image=><figure className="workspace-word-image" key={image.key}>
         {imageTypes[image.key]&&<img alt={image.label} style={{width:Number(image.operation.widthPt??144)*4/3}}
           src={'data:'+imageTypes[image.key]+';base64,'+image.operation.imageBase64}/>}
-        <figcaption><label>幅 <input type="number" aria-label={image.label+' の幅'} min={1} max={1000}
+        <figcaption><label>幅 <V87ChatKit.Field type="number" aria-label={image.label+' の幅'} min={1} max={1000}
           value={Number(image.operation.widthPt??144)} disabled={locked} onChange={event=>{
             const widthPt=event.target.valueAsNumber;
             if(Number.isInteger(widthPt)&&widthPt>=1&&widthPt<=1000)stage(image.key,{...image.operation,widthPt},image.label);
@@ -488,7 +489,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           </div>;
         }
         const rows=entry.operation.rows as string[][],update=(next:string[][])=>stage(entry.key,{op:'docx.add_table',rows:next},entry.label);
-        return <div key={entry.key} className="workspace-pptx-table"><table className="workspace-word-table"><tbody>{rows.map((row,r)=><tr key={r}>{row.map((cell,c)=><td key={c}><input aria-label={(index===0?'追加表':'追加表 '+(index+1))+' '+(r+1)+'行 '+(c+1)+'列'} value={cell} readOnly={locked} onChange={e=>update(rows.map((line,i)=>line.map((value,j)=>i===r&&j===c?e.target.value:value)))}/></td>)}</tr>)}</tbody></table>
+        return <div key={entry.key} className="workspace-pptx-table"><table className="workspace-word-table"><tbody>{rows.map((row,r)=><tr key={r}>{row.map((cell,c)=><td key={c}><V87ChatKit.Field aria-label={(index===0?'追加表':'追加表 '+(index+1))+' '+(r+1)+'行 '+(c+1)+'列'} value={cell} readOnly={locked} onChange={e=>update(rows.map((line,i)=>line.map((value,j)=>i===r&&j===c?e.target.value:value)))}/></td>)}</tr>)}</tbody></table>
           <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={locked||rows.length>=100} onClick={()=>update([...rows,Array(rows[0].length).fill('')])}>行を追加</ShellButton>
           <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={locked||rows[0].length>=30} onClick={()=>update(rows.map(row=>[...row,'']))}>列を追加</ShellButton>
           <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={locked||rows.length<=1} onClick={()=>update(rows.slice(0,-1))}>末尾の行を削除</ShellButton>

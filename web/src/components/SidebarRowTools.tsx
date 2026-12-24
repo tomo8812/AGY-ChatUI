@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import { type FocusEvent, type PointerEvent, useCallback, useRef, useSyncExternalStore } from 'react';
 import { getPinnedIds, subscribePinned } from '../utils/sidebarPins';
 
@@ -17,9 +18,9 @@ export function SidebarRowTools({kind,name,pinned,onPin,onMore,onNew,activeAncho
   const open=Boolean(activeAnchor && activeAnchor===moreRef.current);
   const label=pinned?'ピンを解除':'ピン止め';
   return <span className="sidebar-row-tools" data-menu-open={open||undefined}>
-    {kind==='chat' && <button type="button" data-sidebar-action="pin" className="icon-btn-sm" aria-pressed={pinned} aria-label={label} title={label} onClick={onPin}><SidebarPinIcon filled={pinned}/></button>}
-    <button type="button" data-sidebar-action="more" ref={moreRef} aria-expanded={open} className="icon-btn-sm" aria-haspopup="dialog" aria-label={`「${name}」の操作`} title="その他の操作" onClick={e=>onMore(e.currentTarget,e.detail===0)}><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>
-    {kind==='project' && <button type="button" data-sidebar-action="new-chat" data-sidebar-project-new="" className="icon-btn-sm" aria-label="このプロジェクトで新規チャット" title="このプロジェクトで新規チャット" onClick={onNew}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M8 3v10M3 8h10"/></svg></button>}
+    {kind==='chat' && <V87ChatKit.Action type="button" data-sidebar-action="pin" className="icon-btn-sm" aria-pressed={pinned} aria-label={label} title={label} onClick={onPin}><SidebarPinIcon filled={pinned}/></V87ChatKit.Action>}
+    <V87ChatKit.Action type="button" data-sidebar-action="more" ref={moreRef} aria-expanded={open} className="icon-btn-sm" aria-haspopup="dialog" aria-label={`「${name}」の操作`} title="その他の操作" onClick={e=>onMore(e.currentTarget,e.detail===0)}><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></V87ChatKit.Action>
+    {kind==='project' && <V87ChatKit.Action type="button" data-sidebar-action="new-chat" data-sidebar-project-new="" className="icon-btn-sm" aria-label="このプロジェクトで新規チャット" title="このプロジェクトで新規チャット" onClick={onNew}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M8 3v10M3 8h10"/></svg></V87ChatKit.Action>}
   </span>;
 }
 export { togglePinned, setPinned } from '../utils/sidebarPins';

@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import { SettingsField } from './mobile/SettingsChrome';
 import { ShellButton, ShellLink } from './mobile/MobileShell';
 import { HeaderPopup, Progress } from '../v87/chat.jsx';
@@ -59,7 +60,7 @@ function AccountVerification({
   };
 
   return <section className="quota-verification" aria-label="Google アカウント確認">
-    <p className="error-box quota-error" role="alert">Google アカウントの確認が必要です。</p>
+    <V87ChatKit.Notice className="error-box quota-error" role="alert">Google アカウントの確認が必要です。</V87ChatKit.Notice>
     {url ? <>
       <p className="muted-sm">Google のページで確認し、戻って利用枠を更新してください。</p>
       <div className="quota-verification-actions">
@@ -72,7 +73,7 @@ function AccountVerification({
       </div>
       {copyState === 'copied' && <p className="muted-sm" role="status">リンクをコピーしました。</p>}
       {copyState === 'manual' && <SettingsField heading={<span>自動でコピーできません。リンクを選択してコピーしてください。</span>}>
-        <input ref={manualInput} type="text" readOnly value={url} aria-label="Google 確認リンク"
+        <V87ChatKit.Field ref={manualInput} type="text" readOnly value={url} aria-label="Google 確認リンク"
           autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} />
       </SettingsField>}
     </> : <p className="muted-sm">Google の確認リンクを取得できませんでした。利用枠を更新してください。</p>}
@@ -147,7 +148,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
           ? <AccountVerification key={verificationUrl ?? 'no-link'} url={verificationUrl}
               refreshing={refreshing} refreshFailed={Boolean(errorMessage && errorMessage !== quota?.errorMessage)}
               onRefresh={onRefresh} />
-          : failure && <div className="error-box quota-error" role="alert">{failure}</div>}
+          : failure && <V87ChatKit.Notice className="error-box quota-error" role="alert">{failure}</V87ChatKit.Notice>}
         {!grouped.length ? (
           !verification && !failure && <div className="quota-unavailable">利用枠は未確認</div>
         ) : (

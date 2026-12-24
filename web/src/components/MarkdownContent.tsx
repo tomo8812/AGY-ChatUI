@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import './component-inline.css';
 import {groupInline,inlinePlugin} from '../../../shared/component-tags.js';
 import { ShellButton } from './mobile/MobileShell';
@@ -834,14 +835,14 @@ const FileLinkButton: React.FC<{
   onOpen: (reference: string) => void;
   children: React.ReactNode;
 }> = ({ reference, onOpen, children }) => (
-  <button
+  <V87ChatKit.Action
     type="button"
     className="md-link workspace-file-link"
     onClick={() => onOpen(reference)}
     title={reference ? `ファイルをプレビュー: ${reference}` : '空のリンク'}
   >
     {children}
-  </button>
+  </V87ChatKit.Action>
 );
 
 const MarkdownLink: React.FC<{ href?: string; children?: React.ReactNode }> = React.memo(({ href, children }) => {

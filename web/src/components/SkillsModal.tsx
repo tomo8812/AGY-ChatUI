@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import { ShellButton } from './mobile/MobileShell';
 import { SettingsField, SettingsAction, SettingsCatalogRow } from './mobile/SettingsChrome';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -502,10 +503,10 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
       actions={<SettingsAction intent="primary" type="button" className="btn btn-primary btn-sm" disabled={busy}
         onClick={openNewDraft} aria-label="新規スキルを作成"><PlusIcon size={15} />作成</SettingsAction>}
       list={loadingList ? <p role="status">読み込み中…</p> : listError ? (
-        <div className="error-box" role="alert">
+        <V87ChatKit.Notice className="error-box" role="alert">
           {listError}
           <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshSkills()}>再読み込み</SettingsAction>
-        </div>
+        </V87ChatKit.Notice>
       ) : currentList.length ? (
         <>
           {customList.length > 0 && <section aria-label="追加したスキル">{customList.map(row)}</section>}
@@ -560,7 +561,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
 
           {editorMode === 'new' && (
             <SettingsField heading={<span>コマンド名（半角英小文字・数字・ハイフン）</span>}>
-              <input
+              <V87ChatKit.Field
                 type="text"
                 value={slug}
                 onChange={(e) => setSlug(e.target.value)}
@@ -572,7 +573,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
 
           {rawMode ? (
             <SettingsField heading={<span>スキル定義</span>}>
-              <textarea
+              <V87ChatKit.Writing
                 rows={13}
                 className="mono-textarea"
                 value={rawSkillMd}
@@ -585,7 +586,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
           ) : (
             <>
               <SettingsField heading={<span>表示名（任意）</span>}>
-                <input
+                <V87ChatKit.Field
                   type="text"
                   value={name}
                   readOnly={isBuiltinReadOnly}
@@ -595,7 +596,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
               </SettingsField>
 
               <SettingsField heading={<span>説明（必須）</span>}>
-                <input
+                <V87ChatKit.Field
                   type="text"
                   value={description}
                   readOnly={isBuiltinReadOnly}
@@ -606,7 +607,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
               </SettingsField>
 
               <SettingsField heading={<span>指示内容</span>}>
-                <textarea
+                <V87ChatKit.Writing
                   rows={8}
                   value={instructions}
                   readOnly={isBuiltinReadOnly}
@@ -663,7 +664,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                 </div>
                 {!isBuiltinReadOnly && (
                   <div className="row-actions">
-                    <select
+                    <V87ChatKit.Choice
                       className="compact-select" aria-label="保存先フォルダ"
                       value={uploadFolder}
                       onChange={(e) => setUploadFolder(e.target.value as (typeof RESOURCE_FOLDERS)[number])}
@@ -671,7 +672,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                       {RESOURCE_FOLDERS.map((f) => (
                         <option key={f} value={f}>{f}/</option>
                       ))}
-                    </select>
+                    </V87ChatKit.Choice>
                     <SettingsAction intent="secondary"
                       type="button"
                       className="btn btn-secondary btn-xs"
@@ -690,7 +691,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
                     >
                       新規テキスト
                     </SettingsAction>
-                    <input
+                    <V87ChatKit.Field
                       ref={resourceInputRef}
                       type="file"
                       multiple
@@ -703,13 +704,13 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
 
               {!isBuiltinReadOnly && showNewFileBox && (
                 <div className="skill-new-file-box">
-                  <input
+                  <V87ChatKit.Field
                     type="text"
                     value={newFileRelPath}
                     onChange={(e) => setNewFileRelPath(e.target.value)}
                     placeholder="例: scripts/lint.sh または references/style.md"
                   />
-                  <textarea
+                  <V87ChatKit.Writing
                     rows={4}
                     className="mono-textarea"
                     value={newFileContent}
@@ -737,7 +738,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
               )}
 
               {selectedDetail.resources.length === 0 ? (
-                <div className="empty-box muted-xs">同梱ファイルはありません</div>
+                <V87ChatKit.EmptyMessage className="empty-box muted-xs">同梱ファイルはありません</V87ChatKit.EmptyMessage>
               ) : (
                 <div className="project-files-list">
                   {selectedDetail.resources.map((rf) => (

@@ -448,5 +448,3 @@ export function Notice({ children, role, className = "", ...props }) {
   );
 }
 export { EmptyMessage } from "@openai/apps-sdk-ui/components/EmptyMessage";
-
-export { sidebarRowFocusEvents, SidebarRowTools, SidebarPinIcon, useSidebarPinnedIds, togglePinned, setPinned, partitionSidebarChats, orderSidebarProjects, sortPinned } from '../components/SidebarRowTools';

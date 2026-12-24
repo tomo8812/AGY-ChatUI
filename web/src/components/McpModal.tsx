@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import { ShellButton, ShellLink } from './mobile/MobileShell';
 import { SettingsField, SettingsAction, SettingsCatalogRow, SettingsSegment, SettingsSegments } from './mobile/SettingsChrome';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -955,7 +956,7 @@ export function McpSettings() {
     <>
       <div className="mcp-grid-2">
         <SettingsField explicit heading={<label htmlFor={`${idPrefix}-name`}>サーバー名 *</label>}>
-          <input
+          <V87ChatKit.Field
             id={`${idPrefix}-name`}
             type="text"
             value={name}
@@ -967,7 +968,7 @@ export function McpSettings() {
         </SettingsField>
 
         <SettingsField explicit heading={<label htmlFor={`${idPrefix}-transport`}>接続方法</label>}>
-          <select
+          <V87ChatKit.Choice
             id={`${idPrefix}-transport`}
             value={transport}
             onChange={(e) => {
@@ -980,13 +981,13 @@ export function McpSettings() {
             <option value="http">{TRANSPORT_LABELS.http}</option>
             <option value="sse">{TRANSPORT_LABELS.sse}</option>
             <option value="stdio">{TRANSPORT_LABELS.stdio}</option>
-          </select>
+          </V87ChatKit.Choice>
         </SettingsField>
       </div>
 
       {includeDescription && (
         <SettingsField explicit heading={<label htmlFor={`${idPrefix}-desc`}>メモ（任意）</label>}>
-          <input
+          <V87ChatKit.Field
             id={`${idPrefix}-desc`}
             type="text"
             value={description}
@@ -999,7 +1000,7 @@ export function McpSettings() {
       {transport === 'stdio' ? (
         <>
           <SettingsField explicit heading={<label htmlFor={`${idPrefix}-cmd`}>コマンド *</label>}>
-            <input
+            <V87ChatKit.Field
               id={`${idPrefix}-cmd`}
               type="text"
               value={command}
@@ -1010,7 +1011,7 @@ export function McpSettings() {
           </SettingsField>
 
           <SettingsField explicit heading={<label htmlFor={`${idPrefix}-args`}>引数（1行に1つ）</label>}>
-            <textarea
+            <V87ChatKit.Writing
               id={`${idPrefix}-args`}
               rows={3}
               value={argsText}
@@ -1037,7 +1038,7 @@ export function McpSettings() {
             </div>
             {envRows.map((row) => (
               <div key={row.id} className="mcp-kv-row">
-                <input
+                <V87ChatKit.Field
                   type="text"
                   value={row.name}
                   onChange={(e) =>
@@ -1048,7 +1049,7 @@ export function McpSettings() {
                   placeholder="変数名"
                   aria-label="環境変数名"
                 />
-                <input
+                <V87ChatKit.Field
                   type="password"
                   value={row.value}
                   onChange={(e) =>
@@ -1079,7 +1080,7 @@ export function McpSettings() {
         <>
           <div className="mcp-grid-2">
             <SettingsField explicit heading={<label htmlFor={`${idPrefix}-url`}>サーバー URL *</label>}>
-              <input
+              <V87ChatKit.Field
                 id={`${idPrefix}-url`}
                 type="url"
                 value={url}
@@ -1090,7 +1091,7 @@ export function McpSettings() {
             </SettingsField>
 
             <SettingsField explicit heading={<label htmlFor={`${idPrefix}-auth`}>認証方法</label>}>
-              <select
+              <V87ChatKit.Choice
                 id={`${idPrefix}-auth`}
                 value={authType}
                 onChange={(e) => setAuthType(e.target.value as McpAuthType)}
@@ -1100,13 +1101,13 @@ export function McpSettings() {
                 <option value="api_key">{AUTH_LABELS.api_key}</option>
                 <option value="headers">{AUTH_LABELS.headers}</option>
                 <option value="none">{AUTH_LABELS.none}</option>
-              </select>
+              </V87ChatKit.Choice>
             </SettingsField>
           </div>
 
           {authType === 'bearer' && (
             <SettingsField explicit heading={<label htmlFor={`${idPrefix}-bearer`}>Bearer トークン</label>}>
-              <input
+              <V87ChatKit.Field
                 id={`${idPrefix}-bearer`}
                 type="password"
                 value={bearerToken}
@@ -1122,7 +1123,7 @@ export function McpSettings() {
           {authType === 'api_key' && (
             <div className="mcp-grid-2">
               <SettingsField explicit heading={<label htmlFor={`${idPrefix}-apikey-name`}>ヘッダー名</label>}>
-                <input
+                <V87ChatKit.Field
                   id={`${idPrefix}-apikey-name`}
                   type="text"
                   value={apiKeyHeaderName}
@@ -1131,7 +1132,7 @@ export function McpSettings() {
                 />
               </SettingsField>
               <SettingsField explicit heading={<label htmlFor={`${idPrefix}-apikey-val`}>API キー</label>}>
-                <input
+                <V87ChatKit.Field
                   id={`${idPrefix}-apikey-val`}
                   type="password"
                   value={apiKeyValue}
@@ -1166,7 +1167,7 @@ export function McpSettings() {
               </div>
               {headerRows.map((row) => (
                 <div key={row.id} className="mcp-kv-row">
-                  <input
+                  <V87ChatKit.Field
                     type="text"
                     value={row.name}
                     onChange={(e) =>
@@ -1177,7 +1178,7 @@ export function McpSettings() {
                     placeholder="ヘッダー名"
                     aria-label="HTTPヘッダー名"
                   />
-                  <input
+                  <V87ChatKit.Field
                     type="password"
                     value={row.value}
                     onChange={(e) =>
@@ -1210,7 +1211,7 @@ export function McpSettings() {
               <h4>OAuth クライアント（任意）</h4>
               <div className="mcp-grid-2">
                 <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-cid`}>Client ID</label>}>
-                  <input
+                  <V87ChatKit.Field
                     id={`${idPrefix}-oauth-cid`}
                     type="text"
                     value={oauthClientId}
@@ -1219,7 +1220,7 @@ export function McpSettings() {
                   />
                 </SettingsField>
                 <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-csec`}>Client Secret</label>}>
-                  <input
+                  <V87ChatKit.Field
                     id={`${idPrefix}-oauth-csec`}
                     type="password"
                     value={oauthClientSecret}
@@ -1233,7 +1234,7 @@ export function McpSettings() {
               </div>
               <div className="mcp-grid-2">
                 <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-authurl`}>Authorization URL</label>}>
-                  <input
+                  <V87ChatKit.Field
                     id={`${idPrefix}-oauth-authurl`}
                     type="url"
                     value={oauthAuthUrl}
@@ -1242,7 +1243,7 @@ export function McpSettings() {
                   />
                 </SettingsField>
                 <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-tokurl`}>Token URL</label>}>
-                  <input
+                  <V87ChatKit.Field
                     id={`${idPrefix}-oauth-tokurl`}
                     type="url"
                     value={oauthTokenUrl}
@@ -1252,7 +1253,7 @@ export function McpSettings() {
                 </SettingsField>
               </div>
               <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-scopes`}>スコープ</label>}>
-                <input
+                <V87ChatKit.Field
                   id={`${idPrefix}-oauth-scopes`}
                   type="text"
                   value={oauthScopes}
@@ -1261,7 +1262,7 @@ export function McpSettings() {
                 />
               </SettingsField>
               <SettingsField explicit heading={<label htmlFor={`${idPrefix}-oauth-extra`}>追加パラメータ（key=value）</label>}>
-                <textarea
+                <V87ChatKit.Writing
                   id={`${idPrefix}-oauth-extra`}
                   rows={2}
                   value={oauthExtraParamsText}
@@ -1304,10 +1305,10 @@ export function McpSettings() {
           disabled={busy} onClick={() => openConnectScreen('http')}><PlusIcon size={15} />追加</SettingsAction>
       </>}
       list={loading ? <p role="status">読み込み中…</p> : listError ? (
-        <div className="error-box" role="alert">
+        <V87ChatKit.Notice className="error-box" role="alert">
           {listError}
           <SettingsAction intent="secondary" type="button" className="btn btn-secondary btn-sm" onClick={() => void loadServers()}>再読み込み</SettingsAction>
-        </div>
+        </V87ChatKit.Notice>
       ) : !filteredServers.length ? (
         <p className="muted-sm">{search.trim() ? '一致するサーバーはありません' : 'サーバーはありません'}</p>
       ) : filteredServers.map(srv => {
@@ -1327,7 +1328,7 @@ export function McpSettings() {
           {viewMode === 'import' && (
             <form onSubmit={handleImportJson} className="mcp-form">
               <SettingsField explicit heading={<label htmlFor="mcp-import-json">JSON 設定</label>}>
-                <textarea
+                <V87ChatKit.Writing
                   id="mcp-import-json"
                   rows={10}
                   value={importJsonText}
@@ -1376,9 +1377,9 @@ export function McpSettings() {
                   <div>
                     <div className="mcp-auth-title">
                       <strong>{selectedServer.name}</strong>
-                      <span className="mcp-badge mcp-badge-transport">
+                      <V87ChatKit.Status className="mcp-badge mcp-badge-transport">
                         {selectedServer.transport.toUpperCase()}
-                      </span>
+                      </V87ChatKit.Status>
                       <span className={`mcp-badge mcp-badge-${formatServerStatusBadge(selectedServer).tone}`}>
                         {formatServerStatusBadge(selectedServer).label}
                       </span>
@@ -1392,9 +1393,9 @@ export function McpSettings() {
                 </div>
 
                 {selectedServer.oauth?.error && (
-                  <div className="error-box" role="alert">
+                  <V87ChatKit.Notice className="error-box" role="alert">
                     {selectedServer.oauth.error}
-                  </div>
+                  </V87ChatKit.Notice>
                 )}
 
                 <div className="row-actions" style={{ flexWrap: 'wrap' }}>
@@ -1441,7 +1442,7 @@ export function McpSettings() {
                     リダイレクト後の URL または認可コード（自動反映されない場合）
                   </label>
                   <div className="mcp-tools-add-row">
-                    <input
+                    <V87ChatKit.Field
                       id="mcp-oauth-manual"
                       type="text"
                       value={oauthManualInput}
@@ -1510,9 +1511,9 @@ export function McpSettings() {
                 <div className="mcp-config-header-main">
                   <div className="mcp-config-title-row">
                     <h4>{selectedServer.name}</h4>
-                    <span className="mcp-badge mcp-badge-transport">
+                    <V87ChatKit.Status className="mcp-badge mcp-badge-transport">
                       {selectedServer.transport.toUpperCase()}
-                    </span>
+                    </V87ChatKit.Status>
                     <span className={`mcp-badge mcp-badge-${formatServerStatusBadge(selectedServer).tone}`}>
                       {formatServerStatusBadge(selectedServer).label}
                     </span>
@@ -1580,7 +1581,7 @@ export function McpSettings() {
               </div>
 
               {testResult && !testResult.ok && (
-                <div className="error-box" role="alert">
+                <V87ChatKit.Notice className="error-box" role="alert">
                   <div>{testResult.message}</div>
                   {testResult.status === 'oauth_required' && selectedServer.authType !== 'oauth' && (
                     <SettingsAction intent="secondary"
@@ -1606,7 +1607,7 @@ export function McpSettings() {
                       OAuth 認証に切り替える
                     </SettingsAction>
                   )}
-                </div>
+                </V87ChatKit.Notice>
               )}
 
               {connectionTab === 'tools' ? (
@@ -1713,7 +1714,7 @@ export function McpSettings() {
                 )}
 
                   <div className="mcp-tools-add-row" style={{ marginTop: 8 }}>
-                    <input
+                    <V87ChatKit.Field
                       type="text"
                       value={toolInputDraft}
                       onChange={(e) => setToolInputDraft(e.target.value)}

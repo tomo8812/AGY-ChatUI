@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import {sortPinned as sortProjectMembers} from '../utils/sidebarPins';
 import { sidebarRowFocusEvents, SidebarRowTools, useSidebarPinnedIds, togglePinned, setPinned, partitionSidebarChats, orderSidebarProjects } from './SidebarRowTools';
 import './sidebar-row-tools.css';
@@ -137,7 +138,7 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
       </div>
       <div className="history-search-field">
         <SearchIcon size={17}/>
-        <input ref={inputRef} type="text" role="searchbox" inputMode="search" enterKeyHint="search"
+        <V87ChatKit.Field ref={inputRef} type="text" role="searchbox" inputMode="search" enterKeyHint="search"
           aria-label="タイトルやメッセージを検索" placeholder="タイトルやメッセージを検索"
           value={query.text} maxLength={200} onChange={event => change(event.target.value)}
           onCompositionStart={() => setComposing(true)}
@@ -147,11 +148,11 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
       </div>
       <div className="history-search-results">
         {failed ?
-          <div className="history-search-message" role="alert">
+          <V87ChatKit.EmptyMessage className="history-search-message" role="alert">
             <span>検索できませんでした。</span>
             <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs"
               onClick={() => { inputRef.current?.focus(); setQuery(value => ({ ...value, revision: value.revision + 1 })); }}>再試行</ShellButton>
-          </div> : <p className="history-search-message" role="status">
+          </V87ChatKit.EmptyMessage> : <p className="history-search-message" role="status">
             {!term ? (items.length ? '最近のチャット' : '履歴はまだありません') :
               loading ? '検索中…' :
               composing ? '' :
@@ -167,9 +168,9 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
               ? <ListItem key={item.id} link chevron={false} linkComponent="button" linkProps={action}
                   contentClassName="history-search-result" innerClassName="agy-settings-list-inner" titleWrapClassName="agy-settings-list-title"
                   title={title} text={snippet} after={date} />
-              : <li key={item.id}><button {...action} className="history-search-result">
+              : <li key={item.id}><V87ChatKit.Action {...action} className="history-search-result">
                   <span className="history-search-result-content">{title}{snippet}</span>{date}
-                </button></li>;
+                </V87ChatKit.Action></li>;
           })}
         </ul>}
       </div>
@@ -404,7 +405,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
         className={`chat-item ${isActive ? 'active' : ''}`}
       >
         {editingHere ? (
-          <input
+          <V87ChatKit.Field
             type="text"
             className="chat-rename-input"
             aria-label="新しいチャット名"
@@ -420,7 +421,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           />
         ) : (
           <>
-            <button
+            <V87ChatKit.Action
               type="button"
               className="chat-item-main"
               aria-current={isActive ? 'page' : undefined}
@@ -442,7 +443,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                   </div>
                 )}
               </div>
-            </button>
+            </V87ChatKit.Action>
             <SidebarRowTools activeAnchor={visibleTarget?.anchor} kind="chat" name={chat.title} pinned={pinnedChatIds.includes(chat.id)}
               onPin={() => togglePinned(user.id,'chat',chat.id)}
               onMore={(anchor,keyboard)=>showActions({kind:'chat',id:chat.id,ownerId:chat.userId},anchor,keyboard)}/>
@@ -513,7 +514,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                   after={p.files.length > 0 ? <span className="count-tag">{p.files.length}</span> : undefined}
                   editMode={false} onOpen={showActions} expanded={expandedProjects.has(p.id)} controls={projectGroupId(p.id)} onSelect={()=>toggleProject(p.id)}/> : (
                   <div key={p.id} {...sidebarRowFocusEvents} className="project-row">
-                    <button
+                    <V87ChatKit.Action
                       type="button"
                       className="project-row-main"
                       aria-expanded={expandedProjects.has(p.id)} aria-controls={projectGroupId(p.id)}
@@ -522,7 +523,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                       <FolderIcon size={15} />
                       <span className="truncate">{p.name}</span>
                       {p.files.length > 0 && <span className="count-tag">{p.files.length}</span>}
-                    </button>
+                    </V87ChatKit.Action>
                     <SidebarRowTools activeAnchor={visibleTarget?.anchor} kind="project" name={p.name} pinned={pinnedProjectIds.includes(p.id)}
                       onPin={()=>togglePinned(user.id,'project',p.id)} onNew={()=>{onNewChat(p.id);onCloseMobile();}}
                       onMore={(anchor,keyboard)=>showActions({kind:'project',id:p.id,ownerId:p.userId},anchor,keyboard)}/>
