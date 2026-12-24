@@ -1,26 +1,13 @@
-import { createContext, useContext, type PropsWithChildren } from 'react';
-import { KonstaProvider } from 'konsta/react';
-import './konsta-ios.generated.css';
-import './intelligent-ui-mobile.css';
-import './mobileExtensions.css';
-
-const MobileMode = createContext(false);
+import type { PropsWithChildren } from 'react';
+import { Surface as AnswerSurface } from '../../../v87/answers.jsx';
 
 export function useIntelligentUiMobile() {
-  return useContext(MobileMode);
+  return false;
 }
 
-/** The wrapper/provider tree is stable across resize. Only the mobile appearance changes. */
+/** v87 unifies desktop and mobile OpenUI answers on the Apps SDK UI surface. */
 export function IntelligentUiMobile({
-  children, dark, mobile,
-}: PropsWithChildren<{ dark: boolean; mobile: boolean }>) {
-  return (
-    <MobileMode.Provider value={mobile}>
-      <KonstaProvider theme="ios" dark={dark}>
-        <div className={mobile ? `agy-openui-ios k-ios${dark ? ' dark' : ''}` : 'agy-openui-desktop-pass-through'}>
-          {children}
-        </div>
-      </KonstaProvider>
-    </MobileMode.Provider>
-  );
+  children, dark,
+}: PropsWithChildren<{ dark: boolean; mobile?: boolean }>) {
+  return <AnswerSurface dark={dark}>{children}</AnswerSurface>;
 }

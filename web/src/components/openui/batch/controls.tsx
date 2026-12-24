@@ -1,16 +1,20 @@
 import {useId,type ReactNode} from 'react';
 import {type ComponentRenderProps,type Library,defineComponent,reactive,useStateField,useIsStreaming,useCreateFormValidation,FormValidationContext,FormNameContext} from '@openuidev/react-lang';
-import {Calendar,Select as PopupSelect,SelectTrigger,SelectValue,SelectItem,SelectContent} from '@openuidev/react-components';
+import {Calendar} from '@openuidev/react-components';
 import {optionList,useFieldName,useFieldRules,useRunAction} from '@agy/openui-field/controls';
 import {z} from 'zod/v4';
-import {Checkbox,RadioGroup,Radio,SegmentedControl,Button} from './controls/Controls';
+import {Button} from './controls/Controls';
 import {Input,Textarea,Form} from './controls/Fields';
 import {BoundedField} from '../boundedFields';
 import {RICH_LIMITS} from '../../shared-ui/RichExprEvaluator';
-import {KonstaCelebrationHost} from '../mobile/konstaCelebration';
-import {useIntelligentUiMobile} from '../mobile/IntelligentUiMobile';
 import {civil,civilKey} from '../mobile/konstaPickers';
-import {AnchoredPopover} from './structure/AnchoredPopover';
+import {
+  AnswerCheckbox,
+  AnswerDate,
+  AnswerRadio,
+  AnswerSegments,
+  AnswerSelect,
+} from '../../../v87/answers.jsx';
 import './controls/controls.css';
 
 type View=ComponentRenderProps<any>;
@@ -35,11 +39,11 @@ function FieldInput(received:View&{area?:boolean}){
  }}/>;
 }
 function FieldCheck({props:p,statementId}:View){
- const id=useId(),name=useFieldName(p.label,statementId),field=useStateField(name,p.checked),paused=useIsStreaming();
+ const name=useFieldName(p.label,statementId),field=useStateField(name,p.checked),paused=useIsStreaming();
  const checked=field.value===true,rules=useFieldRules(name,p.rules,checked||'');
- return <Field id={id} error={rules.error}><Checkbox {...tag} id={id} disabled={paused||p.disabled} checked={checked} required={rules.required}
- aria-invalid={rules.error?true:undefined} aria-describedby={rules.error?id+'-error':undefined}
- label={p.lineThrough&&checked?<s>{p.label}</s>:p.label} onChange={v=>{rules.clear();field.setValue(v);}}/></Field>;
+ return <AnswerCheckbox disabled={paused||p.disabled} checked={checked} required={rules.required}
+  error={rules.error} label={p.label} lineThrough={p.lineThrough}
+  onChange={(v:boolean)=>{rules.clear();field.setValue(v);}}/>;
 }
 function FieldChoices({props:p,statementId,kind}:View&{kind:'Select'|'Radio'|'RadioGroup'|'SegmentedControl'}){
  const id=useId(),name=useFieldName(p.label,statementId),field=useStateField(name,p.value),value=String(field.value??''),rules=useFieldRules(name,p.rules,value);
@@ -47,31 +51,31 @@ function FieldChoices({props:p,statementId,kind}:View&{kind:'Select'|'Radio'|'Ra
  const disabledOptions=new Set((Array.isArray(p.options)?p.options:[]).filter((v:any)=>v?.disabled===true).map((v:any)=>v.value));
  const options=kind==='Radio'?[{value:p.option,label:p.label??p.option,description:undefined,disabled:paused}]:optionList(p.options).map(o=>({...o,disabled:disabledOptions.has(o.value)}));
  function change(v:string){if(paused||disabledOptions.has(v))return;rules.clear();field.setValue(v);}
- if(kind==='SegmentedControl')return <SegmentedControl {...tag} options={options} value={value} onChange={change} disabled={paused} data-block={p.block?'':undefined} aria-label={p.label??'選択'}/>;
- return <Field id={id} label={kind==='Radio'?undefined:p.label} required={rules.required} error={rules.error}>{kind==='Select'?
- <span {...tag} data-agy-batch-picker="" data-d-component="select"><PopupSelect value={value} disabled={paused} onValueChange={v=>v&&change(v)}>
- <SelectTrigger id={id} size="lg" aria-label={p.label??p.placeholder??'選択'} aria-required={rules.required||undefined}><SelectValue placeholder={p.placeholder??'Select...'}/></SelectTrigger>
- <SelectContent>{options.map(o=><SelectItem key={o.value} value={o.value} disabled={o.disabled}>{o.label}</SelectItem>)}</SelectContent></PopupSelect></span>:
- <RadioGroup {...tag} id={id} value={value} aria-label={p.label??'選択'} onChange={change} disabled={paused} required={rules.required} direction={p.direction??(p.variant&&p.variant!=='pills'?'col':'row')}>
-  {options.map(o=><Radio key={o.value} value={o.value} disabled={o.disabled}>{o.label}{o.description&&<small> {o.description}</small>}</Radio>)}</RadioGroup>}</Field>;
+ if(kind==='SegmentedControl')return <AnswerSegments options={options} value={value} onChange={change} disabled={paused} block={Boolean(p.block)}/>;
+ if(kind==='Select')return <Field id={id} label={p.label} required={rules.required} error={rules.error}>
+  <AnswerSelect id={id} value={value} disabled={paused} options={options} placeholder={p.placeholder} onValueChange={(v:string)=>v&&change(v)}/>
+ </Field>;
+ return <AnswerRadio id={id} label={kind==='Radio'?undefined:p.label} required={rules.required} error={rules.error}
+  variant={p.variant} value={value} options={options} onChange={change} disabled={paused}/>;
 }
 function DesktopDate({props:p,statementId}:View){
  const id=useId(),name=useFieldName(p.label,statementId),field=useStateField(name,p.value),rules=useFieldRules(name,p.rules,field.value),paused=useIsStreaming()||p.disabled===true;
- const value=civil(field.value),lo=civil(p.min),hi=civil(p.max),disabled:Array<{before:Date}|{after:Date}>=[];
- if(lo)disabled.push({before:lo});if(hi)disabled.push({after:hi});
- const label=value?civilKey(value).slice(2).replaceAll('-','/'):'Select date...';
+ const value=civil(field.value),lo=civil(p.min),hi=civil(p.max);
  return <Field id={id} label={p.label} required={rules.required} error={rules.error}>
- <span {...tag} data-agy-batch-picker="" data-d-component="date-picker"><AnchoredPopover disabled={paused} trigger={<span aria-label={p.label?String(p.label)+': '+label:label}>{label}</span>}>
- {(close:()=>void)=><><Calendar mode="single" selected={value} defaultMonth={value??lo} disabled={disabled} onSelect={d=>{
-  if(paused||!d||lo&&d<lo||hi&&d>hi)return;rules.clear();field.setValue(civilKey(d));close();
- }}/>
- {p.clearable===true&&value&&<button type="button" onClick={()=>{if(!paused){rules.clear();field.setValue('');close();}}}>Clear</button>}</>}
- </AnchoredPopover></span></Field>;
+  <AnswerDate id={id} min={typeof p.min==='string'?p.min:undefined} max={typeof p.max==='string'?p.max:undefined}
+   disabled={paused} clearable={p.clearable===true} selectedSingleDate={value??undefined} Calendar={Calendar}
+   setSelectedSingleDate={(d?:Date)=>{
+    if(paused)return;
+    if(!d){rules.clear();field.setValue('');return;}
+    if((lo&&d<lo)||(hi&&d>hi))return;
+    rules.clear();field.setValue(civilKey(d));
+   }}/>
+ </Field>;
 }
 function FormView({props:p,renderNode,statementId}:View){
- const id=useId(),validation=useCreateFormValidation(),mobile=useIntelligentUiMobile();
+ const id=useId(),validation=useCreateFormValidation();
  const body=<Form {...tag} direction={p.direction} gap={p.gap}>{renderNode(p.children)}</Form>;
- return <FormValidationContext.Provider value={validation}><FormNameContext.Provider value={statementId??id}>{mobile&&statementId==='root'?<KonstaCelebrationHost>{body}</KonstaCelebrationHost>:body}</FormNameContext.Provider></FormValidationContext.Provider>;
+ return <FormValidationContext.Provider value={validation}><FormNameContext.Provider value={statementId??id}>{body}</FormNameContext.Provider></FormValidationContext.Provider>;
 }
 export function createControlsComponents(base:Required<Library>){
  const bool=z.boolean().optional(),str=z.string().optional(),opt=z.union([z.string(),z.object({value:z.string(),label:z.string(),description:str,disabled:bool})]);

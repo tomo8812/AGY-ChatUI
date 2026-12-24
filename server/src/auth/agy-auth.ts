@@ -66,6 +66,10 @@ export class AgyAuthManager {
 
     const probeDir = path.join(profile.profileDir, '.probe');
     fs.mkdirSync(probeDir, { recursive: true, mode: 0o700 });
+    // Remove legacy split probe homes left by earlier builds so auth always targets profileDir.
+    for (const staleProbeHome of ['.probe', 'options-probe']) {
+      fs.rmSync(path.join(profile.profileDir, '.chat-homes', staleProbeHome), { recursive: true, force: true });
+    }
 
     const loginArgs = this.config.agyMode === 'mock' ? ['--login'] : ['acp', '--login'];
     const spec = buildAgyCommandSpec({
@@ -176,6 +180,7 @@ export class AgyAuthManager {
       emitProgress();
       const probe = await this.acp.verifyProfileViaOfficialAcp(userId, probeDir);
       if (probe.authenticated) {
+        this.acp.invalidateUserOptionsCache(userId);
         state.status = 'succeeded';
         const nextProfile = this.db.updateAgyProfile(userId, {
           authStatus: 'authenticated',
@@ -358,6 +363,10 @@ export class AgyAuthManager {
       env: spec.env,
       timeout: 10_000,
     }).catch(() => {});
+
+    for (const staleProbeHome of ['.probe', 'options-probe']) {
+      fs.rmSync(path.join(profile.profileDir, '.chat-homes', staleProbeHome), { recursive: true, force: true });
+    }
 
     const updated = this.db.updateAgyProfile(userId, {
       authStatus: 'unauthenticated',

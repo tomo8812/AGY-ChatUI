@@ -481,7 +481,19 @@ function symlinkIfMissing(targetPath: string, linkPath: string): void {
     // does not exist
   }
   try {
-    fs.symlinkSync(targetPath, linkPath);
+    if (process.platform === 'win32') {
+      if (fs.statSync(targetPath).isDirectory()) {
+        fs.symlinkSync(targetPath, linkPath, 'junction');
+      } else {
+        try {
+          fs.symlinkSync(targetPath, linkPath);
+        } catch {
+          fs.linkSync(targetPath, linkPath);
+        }
+      }
+    } else {
+      fs.symlinkSync(targetPath, linkPath);
+    }
   } catch {
     // ignore if created concurrently
   }
@@ -587,7 +599,7 @@ function refreshBuiltinSkillLinks(
     } else if (entry) {
       throw new Error(`A file already occupies the built-in Skill mount: ${slug}`);
     }
-    fs.symlinkSync(source, target);
+    fs.symlinkSync(source, target, process.platform === 'win32' ? 'junction' : undefined);
   }
   if (builtinRoot) {
     for (const entry of fs.readdirSync(projection, { withFileTypes: true })) {
@@ -766,8 +778,12 @@ export function buildAgyCommandSpec(params: {
 }): SpawnCommandSpec {
   const workspaceFallback = path.resolve(params.workspaceDir ?? params.profileDir);
 
+  const resolvedProfile = path.resolve(params.profileDir);
+  const resolvedWorkspace = params.workspaceDir ? path.resolve(params.workspaceDir) : null;
   const isProbeWorkspace =
-    !params.workspaceDir || path.basename(path.resolve(params.workspaceDir)) === '.probe';
+    !resolvedWorkspace ||
+    path.basename(resolvedWorkspace) === '.probe' ||
+    resolvedWorkspace === path.join(resolvedProfile, '.tmp', 'options-probe');
 
   if (params.config.agyMode === 'mock') {
     const effectiveHome = !isProbeWorkspace
@@ -1158,10 +1174,10 @@ export function buildAgyCommandSpec(params: {
     };
   }
 
-  const effectiveHome = params.workspaceDir
+  const effectiveHome = !isProbeWorkspace
     ? ensurePerChatHomeDir(
         params.profileDir,
-        params.workspaceDir,
+        params.workspaceDir!,
         params.config.builtinSkillsDir,
         globalSkillRoot(params.config)
       )
@@ -1169,7 +1185,7 @@ export function buildAgyCommandSpec(params: {
   const env = buildIsolatedAgyEnv({
     profileDir: params.profileDir,
     geminiApiKey: params.geminiApiKey,
-    extraEnv: params.workspaceDir
+    extraEnv: !isProbeWorkspace
       ? {
           HOME: effectiveHome,
           USERPROFILE: effectiveHome,

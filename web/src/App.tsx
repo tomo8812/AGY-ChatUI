@@ -790,6 +790,13 @@ export const App: React.FC = () => {
       if (ownerId && err instanceof ApiError && err.status === 404 && err.code === 'NOT_FOUND') {
         markPendingPromptChatUnavailable(ownerId, chatId);
         forgetDeletedChatDrafts(chatId, ownerId);
+        if (urlHydratedChatIdRef.current === chatId && activeChatIdRef.current === chatId) {
+          urlHydratedChatIdRef.current = null;
+          setActiveChatId(null);
+          setChatLoadError(null);
+          clearChatIdFromUrl();
+          return;
+        }
       }
       if (activeChatIdRef.current === chatId && builtinReadinessDetailChecksRef.current.get(chatId) === readinessCheck &&
           !read.supersededByResync) {
@@ -1076,14 +1083,26 @@ export const App: React.FC = () => {
   }, [user?.id, loadWorkspaceLists]);
 
   // Open target chat from ?chatId=... query param or notification click events
+  const urlHydratedChatIdRef = useRef<string | null>(null);
+  const clearChatIdFromUrl = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('chatId')) {
+      url.searchParams.delete('chatId');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, []);
+
   useEffect(() => {
     if (!user) {
       urlHydratedUserIdRef.current = null;
+      urlHydratedChatIdRef.current = null;
       return;
     }
     const params = new URLSearchParams(window.location.search);
     const targetChatId = params.get('chatId');
     urlHydratedUserIdRef.current = user.id;
+    urlHydratedChatIdRef.current = targetChatId || null;
     if (targetChatId) {
       chatSwitchSeqRef.current += 1;
       cleanupEmptyDraftChat();
@@ -1977,6 +1996,8 @@ export const App: React.FC = () => {
       setDraftCreatedChat(null);
       setDraftProjectId(null);
       setActiveChatId(null);
+      setChatLoadError(null);
+      clearChatIdFromUrl();
       setMessages([]);
       setArtifacts([]);
       setPendingPermissions([]);
@@ -2061,7 +2082,10 @@ export const App: React.FC = () => {
           setContextUsage(contextUsed != null && contextSize != null && contextSize > 0
             ? { used: contextUsed, size: contextSize } : null);
         } else if (chatId) {
+          urlHydratedChatIdRef.current = null;
           setActiveChatId(null);
+          setChatLoadError(null);
+          clearChatIdFromUrl();
           setMessages([]);
           setArtifacts([]);
           setPendingPermissions([]);
@@ -2910,6 +2934,8 @@ export const App: React.FC = () => {
     setDraftCreatedChat(null);
     setDraftProjectId(null);
     setActiveChatId(null);
+    setChatLoadError(null);
+    clearChatIdFromUrl();
     setMessages([]);
     setArtifacts([]);
     setPendingPermissions([]);

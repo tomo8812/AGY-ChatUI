@@ -1,7 +1,8 @@
 import './activity.css';
 import {currentActivity, historyLabel, splitToolInput, toolIsActive} from '../utils/activityStatus.js';
 import { ComposerPane, ComposerSpinner, ComposerToolbar, ShellButton, ShellPopoverSurface } from './mobile/MobileShell';
-import { AddMenu } from '../v87/chat.jsx';
+import { AddMenu, bindPopup } from '../v87/chat.jsx';
+import { combinedPicker } from '../utils/attachmentPicker';
 import { nativeImageResolver } from './openui/authorizedImage';
 import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
@@ -1739,8 +1740,12 @@ const ChatComposer = React.memo(
         setUiNotice(null);
         setSlashDismissed(false);
         setToolPanel(null);
-        textareaRef.current?.focus();
-      }, [draftResetToken, draftKey, detachNewUploadDraft, saveDraft]);
+        if (draftProjectId) {
+          if (document.activeElement === textareaRef.current) textareaRef.current?.blur();
+        } else {
+          textareaRef.current?.focus({ preventScroll: true });
+        }
+      }, [draftResetToken, draftKey, draftProjectId, detachNewUploadDraft, saveDraft]);
 
       const hasDraft = inputText.trim().length > 0 || stagedAttachments.length > 0;
       useLayoutEffect(() => {
@@ -1867,9 +1872,6 @@ const ChatComposer = React.memo(
         focusMenuRef.current = detail === 0;
         setSlashDismissed(true);
         setToolPanel(panel);
-        if (panel === 'plugins' && !focusMenuRef.current) {
-          textareaRef.current?.focus({ preventScroll: true });
-        }
       };
 
       const choices = useMemo(() => {
@@ -1953,8 +1955,10 @@ const ChatComposer = React.memo(
         const prefix = 'displayName' in choice ? `${choice.name} を使用して ` : `/${choice.name} `;
         const body = mention ? inputText.slice(0, -mention[1].length) : inputText;
         setInputText(!browsingSkills && slashMatch ? prefix : prefix + body);
+        if (toolPanelRef.current?.contains(document.activeElement)) {
+          addButtonRef.current?.focus({ preventScroll: true });
+        }
         closeTools();
-        textareaRef.current?.focus({ preventScroll: true });
       };
 
       const pickFile = (source: 'camera' | 'photos' | 'file') => {
@@ -2460,17 +2464,14 @@ const ChatComposer = React.memo(
                   <div className="slash-palette-empty" role="status">
                     一部の候補を取得できませんでした
                     {onRetryCatalog && <ShellButton type="button" className="btn btn-secondary btn-sm"
-                      onPointerDown={keepInputFocus} onClick={() => {
-                        textareaRef.current?.focus({ preventScroll: true });
-                        onRetryCatalog();
-                      }}>再試行</ShellButton>}
+                      onPointerDown={keepInputFocus} onClick={() => onRetryCatalog()}>再試行</ShellButton>}
                   </div>
                 )}
               </div>
             )}
 
             <form onSubmit={handleSubmit} className="composer-box"
-              data-collapsible={!hasDraft && !isRunBusy && !uploadingHere && !pickerOpen && !browsingSkills}>
+              data-collapsible={!showPicker && !hasDraft && !isRunBusy && !uploadingHere && !pickerOpen && !browsingSkills}>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -2544,16 +2545,18 @@ const ChatComposer = React.memo(
                         </svg>
                         カメラ
                       </ShellButton>,
-                      <ShellButton key="photos" type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('photos')}>
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                          <rect x="3" y="3" width="18" height="18" rx="4" />
-                          <circle cx="15.5" cy="8.5" r="1.9" /><path d="m3 16 4-3.5a3 3 0 0 1 4 0l8 8" />
-                        </svg>
-                        写真
-                      </ShellButton>,
-                      <ShellButton key="file" type="button" disabled={uploading} aria-label="ファイルを添付" onClick={() => pickFile('file')}>
+                      ...(!combinedPicker ? [
+                        <ShellButton key="photos" type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('photos')}>
+                          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                            <rect x="3" y="3" width="18" height="18" rx="4" />
+                            <circle cx="15.5" cy="8.5" r="1.9" /><path d="m3 16 4-3.5a3 3 0 0 1 4 0l8 8" />
+                          </svg>
+                          写真
+                        </ShellButton>,
+                      ] : []),
+                      <ShellButton key="file" type="button" disabled={uploading} aria-label={combinedPicker ? '写真・ファイルを添付' : 'ファイルを添付'} onClick={() => pickFile('file')}>
                         <PaperclipIcon size={22} />
-                        ファイル
+                        {combinedPicker ? '写真・ファイル' : 'ファイル'}
                       </ShellButton>,
                       <ShellButton key="plugins" type="button" onClick={(event: React.MouseEvent) => openTools('plugins', event)}>
                         <PlugIcon size={22} />
@@ -2617,12 +2620,12 @@ const ChatComposer = React.memo(
                       type="submit"
                       className={`send-btn${isFollowupSendMode ? ' followup-btn' : ''}${modelOptionsPending ? ' is-model-loading' : ''}`}
                       disabled={!canSend}
+                      loading={modelOptionsPending}
+                      aria-busy={modelOptionsPending || undefined}
                       title={sendLabel}
                       aria-label={sendLabel}
                     >
-                      {modelOptionsPending ? (
-                        <ComposerSpinner loading />
-                      ) : optionChangePending ? (
+                      {modelOptionsPending ? null : optionChangePending ? (
                         <ComposerSpinner />
                       ) : (
                         <SendIcon size={24} />
@@ -2749,6 +2752,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
   const [readingHistory, setReadingHistory] = useState(false);
   const isNearBottomRef = useRef(true);
+  const readingRef = useRef(false);
+  const readHere = useCallback(() => {
+    readingRef.current = true;
+  }, []);
   const observedScrollRef = useRef<ReturnType<typeof readTranscriptScroll> | null>(null);
   const readerScrollIntentAt = useRef(-Infinity);
   const readerTouch = useRef<{ x: number; y: number } | null>(null);
@@ -2856,11 +2863,17 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const scheduleScrollToBottom = useCallback(() => {
-    if (!isNearBottomRef.current) return;
+    if (!isNearBottomRef.current && !readingRef.current) return;
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
       const el = messagesScrollRef.current;
+      if (el && readingRef.current) {
+        observedScrollRef.current = readTranscriptScroll(el);
+        isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= CHAT_TAIL_THRESHOLD_PX;
+        setReadingHistory(!isNearBottomRef.current);
+        return;
+      }
       if (!el || !isNearBottomRef.current) return;
       if (hasFocusedInlineAnswerInput(el)) {
         // Content arriving below the focused field can move the tail away
@@ -2880,14 +2893,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const handleActivityToggle = useCallback((summary: HTMLElement) => {
     const el = messagesScrollRef.current;
     if (!el) return;
-    const top = summary.getBoundingClientRect().top;
-    // An explicit disclosure interaction takes precedence over a queued
-    // tail-follow frame (including ResizeObserver's post-layout frame).
-    isNearBottomRef.current = false;
+    readingRef.current = true;
     return () => {
       if (!summary.isConnected || messagesScrollRef.current !== el) return;
-      const topAfter = summary.getBoundingClientRect().top;
-      el.scrollTop += topAfter - top;
       observedScrollRef.current = readTranscriptScroll(el);
       const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
       const atTail = distance <= CHAT_TAIL_THRESHOLD_PX;
@@ -2931,6 +2939,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const handlePromptSubmitting = useCallback(() => {
+    readingRef.current = false;
     readerScrollIntentAt.current = -Infinity;
     isNearBottomRef.current = true;
     setReadingHistory(false);
@@ -2975,6 +2984,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     prevScrollChatIdRef.current = composerChatId;
 
     if (chatChanged) {
+      readingRef.current = false;
       setReadingHistory(false);
       isNearBottomRef.current = true;
       observedScrollRef.current = null;
@@ -3097,52 +3107,20 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     const scroller = messagesScrollRef.current;
     if (!longPressMenu || !menu || !scroller) return;
 
-    const { source, alignEnd } = longPressMenu;
-    const viewport = window.visualViewport;
-    const updatePosition = () => {
-      const rect = source.getBoundingClientRect();
-      const frame = scroller.getBoundingClientRect();
-      const margin = 12;
-      const viewportLeft = viewport?.offsetLeft ?? 0;
-      const viewportTop = viewport?.offsetTop ?? 0;
-      const viewportRight = viewportLeft + (viewport?.width ?? window.innerWidth);
-      const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight);
-      const left = alignEnd ? rect.right - menu.offsetWidth : rect.left;
-      const gap = 8;
-      const below = rect.bottom + gap;
-      const above = rect.top - menu.offsetHeight - gap;
-      const minTop = Math.max(viewportTop, frame.top) + margin;
-      const maxTop = Math.min(viewportBottom, frame.bottom) - menu.offsetHeight - margin;
-      const top = below > maxTop && above >= minTop ? above : below;
-
-      const maxLeft = viewportRight - menu.offsetWidth - margin;
-      menu.style.left = `${Math.max(viewportLeft + margin, Math.min(left, maxLeft))}px`;
-      menu.style.top = `${Math.max(minTop, Math.min(top, maxTop))}px`;
-    };
+    const release = bindPopup(menu, longPressMenu.source, {
+      align: longPressMenu.alignEnd ? 'end' : 'start',
+      boundary: scroller,
+    });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         setLongPressMenu(null);
       }
     };
-
-    updatePosition();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition);
-    observer?.observe(source);
-    observer?.observe(scroller);
-    observer?.observe(menu);
-    scroller.addEventListener('scroll', updatePosition);
-    window.addEventListener('resize', updatePosition);
     window.addEventListener('keydown', onKeyDown);
-    viewport?.addEventListener('resize', updatePosition);
-    viewport?.addEventListener('scroll', updatePosition);
     return () => {
-      observer?.disconnect();
-      scroller.removeEventListener('scroll', updatePosition);
-      window.removeEventListener('resize', updatePosition);
+      release();
       window.removeEventListener('keydown', onKeyDown);
-      viewport?.removeEventListener('resize', updatePosition);
-      viewport?.removeEventListener('scroll', updatePosition);
     };
   }, [longPressMenu]);
 
@@ -3241,11 +3219,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         className="messages-scroll"
         tabIndex={-1}
         onScroll={handleMessagesScroll}
+        onPointerDownCapture={readHere}
+        onClickCapture={readHere}
         onWheelCapture={(event) => {
+          readHere();
           if (!event.ctrlKey && !event.shiftKey && event.deltaY < 0 && -event.deltaY > Math.abs(event.deltaX) &&
             !childCanScrollUp(event.target, event.currentTarget)) readerScrollIntentAt.current = performance.now();
         }}
         onTouchStartCapture={(event) => {
+          readHere();
           const point = event.touches.length === 1 ? event.touches[0] : null;
           readerTouch.current = point ? { x: point.clientX, y: point.clientY } : null;
         }}
@@ -3265,6 +3247,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onTouchEndCapture={() => { readerTouch.current = null; }}
         onTouchCancelCapture={() => { readerTouch.current = null; }}
         onKeyDownCapture={(event) => {
+          readHere();
           if (event.target === event.currentTarget &&
             (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey))) {
             readerScrollIntentAt.current = performance.now();

@@ -4,7 +4,7 @@ import './sidebar-row-tools.css';
 import { ShellButton } from './mobile/MobileShell';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
-import { Action as Button, Avatar, Row as ListItem } from '../v87/chat.jsx';
+import { Avatar, Row as ListItem } from '../v87/chat.jsx';
 import { DialogSheet } from './ModalDialog';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import { MobileSidebarActions, MobileSidebarRow, type RowTarget } from './mobile/MobileSidebarActions';
@@ -343,17 +343,15 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
     });
   };
-  const [editMode, setEditMode] = useState(false);
   const [target, setTarget] = useState<(RowTarget & {anchor: HTMLButtonElement; keyboard: boolean}) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const editButton = useRef<HTMLButtonElement>(null);
   const operation = useRef<symbol | null>(null);
   const visibleTarget = (mobile ? openMobile : !desktopClosed) && target?.ownerId === user.id ? target : null;
   const chatTarget = visibleTarget?.kind === 'chat' ? chats.find(c => c.id === visibleTarget.id && c.userId === user.id) : undefined;
   const projectTarget = visibleTarget?.kind === 'project' ? projects.find(p => p.id === visibleTarget.id && p.userId === user.id) : undefined;
   useEffect(() => {
-    setTarget(null); setEditMode(false); setBusy(false); setError(null); operation.current = null;
+    setTarget(null); setBusy(false); setError(null); operation.current = null;
   }, [mobile, openMobile, user.id]);
   useEffect(() => {
     if (target && !chatTarget && !projectTarget) setTarget(null);
@@ -378,7 +376,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       }
       if (operation.current === token) {
         setTarget(null);
-        window.requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
+        window.requestAnimationFrame(() => closeTrigger.current?.focus({ preventScroll: true }));
       }
     } catch (err) {
       if (operation.current === token) setError(err instanceof ApiError ? err.message : '削除に失敗しました。');
@@ -398,7 +396,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       media={runStatus === 'running' || runStatus === 'queued' ? <span className="pulse-dot" title="実行中"/> :
         runStatus === 'awaiting_permission' ? <ShieldIcon size={13} className="warn-icon"/> : undefined}
       subtitle={proj && <span className="chat-item-proj truncate"><FolderIcon size={11}/> {proj.name}</span>}
-      editMode={editMode} onOpen={showActions} onSelect={() => { onSelectChat(chat.id); onCloseMobile(); }}/>;
+      editMode={false} onOpen={showActions} onSelect={() => { onSelectChat(chat.id); onCloseMobile(); }}/>;
     return (
       <div
         key={chat.id}
@@ -464,10 +462,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       </div>}
       <aside id="main-sidebar" hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
         <div className="sidebar-top">
-          {mobile && <Button ref={editButton} component="button" type="button" clear inline
-            className="mobile-sidebar-edit" aria-pressed={editMode} onClick={() => setEditMode(value => !value)}>
-            {editMode ? '完了' : '編集'}
-          </Button>}
           <ShellButton type="button" className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
             title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={event => {
               event.currentTarget.focus({ preventScroll: true });
@@ -517,7 +511,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                   target={{ kind: 'project', id: p.id, ownerId: p.userId }} name={p.name}
                   className="project-row" mainClass="project-row-main" media={<FolderIcon size={15}/>}
                   after={p.files.length > 0 ? <span className="count-tag">{p.files.length}</span> : undefined}
-                  editMode={editMode} onOpen={showActions} expanded={expandedProjects.has(p.id)} controls={projectGroupId(p.id)} onSelect={()=>toggleProject(p.id)}/> : (
+                  editMode={false} onOpen={showActions} expanded={expandedProjects.has(p.id)} controls={projectGroupId(p.id)} onSelect={()=>toggleProject(p.id)}/> : (
                   <div key={p.id} {...sidebarRowFocusEvents} className="project-row">
                     <button
                       type="button"

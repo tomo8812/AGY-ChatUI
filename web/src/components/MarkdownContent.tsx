@@ -524,65 +524,13 @@ function tableCellText(cell: Element, format: 'md' | 'csv'): string {
   return read(cell).replace(/\s+/g, ' ').trim();
 }
 
-const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => {
-  const tableRef = useRef<HTMLTableElement>(null);
-  const { copied: copiedMode, copy, copyFailed } = useMarkdownCopy<'md' | 'csv'>();
-
-  const extractRows = (format: 'md' | 'csv'): string[][] => {
-    const table = tableRef.current;
-    if (!table) return [];
-    const rows: string[][] = [];
-    for (const tr of Array.from(table.querySelectorAll('tr'))) {
-      const cells = Array.from(tr.cells, (cell) => tableCellText(cell, format));
-      if (cells.length > 0) rows.push(cells);
-    }
-    return rows;
-  };
-
-  const handleCopyMarkdown = async () => {
-    const rows = extractRows('md');
-    if (rows.length === 0) return;
-    const header = `| ${rows[0].map((c) => c.replace(/\|/g, '\\|')).join(' | ')} |`;
-    const sep = `| ${rows[0].map(() => '---').join(' | ')} |`;
-    const body = rows.slice(1).map((r) => `| ${r.map((c) => c.replace(/\|/g, '\\|')).join(' | ')} |`);
-    await copy([header, sep, ...body].join('\n'), 'md');
-  };
-
-  const handleCopyCsv = async () => {
-    const rows = extractRows('csv');
-    if (rows.length === 0) return;
-    const csv = rows
-      .map((r) =>
-        r
-          .map((cell) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell))
-          .join(',')
-      )
-      .join('\n');
-    await copy(csv, 'csv');
-  };
-
-  return (
-    <div className="rich-block table-card">
-      <div className="rich-block-head">
-        <span className="lang-pill">テーブル</span>
-        <div className="row-actions">
-          <ShellButton type="button" className="chip-btn" onClick={handleCopyMarkdown}>
-            {copiedMode === 'md' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-            <span>{copiedMode === 'md' ? 'MDコピー済' : 'Markdown'}</span>
-          </ShellButton>
-          <ShellButton type="button" className="chip-btn" onClick={handleCopyCsv}>
-            {copiedMode === 'csv' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-            <span>{copiedMode === 'csv' ? 'CSVコピー済' : 'CSV'}</span>
-          </ShellButton>
-        </div>
-      </div>
-      <MarkdownCopyFailure failed={copyFailed} />
-      <div className="md-table-scroll">
-        <table ref={tableRef}>{children}</table>
-      </div>
+const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => (
+  <div className="rich-block table-card">
+    <div className="md-table-scroll">
+      <table>{children}</table>
     </div>
-  );
-});
+  </div>
+));
 
 const CopyableBlockquote: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => {
   const quoteRef = useRef<HTMLQuoteElement>(null);
