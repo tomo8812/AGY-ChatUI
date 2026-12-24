@@ -32,7 +32,8 @@ function revealInlineAnswerInput(input: HTMLElement, viewportTop: number, viewpo
   const rail = scroller.getBoundingClientRect();
   const field = input.getBoundingClientRect();
   const top = Math.max(rail.top, viewportTop) + 8;
-  const bottom = Math.min(rail.bottom, viewportTop + viewportHeight) - 8;
+  const reserved = parseFloat(getComputedStyle(scroller).scrollPaddingBottom) || 0;
+  const bottom = Math.min(rail.bottom - reserved, viewportTop + viewportHeight) - 8;
   if (bottom <= top) return;
 
   // Scroll only the transcript and only enough to reveal the focused control.

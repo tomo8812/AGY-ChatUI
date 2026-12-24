@@ -27,6 +27,12 @@ mkdir -p "$stage"/{server,web,scripts,release}
 cp package.json package-lock.json "$stage/"
 cp server/package.json "$stage/server/"
 cp web/package.json "$stage/web/"
+# npm still resolves the locked workspace manifests even for the server-only install.
+# SDK source is not needed by the deployed, already-built frontend.
+if [[ -f web/vendor/apps-sdk-ui/package.json ]]; then
+  mkdir -p "$stage/web/vendor/apps-sdk-ui"
+  cp web/vendor/apps-sdk-ui/{package.json,LICENSE} "$stage/web/vendor/apps-sdk-ui/"
+fi
 cp scripts/version.mjs "$stage/scripts/"
 cp -R server/dist server/scripts "$stage/server/"
 cp -R web/dist "$stage/web/"

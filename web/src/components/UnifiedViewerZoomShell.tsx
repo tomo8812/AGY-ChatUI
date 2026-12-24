@@ -21,6 +21,9 @@ export interface UnifiedViewerZoomShellProps {
   fitLabel?: string;
   /** Optional left-side toolbar controls rendered inside the zoom toolbar (never zoomed) */
   toolbarLeft?: React.ReactNode;
+  /** Fit image content to available surface at the 100% baseline. */
+  fitContentToViewport?: boolean;
+  showZoomControls?: boolean;
   /** Opt-in Mermaid chrome: merge author controls with compact icon zoom controls. */
   mermaidToolbar?: { surfaceHidden: boolean };
   /** Optional app controls/banners rendered ABOVE the zoomable content surface (never zoomed) */
@@ -50,6 +53,8 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
   fillViewportHeight = false,
   fitLabel,
   toolbarLeft,
+  fitContentToViewport = false,
+  showZoomControls = true,
   mermaidToolbar,
   controlsTop,
   controlsBottom,
@@ -155,6 +160,9 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
 
   const isDefault = Math.abs(scale - VIEWER_DEFAULT_SCALE) < 0.005;
   const isZoomedIn = scale > VIEWER_DEFAULT_SCALE + 0.01;
+  useLayoutEffect(()=>{
+    if(fitContentToViewport && isDefault)scrollRef.current?.scrollTo({left:0,top:0});
+  },[fitContentToViewport,isDefault,containerSize.width,containerSize.height]);
 
   const {
     isPanning,
@@ -262,7 +270,7 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
   }, [cancelActiveGesture]);
 
   const baseW = containerSize.width > 0 ? containerSize.width : Math.max(0, contentSize.width);
-  const baseH =
+  const baseH = fitContentToViewport && containerSize.height > 0 ? containerSize.height :
     contentSize.height > 0
       ? contentSize.height
       : fillViewportHeight
@@ -284,13 +292,14 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
       : {
           width: '100%',
           minHeight: '100%',
-          height: fillViewportHeight ? '100%' : undefined,
+          height: fillViewportHeight || fitContentToViewport ? '100%' : undefined,
         };
 
   const innerStyle: React.CSSProperties = {
     width: !isDefault && baseW > 0 ? `${baseW}px` : '100%',
-    height: fillViewportHeight ? (containerSize.height > 0 ? `${containerSize.height}px` : '100%') : undefined,
-    minHeight: fillViewportHeight ? '100%' : undefined,
+    height: fitContentToViewport && isDefault ? '100%' :
+      fillViewportHeight || fitContentToViewport ? (containerSize.height > 0 ? `${containerSize.height}px` : '100%') : undefined,
+    minHeight: fillViewportHeight && !fitContentToViewport ? '100%' : undefined,
     transform: isDefault ? undefined : `scale(${scale})`,
     transformOrigin: '0 0',
   };
@@ -300,10 +309,10 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
 
   return (
     <div className="viewer-zoom-wrap">
-      <div className={compactMermaid ? 'mermaid-toolbar viewer-zoom-toolbar' : 'viewer-toolbar pdf-viewer-toolbar viewer-zoom-toolbar'}
+      {(showZoomControls || toolbarLeft) && <div className={compactMermaid ? 'mermaid-toolbar viewer-zoom-toolbar' : 'viewer-toolbar pdf-viewer-toolbar viewer-zoom-toolbar'}
         role={compactMermaid ? 'group' : undefined} aria-label={compactMermaid ? '図の操作' : undefined}>
         {toolbarLeft}
-        <div className={compactMermaid ? 'mermaid-zoom-tools' : 'pdf-toolbar-group pdf-zoom-group'} hidden={surfaceHidden}>
+        {showZoomControls && <div className={compactMermaid ? 'mermaid-zoom-tools' : 'pdf-toolbar-group pdf-zoom-group'} hidden={surfaceHidden}>
           <ShellButton
             type="button"
             className={compactMermaid ? 'mermaid-tool' : `btn btn-secondary btn-xs ${isDefault ? 'active' : ''}`}
@@ -333,8 +342,8 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
           >
             {compactMermaid ? <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M6 12h12m-6-6v12" /></svg> : '＋'}
           </ShellButton>
-        </div>
-      </div>
+        </div>}
+      </div>}
       {controlsTop && <div className="viewer-controls-top">{controlsTop}</div>}
       <div
         ref={setScrollContainerRef}
@@ -352,6 +361,7 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
         data-viewer-zoom-surface="true"
         data-zoom-scale={Math.round(scale * 100)}
         data-fit-mode={isDefault ? 'auto' : 'manual'}
+        data-fit-content={fitContentToViewport||undefined}
       >
         <div ref={setStageContainerRef} className="viewer-zoom-stage" style={sizerStyle}>
           <div ref={innerRef} className="viewer-zoom-content-inner" style={innerStyle}>

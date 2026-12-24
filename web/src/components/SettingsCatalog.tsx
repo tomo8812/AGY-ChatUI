@@ -1,7 +1,7 @@
 import * as V87ChatKit from '../v87/chat.jsx';
 import React, { useLayoutEffect, useRef } from 'react';
 import { ChevronIcon, SearchIcon } from './Icons';
-import { SettingsAction, SettingsSearchFrame } from './mobile/SettingsChrome';
+import { SettingsAction } from './mobile/SettingsChrome';
 import { useMobileLayout } from './mobile/MobileKonsta';
 
 interface CatalogProps {
@@ -57,11 +57,9 @@ export function SettingsCatalog({
         if (event.target instanceof Element) returnTo.current = event.target.closest('button');
       }}>
         <div className="catalog-toolbar">
-          <SettingsSearchFrame>
-            <SearchIcon size={16} />
-            <V87ChatKit.Field type="search" aria-label={searchLabel} placeholder={searchLabel} value={search}
-              onChange={(event) => onSearch(event.target.value)} />
-          </SettingsSearchFrame>
+          <V87ChatKit.Field type="search" className="catalog-search" pill
+            startAdornment={<SearchIcon size={16} />} aria-label={searchLabel} placeholder={searchLabel} value={search}
+            onChange={(event) => onSearch(event.target.value)} />
           {actions}
         </div>
         {list}

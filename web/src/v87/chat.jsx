@@ -144,8 +144,7 @@ export function Field({ type, className = "", ...props }) {
     />
   );
 }
-export function Writing({ className = "", ...props }) {
-  const composer = props["aria-label"] === "メッセージ";
+export function Writing({ className = "", composer = false, ...props }) {
   return (
     <Textarea
       {...props}
@@ -272,7 +271,7 @@ export function Row({
 // Both use exactly the same title, row, truncation and touch styling.
 export function HistoryRow({className = "", title, ...props}) {
   return <Row {...props} className={className + " mobile-sidebar-row"}
-    title={<span className="mobile-row-title">{title}</span>} />;
+    title={<span className="mobile-row-title" title={typeof title === "string" ? title : undefined}>{title}</span>} />;
 }
 // Read the scoped list once per revision, not each conversation's full detail.
 // Keep the normal titles/row interaction usable while a summary is loading.

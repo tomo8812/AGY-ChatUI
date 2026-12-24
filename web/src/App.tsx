@@ -445,6 +445,7 @@ export const App: React.FC = () => {
     undefined
   );
   const [viewerArtifact, setViewerArtifact] = useState<ArtifactRecord | null>(null);
+  const composerDraftBridge=useRef<((chatId:string,text:string)=>boolean)|null>(null);
   const [viewerInitialMode, setViewerInitialMode] = useState<WorkspaceMode>('view');
 
   const activeChatIdRef = useRef<string | null>(null);
@@ -3032,6 +3033,8 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <Sidebar
         openMobile={sidebarMobileOpen}
+        onOpenMobile={handleOpenSidebar}
+        swipeScope={JSON.stringify([user.id, activeChatId, draftProjectId, hubRoute?.projectId, viewingHub])}
         user={user}
         agyProfile={agyProfile}
         chats={chats}
@@ -3055,6 +3058,11 @@ export const App: React.FC = () => {
           onNew={()=>handleStartDraftChat(hubProject.id)}
           onChat={id=>{handleSelectChat(id);setHistoryHome({...hubRoute,viewing:false,child:id})}}
           onSettings={()=>setProjectModalTarget(hubProject)}
+          onDeleted={()=>{
+            if(userIdRef.current!==hubProject.userId)return;
+            handleProjectDeleted(hubProject.id,hubProject.userId);
+            setHistoryHome(route=>route?.owner===hubProject.userId&&route.projectId===hubProject.id?null:route);
+          }}
           onFile={async id=>{const owner=user.id;const {artifact}=await api.getArtifact(id);if(userIdRef.current===owner)openAndTrackArtifact(artifact)}}
         /> : <HeaderBar
           onBackProject={hubProject && hubRoute?.child===activeChatId && hubRoute.child ? ()=>setHistoryHome({...hubRoute,viewing:true}) : undefined}
@@ -3088,6 +3096,7 @@ export const App: React.FC = () => {
 
         <div className="content-stage" hidden={viewingHub}>
           <ChatView
+            composerDraftBridge={composerDraftBridge}
             plugins={catalog?.plugins ?? []}
             skillChoices={catalogSkillChoices}
             catalogLoading={catalog?.skillsStatus === 'loading' || catalog?.pluginsStatus === 'loading'}
@@ -3225,6 +3234,8 @@ export const App: React.FC = () => {
             }
           >
             <ArtifactWorkspace
+              onGeneralDraft={(text,artifact)=>artifact.userId===userIdRef.current&&!!artifact.chatId&&
+                (composerDraftBridge.current?.(artifact.chatId, `【${artifact.filename} / v${artifact.revision}】 ${text}`)??false)}
               artifact={viewerArtifact}
               projects={projects}
               activeChatId={activeChatId}

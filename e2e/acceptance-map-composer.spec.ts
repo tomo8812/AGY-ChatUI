@@ -23,9 +23,13 @@ test('the expanded answer map keeps its composer menu in the viewer and returns 
 
     const draft = page.getByRole('textbox', { name: 'メッセージ', exact: true });
     await draft.fill('まだ送らない');
+    const homeHeight = () => page.locator('.chat-view').evaluate(view =>
+      parseFloat((view as HTMLElement).style.getPropertyValue('--chat-composer-height')));
+    await expect.poll(homeHeight).toBeGreaterThan(0);
     await page.getByRole('button', { name: '地図を全画面表示' }).click();
     const viewer = page.locator('.iui-map.is-expanded');
     await expect(viewer.getByRole('textbox', { name: 'メッセージ' })).toHaveValue('まだ送らない');
+    await expect.poll(homeHeight).toBe(0);
     await viewer.getByRole('button', { name: '追加', exact: true }).click();
     // A body portal can be visible to the DOM yet unreachable behind the map's native top layer.
     const item = viewer.getByRole('menuitem', { name: 'プラグイン', exact: true });
@@ -35,6 +39,7 @@ test('the expanded answer map keeps its composer menu in the viewer and returns 
     await viewer.getByRole('button', { name: '地図を閉じる' }).click();
     await expect(viewer).toHaveCount(0);
     await expect(draft).toHaveValue('まだ送らない');
+    await expect.poll(homeHeight).toBeGreaterThan(0);
     await page.getByRole('button', { name: '追加', exact: true }).click();
     await expect(page.getByRole('menuitem', { name: 'プラグイン', exact: true })).toBeVisible();
   } finally {

@@ -1,0 +1,45 @@
+/* The original OpenUI Timer presentation tokens, owned by the v87 renderer. */
+.openui-intelligent-timer {
+  box-sizing: border-box;
+  font-variation-settings: normal;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--openui-intelligent-border, color-mix(in srgb, var(--openui-intelligent-ink, var(--openui-text-neutral-primary, oklch(0.097 0 0))) 8%, transparent));
+  border-radius: var(--openui-intelligent-radius-lg, 12px);
+}
+.openui-intelligent-timer[data-state="running"] {
+  --_openui-intelligent-timer-time-color: var(--openui-intelligent-ink, var(--openui-text-neutral-primary, oklch(0.097 0 0)));
+}
+.openui-intelligent-timer[data-state="done"] {
+  --_openui-intelligent-timer-time-color: var(--openui-intelligent-success, var(--openui-text-success-primary, oklch(0.448 0.108 151.328)));
+}
+.openui-intelligent-timer-read {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.openui-intelligent-timer-read > .openui-intelligent-field-label {
+  overflow-wrap: anywhere;
+  color: var(--openui-intelligent-ink, var(--openui-text-neutral-primary, oklch(0.097 0 0)));
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 560;
+}
+.openui-intelligent-timer-time {
+  color: var(--_openui-intelligent-timer-time-color, inherit);
+  font-size: 32px;
+  line-height: 1.1;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.openui-intelligent-timer-actions {
+  display: flex;
+  gap: 8px;
+}

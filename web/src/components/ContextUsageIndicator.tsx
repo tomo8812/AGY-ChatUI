@@ -57,7 +57,7 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
         aria-label={measured ? `コンテキスト利用量 ${label}` : 'コンテキスト利用量（未計測）'}
       >
         <span className="context-ring-face" aria-hidden="true">
-          <svg width="36" height="36" viewBox="0 0 38 38" aria-hidden="true" focusable="false">
+          <svg data-no-autosize="" width="36" height="36" viewBox="0 0 38 38" aria-hidden="true" focusable="false">
             <circle className="context-ring-track" cx="19" cy="19" r="16.5" fill="none" strokeWidth="2.25" />
             <circle
               className="context-ring-fill"

@@ -9,7 +9,7 @@ import { nativeImageResolver } from './openui/authorizedImage';
 import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
 import './shell-scroll.css';
-import { bindComposerSizing } from '../utils/composerSizing';
+import { ComposerSurface, ComposerTextArea, ComposerSendButton } from './ComposerSurface';
 import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { RenderBoundary } from './RenderBoundary';
@@ -103,6 +103,7 @@ interface ChatViewProps {
   chat: ChatRecord | null;
   // Empty chats can be selected before they appear in the sidebar records.
   composerChatId: string | null;
+  composerDraftBridge?: React.RefObject<((chatId:string,text:string)=>boolean)|null>;
   draftOwnerId?: string;
   draftProjectId?: string | null;
   project: ProjectRecord | null;
@@ -1463,6 +1464,7 @@ const MessageRow: React.FC<{
 
 interface ChatComposerHandle {
   addFiles: (files: File[]) => void;
+  appendDraft: (text:string)=>boolean;
   showNotice: (msg: string) => void;
   focus: () => void;
 }
@@ -1781,10 +1783,6 @@ const ChatComposer = React.memo(
         onDraftChange?.(activeDraft || offChatDraft || sending || uploading);
       }, [draftKey, draftProjectId, inputText, stagedAttachments, sending, uploading, deletedDraftChats, onDraftChange, saveDraft]);
 
-      // Auto-resize without showing scrollbars unless draft text actually overflows.
-      useLayoutEffect(() => {
-        if (textareaRef.current) return bindComposerSizing(textareaRef.current);
-      }, [inputText]);
 
       const handleFilesSelected = useCallback(
         async (files: File[]) => {
@@ -1842,6 +1840,15 @@ const ChatComposer = React.memo(
         () => ({
           addFiles: (files: File[]) => {
             void handleFilesSelected(files);
+          },
+          appendDraft: (text: string) => {
+            if (!textareaRef.current || textareaRef.current.disabled) return false;
+            const next = [inputTextRef.current, text].filter(Boolean).join('\n');
+            inputTextRef.current = next;
+            setInputText(next);
+            setToolPanel(null);
+            setSlashDismissed(false);
+            return true;
           },
           showNotice: (msg: string) => {
             setUiNotice(msg);
@@ -2472,7 +2479,7 @@ const ChatComposer = React.memo(
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="composer-box"
+            <ComposerSurface onSubmit={handleSubmit}
               data-collapsible={!showPicker && !hasDraft && !isRunBusy && !uploadingHere && !pickerOpen && !browsingSkills}>
               <V87ChatKit.Field
                 ref={fileInputRef}
@@ -2509,7 +2516,7 @@ const ChatComposer = React.memo(
                 </div>
               )}
 
-              <V87ChatKit.Writing
+              <ComposerTextArea
                 ref={textareaRef}
                 aria-label="メッセージ"
                 rows={1}
@@ -2618,9 +2625,9 @@ const ChatComposer = React.memo(
                   )}
 
                   {!showStopOnly && (
-                    <ShellButton
+                    <ComposerSendButton
                       type="submit"
-                      className={`send-btn${isFollowupSendMode ? ' followup-btn' : ''}${modelOptionsPending ? ' is-model-loading' : ''}`}
+                      className={`${isFollowupSendMode ? ' followup-btn' : ''}${modelOptionsPending ? ' is-model-loading' : ''}`}
                       disabled={!canSend}
                       loading={modelOptionsPending}
                       aria-busy={modelOptionsPending || undefined}
@@ -2632,11 +2639,11 @@ const ChatComposer = React.memo(
                       ) : (
                         <SendIcon size={24} />
                       )}
-                    </ShellButton>
+                    </ComposerSendButton>
                   )}
                 </ComposerPane>
               </ComposerToolbar>
-            </form>
+            </ComposerSurface>
             <span className="composer-loading-status" role="status">
               {modelOptionsPending ? 'モデルを読み込み中' : ''}
             </span>
@@ -2658,6 +2665,7 @@ const EMPTY_ELICITATIONS: PendingElicitationRecord[] = [];
 export const ChatView: React.FC<ChatViewProps> = React.memo(({
   chat,
   composerChatId,
+  composerDraftBridge,
   draftOwnerId,
   draftProjectId,
   project,
@@ -2751,6 +2759,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesRailRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
+  useLayoutEffect(()=>{
+    if(!composerDraftBridge)return;
+    const append=(chatId:string,text:string)=>chatId===composerChatId
+      ? composerRef.current?.appendDraft(text)??false : false;
+    composerDraftBridge.current=append;
+    return ()=>{if(composerDraftBridge.current===append)composerDraftBridge.current=null;};
+  },[composerDraftBridge,composerChatId]);
 
   const [readingHistory, setReadingHistory] = useState(false);
   const isNearBottomRef = useRef(true);
@@ -2895,6 +2910,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       observedScrollRef.current = readTranscriptScroll(el);
     });
   }, []);
+
+  const handleComposerHomeHeight = useCallback((height: number) => {
+    const view = chatViewRef.current;
+    if (!view) return;
+    const value = `${height}px`;
+    if (view.style.getPropertyValue('--chat-composer-height') === value) return;
+    view.style.setProperty('--chat-composer-height', value);
+    scheduleScrollToBottom();
+  }, [scheduleScrollToBottom]);
 
   const handleActivityToggle = useCallback((summary: HTMLElement) => {
     const el = messagesScrollRef.current;
@@ -3347,7 +3371,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         </div>
       </div>
 
-      <MapChatComposer>
+      <MapChatComposer onHomeHeightChange={handleComposerHomeHeight}>
         <ChatComposer
           key={draftOwnerId}
         ownerId={draftOwnerId}

@@ -145,7 +145,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
             title="アカウント別の利用枠を確認"
           >
             <GaugeIcon size={14} />
-            <span>{quotaPillText}</span>
+            <span className="quota-pill-label">{quotaPillText}</span>
             {primaryPct !== null && (
               <span className="pill-mini-bar" aria-hidden="true">
                 <span

@@ -1,5 +1,6 @@
 import * as V87ChatKit from '../../v87/chat.jsx';
 import { ShellButton } from '../mobile/MobileShell';
+import { Button } from '@openai/apps-sdk-ui/components/Button';
 import { WorkspaceLink, WorkspaceMenu, WorkspaceCommandField } from './WorkspaceChrome';
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ArtifactRecord, ProjectFileRecord, ProjectRecord } from '../../types';
@@ -67,6 +68,7 @@ export interface WorkspaceShellProps {
   initialMode?: WorkspaceMode;
   onClose: () => void;
   onUnsavedWorkChange?: (blocked: boolean) => void;
+  onGeneralDraft?: (text:string,artifact:ArtifactRecord)=>boolean;
   onArtifactChanged?: (artifact: ArtifactRecord) => void;
   onOpenArtifact?: (artifact: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => void;
   onCopiedToProject?: (project: ProjectRecord, file: ProjectFileRecord) => void;
@@ -74,7 +76,6 @@ export interface WorkspaceShellProps {
 
 const inspectorLabels = {
   details: 'ファイル詳細',
-  verify: '品質検証',
   history: 'バージョン履歴',
   export: 'エクスポート',
   diff: '差分',
@@ -108,6 +109,7 @@ function WorkspaceShellInner({
   initialMode = 'view',
   onClose,
   onUnsavedWorkChange,
+  onGeneralDraft,
   onArtifactChanged,
   onOpenArtifact,
   onCopiedToProject,
@@ -216,7 +218,7 @@ function WorkspaceShellInner({
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const overflow = useRef<HTMLDivElement>(null);
   const [inspector, setInspector] = useState<keyof typeof inspectorLabels | null>(null);
-  const [verification, setVerification] = useState<Awaited<ReturnType<typeof workspaceApi.verify>> | null>(null);
+  const [imageDetails,setImageDetails]=useState<{key:string;width:number;height:number}|null>(null);
   const [exported, setExported] = useState<ArtifactRecord | null>(null);
   const [exporting, setExporting] = useState(false);
   const [editRequestWork, setEditRequestWork] = useState({ dirty: false, busy: false });
@@ -833,19 +835,7 @@ function WorkspaceShellInner({
                     エクスポート
                   </ShellButton>
                 )}
-                <ShellButton
-                  type="button"
-                  onClick={() => {
-                    setInspector('verify');
-                    setMenu(false);
-                    setVerification(null);
-                    void workspaceApi
-                      .verify(artifact.id)
-                      .then(setVerification, (e) => setError(e instanceof Error ? e.message : '検証できませんでした。'));
-                  }}
-                >
-                  品質検証
-                </ShellButton>
+
                 <ShellButton
                   type="button"
                   onClick={() => {
@@ -919,6 +909,7 @@ function WorkspaceShellInner({
                     else setLinkedArtifact(nextArt);
                   }}
                   onResolveError={(msg) => setError(msg)}
+                  onImageDimensions={size=>setImageDetails({key:revisionKey,...size})}
                 />
               </Suspense>
             </WorkspaceErrorBoundary>
@@ -952,6 +943,7 @@ function WorkspaceShellInner({
                       <dd>{artifact.mimeType}</dd>
                       <dt>サイズ</dt>
                       <dd>{artifact.sizeBytes.toLocaleString()} B</dd>
+                      {imageDetails?.key===revisionKey&&<><dt>解像度</dt><dd>{imageDetails.width} × {imageDetails.height} px</dd></>}
                       <dt>バージョン</dt>
                       <dd>{artifact.revision ?? '—'}</dd>
                     </dl>
@@ -1114,42 +1106,22 @@ function WorkspaceShellInner({
                         </p>
                       )}
                     </>
-                  ) : verification ? (
-                    <>
-                      {verification.revision !== undefined && verification.revision !== artifact.revision && (
-                        <p className="warn-banner">以前のバージョンの検証結果です。</p>
-                      )}
-                      {verification.checks?.map((check) => (
-                        <div key={check.id} className="workspace-check">
-                          <strong>
-                            {check.status === 'passed' ? '合格' : check.status === 'failed' ? '不合格' : '未確認'}
-                          </strong>
-                          <div>{check.evidence}</div>
-                        </div>
-                      ))}
-                      {verification.issues.map((issue, i) => (
-                        <p key={i}>{issue.message}</p>
-                      ))}
-                    </>
-                  ) : (
-                    <p className="muted-sm">検証中…</p>
-                  )}
+                  ) : null}
                 </>
             </aside>
           )}
         </div>
 
         {canPin && <div className="request-dock" hidden={!!inspector}>
-          <button className="target-toggle" type="button" aria-pressed={mode==='pin'} onClick={()=>{clearTarget();setMode(mode==='pin'?'view':'pin')}}>{mode==='pin'?'指定を終了':'位置指定'}</button>
                 <EditRequestPanel
+                  positionControl={<Button type="button" size="md" pill variant={mode==='pin'?'solid':'outline'}
+                    color={mode==='pin'?'primary':'secondary'} aria-pressed={mode==='pin'}
+                    onClick={()=>{clearTarget();setMode(mode==='pin'?'view':'pin')}}>{mode==='pin'?'指定を終了':'位置指定'}</Button>}
                   artifact={artifact}
-                  onGeneral={(text)=>{
-                    const field=document.querySelector<HTMLTextAreaElement>('textarea[aria-label="メッセージ"],.composer-box textarea')
-                    if(!field||field.disabled)return false
-                    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(field,[field.value,'【'+artifact.filename+' / v'+artifact.revision+'】 '+text].filter(Boolean).join('\n'))
-                    field.dispatchEvent(new Event('input',{bubbles:true}))
-                    onClose()
-                    return true
+                  onGeneral={text=>{
+                    if(!onGeneralDraft?.(text,artifact))return false;
+                    onClose();
+                    return true;
                   }}
                   target={target}
                   onClear={clearTarget}
@@ -1337,6 +1309,7 @@ function WorkspaceShellInner({
             activeChatId={activeChatId}
             onClose={() => setLinkedArtifact(null)}
             onArtifactChanged={onArtifactChanged}
+            onGeneralDraft={onGeneralDraft}
             onOpenArtifact={onOpenArtifact}
             onCopiedToProject={onCopiedToProject}
           />

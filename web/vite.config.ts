@@ -38,7 +38,7 @@ function resolveWebCommitSha(): string {
 export default defineConfig({
   resolve: {alias:v1ViewAliases},
   optimizeDeps: openUiMarkdownOptimizeDeps,
-  plugins: [appsSdkUiPlugin(import.meta.dirname), openUiMarkdownExpose, react(), {
+  plugins: [appsSdkUiPlugin(), openUiMarkdownExpose, react(), {
     name:'production-module-boundary',
     apply:'build',
     generateBundle(_options,bundle){
@@ -84,7 +84,7 @@ export default defineConfig({
           groups: [
             {
               name: 'v87-theme',
-              test: /[\\/]src[\\/]v87[\\/](?:styles\.ts|.*\.css)$|virtual:v87-sdk\.css/,
+              test: /[\\/]src[\\/]v87[\\/](?:styles\.ts|.*\.css)$/,
               priority: 35,
             },
             {

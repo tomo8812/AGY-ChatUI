@@ -127,6 +127,7 @@ body .chat-action.chat-item-main {
 body .chat-item-texts,
 body .chat-row-text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
   flex: 1;
   min-width: 0;
@@ -146,6 +147,15 @@ body .chat-row-text small {
 body .chat-item-title {
   font-size: var(--chat-small);
   line-height: 1.45;
+}
+/* The visible title truncates without changing its text, edit value or search. */
+body :is(.chat-item-title, .chat-item .mobile-row-title, .history-search-result-title) {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 body .chat-action.sidebar-nav-btn {
   justify-content: flex-start;
@@ -396,6 +406,15 @@ html[data-layout-mode="mobile"] .header-bar.chat-navbar > .header-center {
   flex: 1;
   justify-content: center;
 }
+/* A left button and two right buttons have unequal intrinsic widths.
+   Center the connected quota pill in the viewport, not the remaining space.
+   Keep the original flexible layout on compact screens or during sync. */
+@media (min-width: 360px) {
+  html[data-layout-mode="mobile"] .header-bar.chat-navbar:not(:has(.sync-badge)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+}
 html[data-layout-mode="mobile"] .composer-box .chat-writing textarea {
   padding-inline: 14px;
 }
@@ -531,7 +550,7 @@ body
   box-shadow: 0 0 0 1.5px
     var(--input-outline-border-color-focus, var(--focus-ring)) inset;
 }
-body .chat-input input:not([type="file"]) {
+body .chat-input:not([data-has-start-adornment], [data-has-end-adornment]) input:not([type="file"]) {
   padding: 0 12px;
   min-height: 40px;
 }

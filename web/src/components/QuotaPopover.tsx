@@ -172,8 +172,10 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
                       const scope = groupScope ? undefined : matchByBucket.get(bucket);
                       return <div key={`${bucket.model}-${index}`} className="quota-bar-row">
                         <div className="quota-item-head">
-                          <span className="quota-window-label">{windowLabel}</span>
-                          {scope && <span className="quota-scope-tag">{scopeLabel(scope)}</span>}
+                          <div className="quota-item-left">
+                            <span className="quota-window-label">{windowLabel}</span>
+                            {scope && <span className="quota-scope-tag">{scopeLabel(scope)}</span>}
+                          </div>
                           <strong className={percent !== null && bucket.status === 'limited' ? 'quota-pct danger' : 'quota-pct'}>
                             {percent !== null ? `残り${percent}%` : passed ? '回復後未確認' : '未確認'}
                           </strong>

@@ -47,12 +47,12 @@ html[data-layout-mode="mobile"] #main-sidebar > .sidebar-top > .circle-icon-btn 
 }
 .project-home-title {display:flex; align-items:center; gap:.4em; font-size:1.1rem; margin:0}
 .project-history-home > nav {display:flex; gap:.5em; padding:.5em 1em}
-.project-home-actions { position: relative; }
-.project-home-actions summary { cursor:pointer; list-style:none; text-align:center; min-width:40px }
-.project-home-actions[open] > div {
-  position:absolute; z-index:3; inset-inline-end:0; min-inline-size:9em; display:grid;
-  background:var(--bg-surface); border:1px solid var(--border); border-radius:.6em; padding:.25em;
+.project-round-control {
+  width:44px;height:44px;color:var(--text-primary);background:transparent;border:0;
+  justify-content:center;align-items:center;padding:0;display:inline-flex;
 }
+html[data-layout-mode="mobile"] .project-actions-popover {width:min(250px,100vw - 24px)}
+.project-actions-popover .project-source-action {text-align:start;min-height:47px}
 .project-home-content {overflow:auto; flex:1; margin-inline:1em}
 .project-home-content .chat-item {display:flex; align-items:flex-start; flex-direction:column; inline-size:100%}
 .project-home-content .chat-item small {color:var(--text-secondary); max-inline-size:100%}

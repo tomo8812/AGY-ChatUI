@@ -1571,8 +1571,7 @@ export function McpSettings() {
                 )}
                 <SettingsAction intent="destructive"
                   type="button"
-                  className="btn btn-danger-outline btn-xs"
-                  style={{ marginLeft: 'auto' }}
+                  className="btn btn-danger-outline btn-xs mcp-delete-action"
                   disabled={busy}
                   onClick={() => void handleDelete()}
                 >

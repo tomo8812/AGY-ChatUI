@@ -1214,6 +1214,39 @@ pre {
   height: 100%;
   position: relative;
 }
+/* In the mobile chat, the transcript and the actual composer share one
+   layout row. Only the composer surface covers the transcript; its measured
+   height is reserved at the tail so the final message remains reachable. */
+html[data-layout-mode='mobile'] .chat-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+html[data-layout-mode='mobile'] .chat-view > .stale-banner {
+  grid-area: 1 / 1;
+}
+html[data-layout-mode='mobile'] .chat-view > .messages-scroll {
+  grid-area: 2 / 1;
+  z-index: 0;
+  padding-bottom: calc(20px + var(--chat-composer-height, 0px));
+  scroll-padding-bottom: var(--chat-composer-height, 0px);
+}
+html[data-layout-mode='mobile'] .chat-view > .map-chat-composer-home .composer-dock {
+  grid-area: 2 / 1;
+  align-self: end;
+  min-inline-size: 0;
+  /* Same stacking level as the transcript; the later grid item covers it
+     while body-level SDK menus remain above both. */
+  z-index: 0;
+  background: transparent;
+  pointer-events: none;
+}
+html[data-layout-mode='mobile'] .chat-view > .map-chat-composer-home .composer-dock :is(.composer-inner > *, .composer-jump-latest, .slash-palette, .composer-add-menu) {
+  pointer-events: auto;
+}
+html[data-layout-mode='mobile'][data-layout-short='true'] .chat-view > .map-chat-composer-home .composer-inner {
+  pointer-events: auto;
+}
 .chat-view.drag-over::after {
   content: "ファイルをドロップしてチャットに添付";
   position: absolute;
@@ -2654,19 +2687,59 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   overflow: hidden;
   background: var(--code-bg);
 }
-.rich-block-head {
+/* Markdown code is one quiet, rounded surface. Keep secondary commands in
+   the SDK overflow menu rather than packing text buttons into a narrow row. */
+.rich-block.code-card {
+  border-radius: 18px;
+  min-inline-size: 0;
+}
+.code-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  background: var(--code-head);
-  border-bottom: 1px solid var(--border);
+  gap: 4px;
+  padding: 2px 8px 0 14px;
 }
-.lang-pill {
-  font-size: 11.5px;
+.code-card-language {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-secondary);
+}
+.code-card-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.code-card-actions .code-tool {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-primary);
+  background: transparent;
+}
+.code-card-actions .code-tool:hover,
+.code-card-actions .code-tool[aria-expanded='true'] {
+  background: var(--bg-hover);
+}
+.code-card-actions .code-tool svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+.code-card > .code-pre {
+  padding-top: 3px;
+}
+html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
+  width: 44px;
+  height: 44px;
 }
 
 .code-pre {
@@ -5081,26 +5154,7 @@ html[data-layout-compact='true'] .pdf-toolbar-group {
 
 
 html[data-device-class='mobile-touch'] .activity-summary { min-height: 44px; }
-html[data-device-class='mobile-touch'] .code-card-actions {
-  justify-content: flex-end;
-  gap: 2px;
-}
-html[data-device-class='mobile-touch'] .code-card-actions .chip-btn {
-  min-height: 44px;
-  min-width: 44px;
-  justify-content: center;
-  white-space: nowrap;
-}
-
-/* Similar conversation titles need enough room to show what distinguishes them. */
 html[data-device-class='mobile-touch'] .chat-item-main { min-height: 44px; }
-html[data-device-class='mobile-touch'] .chat-item-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 html[data-device-class='mobile-touch'] .chat-item-actions .icon-btn-sm {
   width: 36px;
   min-height: 44px;
@@ -5112,9 +5166,3 @@ html[data-device-class='mobile-touch'] .header-center { max-width: 100%; }
 html[data-device-class='mobile-touch'] .header-center .pill-mini-bar { display: none; }
 html[data-device-class='mobile-touch'] .header-center .sync-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 html[data-device-class='mobile-touch'] .header-center .quota-anchor { flex-shrink: 0; }
-
-.code-card-actions .chip-btn[aria-pressed='true'] {
-  background: var(--bg-surface);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}

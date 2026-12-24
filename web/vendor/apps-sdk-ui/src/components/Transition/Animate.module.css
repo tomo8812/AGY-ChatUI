@@ -1,0 +1,115 @@
+@scope (body) {
+@layer components {.TransitionItem {
+  will-change: var(--tg-will-change);
+
+  /* Removing natural DOM position allows multiple layers to occupy the same space without stacking */
+
+  /* Interruptions should not experience delay */
+}
+  [data-transition-position="absolute"] .TransitionItem[data-exiting],
+
+  [data-transition-position="absolute"] .TransitionItem:not([data-exiting]) + .TransitionItem[data-entering] {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+  }
+
+  .TransitionItem[data-entering] {
+    filter: var(--tg-initial-filter);
+    opacity: var(--tg-initial-opacity);
+    transform: var(--tg-initial-transform);
+  }
+
+  .TransitionItem[data-exiting] {
+    filter: var(--tg-enter-filter);
+    opacity: var(--tg-enter-opacity);
+    transform: var(--tg-enter-transform);
+  }
+
+  .TransitionItem[data-entering-active],
+  .TransitionItem[data-entering][data-interrupted] {
+    filter: var(--tg-enter-filter);
+    opacity: var(--tg-enter-opacity);
+    transform: var(--tg-enter-transform);
+    transition:
+      opacity var(--tg-enter-duration) var(--tg-enter-timing-function) var(--tg-enter-delay),
+      transform var(--tg-enter-duration) var(--tg-enter-timing-function) var(--tg-enter-delay),
+      filter var(--tg-enter-duration) var(--tg-enter-timing-function) var(--tg-enter-delay);
+  }
+
+  .TransitionItem[data-exiting-active],
+  .TransitionItem[data-exiting][data-interrupted] {
+    filter: var(--tg-exit-filter, none);
+    opacity: var(--tg-exit-opacity, 0);
+    transform: var(--tg-exit-transform, none);
+    transition:
+      opacity var(--tg-exit-duration) var(--tg-exit-timing-function) var(--tg-exit-delay),
+      transform var(--tg-exit-duration) var(--tg-exit-timing-function) var(--tg-exit-delay),
+      filter var(--tg-exit-duration) var(--tg-exit-timing-function) var(--tg-exit-delay);
+  }
+  .TransitionItem[data-entering][data-interrupted],
+  .TransitionItem[data-exiting][data-interrupted] {
+    transition-delay: 0ms;
+  }
+}
+
+}
+
+@scope (:global(.oi-sdk)) {
+@media all {.TransitionItem {
+  will-change: var(--tg-will-change);
+
+  /* Removing natural DOM position allows multiple layers to occupy the same space without stacking */
+
+  /* Interruptions should not experience delay */
+}
+  [data-transition-position="absolute"] .TransitionItem[data-exiting],
+
+  [data-transition-position="absolute"] .TransitionItem:not([data-exiting]) + .TransitionItem[data-entering] {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+  }
+
+  .TransitionItem[data-entering] {
+    filter: var(--tg-initial-filter);
+    opacity: var(--tg-initial-opacity);
+    transform: var(--tg-initial-transform);
+  }
+
+  .TransitionItem[data-exiting] {
+    filter: var(--tg-enter-filter);
+    opacity: var(--tg-enter-opacity);
+    transform: var(--tg-enter-transform);
+  }
+
+  .TransitionItem[data-entering-active],
+  .TransitionItem[data-entering][data-interrupted] {
+    filter: var(--tg-enter-filter);
+    opacity: var(--tg-enter-opacity);
+    transform: var(--tg-enter-transform);
+    transition:
+      opacity var(--tg-enter-duration) var(--tg-enter-timing-function) var(--tg-enter-delay),
+      transform var(--tg-enter-duration) var(--tg-enter-timing-function) var(--tg-enter-delay),
+      filter var(--tg-enter-duration) var(--tg-enter-timing-function) var(--tg-enter-delay);
+  }
+
+  .TransitionItem[data-exiting-active],
+  .TransitionItem[data-exiting][data-interrupted] {
+    filter: var(--tg-exit-filter, none);
+    opacity: var(--tg-exit-opacity, 0);
+    transform: var(--tg-exit-transform, none);
+    transition:
+      opacity var(--tg-exit-duration) var(--tg-exit-timing-function) var(--tg-exit-delay),
+      transform var(--tg-exit-duration) var(--tg-exit-timing-function) var(--tg-exit-delay),
+      filter var(--tg-exit-duration) var(--tg-exit-timing-function) var(--tg-exit-delay);
+  }
+  .TransitionItem[data-entering][data-interrupted],
+  .TransitionItem[data-exiting][data-interrupted] {
+    transition-delay: 0ms;
+  }
+}
+
+}

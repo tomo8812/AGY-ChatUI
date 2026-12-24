@@ -13,6 +13,7 @@ export interface ArtifactWorkspaceProps {
   initialMode?: WorkspaceMode;
   onClose: () => void;
   onUnsavedWorkChange?: (blocked: boolean) => void;
+  onGeneralDraft?: (text:string,artifact:ArtifactRecord)=>boolean;
   onArtifactChanged?: (artifact: ArtifactRecord) => void;
   onOpenArtifact?: (artifact: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => void;
   onCopiedToProject?: (project: ProjectRecord, file: ProjectFileRecord) => void;

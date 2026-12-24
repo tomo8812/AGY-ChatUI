@@ -260,7 +260,7 @@ if [[ -f "${APP_DIR}/.bundle-lock-sha256" ]]; then
 fi
 
 if [[ "${RUNTIME_ONLY}" -eq 0 ]]; then
-  for rel in package.json package-lock.json server/package.json web/package.json server/scripts scripts deploy; do
+  for rel in package.json package-lock.json server/package.json web/package.json web/vendor/apps-sdk-ui/package.json web/vendor/apps-sdk-ui/LICENSE server/scripts scripts deploy; do
     activate_path "${rel}"
   done
 fi

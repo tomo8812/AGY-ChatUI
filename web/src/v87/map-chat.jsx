@@ -123,7 +123,7 @@ export function MapChatMessage({id,eligible,children}){
 
 // Only the portal carrier moves. The mounted ChatComposer, form, input, draft,
 // attachments, retry/stop/queue controls and request callbacks are not cloned.
-export function MapChatComposer({children}){
+export function MapChatComposer({children,onHomeHeightChange}){
   const session=useContext(Chat);
   const home=useRef(null);
   const file=useSyncExternalStore(session.subscribe,()=>session.file,()=>null);
@@ -142,6 +142,16 @@ export function MapChatComposer({children}){
       unbind();
     };
   },[host,session]);
+  // Reserve only the live composer when it is at home. The same carrier can
+  // move into a map or file viewer without leaving an empty transcript spacer.
+  useLayoutEffect(()=>{
+    const dock=host.querySelector(".composer-dock"), node=home.current;
+    if(!dock || !node || !onHomeHeightChange)return;
+    const measure=()=>onHomeHeightChange(host.parentNode===node?Math.ceil(dock.getBoundingClientRect().height):0);
+    const observer=new ResizeObserver(measure);
+    observer.observe(dock,{box:"border-box"});measure();
+    return ()=>observer.disconnect();
+  },[host,session,file,inViewer,onHomeHeightChange]);
   // Keep the original form mounted. Only new messages receive a file target.
   const content=file ? React.cloneElement(children,{
     onSendPrompt:async(text,...args)=>{

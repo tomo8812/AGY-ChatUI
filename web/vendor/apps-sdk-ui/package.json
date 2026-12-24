@@ -1,0 +1,64 @@
+{
+  "name": "@openai/apps-sdk-ui",
+  "description": "Design system for building apps for ChatGPT with Apps SDK",
+  "license": "MIT",
+  "homepage": "https://github.com/openai/apps-sdk-ui#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/openai/apps-sdk-ui.git"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "lodash": "4.17.21",
+    "luxon": "3.7.1",
+    "radix-ui": "^1.1.3",
+    "react-markdown": "^9.0.3",
+    "react-merge-refs": "^2.1.1",
+    "react-syntax-highlighter": "^16.1.0",
+    "rehype-katex": "7.0.1",
+    "remark-breaks": "^4.0.0",
+    "remark-directive": "^3.0.1",
+    "remark-gfm": "^4.0.0",
+    "remark-math": "6.0.0",
+    "unist-util-visit": "^5.0.0",
+    "usehooks-ts": "^3.1.1"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0",
+    "tailwindcss": "^4.0.10"
+  },
+  "version": "0.2.2-agy.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./css": "./src/styles/index.css",
+    "./components/*": {
+      "types": "./types/components/*/index.d.ts",
+      "default": "./src/components/*/index.tsx"
+    },
+    "./hooks/*": {
+      "types": "./types/hooks/*.d.ts",
+      "default": "./src/hooks/*.tsx"
+    },
+    "./theme": {
+      "types": "./types/lib/theme.d.ts",
+      "default": "./src/lib/theme.tsx"
+    },
+    "./helpers": {
+      "types": "./types/lib/helpers.d.ts",
+      "default": "./src/lib/helpers.ts"
+    },
+    "./userAgent": {
+      "types": "./types/lib/userAgent.d.ts",
+      "default": "./src/lib/userAgent.ts"
+    },
+    "./dateUtils": {
+      "types": "./types/lib/dateUtils.d.ts",
+      "default": "./src/lib/dateUtils.ts"
+    },
+    "./portalHost": {
+      "types": "./src/lib/portalHost.ts",
+      "default": "./src/lib/portalHost.ts"
+    }
+  }
+}

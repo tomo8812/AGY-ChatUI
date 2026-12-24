@@ -143,6 +143,17 @@ test('[S02] owner settings survive reload and account switches without changing 
     await settings.getByRole('button', { name: '一般', exact: true }).click();
     const choiceTrigger = (scope: ReturnType<typeof page.locator>, id: string) =>
       scope.locator(`.chat-choice:has(#${id}) [role="button"]`);
+    // The SDK select must occupy the same row as the label, not a stacked form field.
+    for (const id of ['settings-theme', 'agy-agent-mode']) {
+      const geometry = await choiceTrigger(settings, id).evaluate((trigger, id) => {
+        const row = trigger.closest('.preference')!;
+        const label = row.querySelector(`label[for="${id}"]`)!;
+        const a = label.getBoundingClientRect(), b = trigger.getBoundingClientRect();
+        return { separation: b.left - a.right, centerDelta: Math.abs((a.top + a.bottom - b.top - b.bottom) / 2) };
+      }, id);
+      expect(geometry.separation).toBeGreaterThanOrEqual(0);
+      expect(geometry.centerDelta).toBeLessThan(2);
+    }
     const pickChoice = async (scope: ReturnType<typeof page.locator>, id: string, optionLabel: string) => {
       const trigger = choiceTrigger(scope, id);
       await trigger.click();

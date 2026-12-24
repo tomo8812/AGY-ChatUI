@@ -137,6 +137,34 @@ base('[M04] real agy acp catalog groups parenthesized effort variants and format
     await expect(popover).toContainText('週間利用上限');
     await expect(popover).toContainText('残り91%');
     await expect(popover).toContainText('残り64%');
+    const rows = await popover.locator('.quota-bar-row').evaluateAll(items => items.flatMap(row => {
+      const progress = row.querySelector('progress');
+      if (!progress) return [];
+      const bounds = row.getBoundingClientRect();
+      const bar = progress.getBoundingClientRect();
+      const head = row.querySelector('.quota-item-head')!.getBoundingClientRect();
+      const label = row.querySelector('.quota-window-label')!.getBoundingClientRect();
+      const pct = row.querySelector('.quota-pct')!.getBoundingClientRect();
+      const recovery = row.querySelector('.quota-recovery')?.getBoundingClientRect();
+      return [{
+        left: Math.abs(label.left - bounds.left),
+        right: Math.abs(pct.right - bounds.right),
+        width: Math.abs(bar.width - bounds.width),
+        barBelowHead: bar.top >= head.bottom,
+        recoveryBelowBar: !recovery || recovery.top >= bar.bottom,
+        progress: progress.value * 100,
+      }];
+    }));
+    expect(rows.length).toBeGreaterThanOrEqual(2);
+    for (const row of rows) {
+      expect(row.left).toBeLessThanOrEqual(1);
+      expect(row.right).toBeLessThanOrEqual(1);
+      expect(row.width).toBeLessThanOrEqual(1);
+      expect(row.barBelowHead).toBe(true);
+      expect(row.recoveryBelowBar).toBe(true);
+    }
+    expect(rows.map(row => row.progress)).toEqual(expect.arrayContaining([91,64]));
+
   } finally {
     await server.cleanup();
   }

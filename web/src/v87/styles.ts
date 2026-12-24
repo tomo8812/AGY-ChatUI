@@ -1,4 +1,4 @@
-import 'virtual:v87-sdk.css';
+import './sdk-tokens.css';
 import './chat.css';
 import './reasoning.css';
 import './answers.css';

@@ -18,14 +18,15 @@
   font-size: 11px;
   white-space: nowrap;
 }
-.account-quota-panel .quota-window-label { white-space: normal; overflow-wrap: anywhere; }
+.account-quota-panel .quota-item-left { flex-wrap: wrap; }
+.account-quota-panel .quota-window-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .account-quota-panel .quota-pct {
   margin-inline-start: auto;
   font-size: 15px;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
-.account-quota-panel .quota-bar-track { height: 4px; }
+.account-quota-panel .quota-bar-track { display: block; width: 100%; height: 4px; }
 .quota-recovery,
 .quota-stale-note,
 .quota-unknown-note {

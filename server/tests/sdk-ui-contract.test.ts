@@ -1,8 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {sdkScopedClassName, verifySdkCssExports, replaceSdkSeam} from '../../web/build/sdk-ui-contract';
+import fs from 'node:fs';
+import {sdkScopedClassName, verifySdkCssExports} from '../../web/build/sdk-ui-contract';
 
 describe('v87 SDK class contract', () => {
-  const file = '/web/node_modules/@openai/apps-sdk-ui/dist/es/components/Button/Button.module.css';
+  const file = '/web/vendor/apps-sdk-ui/src/components/Button/Button.module.css';
   const source = '.Button{display:flex}\n.ButtonInner{gap:4px}';
   it('uses the same CSS module export for SDK and v87 styles, without an extra alias', () => {
     expect(sdkScopedClassName('Button', file, source)).toBe('Button_Button');
@@ -18,10 +19,13 @@ describe('v87 SDK class contract', () => {
     expect(() => verifySdkCssExports(file, {Button:'Button_Button'})).toThrow(/slot contract changed/);
     expect(() => verifySdkCssExports(file, {Button:'a Button_Button', ButtonInner:'Button_ButtonInner'})).toThrow();
   });
-  it('refuses missing and ambiguous SDK extension points', () => {
-    expect(replaceSdkSeam('a old b', file, 'old', 'new')).toBe('a new b');
-    expect(() => replaceSdkSeam('a b', file, 'old', 'new')).toThrow(/found 0/);
-    expect(() => replaceSdkSeam('old old', file, 'old', 'new')).toThrow(/found 2/);
-    expect(replaceSdkSeam('old old', file, 'old', 'new', 2)).toBe('new new');
+  it('owns the actual SDK source scopes; no build-time component replacement', () => {
+    const result = fs.readFileSync(new URL('../../web/vendor/apps-sdk-ui/src/components/Button/Button.module.css', import.meta.url), 'utf8');
+    expect(result).toContain('@scope (body) {');
+    expect(result).toContain('@layer components');
+    expect(result).toContain('@scope (:global(.oi-sdk)) {');
+    expect(result).toContain('@media all');
+    const plugin = fs.readFileSync(new URL('../../web/build/apps-sdk-ui-plugin.ts', import.meta.url), 'utf8');
+    expect(plugin).not.toMatch(/\b(?:transform|load|resolveId|transformIndexHtml)\s*[:(]/);
   });
 });

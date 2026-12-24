@@ -366,19 +366,3 @@
   padding-inline-start: 0;
 }
 .md-body .rich-document .rich-chart-axis-info { margin-block: 0 8px; padding-inline-start: 0; }
-
-/* Keep source/copy and the diagram controls in one quiet visual surface. */
-.rich-document :is(.mermaid-card,.code-card) > .rich-block-head {
-  background: transparent;
-  padding-block: 2px;
-}
-.rich-document :is(.mermaid-card,.code-card) > .rich-block-head .chip-btn {
-  min-block-size: var(--rich-touch);
-  border-color: transparent;
-  background: transparent;
-  border-radius: var(--rich-control-radius);
-}
-.rich-document :is(.mermaid-card,.code-card) > .rich-block-head .chip-btn:hover {
-  background: var(--rich-control-hover);
-  color: var(--text-primary);
-}

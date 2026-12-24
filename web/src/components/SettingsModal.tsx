@@ -520,7 +520,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <section className="settings-content" ref={content} aria-labelledby="settings-current">
           {current.id === 'general' && (
             <div className="preference-group">
-              <SettingsField explicit desktopClassName="preference" heading={<label htmlFor="settings-theme">外観</label>}>
+              <SettingsField explicit layout="row" heading={<label htmlFor="settings-theme">外観</label>}>
                 <V87ChatKit.Choice id="settings-theme" className="compact-select" value={preferences.theme}
                   onChange={e => void handlePrefChange({ theme: e.target.value as UserPreferences['theme'] })}>
                   <option value="system">システム</option>
@@ -529,7 +529,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </V87ChatKit.Choice>
               </SettingsField>
               {themeError && <V87ChatKit.Notice className="error-box" role="alert">{themeError}</V87ChatKit.Notice>}
-              <SettingsField explicit desktopClassName="preference" heading={<label htmlFor="agy-agent-mode">エージェントモード</label>}>
+              <SettingsField explicit layout="row" heading={<label htmlFor="agy-agent-mode">エージェントモード</label>}>
                 <V87ChatKit.Choice id="agy-agent-mode" aria-label="Antigravity エージェントモード" className="compact-select"
                   value={selectedAgentMode ?? 'current'} disabled={agentModeLoading || agentModeSaving}
                   onChange={e => void handleAgentModeChange(e.target.value)}>

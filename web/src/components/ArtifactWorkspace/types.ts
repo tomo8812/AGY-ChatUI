@@ -25,6 +25,7 @@ export interface WorkspaceModuleProps {
   beginTargetSelection:()=>()=>boolean;
   onOpenArtifact?:(artifact:ArtifactRecord)=>void;
   onResolveError?:(message:string)=>void;
+  onImageDimensions?:(size:{width:number;height:number})=>void;
 }
 export interface WorkspaceModule {
   Component:ComponentType<WorkspaceModuleProps>;

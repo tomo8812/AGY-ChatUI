@@ -1,5 +1,7 @@
 import * as V87ChatKit from '../v87/chat.jsx';
 import './component-inline.css';
+import { Menu } from '@openai/apps-sdk-ui/components/Menu';
+import { PortalHost } from '../v87/portal.js';
 import {groupInline,inlinePlugin} from '../../../shared/component-tags.js';
 import { ShellButton } from './mobile/MobileShell';
 import hljs from 'highlight.js';
@@ -21,7 +23,7 @@ import {
   resolveLinkCached,
   subscribeArtifactUpdates,
 } from '../utils/viewerCache';
-import { CheckIcon, CopyIcon, DownloadIcon } from './Icons';
+import { CheckIcon, CopyIcon } from './Icons';
 import { UnifiedViewerZoomShell } from './UnifiedViewerZoomShell';
 import './shared-ui/chart/rich-figures.css';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -430,6 +432,12 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
     const { copied, copy, copyFailed } = useMarkdownCopy<'source'>();
     const [wrapped, setWrapped] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
+    const codeRoot = useRef<HTMLDivElement>(null);
+    const inheritedHost = useContext(PortalHost);
+    const [menuHost, setMenuHost] = useState<HTMLElement | null>(null);
+    useLayoutEffect(() => {
+      setMenuHost(codeRoot.current?.closest<HTMLElement>('dialog, [popover]') ?? inheritedHost);
+    }, [inheritedHost]);
 
     const normalized = useMemo(() => code.replace(/\n$/, ''), [code]);
     const lineCount = useMemo(() => normalized.split('\n').length, [normalized]);
@@ -473,26 +481,36 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
     }, [language, normalized]);
 
     return (
-      <div className="rich-block code-card">
-        <div className="rich-block-head">
-          <span className="lang-pill">
-            {language || 'text'} ({lineCount}行)
+      <div className="rich-block code-card" ref={codeRoot}>
+        <div className="code-card-head">
+          <span className="code-card-language" title={`${language || 'text'} (${lineCount}行)`}>
+            {(language && (hljs.getLanguage(language)?.name || language)) || 'text'}
           </span>
-          <div className="row-actions code-card-actions">
-            <ShellButton type="button" className="chip-btn" aria-pressed={wrapped} onClick={() => setWrapped((w) => !w)}>
-              折り返し
-            </ShellButton>
-            {lineCount > 14 && (
-              <ShellButton type="button" className="chip-btn" aria-expanded={!collapsed} onClick={() => setCollapsed((c) => !c)}>
-                {collapsed ? '展開' : '畳む'}
-              </ShellButton>
-            )}
-            <ShellButton type="button" className="chip-btn" onClick={handleDownload} title="ファイルとして保存" aria-label="コードをファイルとして保存">
-              <DownloadIcon size={13} />
-            </ShellButton>
-            {copyable && <ShellButton type="button" className="chip-btn" onClick={handleCopy}>
-              {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-              <span>{copied ? 'コピー済' : 'コピー'}</span>
+          <div className="code-card-actions" role="group" aria-label="コードの操作">
+            <PortalHost.Provider value={menuHost}>
+              <Menu>
+                <Menu.Trigger>
+                  <ShellButton type="button" className="code-tool" aria-label="コードのその他の操作" title="コードのその他の操作">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                      <circle cx="5" cy="12" r="1.8" fill="currentColor"/>
+                      <circle cx="12" cy="12" r="1.8" fill="currentColor"/>
+                      <circle cx="19" cy="12" r="1.8" fill="currentColor"/>
+                    </svg>
+                  </ShellButton>
+                </Menu.Trigger>
+                <Menu.Content align="end" side="bottom">
+                  <Menu.Item onSelect={() => setWrapped(w => !w)}>
+                    {wrapped ? '折り返しを解除' : '折り返し'}
+                  </Menu.Item>
+                  {lineCount > 14 && <Menu.Item onSelect={() => setCollapsed(c => !c)}>
+                    {collapsed ? '展開' : '畳む'}
+                  </Menu.Item>}
+                  <Menu.Item onSelect={handleDownload}>ファイルとして保存</Menu.Item>
+                </Menu.Content>
+              </Menu>
+            </PortalHost.Provider>
+            {copyable && <ShellButton type="button" className="code-tool" aria-label={copied ? 'コピー済' : 'コピー'} title={copied ? 'コピー済' : 'コピー'} onClick={handleCopy}>
+              <span aria-hidden="true">{copied ? <CheckIcon size={18} /> : <CopyIcon size={18} />}</span>
             </ShellButton>}
           </div>
         </div>

@@ -3,11 +3,12 @@ import {sortPinned as sortProjectMembers} from '../utils/sidebarPins';
 import { sidebarRowFocusEvents, SidebarRowTools, useSidebarPinnedIds, togglePinned, setPinned, partitionSidebarChats, orderSidebarProjects } from './SidebarRowTools';
 import './sidebar-row-tools.css';
 import { ShellButton } from './mobile/MobileShell';
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import { Avatar, Row as ListItem } from '../v87/chat.jsx';
 import { DialogSheet } from './ModalDialog';
 import { useMobileLayout } from './mobile/MobileKonsta';
+import { useSidebarSwipe } from '../hooks/useSidebarSwipe';
 import { MobileSidebarActions, MobileSidebarRow, type RowTarget } from './mobile/MobileSidebarActions';
 import { deleteProjectWithConfirmation } from './projectDeletion';
 import './sidebar-history-search.css';
@@ -160,7 +161,7 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
           </p>}
         {items.length > 0 && <ul className="history-search-list">
           {items.map(item => {
-            const title = <span className="history-search-result-title">{historyMatch(item.title, term)}</span>;
+            const title = <span className="history-search-result-title" title={item.title}>{historyMatch(item.title, term)}</span>;
             const snippet = term && item.searchSnippet ? <span className="history-search-snippet">{historyMatch(item.searchSnippet, term)}</span> : null;
             const date = <time dateTime={new Date(item.lastMessageAt).toISOString()}>{latestHistory.format(item.lastMessageAt)}</time>;
             const action = { type: 'button' as const, 'data-history-result': true, 'aria-current': item.id === activeChatId ? 'page' as const : undefined, onClick: () => choose(item.id) };
@@ -185,6 +186,8 @@ interface SidebarProps {
   chats: ChatRecord[];
   projects: ProjectRecord[];
   activeChatId: string | null;
+  onOpenMobile: () => void;
+  swipeScope: string;
   onCloseMobile: () => void;
   onShowProjectHome: (project: ProjectRecord) => void;
   onNewChat: (projectId?: string | null) => void;
@@ -203,6 +206,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   chats,
   projects,
   activeChatId,
+  onOpenMobile,
+  swipeScope,
   onCloseMobile,
   onShowProjectHome,
   onNewChat,
@@ -336,13 +341,17 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     pendingPanelFocus.current = true;
     setDesktopClosed(closed => !closed);
   };
-  const closePanel = () => {
-    if (!mobile) { toggleDesktop(); return; }
+  const closeMobilePanel = useCallback(() => {
     onCloseMobile();
     requestAnimationFrame(() => {
       const trigger = document.querySelector<HTMLButtonElement>('.header-bar button[aria-controls="main-sidebar"]');
       if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
     });
+  }, [onCloseMobile]);
+  useSidebarSwipe(mobile, openMobile, swipeScope, onOpenMobile, closeMobilePanel);
+  const closePanel = () => {
+    if (!mobile) { toggleDesktop(); return; }
+    closeMobilePanel();
   };
   const [target, setTarget] = useState<(RowTarget & {anchor: HTMLButtonElement; keyboard: boolean}) | null>(null);
   const [busy, setBusy] = useState(false);
@@ -436,7 +445,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                 <ShieldIcon size={13} className="warn-icon" />
               ) : null}
               <div className="chat-item-texts">
-                <div className="chat-item-title truncate">{chat.title}</div>
+                <div className="chat-item-title truncate" title={chat.title}>{chat.title}</div>
                 {proj && (
                   <div className="chat-item-proj truncate">
                     <FolderIcon size={11} /> {proj.name}

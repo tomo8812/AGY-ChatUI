@@ -1,0 +1,15 @@
+@scope (body) {
+@layer components {.TransitionGroupChild {
+  display: block;
+}
+}
+
+}
+
+@scope (:global(.oi-sdk)) {
+@media all {.TransitionGroupChild {
+  display: block;
+}
+}
+
+}

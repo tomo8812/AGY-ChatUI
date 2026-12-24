@@ -1,4 +1,4 @@
-import { cloneElement, useId, type ReactElement, type PropsWithChildren, type ReactNode } from 'react';
+import { cloneElement, useId, type ReactElement, type ReactNode } from 'react';
 import { FieldRow, Row, Toggle } from '../../v87/chat.jsx';
 
 export { AdaptiveAction as SettingsAction, AdaptiveSegments as SettingsSegments, AdaptiveSegment as SettingsSegment } from './AdaptiveControls';
@@ -30,10 +30,6 @@ export function SettingsCatalogRow({ title, trailing, control, labelled, busy, o
   );
 }
 
-export function SettingsSearchFrame({ children }: PropsWithChildren) {
-  return <label className="catalog-search">{children}</label>;
-}
-
 export function SettingsMobileSwitch({
   id,
   label,
@@ -62,20 +58,18 @@ export function SettingsField({
   heading,
   children,
   explicit = false,
-  desktopClassName,
+  layout = 'column',
 }: {
   heading: ReactElement;
   children: ReactElement<{ id?: string }>;
   explicit?: boolean;
-  desktopClassName?: string;
+  layout?: 'row' | 'column';
 }) {
   const id = useId();
   const inputId = children.props.id ?? id;
-  return (
-    <FieldRow
-      className={desktopClassName ?? 'agy-settings-field'}
-      label={explicit ? heading : <label htmlFor={inputId}>{heading}</label>}
-      input={cloneElement(children, { id: inputId })}
-    />
-  );
+  const label = explicit ? heading : <label htmlFor={inputId}>{heading}</label>;
+  const input = cloneElement(children, { id: inputId });
+  // Preference rows are not stacked form fields. Each uses its own layout.
+  if (layout === 'row') return <div className="preference">{label}{input}</div>;
+  return <FieldRow className="agy-settings-field" label={label} input={input} />;
 }

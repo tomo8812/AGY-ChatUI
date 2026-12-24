@@ -10,6 +10,7 @@ import {useRunAction} from '@agy/openui-field/controls';
 import {addDeliveredViews} from './batch';
 import {hasDrawingIcon} from './batch/drawing/icons';
 import { boundedInput, boundedTextArea } from './boundedFields';
+import { v87Timer } from './AnswerTimer';
 import { CopyToClipboard, MapMarker, MapView, SearchImage } from './offlineExtensions';
 import {HostImage,VideoView} from './mediaViews';
 import {SafeHtmlView} from './safeHtmlView';
@@ -264,6 +265,7 @@ const hostLibrary=upstream.extend({
       v87Label,
       v87Math,
       v87Divider,
+      v87Timer,
       authorizedImage,
       boundedInput,
       boundedTextArea,
