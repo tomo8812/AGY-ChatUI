@@ -768,12 +768,22 @@ scenario('[C14] a new project draft keeps its project on reload and never silent
   const second = await chat.client.request<{ project: { id: string } }>('POST', '/api/projects', { name: 'Draft project removed' });
   expect(first.status).toBe(201);
   expect(second.status).toBe(201);
-  const startInProject = async (name: string) => {
+  const openProjectHome = async (name: string) => {
     const toggle = page.getByRole('button', { name: 'メニューを開く', exact: true });
     if (await toggle.isVisible() && !(await page.locator('.sidebar.open').isVisible())) await toggle.click();
     const row = page.locator('.project-row').filter({ hasText: name });
     await (await sidebarAction(page, row, name, 'project-home')).click();
     const home = page.locator('[data-project-hub]');
+    const chatsTab = home.getByRole('tab', { name: 'チャット', exact: true });
+    await expect(chatsTab).toHaveAttribute('aria-selected', 'true');
+    await home.getByRole('tab', { name: '情報源', exact: true }).click();
+    await expect(home.getByRole('tabpanel', { name: '情報源', exact: true })).toBeVisible();
+    await chatsTab.click();
+    await expect(home.getByRole('tabpanel', { name: 'チャット', exact: true })).toBeVisible();
+    return home;
+  };
+  const startInProject = async (name: string) => {
+    const home = await openProjectHome(name);
     await home.getByLabel('プロジェクトの操作').click();
     await home.getByRole('button', { name: '新規チャット', exact: true }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeNull();
@@ -794,6 +804,9 @@ scenario('[C14] a new project draft keeps its project on reload and never silent
   await expect(page.locator('.assistant-markdown').filter({ hasText: original })).toBeVisible();
   expect(chat.ctx.db.getChat(chat.userId, createdId)?.projectId).toBe(first.data.project.id);
 
+  const firstHome = await openProjectHome('Draft project preserved');
+  await expect(firstHome.locator('.chat-row-text small')).toHaveText(original);
+  await firstHome.getByRole('button', { name: '元のチャットに戻る' }).click();
   await startInProject('Draft project removed');
   const missing = 'Do not send this project draft in an ordinary chat';
   await composer(page).fill(missing);

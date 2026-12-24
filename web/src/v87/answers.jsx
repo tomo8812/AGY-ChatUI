@@ -1,4 +1,5 @@
 import {BatchButton,BatchRadio,BatchRadioGroup,BatchInput,useControlPresentation} from "./batch/controls.jsx";
+export {ControlsProvider} from "./batch/controls.jsx";
 import React, { useState, useEffect, useId, useRef } from "react";
 
 import { PortalHost } from "./portal";

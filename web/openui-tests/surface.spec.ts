@@ -19,10 +19,28 @@ test('upstream surface, streaming, action, SVG, theme and local-only dependencie
   await page.getByRole('button',{name:'テーマ'}).click();await expect(surface).toHaveAttribute('data-openui-mode','dark');clean();
 });
 test('map preserves selection and category without requesting tiles, routes or photos',async({page})=>{
+  // Force the offline renderer so the no-network contract is independent of GPU availability.
+  await page.addInitScript(()=>{
+    const original=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(type:string,...args:unknown[]){
+      if(['webgl','webgl2','experimental-webgl'].includes(type))return null;
+      return (original as Function).call(this,type,...args);
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  });
   const clean=await standalone(page,'offline');await expect(page.getByText('画像: 公園の入口')).toBeVisible();
-  await page.locator('.agy-openui-map ol').getByRole('button',{name:'南の広場'}).click();await expect(page.getByText('選択: 南の広場')).toBeVisible();
-  await expect(page.locator('.agy-openui-map')).toHaveAttribute('data-map-engine',/^(svg|maplibre)$/);
-  await page.getByRole('combobox',{name:'地点の分類'}).selectOption({label:'入口'});await expect(page.locator('.agy-openui-map ol').getByRole('button',{name:'南の広場'})).toHaveCount(0);clean();
+  const map=page.locator('.agy-openui-map');
+  await expect(map).toHaveAttribute('data-map-engine','svg');
+  await map.locator('svg.agy-openui-map-canvas').getByRole('button',{name:'南の広場'}).click();
+  await expect(page.getByText('選択: 南の広場')).toBeVisible();
+  await map.getByRole('button',{name:'地図を全画面表示'}).click();
+  const results=map.getByLabel('地図の結果');
+  await expect(results.getByRole('button',{name:'南の広場'})).toBeVisible();
+  await map.getByRole('combobox',{name:'地点の分類'}).selectOption({label:'入口'});
+  await expect(results.getByRole('button',{name:'南の広場'})).toHaveCount(0);
+  await expect(map.locator('svg.agy-openui-map-canvas').getByRole('button',{name:'南の広場'})).toHaveCount(0);
+  await expect(results.getByRole('button',{name:'北の入口'})).toBeVisible();
+  await map.getByRole('button',{name:'地図を閉じる'}).click();
+  clean();
 });
 test('field bounds are enforced before any reactive write',async({page})=>{
   const clean=await standalone(page,'fields'),limit=4096;
@@ -52,4 +70,21 @@ test('HTML is semantic and an invalid video remains local without hiding sibling
   await expect(surface.locator('.agy-openui-video')).toContainText('有効な YouTube の動画 ID');
   await expect(surface.locator('iframe,video,audio,source,img,script,[srcdoc],a[href]')).toHaveCount(0);
   expect(await surface.innerHTML()).not.toMatch(/example\.invalid/);clean();
+});
+
+test('the registered v87 presentation slots match public tag positions',async({page})=>{
+  // Use Vite's actual catalog and installed upstream schemas: checking only the
+  // prop table or the view declarations would miss an unused argument.
+  await standalone(page);
+  const actual=await page.evaluate(async()=>{
+    const target='/src/components/openui/catalog.tsx';
+    const {agyOpenUiLibrary}=await import(target);
+    return Object.fromEntries(Object.entries(agyOpenUiLibrary.components).map(([name,def])=>[
+      name,Object.keys((def as {props:{shape:Record<string,unknown>}}).props.shape).join(' '),
+    ]));
+  });
+  const {props}=await import('../../shared/component-props.js');
+  for(const name of ['Badge','Box','Card','Text','Title','Label','Caption','Math','Button','IconButton','Slider','RadioGroup'] as const) {
+    expect(actual[name],name).toBe(props[name]);
+  }
 });

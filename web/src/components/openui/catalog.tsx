@@ -1,12 +1,14 @@
 import './dev-policy';
 import {renderAnswerRuns} from './batch/answerRuns';
-import {Text as DesktopText} from '@agy/v1-view/Text';
+import katex from 'katex';
+import {bg, fg} from '@agy/openui-props';
+import {Glyph} from '@agy/openui-glyph';
 import {inline} from '@agy/openui-inline';
 import {str} from '@agy/openui-strings';
 import {isElement} from '@agy/openui-slots';
 import {useRunAction} from '@agy/openui-field/controls';
 import {addDeliveredViews} from './batch';
-import {Icon as DrawingIcon} from './batch/drawing/views';
+import {hasDrawingIcon} from './batch/drawing/icons';
 import { boundedInput, boundedTextArea } from './boundedFields';
 import { CopyToClipboard, MapMarker, MapView, SearchImage } from './offlineExtensions';
 import {HostImage,VideoView} from './mediaViews';
@@ -25,6 +27,7 @@ import {
   AnswerDivider,
   FlipCard,
   FlowInlineContext,
+  FlowMath,
   FlowText,
 } from '../../v87/answers.jsx';
 import { z } from 'zod/v4';
@@ -51,31 +54,47 @@ function renderFlowChildren(value: unknown, renderNode: (node: unknown) => any, 
   );
 }
 
-const textDef=upstream.components.Text;
-const centeredText=defineComponent({name:'Text',props:textDef.props,description:textDef.description,component:({props:e,renderNode})=>{
-  const hasBlock = Array.isArray(e.text) && e.text.flat().some((x: unknown) => isElement(x) && !isInlineFlowElement(x));
-  return <FlowText {...e} kind="text" block={hasBlock}>{renderFlowChildren(e.text, renderNode, true)}</FlowText>;
-}});
+// The parser binds positional OpenLang arguments from the registered schema,
+// not from the React view. Keep these slots in the v87 public order.
+const length = z.union([z.number(), z.string()]);
+const spacing = z.union([length, z.array(length)]);
+const weight = z.enum(['normal', 'medium', 'semibold', 'bold']).optional();
+const color = z.string().optional();
+const textDef = upstream.components.Text;
+const centeredText = defineComponent({
+  name: 'Text',
+  description: textDef.description,
+  props: z.object({
+    text: textDef.props.shape.text, size: z.enum(['xs','sm','md','lg','xl']).optional(), color, weight,
+    italic: z.boolean().optional(), lineThrough: z.boolean().optional(), tabularNums: z.boolean().optional(),
+    maxLines: z.number().optional(), textAlign: z.enum(['start','center','end']).optional(), underline: z.boolean().optional(),
+  }),
+  component: ({props:e,renderNode}) => {
+    const hasBlock = Array.isArray(e.text) && e.text.flat().some((x:unknown) => isElement(x) && !isInlineFlowElement(x));
+    return <FlowText {...e} kind="text" legacyColor={fg(e.color)} block={hasBlock}>{renderFlowChildren(e.text, renderNode, true)}</FlowText>;
+  },
+});
 
 const v87Title = defineComponent({
   name: 'Title',
-  props: upstream.components.Title.props,
+  props: z.object({text: z.string(), size: z.enum(['sm','md','lg','xl','2xl','3xl']).optional(), color, weight}),
   description: upstream.components.Title.description,
-  component: ({ props: e }) => <FlowText {...e} kind="title">{inline(str(e.text))}</FlowText>,
+  component: ({ props: e }) => <FlowText {...e} kind="title" legacyColor={fg(e.color)}>{inline(e.text)}</FlowText>,
 });
-
 const v87Caption = defineComponent({
-  name: 'Caption',
-  props: upstream.components.Caption.props,
-  description: upstream.components.Caption.description,
-  component: ({ props: e }) => <FlowText {...e} kind="caption">{inline(str(e.text))}</FlowText>,
+  name: 'Caption', props: z.object({text: z.string(), color, weight}), description: upstream.components.Caption.description,
+  component: ({ props: e }) => <FlowText {...e} kind="caption" legacyColor={fg(e.color)}>{inline(e.text)}</FlowText>,
+});
+const v87Label = defineComponent({
+  name: 'Label', props: z.object({text: z.string(), size: z.enum(['sm','md','lg']).optional(), color, weight}),
+  description: upstream.components.Label.description,
+  component: ({ props: e }) => <FlowText {...e} kind="label" legacyColor={fg(e.color)}>{e.text}</FlowText>,
 });
 
-const v87Label = defineComponent({
-  name: 'Label',
-  props: upstream.components.Label.props,
-  description: upstream.components.Label.description,
-  component: ({ props: e }) => <FlowText {...e} kind="label">{str(e.text)}</FlowText>,
+const v87Math = defineComponent({
+  name: 'Math', props: upstream.components.Math.props, description: upstream.components.Math.description,
+  // main.tsx loads the local KaTeX stylesheet with the application.
+  component: ({props:e}) => <FlowMath tex={str(e.tex)} inline={e.inline === true} engine={katex} ready />,
 });
 
 const v87Divider = defineComponent({
@@ -111,7 +130,16 @@ const safeVideo=defineComponent({name:'YouTube',props:upstream.components.YouTub
 
 const v87Card = defineComponent({
   name: 'Card',
-  props: upstream.components.Card.props,
+  props: z.object({
+    children: upstream.components.Card.props.shape.children,
+    variant: z.enum(['outline','soft','default','filled','subtle','tinted','solid','ghost','surface','elevated']).optional(),
+    gap: spacing.optional(), padding: spacing.optional(),
+    options: z.object({
+      size: z.enum(['sm','md','lg','full']).optional(), width: length.optional(), height: length.optional(),
+      background: color, shadow: z.boolean().optional(), theme: z.enum(['light','dark']).optional(),
+      justify: z.enum(['start','center','end','between','around','evenly']).optional(), disableAutoSpacing: z.boolean().optional(),
+    }).optional(),
+  }),
   description: upstream.components.Card.description,
   component: ({ props, renderNode }) => (
     <AnswerCard {...props}>{renderNode(props.children)}</AnswerCard>
@@ -120,19 +148,31 @@ const v87Card = defineComponent({
 
 const v87Box = defineComponent({
   name: 'Box',
-  props: upstream.components.Box.props,
+  props: z.object({
+    children: upstream.components.Card.props.shape.children.optional(), direction: z.string().optional(),
+    gap: spacing.optional(), padding: spacing.optional(), background: color, radius: length.optional(),
+    border: z.union([z.boolean(), z.string()]).optional(), width: length.optional(), height: length.optional(),
+    flex: z.number().optional(), align: z.string().optional(), justify: z.string().optional(),
+    wrap: z.union([z.boolean(), z.string()]).optional(),
+    options: z.object({minWidth: length.optional(), maxWidth: length.optional(), minHeight: length.optional(),
+      maxHeight: length.optional(), aspectRatio: length.optional(), clip: z.boolean().optional(), scrollable: z.boolean().optional()}).optional(),
+  }),
   description: upstream.components.Box.description,
   component: ({ props, renderNode }) => (
-    <AnswerBox {...props}>{renderNode(props.children)}</AnswerBox>
+    <AnswerBox {...props} legacyColor={bg(props.background)}>{renderNode(props.children)}</AnswerBox>
   ),
 });
 
 const v87Badge = defineComponent({
   name: 'Badge',
-  props: upstream.components.Badge.props,
+  props: z.object({
+    text: z.union([z.string(), z.number()]), color, icon: z.string().optional(), size: z.enum(['sm','md','lg']).optional(),
+    variant: z.enum(['soft','solid','outline']).optional(), pill: z.boolean().optional(), weight,
+    padding: spacing.optional(), maxWidth: length.optional(),
+  }),
   description: upstream.components.Badge.description,
   component: ({ props }) => (
-    <AnswerBadge {...props} Icon={DrawingIcon} />
+    <AnswerBadge {...props} Icon={Glyph} validIcon={hasDrawingIcon} parseInline={inline} />
   ),
 });
 
@@ -186,7 +226,9 @@ const v87Carousel = defineComponent({
 
 const v87IconButton = defineComponent({
   name: 'IconButton',
-  props: upstream.components.IconButton.props,
+  props: upstream.components.IconButton.props.extend({
+    size: z.enum(['sm','md','lg']).optional(), disabled: z.boolean().optional(),
+  }),
   description: upstream.components.IconButton.description,
   component: ({ props }) => {
     const action = useRunAction();
@@ -194,14 +236,15 @@ const v87IconButton = defineComponent({
     const label = String(props.label ?? props.icon ?? '操作');
     return (
       <AnswerButton
-        Icon={DrawingIcon}
+        Icon={Glyph}
         icon={props.icon}
         uniform
         variant={props.variant}
+        size={props.size}
         aria-label={label}
         title={props.label || undefined}
-        disabled={paused}
-        onClick={() => action(label, props.action, true)}
+        disabled={paused || props.disabled === true}
+        onClick={() => action(label, props.action, false)}
       />
     );
   },
@@ -219,6 +262,7 @@ const hostLibrary=upstream.extend({
       v87Title,
       v87Caption,
       v87Label,
+      v87Math,
       v87Divider,
       authorizedImage,
       boundedInput,

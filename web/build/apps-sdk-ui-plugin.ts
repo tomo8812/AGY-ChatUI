@@ -7,6 +7,27 @@ import type { Plugin } from 'vite';
 const VIRTUAL_SDK_CSS = 'virtual:v87-sdk.css';
 const RESOLVED_VIRTUAL_SDK_CSS = '\0' + VIRTUAL_SDK_CSS;
 
+// v87's esbuild local-css bundle exposed these names to its stylesheet.
+// Keep Vite's scoped names and compose only the aliases the ported styles use.
+const v87SdkSlots: Readonly<Record<string, readonly string[]>> = {
+  Button: ['Button', 'ButtonInner'],
+  Checkbox: ['Checkbox', 'Container', 'Label'],
+  RadioGroup: ['RadioLabel'],
+  SegmentedControl: ['SegmentedControlOption'],
+  Select: ['MenuList'],
+  SelectControl: ['DropdownIcon', 'IndicatorWrapper', 'SelectControl', 'TriggerText'],
+  Slider: ['MarksContainer', 'Range', 'Slider', 'SliderContainer', 'SliderLabel', 'SliderWrap', 'Thumb', 'Track', 'ValueInput'],
+};
+
+function addV87SdkSlotAliases(code: string, id: string): string {
+  const component = /\/apps-sdk-ui\/dist\/es\/components\/([^/]+)\/\1\.module\.css$/.exec(id)?.[1];
+  const slots = component && Object.hasOwn(v87SdkSlots, component) ? v87SdkSlots[component] : undefined;
+  if (!slots) return code;
+  return code + '\n' + slots.map((slot) =>
+    `.${slot} { composes: ${component}_${slot} from global; }`
+  ).join('\n');
+}
+
 function compileScopedSdkCss(webRoot: string): string {
   const baseCss = path.resolve(webRoot, 'src/v87/base.css');
   const tmpOut = path.join(os.tmpdir(), `agy-v87-tokens-${process.pid}-${Date.now()}.css`);
@@ -52,6 +73,13 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
   return {
     name: 'v87-apps-sdk-ui',
     enforce: 'pre',
+    // Vite's dev dependency optimizer otherwise bundles the raw SDK before
+    // these scoped portal and CSS Modules transforms can see its source.
+    config: () => ({ optimizeDeps: {
+      exclude: ['@openai/apps-sdk-ui'],
+      // Keep the SDK's CommonJS leaves (including usehooks-ts' debounce) interoperable.
+      include: ['usehooks-ts', 'lodash/clamp', 'lodash/round', 'react-syntax-highlighter'],
+    } }),
     resolveId(id) {
       if (id === VIRTUAL_SDK_CSS) return RESOLVED_VIRTUAL_SDK_CSS;
       return null;
@@ -68,7 +96,7 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
       if (/apps-sdk-ui\/dist\/es\/components\/.*\.css$/.test(normalized)) {
         // Unlayer SDK component CSS so it is not overridden by unlayered legacy stylesheets,
         // matching v87 build.mjs (@scope (.oi-sdk) promoting @layer components -> @media all).
-        const promoted = code.replaceAll('@layer components', '@media all');
+        const promoted = addV87SdkSlotAliases(code.replaceAll('@layer components', '@media all'), normalized);
         return promoted === code ? null : { code: promoted, map: null };
       }
       if (/node_modules\/@openuidev\/(?:intelligent-ui-library|react-components)\/.*\.css$/.test(normalized)) {
@@ -77,7 +105,7 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
         return { code: `@layer openui-upstream {\n${code}\n}`, map: null };
       }
       if (
-        !/apps-sdk-ui\/dist\/es\/components\/(?:Popover\/Popover|Select\/Select|DatePicker\/(?:DatePicker|Calendar)|Slider\/Slider)\.js$/.test(
+        !/apps-sdk-ui\/dist\/es\/components\/(?:Menu\/Menu|Popover\/Popover|Select\/Select|DatePicker\/(?:DatePicker|Calendar)|Slider\/Slider)\.js$/.test(
           normalized
         )
       ) {
@@ -92,7 +120,14 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
         source = source.replace(from, to);
       };
 
-      if (normalized.endsWith('/Slider/Slider.js')) {
+      if (normalized.endsWith('/Menu/Menu.js')) {
+        // The composer is moved (not remounted) into a top-layer map or file viewer.
+        // Render both SDK menu portals in its live host; outside a viewer keep Radix's default.
+        const pin = 'DropdownMenu.Portal, { forceMount: true,';
+        if (source.split(pin).length !== 3) throw new Error(`SDK Menu portals changed (${normalized})`);
+        source = `import { PortalHost } from ${JSON.stringify(portalPath)};\n` +
+          source.replaceAll(pin, 'DropdownMenu.Portal, { container: useContext(PortalHost) || undefined, forceMount: true,');
+      } else if (normalized.endsWith('/Slider/Slider.js')) {
         patch(
           'RadixSlider.Thumb, { className: s.Thumb, ref: thumbRef }',
           'RadixSlider.Thumb, { className: s.Thumb, ref: thumbRef, "aria-disabled": disabled || undefined }'

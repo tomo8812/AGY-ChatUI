@@ -1,14 +1,17 @@
 import {useId,type ReactNode} from 'react';
 import {type ComponentRenderProps,type Library,defineComponent,reactive,useStateField,useIsStreaming,useCreateFormValidation,FormValidationContext,FormNameContext} from '@openuidev/react-lang';
+import {Slider as SliderFallback} from '@agy/v1-view/Slider';
 import {Calendar} from '@openuidev/react-components';
 import {optionList,useFieldName,useFieldRules,useRunAction} from '@agy/openui-field/controls';
 import {z} from 'zod/v4';
-import {Button} from './controls/Controls';
+import {Glyph} from '@agy/openui-glyph';
 import {Input,Textarea,Form} from './controls/Fields';
 import {BoundedField} from '../boundedFields';
 import {RICH_LIMITS} from '../../shared-ui/RichExprEvaluator';
 import {civil,civilKey} from '../mobile/konstaPickers';
 import {
+  AnswerButton,
+  ControlsProvider,
   AnswerCheckbox,
   AnswerDate,
   AnswerRadio,
@@ -26,10 +29,12 @@ export const controlsMobileNames=['Radio','Form'];
 function Field({id,label,required,error,children}:{id:string,label?:string,required?:boolean,error?:string|null,children:ReactNode}){
  return <div className="oi-field">{label&&<label htmlFor={id}>{label}{required?' *':''}</label>}{children}{error&&<small id={id+'-error'} role="alert">{error}</small>}</div>;
 }
-function ButtonView({props:p,renderNode}:View){
+function ButtonView({props:p}:View){
  const action=useRunAction(),paused=useIsStreaming(),label=String(p.label??'');
- return <Button {...tag} variant={p.variant} size={p.size} color={p.color} disabled={paused||p.disabled} loading={p.loading} pill={p.pill} block={p.block} onClick={()=>action(label,p.action,true)}>
-  {p.icon&&renderNode({type:'element',partial:false,typeName:'Icon',props:{name:p.icon,size:'sm'}})}{label}</Button>;
+ return <ControlsProvider value={{pill:p.pill,loading:p.loading}}>
+  <AnswerButton Icon={Glyph} variant={p.variant} size={p.size} color={p.color} icon={p.icon}
+    disabled={paused||p.disabled} block={p.block} onClick={()=>action(label,p.action,true)}>{label}</AnswerButton>
+ </ControlsProvider>;
 }
 function FieldInput(received:View&{area?:boolean}){
  const p=received.props,id=useId(),paused=useIsStreaming();
@@ -58,6 +63,13 @@ function FieldChoices({props:p,statementId,kind}:View&{kind:'Select'|'Radio'|'Ra
  </Field>;
  return <AnswerRadio id={id} label={kind==='Radio'?undefined:p.label} required={rules.required} error={rules.error}
   variant={p.variant} value={value} options={options} onChange={change} disabled={paused}/>;
+}
+function FieldSlider({props:p, statementId}:View) {
+ const field=useStateField(useFieldName(p.label,statementId),p.value);
+ const paused=useIsStreaming() || p.disabled===true;
+ return <AnswerSlider Original={SliderFallback} disabled={paused}
+   min={p.min} max={p.max} step={p.step} label={p.label} unit={p.unit} marks={p.marks}
+   value={Number(field.value)} onChange={(value:number)=>{if(!paused)field.setValue(value);}}/>;
 }
 function DesktopDate({props:p,statementId}:View){
  const id=useId(),name=useFieldName(p.label,statementId),field=useStateField(name,p.value),rules=useFieldRules(name,p.rules,field.value),paused=useIsStreaming()||p.disabled===true;
@@ -91,8 +103,9 @@ export function createControlsComponents(base:Required<Library>){
  const p=received as View;
  switch(name){case 'Button':return <ButtonView {...p}/>;case 'Input':case 'TextArea':return <FieldInput {...p} area={name==='TextArea'}/>;
  case 'DatePicker':return <DesktopDate {...p}/>;case 'Checkbox':return <FieldCheck {...p}/>;case 'Form':return <FormView {...p}/>;
- case 'RadioGroup':case 'Select':case 'SegmentedControl':return <FieldChoices {...p} kind={name}/>;
- case 'Slider':return <AnswerSlider Original={Original} {...p.props} disabled={p.props.disabled || false}/>;
+ case 'RadioGroup':return <ControlsProvider value={{direction:p.props.direction}}><FieldChoices {...p} kind={name}/></ControlsProvider>;
+ case 'Select':case 'SegmentedControl':return <FieldChoices {...p} kind={name}/>;
+ case 'Slider':return <FieldSlider {...p}/>;
  default:return <div {...tag} data-d-component={name==='Slider'?'slider':'date-picker'} inert={p.props.disabled||undefined}><Original {...p}/></div>;
  }
  }});
