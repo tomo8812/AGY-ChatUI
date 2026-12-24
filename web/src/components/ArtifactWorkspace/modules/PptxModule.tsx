@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import React,{useEffect,useRef,useState} from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -529,7 +530,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         </PinModeToolbar>
       )}
       {mode === 'edit' && shape?.type === 'sp' && (
-        <input
+        <V87ChatKit.Field
           className="workspace-command-text"
           aria-label="図形テキスト"
           value={String(draft?.entries.find((e) => e.key === key(shape.id, 'text'))?.operation.text ?? shape.text)}
@@ -540,12 +541,12 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     </>
   );
   const secondary=mode==='edit'?<>
-    {shape&&bounds(shape)&&['x','y','width','height'].map(field=><label key={field} className="workspace-bound">{field}<input aria-label={field} type="number" value={bounds(shape)![field as keyof Bounds]} disabled={lock||!sceneReady||!supportsOperation(capabilities,'pptx.set_shape_bounds')} onChange={e=>{const value=e.target.valueAsNumber;if(Number.isFinite(value)&&((field==='x'||field==='y')?Math.abs(value)<=14400:value>=1&&value<=14400))writeBounds(shape,{...bounds(shape)!,[field]:value})}}/></label>)}
+    {shape&&bounds(shape)&&['x','y','width','height'].map(field=><label key={field} className="workspace-bound">{field}<V87ChatKit.Field aria-label={field} type="number" value={bounds(shape)![field as keyof Bounds]} disabled={lock||!sceneReady||!supportsOperation(capabilities,'pptx.set_shape_bounds')} onChange={e=>{const value=e.target.valueAsNumber;if(Number.isFinite(value)&&((field==='x'||field==='y')?Math.abs(value)<=14400:value>=1&&value<=14400))writeBounds(shape,{...bounds(shape)!,[field]:value})}}/></label>)}
     {styleEnabled&&<>
-      {shape?.type==='sp'&&<><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" onClick={()=>stageStyle({bold:true})}>太字</ShellButton><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" onClick={()=>stageStyle({bold:false})}>標準</ShellButton><label className="workspace-bound">文字サイズ<input aria-label="文字サイズ" type="number" min={6} max={200} placeholder="pt" value={String(styleDraft?.fontSizePt??'')} onChange={e=>{const v=e.target.valueAsNumber;if(v>=6&&v<=200)stageStyle({fontSizePt:v})}}/></label><label>文字色<input aria-label="文字色" type="color" value={String(styleDraft?.fontColor??'#000000')} onChange={e=>stageStyle({fontColor:e.target.value})}/></label></>}
-      <label>塗り<input aria-label="図形の塗り" type="color" value={String(styleDraft?.fill??'#ffffff')} onChange={e=>stageStyle({fill:e.target.value})}/></label>
+      {shape?.type==='sp'&&<><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" onClick={()=>stageStyle({bold:true})}>太字</ShellButton><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" onClick={()=>stageStyle({bold:false})}>標準</ShellButton><label className="workspace-bound">文字サイズ<V87ChatKit.Field aria-label="文字サイズ" type="number" min={6} max={200} placeholder="pt" value={String(styleDraft?.fontSizePt??'')} onChange={e=>{const v=e.target.valueAsNumber;if(v>=6&&v<=200)stageStyle({fontSizePt:v})}}/></label><label>文字色<V87ChatKit.Field aria-label="文字色" type="color" value={String(styleDraft?.fontColor??'#000000')} onChange={e=>stageStyle({fontColor:e.target.value})}/></label></>}
+      <label>塗り<V87ChatKit.Field aria-label="図形の塗り" type="color" value={String(styleDraft?.fill??'#ffffff')} onChange={e=>stageStyle({fill:e.target.value})}/></label>
     </>}
-    {<select aria-label="スライド編集操作" disabled={!structureEnabled} value={operationKind} onChange={e=>chooseOperation(e.target.value)}><option value="">スライド操作…</option>{availableActions.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select>}
+    {<V87ChatKit.Choice aria-label="スライド編集操作" disabled={!structureEnabled} value={operationKind} onChange={e=>chooseOperation(e.target.value)}><option value="">スライド操作…</option>{availableActions.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</V87ChatKit.Choice>}
   </>:null;
   const toolbar=<ResponsiveCommandBar primary={primary} secondary={secondary} minInlineWidth={1400} closeOnButton closeOnSelect/>;
   const tableEditor=mode==='edit'&&shape?.tableRows&&(shape.addition||supportsOperation(capabilities,'pptx.set_table_cell'))&&
@@ -553,7 +554,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       <table><tbody>{shape.tableRows.map((row,rowIndex)=><tr key={rowIndex}>{row.map((cell,column)=>{
         const cellKey=key(shape.id,'cell:'+rowIndex+':'+column);
         const text=String(draft?.entries.find(entry=>entry.key===cellKey)?.operation.text??cell.text);
-        return <td key={column}>{cell.editable?<textarea rows={Math.min(4,text.split('\n').length)}
+        return <td key={column}>{cell.editable?<V87ChatKit.Writing rows={Math.min(4,text.split('\n').length)}
           aria-label={(rowIndex+1)+'行 '+(column+1)+'列'} value={text} maxLength={20000}
           readOnly={lock||!sceneReady} onChange={event=>{
             if(!slide||artifact.revision===undefined||(!shape.addition&&!can('pptx.set_table_cell')))return;
@@ -572,12 +573,12 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       })}</tr>)}</tbody></table>
     </div>;
   const operationForm=mode==='edit'&&operationKind?<div className="workspace-pptx-operation" role="group" aria-label="追加・構造変更">
-    {addingElement&&<div className="workspace-toolbar workspace-toolbar-fields">{['X','Y','幅','高さ'].map((label,i)=><label key={label} className="workspace-bound">{label}<input aria-label={'追加要素 '+label} type="number" value={Number.isFinite(newBounds[i])?newBounds[i]:''} onChange={e=>setNewBounds(v=>v.map((n,j)=>i===j?e.target.valueAsNumber:n) as [number,number,number,number])}/></label>)}</div>}
-    {operationKind==='pptx.add_shape'&&<div className="workspace-toolbar workspace-toolbar-fields"><select aria-label="追加図形" value={shapeKind} onChange={e=>setShapeKind(e.target.value as typeof shapeKind)}><option value="rectangle">四角形</option><option value="ellipse">楕円</option><option value="textbox">テキストボックス</option></select><input aria-label="追加図形テキスト" value={shapeText} maxLength={20000} onChange={e=>setShapeText(e.target.value)}/></div>}
-    {operationKind==='pptx.add_image'&&<div className="workspace-toolbar workspace-toolbar-fields"><input type="file" aria-label="スライド画像ファイル" accept="image/png,image/jpeg" onChange={e=>{const file=e.target.files?.[0];const generation=++fileGeneration.current;setFileData(null);setOperationError('');if(!file)return;if(file.size>MAX_WORKSPACE_IMAGE_BYTES||!['image/png','image/jpeg'].includes(file.type)){setOperationError('PNG/JPEG（6 MB以下）を選択してください。');return}const reader=new FileReader();reader.onload=()=>{if(generation===fileGeneration.current&&typeof reader.result==='string'){const base64=reader.result.split(',')[1];if(base64)setFileData({name:file.name,base64})}};reader.onerror=()=>{if(generation===fileGeneration.current)setOperationError('画像を読み込めませんでした。')};reader.readAsDataURL(file)}}/>{fileData?.name}</div>}
-    {operationKind==='pptx.add_table'&&<div className="workspace-pptx-table"><table><tbody>{newRows.map((row,r)=><tr key={r}>{row.map((v,col)=><td key={col}><input aria-label={'追加表 '+(r+1)+'行 '+(col+1)+'列'} value={v} maxLength={20000} onChange={e=>setNewRows(rows=>rows.map((line,i)=>line.map((value,j)=>i===r&&j===col?e.target.value:value)))}/></td>)}</tr>)}</tbody></table><ShellButton mobileVariant="secondary" mobileSize="small" className="btn btn-secondary btn-xs" type="button" disabled={newRows.length>=100} onClick={()=>setNewRows(rows=>[...rows,Array(rows[0].length).fill('')])}>行を追加</ShellButton><ShellButton mobileVariant="secondary" mobileSize="small" className="btn btn-secondary btn-xs" type="button" disabled={newRows[0].length>=30} onClick={()=>setNewRows(rows=>rows.map(row=>[...row,'']))}>列を追加</ShellButton></div>}
-    {operationKind==='pptx.add_slide'&&<label>レイアウト <select aria-label="スライドレイアウト" value={layoutPart} onChange={e=>setLayoutPart(e.target.value)}>{structure.data?.layouts?.map((l,i)=><option key={l.part} value={l.part}>{l.name||l.type||'レイアウト '+(i+1)}</option>)}</select></label>}
-    {operationKind==='pptx.reorder_slide'&&<label>移動先 <input type="number" aria-label="移動先スライド" min={1} max={slides.length} value={destination} onChange={e=>setDestination(e.target.valueAsNumber)}/></label>}
+    {addingElement&&<div className="workspace-toolbar workspace-toolbar-fields">{['X','Y','幅','高さ'].map((label,i)=><label key={label} className="workspace-bound">{label}<V87ChatKit.Field aria-label={'追加要素 '+label} type="number" value={Number.isFinite(newBounds[i])?newBounds[i]:''} onChange={e=>setNewBounds(v=>v.map((n,j)=>i===j?e.target.valueAsNumber:n) as [number,number,number,number])}/></label>)}</div>}
+    {operationKind==='pptx.add_shape'&&<div className="workspace-toolbar workspace-toolbar-fields"><V87ChatKit.Choice aria-label="追加図形" value={shapeKind} onChange={e=>setShapeKind(e.target.value as typeof shapeKind)}><option value="rectangle">四角形</option><option value="ellipse">楕円</option><option value="textbox">テキストボックス</option></V87ChatKit.Choice><V87ChatKit.Field aria-label="追加図形テキスト" value={shapeText} maxLength={20000} onChange={e=>setShapeText(e.target.value)}/></div>}
+    {operationKind==='pptx.add_image'&&<div className="workspace-toolbar workspace-toolbar-fields"><V87ChatKit.Field type="file" aria-label="スライド画像ファイル" accept="image/png,image/jpeg" onChange={e=>{const file=e.target.files?.[0];const generation=++fileGeneration.current;setFileData(null);setOperationError('');if(!file)return;if(file.size>MAX_WORKSPACE_IMAGE_BYTES||!['image/png','image/jpeg'].includes(file.type)){setOperationError('PNG/JPEG（6 MB以下）を選択してください。');return}const reader=new FileReader();reader.onload=()=>{if(generation===fileGeneration.current&&typeof reader.result==='string'){const base64=reader.result.split(',')[1];if(base64)setFileData({name:file.name,base64})}};reader.onerror=()=>{if(generation===fileGeneration.current)setOperationError('画像を読み込めませんでした。')};reader.readAsDataURL(file)}}/>{fileData?.name}</div>}
+    {operationKind==='pptx.add_table'&&<div className="workspace-pptx-table"><table><tbody>{newRows.map((row,r)=><tr key={r}>{row.map((v,col)=><td key={col}><V87ChatKit.Field aria-label={'追加表 '+(r+1)+'行 '+(col+1)+'列'} value={v} maxLength={20000} onChange={e=>setNewRows(rows=>rows.map((line,i)=>line.map((value,j)=>i===r&&j===col?e.target.value:value)))}/></td>)}</tr>)}</tbody></table><ShellButton mobileVariant="secondary" mobileSize="small" className="btn btn-secondary btn-xs" type="button" disabled={newRows.length>=100} onClick={()=>setNewRows(rows=>[...rows,Array(rows[0].length).fill('')])}>行を追加</ShellButton><ShellButton mobileVariant="secondary" mobileSize="small" className="btn btn-secondary btn-xs" type="button" disabled={newRows[0].length>=30} onClick={()=>setNewRows(rows=>rows.map(row=>[...row,'']))}>列を追加</ShellButton></div>}
+    {operationKind==='pptx.add_slide'&&<label>レイアウト <V87ChatKit.Choice aria-label="スライドレイアウト" value={layoutPart} onChange={e=>setLayoutPart(e.target.value)}>{structure.data?.layouts?.map((l,i)=><option key={l.part} value={l.part}>{l.name||l.type||'レイアウト '+(i+1)}</option>)}</V87ChatKit.Choice></label>}
+    {operationKind==='pptx.reorder_slide'&&<label>移動先 <V87ChatKit.Field type="number" aria-label="移動先スライド" min={1} max={slides.length} value={destination} onChange={e=>setDestination(e.target.valueAsNumber)}/></label>}
     {operationError&&<p role="alert">{operationError}</p>}<div className="workspace-toolbar workspace-toolbar-fields"><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!structureEnabled||!validOperation} onClick={stageStructure}>適用</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={()=>chooseOperation('')}>取消</ShellButton></div>
   </div>:null;
   const downloadUrl = buildArtifactContentUrl(artifact);
@@ -595,9 +596,9 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           >
             <label>
               スライド{' '}
-              <select aria-label="対象スライド" value={slide?.id ?? ''} onChange={(event) => { setSlideId(event.target.value); setBaseShape(''); }}>
+              <V87ChatKit.Choice aria-label="対象スライド" value={slide?.id ?? ''} onChange={(event) => { setSlideId(event.target.value); setBaseShape(''); }}>
                 {slides.map((item, i) => <option key={item.id} value={item.id}>{i + 1}</option>)}
-              </select>
+              </V87ChatKit.Choice>
             </label>
             {activePrimitive === 'whole' && (
               <WholeTargetControl
@@ -673,7 +674,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={index+1>=slides.length} onClick={()=>{setSlideId(slides[index+1].id);choose('')}}>次へ</ShellButton>
       </div>
       {slides.length>5&&<form className="workspace-slide-jump" onSubmit={e=>{e.preventDefault();jumpToSlide(jumpInput)}}>
-        <input type="number" min={1} max={slides.length} aria-label="スライド番号へ移動" placeholder={`1–${slides.length}`} value={jumpInput} onChange={e=>setJumpInput(e.target.value)}/>
+        <V87ChatKit.Field type="number" min={1} max={slides.length} aria-label="スライド番号へ移動" placeholder={`1–${slides.length}`} value={jumpInput} onChange={e=>setJumpInput(e.target.value)}/>
         <ShellButton mobileVariant="secondary" mobileSize="small" type="submit" className="btn btn-secondary btn-xs">移動</ShellButton>
       </form>}
       <SlideThumbnailRail
@@ -821,7 +822,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
             />
           );
         })()}
-        {mode==='edit'&&canvasText&&shape&&displayBounds(shape)&&<textarea autoFocus className="workspace-slide-text"
+        {mode==='edit'&&canvasText&&shape&&displayBounds(shape)&&<V87ChatKit.Writing autoFocus className="workspace-slide-text"
           aria-label="キャンバス内の図形テキスト" style={{left:displayBounds(shape)!.x/size.widthPt*100+'%',top:displayBounds(shape)!.y/size.heightPt*100+'%',
           width:displayBounds(shape)!.width/size.widthPt*100+'%',minHeight:displayBounds(shape)!.height/size.heightPt*100+'%'}}
           value={String(draft?.entries.find(e=>e.key===key(shape.id,'text'))?.operation.text??shape.text)}

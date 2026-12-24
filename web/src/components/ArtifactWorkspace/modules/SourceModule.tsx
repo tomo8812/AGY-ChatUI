@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import {
   PreviewUnavailableFallback,
@@ -104,7 +105,7 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
       onSelectMode={targetMode=>void selectLines(targetMode)}
     />
   </>:<>
-    <input className="workspace-command-input" aria-label="検索" placeholder="検索" value={query}
+    <V87ChatKit.Field className="workspace-command-input" aria-label="検索" placeholder="検索" value={query}
       onChange={e=>{setQuery(e.target.value);searchOffset.current=0}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();find()}}}/>
     {query&&<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" title={matches+' 件（ソース）'} onClick={find}>次の一致</ShellButton>}
     {markdown&&<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" aria-expanded={outlineOpen} onClick={()=>setOutlineOpen(v=>!v)}>目次</ShellButton>}

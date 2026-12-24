@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../v87/chat.jsx';
 import { ShellButton } from '../mobile/MobileShell';
 import { WorkspaceLink, WorkspaceMenu, WorkspaceCommandField } from './WorkspaceChrome';
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -959,7 +960,7 @@ function WorkspaceShellInner({
                       <label className="muted-xs" htmlFor="workspace-save-project-select">
                         保存先プロジェクト
                       </label>
-                      <WorkspaceCommandField><select
+                      <WorkspaceCommandField><V87ChatKit.Choice
                         id="workspace-save-project-select"
                         className="workspace-command-input"
                         value={selectedProjectId}
@@ -970,7 +971,7 @@ function WorkspaceShellInner({
                             {p.name}
                           </option>
                         ))}
-                      </select></WorkspaceCommandField>
+                      </V87ChatKit.Choice></WorkspaceCommandField>
                       <ShellButton mobileVariant="primary" mobileSize="small"
                         type="button"
                         className="btn btn-primary btn-xs"

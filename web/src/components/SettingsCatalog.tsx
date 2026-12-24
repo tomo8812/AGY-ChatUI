@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import React, { useLayoutEffect, useRef } from 'react';
 import { ChevronIcon, SearchIcon } from './Icons';
 import { SettingsAction, SettingsSearchFrame } from './mobile/SettingsChrome';
@@ -50,7 +51,7 @@ export function SettingsCatalog({
           <ChevronIcon dir="left" size={19} /><span>一覧に戻る</span>
         </SettingsAction>
       )}
-      {error && <div className="error-box" role="alert">{error}</div>}
+      {error && <V87ChatKit.Notice className="error-box" role="alert">{error}</V87ChatKit.Notice>}
       {notice && <div className="success-box" role="status">{notice}</div>}
       <div hidden={editing} onClickCapture={(event) => {
         if (event.target instanceof Element) returnTo.current = event.target.closest('button');
@@ -58,7 +59,7 @@ export function SettingsCatalog({
         <div className="catalog-toolbar">
           <SettingsSearchFrame>
             <SearchIcon size={16} />
-            <input type="search" aria-label={searchLabel} placeholder={searchLabel} value={search}
+            <V87ChatKit.Field type="search" aria-label={searchLabel} placeholder={searchLabel} value={search}
               onChange={(event) => onSearch(event.target.value)} />
           </SettingsSearchFrame>
           {actions}

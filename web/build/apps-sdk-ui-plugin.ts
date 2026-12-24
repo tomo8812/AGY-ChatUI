@@ -23,7 +23,9 @@ function compileScopedSdkCss(webRoot: string): string {
     const themeStart = tokens.indexOf('@layer theme{');
     const baseStart = tokens.indexOf('@layer base{');
     const utilStart = base.indexOf('@layer utilities{');
-    const themeLayer = themeStart >= 0 && baseStart > themeStart ? tokens.slice(themeStart, baseStart) : '';
+    const themeLayer = themeStart >= 0 && baseStart > themeStart
+      ? tokens.slice(themeStart, baseStart).replace('@layer theme{', '@media all{')
+      : '';
     const utilLayer = utilStart >= 0 ? base.slice(utilStart) : '';
     return (
       themeLayer +
@@ -68,6 +70,11 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
         // matching v87 build.mjs (@scope (.oi-sdk) promoting @layer components -> @media all).
         const promoted = code.replaceAll('@layer components', '@media all');
         return promoted === code ? null : { code: promoted, map: null };
+      }
+      if (/node_modules\/@openuidev\/(?:intelligent-ui-library|react-components)\/.*\.css$/.test(normalized)) {
+        // Place lazy-loaded upstream OpenUI stylesheets in a cascade layer so they never
+        // override unlayered v87 answer/card/box/theme styles when injected at runtime.
+        return { code: `@layer openui-upstream {\n${code}\n}`, map: null };
       }
       if (
         !/apps-sdk-ui\/dist\/es\/components\/(?:Popover\/Popover|Select\/Select|DatePicker\/(?:DatePicker|Calendar)|Slider\/Slider)\.js$/.test(
@@ -143,85 +150,25 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
 
       return { code: source, map: null };
     },
-  };
-}
-
-const CHATKIT_TAG_MAP: Record<string, string> = {
-  button: 'Action',
-  input: 'Field',
-  textarea: 'Writing',
-  select: 'Choice',
-};
-
-const WORKSPACE_TAG_MAP: Record<string, string> = {
-  input: 'Field',
-  textarea: 'Writing',
-  select: 'Choice',
-};
-
-export function v87ChatKitTransformPlugin(webRoot: string): Plugin {
-  const srcRoot = path.resolve(webRoot, 'src').replace(/\\/g, '/') + '/';
-  const chatKitImport = path.resolve(webRoot, 'src/v87/chat.jsx').replace(/\\/g, '/');
-
-  return {
-    name: 'v87-chatkit-transform',
-    enforce: 'post',
-    transform(code, id) {
-      const normalized = id.split('?')[0].replace(/\\/g, '/');
-      if (!normalized.startsWith(srcRoot) || !/\.[jt]sx$/.test(normalized)) {
-        return null;
-      }
-      const rel = normalized.slice(srcRoot.length);
-      if (
-        rel.startsWith('v87/') ||
-        rel.startsWith('components/openui/') ||
-        rel.startsWith('components/shared-ui/')
-      ) {
-        return null;
-      }
-
-      const isWorkspace = rel.startsWith('components/ArtifactWorkspace/');
-      const tagMap = isWorkspace ? WORKSPACE_TAG_MAP : CHATKIT_TAG_MAP;
-      const tagPattern = isWorkspace ? 'input|textarea|select' : 'button|input|textarea|select';
-      const jsxTagRe = new RegExp(
-        `(\\b(?:_?jsx|_?jsxs|_?jsxDEV)\\(\\s*)(["'\`])(${tagPattern})\\2(\\s*,)`,
-        'g'
-      );
-
-      let transformed = code.replace(
-        jsxTagRe,
-        (_match, head: string, _quote: string, tag: string, comma: string) =>
-          `${head}__V87ChatKit.${tagMap[tag]}${comma}`
-      );
-
-      if (!isWorkspace) {
-        transformed = transformed
-          .replace(
-            /(\b(?:_?jsx|_?jsxs|_?jsxDEV)\(\s*)(["'`])span\2(\s*,\s*\{\s*className\s*:\s*["'`]owui-tool-spinner["'`])/g,
-            '$1__V87ChatKit.LoadingIndicator$3, size: 16'
-          )
-          .replace(
-            /(\b(?:_?jsx|_?jsxs|_?jsxDEV)\(\s*)(["'`])(?:span|div)\2(\s*,\s*\{\s*className\s*:\s*["'`](?:mcp-badge|sync-badge|question-badge|queue-status-pill))/g,
-            '$1__V87ChatKit.Status$3'
-          )
-          .replace(
-            /(\b(?:_?jsx|_?jsxs|_?jsxDEV)\(\s*)(["'`])(?:p|div)\2(\s*,\s*\{\s*className\s*:\s*["'`](?:error-box[^"'`]*|composer-notice is-error|question-notice|effort-change-error)["'`]\s*,\s*role\s*:\s*["'`]alert["'`])/g,
-            '$1__V87ChatKit.Notice$3'
-          )
-          .replace(
-            /(\b(?:_?jsx|_?jsxs|_?jsxDEV)\(\s*)(["'`])div\2(\s*,\s*\{\s*className\s*:\s*["'`](?:empty-box muted-(?:sm|xs)|project-source-empty|history-search-message|slash-palette-empty)["'`]\s*,\s*children\s*:)/g,
-            '$1__V87ChatKit.EmptyMessage$3'
-          );
-      }
-
-      if (transformed === code) {
-        return null;
-      }
-
-      return {
-        code: `import * as __V87ChatKit from ${JSON.stringify(chatKitImport)};\n` + transformed,
-        map: null,
-      };
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        // Enforce v87 stylesheet cascade order:
+        // vendor-katex -> legacy app CSS (AdaptiveControls / index) -> Apps SDK UI (chat) -> v87 styles
+        const linkRe = /[ \t]*<link\b[^>]*rel=["']stylesheet["'][^>]*>\r?\n?/gi;
+        const links = html.match(linkRe);
+        if (!links || links.length < 2) return html;
+        const rank = (tag: string): number => {
+          if (/vendor-katex/i.test(tag)) return 0;
+          if (/v87-theme/i.test(tag)) return 40;
+          if (/\/assets\/chat-[^"']+\.css/i.test(tag)) return 30;
+          if (/\/assets\/index-[^"']+\.css/i.test(tag)) return 20;
+          return 10;
+        };
+        const sorted = [...links].sort((a, b) => rank(a) - rank(b));
+        let cursor = 0;
+        return html.replace(linkRe, () => sorted[cursor++] ?? '');
+      },
     },
   };
 }

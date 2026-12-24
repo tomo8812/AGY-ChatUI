@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import { isExactXlsxNumber } from '../../../../../shared/xlsx-number';
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
@@ -568,7 +569,7 @@ export function GridModule(props:WorkspaceModuleProps){
   const colorControl=(field:'fontColor'|'backgroundColor',label:string,fallback:string)=>{
     const original=selectedCell?.[field];
     const active=String(styleEntry?.operation[field]??original??'');
-    return <label className="workspace-cell-color">{label}<input type="color" aria-label={label}
+    return <label className="workspace-cell-color">{label}<V87ChatKit.Field type="color" aria-label={label}
       value={/^#[0-9a-f]{6}$/i.test(active)?active:fallback} disabled={!canStyle}
       onChange={event=>stageCellStyle(field,event.target.value,original)}/></label>;
   };
@@ -671,7 +672,7 @@ export function GridModule(props:WorkspaceModuleProps){
   }
   const activeFormulaStatus=formulaDisplay(current.row,current.col,raw(current.row,current.col))?.status;
   const formulaWarning=activeFormulaStatus!==undefined;
-  const primary=<><span className="workspace-cell-address" title={selectedRange}>{selectedRange}</span><span aria-hidden="true">ƒx</span><input ref={formulaInput} className="workspace-formula" aria-label="数式・セル値" value={ready?value(current.row,current.col):''} readOnly={!inputEnabled} onChange={e=>change(e.target.value)}/>{xlsx&&mode==='edit'&&<select aria-label="セル入力形式" className="compact-select" disabled={!inputEnabled} value={cellInputType}
+  const primary=<><span className="workspace-cell-address" title={selectedRange}>{selectedRange}</span><span aria-hidden="true">ƒx</span><V87ChatKit.Field ref={formulaInput} className="workspace-formula" aria-label="数式・セル値" value={ready?value(current.row,current.col):''} readOnly={!inputEnabled} onChange={e=>change(e.target.value)}/>{xlsx&&mode==='edit'&&<V87ChatKit.Choice aria-label="セル入力形式" className="compact-select" disabled={!inputEnabled} value={cellInputType}
       onChange={event=>{
         const type=event.target.value;
         setCellInputOverride({key:activeCellKey,type});
@@ -679,7 +680,7 @@ export function GridModule(props:WorkspaceModuleProps){
       }}>
       <option value="auto">自動</option><option value="text">文字列</option>
       <option value="number">数値</option><option value="boolean">真偽値</option>
-    </select>}{invalidCellDraft&&<small role="alert" title="正確に保存するには文字列形式を選択してください。">セルの入力形式または数値精度を確認してください。</small>}{formulaWarning&&<small title={FORMULA_STATUS[activeFormulaStatus]}>{activeFormulaStatus==='error_formula'?'数式エラー':'未評価'}</small>}{mode==='pin'&&pinState.modes.length>0&&<GridTargetControl
+    </V87ChatKit.Choice>}{invalidCellDraft&&<small role="alert" title="正確に保存するには文字列形式を選択してください。">セルの入力形式または数値精度を確認してください。</small>}{formulaWarning&&<small title={FORMULA_STATUS[activeFormulaStatus]}>{activeFormulaStatus==='error_formula'?'数式エラー':'未評価'}</small>}{mode==='pin'&&pinState.modes.length>0&&<GridTargetControl
       modes={pinState.modes}
       activeModeId={pinState.activeModeId}
       onModeChange={pinState.setModeId}
@@ -696,14 +697,14 @@ export function GridModule(props:WorkspaceModuleProps){
         {colorControl('backgroundColor','塗りつぶし','#ffffff')}
         <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!canStyle} data-keep-open
           onClick={()=>stageCellStyle('backgroundColor','none',selectedCell?.backgroundColor)}>塗りつぶしなし</ShellButton>
-        <select aria-label="セルの配置" value={selectedAlignment in horizontalAlignment?selectedAlignment:''} disabled={!canStyle}
+        <V87ChatKit.Choice aria-label="セルの配置" value={selectedAlignment in horizontalAlignment?selectedAlignment:''} disabled={!canStyle}
           onChange={event=>stageCellStyle('horizontal',event.target.value as HorizontalAlignment,cellAlignment)}>
           <option value="" disabled>既存の配置</option>
           {Object.entries(horizontalAlignment).map(([id,label])=><option value={id} key={id}>{label}</option>)}
-        </select>
+        </V87ChatKit.Choice>
       </>}
-      <select aria-label="表の編集操作" disabled={!structuralEnabled} value={editAction} onChange={e=>{setEditAction(e.target.value);setSheetName(e.target.value==='xlsx.rename_sheet'?sheet?.name??'':'')}}><option value="">表の操作…</option>{actions.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select>
-      {needsName&&<input aria-label="シート名" value={sheetName} maxLength={31} onChange={e=>setSheetName(e.target.value)}/>}
+      <V87ChatKit.Choice aria-label="表の編集操作" disabled={!structuralEnabled} value={editAction} onChange={e=>{setEditAction(e.target.value);setSheetName(e.target.value==='xlsx.rename_sheet'?sheet?.name??'':'')}}><option value="">表の操作…</option>{actions.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</V87ChatKit.Choice>
+      {needsName&&<V87ChatKit.Field aria-label="シート名" value={sheetName} maxLength={31} onChange={e=>setSheetName(e.target.value)}/>}
       {editAction&&<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!structuralEnabled||!validName} onClick={stageStructure}>適用</ShellButton>}
     </>:null;
   const toolbar=<ResponsiveCommandBar primary={primary} secondary={secondary} minInlineWidth={850} closeOnButton/>;
@@ -715,23 +716,23 @@ export function GridModule(props:WorkspaceModuleProps){
     setSheetId(id);move(0,0);
   };
   const sheetTabs=sheets.length>1&&<div className={'workspace-sheet-switcher'+(sheets.length<=3?' has-tabs':'')}>
-    <select aria-label="シート" value={sheet?.id??''} onChange={event=>selectSheet(event.target.value)}>
+    <V87ChatKit.Choice aria-label="シート" value={sheet?.id??''} onChange={event=>selectSheet(event.target.value)}>
       {sheets.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
-    </select>
+    </V87ChatKit.Choice>
     {sheets.length<=3&&<div className="workspace-sheet-tabs" role="group" aria-label="シート">
       {sheets.map(s=><ShellButton mobileVariant="secondary" mobileSize="small" key={s.id} type="button" className="btn btn-secondary btn-xs" title={s.name}
         aria-pressed={s.id===sheet?.id} onClick={()=>selectSheet(s.id)}>{s.name}</ShellButton>)}
     </div>}
   </div>;
   const tabs=<ResponsiveCommandBar label="その他の表の移動操作" minInlineWidth={720}
-    primary={<>{sheetTabs}<input className="workspace-command-input" aria-label={xlsx?'シート全体を検索':'表全体を検索'} placeholder={xlsx?'シート全体を検索':'表全体を検索'} value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void nextMatch()}}}/>
+    primary={<>{sheetTabs}<V87ChatKit.Field className="workspace-command-input" aria-label={xlsx?'シート全体を検索':'表全体を検索'} placeholder={xlsx?'シート全体を検索':'表全体を検索'} value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void nextMatch()}}}/>
       <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!search.trim()||searching||!structure.ready} onClick={()=>void nextMatch()}>{searching?'検索中…':'次の一致'}</ShellButton></>}
-    secondary={<><input aria-label="セル範囲へ移動" placeholder="A1:B2" value={jump} onChange={e=>setJump(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();jumpToRange()}}}/>
+    secondary={<><V87ChatKit.Field aria-label="セル範囲へ移動" placeholder="A1:B2" value={jump} onChange={e=>setJump(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();jumpToRange()}}}/>
       <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!jump.trim()} onClick={jumpToRange}>移動</ShellButton></>}/>;
   const filters=!xlsx&&mode!=='pin'&&<form className="workspace-toolbar workspace-toolbar-fields" onSubmit={event=>{
     event.preventDefault();setAppliedFilter(filterInput.trim());move(0,0)
   }}>
-    <input aria-label="行を絞り込む" placeholder="行を絞り込む" value={filterInput} onChange={event=>setFilterInput(event.target.value)}/>
+    <V87ChatKit.Field aria-label="行を絞り込む" placeholder="行を絞り込む" value={filterInput} onChange={event=>setFilterInput(event.target.value)}/>
     <ShellButton mobileVariant="secondary" mobileSize="small" type="submit" className="btn btn-secondary btn-xs">絞り込む</ShellButton>
     {filter&&<ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={()=>{setFilterInput('');setAppliedFilter('');move(0,0)}}>絞り込み解除</ShellButton>}
   </form>;

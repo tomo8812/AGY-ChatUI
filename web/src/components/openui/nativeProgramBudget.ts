@@ -14,7 +14,7 @@ function reject(reason=FORM):never {throw new Rejected(reason);}
 const trustedName=(s:string)=>/^\$?[a-z][A-Za-z0-9_]*$/.test(s)&&!(s.replace(/^\$/,'') in Object.prototype);
 // These are finite, locally drawn primitives. Extending a library is not
 // automatic permission for its functions, controls, scripts or external I/O.
-const display=new Set('Col Row Box Grid Card Carousel Popover Divider Spacer Title Text Caption Label Badge Link List ListItem Quote Icon Button IconButton Pressable Form Code Math Celebration Image SearchImage Map MapMarker Markdown Table Chart Flashcard Svg G Circle Ellipse Rect Line Path Polyline Polygon SvgText GridItem Flow FlowItem TableSection TableRow TableCell Blockquote PopoverTrigger PopoverContent CarouselItem Radio SVG CodeBlock WritingBlock'.split(' '));
+const display=new Set('Col Row Box Grid Card Carousel Popover Divider Spacer Title Text Caption Label Bold Italic Underline Strikethrough Badge Link List ListItem Quote Icon Button IconButton Pressable Form Code Math Celebration Image SearchImage Map MapMarker Markdown Table Chart Flashcard Svg G Circle Ellipse Rect Line Path Polyline Polygon SvgText GridItem Flow FlowItem TableSection TableRow TableCell Blockquote PopoverTrigger PopoverContent CarouselItem Radio SVG CodeBlock WritingBlock'.split(' '));
 type Kind='number'|'string'|'boolean'|'other';
 const scalar=(kind:Kind,chars=32):Cost=>({kind,chars});
 const bytes=new TextEncoder();

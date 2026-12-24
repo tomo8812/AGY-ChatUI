@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../v87/chat.jsx';
 import { SettingsField } from './mobile/SettingsChrome';
 import { ShellButton, ShellLink } from './mobile/MobileShell';
 import { AdaptiveAction, AdaptiveSegment, AdaptiveSegments } from './mobile/AdaptiveControls';
@@ -200,7 +201,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
       {visibleTab === 'oauth' ? (
         <div className="stack-gap">
           <SettingsField heading={<span>アカウント識別メモ（任意・ヘッダー表示用）</span>}>
-            <input
+            <V87ChatKit.Field
               type="text"
               value={accountLabel}
               disabled={busy || pendingOAuth}
@@ -268,7 +269,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
                   </p>
                 )}
                 <div className="code-paste-row">
-                  <input
+                  <V87ChatKit.Field
                     type="text"
                     value={authCode}
                     onChange={(e) => setAuthCode(e.target.value)}
@@ -305,7 +306,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
       ) : (
         <form onSubmit={handleSubmitApiKey} className="stack-gap">
           <SettingsField heading={<span>アカウント識別メモ（任意）</span>}>
-            <input
+            <V87ChatKit.Field
               type="text"
               value={accountLabel}
               onChange={(e) => setAccountLabel(e.target.value)}
@@ -313,7 +314,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
             />
           </SettingsField>
           <SettingsField heading={<span>GEMINI_API_KEY</span>}>
-            <input
+            <V87ChatKit.Field
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
@@ -328,9 +329,9 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
       )}
 
       {(error || (visibleTab === 'oauth' && profile?.lastError)) && (
-        <div className="error-box" role="alert">
+        <V87ChatKit.Notice className="error-box" role="alert">
           {error || profile?.lastError}
-        </div>
+        </V87ChatKit.Notice>
       )}
     </div>
   );

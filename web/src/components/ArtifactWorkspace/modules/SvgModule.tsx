@@ -1,3 +1,4 @@
+import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -377,7 +378,7 @@ export function SvgModule({
             </ShellButton>
           ) : (
             <>
-              <select
+              <V87ChatKit.Choice
                 aria-label="追加する図形種別"
                 className="workspace-command-input"
                 style={{ width: 'auto' }}
@@ -389,9 +390,9 @@ export function SvgModule({
                 <option value="circle">円 (circle)</option>
                 <option value="line">線 (line)</option>
                 <option value="text">文字 (text)</option>
-              </select>
+              </V87ChatKit.Choice>
               {newShapeKind === 'text' && (
-                <input
+                <V87ChatKit.Field
                   type="text"
                   aria-label="追加する文字"
                   className="workspace-command-input"
@@ -400,7 +401,7 @@ export function SvgModule({
                   onChange={(e) => setNewShapeText(e.target.value)}
                 />
               )}
-              <input
+              <V87ChatKit.Field
                 type="color"
                 aria-label="図形の色"
                 value={newShapeColor}
@@ -429,7 +430,7 @@ export function SvgModule({
         secondary={
           mode === 'edit' && basicElements.length > 0 && selectedEl ? (
             <>
-              <select
+              <V87ChatKit.Choice
                 aria-label="編集対象のSVG要素"
                 className="workspace-command-input"
                 style={{ width: 'auto' }}
@@ -442,10 +443,10 @@ export function SvgModule({
                     {el.label}
                   </option>
                 ))}
-              </select>
+              </V87ChatKit.Choice>
               <label className="workspace-bound">
                 X
-                <input
+                <V87ChatKit.Field
                   type="number"
                   aria-label="要素X"
                   value={editElX}
@@ -455,7 +456,7 @@ export function SvgModule({
               </label>
               <label className="workspace-bound">
                 Y
-                <input
+                <V87ChatKit.Field
                   type="number"
                   aria-label="要素Y"
                   value={editElY}
@@ -464,7 +465,7 @@ export function SvgModule({
                 />
               </label>
               {selectedEl.tag === 'text' && (
-                <input
+                <V87ChatKit.Field
                   type="text"
                   aria-label="要素のテキスト"
                   className="workspace-command-input"
@@ -473,7 +474,7 @@ export function SvgModule({
                   onChange={(e) => setEditElText(e.target.value)}
                 />
               )}
-              <input
+              <V87ChatKit.Field
                 type="color"
                 aria-label="要素の色"
                 value={editElColor}
