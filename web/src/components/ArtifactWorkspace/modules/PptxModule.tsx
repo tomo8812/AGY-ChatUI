@@ -685,7 +685,9 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         onSelect={id=>{setSlideId(id);choose('')}}
       />
     </nav>
-    <UnifiedViewerZoomShell resetKey={artifact.id+':pptx'} controlsTop={<>{toolbar}{operationForm}{tableEditor}</>} scrollClassName="workspace-pptx-scroll">
+    <UnifiedViewerZoomShell resetKey={artifact.id+':pptx'}
+      fitContentToViewport={mode!=='edit'} scrollClassName="workspace-pptx-scroll"
+      controlsTop={<>{toolbar}{operationForm}{tableEditor}
       {(data||draftSlideAddition)&&(structure.error||scene.error)&&(
         <TargetInspectionErrorBanner
           message={structure.error||scene.error||''}
@@ -693,6 +695,18 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         />
       )}
       {scene.loading&&data&&<p className="workspace-refresh muted-xs" role="status">最新の内容を読み込み中…</p>}
+      </>}
+      controlsBottom={structural.length>0||(mode==='pin'&&pinState.pinError)||(needsPreview&&!previewReady)?<>
+      {structural.length>0&&<div className="workspace-toolbar workspace-toolbar-fields" role="status">
+        {structural.map(entry=><span key={entry.key}>{entry.label}</span>)}
+        <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={editingLocked} onClick={()=>{
+          pendingNavigation.current=null;
+          const entry=structural.at(-1);if(entry&&artifact.revision!==undefined)onDraft(artifact.revision,null,entry.key)
+        }}>最後の構造変更を取消</ShellButton>
+      </div>}
+      {mode==='pin'&&pinState.pinError&&<TargetInspectionErrorBanner message={pinState.pinError} onDismiss={pinState.clearPinError}/>}
+      {needsPreview&&!previewReady&&<p className="muted-xs workspace-draft-preview-status">{currentPreview?.status==='error'||draftBackground.error?<>変更後の描画に失敗しました。<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" onClick={()=>{draftBackground.retry();setPreviewRetry(v=>v+1)}}>再試行</ShellButton></>:'変更後の描画を更新中…'}</p>}
+      </>:undefined}>
       {(!data&&!draftSlideAddition)||!size?.widthPt||!size.heightPt?(
         scene.error||structure.error?(
           <PreviewUnavailableFallback
@@ -835,14 +849,5 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           onPointerCancel={()=>{resizePointer.current=null;setResize(null)}} onLostPointerCapture={()=>{resizePointer.current=null;setResize(null)}}
           onKeyDown={e=>{const b=bounds(shape);if(!b)return;const step=e.shiftKey?10:1;const delta:Record<string,[number,number]>={ArrowRight:[step,0],ArrowLeft:[-step,0],ArrowDown:[0,step],ArrowUp:[0,-step]};if(delta[e.key]){e.preventDefault();writeBounds(shape,{...b,width:Math.min(14400,Math.max(1,b.width+delta[e.key][0])),height:Math.min(14400,Math.max(1,b.height+delta[e.key][1]))})}}}/>} 
       </div>; })()}
-      {structural.length>0&&<div className="workspace-toolbar workspace-toolbar-fields" role="status">
-        {structural.map(entry=><span key={entry.key}>{entry.label}</span>)}
-        <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={editingLocked} onClick={()=>{
-          pendingNavigation.current=null;
-          const entry=structural.at(-1);if(entry&&artifact.revision!==undefined)onDraft(artifact.revision,null,entry.key)
-        }}>最後の構造変更を取消</ShellButton>
-      </div>}
-      {mode==='pin'&&pinState.pinError&&<TargetInspectionErrorBanner message={pinState.pinError} onDismiss={pinState.clearPinError}/>}
-      {needsPreview&&!previewReady&&<p className="muted-xs workspace-draft-preview-status">{currentPreview?.status==='error'||draftBackground.error?<>変更後の描画に失敗しました。<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" onClick={()=>{draftBackground.retry();setPreviewRetry(v=>v+1)}}>再試行</ShellButton></>:'変更後の描画を更新中…'}</p>}
     </UnifiedViewerZoomShell></div>
 }

@@ -3418,12 +3418,8 @@ html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
   flex-shrink: 0;
   background: #ffffff;
   box-shadow: var(--shadow-sm);
-  width: calc(var(--page-w, 595px) * var(--page-auto-scale, 1));
-  height: calc(var(--page-h, 842px) * var(--page-auto-scale, 1));
-}
-.pdf-pages-list[data-fit-mode='manual'] .pdf-page-slot {
-  width: calc(var(--page-w, 595px) * var(--pdf-scale, 1));
-  height: calc(var(--page-h, 842px) * var(--pdf-scale, 1));
+  width: calc(var(--page-w, 595px) * var(--page-auto-scale, 1) * var(--pdf-zoom, 1));
+  height: calc(var(--page-h, 842px) * var(--page-auto-scale, 1) * var(--pdf-zoom, 1));
 }
 .pdf-page-slot canvas {
   display: block;
@@ -3435,11 +3431,8 @@ html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
   position: absolute;
   inset: 0;
   overflow: clip;
-  --pdf-text-scale: var(--page-auto-scale, 1);
+  --pdf-text-scale: calc(var(--page-auto-scale, 1) * var(--pdf-zoom, 1));
   pointer-events: none;
-}
-.pdf-pages-list[data-fit-mode='manual'] .pdf-page-text-viewport {
-  --pdf-text-scale: var(--pdf-scale, 1);
 }
 .pdf-page-text {
   position: absolute;
@@ -5086,6 +5079,7 @@ html[data-device-class='mobile-touch'] body {
   min-height: 0;
   overflow: auto;
   touch-action: pan-x pan-y;
+  overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
 }
 

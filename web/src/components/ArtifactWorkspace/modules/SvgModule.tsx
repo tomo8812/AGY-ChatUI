@@ -503,12 +503,16 @@ export function SvgModule({
       />
     );
 
+  const spatialPreview = mode === 'pin' || (mode === 'view' && !showSource);
   return (
-    <UnifiedViewerZoomShell resetKey={`${artifact.id}:svg`} controlsTop={controlsTop}>
-      {resource.data !== null && resource.error && (
-        <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
-      )}
-      {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
+    <UnifiedViewerZoomShell resetKey={`${artifact.id}:svg:${spatialPreview ? 'image' : 'source'}`}
+      fitContentToViewport={spatialPreview && resource.data !== null}
+      controlsTop={<>{controlsTop}
+        {resource.data !== null && resource.error && (
+          <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
+        )}
+        {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
+      </>}>
       {resource.loading && <p className="muted-xs">読み込み中…</p>}
       {resource.data === null && !resource.loading && resource.error && (
         <PreviewUnavailableFallback
@@ -519,7 +523,7 @@ export function SvgModule({
         />
       )}
       {resource.data !== null && (
-        <div className={`workspace-source${mode === 'edit' ? ' split' : ''}`}>
+        <div className={spatialPreview ? 'workspace-svg-preview' : `workspace-source${mode === 'edit' ? ' split' : ''}`}>
           {mode === 'edit' && (
             <SourceEditor
               editorRef={editorRef}

@@ -64,6 +64,7 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
 
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  const [innerEl, setInnerEl] = useState<HTMLDivElement | null>(null);
 
   const [scale, setScale] = useState<number>(VIEWER_DEFAULT_SCALE);
   const scaleRef = useRef(scale);
@@ -82,7 +83,12 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
     setStageEl(el);
   }, []);
 
-  useEffect(() => {
+  const setInnerContainerRef = useCallback((el: HTMLDivElement | null) => {
+    innerRef.current = el;
+    setInnerEl(el);
+  }, []);
+
+  useLayoutEffect(() => {
     iframeGestureBasisRef.current = null;
     mermaidScrollPosition.current = { left: 0, top: 0 };
     setScale(VIEWER_DEFAULT_SCALE);
@@ -120,8 +126,8 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
     const inner = innerRef.current;
     if (!inner || surfaceHidden) return;
     const measure = () => {
-      const nextW = Math.max(0, Math.ceil(inner.offsetWidth));
-      const nextH = Math.max(0, Math.ceil(inner.offsetHeight));
+      const nextW = Math.max(0, inner.offsetWidth, inner.scrollWidth);
+      const nextH = Math.max(0, inner.offsetHeight, inner.scrollHeight);
       setContentSize((prev) =>
         prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
       );
@@ -150,8 +156,8 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
     iframeGestureBasisRef.current = null;
   }, []);
 
-  const isDefault = Math.abs(scale - VIEWER_DEFAULT_SCALE) < 0.005;
-  const isZoomedIn = scale > VIEWER_DEFAULT_SCALE + 0.01;
+  const isDefault = scale === VIEWER_DEFAULT_SCALE;
+  const isZoomedIn = scale > VIEWER_DEFAULT_SCALE;
   useLayoutEffect(()=>{
     if(fitContentToViewport && isDefault)scrollRef.current?.scrollTo({left:0,top:0});
   },[fitContentToViewport,isDefault,containerSize.width,containerSize.height]);
@@ -164,7 +170,9 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
   } = useUnifiedViewerZoom({
     scrollEl,
     stageEl,
-    anchorEl: stageEl,
+    // The exact content box owns focal coordinates. The outer stage can
+    // include blank viewport space or a scroll tail, never part of the file.
+    anchorEl: innerEl,
     committedScale: scale,
     minScale: VIEWER_DEFAULT_SCALE,
     maxScale: VIEWER_MAX_SCALE,
@@ -231,8 +239,8 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
         return;
       }
 
-      if (data.kind === 'pinch-end') {
-        handleExternalPinch('end');
+      if (data.kind === 'pinch-end' || data.kind === 'pinch-cancel') {
+        handleExternalPinch(data.kind === 'pinch-end' ? 'end' : 'cancel');
         iframeGestureBasisRef.current = null;
       }
     };
@@ -244,37 +252,33 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
     };
   }, [fillViewportHeight, handleExternalWheel, handleExternalPinch]);
 
-  const baseW = containerSize.width > 0 ? containerSize.width : Math.max(0, contentSize.width);
-  const baseH = fitContentToViewport && containerSize.height > 0 ? containerSize.height :
-    contentSize.height > 0
-      ? contentSize.height
-      : fillViewportHeight
-        ? Math.max(320, containerSize.height)
-        : 0;
+  const viewportContent = fillViewportHeight || fitContentToViewport;
+  const viewportWidth = containerSize.width || contentSize.width;
+  const viewportHeight = containerSize.height || contentSize.height;
+  const baseW = viewportContent ? viewportWidth : Math.max(viewportWidth, contentSize.width);
+  const baseH = viewportContent ? viewportHeight : contentSize.height;
 
-  // When scaled (especially scale < 1), give the stage exact scaled pixel dimensions with
-  // overflow: hidden and NO minWidth: 100%, so:
-  // 1. Untransformed inner layout boxes never leave phantom scroll range when shrunk.
-  // 2. stage.getBoundingClientRect() matches the exact visual content rect for focal anchoring.
+  // A single unscaled layout box inside a correctly sized scroll stage.
+  // Viewport-sized media/iframes use the viewport rather than feeding their
+  // transformed stage height back into the next measurement.
   const sizerStyle: React.CSSProperties =
     !isDefault && baseW > 0 && baseH > 0
       ? {
           width: `${Math.max(1, Math.ceil(baseW * scale))}px`,
           height: `${Math.max(1, Math.ceil(baseH * scale))}px`,
           overflow: 'hidden',
-          margin: scale < 1 ? '0 auto' : undefined,
         }
       : {
           width: '100%',
           minHeight: '100%',
-          height: fillViewportHeight || fitContentToViewport ? '100%' : undefined,
+          height: viewportContent ? '100%' : undefined,
         };
 
   const innerStyle: React.CSSProperties = {
-    width: !isDefault && baseW > 0 ? `${baseW}px` : '100%',
-    height: fitContentToViewport && isDefault ? '100%' :
-      fillViewportHeight || fitContentToViewport ? (containerSize.height > 0 ? `${containerSize.height}px` : '100%') : undefined,
-    minHeight: fillViewportHeight && !fitContentToViewport ? '100%' : undefined,
+    width: !isDefault && viewportWidth > 0 ? `${viewportWidth}px` : '100%',
+    height: viewportContent
+      ? isDefault ? '100%' : viewportHeight > 0 ? `${viewportHeight}px` : '100%'
+      : undefined,
     transform: isDefault ? undefined : `scale(${scale})`,
     transformOrigin: '0 0',
   };
@@ -306,9 +310,10 @@ export const UnifiedViewerZoomShell: React.FC<UnifiedViewerZoomShellProps> = ({
         data-zoom-scale={Math.round(scale * 100)}
         data-fit-mode={isDefault ? 'auto' : 'manual'}
         data-fit-content={fitContentToViewport||undefined}
+        data-fill-viewport={fillViewportHeight||undefined}
       >
         <div ref={setStageContainerRef} className="viewer-zoom-stage" style={sizerStyle}>
-          <div ref={innerRef} className="viewer-zoom-content-inner" style={innerStyle}>
+          <div ref={setInnerContainerRef} className="viewer-zoom-content-inner" style={innerStyle}>
             {children}
           </div>
         </div>

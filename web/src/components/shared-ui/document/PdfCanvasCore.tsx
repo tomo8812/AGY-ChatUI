@@ -4,7 +4,8 @@ import type * as PdfJsTypes from 'pdfjs-dist';
 import {PdfNavigationPanel} from './PdfNavigationPanel';
 import {PreviewUnavailableFallback,SpatialPinOverlay,buildPinMarkPresentation,type NormalizedArea} from '../pin';
 import {useUnifiedViewerZoom,type ZoomAnchorAdapter} from '../../../hooks/useUnifiedViewerZoom';
-import {computePdfAutoFitScale,findActivePdfPage,PDF_MANUAL_MAX_SCALE,PDF_MANUAL_MIN_SCALE} from '../../../utils/pdfFit';
+import {computePdfAutoFitScale,findActivePdfPage} from '../../../utils/pdfFit';
+import {VIEWER_DEFAULT_SCALE,VIEWER_MAX_SCALE} from '../../../utils/contentZoom';
 import {closeBitmapIfOwned,commitPdfBitmapToCanvas,computeBoundedPdfDpr,isPdfRenderCancelledError,MAX_PDF_CONCURRENT_RENDERS,MAX_TOTAL_PDF_CANVAS_PIXELS,PdfRenderJobTracker,selectPdfCanvasesToRelease} from '../../../utils/pdfRenderBudget';
 import {pdfBytesCache,pdfPageBitmapCache} from '../../../utils/viewerCache';
 import {sha256Hex} from '../../../utils/sha256';
@@ -181,7 +182,7 @@ interface PdfPageSlotProps {
 /**
  * Pure structural slot for a single PDF page.
  * Sizing is driven by CSS custom properties (`--page-w`, `--page-h`, `--page-auto-scale`,
- * and parent `--pdf-scale`), so zooming NEVER re-renders any `PdfPageSlot` or mutates
+ * and parent `--pdf-zoom`), so zooming NEVER re-renders any `PdfPageSlot` or mutates
  * per-page inline styles.
  */
 const PdfPageSlot: React.FC<PdfPageSlotProps> = React.memo(
@@ -317,8 +318,10 @@ export const PdfCanvasViewer: React.FC<{
   const [pdfDoc, setPdfDoc] = useState<PdfJsTypes.PDFDocumentProxy | null>(null);
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(0);
-  const [fitMode, setFitMode] = useState<'auto' | 'manual'>('auto');
-  const [manualScale, setManualScale] = useState(1.0);
+  // PDF uses the same 100% = fit zoom factor as other viewers. Each page
+  // retains its own base fit scale, including mixed portrait/landscape files.
+  const [zoom, setZoom] = useState(VIEWER_DEFAULT_SCALE);
+  const fitMode = zoom === VIEWER_DEFAULT_SCALE ? 'auto' : 'manual';
   const [pageSizes, setPageSizes] = useState<Array<PdfPageSize | null>>([]);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [error, setError] = useState<string | null>(null);
@@ -397,8 +400,7 @@ export const PdfCanvasViewer: React.FC<{
     setNumPages(0);
     if (!sameDocument) {
       setPageNum(1);
-      setFitMode('auto');
-      setManualScale(1.0);
+      setZoom(VIEWER_DEFAULT_SCALE);
       setNavTab('pages');
       setNavSearchQuery('');
       setNavSearchCommitted(false);
@@ -547,7 +549,7 @@ export const PdfCanvasViewer: React.FC<{
 
   const fallbackPageSize = pageSizes[0] ?? DEFAULT_PDF_PAGE_SIZE;
 
-  // Auto-fit geometry depends ONLY on pageSizes & containerSize (NOT on manualScale!)
+  // Auto-fit geometry depends ONLY on pageSizes & containerSize (NOT on zoom!)
   const pageBaseSpecs = useMemo(() => {
     return Array.from({ length: numPages }, (_, idx) => {
       const p = idx + 1;
@@ -562,10 +564,6 @@ export const PdfCanvasViewer: React.FC<{
     });
   }, [numPages, pageSizes, fallbackPageSize, containerSize]);
 
-  const activeSpec = pageBaseSpecs[Math.max(0, Math.min(pageBaseSpecs.length - 1, pageNum - 1))];
-  const currentAutoScale = activeSpec?.autoScale ?? computePdfAutoFitScale(pageSizes[0] ?? null, containerSize);
-  const committedScale = fitMode === 'auto' ? currentAutoScale : manualScale;
-  const manualMinScale = currentAutoScale;
   const readyToRender =
     Boolean(pdfDoc) &&
     (fitMode !== 'auto' || (pageSizes[0] !== null && containerSize.width > 0 && containerSize.height > 0));
@@ -668,8 +666,7 @@ export const PdfCanvasViewer: React.FC<{
     const tracker = jobTrackerRef.current;
 
     const getTargetScaleForPage = (p: number): number => {
-      if (fitMode === 'manual') return manualScale;
-      return pageBaseSpecs[p - 1]?.autoScale ?? currentAutoScale;
+      return (pageBaseSpecs[p - 1]?.autoScale ?? 1) * zoom;
     };
 
     const enforceCanvasMemoryBudget = () => {
@@ -869,7 +866,7 @@ export const PdfCanvasViewer: React.FC<{
       disposed = true;
       tracker.cancelAll();
     };
-  }, [readyToRender, pdfDoc, url, numPages, fitMode, manualScale, pageBaseSpecs]);
+  }, [readyToRender, pdfDoc, url, numPages, zoom, pageBaseSpecs]);
 
   useEffect(() => {
     return () => {
@@ -1081,21 +1078,16 @@ export const PdfCanvasViewer: React.FC<{
     [numPages, findNearestCandidatePages]
   );
 
-  const handleCommitScale = useCallback((nextScale: number) => {
-    setFitMode(nextScale<=currentAutoScale+0.001?'auto':'manual');
-    setManualScale(nextScale);
-  }, [currentAutoScale]);
-
   const { isPanning } = useUnifiedViewerZoom({
     scrollEl,
     stageEl: pagesListEl,
     anchorAdapter: pdfAnchorAdapter,
-    committedScale,
-    minScale: manualMinScale,
-    maxScale: PDF_MANUAL_MAX_SCALE,
+    committedScale: zoom,
+    minScale: VIEWER_DEFAULT_SCALE,
+    maxScale: VIEWER_MAX_SCALE,
     enableDragPan: true,
     dragPanMode: 'modifier-or-surface',
-    onCommitScale: handleCommitScale,
+    onCommitScale: setZoom,
     onGestureStart: handleGestureStart,
     onGestureEnd: handleGestureEnd,
     onPanStart: cancelProgrammaticScrollLock,
@@ -1151,7 +1143,7 @@ export const PdfCanvasViewer: React.FC<{
     );
   }
 
-  const isManuallyZoomed = fitMode === 'manual' && committedScale > currentAutoScale + 0.01;
+  const isManuallyZoomed = zoom > VIEWER_DEFAULT_SCALE;
 
   return (
     <div className="pdf-viewer-wrap">
@@ -1194,7 +1186,7 @@ export const PdfCanvasViewer: React.FC<{
         ref={setScrollContainerRef}
         className={`pdf-canvas-scroll content-zoom-surface${isManuallyZoomed ? ' is-pannable' : ''}${isPanning ? ' is-panning' : ''}`}
         data-viewer-zoom-surface="true"
-        data-zoom-scale={Math.round(committedScale * 100)}
+        data-zoom-scale={Math.round(zoom * 100)}
         data-fit-mode={fitMode}
         onScroll={handleScroll}
         tabIndex={0}
@@ -1208,7 +1200,7 @@ export const PdfCanvasViewer: React.FC<{
           ref={setPagesListContainerRef}
           className="pdf-pages-list"
           data-fit-mode={fitMode}
-          style={{ '--pdf-scale': String(manualScale) } as React.CSSProperties}
+          style={{ '--pdf-zoom': String(zoom) } as React.CSSProperties}
         >
           {pdfDoc &&
             pageBaseSpecs.map((spec) => (

@@ -1,8 +1,5 @@
-import {pinch} from '../viewer/pages.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  captureRelativeFocalPoint,
-  clampZoomScale,
   computeFocalScrollDelta,
   computePinchScale,
   computeTouchPinchGeometry,
@@ -28,8 +25,6 @@ export interface UseUnifiedViewerZoomOptions<TAnchor = unknown> {
   anchorEl?: HTMLElement | null;
   /** Optional viewer-specific anchor adapter (e.g. PDF page-level focal anchoring) */
   anchorAdapter?: ZoomAnchorAdapter<TAnchor>;
-  /** Optional scale readout element updated directly via DOM during gestures (0 React renders) */
-  scaleBadgeEl?: HTMLElement | null;
   /** Committed scale currently rendered in React */
   committedScale: number;
   /** Minimum allowed scale */
@@ -48,7 +43,7 @@ export interface UseUnifiedViewerZoomOptions<TAnchor = unknown> {
   wheelSensitivity?: number;
   /** Delay (ms) after the last wheel event before committing high-res layout/render */
   wheelCommitDelayMs?: number;
-  /** Called ONCE when a gesture ends (or on discrete step) to commit the final scale */
+  /** Called once when a gesture ends to commit the final scale */
   onCommitScale: (nextScale: number) => void;
   /** Optional callback when a zoom gesture starts */
   onGestureStart?: () => void;
@@ -63,19 +58,11 @@ export interface UseUnifiedViewerZoomOptions<TAnchor = unknown> {
 export interface UseUnifiedViewerZoomResult {
   isPanning: boolean;
   isSpacePanReady: boolean;
-  /** Capture a focal point and commit a discrete scale change immediately (e.g. +/- buttons or double-click) */
-  commitDiscreteScale: (
-    nextScaleOrUpdater: number | ((currentScale: number) => number),
-    clientX?: number,
-    clientY?: number
-  ) => void;
-  /** Cancel any in-flight preview gesture and clear transforms immediately (e.g. before resetToFit) */
-  cancelActiveGesture: () => void;
   /** Feed a wheel zoom event forwarded from a sandboxed iframe into the same 3-phase zoom engine */
   handleExternalWheel: (deltaY: number, deltaMode: number, clientX: number, clientY: number) => void;
   /** Feed a pinch gesture event forwarded from a sandboxed iframe into the same 3-phase zoom engine */
   handleExternalPinch: (
-    kind: 'start' | 'move' | 'end',
+    kind: 'start' | 'move' | 'end' | 'cancel',
     distance?: number,
     clientX?: number,
     clientY?: number
@@ -83,6 +70,10 @@ export interface UseUnifiedViewerZoomResult {
 }
 
 interface ActiveGestureState<TAnchor = unknown> {
+  kind: 'wheel' | 'touch' | 'safari';
+  pinchStartDistance: number;
+  enlarged: boolean;
+  dismiss: boolean;
   baseScale: number;
   liveScale: number;
   scrollRectLeft: number;
@@ -140,7 +131,6 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
   stageEl,
   anchorEl = null,
   anchorAdapter,
-  scaleBadgeEl = null,
   committedScale,
   minScale,
   maxScale,
@@ -169,7 +159,6 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
     stageEl,
     anchorEl,
     anchorAdapter,
-    scaleBadgeEl,
     committedScale,
     minScale,
     maxScale,
@@ -185,7 +174,6 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
     stageEl,
     anchorEl,
     anchorAdapter,
-    scaleBadgeEl,
     committedScale,
     minScale,
     maxScale,
@@ -198,7 +186,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
   };
 
   const clearTimersAndPreview = useCallback(() => {
-    const { scrollEl: sc, stageEl: st, scaleBadgeEl: badge, committedScale: curScale } = latestRef.current;
+    const { scrollEl: sc, stageEl: st, committedScale: curScale } = latestRef.current;
     if (rafIdRef.current !== null) {
       window.cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
@@ -214,9 +202,6 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
     if (sc) {
       delete sc.dataset.zoomInteracting;
       sc.dataset.zoomScale = String(Math.round(curScale * 100));
-    }
-    if (badge) {
-      badge.textContent = `${Math.round(curScale * 100)}%`;
     }
   }, []);
 
@@ -259,6 +244,20 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
     return () => ro.disconnect();
   }, [scrollEl, cancelActiveGesture]);
 
+  const restoreFocalAnchor = useCallback((pending: PendingFocalAnchor<TAnchor>) => {
+    const {scrollEl: sc, stageEl: st, anchorEl: aEl, anchorAdapter: adapter} = latestRef.current;
+    if (!sc) return;
+    if (pending.kind === 'custom') {
+      adapter?.restore(pending.anchor, pending.clientX, pending.clientY);
+      return;
+    }
+    const target = aEl ?? st;
+    if (!target) return;
+    const {deltaX, deltaY} = computeFocalScrollDelta(target.getBoundingClientRect(), pending.focal);
+    if (Math.abs(deltaX) > 0.5) sc.scrollLeft = Math.max(0, sc.scrollLeft + deltaX);
+    if (Math.abs(deltaY) > 0.5) sc.scrollTop = Math.max(0, sc.scrollTop + deltaY);
+  }, []);
+
   // After React commits `committedScale`, clear preview transform, abort any stale
   // in-flight gesture (e.g. external scale change), and synchronously restore the exact focal anchor.
   useLayoutEffect(() => {
@@ -284,93 +283,19 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
       delete sc.dataset.zoomInteracting;
       sc.dataset.zoomScale = String(Math.round(committedScale * 100));
     }
-    if (scaleBadgeEl) {
-      scaleBadgeEl.textContent = `${Math.round(committedScale * 100)}%`;
-    }
 
     const pending = pendingAnchorRef.current;
     if (pending && sc) {
       pendingAnchorRef.current = null;
-      if (pending.kind === 'custom') {
-        latestRef.current.anchorAdapter?.restore(pending.anchor, pending.clientX, pending.clientY);
-      } else {
-        const targetEl = anchorEl ?? st;
-        if (targetEl) {
-          const { deltaX, deltaY } = computeFocalScrollDelta(targetEl.getBoundingClientRect(), pending.focal);
-          if (Math.abs(deltaX) > 0.5) {
-            sc.scrollLeft = Math.max(0, sc.scrollLeft + deltaX);
-          }
-          if (Math.abs(deltaY) > 0.5) {
-            sc.scrollTop = Math.max(0, sc.scrollTop + deltaY);
-          }
-        }
-      }
+      restoreFocalAnchor(pending);
     }
 
     notifyGestureEndedIfActive();
-  }, [committedScale, scrollEl, stageEl, anchorEl, scaleBadgeEl, notifyGestureEndedIfActive]);
-
-  const commitDiscreteScale = useCallback(
-    (
-      nextScaleOrUpdater: number | ((currentScale: number) => number),
-      clientX?: number,
-      clientY?: number
-    ) => {
-      const {
-        scrollEl: sc,
-        stageEl: st,
-        anchorEl: aEl,
-        anchorAdapter: adapter,
-        committedScale: curCommitted,
-        minScale: minS,
-        maxScale: maxS,
-        onCommitScale: commit,
-      } = latestRef.current;
-
-      const hadGesture = gestureRef.current !== null;
-      const baseScale = gestureRef.current?.liveScale ?? curCommitted;
-      if (hadGesture) {
-        gestureRef.current = null;
-        clearTimersAndPreview();
-      }
-
-      const rawNext =
-        typeof nextScaleOrUpdater === 'function' ? nextScaleOrUpdater(baseScale) : nextScaleOrUpdater;
-      const nextScale = clampZoomScale(rawNext, minS, maxS);
-
-      // No-op guard: never leave a stale pendingAnchorRef when React will skip re-render
-      if (Math.abs(nextScale - curCommitted) < 0.0005) {
-        pendingAnchorRef.current = null;
-        if (hadGesture) {
-          notifyGestureEndedIfActive();
-        }
-        return;
-      }
-
-      if (sc && st) {
-        const scRect = sc.getBoundingClientRect();
-        const cx = clientX ?? scRect.left + scRect.width / 2;
-        const cy = clientY ?? scRect.top + scRect.height / 2;
-        if (adapter) {
-          const captured = adapter.capture(cx, cy);
-          pendingAnchorRef.current = captured !== null ? { kind: 'custom', anchor: captured, clientX: cx, clientY: cy } : null;
-        } else {
-          const targetEl = aEl ?? st;
-          const focal = captureRelativeFocalPoint(targetEl.getBoundingClientRect(), cx, cy);
-          pendingAnchorRef.current = focal ? { kind: 'relative', focal } : null;
-        }
-      } else {
-        pendingAnchorRef.current = null;
-      }
-
-      commit(nextScale);
-    },
-    [clearTimersAndPreview, notifyGestureEndedIfActive]
-  );
+  }, [committedScale, scrollEl, stageEl, anchorEl, notifyGestureEndedIfActive, restoreFocalAnchor]);
 
   const externalHandlersRef = useRef<{
     wheel: (deltaY: number, deltaMode: number, clientX: number, clientY: number) => void;
-    pinch: (kind: 'start' | 'move' | 'end', distance?: number, clientX?: number, clientY?: number) => void;
+    pinch: (kind: 'start' | 'move' | 'end' | 'cancel', distance?: number, clientX?: number, clientY?: number) => void;
   }>({
     wheel: () => {},
     pinch: () => {},
@@ -380,11 +305,8 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
   useEffect(() => {
     if (!scrollEl) return;
 
-    let pinchStartDistance = 0;
-    let pinchStartScale = 1;
-    let pinchActive = false, dismiss = false, enlarged = false;
-
-    const beginGesture = (clientX: number, clientY: number): ActiveGestureState<TAnchor> | null => {
+    const beginGesture = (kind: ActiveGestureState<TAnchor>['kind'], clientX: number, clientY: number): ActiveGestureState<TAnchor> | null => {
+      if (gestureRef.current) cancelActiveGesture();
       const {
         scrollEl: sc,
         stageEl: st,
@@ -427,6 +349,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
       st.style.willChange = 'transform';
 
       const g: ActiveGestureState<TAnchor> = {
+        kind, pinchStartDistance: 0, enlarged: false, dismiss: false,
         baseScale: curScale,
         liveScale: curScale,
         scrollRectLeft: scRect.left,
@@ -452,7 +375,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
       rafIdRef.current = window.requestAnimationFrame(() => {
         rafIdRef.current = null;
         const g = gestureRef.current;
-        const { scrollEl: sc, stageEl: st, scaleBadgeEl: badge } = latestRef.current;
+        const { scrollEl: sc, stageEl: st } = latestRef.current;
         if (!g || !sc || !st) return;
 
         const ratio = g.liveScale / Math.max(0.0001, g.baseScale);
@@ -463,9 +386,6 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
 
         const pct = Math.round(g.liveScale * 100);
         sc.dataset.zoomScale = String(pct);
-        if (badge) {
-          badge.textContent = `${pct}%`;
-        }
       });
     };
 
@@ -489,13 +409,6 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
       const { committedScale: curCommitted, onCommitScale: commit } = latestRef.current;
       const finalScale = g.liveScale;
 
-      if (Math.abs(finalScale - curCommitted) < 0.0005) {
-        pendingAnchorRef.current = null;
-        clearTimersAndPreview();
-        notifyGestureEndedIfActive();
-        return;
-      }
-
       const finalClientX = g.scrollRectLeft + g.curPointerX;
       const finalClientY = g.scrollRectTop + g.curPointerY;
 
@@ -518,8 +431,20 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
         };
       }
 
-      // Single React state commit at gesture end (useLayoutEffect will clear preview,
-      // restore focal scroll position, and call onGestureEnd)
+      if (Math.abs(finalScale - curCommitted) < 0.0005) {
+        const pending = pendingAnchorRef.current;
+        pendingAnchorRef.current = null;
+        clearTimersAndPreview();
+        // Moving both fingers at the same scale is a real pan, not a preview
+        // that should spring back. Wheel no-ops do not alter the scroll.
+        if (pending && g.kind !== 'wheel' &&
+            (g.curPointerX !== g.startPointerX || g.curPointerY !== g.startPointerY)) {
+          restoreFocalAnchor(pending);
+        }
+        notifyGestureEndedIfActive();
+        return;
+      }
+      // Single layout commit, retaining the exact captured focal point.
       commit(finalScale);
     };
 
@@ -527,8 +452,9 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
       const { minScale: minS, maxScale: maxS, wheelSensitivity: sens, wheelCommitDelayMs: delay } = latestRef.current;
 
       let g = gestureRef.current;
+      if (g && g.kind !== 'wheel') return;
       if (!g) {
-        g = beginGesture(clientX, clientY);
+        g = beginGesture('wheel', clientX, clientY);
         if (!g) return;
       }
 
@@ -547,36 +473,40 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
     };
 
     const processPinch = (
-      kind: 'start' | 'move' | 'end',
+      kind: 'start' | 'move' | 'end' | 'cancel',
       distance = 0,
       centerX = 0,
-      centerY = 0
+      centerY = 0,
+      input: 'touch' | 'safari' = 'touch'
     ) => {
-      if (kind === 'end') {
-        if (pinchActive) {
-          pinchActive = false;
-          pinchStartDistance = 0;
-          finishGesture();
-          if(dismiss) scrollEl.closest('.artifact-workspace')?.querySelector<HTMLButtonElement>('.workspace-header button[aria-label="閉じる"]')?.click();
-          dismiss=false;
-        }
-        return;
-      }
-      if (kind === 'start' || !pinchActive || pinchStartDistance <= 4) {
+      if (kind === 'start') {
         if (distance <= 4) return;
-        pinchActive = true;dismiss=false;enlarged=false;
-        pinchStartDistance = distance;
-        const g = gestureRef.current ?? beginGesture(centerX, centerY);
-        pinchStartScale = g ? g.liveScale : latestRef.current.committedScale;
+        // Safari may emit both touch and gesture events for one physical pinch.
+        // The touch sequence owns that gesture; never run both streams.
+        if (gestureRef.current?.kind === 'touch' && input === 'safari') return;
+        const g = beginGesture(input, centerX, centerY);
+        if (g) g.pinchStartDistance = distance;
         return;
       }
-      const g = gestureRef.current;
-      if (!g || distance <= 0) return;
 
+      const g = gestureRef.current;
+      if (!g || g.kind !== input) return;
+      if (kind === 'cancel') {
+        cancelActiveGesture();
+        return;
+      }
+      if (kind === 'end') {
+        const dismiss = g.dismiss;
+        finishGesture();
+        if (dismiss) scrollEl.closest('.artifact-workspace')?.querySelector<HTMLButtonElement>('.workspace-header button[aria-label="閉じる"]')?.click();
+        return;
+      }
+
+      if (distance <= 0 || g.pinchStartDistance <= 4) return;
       const { minScale: minS, maxScale: maxS } = latestRef.current;
-      const nextScale = computePinchScale(pinchStartScale, pinchStartDistance, distance, minS, maxS);
-      if(nextScale>minS*1.03)enlarged=true;
-      dismiss=!enlarged&&pinch(pinchStartScale,distance/pinchStartDistance,minS,maxS).dismiss;
+      const nextScale = computePinchScale(g.baseScale, g.pinchStartDistance, distance, minS, maxS);
+      if (nextScale > minS * 1.03) g.enlarged = true;
+      g.dismiss = !g.enlarged && g.baseScale <= minS + 0.001 && distance / g.pinchStartDistance <= 0.73;
       g.liveScale = nextScale;
       g.curPointerX = centerX - g.scrollRectLeft;
       g.curPointerY = centerY - g.scrollRectTop;
@@ -596,6 +526,11 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
     };
 
     const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length > 2) {
+        if (gestureRef.current?.kind === 'touch') cancelActiveGesture();
+        e.preventDefault();
+        return;
+      }
       if (e.touches.length === 2) {
         e.preventDefault();
         e.stopPropagation();
@@ -613,15 +548,22 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
     };
 
     const endPinch = (e: TouchEvent) => {
-      if (e.touches.length < 2) {
-        if(e.type==='touchcancel')dismiss=false;
-        processPinch('end');
-      }
+      if (gestureRef.current?.kind !== 'touch') return;
+      if (e.type === 'touchcancel') processPinch('cancel');
+      else if (e.touches.length < 2) processPinch('end');
     };
 
     const handleSafariGesture = (e: Event) => {
       e.preventDefault();
       e.stopPropagation();
+      if (gestureRef.current?.kind === 'touch') return;
+      const event = e as Event & {scale?: number; clientX?: number; clientY?: number};
+      const rect = scrollEl.getBoundingClientRect();
+      const x = Number.isFinite(event.clientX) ? event.clientX! : rect.left + rect.width / 2;
+      const y = Number.isFinite(event.clientY) ? event.clientY! : rect.top + rect.height / 2;
+      if (e.type === 'gesturestart') processPinch('start', 100, x, y, 'safari');
+      if (e.type === 'gesturechange' && Number.isFinite(event.scale)) processPinch('move', 100 * event.scale!, x, y, 'safari');
+      if (e.type === 'gestureend') processPinch('end', 0, x, y, 'safari');
     };
 
     scrollEl.addEventListener('wheel', handleWheel, { passive: false });
@@ -645,7 +587,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
       scrollEl.removeEventListener('gestureend', handleSafariGesture);
       cancelActiveGesture();
     };
-  }, [scrollEl, clearTimersAndPreview, cancelActiveGesture, notifyGestureEndedIfActive]);
+  }, [scrollEl, clearTimersAndPreview, cancelActiveGesture, notifyGestureEndedIfActive, restoreFocalAnchor]);
 
   const handleExternalWheel = useCallback(
     (deltaY: number, deltaMode: number, clientX: number, clientY: number) => {
@@ -655,7 +597,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
   );
 
   const handleExternalPinch = useCallback(
-    (kind: 'start' | 'move' | 'end', distance?: number, clientX?: number, clientY?: number) => {
+    (kind: 'start' | 'move' | 'end' | 'cancel', distance?: number, clientX?: number, clientY?: number) => {
       externalHandlersRef.current.pinch(kind, distance, clientX, clientY);
     },
     []
@@ -767,8 +709,6 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
   return {
     isPanning,
     isSpacePanReady,
-    commitDiscreteScale,
-    cancelActiveGesture,
     handleExternalWheel,
     handleExternalPinch,
   };

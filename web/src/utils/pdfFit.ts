@@ -1,5 +1,3 @@
-export const PDF_MANUAL_MIN_SCALE = 0.25;
-export const PDF_MANUAL_MAX_SCALE = 3.0;
 export const PDF_AUTO_FIT_MIN_SCALE = 0.05;
 export const PDF_AUTO_FIT_MAX_SCALE = 3.0;
 

@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import JSZip from 'jszip';
-import { buildSyntheticPdf } from './fixtures/syntheticAssets.js';
+import { buildSyntheticPdf, buildSyntheticSvg } from './fixtures/syntheticAssets.js';
 import { createTestServer, registerAndSeedAgy, seedAuthenticatedMockProfile, TestApiClient } from '../server/tests/helpers/test-harness.js';
 
 const title = 'Workspace actor acceptance';
@@ -163,6 +163,11 @@ test('[A01] page: view and download a revised slide through the chat-link Worksp
     let workspace = await open(page, name);
     await expectReadOnly(workspace);
     await expect(workspace.getByRole('img', { name: 'スライド背景' })).toBeVisible({ timeout: 45_000 });
+    await expect.poll(()=>workspace.evaluate(root=>{
+      const sc=root.querySelector<HTMLElement>('.workspace-pptx-scroll')!,slide=root.querySelector<HTMLElement>('.workspace-slide')!;
+      const r=sc.getBoundingClientRect(),i=slide.getBoundingClientRect();
+      return Math.max(Math.abs(r.x+r.width/2-i.x-i.width/2),Math.abs(r.y+r.height/2-i.y-i.height/2),sc.scrollWidth-sc.clientWidth,sc.scrollHeight-sc.clientHeight);
+    })).toBeLessThanOrEqual(2);
     const slidePart = 'ppt/slides/slide1.xml';
     const original = await JSZip.loadAsync(await app.read(name, 1));
     const xml = await original.file(slidePart)!.async('string');
@@ -412,13 +417,72 @@ test('PDF viewer preserves page navigation and gestures without zoom buttons', a
     await expect(viewer.getByRole('button',{name:'拡大',exact:true})).toHaveCount(0);
     const bounds=await surface.boundingBox();
     if(!bounds)throw Error('PDF surface missing');
+    await expect(surface).toHaveAttribute('data-zoom-scale','100');
+    const pageWidths=()=>viewer.locator('.pdf-page-slot').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().width));
+    const baseWidths=await pageWidths();
+    expect(baseWidths).toHaveLength(2);
     const before=Number(await surface.getAttribute('data-zoom-scale'));
     const center={clientX:bounds.x+bounds.width/2,clientY:bounds.y+bounds.height/2};
     await surface.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true});
     await expect.poll(async()=>Number(await surface.getAttribute('data-zoom-scale'))).toBeGreaterThan(before);
     await expect(surface).toHaveAttribute('data-fit-mode','manual');
     await expect(surface).not.toHaveAttribute('data-zoom-interacting','true');
+    const zoomedWidths=await pageWidths();
+    expect(zoomedWidths[0]/baseWidths[0]).toBeCloseTo(zoomedWidths[1]/baseWidths[1],2);
     await viewer.getByRole('button',{name:'次',exact:false}).click();
     await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+    await surface.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:2000,deltaMode:0,bubbles:true,cancelable:true});
+    await expect(surface).toHaveAttribute('data-zoom-scale','100');
+    await expect(surface).toHaveAttribute('data-fit-mode','auto');
+    await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+  }finally{await app.cleanup()}
+});
+
+test('HTML viewport zoom has no recursive layout growth; SVG fit shares the full viewer stage',async({page})=>{
+  const app=await setup([['example.html','<!doctype html><title>Viewport</title><p>Example document</p>'],['wide.svg',buildSyntheticSvg(1200,400)]]);
+  try{
+    await enter(page,app.baseUrl,true);
+    const html=await open(page,'example.html');
+    const sc=html.locator('.viewer-zoom-scroll');
+    await expect(html.locator('iframe.html-sandbox-frame')).toBeVisible({timeout:20000});
+    const frameBody=html.frameLocator('iframe.html-sandbox-frame').locator('body');
+    await expect(frameBody).toContainText('Example document');
+    const frameTouch=(type:string,span:number)=>frameBody.evaluate((body,{type,span})=>{
+      const event=new Event(type,{bubbles:true,cancelable:true});
+      Object.defineProperty(event,'touches',{value:type==='touchcancel'?[]:[
+        {identifier:1,target:body,clientX:100-span,clientY:100},
+        {identifier:2,target:body,clientX:100+span,clientY:100},
+      ]});
+      body.dispatchEvent(event);
+    },{type,span});
+    await frameTouch('touchstart',40);
+    await frameTouch('touchmove',80);
+    await expect(sc).toHaveAttribute('data-zoom-interacting','true');
+    await frameTouch('touchcancel',0);
+    await expect(sc).toHaveAttribute('data-zoom-scale','100');
+    await expect(sc).not.toHaveAttribute('data-zoom-interacting','true');
+    const rect=await sc.boundingBox();
+    if(!rect)throw Error('missing HTML viewport');
+    const center={clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2};
+    await sc.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true});
+    await expect(sc).toHaveAttribute('data-fit-mode','manual');
+    await expect(sc).not.toHaveAttribute('data-zoom-interacting','true');
+    const geometry=()=>sc.evaluate(el=>{
+      const stage=el.querySelector<HTMLElement>('.viewer-zoom-stage')!,inner=el.querySelector<HTMLElement>('.viewer-zoom-content-inner')!;
+      const zoom=Number((el as HTMLElement).dataset.zoomScale)/100;
+      return Math.max(Math.abs(inner.offsetHeight-el.clientHeight),Math.abs(stage.offsetHeight-el.clientHeight*zoom));
+    });
+    await expect.poll(geometry).toBeLessThanOrEqual(4);
+    await sc.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:2000,deltaMode:0,bubbles:true,cancelable:true});
+    await expect(sc).toHaveAttribute('data-fit-mode','auto');
+    await close(html);
+    const svg=await open(page,'wide.svg');
+    await expect(svg.locator('.workspace-image-preview')).toBeVisible();
+    await expect.poll(()=>svg.evaluate(root=>{
+      const el=root.querySelector<HTMLElement>('.viewer-zoom-scroll')!,img=root.querySelector<HTMLImageElement>('.workspace-image-preview')!;
+      const r=el.getBoundingClientRect(),i=img.getBoundingClientRect();
+      if(!img.complete||!img.naturalWidth)return Infinity;
+      return Math.max(Math.abs((r.left+r.width/2)-(i.left+i.width/2)),Math.abs((r.top+r.height/2)-(i.top+i.height/2)),el.scrollHeight-el.clientHeight,el.scrollWidth-el.clientWidth);
+    })).toBeLessThanOrEqual(2);
   }finally{await app.cleanup()}
 });

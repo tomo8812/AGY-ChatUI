@@ -129,6 +129,8 @@ function WorkspaceShellInner({
   const [target, setTarget] = useState<WorkspaceTarget | null>(null);
   const [jumpTarget, setJumpTarget] = useState<{ revisionKey: string; target: WorkspaceJump } | null>(null);
   const [comparison, setComparison] = useState<EditRequestRecord | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const requestDockRef = useRef<HTMLDivElement>(null);
   const [linkedArtifact, setLinkedArtifact] = useState<ArtifactRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [undoState, setUndoState] = useState<{ undoable: boolean; redoable: boolean } | null>(null);
@@ -367,6 +369,21 @@ function WorkspaceShellInner({
       (!selectorCapabilities.length ||
         selectorCapabilities.some((item) => item.scope === 'mcp_and_ui' && item.availability === 'supported'))
   );
+  // Reserve only a scroll tail for documents / enlarged media so the last
+  // content can be brought above the real composer. This never changes the
+  // viewer's viewport, image fit, or the size of its content stage.
+  useLayoutEffect(() => {
+    const body = bodyRef.current, dock = requestDockRef.current;
+    if (!body || !dock || inspector || !canPin) return;
+    const measure = () => body.style.setProperty('--workspace-request-cover', `${dock.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(dock);
+    return () => {
+      observer.disconnect();
+      body.style.removeProperty('--workspace-request-cover');
+    };
+  }, [canPin, inspector]);
   const changed = Boolean(draft && draft.baseRevision !== artifact.revision);
 
   const close = () => {
@@ -886,6 +903,7 @@ function WorkspaceShellInner({
           </div>
         )}
 
+        <div ref={bodyRef} className="workspace-body">
         <div className="workspace-main">
           <div className="workspace-canvas">
             <WorkspaceErrorBoundary
@@ -1115,7 +1133,7 @@ function WorkspaceShellInner({
           )}
         </div>
 
-        {canPin && <div className="request-dock" hidden={!!inspector}>
+        {canPin && <div ref={requestDockRef} className="request-dock" hidden={!!inspector}>
                 <EditRequestPanel
                   positionControl={<Button type="button" size="md" pill variant={mode==='pin'?'solid':'outline'}
                     color={mode==='pin'?'primary':'secondary'} aria-pressed={mode==='pin'}
@@ -1134,6 +1152,7 @@ function WorkspaceShellInner({
                   onWorkChange={setEditRequestWork}
                 />
         </div>}
+        </div>
         <footer className="workspace-status">
           <div className="workspace-status-identity">
             <div className="workspace-status-version">
