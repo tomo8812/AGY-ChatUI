@@ -19,7 +19,7 @@ import {
   isStaleArtifactVersion,
   notifyArtifactUpdated,
 } from '../../utils/viewerCache';
-import { ModalDialog } from '../ModalDialog';
+import { ModalDialog, type ModalDialogHandle } from '../ModalDialog';
 import { CloseIcon, DownloadIcon } from '../Icons';
 import type { DraftEntry, WorkspaceDraft, WorkspaceJump, WorkspaceMode, WorkspaceModule } from './types';
 import { newRequestId } from '../../utils/requestId';
@@ -129,6 +129,10 @@ function WorkspaceShellInner({
   const [target, setTarget] = useState<WorkspaceTarget | null>(null);
   const [jumpTarget, setJumpTarget] = useState<{ revisionKey: string; target: WorkspaceJump } | null>(null);
   const [comparison, setComparison] = useState<EditRequestRecord | null>(null);
+  const viewerDialogRef = useRef<ModalDialogHandle>(null);
+  const [requestDockHidden,setRequestDockHidden]=useState(false);
+  const canvasPointers=useRef(new Set<number>());
+  const canvasTap=useRef<{id:number;x:number;y:number;valid:boolean}|null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const requestDockRef = useRef<HTMLDivElement>(null);
   const [linkedArtifact, setLinkedArtifact] = useState<ArtifactRecord | null>(null);
@@ -374,7 +378,7 @@ function WorkspaceShellInner({
   // viewer's viewport, image fit, or the size of its content stage.
   useLayoutEffect(() => {
     const body = bodyRef.current, dock = requestDockRef.current;
-    if (!body || !dock || inspector || !canPin) return;
+    if (!body || !dock || inspector || !canPin || requestDockHidden) return;
     const measure = () => body.style.setProperty('--workspace-request-cover', `${dock.offsetHeight}px`);
     measure();
     const observer = new ResizeObserver(measure);
@@ -383,13 +387,19 @@ function WorkspaceShellInner({
       observer.disconnect();
       body.style.removeProperty('--workspace-request-cover');
     };
-  }, [canPin, inspector]);
+  }, [canPin, inspector, requestDockHidden]);
   const changed = Boolean(draft && draft.baseRevision !== artifact.revision);
 
-  const close = () => {
-    if (busy || editRequestWork.busy) return;
-    if ((!draft && !editRequestWork.dirty) || window.confirm('未保存の変更を破棄して閉じますか？')) onClose();
+  const beforeViewerClose = () => {
+    if (menu) {
+      setMenu(false);
+      menuTrigger.current?.focus({ preventScroll: true });
+      return false;
+    }
+    if (busy || editRequestWork.busy) return false;
+    return (!draft && !editRequestWork.dirty) || window.confirm('未保存の変更を破棄して閉じますか？');
   };
+  const close = () => viewerDialogRef.current?.requestClose();
 
   const onDraft = useCallback((baseRevision: number, entry: DraftEntry | null, key: string) => {
     if (busyRef.current || baseRevision !== currentArtifact.current.revision) return;
@@ -730,15 +740,8 @@ function WorkspaceShellInner({
   const Module = module.Component;
 
   return (
-    <ModalDialog label={artifact.filename} size="artifact-workspace-modal" onClose={() => {
-      // Dismiss the topmost surface first; do not close a viewer from its options.
-      if (menu) {
-        setMenu(false);
-        menuTrigger.current?.focus({ preventScroll: true });
-        return;
-      }
-      close();
-    }}>
+    <ModalDialog ref={viewerDialogRef} viewer label={artifact.filename} size="artifact-workspace-modal"
+      beforeClose={beforeViewerClose} onClose={onClose}>
       <div className="artifact-workspace" onClickCapture={(event) => {
         if (menu && event.target instanceof Node && !overflow.current?.contains(event.target)) {
           setMenu(false);
@@ -905,7 +908,26 @@ function WorkspaceShellInner({
 
         <div ref={bodyRef} className="workspace-body">
         <div className="workspace-main">
-          <div className="workspace-canvas">
+          <div className="workspace-canvas"
+            onPointerDownCapture={event=>{
+              const pointers=canvasPointers.current; pointers.add(event.pointerId);
+              if(pointers.size>1){if(canvasTap.current)canvasTap.current.valid=false;return}
+              canvasTap.current={id:event.pointerId,x:event.clientX,y:event.clientY,valid:event.isPrimary&&event.button===0};
+            }}
+            onPointerMoveCapture={event=>{
+              const tap=canvasTap.current;
+              if(tap&&Math.hypot(event.clientX-tap.x,event.clientY-tap.y)>8)tap.valid=false;
+            }}
+            onPointerUpCapture={event=>{canvasPointers.current.delete(event.pointerId)}}
+            onPointerCancelCapture={event=>{canvasPointers.current.delete(event.pointerId);if(canvasTap.current)canvasTap.current.valid=false}}
+            onClick={event=>{
+              const tap=canvasTap.current;canvasTap.current=null;
+              const selection=window.getSelection();
+              const selectedHere=!!selection?.toString()&&[selection.anchorNode,selection.focusNode].some(node=>node&&event.currentTarget.contains(node));
+              if(!tap?.valid||event.detail===0||mode!=='view'||!canPin||inspector||selectedHere)return;
+              if(event.target instanceof Element&&event.target.closest('button,a,input,textarea,select,label,[role="button"],[contenteditable],.cm-editor,video,audio,.viewer-controls-top,.viewer-controls-bottom,.workspace-toolbar,.pdf-viewer-toolbar'))return;
+              setRequestDockHidden(hidden=>!hidden);
+            }}>
             <WorkspaceErrorBoundary
               resetKey={revisionKey}
               mimeType={artifact.mimeType}
@@ -1133,9 +1155,9 @@ function WorkspaceShellInner({
           )}
         </div>
 
-        {canPin && <div ref={requestDockRef} className="request-dock" hidden={!!inspector}>
+        {canPin && <div ref={requestDockRef} className="request-dock" hidden={!!inspector||requestDockHidden}>
                 <EditRequestPanel
-                  positionControl={<Button type="button" size="md" pill variant={mode==='pin'?'solid':'outline'}
+                  positionControl={<Button type="button" size="md" pill variant="solid"
                     color={mode==='pin'?'primary':'secondary'} aria-pressed={mode==='pin'}
                     onClick={()=>{clearTarget();setMode(mode==='pin'?'view':'pin')}}>{mode==='pin'?'指定を終了':'位置指定'}</Button>}
                   artifact={artifact}
@@ -1153,7 +1175,7 @@ function WorkspaceShellInner({
                 />
         </div>}
         </div>
-        <footer className="workspace-status">
+        <footer className="workspace-status" hidden={requestDockHidden&&mode==='view'&&!busy&&!draft}>
           <div className="workspace-status-identity">
             <div className="workspace-status-version">
               <span className="workspace-status-scope">

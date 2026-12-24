@@ -39,10 +39,9 @@
 .oi-sdk .agy-reference-table .openui-table thead tr>* {border-bottom:1px solid var(--cw-border)}
 .oi-sdk .agy-reference-table .openui-table th {font-weight:600}
 .oi-sdk .agy-reference-table .openui-table td {font-weight:400}
-.oi-sdk .agy-table-edges {position:absolute;inset:0;pointer-events:none;z-index:1}
-.oi-sdk .agy-table-edges::before,.oi-sdk .agy-table-edges::after {
-  position:absolute;top:0;bottom:0;width:1px;
+.oi-sdk .agy-reference-table::before,.oi-sdk .agy-reference-table::after {
+  position:absolute;top:0;bottom:0;width:1px;pointer-events:none;z-index:1;
   background-image:linear-gradient(to bottom,transparent,var(--cw-border) 20%,var(--cw-border) 80%,transparent);
 }
-.oi-sdk .agy-table-edges[data-d-overflow-left]::before {content:"";left:0}
-.oi-sdk .agy-table-edges[data-d-overflow-right]::after {content:"";right:0}
+.oi-sdk .agy-reference-table[data-d-overflow-left]::before {content:"";left:0}
+.oi-sdk .agy-reference-table[data-d-overflow-right]::after {content:"";right:0}

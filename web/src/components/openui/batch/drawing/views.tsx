@@ -1,4 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
+import {CodeBlock as SharedCodeBlock} from "../../../ChatCodeBlock";
+import {useClipboardFeedback} from "../../../../hooks/useClipboardFeedback";
 import { resolveIcon, type IconName } from "./icons";
 import {
   extractUrlDisplayLabel,
@@ -12,30 +14,6 @@ import "./drawing.css";
 
 function mergeClassName(...parts: Array<string | undefined | false>): string {
   return parts.filter(Boolean).join(" ");
-}
-
-async function copyTextSafely(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Ignore clipboard API failure in restricted contexts
-  }
-  return false;
-}
-
-function useCopyFeedback() {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(timer.current); }; }, []);
-  return [copied, async (text:string, onCopy?: (text:string)=>void) => {
-    if (!(await copyTextSafely(text)) || !mounted.current) return;
-    onCopy?.(text); setCopied(true); clearTimeout(timer.current);
-    timer.current = setTimeout(()=>setCopied(false),1500);
-  }] as const;
 }
 
 /* ==================== Icon ==================== */
@@ -147,67 +125,12 @@ export interface CodeBlockProps
 }
 
 export function CodeBlock({
-  code,
-  children,
-  language,
-  title,
-  showLineNumbers = false,
-  wrap = false,
-  copyable = true,
-  onCopy,
-  className,
-  ...rest
-}: CodeBlockProps) {
-  const [copied, copy] = useCopyFeedback();
-  const codeText = typeof code==="string" ? code : typeof children==="string" ? children : "";
-  const lines = showLineNumbers ? codeText.split("\n") : [];
-
-  const handleCopy = () => {
-    void copy(codeText, onCopy);
-  };
-
-  return (
-    <div
-      data-agy-batch="drawing" data-d-component="code-block"
-      data-language={language || undefined}
-      data-wrap={wrap ? "" : undefined}
-      className={mergeClassName("dil-code-block", className)}
-      {...rest}
-    >
-      {title || language || copyable ? (
-        <div className="dil-code-block-header">
-          <span className="dil-code-block-meta">{title ?? language ?? "code"}</span>
-          {copyable ? (
-            <button
-              type="button"
-              className="dil-code-block-copy"
-              onClick={handleCopy}
-              aria-label="コードをコピー"
-            >
-              {copied ? "Copied" : "Copy"}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      <pre className="dil-code-block-pre">
-        <code className="dil-code-block-code" data-d-component="code">
-          {showLineNumbers
-            ? lines.map((line, index) => (
-                <span key={index} className="dil-code-line">
-                  <span className="dil-code-line-no" aria-hidden="true">
-                    {index + 1}
-                  </span>
-                  <span className="dil-code-line-text">{line}</span>
-                </span>
-              ))
-            : code !== undefined
-              ? code
-              : children}
-        </code>
-      </pre>
-    </div>
-  );
+  code,children,language,title:_title,showLineNumbers=false,wrap=false,copyable=true,onCopy,className,...rest
+}:CodeBlockProps){
+  const codeText=typeof code==="string"?code:typeof children==="string"?children:"";
+  return <SharedCodeBlock {...rest} className={className} data-agy-batch="drawing" data-d-component="code-block"
+    code={codeText} language={language??""} wrap={wrap} showLineNumbers={showLineNumbers}
+    copyable={copyable} onCopy={onCopy} preserveTrailingNewline/>;
 }
 
 /* ==================== WritingBlock ==================== */
@@ -239,7 +162,7 @@ export function WritingBlock({
   const initialText =
     defaultValue ?? (typeof children === "string" ? children : "");
   const [uncontrolledValue, setUncontrolledValue] = useState(initialText);
-  const [copied, copy] = useCopyFeedback();
+  const {copied,copy,copyFailed}=useClipboardFeedback<"writing">();
 
   const isControlled = controlledValue !== undefined;
   const [edited,setEdited] = useState(false);
@@ -247,7 +170,7 @@ export function WritingBlock({
   const textValue = isControlled ? controlledValue : edited ? uncontrolledValue : initialText;
 
   const handleCopy = () => {
-    void copy(textValue, onCopy);
+    void copy(textValue,"writing",onCopy);
   };
 
   return (
@@ -263,7 +186,7 @@ export function WritingBlock({
           {copyable ? (
             <button
               type="button"
-              className="dil-code-block-copy"
+              className="dil-writing-block-copy"
               onClick={handleCopy}
               aria-label="本文をコピー"
             >
@@ -273,6 +196,7 @@ export function WritingBlock({
         </div>
       ) : null}
 
+      {copyFailed&&<div role="alert" className="muted-xs">クリップボードにコピーできませんでした。</div>}
       <div className="dil-writing-block-body">
         {editable ? (
           <textarea

@@ -112,21 +112,21 @@
   accent-color: var(--control-active-fill);
 }
 
-:root :is(.btn-primary,.sidebar-new-chat-pill,.send-btn) {
+:root :is(.btn-primary,.sidebar-new-chat-pill,.send-btn):not(.chat-action) {
   background-color: var(--accent);
   color: var(--on-accent);
 }
 
-:root[data-theme='dark'] :is(.btn-primary,.sidebar-new-chat-pill,.send-btn) {
+:root[data-theme='dark'] :is(.btn-primary,.sidebar-new-chat-pill,.send-btn):not(.chat-action) {
   background-color: var(--accent);
   color: var(--on-accent);
 }
 
-:root :is(.btn-primary,.sidebar-new-chat-pill,.send-btn):hover:not(:disabled) {
+:root :is(.btn-primary,.sidebar-new-chat-pill,.send-btn):not(.chat-action):hover:not(:disabled) {
   background-color: var(--accent-hover);
 }
 
-:root :is(.icon-btn,.icon-btn-sm,.circle-icon-btn,.btn,.chip-btn,.chat-item-main,.send-btn,.stop-btn,.md-link,.md-inline-img.clickable,.sidebar-new-chat-pill):focus-visible {
+:root :is(.icon-btn,.icon-btn-sm,.circle-icon-btn,.btn,.chip-btn,.chat-item-main,.send-btn,.stop-btn,.md-link,.md-inline-img.clickable,.sidebar-new-chat-pill):not(.chat-action):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -157,7 +157,6 @@
 :root .composer-box,
 :root[data-theme='dark'] .composer-box {
   border-color: var(--field-border);
-  border-radius: 20px;
   box-shadow: var(--shadow-sm);
 }
 
@@ -228,7 +227,7 @@
 }
 
 @media (forced-colors: active) {
-  :root :is(.icon-btn,.icon-btn-sm,.circle-icon-btn,.btn,.chip-btn,.chat-item-main,.send-btn,.stop-btn,.md-link,.md-inline-img.clickable,.sidebar-new-chat-pill):focus-visible,
+  :root :is(.icon-btn,.icon-btn-sm,.circle-icon-btn,.btn,.chip-btn,.chat-item-main,.send-btn,.stop-btn,.md-link,.md-inline-img.clickable,.sidebar-new-chat-pill):not(.chat-action):focus-visible,
   :root .rich-document :is(button,input,select,textarea,summary,[tabindex]):focus-visible {
     outline-color: Highlight;
   }

@@ -11,31 +11,7 @@
   max-width: 100%;
 }
 
-/* CodeBlock */
-.dil-code-block[data-d-component="code-block"] {
-  width: 100%;
-  border: 1px solid var(--color-border,var(--border));
-  border-radius: var(--dil-radius-lg, 12px);
-  background-color: var(--color-background-code,var(--code-bg));
-  color: var(--color-text-prose,var(--text-primary,inherit));
-  overflow: hidden;
-}
-
-.dil-code-block-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--color-border-subtle,var(--border-subtle));
-  font-size: 0.75rem;
-  color: var(--color-text-secondary,var(--text-secondary));
-}
-
-.dil-code-block-meta {
-  font-weight: 500;
-}
-
-.dil-code-block-copy {
+.dil-writing-block-copy {
   padding: 2px 8px;
   border: 1px solid var(--color-border,var(--border));
   border-radius: var(--dil-radius-sm, 6px);
@@ -46,43 +22,9 @@
   cursor: pointer;
 }
 
-.dil-code-block-copy:hover {
+.dil-writing-block-copy:hover {
   color: var(--color-text-primary);
   background-color: var(--color-background-secondary-soft-alpha);
-}
-
-.dil-code-block-pre {
-  margin: 0;
-  padding: 12px 14px;
-  overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.8125rem;
-  line-height: 1.55;
-}
-
-.dil-code-block[data-wrap] .dil-code-block-pre {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.dil-code-block-code {
-  font-family: inherit;
-}
-
-.dil-code-line {
-  display: flex;
-  gap: 12px;
-}
-
-.dil-code-line-no {
-  min-width: 2ch;
-  text-align: right;
-  color: var(--color-text-tertiary);
-  user-select: none;
-}
-
-.dil-code-line-text {
-  flex: 1 1 auto;
 }
 
 /* WritingBlock */

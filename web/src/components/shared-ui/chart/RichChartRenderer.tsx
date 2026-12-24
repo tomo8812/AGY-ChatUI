@@ -1,4 +1,4 @@
-import {V1Action} from '../V1MobileChrome';
+import {V1Action} from '../V1Controls';
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { extent, sum } from 'd3-array';
 import { scaleLinear, scaleBand } from 'd3-scale';

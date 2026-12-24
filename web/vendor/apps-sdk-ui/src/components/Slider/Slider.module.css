@@ -153,7 +153,15 @@
 }.SliderContainer {
   position: relative;
   width: 100%;
-}.MarksContainer {
+}
+/* Compact presentation is defined by the actual named Slider slots, rather
+   than an external parent guessing the component's child order. */
+.SliderWrap[data-compact]{position:relative;min-width:0}
+.SliderWrap[data-compact] .SliderLabel{position:absolute;inset-inline-end:0;inset-block-end:100%;margin:0;z-index:2;opacity:0;pointer-events:none}
+.SliderWrap[data-compact]:is(:hover,:focus-within) .SliderLabel{opacity:1;pointer-events:auto;background:var(--color-background-elevated);border-radius:6px}
+.SliderWrap[data-compact] .SliderContainer{height:24px;display:flex;align-items:center}
+.SliderWrap[data-compact] .Slider{padding-bottom:0}
+.MarksContainer {
   position: relative;
   width: 100%;
   margin-top: 4px;
@@ -327,7 +335,15 @@
 }.SliderContainer {
   position: relative;
   width: 100%;
-}.MarksContainer {
+}
+/* Compact presentation is defined by the actual named Slider slots, rather
+   than an external parent guessing the component's child order. */
+.SliderWrap[data-compact]{position:relative;min-width:0}
+.SliderWrap[data-compact] .SliderLabel{position:absolute;inset-inline-end:0;inset-block-end:100%;margin:0;z-index:2;opacity:0;pointer-events:none}
+.SliderWrap[data-compact]:is(:hover,:focus-within) .SliderLabel{opacity:1;pointer-events:auto;background:var(--color-background-elevated);border-radius:6px}
+.SliderWrap[data-compact] .SliderContainer{height:24px;display:flex;align-items:center}
+.SliderWrap[data-compact] .Slider{padding-bottom:0}
+.MarksContainer {
   position: relative;
   width: 100%;
   margin-top: 4px;
@@ -343,5 +359,88 @@
   word-wrap: break-word;
 }
 }
+
+}
+
+@scope (body) { @layer components {
+
+.DetentTray {
+  --detent-inset:36px;
+  --detent-thumb:40px;
+  --detent-inner:48px;
+  --detent-snap:140ms cubic-bezier(.18,.8,.3,1);
+  --slider-duration:140ms; --cubic-move:cubic-bezier(.18,.8,.3,1);
+  width:100%; min-width:0; height:calc(2 * var(--detent-inset));
+  flex-shrink:0; position:relative; border-radius:999px;
+  background:var(--reasoning-tray); box-shadow:inset 0 0 0 var(--hairline) var(--color-border);
+  touch-action:none; cursor:pointer;
+}
+.DetentTray[data-tracking] { --detent-snap:0s; --slider-duration:0ms; }
+.DetentTray:has([role="slider"]:focus-visible) { outline:2px solid var(--color-ring); outline-offset:5px; }
+.DetentTray .DetentSlider {
+  height:100%; width:calc(100% - 2 * var(--detent-inset) + var(--detent-thumb));
+  margin-inline:auto; padding:0; touch-action:none;
+}
+.DetentTray .DetentTrack { height:var(--detent-inner); background:transparent; pointer-events:none; }
+.DetentTray .DetentRange {
+  width:calc(var(--detent-inner) + (100% - var(--detent-thumb)) * var(--detent-position));
+  margin-inline-start:calc((var(--detent-thumb) - var(--detent-inner)) / 2);
+  border-radius:999px; background:var(--reasoning-accent); transition:width var(--detent-snap);
+}
+.DetentTray .DetentThumb {
+  width:var(--detent-thumb); height:var(--detent-thumb); background:var(--white);
+  border:0; outline:none; box-shadow:0 1px 5px rgb(0 0 0 / .09); transition:transform .15s ease;
+}
+.DetentTray[data-tracking] .DetentThumb { transform:scale(1.06); cursor:grabbing; }
+.DetentMarks {
+  position:absolute; inset:0 calc(var(--detent-thumb) / 2 - 6px);
+  display:flex; align-items:center; justify-content:space-between; pointer-events:none;
+}
+.DetentMarks span { width:12px; height:12px; border-radius:50%; background:var(--reasoning-dot); }
+.DetentMarks span[data-filled] { background:rgb(255 255 255 / .2); }
+@media (max-width:350px) { .DetentTray { --detent-inset:30px; --detent-thumb:34px; --detent-inner:42px; } }
+@media (prefers-reduced-motion:reduce) { .DetentTray { --detent-snap:0s; --slider-duration:0ms; } .DetentTray .DetentThumb { transition:none; } }
+@media (forced-colors:active) { .DetentTray .DetentRange,.DetentMarks span { background:Highlight; } .DetentTray .DetentThumb { background:HighlightText; border:2px solid ButtonText; } }
+
+}}
+@scope (:global(.oi-sdk)) {
+
+.DetentTray {
+  --detent-inset:36px;
+  --detent-thumb:40px;
+  --detent-inner:48px;
+  --detent-snap:140ms cubic-bezier(.18,.8,.3,1);
+  --slider-duration:140ms; --cubic-move:cubic-bezier(.18,.8,.3,1);
+  width:100%; min-width:0; height:calc(2 * var(--detent-inset));
+  flex-shrink:0; position:relative; border-radius:999px;
+  background:var(--reasoning-tray); box-shadow:inset 0 0 0 var(--hairline) var(--color-border);
+  touch-action:none; cursor:pointer;
+}
+.DetentTray[data-tracking] { --detent-snap:0s; --slider-duration:0ms; }
+.DetentTray:has([role="slider"]:focus-visible) { outline:2px solid var(--color-ring); outline-offset:5px; }
+.DetentTray .DetentSlider {
+  height:100%; width:calc(100% - 2 * var(--detent-inset) + var(--detent-thumb));
+  margin-inline:auto; padding:0; touch-action:none;
+}
+.DetentTray .DetentTrack { height:var(--detent-inner); background:transparent; pointer-events:none; }
+.DetentTray .DetentRange {
+  width:calc(var(--detent-inner) + (100% - var(--detent-thumb)) * var(--detent-position));
+  margin-inline-start:calc((var(--detent-thumb) - var(--detent-inner)) / 2);
+  border-radius:999px; background:var(--reasoning-accent); transition:width var(--detent-snap);
+}
+.DetentTray .DetentThumb {
+  width:var(--detent-thumb); height:var(--detent-thumb); background:var(--white);
+  border:0; outline:none; box-shadow:0 1px 5px rgb(0 0 0 / .09); transition:transform .15s ease;
+}
+.DetentTray[data-tracking] .DetentThumb { transform:scale(1.06); cursor:grabbing; }
+.DetentMarks {
+  position:absolute; inset:0 calc(var(--detent-thumb) / 2 - 6px);
+  display:flex; align-items:center; justify-content:space-between; pointer-events:none;
+}
+.DetentMarks span { width:12px; height:12px; border-radius:50%; background:var(--reasoning-dot); }
+.DetentMarks span[data-filled] { background:rgb(255 255 255 / .2); }
+@media (max-width:350px) { .DetentTray { --detent-inset:30px; --detent-thumb:34px; --detent-inner:42px; } }
+@media (prefers-reduced-motion:reduce) { .DetentTray { --detent-snap:0s; --slider-duration:0ms; } .DetentTray .DetentThumb { transition:none; } }
+@media (forced-colors:active) { .DetentTray .DetentRange,.DetentMarks span { background:Highlight; } .DetentTray .DetentThumb { background:HighlightText; border:2px solid ButtonText; } }
 
 }

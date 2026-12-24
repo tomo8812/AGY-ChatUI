@@ -121,13 +121,13 @@ body .header-bar :is(.circle-icon-btn, .pill-btn) {
   background: var(--bg-surface);
   border-color: var(--border);
 }
-:root body .composer-dock .composer-box {
+:root body .composer-box {
   color: var(--text-primary);
   background: var(--bg-surface);
   border-color: var(--border-strong);
   box-shadow: var(--shadow-sm);
 }
-:root body .composer-dock .composer-box:focus-within {
+:root body .composer-box:focus-within {
   border-color: var(--field-border);
   box-shadow: var(--shadow-200);
 }
@@ -147,16 +147,7 @@ body .header-bar :is(.circle-icon-btn, .pill-btn) {
   --disc: var(--alpha-25);
   color: var(--bg-surface);
 }
-:root body .chat-action:is(.btn-primary, .sidebar-new-chat-pill) {
-  color: var(--on-accent);
-  background-color: var(--accent);
-}
-body .chat-action.btn-danger:not(.btn-danger-outline) {
-  background: var(--red-600);
-  color: var(--white);
-}
-body
-  :is(.chat-action, .chat-switch, .chat-choice, .chat-segments):focus-visible {
+body :is(.chat-switch, .chat-choice, .chat-segments):focus-visible {
   outline-color: var(--color-ring);
 }
 :root body .chat-action:is(.btn-danger-outline, .mobile-row-delete),

@@ -6,10 +6,10 @@
 - 上流の数値・テキスト・日付・集合演算には、固定版の実装に対応した計算量規則を適用する。許可はデモ名・文章の一致ではなく、実際の入力の長さ・型・数値の範囲から決定する。同じ関数でも入力によっては原文表示になる。Query は上流の明示デフォルトで起動できる。任意で利用者が端末内の応答記録を選べば、ツール名と正確な引数が一致した結果を上流のQuery/Mutationへ返す。外部データストアを書き換えたり、暗黙にACPツールを発火させたりはしない。任意スクリプトは実行しない。
 - ストリームは閉じた宣言の改行までを表示に使用する。途中の原文は変更しない。ストリーム中は操作不可。表示内容が確定した時点で新規ストアを使うため、前のプログラム・別会話の状態は継承しない。
 - 完了したネイティブ回答では、set と初回 initialize を上流が実行する前に、提案された状態の型・サイズおよびその値から再展開するUIのコストを調べる。更新に失敗した場合はストアを更新せず、それ以降のアクションを停止して理由を表示する。入力欄は4096 UTF-16単位を超えた編集を切り詰めずに拒否する。状態は画面内だけに留まり、DBの回答を更新しない。
-- @openuidev/react-lang@1.1.1 には、ホストが初期化・書き込み前に検査する公開フックがない。web/build/openui-store-boundary.ts は公開npm配布ESM全体のSHA-256を確認し、Store生成の1行だけに任意のホスト検査を挿入する。生成物は依存キャッシュのみ。Webとブラウザー試験は同じモジュールへ解決する。パーサー・式評価・ストア本体・UIは上流のもの。旧V1のストアはこの検査を指定しない。SHAや挿入点が異なるアップグレードはビルドエラーにし、再監査なしに進めない。
+- @openuidev/react-lang@1.1.1 は公式source workspace（commit 39a4e3f6493673fdf2de04681240374c8d6f6be8）を用いる。唯一のStore生成点 `web/vendor/openui-react-lang/src/hooks/useOpenUIState.ts` が任意のhost guardを呼び、Webとブラウザー試験は同一の実装・revision 1へ解決する。旧V1はguardを指定しない。パーサー・式評価・Store本体・UIの上流動作を保ち、sourceの検査/回帰試験をアップグレード時も必須にする。
 - 数式・図表・DOM生成の経路が安全に見えることは、任意プログラムが動く保証ではない。出力サイズや実行手順を証明できない場合は、原文が開けることと実行を見送った理由を表示する。外部アクションとプログラム評価は別の境界で、通過したプログラムも送信・リンク・コピーには利用者の操作が必要になる。
 
-根拠：web/src/components/openui/nativeProgramBudget.ts、nativeScalarCost.ts、nativeCollectionCost.ts、nativeStoreBoundary.ts。境界の単体試験、1行差分の同一性を調べる server/tests/openui-renderer-boundary-source.test.ts、本番チャットの e2e/openui-native-state-boundary.spec.ts を使用する。端末相当WebKitは実機iOSやSwiftUIの検証ではない。
+根拠：web/src/components/openui/nativeProgramBudget.ts、nativeScalarCost.ts、nativeCollectionCost.ts、nativeStoreBoundary.ts。境界の単体試験、唯一のStore生成点とsource guard契約を調べる server/tests/openui-renderer-boundary-source.test.ts、本番チャットの e2e/acceptance-native-state-boundary.spec.ts を使用する。端末相当WebKitは実機iOSやSwiftUIの検証ではない。
 
 ### 旧候補の実行上限の記録（変更前）
 

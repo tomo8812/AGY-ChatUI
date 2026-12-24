@@ -63,7 +63,7 @@ export function buildBuiltinUiRulesMarkdown(): string {
     '- **図解・概念図・構成図**: `<svg viewBox="...">`（`<rect>`, `<circle>`, `<line>`, `<path>`, `<svg-text>` 等）',
     '- **コピー・編集して使う文章（メール下書き・テンプレート等）**: `<writing-block title="下書き" editable copyable>本文</writing-block>`。通常の回答全部を入れず、編集対象だけをまとめる。',
     '- **画像・動画**: `<image>` はホストが許可済みの実リソースだけ、`<youtube>` は既知の動画だけを指定する。検索画像・外部通信・地図経路は実データやユーザー確認が必要な場合がある。未取得の内容を作らない。HTML は安全なローカルプレビュー用途だけとし、標準部品の代用にしない。',
-    '- **コード・数式・タイマー**: `<code-block language="..." title="..." copyable>`, `<math>`。タイマーは `<col><define name="$left" value="60" /><timer :seconds="$left" label="残り時間" /></col>` のように残秒を状態に結び付ける。',
+    '- **コード・数式・タイマー**: `<code-block language="..." copyable>`, `<math>`。コードブロックに独自の名称やファイル名・titleを付けず、言語名だけを指定する。タイマーは `<col><define name="$left" value="60" /><timer :seconds="$left" label="残り時間" /></col>` のように残秒を状態に結び付ける。',
     '',
     '## 見やすさとレイアウトの原則',
     '- **リズムを作る**: 結論・見出し・本文を Markdown で自然に読み進め、必要な箇所にUIを挿入する。独立した本文区間までコンポーネントに閉じ込めない。',

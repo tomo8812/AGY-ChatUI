@@ -1,0 +1,33 @@
+{
+  "name": "@openuidev/intelligent-ui-library",
+  "version": "0.0.1",
+  "description": "OpenUI Intelligent UI component library: layout, text, inputs, media, drawing and @functions a model composes into interactive answers",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thesysdev/openui.git",
+    "directory": "packages/libraries/intelligent-ui"
+  },
+  "dependencies": {
+    "@openuidev/lang-core": ">=1.1.1",
+    "@openuidev/react-components": ">=0.0.1 <0.1.0",
+    "@openuidev/react-lang": ">=1.1.1",
+    "clsx": "^2.1.1",
+    "katex": "^0.16.44",
+    "lucide-react": "^0.562.0"
+  },
+  "peerDependencies": {
+    "react": "^18.3.1 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0",
+    "zod": "^3.25.0 || ^4.0.0"
+  },
+  "sideEffects": false,
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./types/index.d.mts",
+      "default": "./src/index.ts"
+    }
+  }
+}

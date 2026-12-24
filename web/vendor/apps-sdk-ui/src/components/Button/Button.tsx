@@ -150,6 +150,7 @@ export const Button = (props: ButtonProps) => {
     <button
       type={type}
       className={clsx(s.Button, className)}
+      data-sdk-button=""
       data-color={color}
       data-variant={variant}
       data-pill={pill ? "" : undefined}
@@ -247,6 +248,7 @@ export const ButtonLink = ((
     // Visual disablement (inert not supported in links, always applied)
     "data-disabled": disabled ? "" : undefined,
     "data-disabled-tone": disabled ? disabledTone : undefined,
+    "data-sdk-button": "",
     "data-color": color,
     "data-variant": variant,
     "data-pill": pill ? "" : undefined,

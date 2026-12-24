@@ -2,7 +2,6 @@ import * as V87ChatKit from '../v87/chat.jsx';
 import './component-inline.css';
 import {groupInline,inlinePlugin} from '../../../shared/component-tags.js';
 import { ShellButton } from './mobile/MobileShell';
-import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
 import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
@@ -13,7 +12,6 @@ import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative
 import type { RichDocumentV1 } from '../../../shared/rich-schema';
 import type { ArtifactRecord, MessageRecord } from '../types';
 import {
-  codeHighlightCache,
   fastTextHash,
   mermaidSvgCache,
   normalizeClientLinkReference,
@@ -21,10 +19,12 @@ import {
   resolveLinkCached,
   subscribeArtifactUpdates,
 } from '../utils/viewerCache';
-import { CheckIcon, CopyIcon, WrapTextIcon } from './Icons';
+import { CheckIcon, CopyIcon } from './Icons';
 import { UnifiedViewerZoomShell } from './UnifiedViewerZoomShell';
+import {CodeBlock} from './ChatCodeBlock';
+export {CodeBlock} from './ChatCodeBlock';
 import './shared-ui/chart/rich-figures.css';
-import { copyTextToClipboard } from '../utils/clipboard';
+import {useClipboardFeedback as useMarkdownCopy} from '../hooks/useClipboardFeedback';
 import { NativeOpenUiAnswer, type NativeAnswerHost } from './openui/answerEntry';
 import { deferStreamingTableTail } from '../utils/streamingMarkdown';
 import { isValidHttpUrl, validateRichMermaidCode } from './shared-ui/RichExprEvaluator';
@@ -130,32 +130,6 @@ function extractReactText(node: React.ReactNode): string {
     return extractReactText(node.props.children);
   }
   return '';
-}
-
-function useMarkdownCopy<T extends string>() {
-  const [copied, setCopied] = useState<T | null>(null);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const copyAttempt = useRef(0);
-  const resetTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => {
-    copyAttempt.current += 1;
-    window.clearTimeout(resetTimer.current);
-  }, []);
-  const copy = useCallback(async (text: string, action: T) => {
-    const attempt = ++copyAttempt.current;
-    window.clearTimeout(resetTimer.current);
-    setCopied(null);
-    setCopyFailed(false);
-    const ok = await copyTextToClipboard(text);
-    if (attempt !== copyAttempt.current) return;
-    if (!ok) {
-      setCopyFailed(true);
-      return;
-    }
-    setCopied(action);
-    resetTimer.current = window.setTimeout(() => setCopied(null), 1600);
-  }, []);
-  return { copy, copied, copyFailed };
 }
 
 function MarkdownCopyFailure({ failed }: { failed: boolean }) {
@@ -395,68 +369,6 @@ export const MermaidBlock: React.FC<{
           {diagram && <div hidden={!diagramVisible} aria-label="Mermaid の図" role="group">{diagram}</div>}
         </>}
     </div>;
-  }
-);
-
-export const CodeBlock: React.FC<{ language: string; code: string; streaming?: boolean; copyable?: boolean }> = React.memo(
-  ({ language, code, streaming = false, copyable = true }) => {
-    const { copied, copy, copyFailed } = useMarkdownCopy<'source'>();
-    const [wrapped, setWrapped] = useState(false);
-    const normalized = useMemo(() => code.replace(/\n$/, ''), [code]);
-    const lineCount = useMemo(() => normalized.split('\n').length, [normalized]);
-
-    const highlightedHtml = useMemo(() => {
-      const langKey = (language || 'auto').toLowerCase();
-      const cacheKey = `block:${langKey}:${fastTextHash(normalized)}`;
-      const cached = codeHighlightCache.get(cacheKey);
-      if (cached) return cached.html;
-
-      try {
-        if (language && hljs.getLanguage(language) && normalized.length < 100_000) {
-          const res = hljs.highlight(normalized, { language });
-          if (!streaming) {
-            codeHighlightCache.set(cacheKey, { html: res.value, language });
-          }
-          return res.value;
-        }
-        if (!streaming && normalized.length < 25_000) {
-          const res = hljs.highlightAuto(normalized);
-          codeHighlightCache.set(cacheKey, { html: res.value, language: res.language ?? 'auto' });
-          return res.value;
-        }
-      } catch {
-        // fallback to plain code
-      }
-      return '';
-    }, [language, normalized, streaming]);
-
-    const handleCopy = useCallback(() => copy(normalized, 'source'), [normalized, copy]);
-
-    const toggleWrap = useCallback(() => setWrapped(value => !value), []);
-    const wrapAction = wrapped ? '折り返しを解除' : '折り返し';
-
-    return (
-      <div className="rich-block code-card">
-        <div className="code-card-head">
-          <span className="code-card-language" title={`${language || 'text'} (${lineCount}行)`}>
-            {(language && (hljs.getLanguage(language)?.name || language)) || 'text'}
-          </span>
-          <div className="code-card-actions" role="group" aria-label="コードの操作">
-            <ShellButton type="button" className="code-tool" aria-label="折り返し" aria-pressed={wrapped}
-              title={wrapAction} onClick={toggleWrap}>
-              <WrapTextIcon size={18} />
-            </ShellButton>
-            {copyable && <ShellButton type="button" className="code-tool" aria-label={copied ? 'コピー済' : 'コピー'} title={copied ? 'コピー済' : 'コピー'} onClick={handleCopy}>
-              <span aria-hidden="true">{copied ? <CheckIcon size={18} /> : <CopyIcon size={18} />}</span>
-            </ShellButton>}
-          </div>
-        </div>
-        <MarkdownCopyFailure failed={copyFailed} />
-        <pre className={`code-pre hljs ${wrapped ? 'wrapped' : ''}`}>
-          {highlightedHtml ? <code dangerouslySetInnerHTML={{ __html: highlightedHtml }} /> : <code>{normalized}</code>}
-        </pre>
-      </div>
-    );
   }
 );
 

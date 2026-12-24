@@ -33,6 +33,11 @@ if [[ -f web/vendor/apps-sdk-ui/package.json ]]; then
   mkdir -p "$stage/web/vendor/apps-sdk-ui"
   cp web/vendor/apps-sdk-ui/{package.json,LICENSE} "$stage/web/vendor/apps-sdk-ui/"
 fi
+mkdir -p "$stage/web/vendor/openui-intelligent-ui"
+cp web/vendor/openui-intelligent-ui/{package.json,LICENSE} "$stage/web/vendor/openui-intelligent-ui/"
+mkdir -p "$stage/web/vendor/openui-react-lang"
+cp web/vendor/openui-react-lang/{package.json,LICENSE} "$stage/web/vendor/openui-react-lang/"
+
 cp scripts/version.mjs "$stage/scripts/"
 cp -R server/dist server/scripts "$stage/server/"
 cp -R web/dist "$stage/web/"

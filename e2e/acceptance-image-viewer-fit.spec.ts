@@ -49,8 +49,11 @@ async function assertOverlay(viewer:Locator){
 
 async function touchSequence(surface:Locator, events:Array<{type:string,halfSpan?:number,offsetX?:number,offsetY?:number}>){
   await surface.evaluate((target,sequence)=>{
-    const r=target.getBoundingClientRect();
+    const win=window as Window&{__viewerTouchBasis?:WeakMap<Element,DOMRect>};
+    const map=win.__viewerTouchBasis??=new WeakMap();
     for(const item of sequence){
+      if(item.type==='touchstart')map.set(target,target.getBoundingClientRect());
+      const r=map.get(target)??target.getBoundingClientRect();
       const cx=r.x+r.width/2+(item.offsetX??0), cy=r.y+r.height/2+(item.offsetY??0), span=item.halfSpan??40;
       const touches=[{identifier:1,target,clientX:cx-span,clientY:cy},{identifier:2,target,clientX:cx+span,clientY:cy}];
       const event=new Event(item.type,{bubbles:true,cancelable:true});
@@ -60,7 +63,7 @@ async function touchSequence(surface:Locator, events:Array<{type:string,halfSpan
   },events);
 }
 
-test('portrait and landscape images fit centrally at 100% and share the chat composer without losing its draft',async({page})=>{
+test('portrait and landscape images fit centrally at 100% and share the chat composer without losing its draft',async({page},testInfo)=>{
   test.setTimeout(120_000);
   const server=await createTestServer({installDocRuntime:'off'});
   try{
@@ -85,17 +88,50 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
     await page.getByRole('button',{name:'ログイン',exact:true}).click();
     const chatDraft=page.getByRole('textbox',{name:'メッセージ',exact:true});
     await chatDraft.fill('既存下書き');
+    const composerGeometry=(el:Element)=>{const c=getComputedStyle(el);return {radius:c.borderRadius,padding:c.padding,gap:c.gap}};
+    const chatGeometry=await page.locator('.composer-dock .composer-box').evaluate(composerGeometry);
     let expectedDraft='既存下書き';
     for(const f of files){
       await page.locator('.workspace-file-link').filter({hasText:f.name}).click();
       const viewer=page.getByRole('dialog',{name:f.name,exact:true});
       const image=viewer.locator('.workspace-image-preview');
       await expect(image).toBeVisible({timeout:20_000});
+      await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
       await expect.poll(()=>image.evaluate((el:HTMLImageElement)=>el.complete&&el.naturalWidth>0)).toBe(true);
       await assertCenteredFit(viewer);
       const surface=viewer.locator('.viewer-zoom-scroll');
       const overlay=await assertOverlay(viewer);
       expect(overlay).toMatchObject({overlaps:true,transparent:true,blankPasses:true});
+      if(f.name==='portrait.png'){
+        const card=viewer.locator('.artifact-workspace-modal'),header=viewer.locator('.workspace-header'),dock=viewer.locator('.request-dock');
+        const initial=(await card.boundingBox())!;
+        // One real gesture shrinks all of the actual viewer (including its
+        // header and input), and releasing above the threshold recovers it.
+        await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:44}]);
+        await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
+        await expect.poll(async()=>Math.round((await card.boundingBox())!.width/initial.width*100)).toBe(55);
+        await expect.poll(async()=>Math.round((await header.boundingBox())!.width/initial.width*100)).toBeLessThanOrEqual(56);
+        await expect(dock).toBeVisible();
+        await touchSequence(surface,[{type:'touchmove',halfSpan:68},{type:'touchend'}]);
+        await expect(viewer).not.toHaveAttribute('data-viewer-motion','dragging');
+        await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+        await assertCenteredFit(viewer);
+        // Releasing a shallow pinch did not destroy the viewer. A single
+        // tap on its image hides/restores the entire request dock, not the header.
+        const tap=()=>testInfo.project.name==='iphone-webkit'?image.tap():image.click();
+        await tap();await expect(dock).toBeHidden();await expect(viewer.locator(".workspace-status")).toBeHidden();await expect(header).toBeVisible();
+        await assertCenteredFit(viewer);
+        await tap();await expect(dock).toBeVisible();await expect(viewer.locator(".workspace-status")).toBeVisible();await assertCenteredFit(viewer);
+        // Deep pinch closes through the native modal's guarded animated path.
+        await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:40}]);
+        await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
+        await touchSequence(surface,[{type:'touchend'}]);
+        await expect(viewer).toHaveCount(0);
+        await page.locator('.workspace-file-link').filter({hasText:f.name}).click();
+        await expect(image).toBeVisible();
+        await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+        await assertCenteredFit(viewer);
+      }
       expect(overlay.bottomGap).toBeLessThanOrEqual(1);
       // A cancelled pinch does not commit or close the viewer, even after a
       // preview has begun. This previously committed the cancelled scale.
@@ -133,14 +169,27 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
       await viewer.getByRole('button',{name:'パネルを閉じる',exact:true}).click();
       const composer=viewer.locator('.request-dock .composer-box');
       await expect(composer.locator('.chat-writing textarea')).toHaveCount(1);
-      const position=viewer.locator('.workspace-position-control').getByRole('button',{name:'位置指定'});
+      const position=viewer.locator('.workspace-position-control').getByRole('button',{name:/位置指定|指定を終了/});
       await expect(composer.getByRole('button',{name:'位置指定'})).toHaveCount(0);
       expect((await position.boundingBox())!.y+(await position.boundingBox())!.height).toBeLessThanOrEqual((await composer.boundingBox())!.y+1);
-      await expect(position).toHaveAttribute('data-variant','outline');
+      await expect(position).toHaveAttribute('data-variant','solid');
+      await expect(position).toHaveAttribute('data-color','secondary');
+      expect(await composer.evaluate(composerGeometry)).toEqual(chatGeometry);
+      const readability=()=>position.evaluate(el=>{
+        const rgb=(color:string)=>color.match(/[\d.]+/g)?.slice(0,3).map(Number)??[];
+        const lum=(v:number[])=>v.map(c=>c/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0);
+        const text=lum(rgb(getComputedStyle(el.querySelector('span')??el).color)),background=lum(rgb(getComputedStyle(el,'::before').backgroundColor));
+        return (Math.max(text,background)+.05)/(Math.min(text,background)+.05);
+      });
+      await expect.poll(readability).toBeGreaterThanOrEqual(4.5);
+      await position.click();
+      await expect(position).toHaveAttribute('data-color','primary');
+      await expect.poll(readability).toBeGreaterThanOrEqual(4.5);
+      await position.click();
       await expect(position).toHaveAttribute('data-color','secondary');
       await expect(position).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
       await expect(position).toHaveCSS('border-top-width','0px');
-      expect(await position.evaluate(el=>getComputedStyle(el,'::before').backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+      expect(await position.evaluate(el=>getComputedStyle(el,'::before').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
       const instruction='画像の表示を確認する';
       const textarea=composer.getByRole('textbox',{name:'依頼内容',exact:true});
       const initialHeight=(await assertOverlay(viewer)).height;

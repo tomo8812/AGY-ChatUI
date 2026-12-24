@@ -14,7 +14,10 @@ test('project home menus use the v87 anchored rows and retain edit/new/delete ac
     await page.goto(server.baseUrl);
     await page.getByLabel('ユーザー名').fill(username);
     await page.getByLabel('パスワード').fill('password123');
-    await page.getByRole('button',{name:'ログイン',exact:true}).click();
+    const login=page.getByRole('button',{name:'ログイン',exact:true});
+    await expect(login).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+    expect(await login.evaluate(el=>getComputedStyle(el,'::before').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+    await login.click();
     await expect(page.locator('.header-bar')).toBeVisible();
     async function openHome(){
       const toggle=page.getByRole('button',{name:'メニューを開く',exact:true});
@@ -42,6 +45,12 @@ test('project home menus use the v87 anchored rows and retain edit/new/delete ac
     await menu.getByRole('button',{name:'プロジェクトを編集する'}).click();
     const settings=page.getByRole('dialog',{name:'プロジェクト設定',exact:true});
     await expect(settings).toBeVisible();
+    const deletion=settings.getByRole('button',{name:'プロジェクト削除',exact:true});
+    await expect(deletion).toHaveCSS('border-top-width','0px');
+    await expect(deletion).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+    expect(await deletion.evaluate(el=>getComputedStyle(el,'::before').boxShadow)).toContain('inset');
+    await deletion.focus();
+    expect(await deletion.evaluate(el=>getComputedStyle(el).outlineStyle)).toBe('none');
     await settings.getByRole('button',{name:'閉じる',exact:true}).click();
     await expect(settings).toHaveCount(0);
     await more.click();

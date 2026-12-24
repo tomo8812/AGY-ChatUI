@@ -8,7 +8,7 @@ import {Glyph} from '@agy/openui-glyph';
 import {Input,Textarea,Form} from './controls/Fields';
 import {BoundedField} from '../boundedFields';
 import {RICH_LIMITS} from '../../shared-ui/RichExprEvaluator';
-import {civil,civilKey} from '../mobile/konstaPickers';
+import {civil,civilKey} from './shared/civilDate';
 import {
   AnswerButton,
   ControlsProvider,
@@ -25,7 +25,6 @@ type View=ComponentRenderProps<any>;
 const tag={'data-agy-batch':'controls'};
 // Native mobile pickers/gestures and Konsta buttons stay in the existing mobile
 // library. The common schema is used on both platforms.
-export const controlsMobileNames=['Radio','Form'];
 function Field({id,label,required,error,children}:{id:string,label?:string,required?:boolean,error?:string|null,children:ReactNode}){
  return <div className="oi-field">{label&&<label htmlFor={id}>{label}{required?' *':''}</label>}{children}{error&&<small id={id+'-error'} role="alert">{error}</small>}</div>;
 }

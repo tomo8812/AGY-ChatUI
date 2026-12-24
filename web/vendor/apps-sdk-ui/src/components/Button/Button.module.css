@@ -594,7 +594,7 @@
   }
 
     .Button[data-variant="outline"]::before {
-      background-color: transparent;
+      background-color: var(--button-outline-surface, transparent);
       box-shadow:
         0 0 0 1px var(--button-border-color) inset,
         var(--button-shadow-custom, 0 0 #00000000);
@@ -1441,7 +1441,7 @@
   }
 
     .Button[data-variant="outline"]::before {
-      background-color: transparent;
+      background-color: var(--button-outline-surface, transparent);
       box-shadow:
         0 0 0 1px var(--button-border-color) inset,
         var(--button-shadow-custom, 0 0 #00000000);

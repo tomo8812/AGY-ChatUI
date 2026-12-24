@@ -1,4 +1,4 @@
-import {V1Action} from '../V1MobileChrome';
+import {V1Action} from '../V1Controls';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import './rich-audio-player.css';
 

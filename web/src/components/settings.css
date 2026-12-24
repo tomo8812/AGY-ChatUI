@@ -105,10 +105,10 @@
 .settings-content :is(.error-box, .success-box) { margin: 8px 0; }
 .settings-content > .btn { margin-top: 10px; }
 .settings-content .btn { border-radius: 999px; min-height: 34px; }
-/* The SDK Button paints its own border; retain no second legacy outline. */
-.settings-content .chat-action.btn { border: 0; }
-.settings-content .btn-secondary { background: transparent; }
-.settings-content .btn-secondary:hover:not(:disabled) { background: var(--bg-hover); }
+/* Settings uses a transparent secondary surface in the SDK outline variant. */
+.settings-content .chat-action.btn-secondary { --button-outline-surface: transparent; }
+.settings-content .btn-secondary:not(.chat-action) { background: transparent; }
+.settings-content .btn-secondary:not(.chat-action):hover:not(:disabled) { background: var(--bg-hover); }
 .settings-content :is(input, textarea, select) { min-width: 0; max-width: 100%; }
 .settings-content .row-between { flex-wrap: wrap; }
 .settings-signup {

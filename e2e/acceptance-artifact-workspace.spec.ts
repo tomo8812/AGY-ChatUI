@@ -431,6 +431,23 @@ test('PDF viewer preserves page navigation and gestures without zoom buttons', a
     expect(zoomedWidths[0]/baseWidths[0]).toBeCloseTo(zoomedWidths[1]/baseWidths[1],2);
     await viewer.getByRole('button',{name:'次',exact:false}).click();
     await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+    // In one pinch, shrink the zoomed page through 100% to 85% of the
+    // outer viewer and release. A shallow recovery must retain page 2.
+    const zoom=Number(await surface.getAttribute('data-zoom-scale'))/100;
+    await surface.evaluate((target,ratio)=>{
+      const r=target.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;
+      const dispatch=(type:string,half:number)=>{
+        const event=new Event(type,{bubbles:true,cancelable:true});
+        Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[
+          {identifier:1,target,clientX:cx-half,clientY:cy},{identifier:2,target,clientX:cx+half,clientY:cy}
+        ]});
+        target.dispatchEvent(event);
+      };
+      dispatch('touchstart',80);dispatch('touchmove',80*.85/ratio);dispatch('touchend',0);
+    },zoom);
+    await expect(viewer).toBeVisible();
+    await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+    await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
     await surface.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:2000,deltaMode:0,bubbles:true,cancelable:true});
     await expect(surface).toHaveAttribute('data-zoom-scale','100');
     await expect(surface).toHaveAttribute('data-fit-mode','auto');
@@ -449,7 +466,7 @@ test('HTML viewport zoom has no recursive layout growth; SVG fit shares the full
     await expect(frameBody).toContainText('Example document');
     const frameTouch=(type:string,span:number)=>frameBody.evaluate((body,{type,span})=>{
       const event=new Event(type,{bubbles:true,cancelable:true});
-      Object.defineProperty(event,'touches',{value:type==='touchcancel'?[]:[
+      Object.defineProperty(event,'touches',{value:type==='touchcancel'||type==='touchend'?[]:[
         {identifier:1,target:body,clientX:100-span,clientY:100},
         {identifier:2,target:body,clientX:100+span,clientY:100},
       ]});
@@ -461,6 +478,12 @@ test('HTML viewport zoom has no recursive layout growth; SVG fit shares the full
     await frameTouch('touchcancel',0);
     await expect(sc).toHaveAttribute('data-zoom-scale','100');
     await expect(sc).not.toHaveAttribute('data-zoom-interacting','true');
+    // Sandboxed content may report pinch, but can never dismiss the parent.
+    await frameTouch('touchstart',80);
+    await frameTouch('touchmove',30);
+    await frameTouch('touchend',0);
+    await expect(html).toBeVisible();
+    await expect(sc).toHaveAttribute('data-zoom-scale','100');
     const rect=await sc.boundingBox();
     if(!rect)throw Error('missing HTML viewport');
     const center={clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2};

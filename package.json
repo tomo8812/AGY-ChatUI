@@ -7,7 +7,9 @@
   "workspaces": [
     "server",
     "web",
-    "web/vendor/apps-sdk-ui"
+    "web/vendor/apps-sdk-ui",
+    "web/vendor/openui-intelligent-ui",
+    "web/vendor/openui-react-lang"
   ],
   "engines": {
     "node": ">=24.0.0"

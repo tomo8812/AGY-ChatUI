@@ -1,6 +1,6 @@
-import {Table,TableHead,TableBody,TableRow,TableCell} from 'konsta/react';
-import {useIntelligentUiMobile} from '../../openui/mobile/IntelligentUiMobile';
-import {V1Action} from '../V1MobileChrome';
+
+
+import {V1Action} from '../V1Controls';
 import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {useVirtualizer} from '@tanstack/react-virtual';
 import type { RichCellObject, RichPrimitive, RichDisplayNode, RichSourceEntry } from '../../../../../shared/rich-schema';
@@ -63,8 +63,7 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
   selectedRowIndex?: number;
   onSelect?: (row: Row, index: number) => void;
 }) {
-  const mobile=useIntelligentUiMobile();
-  const T=mobile?Table:'table',Head=mobile?TableHead:'thead',Body=mobile?TableBody:'tbody',Row=mobile?TableRow:'tr',Cell=mobile?TableCell:'td',Header=mobile?TableCell:'th';
+  const T='table',Head='thead',Body='tbody',Row='tr',Cell='td',Header='th';
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<Sort | null>(null);
   const [page, setPage] = useState(0);
@@ -197,7 +196,7 @@ export function RichDataTable({ node, rows, sources, selectedRowIndex, onSelect 
         style={virtual ? { tableLayout: 'fixed', minWidth: node.columns.length * 125 } : undefined}>
         <Head ref={header}><Row>{node.columns.map(column => {
           const activeSort = sortableColumn?.key === column.key ? sort : null;
-          return <Header {...(mobile?{header:true}:{})} key={column.key} scope="col" data-align={column.align} style={{ textAlign: column.align }}
+          return <Header  key={column.key} scope="col" data-align={column.align} style={{ textAlign: column.align }}
             aria-sort={activeSort ? activeSort.desc ? 'descending' : 'ascending' : undefined}>
             {node.sortable || column.sortable
               ? <V1Action type="button" className="btn btn-ghost btn-xs rich-table-sort" onClick={() => changeSort(column.key)}>

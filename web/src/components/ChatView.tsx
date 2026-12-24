@@ -8,6 +8,8 @@ import { combinedPicker } from '../utils/attachmentPicker';
 import { nativeImageResolver } from './openui/authorizedImage';
 import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
+import './chat-attachments.css';
+import {AttachmentImage,SentImageAttachments,isImageAttachment} from './ChatAttachmentImage';
 import './shell-scroll.css';
 import { ComposerSurface, ComposerTextArea, ComposerSendButton } from './ComposerSurface';
 import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
@@ -1241,36 +1243,27 @@ const MessageRow: React.FC<{
 
     if (isUserMessage) {
       const userLongPress = createLongPressHandlers(msg.contentText);
+      const images=msg.attachments.filter(isImageAttachment);
+      const files=msg.attachments.filter(att=>!isImageAttachment(att));
       return (
         <div className="msg-row user">
-          <div
-            className={`user-bubble${isTouchPress ? ' is-touch-copy-press' : ''}${msg.optimisticPop ? ' pop-in' : ''}${isCopyTarget ? ' is-copy-target' : ''}`}
-            {...userLongPress}
-          >
-            {msg.attachments.length > 0 && (
-              <div className="att-chip-row">
-                {msg.attachments.map((att) => (
-                  <ShellButton
-                    key={att.artifactId}
-                    type="button"
-                    className="att-chip"
-                    onClick={() => onOpenAttachment(att)}
-                  >
-                    <FileIcon size={13} />
-                    <span>{att.filename}</span>
-                  </ShellButton>
-                ))}
-              </div>
-            )}
-
-            {msg.contentText && <div className="user-text">{msg.contentText}</div>}
-            {copyFailure}
-            {msg.status === 'error' && (
-              <div className="error-box" data-undelivered-message="true">
-                <strong>未送信</strong>
-                {msg.errorMessage && <div>{msg.errorMessage}</div>}
-              </div>
-            )}
+          <div className={`user-message-stack${msg.optimisticPop?' pop-in':''}`}>
+            <SentImageAttachments attachments={images} artifacts={msgArtifacts} onOpen={onOpenAttachment}/>
+            {(files.length>0||msg.contentText||copyFailure||msg.status==='error')&&<div
+              className={`user-bubble${isTouchPress ? ' is-touch-copy-press' : ''}${isCopyTarget ? ' is-copy-target' : ''}`}
+              {...userLongPress}
+            >
+              {files.length>0&&<div className="att-chip-row">
+                {files.map(att=><ShellButton key={att.artifactId} type="button" className="att-chip" onClick={()=>onOpenAttachment(att)}>
+                  <FileIcon size={13}/><span>{att.filename}</span>
+                </ShellButton>)}
+              </div>}
+              {msg.contentText&&<div className="user-text">{msg.contentText}</div>}
+              {copyFailure}
+              {msg.status==='error'&&<div className="error-box" data-undelivered-message="true">
+                <strong>未送信</strong>{msg.errorMessage&&<div>{msg.errorMessage}</div>}
+              </div>}
+            </div>}
           </div>
         </div>
       );
@@ -2488,7 +2481,14 @@ const ChatComposer = React.memo(
 
               {stagedAttachments.length > 0 && (
                 <div className="att-chip-row staged" role="group" aria-label="送信前の添付ファイル">
-                  {stagedAttachments.map((att) => (
+                  {stagedAttachments.map((att) => isImageAttachment(att)?(
+                    <div key={att.artifactId} className="staged-image-item staged-item">
+                      <AttachmentImage attachment={att}/>
+                      <ShellButton type="button" className="staged-image-remove"
+                        aria-label={`${att.filename} を添付から除外`}
+                        onClick={()=>setStagedAttachments(prev=>prev.filter(a=>a.artifactId!==att.artifactId))}><CloseIcon size={14}/></ShellButton>
+                    </div>
+                  ):(
                     <div key={att.artifactId} className="att-chip staged-item">
                       <FileIcon size={13} />
                       <span title={att.filename}>{att.filename}</span>

@@ -44,6 +44,19 @@ test('[M02] select a model and compatible effort before the first send, then reo
   // v87 uses a canonical SDK CSS Modules slot, not a second alias class.
   await expect(slider).toHaveClass(/(?:^|\s)Slider_Thumb(?:\s|$)/);
   await expect(slider).not.toHaveClass(/(?:^|\s)_Thumb_[^\s]+/);
+  const tray=effort.locator('.chat-effort');
+  const box=await tray.boundingBox();
+  if(!box) throw Error('missing detent tray');
+  await expect(tray).toHaveCSS('height','72px');
+  // Actual pointer path: continuous preview follows the finger, then
+  // snaps and commits once on release. No input/label clone is mounted.
+  await page.mouse.move(box.x+36,box.y+36);
+  await page.mouse.down();
+  await page.mouse.move(box.x+box.width-36,box.y+36,{steps:6});
+  await expect(tray).toHaveAttribute('data-tracking','');
+  await page.mouse.up();
+  await expect(tray).not.toHaveAttribute('data-tracking','');
+  await expect(slider).toHaveAttribute('aria-valuenow','1');
   await slider.focus();
   await slider.press('Home');
   await expect(slider).toHaveAttribute('aria-valuenow', '0');

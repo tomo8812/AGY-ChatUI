@@ -1,11 +1,12 @@
 import React, { createContext, useContext } from "react";
+import {CodeBlock} from "../components/ChatCodeBlock";
 
 // The AST, not whitespace, language or code length, determines whether code is
-// phrasing content. Keep the SDK's existing block renderer in block context.
+// phrasing content. Use the shared chat code renderer in block context.
 export const FlowInlineContext = createContext(false);
-export function FlowCode({ code, language, Block }) {
+export function FlowCode({ code, language }) {
   const inline = useContext(FlowInlineContext);
-  if (!inline) return <Block language={language}>{code}</Block>;
+  if (!inline) return <CodeBlock language={language??""} code={code??""} preserveTrailingNewline/>;
   return <code data-oi-inline-code=""><span>{code}</span></code>;
 }
 

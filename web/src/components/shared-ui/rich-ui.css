@@ -110,87 +110,10 @@
   grid-area:feedback;
   margin-block:0 4px;
 }
-.rich-range{
-  grid-area:range;
-  --rich-range-thumb:22px;
-  --rich-range-fill-ink:var(--control-active-edge);
-  --rich-range-track-ink:var(--field-border);
-  --rich-range-track-ink:color-mix(in srgb,var(--text-secondary) 61%,var(--bg-surface));
-  --rich-range-thumb-ink:var(--control-active-edge);
-  position:relative;
-  block-size:36px;
-  min-inline-size:var(--rich-range-thumb);
-}
-.rich-range[data-disabled='true']{opacity:.55}
-.rich-range-rail{
-  position:absolute;
-  inset-inline:calc(var(--rich-range-thumb) / 2);
-  inset-block-start:50%;
-  block-size:6px;
-  border-radius:999px;
-  overflow:hidden;
-  transform:translateY(-50%);
-  pointer-events:none;
-  background:var(--rich-range-track-ink);
-}
-.rich-range-fill{
-  display:block;
-  inline-size:var(--rich-range-percent);
-  block-size:100%;
-  border-radius:inherit;
-  background:var(--rich-range-fill-ink);
-}
-.rich-document .rich-range input[type='range']{
-  appearance:none;
-  -webkit-appearance:none;
-  display:block;
-  position:relative;
-  inline-size:100%;
-  block-size:100%;
-  margin:0;
-  padding:0;
-  border:0;
-  border-radius:999px;
-  background:transparent;
-  color:inherit;
-  cursor:grab;
-}
-.rich-document .rich-range input[type='range']:active{cursor:grabbing}
-.rich-range input::-webkit-slider-runnable-track{
-  block-size:var(--rich-range-thumb);
-  border:0;
-  background:transparent;
-}
-/* The 22px native thumb remains easy to grab. Paint a narrow pill inside it
-   instead of another ring around the entire hit target. */
-.rich-range input::-webkit-slider-thumb{
-  appearance:none;
-  -webkit-appearance:none;
-  inline-size:var(--rich-range-thumb);
-  block-size:var(--rich-range-thumb);
-  border:0;
-  background:
-    radial-gradient(circle,var(--rich-range-thumb-ink) 6px,transparent 6.2px) center top / 12px 12px no-repeat,
-    linear-gradient(var(--rich-range-thumb-ink),var(--rich-range-thumb-ink)) center / 12px 10px no-repeat,
-    radial-gradient(circle,var(--rich-range-thumb-ink) 6px,transparent 6.2px) center bottom / 12px 12px no-repeat;
-}
-.rich-document .rich-range input[type='range']:focus-visible{outline:none;box-shadow:none}
-.rich-range:has(input:focus-visible){--rich-range-thumb-ink:var(--focus-ring,var(--link-color))}
-.rich-range:has(input:focus-visible) .rich-range-rail{outline:1px solid var(--focus-ring,var(--link-color));outline-offset:4px}
-.rich-document .rich-range input[type='range']:disabled{cursor:default}
 @media (pointer:coarse){
-  .rich-range{block-size:44px}
   .rich-document .rich-slider .rich-number-slider-entry .rich-number-unit-row input{min-block-size:44px}
 }
 @media (forced-colors:active){
-  .rich-range{
-    --rich-range-track-ink:GrayText;
-    --rich-range-fill-ink:Highlight;
-    --rich-range-thumb-ink:CanvasText;
-    --bg-surface:Canvas;
-    forced-color-adjust:none;
-  }
-  .rich-document .rich-range input[type='range']:focus-visible{outline:2px solid Highlight;outline-offset:2px}
   .rich-slider .rich-number-slider-entry .rich-number-unit-row:focus-within{outline:2px solid Highlight}
 }
 .rich-document button:focus-visible,.rich-document [tabindex]:focus-visible{outline:2px solid var(--link-color);outline-offset:2px}

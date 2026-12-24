@@ -1,6 +1,6 @@
-import {Card} from 'konsta/react';
-import {useIntelligentUiMobile} from '../../openui/mobile/IntelligentUiMobile';
-import {V1Action} from '../V1MobileChrome';
+
+
+import {V1Action} from '../V1Controls';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import './rich-overlays.css';
 
@@ -123,8 +123,7 @@ export function RichPopover({ trigger, children }: {
   const root = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const mobile=useIntelligentUiMobile();
-  const Panel=mobile?Card:'div';
+  const Panel='div';
   const [open, setOpen] = useState(false);
   const dismiss = useCallback(() => setOpen(false), []);
   useOverlayPlacement(open, root, panel, dismiss);
@@ -165,7 +164,7 @@ export function RichPopover({ trigger, children }: {
           aria-label={open ? 'ポップオーバーを閉じる' : 'ポップオーバーを開く'} aria-expanded={open} aria-controls={id}
           onClick={toggle}>{open ? '▴' : '▾'}</V1Action>
       </div>}
-    <Panel {...(mobile?{contentWrap:false}:{})} ref={panel} id={id} className="rich-overlay-panel" role="region" aria-label="ポップオーバー" hidden={!open} tabIndex={-1}
+    <Panel  ref={panel} id={id} className="rich-overlay-panel" role="region" aria-label="ポップオーバー" hidden={!open} tabIndex={-1}
       onClick={event => {
         event.stopPropagation();
         // Clicking non-focusable content must not leave Escape without a target.
@@ -180,8 +179,7 @@ export function RichTooltip({ trigger, children }: { trigger: ReactNode; childre
   const root = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const mobile=useIntelligentUiMobile();
-  const Panel=mobile?Card:'div';
+  const Panel='div';
   const touchPointer = useRef(false);
   const described = useRef<Element | null>(null);
   const [hover, setHover] = useState(false);
@@ -275,7 +273,7 @@ export function RichTooltip({ trigger, children }: { trigger: ReactNode; childre
         }
       }}
       onBlur={removeDescription}>{trigger}</div>
-    <Panel {...(mobile?{contentWrap:false}:{})} ref={panel} className="rich-overlay-panel" id={id} role="tooltip" hidden={!visible}
+    <Panel  ref={panel} className="rich-overlay-panel" id={id} role="tooltip" hidden={!visible}
       onClick={event => event.stopPropagation()}>{children}</Panel>
   </div>;
 }

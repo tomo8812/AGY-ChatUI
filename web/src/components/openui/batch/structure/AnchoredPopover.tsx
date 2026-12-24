@@ -1,12 +1,10 @@
-// Same nonmodal host interaction as the existing OpenUI/Konsta popover: keep
-// the panel out of clipped answer parents, dismiss outside, restore focus.
 import {type ReactNode,useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {computePosition,autoUpdate,flip,offset,shift,type Placement} from '@floating-ui/dom';
-import {Button} from 'konsta/react';
-import {useIntelligentUiMobile} from '../../mobile/IntelligentUiMobile';
+
+
 export function AnchoredPopover({trigger,children,disabled,initialOpen=false,side='bottom',align='center'}:{trigger:ReactNode;children:ReactNode|((close:()=>void)=>ReactNode);disabled?:boolean;initialOpen?:boolean;side?:string;align?:string}){
- const anchor=useRef<HTMLElement>(null), panel=useRef<HTMLDivElement>(null), uid=useId(), mobile=useIntelligentUiMobile();
+ const anchor=useRef<HTMLElement>(null), panel=useRef<HTMLDivElement>(null), uid=useId();
  const [open,setOpen]=useState(initialOpen&&!disabled),[placement,setPlacement]=useState<Placement|null>(null);
  const close=(focus=false)=>{setOpen(false);if(focus)anchor.current?.focus({preventScroll:true})};
  useEffect(()=>{setOpen(initialOpen&&!disabled)},[initialOpen,disabled]);
@@ -28,7 +26,7 @@ export function AnchoredPopover({trigger,children,disabled,initialOpen=false,sid
   'data-radix-popper-side':open?placement?.split('-')[0]:undefined,'data-radix-popper-align':open?placement?.split('-')[1]??'center':undefined,
   className:'dil-pop-trigger',type:'button' as const,id:uid,disabled,'aria-haspopup':'dialog' as const,'aria-expanded':open&&!disabled,'aria-controls':open&&!disabled?uid+'-panel':undefined,
   onClick:()=>{setPlacement(null);setOpen(o=>!o)}};
- return <>{mobile?<Button inline clear {...attrs} ref={anchor}>{trigger}</Button>:<button {...attrs} ref={el=>{anchor.current=el}}>{trigger}</button>}
+ return <>{<button {...attrs} ref={el=>{anchor.current=el}}>{trigger}</button>}
  {open&&!disabled&&createPortal(<div role="dialog" id={uid+'-panel'} aria-labelledby={uid} ref={panel} tabIndex={-1} data-agy-batch="structure" data-d-component="popover-content"
  className={'dil-pop-content'+(anchor.current?.closest('.dark,[data-theme=dark]')?' dark':'')} onBlur={e=>{if(e.relatedTarget instanceof Node&&!e.currentTarget.contains(e.relatedTarget)&&e.relatedTarget!==anchor.current)close()}}
  onKeyDown={e=>{

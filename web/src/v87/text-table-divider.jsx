@@ -33,14 +33,13 @@ export function AnswerTable({columns=[],rows=[],numericColumns=[],children,colum
     v.addEventListener("scroll",update,{passive:true});
     return ()=>{ro.disconnect();v.removeEventListener("scroll",update)};
   },[]);
-  return <div ref={root} className="openui-table-container agy-reference-table" data-d-component="table" data-d-column-sizing={columnSizing}>
+  return <div ref={root} className="openui-table-container agy-reference-table" data-d-component="table" data-d-column-sizing={columnSizing} data-d-overflow-left={edges[0]?"":undefined} data-d-overflow-right={edges[1]?"":undefined}>
     <div ref={port} className="agy-table-viewport" data-d-table-viewport="true">
       <table ref={surface} className="openui-table" data-d-dividers={dividers?"":undefined} data-d-column-sizing={columnSizing}>
         {children??<><thead data-d-component="table-section"><tr data-d-component="table-row">{columns.map((v,i)=><th key={i} scope="col" data-d-component="table-cell" data-d-valign="start" style={{textAlign:numericColumns[i]?"right":"start"}}>{v}</th>)}</tr></thead>
         <tbody data-d-component="table-section">{rows.map((r,j)=><tr key={j} data-d-component="table-row">{columns.map((_,i)=><td key={i} data-d-component="table-cell" data-d-valign="start" style={{textAlign:numericColumns[i]?"right":"start"}}>{r[i]}</td>)}</tr>)}</tbody></>}
       </table>
     </div>
-    <div aria-hidden="true" className="agy-table-edges" data-d-overflow-left={edges[0]?"":undefined} data-d-overflow-right={edges[1]?"":undefined}/>
   </div>;
 }
 

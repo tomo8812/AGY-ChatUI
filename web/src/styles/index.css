@@ -104,6 +104,10 @@ input,
 select,
 textarea {
   font: inherit;
+}
+
+/* Native controls inherit host text; SDK Button owns its semantic color. */
+button:not([data-sdk-button]), input, select, textarea {
   color: inherit;
 }
 
@@ -138,7 +142,6 @@ pre {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   padding: 9px 14px;
   font-weight: 500;
@@ -148,6 +151,10 @@ pre {
   flex-shrink: 0;
   text-decoration: none;
   transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.btn:not(.chat-action) {
+  border: 1px solid transparent;
 }
 
 .btn svg {
@@ -174,44 +181,44 @@ pre {
   flex-shrink: 1;
 }
 
-.btn-primary {
+.btn-primary:not(.chat-action) {
   background: var(--accent);
   color: #ffffff;
 }
-[data-theme='dark'] .btn-primary {
+[data-theme='dark'] .btn-primary:not(.chat-action) {
   color: #171717;
   font-weight: 600;
 }
-.btn-primary:hover:not(:disabled) {
+.btn-primary:not(.chat-action):hover:not(:disabled) {
   background: var(--accent-hover);
 }
 
-.btn-secondary {
+.btn-secondary:not(.chat-action) {
   background: var(--bg-subtle);
   border-color: var(--border);
   color: var(--text-primary);
 }
-.btn-secondary:hover:not(:disabled),
-.btn-secondary.active {
+.btn-secondary:not(.chat-action):hover:not(:disabled),
+.btn-secondary:not(.chat-action).active {
   background: var(--bg-hover);
   border-color: var(--border-strong);
 }
 
-.btn-ghost {
+.btn-ghost:not(.chat-action) {
   background: transparent;
   color: var(--text-secondary);
 }
-.btn-ghost:hover:not(:disabled) {
+.btn-ghost:not(.chat-action):hover:not(:disabled) {
   background: var(--bg-subtle);
   color: var(--text-primary);
 }
 
-.btn-danger-outline {
+.btn-danger-outline:not(.chat-action) {
   background: transparent;
   border-color: var(--danger);
   color: var(--danger);
 }
-.btn-danger-outline:hover:not(:disabled) {
+.btn-danger-outline:not(.chat-action):hover:not(:disabled) {
   background: var(--danger-soft);
 }
 
@@ -887,19 +894,10 @@ pre {
   padding: 0 18px;
   border: none;
   border-radius: 999px;
-  background: var(--accent);
-  color: #ffffff;
   font-size: 14px;
   font-weight: 600;
   box-shadow: var(--shadow-sm);
-  transition: transform 120ms ease, background-color 120ms ease;
-}
-[data-theme='dark'] .sidebar-new-chat-pill {
-  background: #ffffff;
-  color: #111111;
-}
-.sidebar-new-chat-pill:hover {
-  background: var(--accent-hover);
+  transition: transform 120ms ease;
 }
 .sidebar-new-chat-pill:active {
   transform: scale(0.97);
@@ -1321,7 +1319,7 @@ html[data-layout-mode='mobile'][data-layout-short='true'] .chat-view > .map-chat
   gap: 8px;
   transform-origin: bottom right;
 }
-.user-bubble.pop-in {
+.user-message-stack.pop-in {
   animation: userBubblePopIn 320ms cubic-bezier(0.2, 0.72, 0.3, 1) both;
 }
 @keyframes userBubblePopIn {
@@ -1335,7 +1333,7 @@ html[data-layout-mode='mobile'][data-layout-short='true'] .chat-view > .map-chat
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .user-bubble.pop-in {
+  .user-message-stack.pop-in {
     animation: none;
   }
 }
@@ -2004,7 +2002,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   padding: 12px 13px 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 26px;
+  border-radius: 20px;
   box-shadow: var(--shadow-sm);
   transition: border-color 140ms ease;
 }
@@ -2562,28 +2560,6 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   justify-content: center;
   flex-shrink: 0;
 }
-.ios-haptic-switch-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  cursor: pointer;
-  overflow: hidden;
-  border-radius: 999px;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.ios-haptic-switch-overlay input[type='checkbox'] {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  opacity: 0.001;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
 .send-btn {
   background: var(--accent);
   color: #ffffff;
@@ -2687,7 +2663,7 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   overflow: hidden;
   background: var(--code-bg);
 }
-/* Markdown code has direct, compact wrap and copy actions. */
+/* Both chat code paths share direct, compact wrap and copy actions. */
 .rich-block.code-card {
   border-radius: 18px;
   min-inline-size: 0;
@@ -2736,6 +2712,9 @@ html[data-layout-mode='mobile'] .context-ring-btn {
 .code-card > .code-pre {
   padding-top: 3px;
 }
+.chat-code-line{display:flex;gap:12px}
+.chat-code-line-no{flex:0 0 2ch;text-align:right;color:var(--text-muted);user-select:none}
+.chat-code-line-text{flex:1 1 auto;min-width:0}
 html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
   width: 44px;
   height: 44px;
@@ -3719,7 +3698,10 @@ html[data-layout-mode='mobile'] .stop-btn {
   background: transparent;
 }
 .native-dialog:not([open]) { display: none; }
-.native-dialog::backdrop { background: rgba(0, 0, 0, 0.52); }
+.native-dialog::backdrop { background: rgba(0, 0, 0, 0.52); opacity:var(--viewer-backdrop-opacity,1); }
+.native-dialog[data-viewer-motion="settling"]::backdrop { transition:opacity 240ms cubic-bezier(.2,.8,.2,1); }
+.native-dialog[data-viewer-motion] > .artifact-workspace-modal { transform-origin:center;will-change:transform,opacity; }
+.native-dialog[data-viewer-motion="settling"] > .artifact-workspace-modal { transition:border-radius 240ms cubic-bezier(.2,.8,.2,1); }
 
 html[data-layout-mode='mobile'] .modal-backdrop,
 html[data-layout-mode='mobile'] .modal-backdrop.native-dialog {

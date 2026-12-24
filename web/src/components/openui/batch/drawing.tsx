@@ -70,4 +70,3 @@ export function createDrawingComponents(base:Required<Library>){
   ]};
 }
 // These mobile presentations now use the same schema and measured geometry; keep the existing mobile Chart chrome.
-export const drawingMobileNames:string[]=[];

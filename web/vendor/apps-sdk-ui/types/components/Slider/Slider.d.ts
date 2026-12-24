@@ -54,6 +54,9 @@ export type SliderProps = {
      * Color of the slider progress along the track
      */
     rangeColor?: string;
+    compact?: boolean;
+    detents?: string[];
+    onPreview?: (value: number | null)=>void;
     className?: string;
     disabled?: boolean;
     /**

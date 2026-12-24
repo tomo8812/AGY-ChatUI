@@ -2,7 +2,7 @@
 
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./map.css";
-import {HostFigure} from "../mobile/hostParts";
+import {HostFigure} from "../hostParts";
 import {MapCanvas, type SvgMapCamera} from "../mapCanvas";
 
 import { defineComponent, reactive, useIsStreaming, useStateField } from "@openuidev/react-lang";

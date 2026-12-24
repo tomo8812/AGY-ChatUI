@@ -57,76 +57,11 @@ function asLevel(o) {
       o.value,
   };
 }
-// The SDK slider owns pointer capture, keyboard input and the discrete value.
-// Between detents only the thumb and fill follow the pointer continuously.
-// Save the previewed level once on release, never on a cancelled gesture.
-function LevelSlider({ levels, index, disabled, preview, commit }) {
-  const root = useRef(null);
-  const gesture = useRef(null);
-  const current = levels[index];
-  useLayoutEffect(() => {
-    const thumb = root.current?.querySelector('[role="slider"]');
-    thumb?.setAttribute("aria-label", "思考レベル");
-    thumb?.setAttribute("aria-valuetext", current.label);
-  }, [current.label]);
-  function track(e) {
-    const g = gesture.current;
-    if (g?.pointer !== e.pointerId) return;
-    const x = Math.min(1, Math.max(0, (e.clientX - g.left) / g.width));
-    root.current.style.setProperty("--pointer", 100 * x + "%");
-  }
-  function begin(e) {
-    if (disabled || !e.isPrimary || e.button !== 0 || gesture.current) return;
-    const { left, width } = root.current
-      .querySelector(".Slider_Slider")
-      .getBoundingClientRect();
-    gesture.current = { left, width, pointer: e.pointerId, next: index };
-    root.current.dataset.tracking = "";
-    if (!e.target.closest('[role="slider"]')) track(e);
-  }
-  function finish(e, save) {
-    if (gesture.current?.pointer !== e.pointerId) return;
-    const { next } = gesture.current;
-    gesture.current = null;
-    if (root.current) {
-      delete root.current.dataset.tracking;
-      root.current.style.removeProperty("--pointer");
-    }
-    preview(null);
-    if (save) commit(levels[next].value);
-  }
-  return (
-    <div
-      className="chat-effort"
-      ref={root}
-      style={{ "--position": (100 * index) / (levels.length - 1) + "%" }}
-      onPointerDownCapture={begin}
-      onPointerMoveCapture={track}
-      onPointerUpCapture={(e) => finish(e, true)}
-      onPointerCancelCapture={(e) => finish(e, false)}
-      onLostPointerCapture={(e) => finish(e, false)}
-    >
-      <Slider
-        label="思考レベル"
-        min={0}
-        max={levels.length - 1}
-        step={1}
-        value={index}
-        disabled={disabled}
-        onChange={(n) => {
-          if (gesture.current) {
-            gesture.current.next = n;
-            preview(n);
-          } else commit(levels[n].value);
-        }}
-      />
-      <div className="reasoning-stops" aria-hidden="true">
-        {levels.map(({ value }, i) => (
-          <span key={value} data-filled={i <= index || undefined} />
-        ))}
-      </div>
-    </div>
-  );
+function LevelSlider({levels,index,disabled,preview,commit}) {
+  return <Slider className="chat-effort" label="思考レベル"
+    min={0} max={levels.length-1} step={1} value={index} disabled={disabled}
+    detents={levels.map(level=>level.label)} onPreview={preview}
+    onChange={n=>commit(levels[n].value)}/>;
 }
 
 // A full-width SDK Select trigger makes the label and current value a single

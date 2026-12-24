@@ -11,7 +11,7 @@ test('Markdown code keeps a compact header and direct wrap/copy actions', async 
     const chatId = created.data.chat.id, now = Date.now();
     const code = Array.from({length:16}, (_, i) => `print("${i}: ${'long line '.repeat(14)}")`).join('\n');
     server.ctx.db.createMessage({id:'markdown-code-answer',chatId,userId,clientMessageId:null,role:'assistant',
-      contentText:'```python\n'+code+'\n```',thoughtsText:'',toolCalls:[],attachments:[],
+      contentText:'```python\n'+code+'\n```\n\n<code-block language="python" title="not a displayed title">print(1)</code-block>\n\n<code language="python">print(2)</code>',thoughtsText:'',toolCalls:[],attachments:[],
       artifactIds:[],status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now});
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'clipboard', { configurable:true,
@@ -22,8 +22,16 @@ test('Markdown code keeps a compact header and direct wrap/copy actions', async 
     await page.getByLabel('パスワード').fill('password123');
     await page.getByRole('button',{name:'ログイン',exact:true}).click();
 
-    const card = page.locator('.code-card');
-    await expect(card).toHaveCount(1);
+    const cards = page.locator('.code-card');
+    await expect(cards).toHaveCount(3);
+    for(const block of await cards.all()){
+      await expect(block.locator('.code-card-language')).toHaveText('Python');
+      await expect(block.locator('.code-card-actions button')).toHaveCount(2);
+      await expect(block.locator('.code-card-actions button').first()).toHaveAttribute('aria-label','折り返し');
+      await expect(block.locator('.code-card-actions button').last()).toHaveAttribute('aria-label','コピー');
+      await expect(block).not.toContainText('not a displayed title');
+    }
+    const card=cards.first();
     const head = card.locator('.code-card-head');
     const actions = head.getByRole('group',{name:'コードの操作'});
     const copy = actions.getByRole('button',{name:'コピー',exact:true});

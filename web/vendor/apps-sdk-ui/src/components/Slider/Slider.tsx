@@ -11,6 +11,8 @@ import {
   type KeyboardEventHandler,
   memo,
   type ReactNode,
+  type PointerEvent,
+  type CSSProperties,
   useCallback,
   useEffect,
   useId,
@@ -85,6 +87,11 @@ export type SliderProps = {
    * Color of the slider progress along the track
    */
   rangeColor?: string
+  /** Compact lane with its own focusable numeric editor. */
+  compact?: boolean
+  /** Discrete options with continuous pointer preview and release-only commit. */
+  detents?: string[]
+  onPreview?: (value: number|null)=>void
   className?: string
   disabled?: boolean
   /**
@@ -98,9 +105,10 @@ export type SliderProps = {
   ref?: React.Ref<ElementRef<typeof RadixSlider.Root> | null>
 }
 
-export const Slider = memo((props: SliderProps) => {
+const StandardSlider = memo((props: SliderProps) => {
   const {
     className,
+    compact=false,
     onChange,
     min,
     max,
@@ -263,7 +271,7 @@ export const Slider = memo((props: SliderProps) => {
   }
 
   return (
-    <div className={clsx(s.SliderWrap, className)}>
+    <div className={clsx(s.SliderWrap, className)} data-compact={compact?"":undefined}>
       <div className={s.SliderLabel}>
         <label htmlFor={id} className="flex-1">
           {label}
@@ -334,6 +342,66 @@ export const Slider = memo((props: SliderProps) => {
     </div>
   )
 })
+
+/** The detented presentation is another view of the same Radix slider.
+ * One value controls its genuine Track, Range and Thumb. During capture it
+ * follows fractional positions; keyboard and release commit a detent. */
+function DetentedSlider({detents=[],value,min,max,step,disabled,label,className,onChange,onPreview,ref}:SliderProps) {
+  const tray=useRef<HTMLDivElement>(null)
+  const gesture=useRef<{id:number;left:number;width:number;next:number}|null>(null)
+  const [live,setLive]=useState<number|null>(null)
+  const snap=(v:number)=>clamp(Math.round((v-min)/step)*step+min,min,max)
+  const follow=(e:PointerEvent)=>{
+    const g=gesture.current
+    if(!g||g.id!==e.pointerId)return
+    const p=clamp((e.clientX-g.left)/g.width,0,1)
+    const next=min+(max-min)*p
+    g.next=snap(next)
+    setLive(next);onPreview?.(g.next)
+  }
+  const start=(e:PointerEvent<HTMLDivElement>)=>{
+    if(disabled||!e.isPrimary||e.button!==0||gesture.current)return
+    const r=e.currentTarget.getBoundingClientRect()
+    const inset=parseFloat(getComputedStyle(e.currentTarget).getPropertyValue("--detent-inset"))
+    gesture.current={id:e.pointerId,left:r.left+inset,width:Math.max(1,r.width-2*inset),next:value}
+    // Radix captures track/thumb presses. Only the actual outer tray margin
+    // needs capture here, so the two have no competing pointer capture.
+    if(e.target===e.currentTarget)e.currentTarget.setPointerCapture(e.pointerId)
+    if(!(e.target instanceof Element)||!e.target.closest('[role="slider"]'))follow(e)
+  }
+  const finish=(e:PointerEvent,save:boolean)=>{
+    if(gesture.current?.id!==e.pointerId)return
+    const next=gesture.current.next
+    gesture.current=null
+    setLive(null);onPreview?.(null)
+    if(save)onChange(next)
+  }
+  const shown=live??value
+  return <div ref={tray} className={clsx(s.DetentTray,className)}
+    data-tracking={live!==null?"":undefined}
+    onPointerDownCapture={start} onPointerMoveCapture={follow}
+    onPointerUpCapture={e=>finish(e,true)} onPointerCancelCapture={e=>finish(e,false)}
+    onLostPointerCapture={e=>finish(e,false)}
+    style={{"--detent-position":(shown-min)/Math.max(1,max-min)} as CSSProperties}>
+    <RadixSlider.Root ref={ref} className={clsx(s.DetentSlider,s.Slider)}
+      min={min} max={max} step={step} disabled={disabled} value={[shown]}
+      onValueChange={values=>{if(!gesture.current)onChange(snap(values[0]))}}>
+      <RadixSlider.Track className={clsx(s.DetentTrack,s.Track)}>
+        <RadixSlider.Range className={clsx(s.DetentRange,s.Range)}/>
+        <span className={s.DetentMarks} aria-hidden>
+          {detents.map((name,i)=><span key={i} data-filled={min+i*step<=snap(shown)||undefined}/>)}
+        </span>
+      </RadixSlider.Track>
+      <RadixSlider.Thumb className={clsx(s.DetentThumb,s.Thumb)}
+        aria-label={typeof label==="string"?label:undefined}
+        aria-valuenow={snap(shown)} aria-valuetext={detents[Math.round((snap(shown)-min)/step)]}
+        aria-disabled={disabled||undefined}/>
+    </RadixSlider.Root>
+  </div>
+}
+export const Slider=memo((props:SliderProps)=>props.detents
+  ? <DetentedSlider {...props}/>
+  : <StandardSlider {...props}/>)
 
 type MarksProps = {
   marks: SliderMark[]

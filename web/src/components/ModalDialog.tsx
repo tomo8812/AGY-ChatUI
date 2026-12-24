@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useImperativeHandle, type Ref, type HTMLAttributes, type ReactNode } from 'react';
 import { Sheet } from '../v87/chat.jsx';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import './mobile/settings-konsta.css';
+import {ViewerPresentationProvider,useViewerDialogPresentation} from './ViewerPresentation';
 
 interface SheetFrameProps extends HTMLAttributes<HTMLDivElement> {
   'data-desktop-class': string;
@@ -22,14 +23,18 @@ export function DialogSheet({ className, mobileClassName, children }: {
   );
 }
 
+export interface ModalDialogHandle { requestClose:()=>void }
 interface ModalDialogProps {
+  ref?:Ref<ModalDialogHandle>;
+  viewer?:boolean;
+  beforeClose?:()=>boolean;
   label: string;
   size: string;
   onClose: () => void;
   children: ReactNode;
 }
 
-export function ModalDialog({ label, size, onClose, children }: ModalDialogProps) {
+export function ModalDialog({ ref:handle, viewer=false, beforeClose, label, size, onClose, children }: ModalDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
   useLayoutEffect(() => {
@@ -37,6 +42,8 @@ export function ModalDialog({ label, size, onClose, children }: ModalDialogProps
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  const motion=useViewerDialogPresentation({dialog:ref,enabled:viewer,beforeClose,onClose});
+  useImperativeHandle(handle,()=>({requestClose:motion.dismiss}),[motion]);
 
   return (
     <dialog
@@ -46,11 +53,13 @@ export function ModalDialog({ label, size, onClose, children }: ModalDialogProps
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        motion.dismiss();
       }}
-      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) motion.dismiss(); }}
     >
-      <DialogSheet className={`modal-card ${size}`} mobileClassName="agy-settings-sheet">{children}</DialogSheet>
+      <DialogSheet className={`modal-card ${size}`} mobileClassName="agy-settings-sheet">
+        <ViewerPresentationProvider value={viewer?motion:null}>{children}</ViewerPresentationProvider>
+      </DialogSheet>
     </dialog>
   );
 }

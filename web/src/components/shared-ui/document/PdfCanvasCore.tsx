@@ -1051,7 +1051,7 @@ export const PdfCanvasViewer: React.FC<{
           relY: (clientY - bestRect.top) / Math.max(1, bestRect.height),
         };
       },
-      restore: (anchor, clientX, clientY) => {
+      restore: (anchor, clientX, clientY, screenScale=1) => {
         const container = scrollRef.current;
         const slot = pageElementsRef.current.get(anchor.pageNum);
         if (!container || !slot) return;
@@ -1059,14 +1059,14 @@ export const PdfCanvasViewer: React.FC<{
         if (afterRect.width <= 0 || afterRect.height <= 0) return;
         const targetClientX = afterRect.left + anchor.relX * afterRect.width;
         const targetClientY = afterRect.top + anchor.relY * afterRect.height;
-        programmaticScrollRef.current = { targetPage: anchor.pageNum, offsetRatio: (container.getBoundingClientRect().top + (parseFloat(window.getComputedStyle(container).paddingTop)||0) - (clientY-anchor.relY*afterRect.height))/Math.max(1,afterRect.height) };
+        programmaticScrollRef.current = { targetPage: anchor.pageNum, offsetRatio: (container.getBoundingClientRect().top + (parseFloat(window.getComputedStyle(container).paddingTop)||0)*screenScale - (clientY-anchor.relY*afterRect.height))/Math.max(1,afterRect.height) };
         const deltaX = targetClientX - clientX;
         const deltaY = targetClientY - clientY;
         if (Math.abs(deltaX) > 0.5) {
-          container.scrollLeft = Math.max(0, container.scrollLeft + deltaX);
+          container.scrollLeft = Math.max(0, container.scrollLeft + deltaX/screenScale);
         }
         if (Math.abs(deltaY) > 0.5) {
-          container.scrollTop = Math.max(0, container.scrollTop + deltaY);
+          container.scrollTop = Math.max(0, container.scrollTop + deltaY/screenScale);
         }
         rememberScrollPosition(container);
         if (anchor.pageNum !== pageNumRef.current) {

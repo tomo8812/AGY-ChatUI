@@ -696,16 +696,37 @@
 }
 
 
+/* Actual SDK controls own their glass surface and ring. */
+.oi-sdk .agy-openui-map .iui-map .oi-map-control {
+  --button-outline-surface: rgb(255 255 255 / 94%);
+  --button-background-color-hover: #edf2f7;
+  --button-background-color-active: #edf2f7;
+  --button-border-color: #17202b24;
+  --button-border-color-hover: #17202b24;
+  --button-text-color: #17202b;
+  --button-text-color-hover: #17202b;
+  --button-shadow-custom: 0 2px 10px #17202b24;
+}
+.oi-sdk[data-theme="dark"] .agy-openui-map .iui-map .oi-map-control {
+  --button-outline-surface: rgb(12 17 24 / 92%);
+  --button-background-color-hover: rgb(12 17 24 / 92%);
+  --button-background-color-active: rgb(12 17 24 / 92%);
+  --button-border-color: transparent;
+  --button-border-color-hover: transparent;
+  --button-text-color: #fff;
+  --button-text-color-hover: #fff;
+  --button-shadow-custom: 0 2px 8px #0003;
+}
 /* Map controls use the same appearance as the answer. */
-.oi-sdk .agy-openui-map .iui-map :is(.iui-map-pill, .oi-svg-credits, .maplibregl-ctrl-attrib:where(.maplibregl-compact)) {
+.oi-sdk .agy-openui-map .iui-map :is(.iui-map-pill:not(.oi-map-control), .oi-svg-credits, .maplibregl-ctrl-attrib:where(.maplibregl-compact)) {
   color: #17202b;
   background: rgb(255 255 255 / 94%);
   box-shadow: inset 0 0 0 1px #17202b24, 0 2px 10px #17202b24;
 }
-.oi-sdk .agy-openui-map .iui-map :is(.iui-map-pill, .oi-svg-credits, .maplibregl-ctrl-attrib:where(.maplibregl-compact)):hover {
+.oi-sdk .agy-openui-map .iui-map :is(.iui-map-pill:not(.oi-map-control), .oi-svg-credits, .maplibregl-ctrl-attrib:where(.maplibregl-compact)):hover {
   background: #edf2f7;
 }
-.oi-sdk[data-theme="dark"] .agy-openui-map .iui-map :is(.iui-map-pill, .oi-svg-credits, .maplibregl-ctrl-attrib:where(.maplibregl-compact)) {
+.oi-sdk[data-theme="dark"] .agy-openui-map .iui-map :is(.iui-map-pill:not(.oi-map-control), .oi-svg-credits, .maplibregl-ctrl-attrib:where(.maplibregl-compact)) {
   color: #fff;
   background: rgb(12 17 24 / 92%);
   box-shadow: 0 2px 8px #0003;

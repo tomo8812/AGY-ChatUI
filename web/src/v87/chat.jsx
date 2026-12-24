@@ -76,7 +76,7 @@ export function Action({
     /btn-primary|sidebar-new-chat-pill|send-btn|stop-btn/.test(cls);
   const variant = solid
     ? "solid"
-    : outline || tone === "secondary" || /btn-secondary/.test(cls)
+    : outline || tone === "secondary" || /btn-secondary|btn-danger-outline/.test(cls)
       ? "outline"
       : "ghost";
   const size =

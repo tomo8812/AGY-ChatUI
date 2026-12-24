@@ -1,11 +1,10 @@
-import {useContext,useId,useState} from 'react';
+import {useContext,useState} from 'react';
 import {Photo as UpstreamPhoto} from '@agy/openui-photo';
 import {useIsStreaming} from '@openuidev/react-lang';
-import {Button, Link, ListInput} from 'konsta/react';
+
 import {resolvedPhotoURL,OpenUiImageResolver} from './authorizedImage';
-import {KonstaImage} from './mobile/konstaMediaViews';
-import {useIntelligentUiMobile} from './mobile/IntelligentUiMobile';
-import {HostFigure,HostNote} from './mobile/hostParts';
+
+import {HostFigure,HostNote} from './hostParts';
 import './mediaViews.css';
 
 export {OpenUiImageResolver} from './authorizedImage';
@@ -18,11 +17,10 @@ export function HostImage({resource,alt,ratio,fit,radius}:PhotoProps){
   const [failed,setFailed]=useState<string>();
   const description=typeof alt==='string'?alt:'';
   const local=resolvedPhotoURL(resolved);
-  const mobile=useIntelligentUiMobile();
   // The pinned Web Photo owns media-row sizing, shimmer and its empty state.
   // It accepts absolute HTTP(S), so pass ONLY a host-authorized local content
   // URL. Its URL contract excludes blobs; preserve the existing blob binding.
-  if(mobile)return <KonstaImage props={{src:resource,alt,aspectRatio:ratio,fit,radius}}/>;
+
   if(!local?.startsWith('blob:'))return <UpstreamPhoto src={local?new URL(local,location.origin).href:undefined}
     alt={description} aspectRatio={ratio} radius={radius} fit={fit}/>;
   const show=local && resolved!==failed;
@@ -34,19 +32,16 @@ export function HostImage({resource,alt,ratio,fit,radius}:PhotoProps){
 
 export function SearchPhoto({query,...props}:PhotoProps&{query:unknown}){
   const resolve=useContext(OpenUiImageResolver);
-  const mobile=useIntelligentUiMobile();
-  const pickerId=useId();
+
   const term=typeof query==='string'?query.trim():'';
   const images=resolve?.search?.(term)??[];
   const [chosen,setChosen]=useState('');
   const selected=images.find(x=>x.resource===chosen)??images[0];
-  const picker=selected&&<select id={mobile?pickerId:undefined} value={selected.resource} onChange={e=>setChosen(e.target.value)}>
+  const picker=selected&&<select value={selected.resource} onChange={e=>setChosen(e.target.value)}>
     {images.map(i=><option key={i.resource} value={i.resource}>{i.name}</option>)}</select>;
   return <HostFigure name="SearchImage" className="agy-openui-photo-search" title={'画像: '+term}>
     {selected?<><HostImage {...props} resource={selected.resource} alt={selected.name}/>
-      {images.length>1&&(mobile
-        ? <ListInput component="div" outline className="agy-openui-ios-photo-input" label={<label htmlFor={pickerId}>この会話の画像</label>} input={picker}/>
-        : <label>この会話の画像 {picker}</label>)}</>:
+      {images.length>1&&(<label>この会話の画像 {picker}</label>)}</>:
       <HostNote>この会話に一致する画像はありません。</HostNote>}</HostFigure>;
 }
 
@@ -69,7 +64,6 @@ function videoId(value:unknown){
 }
 export function VideoView({video,title}:{video:unknown;title:unknown}){
   const id=videoId(video), pending=useIsStreaming();
-  const mobile=useIntelligentUiMobile();
   const [loaded,setLoaded]=useState<string>();const name=typeof title==='string'&&title.trim()?title:'YouTube';
   const open=()=>setLoaded(id),close=()=>setLoaded(undefined);
   const watch=id?'https://www.youtube.com/watch?v='+id:undefined;
@@ -77,11 +71,8 @@ export function VideoView({video,title}:{video:unknown;title:unknown}){
     {!id?<HostNote>有効な YouTube の動画 ID または URL がありません。</HostNote>:<>
     {loaded===id&&!pending?<><iframe title={name} src={'https://www.youtube-nocookie.com/embed/'+id}
       sandbox="allow-scripts allow-same-origin allow-presentation" allow="encrypted-media; picture-in-picture; fullscreen"
-      referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/>{mobile ?
-        <Button type="button" rounded outline inline className="agy-openui-ios-button" data-variant="outline" onClick={close}>プレーヤーを閉じる</Button> :
-        <button type="button" onClick={close}>プレーヤーを閉じる</button>}</>:
-      mobile ? <Button type="button" rounded inline className="agy-openui-ios-button" data-variant="solid" disabled={pending} onClick={open}>YouTube に接続してプレーヤーを表示</Button> :
-        <button type="button" disabled={pending} onClick={open}>YouTube に接続してプレーヤーを表示</button>}
-    {!pending&&(mobile?<Link className="agy-openui-ios-link" href={watch}>YouTube で開く</Link>:<a href={watch}>YouTube で開く</a>)}</>}
+      referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/>{<button type="button" onClick={close}>プレーヤーを閉じる</button>}</>:
+      <button type="button" disabled={pending} onClick={open}>YouTube に接続してプレーヤーを表示</button>}
+    {!pending&&(<a href={watch}>YouTube で開く</a>)}</>}
   </HostFigure>;
 }
