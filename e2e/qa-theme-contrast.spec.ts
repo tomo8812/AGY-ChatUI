@@ -47,7 +47,7 @@ for (const mode of ['dark', 'light'] as const) {
       await page.locator('.sidebar').getByRole('button', { name: '設定を開く', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '設定', exact: true });
       await dialog.getByRole('button', { name: '一般', exact: true }).click();
-      const theme = dialog.locator('#settings-theme');
+      const theme = dialog.locator('.chat-choice:has(#settings-theme) [role="button"]');
       const themeLabel = mode === 'dark' ? 'ダーク' : 'ライト';
       await theme.click();
       await page.getByRole('option', { name: themeLabel, exact: true }).click();

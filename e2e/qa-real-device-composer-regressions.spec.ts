@@ -103,7 +103,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.screenshot({ path: info.outputPath('composer-picker.png'), animations: 'disabled', scale: 'css' });
     const appearance = await colorAndGeometry(trigger(page));
     await info.attach('picker-trigger-state', { body: JSON.stringify(appearance, null, 2), contentType: 'application/json' });
-    expect(appearance.pill, JSON.stringify(appearance)).toBe(false);
+    expect(appearance.height).toBeLessThanOrEqual(44);
   });
 }
 

@@ -1862,7 +1862,9 @@ const ChatComposer = React.memo(
       const openTools = (panel: 'add' | 'plugins', event: React.MouseEvent) => {
         // A keyboard invocation must move focus to the menu. A tap while typing
         // keeps the keyboard, draft selection and the original textarea intact.
-        focusMenuRef.current = event.detail === 0;
+        const rawDetail = (event as unknown as { detail?: number | { originalEvent?: { detail?: number } } })?.detail;
+        const detail = typeof rawDetail === 'number' ? rawDetail : (rawDetail?.originalEvent?.detail ?? 1);
+        focusMenuRef.current = detail === 0;
         setSlashDismissed(true);
         setToolPanel(panel);
         if (panel === 'plugins' && !focusMenuRef.current) {
@@ -1908,6 +1910,7 @@ const ChatComposer = React.memo(
         if (!menuOpen || toolPanel === 'add') return;
         const dismissOutside = (e: Event) => {
           const target = e.target as Node;
+          if ((target as Element)?.closest?.('[data-radix-popper-content-wrapper]')) return;
           if (!toolPanelRef.current?.contains(target) && !addButtonRef.current?.contains(target) &&
               target !== textareaRef.current) closeTools();
         };
@@ -2532,7 +2535,7 @@ const ChatComposer = React.memo(
                     menuRef={toolPanelRef}
                     opened={toolPanel === 'add'}
                     open={() => openTools('add', { detail: 0 } as React.MouseEvent)}
-                    close={() => { if (toolPanel === 'add') closeTools(); }}
+                    close={() => setToolPanel(prev => (prev === 'add' ? null : prev))}
                     items={[
                       <ShellButton key="camera" type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('camera')}>
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">

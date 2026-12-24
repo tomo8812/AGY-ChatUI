@@ -74,7 +74,7 @@ test('familiar navigation and composer symbols keep names and work by click or t
     const add = page.getByRole('button', { name: '追加', exact: true });
     await icon(add);
     await act(add);
-    const attach = page.getByRole('button', { name: 'ファイルを添付', exact: true });
+    const attach = page.locator('#composer-add-menu').getByRole('menuitem', { name: 'ファイル', exact: true });
     await icon(attach);
     const chooser = page.waitForEvent('filechooser');
     const created = page.waitForResponse(r => r.request().method() === 'POST' && /\/api\/chats$/.test(new URL(r.url()).pathname));

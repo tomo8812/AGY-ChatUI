@@ -34,7 +34,7 @@ async function selectTheme(page: Page, mode: Theme) {
   await page.getByRole('button', { name: '設定を開く', exact: true }).click();
   const settings = page.getByRole('dialog', { name: '設定', exact: true });
   await settings.getByRole('button', { name: '一般', exact: true }).click();
-  const theme = settings.locator('#settings-theme');
+  const theme = settings.locator('.chat-choice:has(#settings-theme) [role="button"]');
   const label = mode === 'dark' ? 'ダーク' : 'ライト';
   await theme.click();
   await page.getByRole('option', { name: label, exact: true }).click();
