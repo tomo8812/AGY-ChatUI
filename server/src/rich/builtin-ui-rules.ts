@@ -2,130 +2,119 @@ import { BuiltinReadinessError } from '../acp/builtin-readiness.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  RICH_CAPABILITIES_CONTRACT,
-  RICH_PERMITTED_FUNCTIONS,
-  formatActionsCompact,
-  formatCategoryCompact,
-  formatCompactNestedTypes,
-  formatLimitsFromRichLimits,
-} from './rich-mcp-contract.js';
+import { props as COMPONENT_PROPS } from '../../../shared/component-props.js';
 
 export const BUILTIN_UI_RULE_FILENAME = 'agy-chatui-ui.md';
 export const BUILTIN_UI_RULE_REL_PATH = `.gemini/config/rules/${BUILTIN_UI_RULE_FILENAME}`;
 
 let cachedRulesMarkdown: string | null = null;
 
+function toTagName(componentName: string): string {
+  return componentName.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+}
+
+function formatComponentCatalogLines(): string[] {
+  const entries = Object.entries(COMPONENT_PROPS).sort(([a], [b]) => a.localeCompare(b));
+  return entries.map(([name, attrList]) => {
+    const tag = toTagName(name);
+    const attrs = attrList.trim().split(/\s+/).filter(Boolean).join(', ');
+    return `- \`<${tag}>\` (${name}): ${attrs}`;
+  });
+}
+
 /**
  * Generates the built-in Antigravity Global Rule (`trigger: always_on`) for
- * declarative interactive UI in AGY-ChatUI.
+ * AGY-ChatUI declarative UI components.
  *
- * Derived directly from `rich-mcp-contract.ts` (single source of truth) so
- * component signatures, nested types, actions, expressions, and limits never
- * diverge from the runtime schema and validator.
+ * Derived directly from `shared/component-props.js` (single source of truth)
+ * so every admitted tag and attribute stays in sync with the parser/renderer.
  */
 export function buildBuiltinUiRulesMarkdown(): string {
   if (cachedRulesMarkdown !== null) return cachedRulesMarkdown;
 
-  const ops = RICH_CAPABILITIES_CONTRACT.expressionContract.operators.join(' ');
-  const fns = RICH_PERMITTED_FUNCTIONS.join(', ');
+  const catalogLines = formatComponentCatalogLines();
+  const componentCount = catalogLines.length;
 
   cachedRulesMarkdown = [
     '---',
     'trigger: always_on',
     '---',
     '',
-    '# AGY-ChatUI Declarative Interactive UI',
+    '# AGY-ChatUI ビジュアル回答・UI コンポーネントガイド',
     '',
     '## Tool-call descriptions',
     '- When a tool schema defines `toolSummary`, write its value in the user’s language. Briefly describe what the tool will do.',
     '- Keep field names, tool names, URLs, paths, commands, and other literals unchanged. Do not add fields the tool schema does not define.',
     '',
-    '## When to Use',
-    '- Use inline `<ui:...>` components when charts, sortable/searchable tables, diagrams, KPI summaries, timelines, interactive calculators/simulators, filters, tabs, or editable drafts materially improve comprehension, comparison, or decision-making.',
-    '- Match the user conversation language for all labels, titles, units, and text.',
+    '## 基本方針（積極的に見やすい UI を設計する）',
+    '- 単調な長文テキスト（「テキストの壁」）を避け、**内容の構造に合った UI コンポーネントを積極的に活用して、ユーザーが直感的に理解・比較・操作できる見やすい回答**を目指してください。',
+    '- すべての見出し・ラベル・単位・本文はユーザーの会話言語に合わせてください。',
+    '- 挨拶や 1〜2 文で完結する単純な応答に無理やり UI を使う必要はありませんが、**比較・数値・手順・要約・学習・試算・地図・構造化データ**が含まれる回答では、積極的に適切なコンポーネントを選んでください。',
     '',
-    '## When NOT to Use',
-    '- Use normal Markdown prose, lists, tables, or code blocks when they are already clear and sufficient.',
-    '- Never force UI for simple factual answers, short explanations, or plain text requests.',
+    '## 情報タイプ別の推奨コンポーネント',
+    '- **要点サマリー・選択肢の比較・ステータス提示**: `<grid minChildWidth="220">` + `<card variant="soft">` + `<title>` + `<badge color="success|warning|danger|info">`',
+    '- **数値の推移・構成比・比較グラフ**: `<chart type="bar|line|area|pie|donut" ... />`',
+    '- **複数項目の正確な一覧・スペック比較**: `<table>`（数値列は右揃え、見出しを明確に）',
+    '- **手順・工程・歴史・ロードマップ**: `<list timeline>` + `<list-item title="..." description="..." />`',
+    '- **見積もり・条件シミュレーション・フィルタ切替**: `<define name="$var" value="..." />` と `<slider>` / `<segmented-control>` / `<select>` / `<checkbox>` / `<radio-group>` に `:prop` 式を組み合わせて、ユーザーが手元で条件を動かせる体験を提供',
+    '- **学習・暗記・クイズ・用語確認**: `<flashcard front="..." back="..." hint="..." />`（複数枚なら `<carousel>`）',
+    '- **場所・スポット・ルート案内**: `<map>` + `<map-marker label="..." lat="..." lng="..." category="..." />`',
+    '- **図解・概念図・構成図**: `<svg viewBox="...">`（`<rect>`, `<circle>`, `<line>`, `<path>`, `<svg-text>` 等）',
+    '- **コピー・編集して使う文章（メール下書き・テンプレート等）**: `<writing-block title="..." editable copyable>`',
+    '- **コード・数式・タイマー**: `<code-block language="..." title="..." copyable>`, `<math>`, `<timer seconds="..." label="..." />`',
     '',
-    '## Design & Layout Rules',
-    '- Mix `<ui:...>` naturally with surrounding Markdown prose; do not wrap the whole answer in UI or wrap every block in `<ui:card>` unless framing adds visual clarity.',
-    '- Fit component to data: `chart` for trends/quantities, `data_table` for exact records/comparisons, `node_edge_diagram`/`mermaid`/`svg_scene` for flows/architecture, `timeline`/`steps` for sequences, `stat`/`kpi_card`/`progress` for metrics, `editable_draft`/`code_block`/`diff_block`/`math_block` for structured text/code/math, `media_asset` for chat artifact evidence or `inline_svg`.',
-    '- Keep controls close to the outputs they drive; avoid duplicating identical data across prose and UI.',
-    '- Set chart `summary` only when you can state a grounded takeaway for that exact snapshot. When streaming, supply the current takeaway on each revision or omit it; old summaries are not carried forward. Use axis labels and units where applicable.',
-    '- Preserve exact units, labels, provenance (`sources`), and uncertainty (`missingReason`/`valueStatus`); never fabricate data or artifact IDs.',
-    '- Keep layouts responsive and mobile-safe (avoid horizontal overflow); use theme-aware `tone` and `colorToken`.',
+    '## 見やすさとレイアウトの原則',
+    '- **リズムを作る**: 短い結論・導入の Markdown → 核となる UI コンポーネント（1〜3 ブロック）→ 簡潔な補足・次のアクション、の流れで構成する。',
+    '- **重複させない**: コンポーネントにまとめたデータや表を本文でそのまま繰り返さない。本文は「結論・読み解き・判断ポイント」に集中する。',
+    '- **過剰な入れ子を避ける**: すべての要素を無闇に `<card>` で囲わない。余白と階層を活かす。',
+    '- **PC と iPhone の両方で崩さない**: 横並びは `<grid minChildWidth="...">` や `<row wrap>` を使い、狭い画面（375px 幅）でも横スクロール崩れが起きないようにする。',
+    '- **事実の厳守**: 数値・座標・出典・URL を捏造しない。外部リンクや操作ボタンの実行にはユーザー確認が入るため、ラベルは意図が明確に伝わる文言にする。',
     '',
-    '## Output Syntax',
-    '- Emit `<ui:...>` tags directly inside Markdown. Never wrap UI in a fenced code block or output raw JSON documents.',
-    '- Standalone component (no wrapper needed): `<ui:kpi_card label="ARR" value="$1.2M" delta="+14%" deltaTone="positive" />` or `<ui:stack direction="row">...</ui:stack>`.',
-    '- To progressively present a standalone bar, pie or donut chart, emit a complete chart as soon as some values are known. For each meaningful update emit another complete standalone chart with the same `streamKey="short_unique_key"`, chartType, and series keys. The chart updates in place in this answer. Never add guessed values, expose the tags or reissue a chart unless you have a meaningful update. Leave streamKey out for static independent charts. For source citations or local controls, use the scoped UI below instead.',
-    '- Scoped UI (use only when `state`, `computed`, `sources`, `title`, or `referencedArtifactIds` are needed):',
-    '  `<ui state={...} computed={...} sources={[...]} title="..." referencedArtifactIds={[...]}>...</ui>`',
-    '  Multiple direct children inside `<ui>` are automatically laid out in a vertical stack.',
-    '- Attributes:',
-    '  - String: `attr="text"` or `attr=\'text\'`',
-    '  - Boolean shorthand: `sortable` (equivalent to `sortable={true}`)',
-    '  - Structured/expression: `attr={...}` accepts JSON/JS literals (`42`, `true`, `[...]`, `{...}`) or a dynamic expression for `RV<T>` (e.g. `value={$computed.total}` or `value={{expr:"$computed.total"}}`).',
-    '- Text body shorthand: `text`, `caption`, `note`, `quote`, `emphasis`, `heading`, `markdown`, `code_block`, `math_block`, and `mermaid` may pass their primary text (`content`/`code`/`tex`) as inner text instead of an attribute.',
-    '- Named child slots:',
-    '  - `card`: `<ui:slot name="headerAction">...</ui:slot>`, `<ui:slot name="footer">...</ui:slot>`, remaining children -> `children`.',
-    '  - `tabs`: `<ui:tab id="id" label="Label" badge={...}>...children...</ui:tab>` -> `items`.',
-    '  - `popover`/`tooltip`: `<ui:slot name="trigger">...</ui:slot>` and `<ui:slot name="content">...</ui:slot>` (or `content="..."` attribute with direct child as trigger).',
-    '  - `media_asset`: direct child `<ui:svg_scene ... />` -> `svgScene`.',
+    '## 構文とリアクティブ状態',
+    '- 装飾タグは **Markdown 本文の中に直接記述**する（コードブロックで囲まない）。',
+    '- タグ名は kebab-case（例：`<code-block>`, `<segmented-control>`, `<list-item>`）でも PascalCase でも可。属性値は必ず引用符 `"..."` で囲む。',
+    '- インライン装飾（`<badge>`, `<label>`, `<icon>`, `<bold>`, `<italic>`, `<link>` 等）は文中に自然に混ぜて使える。',
+    '- **ローカル状態と式バインディング**:',
+    '  - 状態定義: `<define name="$copies" value="100" />`',
+    '  - 動的評価: 属性名の先頭に `:` を付ける（例：`:text="$copies * 120 + \"円\""`, `:value="$copies"`）',
+    '  - 状態更新アクション: `@Set($copies, ...)`',
+    '  - チャットへの送信アクション（ユーザー確認付き）: `@ToAssistant("送信する本文")`',
+    '- 名前付きスロットは `<slot name="trigger">...</slot>` 等を使う。',
     '',
-    '## Common Attributes & Shared Types',
-    '- All `<ui:*>` nodes accept: `id?:str` (optional; auto-generated if omitted), `visibleWhen?:str|expr`, `repeat?:RepeatSpec`, `layout?:LayoutProps`, `ariaLabel?:RV<str>`.',
-    '- `RV<T>` = `T | {expr:str}` (in tag attributes, `attr={$expr}` is shorthand for `attr={{expr:"$expr"}}`).',
-    ...formatCompactNestedTypes(),
+    `## 利用可能なコンポーネント一覧（全 ${componentCount} 種）`,
+    ...catalogLines,
     '',
-    '## State & Expressions',
-    '- Declare initial browser-local state on `<ui state={{ key: initialValue }}>` and derived values on `computed={{ key: "expr" }}` (acyclic).',
-    '- Context variables: `$state.<k>`, `$computed.<k>`, `$item`, `$index`, `$theme` (`"light"|"dark"`), `$<repeat.as>`.',
-    `- Operators: \`${ops}\` (plain objects/arrays only; prototype access forbidden).`,
-    `- Functions: \`${fns}\`.`,
-    '- Every control `bind` (and `selectedRowBind`/`selectedNodeBind`/`selectedPointBind`) must reference a key declared in `state`.',
-    '- `repeat={{ itemsExpr: "$state.items", as: "row", keyField: "id" }}` repeats a node over an array.',
+    '## 記述例',
+    '### 1. 要点比較カードとインラインバッジ',
+    'プランの比較結果です。利用頻度が高い場合は <badge color="success">スタンダード</badge> が最もバランスに優れます。',
     '',
-    '## Components (56)',
-    '### Layout (10)',
-    `- ${formatCategoryCompact('layout')}`,
-    '### Display (19)',
-    `- ${formatCategoryCompact('display')}`,
-    '### Diagram (3)',
-    `- ${formatCategoryCompact('diagram')}`,
-    '### Chart (1)',
-    `- ${formatCategoryCompact('chart')}`,
-    '### Control (18)',
-    `- ${formatCategoryCompact('control')}`,
-    '### Media & Document (5)',
-    `- ${formatCategoryCompact('mediaDoc')}`,
+    '<grid minChildWidth="220" gap="12">',
+    '  <card variant="soft" padding="16" gap="8">',
+    '    <row align="center" justify="between">',
+    '      <title size="md">ライト</title>',
+    '      <badge color="neutral">入門向け</badge>',
+    '    </row>',
+    '    <text size="sm" color="secondary">月間の利用が少ない個人利用向け。</text>',
+    '  </card>',
+    '  <card variant="soft" padding="16" gap="8">',
+    '    <row align="center" justify="between">',
+    '      <title size="md">スタンダード</title>',
+    '      <badge color="success">おすすめ</badge>',
+    '    </row>',
+    '    <text size="sm" color="secondary">日常的な業務利用に十分な容量と速度。</text>',
+    '  </card>',
+    '</grid>',
     '',
-    '## Events & Actions',
-    '- Event props accept an action array `Action[]` (or single action object). State changes run locally in the browser.',
-    `- StateAct (allowed in any event): \`${formatActionsCompact('state')}\`.`,
-    `- SideEffect (explicit user interaction ONLY — allowed ONLY in \`button.onClick\`, \`form.onSubmit\`, \`editable_draft.saveAction\`): \`${formatActionsCompact('sideEffect')}\`.`,
-    '- `open_external_url` requires `http://` or `https://` and prompts confirmation. `submit_to_chat` prompts confirmation. `open_artifact` and `media_asset(artifact)` require an exact existing chat artifact ID.',
-    '',
-    '## Constraints & Limits',
-    `- Limits: ${formatLimitsFromRichLimits()}.`,
-    '- `markdown` forbids raw HTML and external images. `mermaid` runs in strict mode. `svg_scene` allows only whitelisted SVG tags/attrs and local `#id` refs.',
-    '',
-    '## Minimal Examples',
-    'Standalone inline KPI row mixed with prose:',
-    '<ui:grid columns={{ pc: 2, mobile: 1 }} layout={{ gap: "sm" }}>',
-    '  <ui:kpi_card label="Monthly Payment" value="$2,147" delta="-$180 vs 30yr" deltaTone="positive" />',
-    '  <ui:kpi_card label="Total Interest" value="$273,040" />',
-    '</ui:grid>',
-    '',
-    '- On a slider, add `exactInput={true}` only when direct numeric entry is useful. Both controls use the same bound value, limits, and step starting at min.',
-    '',
-    'Interactive scoped simulator with slider and chart:',
-    '<ui state={{ rate: 4.5, principal: 300000 }} computed={{ monthly: "round(($state.principal * ($state.rate / 1200)) / (1 - pow(1 + $state.rate / 1200, -360)), 0)" }}>',
-    '  <ui:slider bind="rate" label="Annual Rate" min={1} max={10} step={0.1} unit="%" />',
-    '  <ui:kpi_card label="Estimated Monthly Payment" value={formatCurrency($computed.monthly, "USD")} />',
-    '</ui>',
+    '### 2. 手元で試せるインタラクティブ試算',
+    '<card variant="soft" padding="16" gap="12">',
+    '  <define name="$count" value="50" />',
+    '  <title size="md">印刷費シミュレーター</title>',
+    '  <slider :value="$count" min="10" max="200" step="10" label="部数" unit="部" />',
+    '  <row align="center" justify="between">',
+    '    <text color="secondary">概算合計</text>',
+    '    <title size="lg" :text="$count * 180 + &quot;円&quot;" />',
+    '  </row>',
+    '</card>',
     '',
   ].join('\n');
 

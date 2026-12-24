@@ -1,13 +1,12 @@
 import { SettingsField } from './mobile/SettingsChrome';
-import { ShellButton, ShellLink, ShellPopoverSurface } from './mobile/MobileShell';
-import { Card, Progressbar } from 'konsta/react';
-import { useMobileLayout } from './mobile/MobileKonsta';
+import { ShellButton, ShellLink } from './mobile/MobileShell';
+import { HeaderPopup, Progress } from '../v87/chat.jsx';
 import { AdaptiveAction } from './mobile/AdaptiveControls';
 import { googleVerificationLink } from '../../../shared/google-verification-link';
 import React from 'react';
 import type { QuotaBucket, QuotaSnapshotRecord } from '../types';
 import { CloseIcon, CopyIcon, ExternalLinkIcon, RefreshIcon } from './Icons';
-import { quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
+import { formatQuotaWindowLabel, quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
 import { verificationRemaining } from '../utils/verificationLifetime';
 import './account-controls.css';
 
@@ -88,8 +87,6 @@ function AccountVerification({
 export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   id, quota, selectedModelId, modelIsSavedOnly = false, refreshing, errorMessage, onRefresh, onClose,
 }) => {
-  const mobile = useMobileLayout();
-  const GroupCard = mobile ? Card : 'div';
   const [now, setNow] = React.useState(Date.now);
   React.useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -126,7 +123,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   const scopeLabel = (scope: 'model' | 'shared') => scope === 'shared' ? '共有枠' : '選択中';
 
   return (
-    <ShellPopoverSurface id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
+    <HeaderPopup id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
       <div className="popover-head">
         <div className="popover-head-text">
           <div className="popover-title">利用枠</div>
@@ -160,7 +157,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
               {grouped.map(([name, buckets]) => {
                 const firstScope = matchByBucket.get(buckets[0]);
                 const groupScope = firstScope && buckets.every(bucket => matchByBucket.get(bucket) === firstScope) ? firstScope : undefined;
-                return <GroupCard key={name} className="quota-group-card" {...(mobile ? { contentWrap: false } : {})}>
+                return <div key={name} className="quota-group-card">
                   <div className="quota-group-head">
                     <div className="quota-group-title">{name}</div>
                     {groupScope && <span className="quota-scope-tag">{scopeLabel(groupScope)}</span>}
@@ -170,31 +167,28 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
                       const passed = quotaResetPassed(bucket, now);
                       const percent = passed ? null : quotaRemaining(bucket);
                       const resetAt = timestamp(bucket.resetAt, now);
-                      const windowLabel = bucket.windowLabel?.trim() || bucket.model;
+                      const windowLabel = formatQuotaWindowLabel(bucket.windowLabel, name);
                       const scope = groupScope ? undefined : matchByBucket.get(bucket);
                       return <div key={`${bucket.model}-${index}`} className="quota-bar-row">
                         <div className="quota-item-head">
-                          <span className="quota-window-label">{windowLabel !== name ? windowLabel : '残量'}</span>
+                          <span className="quota-window-label">{windowLabel}</span>
                           {scope && <span className="quota-scope-tag">{scopeLabel(scope)}</span>}
                           <strong className={percent !== null && bucket.status === 'limited' ? 'quota-pct danger' : 'quota-pct'}>
-                            {percent !== null ? `${percent}%` : passed ? '回復後未確認' : '未確認'}
+                            {percent !== null ? `残り${percent}%` : passed ? '回復後未確認' : '未確認'}
                           </strong>
                         </div>
-                        {percent !== null && (mobile ? <Progressbar progress={percent / 100} aria-hidden="true"
-                          className="quota-bar-track" colors={{ activeBgIos: percent <= 15 ? 'bg-quota-low' : percent <= 40 ? 'bg-quota-mid' : 'bg-quota-high' }} /> : <div className="quota-bar-track" aria-hidden="true">
-                          <div className={`quota-bar-fill ${percent <= 15 ? 'low' : percent <= 40 ? 'mid' : 'high'}`}
-                            style={{ width: `${percent}%` }} />
-                        </div>)}
+                        {percent !== null && <Progress progress={percent / 100}
+                          className={`quota-bar-track ${percent <= 15 ? 'low' : percent <= 40 ? 'mid' : 'high'}`} />}
                         {!passed && resetAt && <span className="quota-recovery">回復 <time dateTime={bucket.resetAt!}>{resetAt}</time></span>}
                       </div>;
                     })}
                   </div>
-                </GroupCard>;
+                </div>;
               })}
             </div>
           </>
         )}
       </div>
-    </ShellPopoverSurface>
+    </HeaderPopup>
   );
 };

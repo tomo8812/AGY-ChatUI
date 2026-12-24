@@ -4,7 +4,7 @@ import './sidebar-row-tools.css';
 import { ShellButton } from './mobile/MobileShell';
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
-import { Button, ListItem } from 'konsta/react';
+import { Action as Button, Avatar, Row as ListItem } from '../v87/chat.jsx';
 import { DialogSheet } from './ModalDialog';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import { MobileSidebarActions, MobileSidebarRow, type RowTarget } from './mobile/MobileSidebarActions';
@@ -574,7 +574,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             aria-label="設定を開く"
             title={`設定：${user.displayName}${agyProfile?.accountLabel ? `（${agyProfile.accountLabel}）` : ''}`}
           >
-            <SettingsIcon size={17} />
+            <Avatar size={28} name={user.displayName || '?'} />
             <span
               className={`avatar-status-badge ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`}
               aria-hidden="true"

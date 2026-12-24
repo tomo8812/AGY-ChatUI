@@ -1,0 +1,10 @@
+/* Normal chat chrome is bounded by its layout viewport, not the magnified
+   visual viewport. Do not change the overflow policy of individual widgets. */
+html, body, #root {
+  max-inline-size: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+.messages-scroll { min-inline-size: 0; overflow-x: hidden; }
+.messages-scroll, .skills-editor-pane { touch-action: pan-y pinch-zoom; }
+.messages-scroll .md-table-scroll, .messages-scroll .code-pre { touch-action: manipulation; }

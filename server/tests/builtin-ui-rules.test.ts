@@ -8,34 +8,22 @@ import {
   buildBuiltinUiRulesMarkdown,
   syncBuiltinUiRulesToProfile,
 } from '../src/rich/builtin-ui-rules.js';
-import {
-  RICH_ALL_ACTION_TYPES,
-  RICH_ALL_NODE_TYPES,
-  RICH_PERMITTED_FUNCTIONS,
-} from '../src/rich/rich-mcp-contract.js';
+import { props as COMPONENT_PROPS } from '../../shared/component-props.js';
 import { ensureUserDirs } from '../src/files/workspace.js';
 
 describe('Built-in Global Rules for Declarative Interactive UI', () => {
-  it('has trigger: always_on frontmatter and covers all 56 components, 9 actions, and functions from SSOT', () => {
+  it('has trigger: always_on frontmatter and covers all v87 components from shared/component-props.js', () => {
     const md = buildBuiltinUiRulesMarkdown();
     expect(md).toMatch(/^---\r?\ntrigger:\s*always_on\r?\n---/);
 
-    expect(RICH_ALL_NODE_TYPES).toHaveLength(56);
-    for (const nodeType of RICH_ALL_NODE_TYPES) {
-      expect(md, `Built-in UI rules must document component "${nodeType}"`).toContain(nodeType);
+    const componentNames = Object.keys(COMPONENT_PROPS);
+    expect(componentNames.length).toBeGreaterThanOrEqual(70);
+    for (const componentName of componentNames) {
+      expect(md, `Built-in UI rules must document component "${componentName}"`).toContain(`(${componentName})`);
     }
 
-    expect(RICH_ALL_ACTION_TYPES).toHaveLength(9);
-    for (const actionType of RICH_ALL_ACTION_TYPES) {
-      expect(md, `Built-in UI rules must document action "${actionType}"`).toContain(actionType);
-    }
-
-    for (const fn of RICH_PERMITTED_FUNCTIONS) {
-      expect(md, `Built-in UI rules must document expression function "${fn}"`).toContain(fn);
-    }
-
-    // Must not reference deprecated MCP-based Rich UI tools or agy-rich:// URLs
-    for (const legacy of ['rich_create', 'rich_capabilities', 'rich_validate', 'rich_get', 'rich_save_as_artifact', 'agy-rich://']) {
+    // Must not reference deprecated MCP-based Rich UI tools, legacy <ui:*> tags, or agy-rich:// URLs
+    for (const legacy of ['rich_create', 'rich_capabilities', 'rich_validate', 'rich_get', 'rich_save_as_artifact', 'agy-rich://', '<ui:']) {
       expect(md, `Built-in UI rules must not mention deprecated "${legacy}"`).not.toContain(legacy);
     }
   });

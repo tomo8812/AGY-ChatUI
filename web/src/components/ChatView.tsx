@@ -1,6 +1,7 @@
 import './activity.css';
 import {currentActivity, historyLabel, splitToolInput, toolIsActive} from '../utils/activityStatus.js';
 import { ComposerPane, ComposerSpinner, ComposerToolbar, ShellButton, ShellPopoverSurface } from './mobile/MobileShell';
+import { AddMenu } from '../v87/chat.jsx';
 import { nativeImageResolver } from './openui/authorizedImage';
 import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
@@ -1861,7 +1862,9 @@ const ChatComposer = React.memo(
       const openTools = (panel: 'add' | 'plugins', event: React.MouseEvent) => {
         // A keyboard invocation must move focus to the menu. A tap while typing
         // keeps the keyboard, draft selection and the original textarea intact.
-        focusMenuRef.current = event.detail === 0;
+        const rawDetail = (event as unknown as { detail?: number | { originalEvent?: { detail?: number } } })?.detail;
+        const detail = typeof rawDetail === 'number' ? rawDetail : (rawDetail?.originalEvent?.detail ?? 1);
+        focusMenuRef.current = detail === 0;
         setSlashDismissed(true);
         setToolPanel(panel);
         if (panel === 'plugins' && !focusMenuRef.current) {
@@ -1904,9 +1907,10 @@ const ChatComposer = React.memo(
       }, [slashOpen, activeChoiceKey, choices]);
 
       useEffect(() => {
-        if (!menuOpen) return;
+        if (!menuOpen || toolPanel === 'add') return;
         const dismissOutside = (e: Event) => {
           const target = e.target as Node;
+          if ((target as Element)?.closest?.('[data-radix-popper-content-wrapper]')) return;
           if (!toolPanelRef.current?.contains(target) && !addButtonRef.current?.contains(target) &&
               target !== textareaRef.current) closeTools();
         };
@@ -1926,7 +1930,7 @@ const ChatComposer = React.memo(
           window.removeEventListener('focusin', dismissOutside);
           window.removeEventListener('keydown', dismissOnEscape);
         };
-      }, [closeTools, menuOpen]);
+      }, [closeTools, menuOpen, toolPanel]);
 
       const keepInputFocus = (event: React.PointerEvent) => {
         if (document.activeElement === textareaRef.current) event.preventDefault();
@@ -2417,35 +2421,6 @@ const ChatComposer = React.memo(
               </div>
             )}
 
-            {toolPanel === 'add' && (
-              <div ref={toolPanelRef} className="slash-palette composer-add-menu" id="composer-add-menu"
-                role="group" aria-label="追加" tabIndex={-1} onKeyDown={navigateTools}
-                onPointerDown={event => event.preventDefault()}>
-                <ShellButton type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('camera')}>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                    <path d="M8 6 9.5 3h5L16 6h3a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3Z" />
-                    <circle cx="12" cy="13" r="4" />
-                  </svg>
-                  カメラ
-                </ShellButton>
-                <ShellButton type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('photos')}>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                    <rect x="3" y="3" width="18" height="18" rx="4" />
-                    <circle cx="15.5" cy="8.5" r="1.9" /><path d="m3 16 4-3.5a3 3 0 0 1 4 0l8 8" />
-                  </svg>
-                  写真
-                </ShellButton>
-                <ShellButton type="button" disabled={uploading} aria-label="ファイルを添付" onClick={() => pickFile('file')}>
-                  <PaperclipIcon size={22} />
-                  ファイル
-                </ShellButton>
-                <ShellButton type="button" onClick={event => openTools('plugins', event)}>
-                  <PlugIcon size={22} />
-                  プラグイン
-                </ShellButton>
-              </div>
-            )}
-
             {slashOpen && (
               <div ref={toolPanelRef} className="slash-palette composer-choices" id="composer-skills-menu"
                 tabIndex={-1} onKeyDown={navigateTools}>
@@ -2556,20 +2531,50 @@ const ChatComposer = React.memo(
 
               <ComposerToolbar>
                 <div className="composer-toolbar-left">
-                  <ComposerPane>
-                    <ShellButton
-                      type="button"
-                      ref={addButtonRef}
-                      className={`composer-icon-btn ${toolPanel ? 'active' : ''}`}
-                      onPointerDown={event => event.preventDefault()}
-                      onClick={event => toolPanel ? closeTools() : openTools('add', event)}
-                      aria-label="追加"
-                      aria-expanded={Boolean(toolPanel)}
-                      aria-controls={toolPanel === 'add' ? 'composer-add-menu' : browsingSkills ? 'composer-skills-menu' : undefined}
-                    >
-                      <PlusIcon size={24} />
-                    </ShellButton>
-                  </ComposerPane>
+                  <AddMenu
+                    menuRef={toolPanelRef}
+                    opened={toolPanel === 'add'}
+                    open={() => openTools('add', { detail: 0 } as React.MouseEvent)}
+                    close={() => setToolPanel(prev => (prev === 'add' ? null : prev))}
+                    items={[
+                      <ShellButton key="camera" type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('camera')}>
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                          <path d="M8 6 9.5 3h5L16 6h3a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3Z" />
+                          <circle cx="12" cy="13" r="4" />
+                        </svg>
+                        カメラ
+                      </ShellButton>,
+                      <ShellButton key="photos" type="button" className="composer-mobile-action" disabled={uploading} onClick={() => pickFile('photos')}>
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                          <rect x="3" y="3" width="18" height="18" rx="4" />
+                          <circle cx="15.5" cy="8.5" r="1.9" /><path d="m3 16 4-3.5a3 3 0 0 1 4 0l8 8" />
+                        </svg>
+                        写真
+                      </ShellButton>,
+                      <ShellButton key="file" type="button" disabled={uploading} aria-label="ファイルを添付" onClick={() => pickFile('file')}>
+                        <PaperclipIcon size={22} />
+                        ファイル
+                      </ShellButton>,
+                      <ShellButton key="plugins" type="button" onClick={(event: React.MouseEvent) => openTools('plugins', event)}>
+                        <PlugIcon size={22} />
+                        プラグイン
+                      </ShellButton>,
+                    ]}
+                    trigger={
+                      <ShellButton
+                        type="button"
+                        ref={addButtonRef}
+                        className={`composer-icon-btn ${toolPanel ? 'active' : ''}`}
+                        onPointerDown={event => event.preventDefault()}
+                        onClick={event => toolPanel ? closeTools() : openTools('add', event)}
+                        aria-label="追加"
+                        aria-expanded={Boolean(toolPanel)}
+                        aria-controls={toolPanel === 'add' ? 'composer-add-menu' : browsingSkills ? 'composer-skills-menu' : undefined}
+                      >
+                        <PlusIcon size={24} />
+                      </ShellButton>
+                    }
+                  />
                   {showPicker && (
                     <EffortBar
                       key={pickerScope}

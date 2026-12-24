@@ -1,21 +1,13 @@
 import './dev-policy';
-import { Component, useCallback, useMemo, useSyncExternalStore, useState, type ReactNode, type MouseEvent, type DragEvent } from 'react';
+import { Component, useCallback, useMemo, useState, type ReactNode, type MouseEvent, type DragEvent } from 'react';
 import { ThemeProvider } from '@openuidev/intelligent-ui-library';
 import { Renderer, type Library, type RendererProps, type OpenUIError } from '@openuidev/react-lang';
 import { agyOpenUiLibrary, OpenUiImageResolver } from './catalog';
-import { IntelligentUiMobile } from './mobile/IntelligentUiMobile';
-import { createMobileLibrary } from './mobile/mobileLibrary';
+import { Surface as AnswerSurface } from '../../v87/answers.jsx';
 import { agyStoreBoundaryRevision } from '@agy/openui-verified-runtime';
 import { createNativeStoreBoundary, storeGuardKey, storeBudgetNotice } from './nativeStoreBoundary';
 import type {QueryData} from './nativeLocalQuery';
 import './surface.css';
-
-function mobileSnapshot(){return document.documentElement.dataset.layoutMode==='mobile';}
-function watchLayout(update:()=>void){
-  const observer=new MutationObserver(update);
-  observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-layout-mode']});
-  return ()=>observer.disconnect();
-}
 
 type EngineProps=Pick<RendererProps,'onStateUpdate'|'initialState'|'onAction'|'onError'>;
 export interface OpenUiSurfaceProps extends EngineProps {
@@ -52,16 +44,14 @@ class SurfaceBoundary extends Component<{children:ReactNode;response:string},{fa
   render(){return this.state.failed?<p role="status">この UI を表示できませんでした。</p>:this.props.children;}
 }
 function SurfaceContent({response,isStreaming,mode='light',library=agyOpenUiLibrary,resolveImage,onAction,onStateUpdate,initialState,onError,guardNativeState=false,queryData}:OpenUiSurfaceProps){
-  const mobile=useSyncExternalStore(watchLayout,mobileSnapshot,()=>false);
-  const responsiveCatalog=createMobileLibrary(library);
   const [storeStopped,setStoreStopped]=useState(false);
   const stateGuard=useMemo(()=>guardNativeState?createNativeStoreBoundary(response,()=>setStoreStopped(true),queryData):null,[guardNativeState,response,queryData]);
   const catalog=useMemo(()=>{
-    if(!stateGuard)return responsiveCatalog;
-    const host=Object.create(responsiveCatalog) as typeof responsiveCatalog;
+    if(!stateGuard)return library;
+    const host=Object.create(library) as typeof library;
     Object.defineProperty(host,storeGuardKey,{value:stateGuard.decorate});
     return host;
-  },[responsiveCatalog,stateGuard]);
+  },[library,stateGuard]);
   const [diagnostic,setDiagnostic]=useState('');
   const report=useCallback((errors:OpenUIError[])=>{
     onError?.(errors);
@@ -72,10 +62,10 @@ function SurfaceContent({response,isStreaming,mode='light',library=agyOpenUiLibr
   return <div className="agy-openui-surface" data-openui-streaming={isStreaming} data-openui-mode={mode}
     onClickCapture={activateLink} onAuxClickCapture={preventNativeLink} onContextMenuCapture={preventNativeLink} onDragStartCapture={preventNativeLink}>
     <OpenUiImageResolver.Provider value={resolveImage}>
-      <IntelligentUiMobile dark={mode==='dark'} mobile={mobile}><ThemeProvider mode={mode}>
+      <AnswerSurface dark={mode==='dark'}><ThemeProvider mode={mode}>
         <Renderer response={response} library={catalog} isStreaming={isStreaming} publishObservability={false}
           toolProvider={!isStreaming&&guardNativeState?queryData?.provider??null:null} onError={report} onAction={stateGuard?(event)=>{if(!stateGuard.blocked())onAction?.(event);}:onAction} onStateUpdate={onStateUpdate} initialState={initialState}/>
-      </ThemeProvider></IntelligentUiMobile>
+      </ThemeProvider></AnswerSurface>
     </OpenUiImageResolver.Provider>
     {!isStreaming&&diagnostic&&<details className="agy-openui-diagnostic"><summary>この UI の診断</summary>{diagnostic}</details>}
   </div>;

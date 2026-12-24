@@ -27,14 +27,19 @@ test('[M02] select a model and compatible effort before the first send, then reo
   await expect(selector).toContainText('2.5 Pro');
   await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
   await selector.click();
-  const effort = page.getByRole('dialog', { name: '推論レベル (Effort)' });
-  await effort.locator('.effort-level-switch-btn').click();
-  const models = page.getByRole('listbox', { name: 'モデルを選択' });
-  await models.getByRole('option', { name: 'Gemini 2.5 Flash' }).click();
-  const slider = effort.getByRole('slider', { name: '推論レベル (Effort)' });
-  await expect(slider).toHaveAttribute('max', '1');
+  const effort = page.getByRole('dialog', { name: '思考レベル' });
+  await effort.locator('.reasoning-model').click();
+  const details = page.getByRole('dialog', { name: '詳細設定' });
+  await details.getByRole('button', { name: /^モデル/ }).click();
+  await details.getByRole('listbox').getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
+  await expect(details.getByRole('status')).toHaveCount(0);
+  await expect(details.getByRole('button', { name: /^モデル/ })).toContainText('Gemini 2.5 Flash');
+  await details.getByRole('button', { name: '詳細設定から戻る' }).click();
+  const slider = effort.getByRole('slider', { name: '思考レベル' });
+  await expect(slider).toHaveAttribute('aria-valuemax', '1');
+  await slider.focus();
   await slider.press('Home');
-  await expect(slider).toHaveValue('0');
+  await expect(slider).toHaveAttribute('aria-valuenow', '0');
   await page.keyboard.press('Escape');
   await expect(effort).toBeHidden();
   await expect(selector).toContainText('2.5 Flash');
@@ -56,7 +61,7 @@ test('[M02] select a model and compatible effort before the first send, then reo
   await expect(selector).toContainText('2.5 Flash');
   await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
   await selector.click();
-  await expect(effort.getByRole('slider', { name: '推論レベル (Effort)' })).toHaveValue('0');
+  await expect(effort.getByRole('slider', { name: '思考レベル' })).toHaveAttribute('aria-valuenow', '0');
 });
 
 test('[M03] manually refresh displayed usage without modifying the native profile', async ({ page, account }) => {
@@ -84,4 +89,48 @@ test('[M03] manually refresh displayed usage without modifying the native profil
   await page.getByTitle('アカウント別の利用枠を確認', { exact: true }).click();
   await expect(popover.locator('.quota-group-card').first()).toBeVisible();
   expect(await fs.readFile(settings, 'utf8')).toBe(before);
+});
+
+base('[M04] real agy acp catalog groups parenthesized effort variants and formats 5-hour/weekly quota windows', async ({ page }) => {
+  const server = await createTestServer({ installDocRuntime: 'off' });
+  try {
+    const username = 'actor_real_acp_catalog';
+    await registerAndSeedAgy(server, username, 'user:real-v2@gmail.com');
+    await page.goto(server.baseUrl);
+    await page.getByLabel('ユーザー名').fill(username);
+    await page.getByLabel('パスワード').fill('password123');
+    await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'メッセージ', exact: true })).toBeVisible();
+
+    const selector = page.locator('.effort-trigger-btn');
+    await expect(selector).toContainText('Neon');
+    await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
+    await selector.click();
+    const effort = page.getByRole('dialog', { name: '思考レベル' });
+    await effort.locator('.reasoning-model').click();
+    const details = page.getByRole('dialog', { name: '詳細設定' });
+    await details.getByRole('button', { name: /^モデル/ }).click();
+    const listbox = details.getByRole('listbox');
+    for (const label of ['Gemini Neon', 'Gemini Carbon', 'Gemini Helium', 'Gemini Hydrogen', 'Orchestrator (Neon)', 'Orchestrator (Carbon)', 'Claude Opus 5.5', 'Claude Sonnet 5.5']) {
+      await expect(listbox.getByRole('option', { name: label })).toBeVisible();
+    }
+    await listbox.getByRole('option', { name: 'Claude Opus 5.5' }).click();
+    await expect(details.getByRole('button', { name: /^モデル/ })).toContainText('Claude Opus 5.5');
+    await details.getByRole('button', { name: '詳細設定から戻る' }).click();
+    const slider = effort.getByRole('slider', { name: '思考レベル' });
+    await expect(slider).toHaveAttribute('aria-valuemax', '2');
+    await page.keyboard.press('Escape');
+
+    await page.getByTitle('アカウント別の利用枠を確認', { exact: true }).click();
+    const popover = page.getByRole('dialog', { name: '利用枠とアカウント状態' });
+    await popover.getByRole('button', { name: '利用枠を更新', exact: true }).click();
+    await expect(popover).toContainText('Gemini models');
+    await expect(popover).toContainText('Claude and GPT models');
+    await expect(popover).toContainText('5時間の利用制限');
+    await expect(popover).toContainText('週間利用上限');
+    await expect(popover).toContainText('残り91%');
+    await expect(popover).toContainText('残り64%');
+  } finally {
+    await server.cleanup();
+  }
 });

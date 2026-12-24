@@ -11,9 +11,18 @@ function normalizeName(name: string | undefined): string {
 function nativeSharedPool(selected: string): string | null {
   // Explicit group labels observed in the CLI usage parser fixtures. Do not
   // infer matches from an arbitrary substring or use another pool as fallback.
-  if (/^gemini [0-9]/.test(selected) && !/(^| )argon( |$)/.test(selected)) return 'gemini models';
+  if (/^gemini /.test(selected) && !/(^| )argon( |$)/.test(selected)) return 'gemini models';
   if (/^(claude|gpt) /.test(selected)) return 'claude and gpt models';
   return null;
+}
+
+export function formatQuotaWindowLabel(windowLabel: string | undefined, groupName: string): string {
+  const raw = (windowLabel ?? '').trim();
+  const lower = raw.toLowerCase();
+  if (/five[\s-]*hour|5[\s-]*h(?:our|r)?s?\b|5時間/.test(lower)) return '5時間の利用制限';
+  if (/weekly|週間/.test(lower)) return '週間利用上限';
+  if (!raw || raw === groupName) return '残量';
+  return raw;
 }
 
 export function quotaModelBuckets(quota: QuotaSnapshotRecord | null, modelId: string): QuotaModelMatch[] {

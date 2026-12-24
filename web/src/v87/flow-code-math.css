@@ -1,0 +1,36 @@
+/* Phrasing code uses the surrounding text's metrics, not the standalone
+   CodeBlock's padding, background panel, language heading or copy button. */
+.oi-sdk [data-oi-inline-code],
+.oi-sdk [data-oi-flow=text] code.openui-intelligent-markdown-code {
+  display: inline;
+  color: var(--cw-ink, var(--color-text));
+  background-color: color-mix(in srgb, var(--cw-soft, var(--color-surface-tertiary)) 82%, transparent);
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", menlo, consolas, "Liberation Mono", monospace;
+  font-size: .93em;
+  font-weight: 500;
+  line-height: inherit;
+  white-space: break-spaces;
+  border: 0;
+  border-radius: .25em;
+  padding: .05em .28em;
+}
+
+/* No layout box around an inline formula. Keep block overflow local to the
+   equation. KaTeX handles metrics, font loading, spacing and error content. */
+.oi-sdk [data-oi-math] {
+  font-size: inherit;
+  font-family: inherit;
+  font-weight: inherit;
+  line-height: normal;
+  white-space: pre-line;
+  color: var(--cw-ink, var(--color-text));
+}
+.oi-sdk [data-oi-math][data-math-mode=inline] { display: inline; }
+.oi-sdk [data-oi-math][data-math-mode=block] {
+  display: block;
+  /* Outside a Text run, the legacy Surface defaults to 14px instead of body type. */
+  font: 400 var(--ft-text-md-size,16px)/normal -apple-system-body, ui-sans-serif, -apple-system, system-ui, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol";
+  max-width: 100%;
+  overflow-x: auto;
+}
+.oi-sdk [data-oi-math] > .katex-display { margin: 1em 0; }

@@ -1,0 +1,37 @@
+/* Standalone answer Card. Inherited palette is local, not the application theme. */
+.oi-sdk,[data-oi-card][data-theme=light] {
+ --cw-soft-radius:12px;--cw-radius:20px;--cw-surface:#fff;--cw-soft:#eee;--cw-canvas:#fcfcfc;--cw-secondary:#f2f2f2;
+ --cw-border:rgba(13,13,13,.10);--cw-ink:#0d0d0d;--cw-caption:#5d5d5d;--cw-shadow:rgba(0,0,0,.08);
+}
+.oi-sdk[data-theme=dark],[data-oi-card][data-theme=dark] {
+ --cw-soft-radius:16px;--cw-radius:16px;--cw-surface:#1b1b1b;--cw-soft:#212121;--cw-canvas:#000;--cw-secondary:#242424;
+ --cw-border:rgba(255,255,255,.15);--cw-ink:#ededed;--cw-caption:#cdcdcd;--cw-shadow:rgba(0,0,0,.20);
+}
+.oi-sdk [data-oi-card] {
+ box-sizing:border-box;min-width:0;max-width:100%;display:flex;flex-flow:column nowrap;
+ border:1px solid var(--cw-border);border-radius:var(--cw-radius);overflow:hidden;color:var(--cw-ink);
+ font:400 16px/26px -apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";white-space:pre-line;
+ transition:opacity .6s,box-shadow .6s,background .6s,background-color .6s;
+}
+.oi-sdk [data-oi-card][data-card-soft] {border:0 solid currentColor;border-radius:var(--cw-soft-radius)}
+.oi-sdk [data-oi-card][data-card-shadow] {border:0 solid currentColor;box-shadow:0 0 0 1px var(--cw-border),0 3px 4px -1px var(--cw-shadow)}
+.oi-sdk [data-oi-card] > * {margin-block:0}
+.oi-sdk [data-oi-card] > :is(.openui-intelligent-title--size-md,.openui-intelligent-title--size-lg,.openui-intelligent-text--size-default,.openui-intelligent-caption) {font-family:inherit;white-space:pre-line;letter-spacing:normal;overflow-wrap:anywhere}
+.oi-sdk [data-oi-card] > .openui-intelligent-title--size-md {font-size:16px;line-height:26px;font-weight:600;color:inherit}
+.oi-sdk [data-oi-card] > .openui-intelligent-title--size-lg {font-size:18px;line-height:28px;font-weight:600;color:inherit}
+.oi-sdk [data-oi-card] > .openui-intelligent-text--size-default {--_openui-intelligent-strong-weight:600;font-size:16px;line-height:26px;color:inherit}
+.oi-sdk [data-oi-card] > .openui-intelligent-text--size-default:not([class*="--weight-"]) {font-weight:400}
+.oi-sdk [data-oi-card] .openui-intelligent-text {unicode-bidi:plaintext;text-align:match-parent}
+.oi-sdk [data-oi-card] > .openui-intelligent-caption {font-size:14px;line-height:1.3;font-weight:400;color:var(--cw-caption)}
+/* Equal specificity throughout: later, narrower adjacency rules win. */
+.oi-sdk [data-card-auto] > * + * {margin-block-start:8px}
+.oi-sdk [data-card-auto] > * + :where(.openui-intelligent-text,.openui-intelligent-list) {margin-block-start:12px}
+.oi-sdk [data-card-auto] > * + :where(.openui-intelligent-caption) {margin-block-start:4px}
+.oi-sdk [data-card-auto] > :where(.openui-intelligent-title) + * {margin-block-start:16px}
+.oi-sdk [data-card-auto] > :where(.openui-intelligent-title) + :where(.openui-intelligent-text--size-sm) {margin-block-start:8px}
+.oi-sdk [data-card-auto] > :where(.openui-intelligent-text,.openui-intelligent-caption) + :where(.openui-intelligent-text) {margin-block-start:0}
+.oi-sdk [data-card-auto] > * + :where(.openui-intelligent-button,.Button_Button,[data-d-component=button]) {margin-block-start:12px}
+.oi-sdk [data-card-auto] > :where(.openui-intelligent-button,.Button_Button,[data-d-component=button]) + :where(.openui-intelligent-button,.Button_Button,[data-d-component=button]) {margin-block-start:8px}
+.oi-sdk [data-card-auto] > :where(.openui-intelligent-image,.iui-map,[data-d-component=iframe],[data-d-component=map]) + * {margin-block-start:16px}
+.oi-sdk [data-card-auto] > :where(.openui-intelligent-label) + * {margin-block-start:2px}
+.oi-sdk [data-card-auto] > * + :where(.openui-intelligent-divider,hr),.oi-sdk [data-card-auto] > :where(.openui-intelligent-divider,hr) + * {margin-block-start:16px}

@@ -61,7 +61,7 @@ async function rename(page: Page, title: string, next: string, key: 'Enter' | 'E
   await showHistory(page);
   const row = chatRow(page, title);
   await (await sidebarAction(page, row, title, 'rename')).click();
-  const editor = history(page).locator('.chat-rename-input');
+  const editor = history(page).locator('.chat-rename-input input');
   await editor.fill(next);
   await editor.press(key);
   await expect(chatRow(page, key === 'Enter' ? next : title)).toBeVisible();

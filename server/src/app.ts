@@ -280,10 +280,11 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
       prefix: '/',
       wildcard: false,
       setHeaders: (reply, filePath) => {
+        const baseName = path.basename(filePath);
         if (
-          filePath.endsWith('index.html') ||
-          filePath.endsWith('sw.js') ||
-          filePath.endsWith('.webmanifest')
+          baseName === 'index.html' ||
+          baseName === 'sw.js' ||
+          baseName.endsWith('.webmanifest')
         ) {
           reply.header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
         } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {

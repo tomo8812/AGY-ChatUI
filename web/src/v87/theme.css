@@ -1,0 +1,370 @@
+/*
+ * R4, the SDK and lazy-loaded answer/workspace modules share one palette.
+ * Resolve aliases at every theme boundary: the document, body portals,
+ * independent answer surfaces, and the filtered HTML frame.
+ */
+:root,
+:root[data-theme],
+body[data-theme],
+:root .oi-sdk[data-theme] {
+  --font-sans: system-ui, -apple-system, sans-serif;
+  color-scheme: light;
+  --bg-canvas: var(--color-surface);
+  --bg-sidebar: var(--color-surface-secondary);
+  --bg-surface: var(--color-surface-elevated);
+  --bg-subtle: var(--color-surface-tertiary);
+  --bg-hover: var(--color-background-primary-soft);
+  --bg-user-bubble: var(--color-surface-tertiary);
+  --bg-primary: var(--color-surface);
+  --bg-secondary: var(--color-surface-secondary);
+  --bg-tertiary: var(--color-surface-tertiary);
+  --border: var(--color-border);
+  --border-strong: var(--color-border-strong);
+  --border-subtle: var(--color-border-subtle);
+  --field-border: var(--color-border-primary-outline);
+  --text-primary: var(--color-text);
+  --text-secondary: var(--color-text-secondary);
+  --text-muted: var(--color-text-secondary);
+  --accent: var(--color-background-primary-solid);
+  --accent-hover: var(--color-background-primary-solid-hover);
+  --accent-soft: var(--blue-a50);
+  --on-accent: var(--color-text-primary-solid);
+  --link-color: var(--color-text-info);
+  --focus-ring: var(--color-ring);
+  --selection-border: var(--blue-400);
+  --control-rest: var(--color-background-primary-soft);
+  --control-outline: var(--gray-450);
+  --control-rest-mark: var(--color-text-secondary);
+  --control-active-fill: var(--color-background-primary-solid);
+  --control-active-edge: var(--control-active-fill);
+  --control-active-mark: var(--on-accent);
+  --ok: var(--color-text-success);
+  --ok-soft: var(--color-background-success-surface);
+  --warn: var(--color-text-warning);
+  --warn-soft: var(--color-background-warning-surface);
+  --danger: var(--color-text-danger);
+  --danger-soft: var(--color-background-danger-surface);
+  --code-bg: var(--color-surface-secondary);
+  --code-head: var(--color-surface-tertiary);
+  --shadow-sm: var(--shadow-100);
+  --shadow-md: var(--shadow-300);
+  --shadow-lg: var(--shadow);
+  --overlay: rgb(0 0 0 / 35%);
+  --setting-base: var(--color-surface-tertiary);
+  --setting-row: var(--color-surface);
+  --theme-series-1: var(--blue-500);
+  --theme-series-2: var(--green-600);
+  --theme-series-3: var(--orange-600);
+  --theme-series-4: var(--purple-500);
+  --theme-series-5: var(--red-500);
+  --theme-series-6: var(--gray-500);
+  --syntax-string: var(--green-700);
+  --syntax-type: var(--orange-700);
+  --syntax-literal: var(--blue-600);
+  --syntax-symbol: var(--purple-700);
+  --syntax-keyword: var(--red-600);
+}
+:root[data-theme="dark"],
+body[data-theme="dark"],
+:root .oi-sdk[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-subtle: var(--gray-250);
+  --bg-hover: var(--gray-350);
+  --bg-user-bubble: var(--gray-300);
+  --bg-tertiary: var(--gray-300);
+  --field-border: var(--color-border-strong);
+  --control-outline: var(--gray-600);
+  --selection-border: var(--blue-300);
+  --ok: var(--green-200);
+  --warn: var(--orange-200);
+  --danger: var(--red-200);
+  --overlay: rgb(0 0 0 / 56%);
+  --theme-series-1: var(--blue-300);
+  --theme-series-2: var(--green-300);
+  --theme-series-3: var(--orange-300);
+  --theme-series-4: var(--purple-200);
+  --theme-series-5: var(--red-300);
+  --theme-series-6: var(--gray-750);
+  --syntax-string: var(--green-200);
+  --syntax-type: var(--orange-200);
+  --syntax-literal: var(--blue-200);
+  --syntax-symbol: var(--purple-200);
+  --syntax-keyword: var(--red-200);
+}
+html:root[data-layout-mode][data-theme],
+html,
+body,
+body #root {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+html {
+  accent-color: var(--accent);
+}
+body :is(input, textarea, [contenteditable]) {
+  caret-color: var(--color-text);
+}
+body :is(input, textarea)::placeholder {
+  color: var(--color-text-secondary);
+  opacity: 1;
+}
+body ::selection {
+  background-color: var(--blue-a100);
+  color: var(--text-primary);
+}
+body :is(.chat-writing, .chat-input, .chat-notes) :is(input, textarea) {
+  color: var(--color-text);
+}
+body .sidebar .sidebar-avatar-btn,
+body .header-bar :is(.circle-icon-btn, .pill-btn) {
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border-color: var(--border);
+}
+:root body .composer-dock .composer-box {
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+:root body .composer-dock .composer-box:focus-within {
+  border-color: var(--field-border);
+  box-shadow: var(--shadow-200);
+}
+:root body .composer-box .composer-toolbar-right :is(.send-btn, .stop-btn) {
+  color: var(--on-accent);
+  --disc: var(--accent);
+}
+:root
+  body
+  .composer-box
+  .composer-toolbar-right
+  :is(.send-btn, .stop-btn):hover:enabled {
+  --disc: var(--accent-hover);
+}
+:root body .composer-box .composer-toolbar-right .send-btn:disabled {
+  opacity: 1;
+  --disc: var(--alpha-25);
+  color: var(--bg-surface);
+}
+:root body .chat-action:is(.btn-primary, .sidebar-new-chat-pill) {
+  color: var(--on-accent);
+  background-color: var(--accent);
+}
+body .chat-action.btn-danger:not(.btn-danger-outline) {
+  background: var(--red-600);
+  color: var(--white);
+}
+body
+  :is(.chat-action, .chat-switch, .chat-choice, .chat-segments):focus-visible {
+  outline-color: var(--color-ring);
+}
+:root body .chat-action:is(.btn-danger-outline, .mobile-row-delete),
+body .chat-action[data-color="danger"]:not(.btn-danger) {
+  color: var(--danger);
+}
+body
+  :is(
+    .msg-action-icon-btn,
+    .composer-icon-btn,
+    .msg-context-item,
+    .slash-palette-item
+  ):is(:hover:enabled, .active) {
+  background: var(--alpha-06);
+}
+body
+  :is(
+    .chat-context,
+    .popover-panel,
+    .msg-context-menu,
+    .slash-palette,
+    .workspace-menu,
+    .chat-screen > div
+  ) {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border);
+  box-shadow: var(--shadow-lg);
+}
+:root
+  body
+  :is(
+    .modal-backdrop:not(.native-dialog),
+    .chat-screen,
+    .sidebar-backdrop,
+    .workspace-conflict-dialog
+  ),
+body .native-dialog::backdrop {
+  background: var(--overlay);
+}
+body .native-dialog {
+  color: var(--text-primary);
+}
+body .modal-card {
+  background-color: var(--bg-surface);
+}
+body
+  :is(
+    .settings-shell,
+    .settings-content,
+    .settings-head,
+    .agy-settings-navbar
+  ) {
+  color: var(--text-primary);
+  background-color: var(--setting-base);
+}
+body .settings-shell :is(.settings-nav, .settings-head, .agy-settings-navbar) {
+  background-color: var(--setting-base);
+}
+body
+  .settings-shell
+  :is(.preference-group, .chat-group-list, .settings-section) {
+  background-color: var(--setting-row);
+  border-color: var(--border);
+}
+body .settings-shell .settings-nav button:is(.active, [data-selected]) {
+  background-color: var(--alpha-08);
+  color: var(--text-primary);
+}
+body .settings-shell .preference-group {
+  border-radius: 20px;
+}
+body
+  .settings-shell
+  :is(.preference-row, .preference-group)
+  .chat-choice
+  [role="button"] {
+  color: var(--text-primary);
+}
+body .settings-shell .chat-switch button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+body .chat-segments button {
+  color: var(--color-text-secondary);
+}
+body
+  .chat-segments
+  button:is([data-selected], [aria-selected="true"], [aria-pressed="true"]) {
+  color: var(--color-text);
+}
+body :is(.mcp-badge-muted, .skills-tab-count) {
+  background: var(--alpha-08);
+  color: var(--text-secondary);
+}
+body :is(.question-badge, .question-required-mark) {
+  background: var(--accent-soft);
+  color: var(--link-color);
+}
+body .skill-list-card.active {
+  background: var(--alpha-08);
+  border-color: var(--selection-border);
+}
+body .workspace-word-block.selected,
+body .workspace-shape-hit.selected,
+body .workspace-slide-text,
+body .workspace-resize-handle {
+  border-color: var(--focus-ring);
+}
+body .workspace-slide-nav-item.active,
+body .pdf-nav-thumbnail[aria-pressed="true"],
+body .workspace-resize-handle:focus-visible,
+body .pdf-location-overlay:focus-visible {
+  outline-color: var(--focus-ring);
+}
+body .workspace-resize-handle {
+  background: var(--color-surface-elevated);
+}
+body .pdf-location-mark {
+  background: var(--green-a50);
+  border-color: var(--ok);
+}
+body .diff-line.add {
+  background: var(--ok-soft);
+}
+body .diff-line.del {
+  background: var(--danger-soft);
+}
+body .html-sandbox-frame {
+  background: var(--bg-canvas);
+}
+body .media-zoom-img {
+  background: var(--bg-subtle);
+}
+/* Preserve the actual PDF pages, image pixels and slide artwork. */
+:root body .hljs {
+  color: var(--text-primary);
+}
+:root body :is(.hljs-comment, .hljs-quote) {
+  color: var(--text-secondary);
+}
+:root body :is(.hljs-keyword, .hljs-selector-tag, .hljs-subst) {
+  color: var(--syntax-keyword);
+}
+:root
+  body
+  :is(
+    .hljs-number,
+    .hljs-literal,
+    .hljs-variable,
+    .hljs-template-variable,
+    .hljs-symbol
+  ) {
+  color: var(--syntax-literal);
+}
+:root
+  body
+  :is(
+    .hljs-string,
+    .hljs-doctag,
+    .hljs-tag,
+    .hljs-name,
+    .hljs-attribute,
+    .hljs-attr,
+    .hljs-property
+  ) {
+  color: var(--syntax-string);
+}
+:root
+  body
+  :is(.hljs-title, .hljs-section, .hljs-selector-id, .hljs-meta, .hljs-params) {
+  color: var(--syntax-symbol);
+}
+:root body :is(.hljs-type, .hljs-built_in),
+:root body .hljs-class .hljs-title {
+  color: var(--syntax-type);
+}
+:root body .rich-document {
+  --rich-field-stroke: var(--field-border);
+  --rich-series1: var(--theme-series-1);
+  --rich-series2: var(--theme-series-2);
+  --rich-series3: var(--theme-series-3);
+  --rich-series4: var(--theme-series-4);
+  --rich-series5: var(--theme-series-5);
+  --rich-series6: var(--theme-series-6);
+}
+:root body .oi-sdk {
+  --radio-group-indicator-border-color: var(--control-outline);
+  --iui-canvas: var(--color-surface);
+  --iui-ink: var(--color-text);
+  --iui-on-ink: var(--color-text-inverse);
+  --iui-muted: var(--color-text-secondary);
+  --iui-border: var(--color-border);
+  --iui-focus: var(--color-ring);
+  --iui-map-water: var(--blue-a100);
+  --iui-glass: color-mix(
+    in srgb,
+    var(--color-surface-elevated) 94%,
+    transparent
+  );
+  --iui-glass-ring: var(--color-border);
+  --iui-glass-hover: var(--bg-hover);
+  --iui-glass-ring-hover: var(--color-border-strong);
+  --iui-shadow: var(--shadow);
+  color: var(--color-text);
+}
+.oi-sdk .Checkbox_Checkbox[data-state="unchecked"]:not(:disabled) {
+  border-color: var(--control-outline);
+}
+.oi-sdk .Checkbox_Checkbox[data-state="unchecked"]:hover:not(:disabled) {
+  border-color: var(--color-text);
+}

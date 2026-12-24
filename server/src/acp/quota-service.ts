@@ -107,7 +107,7 @@ export function parseDelimitedUsageLines(rawText: string): QuotaBucket[] {
 
     if (cols.length < 2) continue;
 
-    const pctIdx = cols.findIndex((c) => /^\d+(?:\.\d+)?\s*%$/.test(c));
+    const pctIdx = cols.findIndex((c) => /(?:^|\s)\d+(?:\.\d+)?\s*%(?:\s|$|remaining)/i.test(c));
     if (pctIdx < 1) continue;
 
     const pctMatch = /(\d+(?:\.\d+)?)\s*%/.exec(cols[pctIdx]);
@@ -157,7 +157,13 @@ export function parseUsageOutput(stdout: string): { buckets: QuotaBucket[]; rawS
       ? parsed.buckets
       : Array.isArray(parsed.models)
         ? parsed.models
-        : null;
+        : Array.isArray(parsed.quota)
+          ? parsed.quota
+          : Array.isArray(parsed.usage)
+            ? parsed.usage
+            : Array.isArray(parsed.limits)
+              ? parsed.limits
+              : null;
 
     if (rawBuckets) {
       const buckets: QuotaBucket[] = [];

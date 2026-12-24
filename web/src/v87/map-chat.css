@@ -1,0 +1,16 @@
+.map-chat-composer-home,.map-chat-carrier{display:contents}
+.iui-map.is-expanded .map-chat-composer-slot{position:absolute;z-index:1000;inset:auto 0 0;overflow:visible;pointer-events:none}
+.iui-map.is-expanded .map-chat-composer-slot .composer-dock{width:100%;background:transparent;pointer-events:none}
+.iui-map.is-expanded .map-chat-composer-slot .composer-dock .composer-inner{pointer-events:auto}
+.iui-map.is-expanded .map-chat-carrier [data-radix-popper-content-wrapper]{pointer-events:auto}
+.iui-map.is-expanded .map-chat-composer-slot .composer-jump-latest{display:none}
+/* A top-layer popover is outside the app shell's keyboard sizing. The same
+   measured visual viewport must contain its composer, not the layout viewport. */
+html[data-layout-mode="mobile"][data-keyboard-open="true"] .oi-sdk .agy-openui-map .iui-map.is-expanded:popover-open {
+  inset: var(--app-vv-top, 0px) 0 auto;
+  height: var(--app-vh, 100dvh);
+}
+
+.file-chat-viewer .composer-dock{width:100%;color:var(--text-primary)}
+.file-chat-viewer .composer-jump-latest{display:none}
+.file-chat-viewer .composer-inner{max-height:45dvh;max-height:min(45dvh,calc(var(--app-vh,100dvh)*.48));overflow-y:auto}

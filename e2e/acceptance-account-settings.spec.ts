@@ -141,14 +141,20 @@ test('[S02] owner settings survive reload and account switches without changing 
     await login(page, 'actor_prefs');
     let settings = await openSettings(page);
     await settings.getByRole('button', { name: '一般', exact: true }).click();
-    await settings.getByRole('combobox', { name: '外観', exact: true }).selectOption('dark');
-    await expect(settings.getByRole('combobox', { name: '外観', exact: true })).toHaveValue('dark');
+    const choiceTrigger = (scope: ReturnType<typeof page.locator>, id: string) =>
+      scope.locator(`.chat-choice:has(#${id}) [role="button"]`);
+    const pickChoice = async (scope: ReturnType<typeof page.locator>, id: string, optionLabel: string) => {
+      const trigger = choiceTrigger(scope, id);
+      await trigger.click();
+      await page.getByRole('option', { name: optionLabel, exact: true }).click();
+      await expect(trigger).toContainText(optionLabel);
+    };
+    await pickChoice(settings, 'settings-theme', 'ダーク');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
-    const mode = settings.getByLabel('Antigravity エージェントモード', { exact: true });
-    await expect(mode).toHaveValue('auto');
-    await mode.selectOption('plan');
-    await expect(mode).toHaveValue('plan');
+    const mode = choiceTrigger(settings, 'agy-agent-mode');
+    await expect(mode).toContainText('Auto');
+    await pickChoice(settings, 'agy-agent-mode', 'Plan');
     const haptic = settings.getByRole('switch', { name: '生成停止時に振動', exact: true });
     await expect(haptic).toHaveAttribute('aria-checked', 'true');
     await haptic.click();
@@ -159,7 +165,7 @@ test('[S02] owner settings survive reload and account switches without changing 
     settings = await openSettings(page);
     await settings.getByRole('button', { name: '一般', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await expect(settings.getByLabel('Antigravity エージェントモード', { exact: true })).toHaveValue('plan');
+    await expect(choiceTrigger(settings, 'agy-agent-mode')).toContainText('Plan');
     await expect(settings.getByRole('switch', { name: '生成停止時に振動' })).toHaveAttribute('aria-checked', 'false');
     await settings.getByRole('button', { name: '閉じる', exact: true }).click();
 
@@ -175,8 +181,8 @@ test('[S02] owner settings survive reload and account switches without changing 
     settings = await openSettings(page);
     await settings.getByRole('button', { name: '一般', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await expect(settings.getByRole('combobox', { name: '外観', exact: true })).toHaveValue('system');
-    await expect(settings.getByLabel('Antigravity エージェントモード', { exact: true })).toHaveValue('auto');
+    await expect(choiceTrigger(settings, 'settings-theme')).toContainText('システム');
+    await expect(choiceTrigger(settings, 'agy-agent-mode')).toContainText('Auto');
     await expect(settings.getByRole('switch', { name: '生成停止時に振動' })).toHaveAttribute('aria-checked', 'true');
     await settings.getByRole('button', { name: '閉じる', exact: true }).click();
 
@@ -185,7 +191,7 @@ test('[S02] owner settings survive reload and account switches without changing 
     settings = await openSettings(page);
     await settings.getByRole('button', { name: '一般', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await expect(settings.getByLabel('Antigravity エージェントモード', { exact: true })).toHaveValue('plan');
+    await expect(choiceTrigger(settings, 'agy-agent-mode')).toContainText('Plan');
   } finally {
     await app.cleanup();
   }

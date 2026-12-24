@@ -1,7 +1,7 @@
 import { bindPopup } from '../../utils/anchoredPopup.js';
 import { SidebarPinIcon } from '../SidebarRowTools';
 import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { List, ListItem } from 'konsta/react';
+import { Group, HistoryRow, Row } from '../../v87/chat.jsx';
 import { CloseIcon, PencilIcon, SettingsIcon, TrashIcon } from '../Icons';
 
 export interface RowTarget { kind: 'chat' | 'project'; id: string; ownerId: string }
@@ -72,10 +72,10 @@ export function MobileSidebarRow({ enabled, target, name, className, mainClass, 
       if (editMode) open(e.currentTarget, e.detail === 0); else onSelect();
     },
   };
-  return <ListItem component="div" linkComponent="button" linkProps={props}
+  return <HistoryRow component="div" linkComponent="button" linkProps={props}
     menuListItem menuListItemActive={active} strongTitle={false} innerClassName="mobile-row-inner" titleWrapClassName="mobile-row-heading"
-    className={`${className} mobile-sidebar-row`} contentClassName={mainClass}
-    title={<span className="mobile-row-title">{name}</span>}
+    className={className} contentClassName={mainClass}
+    title={name}
     subtitle={subtitle} media={media} after={after} />;
 }
 
@@ -113,18 +113,18 @@ export function MobileSidebarActions({ anchor, keyboard, project, name, pinned, 
     }}
     onClick={e => { if (e.target === e.currentTarget) close(); }}>
     <div ref={panel} className="mobile-row-menu sidebar-anchored-panel">
-      <List nested strong dividers>
-        {onProjectHome && <ListItem link linkComponent="button" chevron={false} title="プロジェクトホーム"
+      <Group nested strong dividers>
+        {onProjectHome && <Row link linkComponent="button" chevron={false} title="プロジェクトホーム"
           linkProps={{type:'button',disabled:busy,'data-sidebar-project-home':'',onClick:()=>{ref.current?.close();onProjectHome();}}}/>}
-        <ListItem link linkComponent="button" chevron={false} title={pinned?'ピンを解除':'ピン止め'} after={<SidebarPinIcon filled={pinned}/>}
+        <Row link linkComponent="button" chevron={false} title={pinned?'ピンを解除':'ピン止め'} after={<SidebarPinIcon filled={pinned}/>}
           linkProps={{type:'button',disabled:busy,'aria-pressed':pinned,onClick:()=>{ref.current?.close();onPin();}}}/>
-        <ListItem link linkComponent="button" chevron={false} title={primaryLabel} after={project ? <SettingsIcon /> : <PencilIcon />}
+        <Row link linkComponent="button" chevron={false} title={primaryLabel} after={project ? <SettingsIcon /> : <PencilIcon />}
           linkProps={{type:'button',disabled:busy,onClick:() => { ref.current?.close(); onPrimary(); }}} />
-        <ListItem link linkComponent="button" chevron={false} title="削除" after={<TrashIcon />}
+        <Row link linkComponent="button" chevron={false} title="削除" after={<TrashIcon />}
           className="mobile-row-delete" linkProps={{type:'button',disabled:busy,onClick:onDelete}} />
-        <ListItem link linkComponent="button" chevron={false} title="キャンセル" after={<CloseIcon />}
+        <Row link linkComponent="button" chevron={false} title="キャンセル" after={<CloseIcon />}
           linkProps={{type:'button',disabled:busy,'data-row-cancel':'',onClick:close}} />
-      </List>
+      </Group>
       {error && <p role="alert">{error}</p>}
     </div>
   </dialog>;
