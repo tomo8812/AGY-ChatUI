@@ -2,7 +2,8 @@
 // the existing OpenUI parser, action dispatcher, inline renderer, and overlay.
 import React, {Fragment, type ReactNode, type ComponentType} from 'react';
 import {renderAnswerRuns} from '../answerRuns';
-import {Table,TableSection,TableRow,TableCell} from './Table';
+import {TableSection,TableRow,TableCell} from './Table';
+import {prepareTableMatrix} from '@openuidev/intelligent-ui-library';
 import {List,ListItem} from './List';
 import {Blockquote,Pressable,Carousel,CarouselItem} from './LayoutBlocks';
 import {normalizeEnum,POPOVER_SIDES,POPOVER_ALIGNS,TABLE_COLUMN_SIZINGS} from '../shared/normalize';
@@ -14,7 +15,7 @@ type Args={props:RecordProps;renderNode:RenderNode;[key:string]:any};
 type Definition={name:string;props:any;component:ComponentType<any>;description?:string;[key:string]:any};
 type SchemaAPI={object:(shape:RecordProps)=>any, str:()=>any,num:()=>any,bool:()=>any, length:()=>any,slot:()=>any,children:()=>any};
 type Host={z:SchemaAPI, inline:(s:string)=>ReactNode,isElement:(v:any)=>boolean, stripTrigger:(v:any)=>any,
- useRun:()=>(el:HTMLElement,action:any)=>void,usePaused:()=>boolean, TableFrame?:ComponentType<any>, Popup:ComponentType<any>};
+ useRun:()=>(el:HTMLElement,action:any)=>void,usePaused:()=>boolean, TableFrame:ComponentType<any>, Popup:ComponentType<any>};
 const flat=(v:any):any[]=>Array.isArray(v)?v.flat().filter(x=>x!=null):v==null?[]:[v];
 const interactive=new Set(['Button','IconButton','Checkbox','Input','RadioGroup','Link','TextArea','Select','Slider','SegmentedControl','DatePicker','Form','Pressable','Timer','Flashcard','Popover','Carousel','Map','HtmlView','YouTube']);
 const bindings=['Table','List','ListItem','Quote','Popover','Pressable','Carousel'] as const;
@@ -57,15 +58,18 @@ export function createStructureKit(host:Host){
  };
  function upgrade(d:Definition):Definition{
   if(!structureLegacyNames.includes(d.name))return d;
-  const old=d.component, Old=old;
+  const Old=d.component;
   const replace=(shape:RecordProps,component:ComponentType<Args>,description?:string):Definition=>({...d,props:d.props.extend(shape),component,description:description??d.description});
   switch(d.name){
    case 'Table': return replace({sections:z.children().optional(),columnSizing:z.str().optional(),dividers:z.bool().optional()},a=>{
-    const {sections,columnSizing,dividers}=a.props;if(!Array.isArray(sections))return <Old {...a}/>;
-    const Frame=host.TableFrame??Table,valid=flat(sections);
+    const {sections,columnSizing,dividers}=a.props;
+    const Frame=host.TableFrame;
+    const presentation={columnSizing:normalizeEnum(columnSizing,TABLE_COLUMN_SIZINGS,'auto'),dividers:dividers!==false};
+    if(!Array.isArray(sections))return <Frame {...prepareTableMatrix(a.props,a.renderNode)}/>;
+    const valid=flat(sections);
     const sectionsOnly=valid.every(n=>isElement(n)&&n.typeName==='TableSection');
     const rendered=valid.filter(n=>isElement(n)&&n.typeName===(sectionsOnly?'TableSection':'TableRow')).map((n,i)=><Fragment key={i}>{a.renderNode(n)}</Fragment>);
-    return <Frame columnSizing={normalizeEnum(columnSizing,TABLE_COLUMN_SIZINGS,'auto')} dividers={dividers!==false} hasSections>{sectionsOnly?rendered:<tbody data-d-component="table-section">{rendered}</tbody>}</Frame>;
+    return <Frame {...presentation}>{sectionsOnly?rendered:<tbody data-d-component="table-section">{rendered}</tbody>}</Frame>;
    },(d.description??'')+' Alternatively Table([],[],null,[TableSection(...)]) renders native sections, rows and cells.');
    case 'List': return replace({connector:z.str().optional(),gap:z.length().optional()},({props:p,renderNode:r})=><List marker={p.marker} connector={p.connector??(p.timeline?'solid':undefined)} gap={p.gap}>{flat(p.items).map((n,i)=><Fragment key={i}>{isElement(n)&&n.typeName==='ListItem'?listItem(n.props,r):<ListItem>{child(n,r)}</ListItem>}</Fragment>)}</List>);
    case 'ListItem': return replace({},({props,renderNode})=>listItem(props,renderNode));

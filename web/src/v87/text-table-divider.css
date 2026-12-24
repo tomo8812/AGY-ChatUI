@@ -35,10 +35,16 @@
 }
 .oi-sdk .agy-reference-table .openui-table :is(th,td):first-child {padding-inline-start:0}
 .oi-sdk .agy-reference-table .openui-table :is(th,td):last-child {padding-inline-end:0}
-.oi-sdk .agy-reference-table .openui-table tr:not(:last-child)>*,
-.oi-sdk .agy-reference-table .openui-table thead tr>* {border-bottom:1px solid var(--cw-border)}
+.oi-sdk .agy-reference-table .openui-table[data-d-dividers] tr:not(:last-child)>*,
+.oi-sdk .agy-reference-table .openui-table[data-d-dividers] thead tr>* {border-bottom:1px solid var(--cw-border)}
 .oi-sdk .agy-reference-table .openui-table th {font-weight:600}
 .oi-sdk .agy-reference-table .openui-table td {font-weight:400}
+.oi-sdk .agy-reference-table .openui-table[data-d-column-sizing=equal]{table-layout:fixed}
+.oi-sdk .agy-reference-table .openui-table [data-d-align=center]{text-align:center}
+.oi-sdk .agy-reference-table .openui-table [data-d-align=end]{text-align:end}
+.oi-sdk .agy-reference-table .openui-table [data-d-valign=center]{vertical-align:middle}
+.oi-sdk .agy-reference-table .openui-table [data-d-valign=end]{vertical-align:bottom}
+.oi-sdk .agy-reference-table .openui-table [data-d-break-long-token]{overflow-wrap:anywhere}
 .oi-sdk .agy-reference-table::before,.oi-sdk .agy-reference-table::after {
   position:absolute;top:0;bottom:0;width:1px;pointer-events:none;z-index:1;
   background-image:linear-gradient(to bottom,transparent,var(--cw-border) 20%,var(--cw-border) 80%,transparent);

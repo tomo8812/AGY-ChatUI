@@ -459,7 +459,7 @@
   .md-table-scroll
   :is(thead tr, tbody tr:not(:last-child))
   > *,
-.oi-sdk .openui-table :is(thead tr, tbody tr:not(:last-child)) > * {
+.oi-sdk .openui-table-container:not(.agy-reference-table) .openui-table :is(thead tr, tbody tr:not(:last-child)) > * {
   border-bottom: 1px solid var(--color-border);
 }
 .assistant-markdown .md-table-scroll th {
