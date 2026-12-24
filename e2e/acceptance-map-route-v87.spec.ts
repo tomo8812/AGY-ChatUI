@@ -61,8 +61,10 @@ test('expanded map lists places and filters open status without any routing look
       contentText:'<map><map-marker label="営業店舗" lat="35.71" lng="139.77" category="店舗" openNow="true"/><map-marker label="閉店店舗" lat="35.70" lng="139.76" category="店舗" openNow="false"/></map>',
       thoughtsText:'',toolCalls:[],attachments:[],artifactIds:[],status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now});
     const routes:string[]=[];
-    await page.route('https://routing.openstreetmap.de/**',route=>{routes.push(route.request().url()); return route.abort();});
+    // Playwright checks later route registrations first. Count and abort the
+    // routing host before the general external-network block can consume it.
     await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost).*/,route=>route.abort());
+    await page.route('https://routing.openstreetmap.de/**',route=>{routes.push(route.request().url()); return route.abort();});
     await page.goto(server.baseUrl+'/?chatId='+chatId);
     await page.getByLabel('ユーザー名').fill(username);await page.getByLabel('パスワード').fill('password123');
     await page.getByRole('button',{name:'ログイン',exact:true}).click();
