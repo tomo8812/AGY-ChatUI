@@ -417,8 +417,8 @@ html[data-layout-mode="mobile"] .composer-toolbar .send-btn,
 html[data-layout-mode="mobile"] .composer-toolbar .stop-btn,
 html[data-layout-mode="mobile"] .composer-mobile-action,
 html[data-layout-mode="mobile"] .composer-add-menu button {
-  min-width: 44px !important;
-  min-height: 44px !important;
+  min-width: 45px !important;
+  min-height: 45px !important;
 }
 html[data-layout-mode="mobile"] .composer-toolbar .composer-icon-btn,
 html[data-layout-mode="mobile"] .composer-toolbar .send-btn,
