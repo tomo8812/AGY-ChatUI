@@ -9,6 +9,6 @@ export interface NativeAnswerHost {
 
 // Keep the parser, generic component bundle and its styles off ordinary Markdown.
 const LazyAnswer=React.lazy(async()=>({default:(await import('./NativeOpenUiAnswer')).NativeOpenUiAnswer}));
-export function NativeOpenUiAnswer(props:React.ComponentProps<typeof Answer>){
+export const NativeOpenUiAnswer=React.memo(function NativeOpenUiAnswer(props:React.ComponentProps<typeof Answer>){
   return <Suspense fallback={<span role="status">UI を読み込み中…</span>}><LazyAnswer {...props}/></Suspense>;
-}
+});

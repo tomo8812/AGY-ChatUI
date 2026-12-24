@@ -3,30 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Plugin } from 'vite';
+import {sdkScopedClassName, verifySdkCssExports, replaceSdkSeam} from './sdk-ui-contract';
 
 const VIRTUAL_SDK_CSS = 'virtual:v87-sdk.css';
 const RESOLVED_VIRTUAL_SDK_CSS = '\0' + VIRTUAL_SDK_CSS;
-
-// v87's esbuild local-css bundle exposed these names to its stylesheet.
-// Keep Vite's scoped names and compose only the aliases the ported styles use.
-const v87SdkSlots: Readonly<Record<string, readonly string[]>> = {
-  Button: ['Button', 'ButtonInner'],
-  Checkbox: ['Checkbox', 'Container', 'Label'],
-  RadioGroup: ['RadioLabel'],
-  SegmentedControl: ['SegmentedControlOption'],
-  Select: ['MenuList'],
-  SelectControl: ['DropdownIcon', 'IndicatorWrapper', 'SelectControl', 'TriggerText'],
-  Slider: ['MarksContainer', 'Range', 'Slider', 'SliderContainer', 'SliderLabel', 'SliderWrap', 'Thumb', 'Track', 'ValueInput'],
-};
-
-function addV87SdkSlotAliases(code: string, id: string): string {
-  const component = /\/apps-sdk-ui\/dist\/es\/components\/([^/]+)\/\1\.module\.css$/.exec(id)?.[1];
-  const slots = component && Object.hasOwn(v87SdkSlots, component) ? v87SdkSlots[component] : undefined;
-  if (!slots) return code;
-  return code + '\n' + slots.map((slot) =>
-    `.${slot} { composes: ${component}_${slot} from global; }`
-  ).join('\n');
-}
 
 function compileScopedSdkCss(webRoot: string): string {
   const baseCss = path.resolve(webRoot, 'src/v87/base.css');
@@ -75,11 +55,19 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
     enforce: 'pre',
     // Vite's dev dependency optimizer otherwise bundles the raw SDK before
     // these scoped portal and CSS Modules transforms can see its source.
-    config: () => ({ optimizeDeps: {
-      exclude: ['@openai/apps-sdk-ui'],
-      // Keep the SDK's CommonJS leaves (including usehooks-ts' debounce) interoperable.
-      include: ['usehooks-ts', 'lodash/clamp', 'lodash/round', 'react-syntax-highlighter'],
-    } }),
+    config: () => ({
+      css: {
+        modules: {
+          generateScopedName: sdkScopedClassName,
+          getJSON: verifySdkCssExports,
+        },
+      },
+      optimizeDeps: {
+        exclude: ['@openai/apps-sdk-ui'],
+        // Keep the SDK's CommonJS leaves (including usehooks-ts' debounce) interoperable.
+        include: ['usehooks-ts', 'lodash/clamp', 'lodash/round', 'react-syntax-highlighter'],
+      },
+    }),
     resolveId(id) {
       if (id === VIRTUAL_SDK_CSS) return RESOLVED_VIRTUAL_SDK_CSS;
       return null;
@@ -96,13 +84,27 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
       if (/apps-sdk-ui\/dist\/es\/components\/.*\.css$/.test(normalized)) {
         // Unlayer SDK component CSS so it is not overridden by unlayered legacy stylesheets,
         // matching v87 build.mjs (@scope (.oi-sdk) promoting @layer components -> @media all).
-        const promoted = addV87SdkSlotAliases(code.replaceAll('@layer components', '@media all'), normalized);
+        const promoted = code.replaceAll('@layer components', '@media all');
         return promoted === code ? null : { code: promoted, map: null };
       }
       if (/node_modules\/@openuidev\/(?:intelligent-ui-library|react-components)\/.*\.css$/.test(normalized)) {
         // Place lazy-loaded upstream OpenUI stylesheets in a cascade layer so they never
         // override unlayered v87 answer/card/box/theme styles when injected at runtime.
         return { code: `@layer openui-upstream {\n${code}\n}`, map: null };
+      }
+      // The answer catalog retains the pinned timer state/binding. v87 changes
+      // only its two presentation buttons to the Apps SDK controls.
+      if (normalized.endsWith('/node_modules/@openuidev/intelligent-ui-library/dist/components/Timer/Timer.mjs')) {
+        let timer = replaceSdkSeam(code, normalized,
+          'import { Button } from "../Button/Button.mjs";',
+          'import { Button } from "@openai/apps-sdk-ui/components/Button";');
+        timer = replaceSdkSeam(timer, normalized,
+          'variant: "solid",\n\t\t\t\tsize: "sm",\n\t\t\t\ticon: running ? "pause" : "play",',
+          'color: running ? "danger" : "success", variant: "solid", size: "lg",');
+        timer = replaceSdkSeam(timer, normalized,
+          'variant: "ghost",\n\t\t\t\tsize: "sm",\n\t\t\t\ticon: "rotate-ccw",',
+          'variant: "outline", size: "lg",');
+        return { code: timer, map: null };
       }
       if (
         !/apps-sdk-ui\/dist\/es\/components\/(?:Menu\/Menu|Popover\/Popover|Select\/Select|DatePicker\/(?:DatePicker|Calendar)|Slider\/Slider)\.js$/.test(
@@ -113,20 +115,19 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
       }
 
       let source = code;
-      const patch = (from: string, to: string) => {
-        if (!source.includes(from)) {
-          throw new Error(`SDK adapter changed (${normalized}): ${from}`);
-        }
-        source = source.replace(from, to);
+      const patch = (from: string, to: string, expected = 1) => {
+        source = replaceSdkSeam(source, normalized, from, to, expected);
+      };
+      const importPortalHost = (contextImport: string) => {
+        source = `${contextImport}import { PortalHost } from ${JSON.stringify(portalPath)};\n` + source;
       };
 
       if (normalized.endsWith('/Menu/Menu.js')) {
         // The composer is moved (not remounted) into a top-layer map or file viewer.
         // Render both SDK menu portals in its live host; outside a viewer keep Radix's default.
         const pin = 'DropdownMenu.Portal, { forceMount: true,';
-        if (source.split(pin).length !== 3) throw new Error(`SDK Menu portals changed (${normalized})`);
-        source = `import { PortalHost } from ${JSON.stringify(portalPath)};\n` +
-          source.replaceAll(pin, 'DropdownMenu.Portal, { container: useContext(PortalHost) || undefined, forceMount: true,');
+        importPortalHost('');
+        patch(pin, 'DropdownMenu.Portal, { container: useContext(PortalHost) || undefined, forceMount: true,', 2);
       } else if (normalized.endsWith('/Slider/Slider.js')) {
         patch(
           'RadixSlider.Thumb, { className: s.Thumb, ref: thumbRef }',
@@ -138,9 +139,7 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
       } else if (normalized.endsWith('/DatePicker.js')) {
         patch('Popover.Content, { minWidth', 'Popover.Content, { "aria-label": "日付を選択", minWidth');
       } else {
-        source =
-          `import { useContext as useHost } from "react";\nimport { PortalHost } from ${JSON.stringify(portalPath)};\n` +
-          source;
+        importPortalHost('import { useContext as useHost } from "react";\n');
         patch(
           'Popover.Portal, { forceMount',
           'Popover.Portal, { container: useHost(PortalHost), forceMount'

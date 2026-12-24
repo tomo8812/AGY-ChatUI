@@ -422,13 +422,6 @@ html[data-layout-mode="mobile"] .mobile-sidebar-row .chat-row-action {
 html[data-layout-mode="mobile"] .chat-navbar .chat-action {
   min-height: 38px;
 }
-body .context-ring-btn .Button_ButtonInner > * {
-  grid-area: 1/1;
-}
-body .context-ring-btn .Button_ButtonInner svg {
-  width: 36px;
-  height: 36px;
-}
 body .chat-action[data-variant="solid"] > .Button_ButtonInner {
   display: flex;
   align-items: center;

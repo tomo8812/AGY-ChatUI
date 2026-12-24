@@ -8,9 +8,9 @@ import { RICH_LIMITS } from '../shared-ui/RichExprEvaluator';
 import { readQueryData,type QueryData } from './nativeLocalQuery';
 import { nativeProgramBudget } from './nativeProgramBudget';
 
-const Surface = React.lazy(async () => ({
+const Surface = React.memo(React.lazy(async () => ({
   default: (await import('./OpenUiSurface')).OpenUiSurface,
-}));
+})));
 
 function exceedsSourceBudget(source:string) {
   const limit = RICH_LIMITS.maxJsonBytes;

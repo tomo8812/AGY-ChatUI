@@ -1,8 +1,9 @@
-import {useId,useMemo,useRef,useState,type PointerEvent} from 'react';
+import {useId,useMemo,useRef,useState,type PointerEvent,type ReactNode} from 'react';
 import {worldLand} from './worldLand';
 import type {Place} from './upstream-map/map';
-import {MapControls, SvgMapCredits, useSvgMapFrame} from '../../v87/answers.jsx';
+import {SvgMapCredits, useSvgMapFrame} from '../../v87/answers.jsx';
 type View={x:number;y:number;s:number};
+export type SvgMapCamera = { scale: number; maxScale: number; zoom: (factor: number) => void; fit: () => void };
 const clamp=(n:number,min:number,max:number)=>Math.min(max,Math.max(min,n));
 const wrap=(v:number)=>((v+180)%360+360)%360-180;
 
@@ -19,8 +20,8 @@ function fit(places:Pick<Place, "lat" | "lng">[], frame:{fitWidth:number;fitHeig
   return {x:wrap(start+span/2),y:-(north+south)/2,
     s:clamp(Math.min(frame.fitWidth/Math.max(span,.004),frame.fitHeight/Math.max(north-south,.004)),1,65536)};
 }
-export function MapCanvas({places,selected,onSelect,route,height,streaming,controls}:{places:Place[];selected:string|null;onSelect:(label:string)=>void;route:boolean | [number,number][];height:number;streaming:boolean;controls:Record<string, unknown> & {expanded:boolean}}){
-  const [viewport,frame]=useSvgMapFrame(controls.expanded);
+export function MapCanvas({places,selected,onSelect,route,height,streaming,expanded,renderControls}:{places:Place[];selected:string|null;onSelect:(label:string)=>void;route:boolean | [number,number][];height:number;streaming:boolean;expanded:boolean;renderControls:(camera:SvgMapCamera)=>ReactNode}){
+  const [viewport,frame]=useSvgMapFrame(expanded);
   const routePoints = useMemo(() => Array.isArray(route) ? route.map(([lat,lng])=>({lat,lng})) : places, [route, places]);
   const initial=useMemo(() => fit(Array.isArray(route) ? [...places,...routePoints] : places, frame), [places, routePoints, route, frame]);
   const maxScale=Math.max(65536, initial.s*16);
@@ -85,7 +86,7 @@ export function MapCanvas({places,selected,onSelect,route,height,streaming,contr
         <text textAnchor="middle" dy=".35em">{p.icon ?? p.order+1}</text>
         <text className="agy-map-pin-name" textAnchor={x>frame.x?'end':'start'} x={x>frame.x?-16:16} dy=".35em">{p.label}</text></g>)}
     </svg>
-    <MapControls {...controls} svgCamera={{scale:cam.s,maxScale,zoom,fit:()=>setManual(null)}} />
+    {renderControls({scale:cam.s,maxScale,zoom,fit:()=>setManual(null)})}
     <SvgMapCredits walked={Array.isArray(route)} />
   </>;
 }

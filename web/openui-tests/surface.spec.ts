@@ -88,3 +88,20 @@ test('the registered v87 presentation slots match public tag positions',async({p
     expect(actual[name],name).toBe(props[name]);
   }
 });
+
+test('v87 timer buttons are canonical SDK controls and retain the original tick/reset',async({page})=>{
+  const clean=await standalone(page,'timer');
+  const timer=page.getByRole('timer',{name:'Clock'});
+  const start=timer.getByRole('button',{name:'Start'}), reset=timer.getByRole('button',{name:'Reset'});
+  await expect(start).toHaveClass(/(?:^|\s)Button_Button(?:\s|$)/);
+  await expect(start).not.toHaveClass(/(?:^|\s)_Button_[^\s]+/);
+  await expect(start).toHaveAttribute('data-color','success');
+  await expect(start).toHaveAttribute('data-size','lg');
+  await expect(reset).toHaveAttribute('data-variant','outline');
+  await start.click();
+  await expect(timer.getByRole('button',{name:'Pause'})).toHaveAttribute('data-color','danger');
+  await expect(page.getByText(/^Remaining [1-5]?\d$/)).toBeVisible();
+  await reset.click();
+  await expect(page.getByText('Remaining 60',{exact:true})).toBeVisible();
+  clean();
+});

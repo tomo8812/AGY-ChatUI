@@ -263,3 +263,33 @@ lifecycle('[C11] cancel deletion, then confirm in one tab and re-open the unaffe
     await anotherTab.close();
   }
 });
+
+lifecycle('[C08] the matching v87 header has one sidebar affordance and a centered context value', async ({ page, world }) => {
+  const mobile = await page.evaluate(() => document.documentElement.dataset.layoutMode === 'mobile');
+  const contextButton = page.getByRole('button', { name: /コンテキスト利用量/ });
+  await expect(contextButton.locator('.context-ring-face')).toHaveCount(1);
+  const geometry = await contextButton.locator('.context-ring-face').evaluate((face) => {
+    const ring = face.querySelector('svg')!.getBoundingClientRect();
+    const value = face.querySelector('.context-ring-value')!.getBoundingClientRect();
+    return { dx: Math.abs((ring.left + ring.width / 2) - (value.left + value.width / 2)),
+      dy: Math.abs((ring.top + ring.height / 2) - (value.top + value.height / 2)) };
+  });
+  expect(geometry.dx).toBeLessThanOrEqual(1);
+  expect(geometry.dy).toBeLessThanOrEqual(1);
+
+  if (mobile) {
+    await expect(toggleSidebar(page)).toHaveCount(1);
+    await toggleSidebar(page).click();
+    await expect(history(page)).toBeVisible();
+    await history(page).getByRole('button', { name: 'サイドバーを閉じる', exact: true }).click();
+    await expect(toggleSidebar(page)).toBeVisible();
+  } else {
+    await expect(toggleSidebar(page)).toHaveCount(0);
+    await history(page).getByRole('button', { name: 'サイドバーを閉じる', exact: true }).click();
+    const reopen = page.getByRole('button', { name: 'サイドバーを開く', exact: true });
+    await expect(reopen).toHaveCount(1);
+    await reopen.click();
+    await expect(reopen).toHaveCount(0);
+    await expect(history(page)).toBeVisible();
+  }
+});

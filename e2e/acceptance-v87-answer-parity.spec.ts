@@ -21,7 +21,7 @@ test('saved v87 answer preserves display slots and live input bindings', async (
       toolCalls:[], attachments:[], artifactIds:[], status:'completed', runId:null, errorMessage:null, createdAt:now, updatedAt:now,
       contentText:[
         '<col>',
-        '<define name="$n" value="3"/><define name="$pick" value="&quot;A&quot;"/>',
+        '<define name="$n" value="3"/><define name="$left" value="60"/><define name="$pick" value="&quot;A&quot;"/>',
         '<card variant="soft" options=\'{"width":"220px","shadow":true}\'>',
         '<box direction="row" options=\'{"maxWidth":"160px","clip":true}\'>',
         '<badge size="md" variant="outline" pill="false" weight="bold" padding="[1,2]" maxWidth="100px">**Ready**</badge>',
@@ -31,6 +31,8 @@ test('saved v87 answer preserves display slots and live input bindings', async (
         '<slider :value="$n" min="0" max="10" step="1" label="Level"/>',
         '<text :text=\'"Current " + $n\'/>',
         '<radiogroup :value="$pick" options=\'["A","B"]\' direction="col"/>',
+        '<timer :seconds="$left" label="Clock"/>',
+        '<text :text=\'"Remaining " + $left\'/>',
         '<button icon="check" loading="true">Loading</button>',
         '<iconbutton icon="check" label="Locked" size="lg" disabled="true"/>',
         '</col>',
@@ -61,5 +63,26 @@ test('saved v87 answer preserves display slots and live input bindings', async (
     await slider.focus();
     await slider.press('ArrowRight');
     await expect(view.getByText('Current 4',{exact:true})).toBeVisible();
+    // The original Timer store, tick, pause and reset remain in use. Its
+    // two buttons are the v87 SDK ones, not legacy upstream controls.
+    const timer=view.getByRole('timer',{name:'Clock'});
+    const start=timer.getByRole('button',{name:'Start'});
+    const reset=timer.getByRole('button',{name:'Reset'});
+    await expect(start).toHaveAttribute('data-color','success');
+    await expect(start).toHaveAttribute('data-variant','solid');
+    await expect(start).toHaveAttribute('data-size','lg');
+    await expect(reset).toHaveAttribute('data-variant','outline');
+    await expect(reset).toHaveAttribute('data-size','lg');
+    await expect(reset).toBeDisabled();
+    await start.click();
+    const pause=timer.getByRole('button',{name:'Pause'});
+    await expect(pause).toHaveAttribute('data-color','danger');
+    await expect(view.getByText(/^Remaining [1-5]?\d$/)).toBeVisible();
+    await pause.click();
+    await expect(timer.getByRole('button',{name:'Resume'})).toBeVisible();
+    await reset.click();
+    await expect(view.getByText('Remaining 60',{exact:true})).toBeVisible();
+    await expect(start).toBeVisible();
+
   } finally {await server.cleanup();}
 });

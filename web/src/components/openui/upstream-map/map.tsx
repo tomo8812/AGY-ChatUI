@@ -3,7 +3,7 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./map.css";
 import {HostFigure} from "../mobile/hostParts";
-import {MapCanvas} from "../mapCanvas";
+import {MapCanvas, type SvgMapCamera} from "../mapCanvas";
 
 import { defineComponent, reactive, useIsStreaming, useStateField } from "@openuidev/react-lang";
 import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
@@ -171,7 +171,6 @@ export const MapView = defineComponent({
       });
       } catch { setMapError(true); return; }
       instance.touchZoomRotate.disableRotation();
-      instance.addControl(new lib.NavigationControl({ showCompass: false }), "bottom-right");
 
       // Re-adds the route line whenever a style (vector, dark or fallback) finishes loading.
       instance.on("style.load", () => {
@@ -194,6 +193,18 @@ export const MapView = defineComponent({
       };
       // The theme is applied by the effect below without rebuilding the map.
     }, [lib, mapError]);
+
+    // Inline uses MapLibre's original navigation control; expanded uses the
+    // SDK rail. Mount only the active control, without rebuilding the map.
+    useEffect(() => {
+      const instance = map.current;
+      if (expanded || mapError || !lib || !instance) return;
+      const navigation = new lib.NavigationControl({ showCompass: false });
+      instance.addControl(navigation, "bottom-right");
+      return () => {
+        if (instance.hasControl(navigation)) instance.removeControl(navigation);
+      };
+    }, [lib, mapError, expanded]);
 
     useLayoutEffect(() => {
       mapNight.current = dark;
@@ -322,6 +333,7 @@ export const MapView = defineComponent({
         });
       },
     };
+    const renderControls = (svgCamera?: SvgMapCamera) => <MapControls {...controls} svgCamera={svgCamera} />;
     return (
       <HostFigure name="Map" title={road?.label || "周辺地図"} className="agy-openui-map" aria-label="地点の位置図" data-map-engine={mapError?'svg':ready?'maplibre':'loading'}>
 
@@ -337,9 +349,8 @@ export const MapView = defineComponent({
           tabIndex={expanded ? -1 : undefined}
         >
           {mapError?<div className="agy-openui-map-fallback"><MapCanvas key={group} places={visible} selected={selected}
-            onSelect={label=>selection.setValue(label)} route={road.points ?? !!props.route} height={props.height??260} streaming={streaming} controls={controls}/></div>
-            :<div className="iui-map-surface" ref={surface} />}
-          {!mapError && <MapControls {...controls} />}
+            onSelect={label=>selection.setValue(label)} route={road.points ?? !!props.route} height={props.height??260} streaming={streaming} expanded={expanded} renderControls={renderControls}/></div>
+            :<><div className="iui-map-surface" ref={surface} />{renderControls()}</>}
           <RouteDetails route={road} expanded={expanded} category={categories.length > 1 ? filter : null} />
           {expanded && mapResults.showOpenNow && <MapOpenNowFilter active={mapResults.active} setOpenOnly={mapResults.setOpenOnly} disabled={streaming} />}
           {expanded && <ExpandedMapResults places={visible} selected={selected} choose={(label: string) => selection.setValue(label)} disabled={streaming} showAvailability={mapResults.showOpenNow} route={!!props.route} openOnly={mapResults.active} />}

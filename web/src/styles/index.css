@@ -2456,9 +2456,19 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   width: 44px;
   height: 44px;
 }
-.context-ring-btn > * {
-  grid-area: 1 / 1;
+/* One ring face owns the track, fill and value layout; independent of the SDK
+   button's internal wrapper and layout direction. */
+.context-ring-face {
+  display: grid;
+  grid-template: 1fr / 1fr;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  flex: none;
   pointer-events: none;
+}
+.context-ring-face > * {
+  grid-area: 1 / 1;
 }
 .context-ring-btn:hover,
 .context-ring-btn[aria-expanded='true'] {
@@ -3485,16 +3495,9 @@ html[data-layout-mode='mobile'] .context-ring-btn {
 [data-theme='dark'] .hljs-meta, [data-theme='dark'] .hljs-params { color: #d2a8ff; }
 
 /* Mobile & iPhone Responsive Rules */
-.mobile-only {
-  display: none;
-}
 .sidebar-backdrop {
   display: none;
 }
-
-html[data-layout-mode='mobile'] .mobile-only {
-    display: inline-flex;
-  }
 
   html[data-layout-mode='mobile'] .header-bar {
     padding: calc(8px + env(safe-area-inset-top)) 12px 6px;
