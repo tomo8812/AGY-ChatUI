@@ -95,10 +95,7 @@ base('[M04] real agy acp catalog groups parenthesized effort variants and format
   const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const username = 'actor_real_acp_catalog';
-    const { userId } = await registerAndSeedAgy(server, username, 'user:real-acp@gmail.com');
-    const profile = server.ctx.db.getAgyProfile(userId);
-    expect(profile).toBeTruthy();
-    await fs.writeFile(path.join(profile!.profileDir, '.mock-agy-catalog-real-v2'), '1');
+    await registerAndSeedAgy(server, username, 'user:real-v2@gmail.com');
     await page.goto(server.baseUrl);
     await page.getByLabel('ユーザー名').fill(username);
     await page.getByLabel('パスワード').fill('password123');

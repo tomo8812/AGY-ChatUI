@@ -235,7 +235,11 @@ const LEGACY_MOCK_MODELS = [
 ] as const;
 
 function isRealV2Catalog(homeDir: string): boolean {
-  return process.env.MOCK_AGY_CATALOG === 'real-v2' || fs.existsSync(path.join(homeDir, '.mock-agy-catalog-real-v2'));
+  return (
+    process.env.MOCK_AGY_CATALOG === 'real-v2' ||
+    fs.existsSync(path.join(homeDir, '.mock-agy-catalog-real-v2')) ||
+    Boolean(readMockAuth()?.label?.includes('real-v2'))
+  );
 }
 
 function defaultMockModelId(homeDir: string): string {
