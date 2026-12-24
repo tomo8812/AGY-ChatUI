@@ -2435,7 +2435,7 @@ const ChatComposer = React.memo(
                   </svg>
                   写真
                 </ShellButton>
-                <ShellButton type="button" disabled={uploading} aria-label="ファイルを添付" onClick={() => pickFile('file')}>
+                <ShellButton type="button" className="composer-add-action" disabled={uploading} aria-label="ファイルを添付" onClick={() => pickFile('file')}>
                   <PaperclipIcon size={22} />
                   ファイル
                 </ShellButton>

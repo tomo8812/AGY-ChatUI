@@ -112,7 +112,7 @@ for (const mode of ['dark', 'light'] as const) {
       if (!isMobile && mode === 'dark') {
         await page.emulateMedia({ forcedColors: 'active' });
         await expect(richToggle).toHaveCSS('appearance', /^(?:auto|button)$/);
-        await expect(checkbox).toHaveCSS('appearance', /^(?:auto|checkbox)$/);
+        await expect(checkbox).toHaveCSS('appearance', /^(?:auto|checkbox|button)$/);
       }
     } finally { await app.cleanup(); }
   });

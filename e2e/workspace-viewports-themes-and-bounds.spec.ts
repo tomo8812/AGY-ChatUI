@@ -868,7 +868,7 @@ test('Artifact workspace & Rich UI (UX-02/UX-03/RICH-ARCH-04/PERF-04/PERF-06): a
       if (fmt.viewerKind === 'pdf') {
         await page.locator('.pdf-page-slot[data-page-number="1"] canvas').first().waitFor({ state: 'visible', timeout: 15_000 });
       }
-      if (fmt.viewerKind === 'svg') {
+      if (fmt.viewerKind === 'svg' || fmt.viewerKind === 'image') {
         await dialog.locator('.viewer-zoom-scroll').waitFor({ state: 'visible', timeout: 15_000 });
       }
 
