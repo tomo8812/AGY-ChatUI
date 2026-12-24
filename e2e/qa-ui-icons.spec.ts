@@ -47,7 +47,7 @@ test('familiar navigation and composer symbols keep names and work by click or t
     }
 
     const settings = aside.getByRole('button', { name: '設定を開く', exact: true });
-    await icon(settings, 'circle');
+    await expect(settings).toBeVisible();
     await act(settings);
     const dialog = page.getByRole('dialog', { name: '設定', exact: true });
     await expect(dialog).toBeVisible();

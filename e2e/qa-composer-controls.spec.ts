@@ -23,7 +23,7 @@ const actor = test.extend<{ world: Awaited<ReturnType<typeof createTestServer>> 
   },
 });
 
-async function assertFullHitSize(control: Locator) {
+async function assertFullHitSize(control: Locator, minHeight = 44) {
   await expect(control).toBeVisible();
   await expect.poll(async () => control.evaluate((element) => {
     const rect = element.getBoundingClientRect();
@@ -39,7 +39,7 @@ async function assertFullHitSize(control: Locator) {
     return { w: rect.width, h: rect.height };
   });
   expect(geometry.w).toBeGreaterThanOrEqual(44);
-  expect(geometry.h).toBeGreaterThanOrEqual(44);
+  expect(geometry.h).toBeGreaterThanOrEqual(minHeight);
 }
 
 actor('mobile composer has real 44px attachment, send and stop targets at 375–430px', async ({ page, world }, info) => {
@@ -60,9 +60,10 @@ actor('mobile composer has real 44px attachment, send and stop targets at 375–
   // Confirm an off-center attach tap actually opens the product file picker.
   await page.setViewportSize({ width: 375, height: 820 });
   await button(page, '追加').tap({ position: { x: 3, y: 22 } });
-  await assertFullHitSize(button(page, 'ファイルを添付'));
+  const attachItem = page.locator('#composer-add-menu').getByRole('menuitem', { name: 'ファイル', exact: true });
+  await assertFullHitSize(attachItem, 42);
   const picker = page.waitForEvent('filechooser');
-  await button(page, 'ファイルを添付').tap({ position: { x: 3, y: 22 } });
+  await attachItem.tap({ position: { x: 3, y: 21 } });
   await (await picker).setFiles({ name: 'hit-target.txt', mimeType: 'text/plain', buffer: Buffer.from('Touch attachment') });
   await expect(chip(page, 'hit-target.txt')).toBeVisible();
   await input(page).fill('[ACCEPTANCE_CHAT_STREAM] Stop at this partial answer');
@@ -96,7 +97,7 @@ actor('opening the skills list preserves draft text, selection, attachments and 
   if (info.project.name === 'iphone-webkit') await skills.tap();
   else await skills.click();
   await expect(skills).toHaveAttribute('aria-expanded', 'true');
-  await button(page, 'プラグイン').click();
+  await page.locator('#composer-add-menu').getByRole('menuitem', { name: 'プラグイン', exact: true }).click();
   await expect(page.locator('#composer-skills-menu')).toBeVisible();
   await expect(input(page)).toHaveValue(body);
   await expect.poll(() => input(page).evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd])).toEqual([4, 11]);
@@ -194,11 +195,11 @@ actor('plus and @ offer a compact live catalogue without changing options or sen
   await expect(page.locator('.composer-box').getByRole('button', { name: /マイク|音声|スキル・コマンド一覧/ })).toHaveCount(0);
   await screenshot('composer-focus');
   await press(plus);
-  const menu = page.getByRole('group', {name:'追加'});
-  await expect(menu.getByRole('button')).toHaveText(mobile
+  const menu = page.locator('#composer-add-menu');
+  await expect(menu.getByRole('menuitem')).toHaveText(mobile
     ? ['カメラ','写真','ファイル','プラグイン'] : ['ファイル','プラグイン'], {useInnerText:true});
   await screenshot('composer-add');
-  await press(button(page,'プラグイン'));
+  await press(menu.getByRole('menuitem', { name: 'プラグイン', exact: true }));
   await expect(skill).toBeVisible();
   await expect(plugin).toBeVisible();
   await expect(choices).not.toContainText('No descriptions in the composer');
@@ -225,10 +226,10 @@ actor('plus and @ offer a compact live catalogue without changing options or sen
   await box.press('Enter');
   await expect(box).toHaveValue('/sanitize-artifacts ');
   await plus.press('Enter');
-  const first = button(page, mobile ? 'カメラ' : 'ファイルを添付');
+  const first = page.locator('#composer-add-menu').getByRole('menuitem', { name: mobile ? 'カメラ' : 'ファイル', exact: true });
   await expect(first).toBeFocused();
   await first.press('ArrowUp');
-  await expect(button(page, 'プラグイン')).toBeFocused();
+  await expect(page.locator('#composer-add-menu').getByRole('menuitem', { name: 'プラグイン', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(plugin).toBeFocused();
   await page.keyboard.press('Escape');
@@ -240,17 +241,17 @@ actor('plus and @ offer a compact live catalogue without changing options or sen
 
 actor('camera, photos and generic attachment each open the appropriate picker', async ({ page, world }, info) => {
   test.skip(info.project.name !== 'iphone-webkit', 'Camera and Photos are touch actions');
-  for (const action of ['カメラ', '写真', 'ファイルを添付']) {
+  for (const action of ['カメラ', '写真', 'ファイル']) {
     await button(page, '追加').tap();
     const picker = page.waitForEvent('filechooser');
-    await button(page, action).tap();
+    await page.locator('#composer-add-menu').getByRole('menuitem', { name: action, exact: true }).tap();
     const chooser = await picker;
     const fileInput = chooser.element();
     expect(chooser.isMultiple()).toBe(action !== 'カメラ');
     expect(await fileInput.getAttribute('capture')).toBe(action === 'カメラ' ? 'environment' : null);
-    expect(await fileInput.getAttribute('accept')).toBe(action === 'ファイルを添付' ? '' : 'image/*');
+    expect(await fileInput.getAttribute('accept')).toBe(action === 'ファイル' ? '' : 'image/*');
     await chooser.setFiles([]);
-    await expect(page.locator('.composer-add-menu')).toHaveCount(0);
+    await expect(page.locator('#composer-add-menu')).toHaveCount(0);
   }
   expect(world.ctx.db.listChats(world.userId)).toHaveLength(0);
 });

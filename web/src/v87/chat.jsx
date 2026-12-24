@@ -432,9 +432,10 @@ export function AddMenu({ trigger, items, opened, menuRef, open, close }) {
   );
 }
 import { Alert } from "@openai/apps-sdk-ui/components/Alert";
-export function Notice({ children, role, className = "" }) {
+export function Notice({ children, role, className = "", ...props }) {
   return (
     <Alert
+      {...props}
       role={role}
       color="danger"
       variant="soft"

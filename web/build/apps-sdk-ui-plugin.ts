@@ -203,7 +203,7 @@ export function v87ChatKitTransformPlugin(webRoot: string): Plugin {
             '$1__V87ChatKit.Notice$3'
           )
           .replace(
-            /(\b(?:_?jsx|_?jsxs|_?jsxDEV)\(\s*)(["'`])div\2(\s*,\s*\{\s*className\s*:\s*["'`](?:empty-box muted-(?:sm|xs)|project-source-empty|history-search-message|slash-palette-empty)["'`])/g,
+            /(\b(?:_?jsx|_?jsxs|_?jsxDEV)\(\s*)(["'`])div\2(\s*,\s*\{\s*className\s*:\s*["'`](?:empty-box muted-(?:sm|xs)|project-source-empty|history-search-message|slash-palette-empty)["'`]\s*,\s*children\s*:)/g,
             '$1__V87ChatKit.EmptyMessage$3'
           );
       }

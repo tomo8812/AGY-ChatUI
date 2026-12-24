@@ -58,7 +58,7 @@ async function openSettings(page: Page, section: 'スキル' | 'MCP') {
 
 async function openPicker(page: Page) {
   await page.getByRole('button', { name: '追加', exact: true }).click();
-  await page.getByRole('button', { name: 'プラグイン', exact: true }).click();
+  await page.locator('#composer-add-menu').getByRole('menuitem', { name: 'プラグイン', exact: true }).click();
   return page.getByRole('listbox', { name: 'プラグインとスキル' });
 }
 

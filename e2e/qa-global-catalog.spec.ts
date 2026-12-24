@@ -35,7 +35,7 @@ test('a member receives global catalog changes live without getting management c
     const composer = page.getByRole('textbox', { name: 'メッセージ', exact: true });
     await composer.fill('確認中の下書き');
     await page.getByRole('button', { name: '追加', exact: true }).click();
-    await page.getByRole('button', { name: 'プラグイン', exact: true }).click();
+    await page.locator('#composer-add-menu').getByRole('menuitem', { name: 'プラグイン', exact: true }).click();
     const skill = page.getByRole('option', { name: /global-review/ });
     const plugin = page.getByRole('option', { name: /local-catalog/ });
     const skillWrite = await admin.request('POST', '/api/skills', {
@@ -82,7 +82,7 @@ test('keeps the usable catalog while the other endpoint is loading or fails and 
   try {
     await page.goto('/');
     await page.getByRole('button', { name: '追加', exact: true }).click();
-    await page.getByRole('button', { name: 'プラグイン', exact: true }).click();
+    await page.locator('#composer-add-menu').getByRole('menuitem', { name: 'プラグイン', exact: true }).click();
     const data = page.getByRole('listbox', { name: 'プラグインとスキル' });
     const existing = data.getByRole('option', { name: 'スキル still-usable' });
     await expect(existing).toBeVisible();

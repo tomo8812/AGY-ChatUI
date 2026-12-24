@@ -9,6 +9,8 @@
 .agy-openui-html-content table {border-collapse:collapse}
 .agy-openui-html-content td,.agy-openui-html-content th {padding:.3em .6em;border:1px solid color-mix(in srgb,currentColor 20%,transparent)}
 .agy-openui-html-content pre {overflow:auto}
+.agy-openui-html-content input[type="radio"],
+.agy-openui-html-content input[type="checkbox"] {appearance:auto;-webkit-appearance:auto}
 .agy-openui-map .agy-openui-map-canvas {touch-action:none;background:color-mix(in srgb,#5797cb 18%,Canvas);border-radius:.55rem;cursor:grab;overflow:hidden}
 .agy-openui-map .agy-openui-map-canvas:active {cursor:grabbing}
 .agy-openui-map-land {fill:color-mix(in srgb,#75a073 49%,Canvas);pointer-events:none}

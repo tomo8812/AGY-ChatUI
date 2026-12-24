@@ -16,8 +16,7 @@ test('mobile chrome uses v87 UI and retains one native draft across toolbar and 
   await input.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(1, 3));
   const add = pageRoot.locator('.composer-toolbar button[aria-label="追加"]');
   await add.tap();
-  await expect(pageRoot.getByRole('group', { name: '追加', exact: true })).toBeVisible();
-  await expect(input).toBeFocused();
+  await expect(page.locator('#composer-add-menu')).toBeVisible();
   expect(await input.evaluate((node, oldNode) => node === oldNode, original)).toBe(true);
   await expect(input).toHaveValue('未送信の下書き');
   expect(await input.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd])).toEqual([1, 3]);

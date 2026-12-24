@@ -47,10 +47,12 @@ for (const mode of ['dark', 'light'] as const) {
       await page.locator('.sidebar').getByRole('button', { name: '設定を開く', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '設定', exact: true });
       await dialog.getByRole('button', { name: '一般', exact: true }).click();
-      const theme = dialog.getByRole('combobox', { name: '外観', exact: true });
-      await theme.selectOption(mode);
+      const theme = dialog.locator('#settings-theme');
+      const themeLabel = mode === 'dark' ? 'ダーク' : 'ライト';
+      await theme.click();
+      await page.getByRole('option', { name: themeLabel, exact: true }).click();
       await expect(page.locator('html')).toHaveAttribute('data-theme', mode);
-      await expect(theme).toHaveValue(mode);
+      await expect(theme).toContainText(themeLabel);
       const setting = dialog.getByRole('switch', { name: '生成停止時に振動', exact: true });
       if (await setting.getAttribute('aria-checked') === 'true') await setting.click();
       await expect(setting).toHaveAttribute('aria-checked', 'false');
