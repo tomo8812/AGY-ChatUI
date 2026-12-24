@@ -10,7 +10,8 @@ import {
 import { ResponsiveCommandBar } from '../../shared-ui/layout/ResponsiveCommandBar';
 import React,{useDeferredValue,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import { buildArtifactContentUrl } from '../../../utils/viewerCache';
-import { MarkdownContent,CodeBlock } from '../../MarkdownContent';
+import { MarkdownContent } from '../../MarkdownContent';
+import { SourceTextPreview } from '../SourceTextPreview';
 import { UnifiedViewerZoomShell } from '../../UnifiedViewerZoomShell';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
@@ -132,7 +133,7 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
     )}
     {resource.data!==null&&<div className={'workspace-source'+(markdown&&mode==='edit'?' split':'')}>
       {mode!=='view'?<SourceEditor onSelectionChange={pin.selection.invalidate} editorRef={editor} language={language} value={mode==='pin'?text:value} readOnly={mode!=='edit'||editingLocked||!resource.ready} onChange={content=>{if(artifact.revision!==undefined)onDraft(artifact.revision,content===text?null:{key:'source',label:'ソースの変更',operation:{op:'replace_source',content}},'source')}}/>:null}
-      {(mode==='view'||markdown&&mode==='edit')&&<div className="workspace-source-preview" ref={preview}>{markdown?<MarkdownContent content={previewValue} chatId={artifact.chatId} artifactContext={{artifactId:artifact.id,scopeKind:artifact.chatId?'chat':'project',relPath:artifact.relPath,revision:artifact.revision??1,dependencyManifestHash:artifact.dependencyManifestHash??null}} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError}/>:<CodeBlock code={value} language={language}/>}</div>}
+      {(mode==='view'||markdown&&mode==='edit')&&<div className="workspace-source-preview" ref={preview}>{markdown?<MarkdownContent content={previewValue} chatId={artifact.chatId} artifactContext={{artifactId:artifact.id,scopeKind:artifact.chatId?'chat':'project',relPath:artifact.relPath,revision:artifact.revision??1,dependencyManifestHash:artifact.dependencyManifestHash??null}} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError}/>:<SourceTextPreview text={value} monospace={!/\.(?:txt|log)$/i.test(artifact.filename)}/>}</div>}
     </div>}
   </UnifiedViewerZoomShell>
 }

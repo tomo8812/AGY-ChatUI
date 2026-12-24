@@ -1,8 +1,7 @@
-import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
-test('Markdown code keeps a compact header and all source actions', async ({ page }) => {
+test('Markdown code keeps a compact header and direct wrap/copy actions', async ({ page }) => {
   const server = await createTestServer({installDocRuntime:'off'});
   try {
     const username = 'markdown_code';
@@ -28,39 +27,50 @@ test('Markdown code keeps a compact header and all source actions', async ({ pag
     const head = card.locator('.code-card-head');
     const actions = head.getByRole('group',{name:'コードの操作'});
     const copy = actions.getByRole('button',{name:'コピー',exact:true});
-    const menu = actions.getByRole('button',{name:'コードのその他の操作'});
+    const wrap = actions.getByRole('button',{name:'折り返し',exact:true});
+    const pre = card.locator('pre');
     await expect(head.locator('.code-card-language')).toHaveText('Python');
     await expect(actions.getByRole('button')).toHaveCount(2);
+    await expect(actions.getByRole('button').first()).toHaveAttribute('aria-label','折り返し');
+    await expect(actions.getByRole('button').last()).toHaveAttribute('aria-label','コピー');
+    await expect(actions.getByRole('button',{name:'コードのその他の操作'})).toHaveCount(0);
+    await expect(wrap).toHaveAttribute('aria-pressed','false');
+    await expect(wrap).toHaveAttribute('title','折り返し');
     const metrics = await head.evaluate(node => {
       const bounds = node.getBoundingClientRect();
       const label = node.querySelector('.code-card-language')!.getBoundingClientRect();
       const controls = node.querySelector('.code-card-actions')!.getBoundingClientRect();
+      const [wrap,copy]=Array.from(node.querySelectorAll('.code-card-actions button'),button=>button.getBoundingClientRect());
       return {height:bounds.height,dy:Math.abs((label.top+label.height/2)-(controls.top+controls.height/2)),
-        fits:label.right <= controls.left && controls.right <= bounds.right};
+        fits:label.right <= wrap.left && wrap.right <= copy.left && copy.right <= bounds.right,
+        wrapWidth:wrap.width,wrapHeight:wrap.height,copyWidth:copy.width,copyHeight:copy.height};
     });
     expect(metrics.height).toBeLessThanOrEqual(48);
     expect(metrics.dy).toBeLessThanOrEqual(1);
     expect(metrics.fits).toBe(true);
+    const mobile = await page.locator('html').getAttribute('data-device-class') === 'mobile-touch';
+    for(const size of [metrics.wrapWidth,metrics.wrapHeight,metrics.copyWidth,metrics.copyHeight]){
+      expect(size).toBeGreaterThanOrEqual(mobile?44:34);
+    }
+    // Wrapping changes only layout, not the code itself or its clipboard bytes.
+    await expect.poll(()=>pre.evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
+    await wrap.click();
+    await expect(wrap).toHaveAttribute('aria-pressed','true');
+    await expect(wrap).toHaveAttribute('title','折り返しを解除');
+    await expect(pre).toHaveClass(/wrapped/);
+    await expect.poll(()=>pre.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+    await expect(pre.locator('code')).toHaveText(code);
     await copy.click();
     await expect(page.locator('html')).toHaveAttribute('data-copied-code',code);
     await expect(actions.getByRole('button',{name:'コピー済',exact:true})).toBeVisible();
 
-    await menu.click();
-    await page.getByRole('menuitem',{name:'折り返し',exact:true}).click();
-    await expect(card.locator('pre')).toHaveClass(/wrapped/);
-    await menu.click();
-    await page.getByRole('menuitem',{name:'折り返しを解除',exact:true}).click();
-    await expect(card.locator('pre')).not.toHaveClass(/wrapped/);
-    await menu.click();
-    await page.getByRole('menuitem',{name:'畳む',exact:true}).click();
-    await expect(card.locator('pre')).toHaveCount(0);
-    await menu.click();
-    await page.getByRole('menuitem',{name:'展開',exact:true}).click();
-    await expect(card.locator('pre code')).toHaveText(code);
-    await menu.click();
-    const [file] = await Promise.all([page.waitForEvent('download'),
-      page.getByRole('menuitem',{name:'ファイルとして保存',exact:true}).click()]);
-    expect(file.suggestedFilename()).toBe('snippet.py');
-    expect(await readFile((await file.path())!, 'utf8')).toBe(code+'\n');
+    // The same native button toggles off with the keyboard; no popup is opened.
+    await wrap.focus();
+    await wrap.press('Space');
+    await expect(wrap).toHaveAttribute('aria-pressed','false');
+    await expect(pre).not.toHaveClass(/wrapped/);
+    await expect.poll(()=>pre.evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
+    await expect(pre.locator('code')).toHaveText(code);
+    await expect(page.getByRole('menuitem',{name:'折り返し',exact:true})).toHaveCount(0);
   } finally { await server.cleanup(); }
 });

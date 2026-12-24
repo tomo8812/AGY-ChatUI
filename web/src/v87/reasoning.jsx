@@ -316,6 +316,7 @@ function PickerDialog({
       aria-description={scopeLabel}
       onCancel={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         goBack();
       }}
       initial={{ opacity: 0 }}

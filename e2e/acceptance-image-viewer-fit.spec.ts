@@ -83,7 +83,9 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
       await viewer.getByRole('button',{name:'パネルを閉じる',exact:true}).click();
       const composer=viewer.locator('.request-dock .composer-box');
       await expect(composer.locator('.chat-writing textarea')).toHaveCount(1);
-      const position=composer.getByRole('button',{name:'位置指定'});
+      const position=viewer.locator('.workspace-position-control').getByRole('button',{name:'位置指定'});
+      await expect(composer.getByRole('button',{name:'位置指定'})).toHaveCount(0);
+      expect((await position.boundingBox())!.y+(await position.boundingBox())!.height).toBeLessThanOrEqual((await composer.boundingBox())!.y+1);
       await expect(position).toHaveAttribute('data-variant','outline');
       await expect(position).toHaveAttribute('data-color','secondary');
       await expect(position).toHaveCSS('background-color','rgba(0, 0, 0, 0)');

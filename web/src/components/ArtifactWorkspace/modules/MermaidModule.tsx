@@ -14,7 +14,7 @@ import { buildArtifactContentUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
-import { CodeBlock } from '../../MarkdownContent';
+import { SourceTextPreview } from '../SourceTextPreview';
 
 let mermaidCounter = 0;
 
@@ -226,7 +226,7 @@ export function MermaidModule({
           )}
           {mode === 'view' && showSource ? (
             <div className="workspace-source-preview">
-              <CodeBlock code={value} language="mermaid" />
+              <SourceTextPreview text={value} />
             </div>
           ) : mode !== 'pin' ? (
             <div className="workspace-stage-center">

@@ -40,7 +40,7 @@ import type {
   ToolCallItem,
 } from '../types';
 import { getMessageActivity } from '../utils/messageActivity';
-import { EffortBar } from './EffortBar';
+import { EffortBar, useComposerPicker } from './EffortBar';
 import {
   CheckIcon,
   ChevronIcon,
@@ -2221,16 +2221,9 @@ const ChatComposer = React.memo(
       };
 
       const pickerScope = chatId ?? `draft:${draftResetToken}`;
-      const [openPickerScope, setOpenPickerScope] = useState<string | null>(null);
       const pickerAvailable = effortOptions.length > 0 || modelOptions.length > 0;
       const showPicker = optionsLoading || pickerAvailable || Boolean(currentModelValue || currentEffortValue);
-      const pickerOpen = pickerAvailable && openPickerScope === pickerScope;
-      useEffect(() => {
-        setOpenPickerScope(previous => previous === pickerScope && pickerAvailable ? previous : null);
-      }, [pickerScope, pickerAvailable]);
-      const setPickerOpen = useCallback((next: boolean) => {
-        setOpenPickerScope(next ? pickerScope : null);
-      }, [pickerScope]);
+      const {open:pickerOpen,setOpen:setPickerOpen}=useComposerPicker(pickerScope,pickerAvailable);
       const closedPickerError = pickerOpen ? null : optionChangeError;
       const activeNotice = uiNotice || actionError;
       const isErrorNotice = !uiNotice && Boolean(actionError);

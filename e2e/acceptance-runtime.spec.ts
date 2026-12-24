@@ -105,7 +105,7 @@ test('[P01] a saturated rendition shows a recoverable error while another tab us
     const tab = await context.newPage();
     await tab.goto(url);
     const notes = await openViewer(tab, 'notes.txt');
-    await expect(notes.locator('pre code')).toHaveText('This existing file remains available.');
+    await expect(notes.locator('.workspace-source-text')).toHaveText('This existing file remains available.');
     await notes.getByRole('button', { name: '閉じる', exact: true }).click();
     const prompt = 'Chat continues while presentation preview is busy.';
     await tab.getByRole('textbox', { name: 'メッセージ', exact: true }).fill(prompt);

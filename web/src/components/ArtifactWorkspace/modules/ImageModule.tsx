@@ -415,7 +415,7 @@ export function ImageModule({
     ) : null;
 
   return (
-    <UnifiedViewerZoomShell resetKey={`${artifact.id}:image`} fitContentToViewport showZoomControls={false}
+    <UnifiedViewerZoomShell resetKey={`${artifact.id}:image`} fitContentToViewport
       dragPanMode="direct"
       controlsTop={controlsTop || pin.pinError ? <>{controlsTop}{pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError}/>}</> : undefined}
       controlsBottom={draft && draft.entries.length > 0 && mode === 'edit' ? (

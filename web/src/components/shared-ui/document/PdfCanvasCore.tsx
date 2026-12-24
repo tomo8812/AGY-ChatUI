@@ -4,7 +4,6 @@ import type * as PdfJsTypes from 'pdfjs-dist';
 import {PdfNavigationPanel} from './PdfNavigationPanel';
 import {PreviewUnavailableFallback,SpatialPinOverlay,buildPinMarkPresentation,type NormalizedArea} from '../pin';
 import {useUnifiedViewerZoom,type ZoomAnchorAdapter} from '../../../hooks/useUnifiedViewerZoom';
-import {computeStepZoomScale} from '../../../utils/contentZoom';
 import {computePdfAutoFitScale,findActivePdfPage,PDF_MANUAL_MAX_SCALE,PDF_MANUAL_MIN_SCALE} from '../../../utils/pdfFit';
 import {closeBitmapIfOwned,commitPdfBitmapToCanvas,computeBoundedPdfDpr,isPdfRenderCancelledError,MAX_PDF_CONCURRENT_RENDERS,MAX_TOTAL_PDF_CANVAS_PIXELS,PdfRenderJobTracker,selectPdfCanvasesToRelease} from '../../../utils/pdfRenderBudget';
 import {pdfBytesCache,pdfPageBitmapCache} from '../../../utils/viewerCache';
@@ -289,7 +288,6 @@ export const PdfCanvasViewer: React.FC<{
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const pagesListRef = useRef<HTMLDivElement | null>(null);
   const [pagesListEl, setPagesListEl] = useState<HTMLDivElement | null>(null);
-  const [scaleBadgeEl, setScaleBadgeEl] = useState<HTMLSpanElement | null>(null);
 
   const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const canvasElementsRef = useRef<Map<number, HTMLCanvasElement>>(new Map());
@@ -1088,11 +1086,10 @@ export const PdfCanvasViewer: React.FC<{
     setManualScale(nextScale);
   }, [currentAutoScale]);
 
-  const { isPanning, commitDiscreteScale, cancelActiveGesture } = useUnifiedViewerZoom({
+  const { isPanning } = useUnifiedViewerZoom({
     scrollEl,
     stageEl: pagesListEl,
     anchorAdapter: pdfAnchorAdapter,
-    scaleBadgeEl,
     committedScale,
     minScale: manualMinScale,
     maxScale: PDF_MANUAL_MAX_SCALE,
@@ -1104,36 +1101,6 @@ export const PdfCanvasViewer: React.FC<{
     onPanStart: cancelProgrammaticScrollLock,
     resetKey: documentKey,
   });
-
-  const applyStepZoom = useCallback(
-    (direction: 'in' | 'out') => {
-      const sc = scrollRef.current;
-      const slot = pageElementsRef.current.get(pageNumRef.current);
-      let x: number | undefined;
-      let y: number | undefined;
-      if (sc && slot) {
-        const viewport = sc.getBoundingClientRect(), page = slot.getBoundingClientRect();
-        const left = Math.max(viewport.left, page.left), right = Math.min(viewport.right, page.right);
-        const top = Math.max(viewport.top, page.top), bottom = Math.min(viewport.bottom, page.bottom);
-        if (right > left && bottom > top) {
-          x = (left + right) / 2;
-          y = (top + bottom) / 2;
-        }
-      }
-      commitDiscreteScale((cur) => computeStepZoomScale(cur, direction, manualMinScale, PDF_MANUAL_MAX_SCALE), x, y);
-    },
-    [manualMinScale, commitDiscreteScale]
-  );
-
-  const handleResetFit = useCallback(() => {
-    cancelActiveGesture();
-    programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};
-    setFitMode('auto');
-    if (scrollRef.current) {
-      scrollRef.current.scrollLeft = 0;
-      rememberScrollPosition(scrollRef.current);
-    }
-  }, [cancelActiveGesture]);
 
   useEffect(() => {
     return () => {
@@ -1212,35 +1179,6 @@ export const PdfCanvasViewer: React.FC<{
           {enhancedNavigation&&<ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} onClick={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(v=>!v);}}>ナビゲーション</ShellButton>}
           {onSelectPage && <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" disabled={!numPages}
             onClick={() => onSelectPage(pageNumRef.current - 1, numPages, ()=>readPageIdentity(pageNumRef.current-1))}>ページを対象にする</ShellButton>}
-        </div>
-        <div className="pdf-toolbar-group pdf-zoom-group">
-          <ShellButton
-            type="button"
-            className={`btn btn-secondary btn-xs ${fitMode === 'auto' ? 'active' : ''}`}
-            onClick={handleResetFit}
-            title="画面サイズに合わせて表示"
-          >
-            画面に合わせる
-          </ShellButton>
-          <ShellButton mobileVariant="secondary"
-            type="button"
-            className="btn btn-secondary btn-xs pdf-zoom-step-btn"
-            aria-label="縮小"
-            onClick={() => applyStepZoom('out')}
-          >
-            −
-          </ShellButton>
-          <span ref={setScaleBadgeEl} className="muted-xs pdf-scale-indicator">
-            {Math.round(committedScale * 100)}%
-          </span>
-          <ShellButton mobileVariant="secondary"
-            type="button"
-            className="btn btn-secondary btn-xs pdf-zoom-step-btn"
-            aria-label="拡大"
-            onClick={() => applyStepZoom('in')}
-          >
-            ＋
-          </ShellButton>
         </div>
       </div>
       {enhancedNavigation&&navigation&&pdfDoc&&<PdfNavigationPanel doc={pdfDoc} page={pageNum} tab={navTab} onTabChange={setNavTab} query={navSearchQuery} onQueryChange={setNavSearchQuery} searchCommitted={navSearchCommitted} onSearchCommittedChange={setNavSearchCommitted} onJump={scrollToPage} onClose={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(false);}}/>}

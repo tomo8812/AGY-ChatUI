@@ -1,3 +1,4 @@
+import type { ComposerModelConfig } from '../EffortBar';
 import React from 'react';
 import type { ArtifactRecord, ProjectFileRecord, ProjectRecord } from '../../types';
 import { WorkspaceShell } from './WorkspaceShell';
@@ -14,6 +15,7 @@ export interface ArtifactWorkspaceProps {
   onClose: () => void;
   onUnsavedWorkChange?: (blocked: boolean) => void;
   onGeneralDraft?: (text:string,artifact:ArtifactRecord)=>boolean;
+  modelConfig?: ComposerModelConfig;
   onArtifactChanged?: (artifact: ArtifactRecord) => void;
   onOpenArtifact?: (artifact: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => void;
   onCopiedToProject?: (project: ProjectRecord, file: ProjectFileRecord) => void;

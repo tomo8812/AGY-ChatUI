@@ -2687,8 +2687,7 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   overflow: hidden;
   background: var(--code-bg);
 }
-/* Markdown code is one quiet, rounded surface. Keep secondary commands in
-   the SDK overflow menu rather than packing text buttons into a narrow row. */
+/* Markdown code has direct, compact wrap and copy actions. */
 .rich-block.code-card {
   border-radius: 18px;
   min-inline-size: 0;
@@ -2726,7 +2725,7 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   background: transparent;
 }
 .code-card-actions .code-tool:hover,
-.code-card-actions .code-tool[aria-expanded='true'] {
+.code-card-actions .code-tool[aria-pressed='true'] {
   background: var(--bg-hover);
 }
 .code-card-actions .code-tool svg {
@@ -2812,7 +2811,6 @@ html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
   background: var(--bg-surface);
 }
 .mermaid-svg-wrap > svg { display: block; width: 100%; max-width: 100%; height: auto; }
-.mermaid-card .viewer-zoom-toolbar { padding-inline: 8px; }
 /* Width-fit diagrams are part of the transcript flow. Only manual zoom has
    a dedicated pan window, so the default can show the final node. */
 .mermaid-zoom-scroll[data-fit-mode='manual'] { max-height: min(60vh, 480px); }
@@ -3394,19 +3392,6 @@ html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
-}
-.pdf-scale-indicator {
-  min-width: 5ch;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.pdf-zoom-step-btn {
-  min-width: 28px;
-  justify-content: center;
-  padding-left: 6px;
-  padding-right: 6px;
 }
 .pdf-canvas-scroll {
   overflow: auto;
@@ -5062,8 +5047,7 @@ html[data-device-class='mobile-touch'] body {
   transform-origin: 0 0;
 }
 
-.pdf-viewer-toolbar .btn,
-.viewer-zoom-toolbar .btn {
+.pdf-viewer-toolbar .btn {
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -5074,10 +5058,6 @@ html[data-device-class='mobile-touch'] body {
   flex: 1;
   min-height: 0;
   gap: 8px;
-}
-
-.viewer-zoom-toolbar {
-  justify-content: flex-end;
 }
 
 .viewer-controls-top,

@@ -15,7 +15,7 @@ import { buildArtifactContentUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
-import { CodeBlock } from '../../MarkdownContent';
+import { SourceTextPreview } from '../SourceTextPreview';
 
 interface SvgTargetMeta {
   expectedViewBox: string;
@@ -531,7 +531,7 @@ export function SvgModule({
           )}
           {mode === 'view' && showSource ? (
             <div className="workspace-source-preview">
-              <CodeBlock code={value} language="xml" />
+              <SourceTextPreview text={value} />
             </div>
           ) : (
             <div className="workspace-stage-center">

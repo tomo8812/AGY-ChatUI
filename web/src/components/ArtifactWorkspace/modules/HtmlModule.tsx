@@ -15,7 +15,7 @@ import { buildArtifactContentUrl, buildArtifactSandboxUrl } from '../../../utils
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
-import { CodeBlock } from '../../MarkdownContent';
+import { SourceTextPreview } from '../SourceTextPreview';
 
 type ViewportPreset = 'full' | 'desktop' | 'mobile';
 
@@ -280,7 +280,7 @@ export function HtmlModule({
           )}
           {mode === 'view' && showSource ? (
             <div className="workspace-source-preview">
-              <CodeBlock code={value} language="html" />
+              <SourceTextPreview text={value} />
             </div>
           ) : mode === 'edit' ? (
             <div className="workspace-html-preview-wrap">

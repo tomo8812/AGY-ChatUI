@@ -1,3 +1,4 @@
+import type { ComposerModelConfig } from '../EffortBar';
 import * as V87ChatKit from '../../v87/chat.jsx';
 import { ShellButton } from '../mobile/MobileShell';
 import { Button } from '@openai/apps-sdk-ui/components/Button';
@@ -69,6 +70,7 @@ export interface WorkspaceShellProps {
   onClose: () => void;
   onUnsavedWorkChange?: (blocked: boolean) => void;
   onGeneralDraft?: (text:string,artifact:ArtifactRecord)=>boolean;
+  modelConfig?: ComposerModelConfig;
   onArtifactChanged?: (artifact: ArtifactRecord) => void;
   onOpenArtifact?: (artifact: ArtifactRecord, options?: { initialMode?: WorkspaceMode }) => void;
   onCopiedToProject?: (project: ProjectRecord, file: ProjectFileRecord) => void;
@@ -110,6 +112,7 @@ function WorkspaceShellInner({
   onClose,
   onUnsavedWorkChange,
   onGeneralDraft,
+  modelConfig,
   onArtifactChanged,
   onOpenArtifact,
   onCopiedToProject,
@@ -1118,6 +1121,7 @@ function WorkspaceShellInner({
                     color={mode==='pin'?'primary':'secondary'} aria-pressed={mode==='pin'}
                     onClick={()=>{clearTarget();setMode(mode==='pin'?'view':'pin')}}>{mode==='pin'?'指定を終了':'位置指定'}</Button>}
                   artifact={artifact}
+                  modelConfig={artifact.chatId===modelConfig?.chatId?modelConfig:undefined}
                   onGeneral={text=>{
                     if(!onGeneralDraft?.(text,artifact))return false;
                     onClose();
@@ -1310,6 +1314,7 @@ function WorkspaceShellInner({
             onClose={() => setLinkedArtifact(null)}
             onArtifactChanged={onArtifactChanged}
             onGeneralDraft={onGeneralDraft}
+            modelConfig={modelConfig}
             onOpenArtifact={onOpenArtifact}
             onCopiedToProject={onCopiedToProject}
           />

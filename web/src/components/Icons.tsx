@@ -90,6 +90,12 @@ export const PaperclipIcon: React.FC<IconProps> = ({ size = 18, className }) => 
   </svg>
 );
 
+export const WrapTextIcon: React.FC<IconProps> = ({ size = 18, className }) => (
+  <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M3 6h18M3 12h14a3 3 0 0 1 0 6h-3M3 18h6m7-3-3 3 3 3" />
+  </svg>
+);
+
 export const CopyIcon: React.FC<IconProps> = ({ size = 15, className }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
     <rect x="9" y="9" width="13" height="13" rx="2" />

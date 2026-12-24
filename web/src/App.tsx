@@ -3234,6 +3234,24 @@ export const App: React.FC = () => {
             }
           >
             <ArtifactWorkspace
+              modelConfig={viewerArtifact.chatId&&viewerArtifact.chatId===activeChatId&&viewerArtifact.userId===user.id?{
+                chatId:viewerArtifact.chatId,
+                options:sessionOptions?.configOptions.find(o=>o.id===sessionOptions.effortOptionId)?.options??[],
+                value:selectedEffortValue,
+                modelOptions:sessionOptions?.configOptions.find(o=>o.id===sessionOptions.modelOptionId)?.options??[],
+                selectedModelId,optionsModelId:sessionOptions?.currentModelId,modelIsSavedOnly,effortIsSavedOnly,
+                loading:sessionRecoveryBusy||pendingChatOptions?.chatId===activeChatId,
+                disabled:Boolean(activeRun&&['running','queued','awaiting_permission'].includes(activeRun.status)),
+                pending:pendingOptionScopes.has(optionScope),changeError:optionErrors.get(optionScope),
+                onChange:value=>{
+                  if(userIdRef.current===viewerArtifact.userId&&activeChatIdRef.current===viewerArtifact.chatId&&activeChatRef.current?.id===viewerArtifact.chatId)
+                    return handleChangeEffortCb(value);
+                },
+                onChangeModel:value=>{
+                  if(userIdRef.current===viewerArtifact.userId&&activeChatIdRef.current===viewerArtifact.chatId&&activeChatRef.current?.id===viewerArtifact.chatId)
+                    return handleChangeModelCb(value);
+                },
+              }:undefined}
               onGeneralDraft={(text,artifact)=>artifact.userId===userIdRef.current&&!!artifact.chatId&&
                 (composerDraftBridge.current?.(artifact.chatId, `【${artifact.filename} / v${artifact.revision}】 ${text}`)??false)}
               artifact={viewerArtifact}

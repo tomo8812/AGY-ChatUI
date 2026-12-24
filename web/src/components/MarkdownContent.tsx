@@ -1,7 +1,5 @@
 import * as V87ChatKit from '../v87/chat.jsx';
 import './component-inline.css';
-import { Menu } from '@openai/apps-sdk-ui/components/Menu';
-import { PortalHost } from '../v87/portal.js';
 import {groupInline,inlinePlugin} from '../../../shared/component-tags.js';
 import { ShellButton } from './mobile/MobileShell';
 import hljs from 'highlight.js';
@@ -23,7 +21,7 @@ import {
   resolveLinkCached,
   subscribeArtifactUpdates,
 } from '../utils/viewerCache';
-import { CheckIcon, CopyIcon } from './Icons';
+import { CheckIcon, CopyIcon, WrapTextIcon } from './Icons';
 import { UnifiedViewerZoomShell } from './UnifiedViewerZoomShell';
 import './shared-ui/chart/rich-figures.css';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -123,33 +121,6 @@ function subscribeTheme(onChange: () => void) {
   const observer = new MutationObserver(onChange);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   return () => observer.disconnect();
-}
-
-function extForLang(lang: string): string {
-  const map: Record<string, string> = {
-    typescript: 'ts',
-    ts: 'ts',
-    tsx: 'tsx',
-    javascript: 'js',
-    js: 'js',
-    jsx: 'jsx',
-    python: 'py',
-    py: 'py',
-    bash: 'sh',
-    sh: 'sh',
-    zsh: 'sh',
-    json: 'json',
-    yaml: 'yaml',
-    yml: 'yml',
-    html: 'html',
-    css: 'css',
-    sql: 'sql',
-    rust: 'rs',
-    go: 'go',
-    markdown: 'md',
-    md: 'md',
-  };
-  return map[lang.toLowerCase()] || 'txt';
 }
 
 function extractReactText(node: React.ReactNode): string {
@@ -414,7 +385,7 @@ export const MermaidBlock: React.FC<{
     return <div className={'rich-block mermaid-card' + (strictRich ? ' mermaid-card-strict' : '')}>
       {zoomable
         ? <UnifiedViewerZoomShell resetKey={uid} contentKey={renderedCacheKeyRef.current ?? ''}
-          scrollClassName="mermaid-zoom-scroll" fitLabel="幅に合わせる" dragPanMode="direct"
+          scrollClassName="mermaid-zoom-scroll" dragPanMode="direct"
           mermaidToolbar={{ surfaceHidden: !diagramVisible }} toolbarLeft={toolbar} controlsTop={notices}>
           {diagram}
         </UnifiedViewerZoomShell>
@@ -431,14 +402,6 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
   ({ language, code, streaming = false, copyable = true }) => {
     const { copied, copy, copyFailed } = useMarkdownCopy<'source'>();
     const [wrapped, setWrapped] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
-    const codeRoot = useRef<HTMLDivElement>(null);
-    const inheritedHost = useContext(PortalHost);
-    const [menuHost, setMenuHost] = useState<HTMLElement | null>(null);
-    useLayoutEffect(() => {
-      setMenuHost(codeRoot.current?.closest<HTMLElement>('dialog, [popover]') ?? inheritedHost);
-    }, [inheritedHost]);
-
     const normalized = useMemo(() => code.replace(/\n$/, ''), [code]);
     const lineCount = useMemo(() => normalized.split('\n').length, [normalized]);
 
@@ -469,57 +432,29 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
 
     const handleCopy = useCallback(() => copy(normalized, 'source'), [normalized, copy]);
 
-    const handleDownload = useCallback(() => {
-      const ext = extForLang(language);
-      const blob = new Blob([normalized + '\n'], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `snippet.${ext}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }, [language, normalized]);
+    const toggleWrap = useCallback(() => setWrapped(value => !value), []);
+    const wrapAction = wrapped ? '折り返しを解除' : '折り返し';
 
     return (
-      <div className="rich-block code-card" ref={codeRoot}>
+      <div className="rich-block code-card">
         <div className="code-card-head">
           <span className="code-card-language" title={`${language || 'text'} (${lineCount}行)`}>
             {(language && (hljs.getLanguage(language)?.name || language)) || 'text'}
           </span>
           <div className="code-card-actions" role="group" aria-label="コードの操作">
-            <PortalHost.Provider value={menuHost}>
-              <Menu>
-                <Menu.Trigger>
-                  <ShellButton type="button" className="code-tool" aria-label="コードのその他の操作" title="コードのその他の操作">
-                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                      <circle cx="5" cy="12" r="1.8" fill="currentColor"/>
-                      <circle cx="12" cy="12" r="1.8" fill="currentColor"/>
-                      <circle cx="19" cy="12" r="1.8" fill="currentColor"/>
-                    </svg>
-                  </ShellButton>
-                </Menu.Trigger>
-                <Menu.Content align="end" side="bottom">
-                  <Menu.Item onSelect={() => setWrapped(w => !w)}>
-                    {wrapped ? '折り返しを解除' : '折り返し'}
-                  </Menu.Item>
-                  {lineCount > 14 && <Menu.Item onSelect={() => setCollapsed(c => !c)}>
-                    {collapsed ? '展開' : '畳む'}
-                  </Menu.Item>}
-                  <Menu.Item onSelect={handleDownload}>ファイルとして保存</Menu.Item>
-                </Menu.Content>
-              </Menu>
-            </PortalHost.Provider>
+            <ShellButton type="button" className="code-tool" aria-label="折り返し" aria-pressed={wrapped}
+              title={wrapAction} onClick={toggleWrap}>
+              <WrapTextIcon size={18} />
+            </ShellButton>
             {copyable && <ShellButton type="button" className="code-tool" aria-label={copied ? 'コピー済' : 'コピー'} title={copied ? 'コピー済' : 'コピー'} onClick={handleCopy}>
               <span aria-hidden="true">{copied ? <CheckIcon size={18} /> : <CopyIcon size={18} />}</span>
             </ShellButton>}
           </div>
         </div>
         <MarkdownCopyFailure failed={copyFailed} />
-        {!collapsed && (
-          <pre className={`code-pre hljs ${wrapped ? 'wrapped' : ''}`}>
-            {highlightedHtml ? <code dangerouslySetInnerHTML={{ __html: highlightedHtml }} /> : <code>{normalized}</code>}
-          </pre>
-        )}
+        <pre className={`code-pre hljs ${wrapped ? 'wrapped' : ''}`}>
+          {highlightedHtml ? <code dangerouslySetInnerHTML={{ __html: highlightedHtml }} /> : <code>{normalized}</code>}
+        </pre>
       </div>
     );
   }

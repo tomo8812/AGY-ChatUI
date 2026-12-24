@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import JSZip from 'jszip';
+import { buildSyntheticPdf } from './fixtures/syntheticAssets.js';
 import { createTestServer, registerAndSeedAgy, seedAuthenticatedMockProfile, TestApiClient } from '../server/tests/helpers/test-harness.js';
 
 const title = 'Workspace actor acceptance';
@@ -114,13 +115,19 @@ test('[A01] source and grid: view an external revision, reopen, and download the
     const changed = source.replace('Second original', 'Second revised externally');
     let workspace = await open(page, textName);
     await expectReadOnly(workspace);
-    await expect(workspace.locator('pre code')).toHaveText(source);
+    await expect(workspace.locator('.workspace-source-text')).toHaveText(source);
+    await expect(workspace.locator('.code-card, .viewer-zoom-toolbar, .pdf-zoom-group')).toHaveCount(0);
+    await expect(workspace.getByRole('button',{name:'画面に合わせる',exact:true})).toHaveCount(0);
+    const search=workspace.getByRole('textbox',{name:'検索',exact:true});
+    await search.fill('Second original');
+    await workspace.getByRole('button',{name:'次の一致',exact:true}).click();
+    await expect.poll(()=>page.evaluate(()=>getSelection()?.toString())).toBe('Second original');
     expect(await revise(app.api, app.ids[textName], 1, { op: 'replace_source', content: changed })).toHaveProperty('status', 200);
     await expect(status(workspace)).toContainText('バージョン 2');
     await close(workspace);
     workspace = await open(page, textName);
     await expect(status(workspace)).toContainText('バージョン 2');
-    await expect(workspace.locator('pre code')).toHaveText(changed);
+    await expect(workspace.locator('.workspace-source-text')).toHaveText(changed);
     expect((await download(page, workspace, textName)).toString()).toBe(changed);
     expect((await app.read(textName, 2)).toString()).toBe(changed);
     expect((await app.read(textName, 1)).toString()).toBe(source);
@@ -203,7 +210,7 @@ test('[A02] two tabs see the winning revision and a stale writer cannot overwrit
     b = await open(tabB, name);
     for (const workspace of [a, b]) {
       await expect(status(workspace)).toContainText('バージョン 2');
-      await expect(workspace.locator('pre code')).toHaveText(fromA);
+      await expect(workspace.locator('.workspace-source-text')).toHaveText(fromA);
     }
     expect((await app.read(name, 1)).toString()).toBe(source);
     expect((await app.read(name, 2)).toString()).toBe(fromA);
@@ -244,11 +251,29 @@ test('[A03] a newer revision requires reconfirming a pinned request before sendi
     await pinLine('Second revised externally');
     await request.getByRole('button', { name: '選択した対象で再確認' }).click();
     await expect(request).toContainText('未送信 · v2');
+    const selector=a.locator('.composer-box .effort-trigger-btn');
+    await expect(selector).toContainText('2.5 Pro');
+    await selector.click();
+    const effort=page.getByRole('dialog',{name:'思考レベル'});
+    await effort.locator('.reasoning-model').click();
+    const details=page.getByRole('dialog',{name:'詳細設定'});
+    await details.getByRole('button',{name:/^モデル/}).click();
+    await details.getByRole('listbox').getByRole('option',{name:/Gemini 2\.5 Flash/}).click();
+    await expect(details.getByRole('button',{name:/^モデル/})).toContainText('Gemini 2.5 Flash');
+    await details.getByRole('button',{name:'詳細設定から戻る'}).click();
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeHidden();
+    await expect(a).toBeVisible();
+    await expect(selector).toContainText('2.5 Flash');
+    expect(app.ctx.db.getChat(app.userId,app.chatId)?.modelId).toBe('gemini-2.5-flash');
     await a.getByRole('button', { name: '編集依頼を一括送信' }).click();
     await expect(request).toContainText('送信済み · v2');
     expect(app.ctx.editRequestService.getRequest(app.userId, app.chatId, draft.id)).toMatchObject({
       baseRevision: 2, selectedContentSnapshot: 'Second revised externally', sentMessageId: expect.any(String),
     });
+    const sent=app.ctx.editRequestService.getRequest(app.userId,app.chatId,draft.id)!;
+    const userMessage=app.ctx.db.getMessage(app.userId,sent.sentMessageId!);
+    expect(app.ctx.db.getRun(app.userId,userMessage!.runId!)?.modelId).toBe('gemini-2.5-flash');
     expect(app.ctx.db.getArtifact(app.userId, app.ids[name])?.revision).toBe(2);
   } finally {
     await app.cleanup();
@@ -371,4 +396,29 @@ test('project original and chat copy keep distinct versions through reflection c
   } finally {
     await app.cleanup();
   }
+});
+
+test('PDF viewer preserves page navigation and gestures without zoom buttons', async ({page})=>{
+  const app=await setup([['pages.pdf',buildSyntheticPdf([{width:600,height:800},{width:800,height:600}])]]);
+  try {
+    await enter(page,app.baseUrl,true);
+    const viewer=await open(page,'pages.pdf');
+    const surface=viewer.locator('.pdf-canvas-scroll');
+    await expect(surface).toBeVisible({timeout:20_000});
+    await expect(viewer.locator('.pdf-page-indicator')).toHaveText('1 / 2');
+    await expect(viewer.locator('.pdf-zoom-group, .viewer-zoom-toolbar')).toHaveCount(0);
+    await expect(viewer.getByRole('button',{name:'画面に合わせる',exact:true})).toHaveCount(0);
+    await expect(viewer.getByRole('button',{name:'縮小',exact:true})).toHaveCount(0);
+    await expect(viewer.getByRole('button',{name:'拡大',exact:true})).toHaveCount(0);
+    const bounds=await surface.boundingBox();
+    if(!bounds)throw Error('PDF surface missing');
+    const before=Number(await surface.getAttribute('data-zoom-scale'));
+    const center={clientX:bounds.x+bounds.width/2,clientY:bounds.y+bounds.height/2};
+    await surface.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true});
+    await expect.poll(async()=>Number(await surface.getAttribute('data-zoom-scale'))).toBeGreaterThan(before);
+    await expect(surface).toHaveAttribute('data-fit-mode','manual');
+    await expect(surface).not.toHaveAttribute('data-zoom-interacting','true');
+    await viewer.getByRole('button',{name:'次',exact:false}).click();
+    await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+  }finally{await app.cleanup()}
 });

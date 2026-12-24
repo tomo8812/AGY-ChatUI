@@ -313,7 +313,7 @@ scenario('[W03] inspect revision history, cancel then explicitly restore an old 
   await page.goto(url);
   await fileLink.click();
   await saved(3, source);
-  await expect(workspace.locator('pre code')).toContainText('Original heading');
+  await expect(workspace.locator('.workspace-source-text')).toContainText('Original heading');
   const retained = await page.request.get(app.baseUrl + `/api/files/${artifact.id}/revisions/2/content`);
   expect(retained.status()).toBe(200);
   expect(await retained.text()).toBe(edited);

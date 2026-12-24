@@ -2,17 +2,19 @@ import * as V87ChatKit from '../../v87/chat.jsx';
 import { SettingsField } from '../mobile/SettingsChrome';
 import { ComposerToolbar, ShellButton } from '../mobile/MobileShell';
 import { ComposerSurface, ComposerTextArea, ComposerSendButton } from '../ComposerSurface';
+import { EffortBar, useComposerPicker, type ComposerModelConfig } from '../EffortBar';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type { ArtifactRecord } from '../../types';
 import type { EditRequestRecord,WorkspaceTarget } from '../../api/workspace';
 import { newRequestId } from '../../utils/requestId';
 import { subscribeEditRequests, workspaceApi } from '../../api/workspace';
 
-export function EditRequestPanel({artifact,onGeneral,target,onClear,onJump,onCompare,onWorkChange,positionControl}:{
+export function EditRequestPanel({artifact,onGeneral,target,onClear,onJump,onCompare,onWorkChange,positionControl,modelConfig}:{
   onGeneral:(text:string)=>boolean;artifact:ArtifactRecord;target:WorkspaceTarget|null;onClear:()=>void;
   onJump:(request:EditRequestRecord)=>void;onCompare:(request:EditRequestRecord)=>void;
   onWorkChange:(work:{dirty:boolean;busy:boolean})=>void;
   positionControl?: React.ReactNode;
+  modelConfig?: ComposerModelConfig;
 }){
   const [instruction,setInstruction]=useState('');
   const [requests,setRequests]=useState<EditRequestRecord[]>([]);
@@ -98,7 +100,7 @@ export function EditRequestPanel({artifact,onGeneral,target,onClear,onJump,onCom
   };
   const send=()=>{
     const chatId=artifact.chatId;
-    if(!chatId||drafts.length===0)return;
+    if(!chatId||drafts.length===0||modelConfig?.pending)return;
     const requestIds=drafts.map(request=>request.id);
     const ids=JSON.stringify(requestIds);
     void mutate(async()=>{
@@ -109,28 +111,39 @@ export function EditRequestPanel({artifact,onGeneral,target,onClear,onJump,onCom
     });
   };
   const disabled=busy||loading;
+  const modelPending=modelConfig?.pending??false;
+  const pickerAvailable=Boolean(modelConfig&&(modelConfig.options.length||modelConfig.modelOptions.length));
+  const {open:pickerOpen,setOpen:setPickerOpen}=useComposerPicker(modelConfig?.chatId??artifact.id,pickerAvailable);
   return <div className="workspace-edit-requests">
     {target&&<div className="workspace-selection">{target.label}<button type="button" disabled={busy} onClick={onClear}>解除</button></div>}
-    {target&&target.baseRevision!==artifact.revision?<>{positionControl}<p className="warn-banner">対象を選び直してください。</p></>:
+    {positionControl&&<div className="workspace-position-control">{positionControl}</div>}
+    {target&&target.baseRevision!==artifact.revision?<p className="warn-banner">対象を選び直してください。</p>:
       <ComposerSurface onSubmit={event=>{
         event.preventDefault();
-        if(busy||!!target&&loading||!instruction.trim())return;
+        if(busy||modelPending||!!target&&loading||!instruction.trim())return;
         if(target)create();
         else if(!onGeneral(instruction.trim()))setError('チャットの入力欄を開いてください。');
       }}>
         <ComposerTextArea aria-label="依頼内容" placeholder="変更を依頼する" rows={1} maxLength={10000}
           value={instruction} readOnly={busy} onChange={e=>setInstruction(e.target.value)}/>
         <ComposerToolbar>
-          <div className="composer-toolbar-left">{positionControl}</div>
+          <div className="composer-toolbar-left">
+            {modelConfig&&<EffortBar key={modelConfig.chatId} loading={modelConfig.loading}
+              options={modelConfig.options} value={modelConfig.value} modelOptions={modelConfig.modelOptions}
+              selectedModelId={modelConfig.selectedModelId} optionsModelId={modelConfig.optionsModelId}
+              modelIsSavedOnly={modelConfig.modelIsSavedOnly} effortIsSavedOnly={modelConfig.effortIsSavedOnly}
+              disabled={busy||modelConfig.disabled} scopeLabel={undefined} open={pickerOpen} onOpenChange={setPickerOpen}
+              changeError={modelConfig.changeError} onChange={modelConfig.onChange} onChangeModel={modelConfig.onChangeModel}/>}
+          </div>
           <div className="composer-toolbar-right"><ComposerSendButton
-            disabled={busy||!!target&&loading||!instruction.trim()}
+            disabled={busy||modelPending||!!target&&loading||!instruction.trim()}
             aria-label={target?'依頼を追加':'下書きへ'} title={target?'依頼を追加':'下書きへ'}/></div>
         </ComposerToolbar>
       </ComposerSurface>}
 
     {error&&<div className="error-box" role="alert">{error}<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={busy} onClick={()=>{setError(null);setRefresh(v=>v+1)}}>再読込</ShellButton></div>}
     {loading&&<p className="muted-xs">読み込み中…</p>}
-    {drafts.length>0&&<ShellButton mobileVariant="primary" mobileSize="small" type="button" className="btn btn-primary btn-sm" disabled={disabled||editing!==null} onClick={send}>編集依頼を一括送信</ShellButton>}
+    {drafts.length>0&&<ShellButton mobileVariant="primary" mobileSize="small" type="button" className="btn btn-primary btn-sm" disabled={disabled||modelPending||editing!==null} onClick={send}>編集依頼を一括送信</ShellButton>}
     {requests.map(req=><div className="workspace-request-item" key={req.id}>
       {editing===req.id?<><SettingsField heading={<>依頼の修正</>}><V87ChatKit.Writing rows={3} maxLength={10000} value={editedInstruction} readOnly={busy} onChange={e=>setEditedInstruction(e.target.value)}/></SettingsField><div className="workspace-request-actions"><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={disabled||!editedInstruction.trim()} onClick={()=>update(req.id)}>修正を保存</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={()=>setEditing(null)}>取消</ShellButton></div></>:<div>{req.instruction}</div>}
       <small>{req.status==='draft'?'未送信':req.status==='applied_unverified'?'確認待ち':req.status==='resolved'?'確認済み':req.status==='sent'?'送信済み':'再確認が必要'} · v{req.baseRevision}{req.appliedRevision!==null&&<> → v{req.appliedRevision}</>}</small>
