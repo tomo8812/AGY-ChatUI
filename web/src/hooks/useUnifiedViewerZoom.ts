@@ -357,7 +357,12 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
       const focalAnchorX = sc.scrollLeft + startPointerX - anchorOriginX;
       const focalAnchorY = sc.scrollTop + startPointerY - anchorOriginY;
 
-      const customAnchor = adapter ? adapter.capture(clientX, clientY) : null;
+      // The presentation has already settled for a wheel interruption, so
+      // the adapter must see the same normalized point as the scroll engine.
+      // Pinch adapters still measure the live, transformed page.
+      const customAnchor = adapter ? adapter.capture(
+        kind==='wheel'?pointer.x:clientX,kind==='wheel'?pointer.y:clientY
+      ) : null;
 
       sc.dataset.zoomInteracting = 'true';
       st.style.transformOrigin = '0 0';
@@ -506,6 +511,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
 
       let g = gestureRef.current;
       if (g && g.kind !== 'wheel') return;
+      const continuing=Boolean(g);
       if (!g) {
         g = beginGesture('wheel', clientX, clientY);
         if (!g) return;
@@ -514,8 +520,12 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
       const nextScale = computeWheelZoomScale(g.liveScale, deltaY, deltaMode, minS, maxS, sens);
       if (Math.abs(nextScale - g.liveScale) >= 0.0002) {
         g.liveScale = nextScale;
-        g.curPointerX = clientX - g.scrollRectLeft;
-        g.curPointerY = clientY - g.scrollRectTop;
+        // beginGesture has already transformed the first wheel point if
+        // it interrupted a moving presentation.
+        if(continuing){
+          g.curPointerX = clientX - g.scrollRectLeft;
+          g.curPointerY = clientY - g.scrollRectTop;
+        }
         schedulePreviewFrame();
       }
 

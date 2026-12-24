@@ -406,6 +406,20 @@ test('project original and chat copy keep distinct versions through reflection c
 test('PDF viewer preserves page navigation and gestures without zoom buttons', async ({page})=>{
   const app=await setup([['pages.pdf',buildSyntheticPdf([{width:600,height:800},{width:800,height:600}])]]);
   try {
+    // Hold just the native viewer's open/recover animations in progress so
+    // slow/fast renderer timing cannot conceal a dropped first Ctrl-wheel.
+    await page.addInitScript(()=>{
+      const original=Element.prototype.animate;
+      Element.prototype.animate=function(keyframes,options){
+        const animation=original.call(this,keyframes,options);
+        if(this.matches('.artifact-workspace-modal')&&Array.isArray(keyframes)&&
+           keyframes[1]?.transform==='none'){
+          animation.pause();
+          animation.currentTime=40;
+        }
+        return animation;
+      };
+    });
     await enter(page,app.baseUrl,true);
     const viewer=await open(page,'pages.pdf');
     const surface=viewer.locator('.pdf-canvas-scroll');
@@ -423,12 +437,28 @@ test('PDF viewer preserves page navigation and gestures without zoom buttons', a
     expect(baseWidths).toHaveLength(2);
     const before=Number(await surface.getAttribute('data-zoom-scale'));
     const center={clientX:bounds.x+bounds.width/2,clientY:bounds.y+bounds.height/2};
-    await surface.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true});
+    await expect(viewer).toHaveAttribute('data-viewer-motion','settling');
+    const focal=await viewer.evaluate(dialog=>{
+      const card=dialog.querySelector<HTMLElement>(':scope > .modal-card')!;
+      const page=dialog.querySelector<HTMLElement>('.pdf-page-slot[data-page-number="1"]')!;
+      const r=page.getBoundingClientRect(),c=card.getBoundingClientRect();
+      const matrix=new DOMMatrixReadOnly(getComputedStyle(card).transform);
+      const scale=Math.hypot(matrix.a,matrix.b);
+      const x=r.left+r.width*.62,y=r.top+r.height*.56;
+      const cy=c.y+c.height/2-matrix.f;
+      return {clientX:x,clientY:y,settledY:cy+(y-cy-matrix.f)/scale,relY:.56};
+    });
+    await surface.dispatchEvent('wheel',{clientX:focal.clientX,clientY:focal.clientY,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true});
     await expect.poll(async()=>Number(await surface.getAttribute('data-zoom-scale'))).toBeGreaterThan(before);
+    await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
     await expect(surface).toHaveAttribute('data-fit-mode','manual');
     await expect(surface).not.toHaveAttribute('data-zoom-interacting','true');
     const zoomedWidths=await pageWidths();
     expect(zoomedWidths[0]/baseWidths[0]).toBeCloseTo(zoomedWidths[1]/baseWidths[1],2);
+    await expect.poll(async()=>viewer.locator('.pdf-page-slot[data-page-number="1"]').evaluate((el,f)=>{
+      const r=el.getBoundingClientRect();
+      return Math.abs(r.top+r.height*f.relY-f.settledY);
+    },focal)).toBeLessThanOrEqual(3);
     await viewer.getByRole('button',{name:'次',exact:false}).click();
     await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
     // In one pinch, shrink the zoomed page through 100% to 85% of the
@@ -446,6 +476,14 @@ test('PDF viewer preserves page navigation and gestures without zoom buttons', a
       dispatch('touchstart',80);dispatch('touchmove',80*.85/ratio);dispatch('touchend',0);
     },zoom);
     await expect(viewer).toBeVisible();
+    await expect(viewer).toHaveAttribute('data-viewer-motion','settling');
+    // A fresh wheel during recovery must also be accepted without waiting,
+    // and the visible PDF page must survive both gestures.
+    const recovery=await surface.boundingBox();
+    if(!recovery)throw Error('missing recovering PDF surface');
+    await surface.dispatchEvent('wheel',{clientX:recovery.x+recovery.width*.55,clientY:recovery.y+recovery.height*.6,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true});
+    await expect(surface).toHaveAttribute('data-fit-mode','manual');
+    await expect(surface).not.toHaveAttribute('data-zoom-interacting','true');
     await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
     await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
     await surface.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:2000,deltaMode:0,bubbles:true,cancelable:true});

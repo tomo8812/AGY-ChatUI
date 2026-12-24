@@ -104,7 +104,20 @@ export function useViewerDialogPresentation({dialog,enabled,beforeClose,onClose}
       if(closing.current)return null;
       const card=sheet();
       if(!card||!options.current.enabled)return {scale:1,point:p=>p,rect:r=>r};
-      if(!pinch&&animation.current)return null;
+      if(!pinch&&animation.current){
+        // A real wheel input may arrive before the opening/recovery motion
+        // finishes. Keep its focal point in the settled card's coordinates,
+        // then finish the presentation instead of dropping the input.
+        const actual=card.getBoundingClientRect();
+        const computed=getComputedStyle(card);
+        const matrix=new DOMMatrixReadOnly(computed.transform==='none'?undefined:computed.transform);
+        const scale=Math.max(.2,Math.hypot(matrix.a,matrix.b));
+        const cx=actual.x+actual.width/2-matrix.e,cy=actual.y+actual.height/2-matrix.f;
+        const point=(p:Point)=>({x:cx+(p.x-cx-matrix.e)/scale,y:cy+(p.y-cy-matrix.f)/scale});
+        active.current=null;
+        stop();clear();
+        return {scale:1,point,rect:r=>r};
+      }
       if(pinch&&animation.current){
         const actual=card.getBoundingClientRect(),computed=getComputedStyle(card);
         const matrix=new DOMMatrixReadOnly(computed.transform==='none'?undefined:computed.transform);
