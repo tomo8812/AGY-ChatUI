@@ -134,6 +134,8 @@ describe('generic model and parenthesized effort variant grouping', () => {
     expect(quotaModelBuckets(snapshot, 'gemini-pro-orchestrator-neon')).toHaveLength(2);
     expect(quotaModelBuckets(snapshot, 'claude-opus-5-5-high')).toHaveLength(1);
     expect(formatQuotaWindowLabel('Five Hour Limit Remaining', 'Gemini Models')).toBe('5時間の利用制限');
+    expect(formatQuotaWindowLabel('5-hour', 'Gemini Models')).toBe('5時間の利用制限');
+    expect(formatQuotaWindowLabel('Five-hour limit', 'Gemini Models')).toBe('5時間の利用制限');
     expect(formatQuotaWindowLabel('Weekly Limit Remaining', 'Gemini Models')).toBe('週間利用上限');
   });
 });

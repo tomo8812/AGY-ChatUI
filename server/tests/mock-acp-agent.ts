@@ -121,7 +121,7 @@ function runCliUsage(): number {
       fs.renameSync(temporary, settingsFile);
     }
   }
-  const isRealCatalog = process.env.MOCK_AGY_CATALOG === 'real-v2';
+  const isRealCatalog = isRealV2Catalog(homeDir);
   const suffix = auth.label.includes('b') ? 42 : 84;
   const payload = isRealCatalog
     ? {
@@ -234,16 +234,16 @@ const LEGACY_MOCK_MODELS = [
   { value: 'gemini-3-pro-preview', name: 'Gemini 3 Pro Preview', description: '最新プレビューモデル' },
 ] as const;
 
-function isRealV2Catalog(): boolean {
-  return process.env.MOCK_AGY_CATALOG === 'real-v2';
+function isRealV2Catalog(homeDir: string): boolean {
+  return process.env.MOCK_AGY_CATALOG === 'real-v2' || fs.existsSync(path.join(homeDir, '.mock-agy-catalog-real-v2'));
 }
 
-function defaultMockModelId(): string {
-  return isRealV2Catalog() ? 'gemini-4-neon-high' : 'gemini-2.5-pro';
+function defaultMockModelId(homeDir: string): string {
+  return isRealV2Catalog(homeDir) ? 'gemini-4-neon-high' : 'gemini-2.5-pro';
 }
 
-function buildModelsState({ modelId }: SessionState) {
-  const catalog = isRealV2Catalog() ? REAL_V2_MODELS : LEGACY_MOCK_MODELS;
+function buildModelsState(homeDir: string, { modelId }: SessionState) {
+  const catalog = isRealV2Catalog(homeDir) ? REAL_V2_MODELS : LEGACY_MOCK_MODELS;
   return {
     currentModelId: modelId,
     availableModels: catalog.map((m) => ({
@@ -254,7 +254,7 @@ function buildModelsState({ modelId }: SessionState) {
   };
 }
 
-function buildConfigOptions({ modelId, effortValue, mode }: SessionState): SessionConfigOption[] {
+function buildConfigOptions(homeDir: string, { modelId, effortValue, mode }: SessionState): SessionConfigOption[] {
   const modeOption: SessionConfigOption = {
     id: 'mode',
     name: 'Agent Mode',
@@ -269,7 +269,7 @@ function buildConfigOptions({ modelId, effortValue, mode }: SessionState): Sessi
     ],
   };
 
-  if (isRealV2Catalog()) {
+  if (isRealV2Catalog(homeDir)) {
     return [
       modeOption,
       {
@@ -478,7 +478,7 @@ function runAcpServer(): void {
       const state: SessionState = {
         id,
         cwd: params.cwd,
-        modelId: defaultMockModelId(),
+        modelId: defaultMockModelId(homeDir),
         effortValue: 'medium',
         mode: 'default',
         systemPromptText: sysText,
@@ -496,8 +496,8 @@ function runAcpServer(): void {
       });
       return {
         sessionId: id,
-        models: buildModelsState(state),
-        configOptions: buildConfigOptions(state),
+        models: buildModelsState(homeDir, state),
+        configOptions: buildConfigOptions(homeDir, state),
       };
     })
     .onRequest(methods.agent.session.load, async ({ params, client }) => {
@@ -511,7 +511,7 @@ function runAcpServer(): void {
         state = {
           id: params.sessionId,
           cwd: params.cwd,
-          modelId: defaultMockModelId(),
+          modelId: defaultMockModelId(homeDir),
           effortValue: 'medium',
           mode: 'default',
           systemPromptText: restoreMockNativePrompt(params.sessionId),
@@ -532,8 +532,8 @@ function runAcpServer(): void {
         },
       });
       return {
-        models: buildModelsState(state),
-        configOptions: buildConfigOptions(state),
+        models: buildModelsState(homeDir, state),
+        configOptions: buildConfigOptions(homeDir, state),
       };
     })
     .onRequest(methods.agent.session.resume, async ({ params, client }) => {
@@ -546,7 +546,7 @@ function runAcpServer(): void {
         state = {
           id: params.sessionId,
           cwd: params.cwd,
-          modelId: defaultMockModelId(),
+          modelId: defaultMockModelId(homeDir),
           effortValue: 'medium',
           mode: 'default',
           systemPromptText: restoreMockNativePrompt(params.sessionId),
@@ -567,8 +567,8 @@ function runAcpServer(): void {
         },
       });
       return {
-        models: buildModelsState(state),
-        configOptions: buildConfigOptions(state),
+        models: buildModelsState(homeDir, state),
+        configOptions: buildConfigOptions(homeDir, state),
       };
     })
     .onRequest(methods.agent.session.setConfigOption, async ({ params, client }) => {
@@ -582,7 +582,7 @@ function runAcpServer(): void {
       } else if (params.configId === 'mode' && typeof params.value === 'string') {
         state.mode = params.value;
       }
-      const configOptions = buildConfigOptions(state);
+      const configOptions = buildConfigOptions(homeDir, state);
       const effortOpt = configOptions.find((c) => c.id === 'reasoning_effort');
       if (effortOpt && effortOpt.type === 'select') {
         state.effortValue = effortOpt.currentValue;
@@ -631,7 +631,7 @@ function runAcpServer(): void {
       if (promptText.includes('[MOCK_CHILD_CONFIG]')) {
         await sendUpdate({
           sessionId: state.id + '-child',
-          update: { sessionUpdate: 'config_option_update', configOptions: buildConfigOptions({
+          update: { sessionUpdate: 'config_option_update', configOptions: buildConfigOptions(homeDir, {
             ...state, modelId: 'gemini-2.5-flash', effortValue: 'low',
           }) },
         });
@@ -640,7 +640,7 @@ function runAcpServer(): void {
         state.effortValue = 'high';
         await sendUpdate({
           sessionId: state.id,
-          update: { sessionUpdate: 'config_option_update', configOptions: buildConfigOptions(state) },
+          update: { sessionUpdate: 'config_option_update', configOptions: buildConfigOptions(homeDir, state) },
         });
       }
 

@@ -92,12 +92,13 @@ test('[M03] manually refresh displayed usage without modifying the native profil
 });
 
 base('[M04] real agy acp catalog groups parenthesized effort variants and formats 5-hour/weekly quota windows', async ({ page }) => {
-  const prevCatalog = process.env.MOCK_AGY_CATALOG;
-  process.env.MOCK_AGY_CATALOG = 'real-v2';
   const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const username = 'actor_real_acp_catalog';
-    await registerAndSeedAgy(server, username, 'user:real-acp@gmail.com');
+    const { userId } = await registerAndSeedAgy(server, username, 'user:real-acp@gmail.com');
+    const profile = server.ctx.db.getAgyProfile(userId);
+    expect(profile).toBeTruthy();
+    await fs.writeFile(path.join(profile!.profileDir, '.mock-agy-catalog-real-v2'), '1');
     await page.goto(server.baseUrl);
     await page.getByLabel('ユーザー名').fill(username);
     await page.getByLabel('パスワード').fill('password123');
@@ -133,7 +134,5 @@ base('[M04] real agy acp catalog groups parenthesized effort variants and format
     await expect(popover).toContainText('残り64%');
   } finally {
     await server.cleanup();
-    if (prevCatalog === undefined) delete process.env.MOCK_AGY_CATALOG;
-    else process.env.MOCK_AGY_CATALOG = prevCatalog;
   }
 });

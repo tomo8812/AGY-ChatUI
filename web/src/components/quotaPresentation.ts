@@ -19,7 +19,7 @@ function nativeSharedPool(selected: string): string | null {
 export function formatQuotaWindowLabel(windowLabel: string | undefined, groupName: string): string {
   const raw = (windowLabel ?? '').trim();
   const lower = raw.toLowerCase();
-  if (/five\s*hour|5\s*h\b|5時間/.test(lower)) return '5時間の利用制限';
+  if (/five[\s-]*hour|5[\s-]*h(?:our|r)?s?\b|5時間/.test(lower)) return '5時間の利用制限';
   if (/weekly|週間/.test(lower)) return '週間利用上限';
   if (!raw || raw === groupName) return '残量';
   return raw;
