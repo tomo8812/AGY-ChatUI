@@ -498,9 +498,10 @@ test('Japanese decision flowchart keeps labels inside nodes and branch lines unf
         await expect(svg.locator('.edgeLabel').filter({ hasText: 'いいえ' }).first()).toBeVisible();
         if (index === 1) await expect(svg.locator('foreignObject,style,[style]')).toHaveCount(0);
         await expect.poll(() => svg.evaluate(el => {
+          const appFont = getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim().split(',')[0]?.replace(/["']/g, '').trim() || 'sans-serif';
           const matchesAppFont = (label: Element) => {
             const style = getComputedStyle(label);
-            return style.fontSize === '16px' && style.fontFamily.includes('Hiragino Sans');
+            return style.fontSize === '16px' && style.fontFamily.includes(appFont);
           };
           const paintFailures: string[] = [];
           const geometryFailures = Array.from(el.querySelectorAll('g.node')).flatMap(node => {

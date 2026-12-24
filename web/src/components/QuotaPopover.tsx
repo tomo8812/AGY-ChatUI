@@ -1,6 +1,6 @@
 import { SettingsField } from './mobile/SettingsChrome';
-import { ShellButton, ShellLink, ShellPopoverSurface } from './mobile/MobileShell';
-import { Progress } from '../v87/chat.jsx';
+import { ShellButton, ShellLink } from './mobile/MobileShell';
+import { HeaderPopup, Progress } from '../v87/chat.jsx';
 import { AdaptiveAction } from './mobile/AdaptiveControls';
 import { googleVerificationLink } from '../../../shared/google-verification-link';
 import React from 'react';
@@ -123,7 +123,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   const scopeLabel = (scope: 'model' | 'shared') => scope === 'shared' ? '共有枠' : '選択中';
 
   return (
-    <ShellPopoverSurface id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
+    <HeaderPopup id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
       <div className="popover-head">
         <div className="popover-head-text">
           <div className="popover-title">利用枠</div>
@@ -189,6 +189,6 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
           </>
         )}
       </div>
-    </ShellPopoverSurface>
+    </HeaderPopup>
   );
 };

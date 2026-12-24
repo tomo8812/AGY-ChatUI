@@ -1,4 +1,5 @@
-import { ShellButton, ShellPopoverSurface } from './mobile/MobileShell';
+import { ShellButton } from './mobile/MobileShell';
+import { HeaderPopup } from '../v87/chat.jsx';
 import React, { useEffect, useId, useRef, useState } from 'react';
 
 const tokenFormat = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 0 });
@@ -75,7 +76,7 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
         <span className="context-ring-value" aria-hidden="true">{label}</span>
       </ShellButton>
       {open && (
-        <ShellPopoverSurface
+        <HeaderPopup
           id={panelId}
           ref={panelRef}
           className="context-popover"
@@ -85,7 +86,7 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
           tabIndex={-1}
         >
           <span id={`${panelId}-count`}>{counts} トークン</span>
-        </ShellPopoverSurface>
+        </HeaderPopup>
       )}
     </div>
   );

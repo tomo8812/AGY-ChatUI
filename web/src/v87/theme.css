@@ -7,7 +7,7 @@
 :root[data-theme],
 body[data-theme],
 :root .oi-sdk[data-theme] {
-  --font-sans: "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", system-ui, -apple-system, sans-serif;
+  --font-sans: system-ui, -apple-system, sans-serif;
   color-scheme: light;
   --bg-canvas: var(--color-surface);
   --bg-sidebar: var(--color-surface-secondary);
