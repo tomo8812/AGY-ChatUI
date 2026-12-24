@@ -2959,6 +2959,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     observedScrollRef.current = current;
     const distance = current.height - current.top - current.viewport;
     if (distance <= CHAT_TAIL_THRESHOLD_PX) {
+      readingRef.current = false;
       isNearBottomRef.current = true;
       setReadingHistory(false);
     } else if (isNearBottomRef.current && previous &&

@@ -506,25 +506,8 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
   }
 );
 
-function tableCellText(cell: Element, format: 'md' | 'csv'): string {
-  const read = (node: Node): string => {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
-    if (!(node instanceof Element)) return '';
-    if (node.matches('.katex, .katex-display')) {
-      const source = node.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
-      if (source != null) {
-        if (format === 'csv') return source;
-        const delimiter = node.matches('.katex-display') ? '$$' : '$';
-        return delimiter + source + delimiter;
-      }
-    }
-    if (node.matches('br')) return ' ';
-    return Array.from(node.childNodes, read).join('');
-  };
-  return read(cell).replace(/\s+/g, ' ').trim();
-}
-
-const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => (
+// Keep the Markdown table and horizontal scrolling without export controls (v87 parity).
+const MarkdownTable: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => (
   <div className="rich-block table-card">
     <div className="md-table-scroll">
       <table>{children}</table>
@@ -935,7 +918,7 @@ const MarkdownImage: React.FC<{ src?: string; alt?: string }> = React.memo(({ sr
 const MARKDOWN_COMPONENTS: Components = {
   pre: MarkdownPre,
   code: MarkdownCode as Components['code'],
-  table: CopyableTable as Components['table'],
+  table: MarkdownTable as Components['table'],
   blockquote: CopyableBlockquote as Components['blockquote'],
   a: MarkdownLink as Components['a'],
   img: MarkdownImage as Components['img'],
