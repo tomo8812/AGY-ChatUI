@@ -2,32 +2,28 @@
 
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./map.css";
-import {HostFigure,HostNote} from "../mobile/hostParts";
+import {HostFigure} from "../mobile/hostParts";
 import {MapCanvas} from "../mapCanvas";
 
 import { defineComponent, reactive, useIsStreaming, useStateField } from "@openuidev/react-lang";
 import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
-import { Button, ListInput, ListItem } from "konsta/react";
 import type { GeoJSONSource, Map as MapLibreMap, Marker } from "maplibre-gl";
 import { z } from "zod/v4";
 import { useColorScheme } from "./scheme";
 import { loadMapLibre, vectorStyle, type MapLibre } from "./basemap";
 import { boundsOf, coordinate, createPinElement, lngLat, partialLine, pinEmoji, reducedMotion, type LatLng } from "./map-utils";
-import { useDialog } from "./use-dialog";
-import { useIntelligentUiMobile } from "../mobile/IntelligentUiMobile";
+import {
+  MapChatComposerSlot,
+  RouteDetails,
+  mapCredits,
+  paintMap,
+  useMapDialog,
+  useMapExpansion,
+  useTravelRoute,
+} from "../../../v87/answers.jsx";
 
 
 const ROUTE = "route";
-
-/* MapLibre only reads hex, rgb() and hsl(); theme tokens can be oklch() or lab(). The canvas
-   turns any CSS color into rgba() it can read. */
-function toRgb(color: string) {
-  const ctx = document.createElement("canvas").getContext("2d");
-  if (!ctx) return color;
-  ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
-  const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-  return `rgba(${r}, ${g}, ${b}, ${+(a / 255).toFixed(3)})`;
-}
 
 // Room for the controls on top and for labels, which hang below and beside each pin.
 const FRAME_PADDING = { top: 70, left: 72, bottom: 50, right: 72 };
@@ -93,8 +89,6 @@ export const MapView = defineComponent({
   description: "Local map fitted to its markers. route joins them in order; selected holds the clicked marker's label.",
   component: function MapComponent({ props, statementId }) {
     const streaming = useIsStreaming();
-    const mobile = useIntelligentUiMobile();
-    const MapButton = mobile ? Button : "button";
     const fallbackId = useId();
     const selection = useStateField(statementId ?? `map-${fallbackId}`, props.selected);
     const selected = typeof selection.value === "string" ? selection.value : null;
@@ -108,24 +102,25 @@ export const MapView = defineComponent({
     const lineDrawn = useRef(false);
     const anchored = useRef(false);
     const userMoved = useRef(false);
-    const expandedNow = useRef(false);
     const select = useRef<(label: string) => void>(() => {});
     const [lib, setLib] = useState<MapLibre | null>(null);
     const [ready, setReady] = useState(false);
     const [framedKey, setFramedKey] = useState("");
-    const [expanded, setExpanded] = useState(false);
     const [group, setGroup] = useState("all");
     const [infoOpen, setInfoOpen] = useState(false);
     const [mapError, setMapError] = useState(false);
     const dark = useColorScheme(container) === "dark";
+    const mapNight = useRef(dark);
     // Phones get a shorter map so it never fills the whole screen.
     const height = `min(${Math.min(720, Math.max(200, props.height ?? 400))}px, max(280px, 82vw))`;
 
     const places = placesOf(props.markers, streaming);
+    const [expanded, setExpanded, mapChatTarget] = useMapExpansion(statementId, fallbackId, !streaming, places.length > 0);
     const visible = places.filter((p) => group === "all" || p.category === group);
     const categories = Array.from(new Set(places.map((p) => p.category).filter((c): c is string => !!c)));
     const placeSignature = JSON.stringify(places.map((p) => [p.key, p.lat, p.lng, p.icon, p.category, p.order]));
     const routingKey = visible.map((p) => `${p.lng},${p.lat}`).join(";");
+    const road = useTravelRoute(visible, Boolean(props.route), streaming);
 
     const routeKind = props.route ? "overview" : "none";
     select.current = (label) => selection.setValue(label);
@@ -136,7 +131,7 @@ export const MapView = defineComponent({
       const el=container.current;el.showPopover();
       return ()=>{if(el.matches(':popover-open'))el.hidePopover();};
     },[expanded]);
-    useDialog(container, expanded, () => setExpanded(false));
+    useMapDialog(container, expanded, setExpanded, mapChatTarget);
 
     useEffect(() => {
       let active = true;
@@ -149,25 +144,32 @@ export const MapView = defineComponent({
       // Zoom levels are one lower than Leaflet's: MapLibre uses 512px tiles.
       let instance: MapLibreMap;
       try { instance = new lib.Map({
-        container: surface.current, style: vectorStyle(dark), center: [0, 20], zoom: 1, minZoom: 0,
+        container: surface.current,
+        style: "https://tiles.openfreemap.org/styles/liberty",
+        center: [0, 20], zoom: 1, minZoom: 0,
+        locale: {
+          "AttributionControl.ToggleAttribution": "地図の出典",
+          "CooperativeGesturesHandler.MobileHelpText": "2本の指で地図を移動",
+          "NavigationControl.ZoomIn": "拡大",
+          "NavigationControl.ZoomOut": "縮小",
+        },
         scrollZoom: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, attributionControl: false,
         // On a phone a one-finger swipe scrolls the answer instead of getting stuck on the map.
         cooperativeGestures: window.matchMedia("(pointer: coarse)").matches,
       });
       } catch { setMapError(true); return; }
       instance.touchZoomRotate.disableRotation();
-      instance.addControl(new lib.AttributionControl({ compact: false }), "bottom-left");
-      if(!mobile)instance.addControl(new lib.NavigationControl({ showCompass: false }), "bottom-right");
+      instance.addControl(new lib.NavigationControl({ showCompass: false }), "bottom-right");
 
       // Re-adds the route line whenever a style (vector, dark or fallback) finishes loading.
       instance.on("style.load", () => {
-        const ink = toRgb(getComputedStyle(container.current ?? document.body).getPropertyValue("--iui-ink").trim() || "#272727");
         if (!instance.getSource(ROUTE)) instance.addSource(ROUTE, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-        if (!instance.getLayer(ROUTE)) instance.addLayer({ id: ROUTE, type: "line", source: ROUTE, layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ink, "line-width": 3.2 } });
+        if (!instance.getLayer(ROUTE)) instance.addLayer({ id: ROUTE, type: "line", source: ROUTE, layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#176de5", "line-width": 4 } });
+        paintMap(instance, mapNight.current, ROUTE);
         setLine(instance, linePoints.current);
         setReady(true);
       });
-      instance.on("error", () => setMapError(true));
+      instance.once("error", () => { if (!instance.isStyleLoaded()) instance.setStyle(vectorStyle(mapNight.current)); });
       instance.on("dragstart", () => { userMoved.current = true; });
       map.current = instance;
       const markerEntries = markers.current;
@@ -179,17 +181,17 @@ export const MapView = defineComponent({
         instance.remove(); map.current = null; fitSignature.current = ""; lineDrawn.current = false; anchored.current = false; setReady(false);
       };
       // The theme is applied by the effect below without rebuilding the map.
-    }, [lib,mapError,mobile]);
+    }, [lib, mapError]);
 
-    // Theme changes swap the basemap style in place; markers are DOM and stay.
-    const styledDark = useRef(dark);
-    useEffect(() => {
-      if (!map.current || styledDark.current === dark) return;
-      styledDark.current = dark;
-      map.current.setStyle(vectorStyle(dark), { diff: false });
+    useLayoutEffect(() => {
+      mapNight.current = dark;
+      const instance = map.current;
+      if (instance && instance.getLayer(ROUTE)) paintMap(instance, dark, ROUTE);
     }, [dark]);
 
-    useEffect(() => { expandedNow.current = expanded; }, [expanded]);
+    useEffect(() => {
+      if (ready && map.current && lib) return mapCredits(map.current, lib, Boolean(road?.points));
+    }, [ready, lib, Boolean(road?.points)]);
 
     // Reconcile pins with the visible places; existing pins update in place.
     useEffect(() => {
@@ -203,7 +205,6 @@ export const MapView = defineComponent({
         if (!entry) {
           const pinElement = createPinElement(() => {
             select.current(place.label);
-            if (expandedNow.current) setExpanded(false);
           });
           // Anchor the pin's centre (not the label below it) on the coordinate.
           const marker = new lib.Marker({ element: pinElement.element, anchor: "top", offset: [0, -17] }).setLngLat(lngLat([place.lat, place.lng])).addTo(map.current!);
@@ -274,14 +275,14 @@ export const MapView = defineComponent({
       return () => cancelAnimationFrame(frame);
     }, [expanded]);
 
-    const routeNote=props.route?"表示中の地点を順番に直線で結びます。道路経路ではありません。":"";
-    const routeStatus=props.route?"地点間の直線":"";
+    const routeNote = road?.label ?? "";
+    const routeStatus = routeNote;
     const filter = <select aria-label="地点の分類" value={group} onChange={event=>setGroup(event.target.value)}>
       <option value="all">すべての地点</option>
       {categories.map(category=><option key={category} value={category}>{category}</option>)}
     </select>;
     return (
-      <HostFigure name="Map" title={'地点の位置図'+(props.route?'（直線で接続）':'')} className="agy-openui-map" aria-label="地点の位置図" data-map-engine={mapError?'svg':ready?'maplibre':'loading'}>
+      <HostFigure name="Map" title={road?.label || "周辺地図"} className="agy-openui-map" aria-label="地点の位置図" data-map-engine={mapError?'svg':ready?'maplibre':'loading'}>
 
         <div className="iui-map-slot">
         <div
@@ -299,38 +300,26 @@ export const MapView = defineComponent({
             :<div className="iui-map-surface" ref={surface} />}
           <div className="iui-map-top-left">
             {categories.length > 1 && (
-              mobile ? <ListInput component="div" className="agy-pwa-map-filter" input={filter}/> :
               <label className="iui-map-pill iui-map-filter">
                 {filter}
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
               </label>
             )}
-            {!mapError&&<MapButton {...(mobile?{inline:true,rounded:true}: {})} className={mobile?undefined:"iui-map-pill iui-map-recenter"} type="button" aria-label="全地点を表示" onClick={() => {
+            {!mapError&&<button className="iui-map-pill iui-map-recenter" type="button" aria-label="全地点を表示" onClick={() => {
               if (fitPoints.current.length) map.current?.fitBounds(boundsOf(fitPoints.current), { padding: { top: 55, left: 34, bottom: 35, right: 40 }, maxZoom: 14 });
-            }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="m4.5 4.5 15 5a1 1 0 0 1 0 1.9l-6.1 2-2 6.1a1 1 0 0 1-1.9 0l-5-15z"/></svg></MapButton>}
-            <MapButton {...(mobile?{inline:true,rounded:true}: {})} className={mobile?undefined:"iui-map-info"} type="button" aria-label="About this map" aria-expanded={infoOpen} onClick={() => setInfoOpen(!infoOpen)}><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v5"/><circle cx="10" cy="6.3" r=".6" fill="currentColor" stroke="none"/></svg></MapButton>
+            }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="m4.5 4.5 15 5a1 1 0 0 1 0 1.9l-6.1 2-2 6.1a1 1 0 0 1-1.9 0l-5-15z"/></svg></button>}
+            <button className="iui-map-info" type="button" aria-label="地図の使い方" aria-expanded={infoOpen} onClick={() => setInfoOpen(!infoOpen)}><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v5"/><circle cx="10" cy="6.3" r=".6" fill="currentColor" stroke="none"/></svg></button>
           </div>
-          <MapButton {...(mobile?{inline:true,rounded:true}: {})} className={mobile?"agy-pwa-map-expand":"iui-map-pill iui-map-expand"} type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "Collapse" : "Expand"}<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M12 4h4v4M8 16H4v-4M16 12v4h-4M4 8V4h4"/></svg></MapButton>
-          {mobile&&!mapError&&<div className="agy-pwa-map-zoom">
-            <Button inline rounded aria-label="地図を拡大" disabled={!ready} onClick={()=>map.current?.zoomIn()}>＋</Button>
-            <Button inline rounded aria-label="地図を縮小" disabled={!ready} onClick={()=>map.current?.zoomOut()}>−</Button>
-          </div>}
-          {infoOpen && <div className="iui-map-note">Drag to explore and use + and − to zoom. Select a place to highlight it. {routeNote}</div>}
-          {routeKind === "overview" && <div className="iui-map-overview">Route overview</div>}
+          <button className="iui-map-pill iui-map-expand" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "閉じる" : "拡大"}<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M12 4h4v4M8 16H4v-4M16 12v4h-4M4 8V4h4"/></svg></button>
+          {infoOpen && <div className="iui-map-note">地図をドラッグして移動し、地点を選んで詳細を確認できます。{routeNote}</div>}
+          {expanded && routeKind === "overview" && <div className="iui-map-overview">{routeStatus}</div>}
           <span className="iui-map-status" role="status">{routeStatus}</span>
+          <MapChatComposerSlot target={mapChatTarget} expanded={expanded} />
 
         </div>
       </div>
-      <ol>{visible.map(p=>mobile
-        ? <ListItem key={p.key} {...{value:p.order+1}} data-pwa-view="MapMarker" title={p.label}
-            subtitle={(p.category?p.category+' · ':'')+p.lat+', '+p.lng} media={p.icon} link chevron={false}
-            linkComponent="button" linkProps={{type:'button','aria-label':p.label,'aria-pressed':p.label===selected,
-               disabled:streaming,onClick:()=>selection.setValue(p.label)}}/>
-        : <li key={p.key} value={p.order+1}>
-        <button type="button" disabled={streaming} aria-pressed={p.label===selected} onClick={()=>selection.setValue(p.label)}>
-          {p.icon&&<span aria-hidden="true">{p.icon} </span>}{p.label}</button> <small>{p.category?p.category+' · ':''}{p.lat}, {p.lng}</small>
-      </li>)}</ol>
-      {!visible.length&&!streaming&&(mobile?<HostNote>表示できる地点がありません。</HostNote>:<span>表示できる地点がありません。</span>)}
+      <RouteDetails route={road} fallback={mapError} />
+      {!visible.length&&!streaming&&<span>表示できる地点がありません。</span>}
       </HostFigure>
     );
   },

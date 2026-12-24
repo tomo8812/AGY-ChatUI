@@ -22,15 +22,79 @@ import {
   AnswerCarousel,
   AnswerCelebration,
   AnswerCode,
+  AnswerDivider,
   FlipCard,
+  FlowInlineContext,
+  FlowText,
 } from '../../v87/answers.jsx';
+import { z } from 'zod/v4';
+
+const inlineFlowNames = new Set(['Bold', 'Italic', 'Underline', 'Strikethrough', 'Code']);
+function isInlineFlowElement(el: unknown): boolean {
+  return isElement(el) && (inlineFlowNames.has(el.typeName) || (el.typeName === 'Math' && el.props?.inline === true));
+}
+function renderFlowChildren(value: unknown, renderNode: (node: unknown) => any, paragraph = false) {
+  const parts = Array.isArray(value) ? value.flat() : [value];
+  return renderAnswerRuns(
+    parts,
+    (el) => isElement(el) && !isInlineFlowElement(el),
+    (el, i) => {
+      if (!isElement(el)) return inline(str(el), 'run' + i);
+      if (isInlineFlowElement(el)) {
+        return el.typeName === 'Code'
+          ? <FlowInlineContext.Provider key={i} value={true}>{renderNode(el)}</FlowInlineContext.Provider>
+          : renderNode(el);
+      }
+      return renderNode(el);
+    },
+    paragraph ? parts.some(isElement) : undefined,
+  );
+}
 
 const textDef=upstream.components.Text;
-const centeredText=defineComponent({name:'Text',props:textDef.props,description:textDef.description,component:r=>{
-  const Original=textDef.component, {text,...presentation}=r.props;
-  if(!Array.isArray(text)||!text.flat().some(isElement))return <Original {...r}/>;
-  return <DesktopText {...presentation} block>{renderAnswerRuns(text.flat(),isElement,(p,i)=>isElement(p)?r.renderNode(p):inline(str(p),'t'+i))}</DesktopText>;
+const centeredText=defineComponent({name:'Text',props:textDef.props,description:textDef.description,component:({props:e,renderNode})=>{
+  const hasBlock = Array.isArray(e.text) && e.text.flat().some((x: unknown) => isElement(x) && !isInlineFlowElement(x));
+  return <FlowText {...e} kind="text" block={hasBlock}>{renderFlowChildren(e.text, renderNode, true)}</FlowText>;
 }});
+
+const v87Title = defineComponent({
+  name: 'Title',
+  props: upstream.components.Title.props,
+  description: upstream.components.Title.description,
+  component: ({ props: e }) => <FlowText {...e} kind="title">{inline(str(e.text))}</FlowText>,
+});
+
+const v87Caption = defineComponent({
+  name: 'Caption',
+  props: upstream.components.Caption.props,
+  description: upstream.components.Caption.description,
+  component: ({ props: e }) => <FlowText {...e} kind="caption">{inline(str(e.text))}</FlowText>,
+});
+
+const v87Label = defineComponent({
+  name: 'Label',
+  props: upstream.components.Label.props,
+  description: upstream.components.Label.description,
+  component: ({ props: e }) => <FlowText {...e} kind="label">{str(e.text)}</FlowText>,
+});
+
+const v87Divider = defineComponent({
+  name: 'Divider',
+  props: upstream.components.Divider.props,
+  description: upstream.components.Divider.description,
+  component: ({ props: e }) => <AnswerDivider thickness={e.thickness} />,
+});
+
+const inlineRunComponents = (['Bold', 'Italic', 'Underline', 'Strikethrough'] as const).map((name) =>
+  defineComponent({
+    name,
+    props: z.object({ children: z.any() }),
+    description: `Inline ${name} text or nested runs.`,
+    component: ({ props: e, renderNode }) => (
+      <FlowText kind={name.toLowerCase()}>{renderFlowChildren(e.children, renderNode)}</FlowText>
+    ),
+  })
+);
 
 const authorizedImage = defineComponent({
   name:'Image', props:upstream.components.Image!.props,
@@ -149,9 +213,13 @@ const v87IconButton = defineComponent({
 const hostLibrary=upstream.extend({
   actions:{add:[CopyToClipboard]},
   components:{
-    add:[MapMarker,MapView,SearchImage],
+    add:[MapMarker,MapView,SearchImage,...inlineRunComponents],
     override:[
       centeredText,
+      v87Title,
+      v87Caption,
+      v87Label,
+      v87Divider,
       authorizedImage,
       boundedInput,
       boundedTextArea,

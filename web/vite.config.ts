@@ -83,6 +83,11 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             {
+              name: 'v87-theme',
+              test: /[\\/]src[\\/]v87[\\/](?:styles\.ts|.*\.css)$|virtual:v87-sdk\.css/,
+              priority: 35,
+            },
+            {
               name: 'vendor-react',
               test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
               priority: 30,

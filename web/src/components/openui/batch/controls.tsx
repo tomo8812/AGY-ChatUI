@@ -14,6 +14,7 @@ import {
   AnswerRadio,
   AnswerSegments,
   AnswerSelect,
+  AnswerSlider,
 } from '../../../v87/answers.jsx';
 import './controls/controls.css';
 
@@ -91,6 +92,7 @@ export function createControlsComponents(base:Required<Library>){
  switch(name){case 'Button':return <ButtonView {...p}/>;case 'Input':case 'TextArea':return <FieldInput {...p} area={name==='TextArea'}/>;
  case 'DatePicker':return <DesktopDate {...p}/>;case 'Checkbox':return <FieldCheck {...p}/>;case 'Form':return <FormView {...p}/>;
  case 'RadioGroup':case 'Select':case 'SegmentedControl':return <FieldChoices {...p} kind={name}/>;
+ case 'Slider':return <AnswerSlider Original={Original} {...p.props} disabled={p.props.disabled || false}/>;
  default:return <div {...tag} data-d-component={name==='Slider'?'slider':'date-picker'} inert={p.props.disabled||undefined}><Original {...p}/></div>;
  }
  }});

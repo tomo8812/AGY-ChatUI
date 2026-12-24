@@ -23,7 +23,9 @@ function compileScopedSdkCss(webRoot: string): string {
     const themeStart = tokens.indexOf('@layer theme{');
     const baseStart = tokens.indexOf('@layer base{');
     const utilStart = base.indexOf('@layer utilities{');
-    const themeLayer = themeStart >= 0 && baseStart > themeStart ? tokens.slice(themeStart, baseStart) : '';
+    const themeLayer = themeStart >= 0 && baseStart > themeStart
+      ? tokens.slice(themeStart, baseStart).replace('@layer theme{', '@media all{')
+      : '';
     const utilLayer = utilStart >= 0 ? base.slice(utilStart) : '';
     return (
       themeLayer +
@@ -68,6 +70,11 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
         // matching v87 build.mjs (@scope (.oi-sdk) promoting @layer components -> @media all).
         const promoted = code.replaceAll('@layer components', '@media all');
         return promoted === code ? null : { code: promoted, map: null };
+      }
+      if (/node_modules\/@openuidev\/(?:intelligent-ui-library|react-components)\/.*\.css$/.test(normalized)) {
+        // Place lazy-loaded upstream OpenUI stylesheets in a cascade layer so they never
+        // override unlayered v87 answer/card/box/theme styles when injected at runtime.
+        return { code: `@layer openui-upstream {\n${code}\n}`, map: null };
       }
       if (
         !/apps-sdk-ui\/dist\/es\/components\/(?:Popover\/Popover|Select\/Select|DatePicker\/(?:DatePicker|Calendar)|Slider\/Slider)\.js$/.test(
@@ -142,6 +149,26 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
       }
 
       return { code: source, map: null };
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        // Enforce v87 stylesheet cascade order:
+        // vendor-katex -> legacy app CSS (AdaptiveControls / index) -> Apps SDK UI (chat) -> v87 styles
+        const linkRe = /[ \t]*<link\b[^>]*rel=["']stylesheet["'][^>]*>\r?\n?/gi;
+        const links = html.match(linkRe);
+        if (!links || links.length < 2) return html;
+        const rank = (tag: string): number => {
+          if (/vendor-katex/i.test(tag)) return 0;
+          if (/v87-theme/i.test(tag)) return 40;
+          if (/\/assets\/chat-[^"']+\.css/i.test(tag)) return 30;
+          if (/\/assets\/index-[^"']+\.css/i.test(tag)) return 20;
+          return 10;
+        };
+        const sorted = [...links].sort((a, b) => rank(a) - rank(b));
+        let cursor = 0;
+        return html.replace(linkRe, () => sorted[cursor++] ?? '');
+      },
     },
   };
 }

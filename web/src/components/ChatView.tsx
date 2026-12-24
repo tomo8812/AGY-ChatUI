@@ -2,6 +2,7 @@ import './activity.css';
 import {currentActivity, historyLabel, splitToolInput, toolIsActive} from '../utils/activityStatus.js';
 import { ComposerPane, ComposerSpinner, ComposerToolbar, ShellButton, ShellPopoverSurface } from './mobile/MobileShell';
 import { AddMenu, bindPopup } from '../v87/chat.jsx';
+import { MapChatComposer, MapChatLayout, MapChatMessage } from '../v87/map-chat.jsx';
 import { combinedPicker } from '../utils/attachmentPicker';
 import { nativeImageResolver } from './openui/authorizedImage';
 import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
@@ -3145,20 +3146,22 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     Boolean(chat && project && project.contextVersion > chat.projectContextVersion);
 
   return (
-    <div
-      ref={chatViewRef}
+    <MapChatLayout
+      chatViewRef={chatViewRef}
+      scope={JSON.stringify([userId, chat?.id])}
+      messages={messages}
       className="chat-view"
-      onDragOver={(e) => {
+      onDragOver={(e: React.DragEvent) => {
         e.preventDefault();
         chatViewRef.current?.classList.add('drag-over');
       }}
-      onDragLeave={(e) => {
+      onDragLeave={(e: React.DragEvent) => {
         const related = e.relatedTarget as Node | null;
         if (!related || !e.currentTarget.contains(related)) {
           chatViewRef.current?.classList.remove('drag-over');
         }
       }}
-      onDrop={(e) => {
+      onDrop={(e: React.DragEvent) => {
         e.preventDefault();
         chatViewRef.current?.classList.remove('drag-over');
         const files = Array.from(e.dataTransfer.files ?? []);
@@ -3269,35 +3272,40 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             )
           ) : (
             messages.map((msg) => (
-              <MessageRow
+              <MapChatMessage
                 key={getMessageKey(msg)}
-                msg={msg}
-                chatId={chat?.id}
-                clientId={clientId}
-                syncNotice={wsStatus !== 'connected' && msg.runId === activeRun?.id &&
-                  (msg.status === 'streaming' || msg.status === 'queued')
-                  ? (wsStatus === 'synchronizing' ? '同期中' : '通信待ち') : undefined}
-                queuePosition={
-                  msg.status === 'queued' &&
-                  activeRun?.id === msg.runId &&
-                  activeRun.queuePosition > 0
-                    ? activeRun.queuePosition
-                    : null
-                }
-                msgPerms={msg.runId ? (pendingPermsByRunId.get(msg.runId) ?? EMPTY_PERMS) : EMPTY_PERMS}
-                msgElicitations={msg.runId ? (pendingElicitationsByRunId.get(msg.runId) ?? EMPTY_ELICITATIONS) : EMPTY_ELICITATIONS}
-                msgArtifacts={resolvedArtifactsByMsgId.get(msg.id) ?? EMPTY_ARTIFACTS}
-                isCopyTarget={longPressMenu?.messageKey === getMessageKey(msg)}
-                hapticEnabled={hapticEnabled}
-                onOpenArtifact={onOpenArtifact}
-                onOpenAttachment={openAttachmentRef}
-                onPermissionUpdated={onPermissionUpdated}
-                onElicitationUpdated={onElicitationUpdated}
-                onResolveError={handleResolveError}
-                onActivityToggle={handleActivityToggle}
-                onOpenLongPressMenu={handleOpenLongPressMenu}
-                interactiveUi={msg.role==='assistant' && msg.userId===userId && msg.chatId===chat?.id ? interactiveUiContext : undefined}
-              />
+                id={msg.id}
+                eligible={msg.role === 'assistant' && msg.userId === userId && msg.chatId === chat?.id}
+              >
+                <MessageRow
+                  msg={msg}
+                  chatId={chat?.id}
+                  clientId={clientId}
+                  syncNotice={wsStatus !== 'connected' && msg.runId === activeRun?.id &&
+                    (msg.status === 'streaming' || msg.status === 'queued')
+                    ? (wsStatus === 'synchronizing' ? '同期中' : '通信待ち') : undefined}
+                  queuePosition={
+                    msg.status === 'queued' &&
+                    activeRun?.id === msg.runId &&
+                    activeRun.queuePosition > 0
+                      ? activeRun.queuePosition
+                      : null
+                  }
+                  msgPerms={msg.runId ? (pendingPermsByRunId.get(msg.runId) ?? EMPTY_PERMS) : EMPTY_PERMS}
+                  msgElicitations={msg.runId ? (pendingElicitationsByRunId.get(msg.runId) ?? EMPTY_ELICITATIONS) : EMPTY_ELICITATIONS}
+                  msgArtifacts={resolvedArtifactsByMsgId.get(msg.id) ?? EMPTY_ARTIFACTS}
+                  isCopyTarget={longPressMenu?.messageKey === getMessageKey(msg)}
+                  hapticEnabled={hapticEnabled}
+                  onOpenArtifact={onOpenArtifact}
+                  onOpenAttachment={openAttachmentRef}
+                  onPermissionUpdated={onPermissionUpdated}
+                  onElicitationUpdated={onElicitationUpdated}
+                  onResolveError={handleResolveError}
+                  onActivityToggle={handleActivityToggle}
+                  onOpenLongPressMenu={handleOpenLongPressMenu}
+                  interactiveUi={msg.role==='assistant' && msg.userId===userId && msg.chatId===chat?.id ? interactiveUiContext : undefined}
+                />
+              </MapChatMessage>
             ))
           )}
           {unmatchedPermissions.map((perm) => (
@@ -3317,8 +3325,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         </div>
       </div>
 
-      <ChatComposer
-        key={draftOwnerId}
+      <MapChatComposer>
+        <ChatComposer
+          key={draftOwnerId}
         ownerId={draftOwnerId}
         draftProjectId={draftProjectId}
         ref={composerRef}
@@ -3375,7 +3384,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           handlePromptSubmitting();
           messagesScrollRef.current?.focus({ preventScroll: true });
         } : undefined}
-      />
+        />
+      </MapChatComposer>
 
       {longPressMenu && typeof document !== 'undefined' &&
         createPortal(
@@ -3414,6 +3424,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           </div>,
           document.body
         )}
-    </div>
+    </MapChatLayout>
   );
 });
