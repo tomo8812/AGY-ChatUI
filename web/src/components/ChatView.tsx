@@ -2754,6 +2754,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
   const [readingHistory, setReadingHistory] = useState(false);
   const isNearBottomRef = useRef(true);
+  // Distinguish the scroll position from ownership: reaching the tail does not
+  // surrender a reader-controlled viewport. Only an explicit navigation does.
+  const readerOwnsViewportRef = useRef(false);
+  const claimReaderViewport = useCallback(() => { readerOwnsViewportRef.current = true; }, []);
   const observedScrollRef = useRef<ReturnType<typeof readTranscriptScroll> | null>(null);
   const readerScrollIntentAt = useRef(-Infinity);
   const readerTouch = useRef<{ x: number; y: number } | null>(null);
@@ -2861,12 +2865,22 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const scheduleScrollToBottom = useCallback(() => {
-    if (!isNearBottomRef.current) return;
+    if (!isNearBottomRef.current && !readerOwnsViewportRef.current) return;
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
       const el = messagesScrollRef.current;
-      if (!el || !isNearBottomRef.current) return;
+      if (!el) return;
+      // A gesture can occur after this frame was scheduled. Recheck the
+      // owner before any scroll write, but still keep the jump control current.
+      if (readerOwnsViewportRef.current) {
+        observedScrollRef.current = readTranscriptScroll(el);
+        const atTail = el.scrollHeight - el.scrollTop - el.clientHeight <= CHAT_TAIL_THRESHOLD_PX;
+        isNearBottomRef.current = atTail;
+        setReadingHistory(!atTail);
+        return;
+      }
+      if (!isNearBottomRef.current) return;
       if (hasFocusedInlineAnswerInput(el)) {
         // Content arriving below the focused field can move the tail away
         // without a scroll event. Keep that field anchored and expose the
@@ -2885,7 +2899,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const handleActivityToggle = useCallback((summary: HTMLElement) => {
     const el = messagesScrollRef.current;
     if (!el) return;
-    isNearBottomRef.current = false;
+    claimReaderViewport();
     return () => {
       if (!summary.isConnected || messagesScrollRef.current !== el) return;
       observedScrollRef.current = readTranscriptScroll(el);
@@ -2894,7 +2908,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       isNearBottomRef.current = atTail;
       setReadingHistory(!atTail);
     };
-  }, []);
+  }, [claimReaderViewport]);
 
   const interactiveUiContext = useMemo<InteractiveUiContext | undefined>(
     () =>
@@ -2931,6 +2945,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const handlePromptSubmitting = useCallback(() => {
+    readerOwnsViewportRef.current = false;
     readerScrollIntentAt.current = -Infinity;
     isNearBottomRef.current = true;
     setReadingHistory(false);
@@ -2975,6 +2990,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     prevScrollChatIdRef.current = composerChatId;
 
     if (chatChanged) {
+      readerOwnsViewportRef.current = false;
       setReadingHistory(false);
       isNearBottomRef.current = true;
       observedScrollRef.current = null;
@@ -3211,11 +3227,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         className="messages-scroll"
         tabIndex={-1}
         onScroll={handleMessagesScroll}
+        onPointerDownCapture={claimReaderViewport}
+        onClickCapture={claimReaderViewport}
         onWheelCapture={(event) => {
+          claimReaderViewport();
           if (!event.ctrlKey && !event.shiftKey && event.deltaY < 0 && -event.deltaY > Math.abs(event.deltaX) &&
             !childCanScrollUp(event.target, event.currentTarget)) readerScrollIntentAt.current = performance.now();
         }}
         onTouchStartCapture={(event) => {
+          claimReaderViewport();
           const point = event.touches.length === 1 ? event.touches[0] : null;
           readerTouch.current = point ? { x: point.clientX, y: point.clientY } : null;
         }}
@@ -3235,6 +3255,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onTouchEndCapture={() => { readerTouch.current = null; }}
         onTouchCancelCapture={() => { readerTouch.current = null; }}
         onKeyDownCapture={(event) => {
+          claimReaderViewport();
           if (event.target === event.currentTarget &&
             (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey))) {
             readerScrollIntentAt.current = performance.now();

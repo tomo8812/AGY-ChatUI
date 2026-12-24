@@ -157,6 +157,7 @@ export interface ChatRecord {
   projectId: string | null;
   title: string;
   searchSnippet?: string;
+  promptRecoverySeq?: number | string; // UI revision for a native returned-to-draft event.
   latestUserPrompt?: string; // Scoped project listing only; transport-bounded user text prefix.
   workspaceDir: string;
   acpSessionId: string | null;

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Plugin } from 'vite';
+import {sdkScopedClassName, verifySdkCssExports, replaceSdkSeam} from './sdk-ui-contract';
 
 const VIRTUAL_SDK_CSS = 'virtual:v87-sdk.css';
 const RESOLVED_VIRTUAL_SDK_CSS = '\0' + VIRTUAL_SDK_CSS;
@@ -52,6 +53,21 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
   return {
     name: 'v87-apps-sdk-ui',
     enforce: 'pre',
+    // Vite's dev dependency optimizer otherwise bundles the raw SDK before
+    // these scoped portal and CSS Modules transforms can see its source.
+    config: () => ({
+      css: {
+        modules: {
+          generateScopedName: sdkScopedClassName,
+          getJSON: verifySdkCssExports,
+        },
+      },
+      optimizeDeps: {
+        exclude: ['@openai/apps-sdk-ui'],
+        // Keep the SDK's CommonJS leaves (including usehooks-ts' debounce) interoperable.
+        include: ['usehooks-ts', 'lodash/clamp', 'lodash/round', 'react-syntax-highlighter'],
+      },
+    }),
     resolveId(id) {
       if (id === VIRTUAL_SDK_CSS) return RESOLVED_VIRTUAL_SDK_CSS;
       return null;
@@ -76,8 +92,22 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
         // override unlayered v87 answer/card/box/theme styles when injected at runtime.
         return { code: `@layer openui-upstream {\n${code}\n}`, map: null };
       }
+      // The answer catalog retains the pinned timer state/binding. v87 changes
+      // only its two presentation buttons to the Apps SDK controls.
+      if (normalized.endsWith('/node_modules/@openuidev/intelligent-ui-library/dist/components/Timer/Timer.mjs')) {
+        let timer = replaceSdkSeam(code, normalized,
+          'import { Button } from "../Button/Button.mjs";',
+          'import { Button } from "@openai/apps-sdk-ui/components/Button";');
+        timer = replaceSdkSeam(timer, normalized,
+          'variant: "solid",\n\t\t\t\tsize: "sm",\n\t\t\t\ticon: running ? "pause" : "play",',
+          'color: running ? "danger" : "success", variant: "solid", size: "lg",');
+        timer = replaceSdkSeam(timer, normalized,
+          'variant: "ghost",\n\t\t\t\tsize: "sm",\n\t\t\t\ticon: "rotate-ccw",',
+          'variant: "outline", size: "lg",');
+        return { code: timer, map: null };
+      }
       if (
-        !/apps-sdk-ui\/dist\/es\/components\/(?:Popover\/Popover|Select\/Select|DatePicker\/(?:DatePicker|Calendar)|Slider\/Slider)\.js$/.test(
+        !/apps-sdk-ui\/dist\/es\/components\/(?:Menu\/Menu|Popover\/Popover|Select\/Select|DatePicker\/(?:DatePicker|Calendar)|Slider\/Slider)\.js$/.test(
           normalized
         )
       ) {
@@ -85,14 +115,20 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
       }
 
       let source = code;
-      const patch = (from: string, to: string) => {
-        if (!source.includes(from)) {
-          throw new Error(`SDK adapter changed (${normalized}): ${from}`);
-        }
-        source = source.replace(from, to);
+      const patch = (from: string, to: string, expected = 1) => {
+        source = replaceSdkSeam(source, normalized, from, to, expected);
+      };
+      const importPortalHost = (contextImport: string) => {
+        source = `${contextImport}import { PortalHost } from ${JSON.stringify(portalPath)};\n` + source;
       };
 
-      if (normalized.endsWith('/Slider/Slider.js')) {
+      if (normalized.endsWith('/Menu/Menu.js')) {
+        // The composer is moved (not remounted) into a top-layer map or file viewer.
+        // Render both SDK menu portals in its live host; outside a viewer keep Radix's default.
+        const pin = 'DropdownMenu.Portal, { forceMount: true,';
+        importPortalHost('');
+        patch(pin, 'DropdownMenu.Portal, { container: useContext(PortalHost) || undefined, forceMount: true,', 2);
+      } else if (normalized.endsWith('/Slider/Slider.js')) {
         patch(
           'RadixSlider.Thumb, { className: s.Thumb, ref: thumbRef }',
           'RadixSlider.Thumb, { className: s.Thumb, ref: thumbRef, "aria-disabled": disabled || undefined }'
@@ -103,9 +139,7 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
       } else if (normalized.endsWith('/DatePicker.js')) {
         patch('Popover.Content, { minWidth', 'Popover.Content, { "aria-label": "日付を選択", minWidth');
       } else {
-        source =
-          `import { useContext as useHost } from "react";\nimport { PortalHost } from ${JSON.stringify(portalPath)};\n` +
-          source;
+        importPortalHost('import { useContext as useHost } from "react";\n');
         patch(
           'Popover.Portal, { forceMount',
           'Popover.Portal, { container: useHost(PortalHost), forceMount'

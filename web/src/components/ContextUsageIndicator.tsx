@@ -56,24 +56,26 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
         aria-controls={open ? panelId : undefined}
         aria-label={measured ? `コンテキスト利用量 ${label}` : 'コンテキスト利用量（未計測）'}
       >
-        <svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true" focusable="false">
-          <circle className="context-ring-track" cx="19" cy="19" r="16.5" fill="none" strokeWidth="2.25" />
-          <circle
-            className="context-ring-fill"
-            cx="19"
-            cy="19"
-            r="16.5"
-            fill="none"
-            strokeWidth="2.25"
-            strokeLinecap="round"
-            pathLength="100"
-            strokeDasharray="100"
-            strokeDashoffset={100 - percent}
-            strokeOpacity={percent > 0 ? 1 : 0}
-            transform="rotate(-90 19 19)"
-          />
-        </svg>
-        <span className="context-ring-value" aria-hidden="true">{label}</span>
+        <span className="context-ring-face" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 38 38" aria-hidden="true" focusable="false">
+            <circle className="context-ring-track" cx="19" cy="19" r="16.5" fill="none" strokeWidth="2.25" />
+            <circle
+              className="context-ring-fill"
+              cx="19"
+              cy="19"
+              r="16.5"
+              fill="none"
+              strokeWidth="2.25"
+              strokeLinecap="round"
+              pathLength="100"
+              strokeDasharray="100"
+              strokeDashoffset={100 - percent}
+              strokeOpacity={percent > 0 ? 1 : 0}
+              transform="rotate(-90 19 19)"
+            />
+          </svg>
+          <span className="context-ring-value">{label}</span>
+        </span>
       </ShellButton>
       {open && (
         <HeaderPopup

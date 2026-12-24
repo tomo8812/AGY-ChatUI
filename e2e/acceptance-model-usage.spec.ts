@@ -37,6 +37,13 @@ test('[M02] select a model and compatible effort before the first send, then reo
   await details.getByRole('button', { name: '詳細設定から戻る' }).click();
   const slider = effort.getByRole('slider', { name: '思考レベル' });
   await expect(slider).toHaveAttribute('aria-valuemax', '1');
+  // The Sites reference thumb is 40px; the SDK default is 14px when a
+  // production CSS Modules build drops the reference style hooks.
+  await expect(slider).toHaveCSS('width', '40px');
+  await expect(slider).toHaveCSS('height', '40px');
+  // v87 uses a canonical SDK CSS Modules slot, not a second alias class.
+  await expect(slider).toHaveClass(/(?:^|\s)Slider_Thumb(?:\s|$)/);
+  await expect(slider).not.toHaveClass(/(?:^|\s)_Thumb_[^\s]+/);
   await slider.focus();
   await slider.press('Home');
   await expect(slider).toHaveAttribute('aria-valuenow', '0');

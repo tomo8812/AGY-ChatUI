@@ -77,11 +77,6 @@
   .oi-map-zoom { display: flex; }
 }
 
-/* The inline renderer keeps its original MapLibre zoom controls. In the
-   expanded view the SDK rail takes their place; attribution is untouched. */
-.oi-sdk .iui-map.is-expanded .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group {
-  display: none;
-}
 .oi-map-inline-zoom {
   position: absolute;
   display: flex;

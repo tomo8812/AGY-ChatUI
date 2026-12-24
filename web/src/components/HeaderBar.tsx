@@ -1,5 +1,6 @@
 import * as V87ChatKit from '../v87/chat.jsx';
 import { ChatNavbar, ShellButton } from './mobile/MobileShell';
+import { useMobileLayout } from './mobile/MobileKonsta';
 import React, { useEffect, useRef, useState } from 'react';
 import type { WsConnectionStatus } from '../api/ws';
 import type {
@@ -45,6 +46,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   onRefreshQuota,
   onOpenQuotaPopover,
 }) => {
+  const mobile = useMobileLayout();
   const [quotaOpen, setQuotaOpen] = useState(false);
   const quotaAnchorRef = useRef<HTMLDivElement>(null);
   const quotaTriggerRef = useRef<HTMLButtonElement>(null);
@@ -98,16 +100,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
     <ChatNavbar left={
       <div className="header-left">
         {onBackProject ? <ShellButton type="button" className="circle-icon-btn project-back-trigger" onClick={onBackProject}
-          aria-label="プロジェクトに戻る"><ChevronIcon dir="left" size={20}/></ShellButton> : <ShellButton
+          aria-label="プロジェクトに戻る"><ChevronIcon dir="left" size={20}/></ShellButton> : mobile ? <ShellButton
           type="button"
-          className="circle-icon-btn mobile-only"
+          className="circle-icon-btn"
           onClick={onOpenSidebar}
           aria-label="メニューを開く"
           aria-controls="main-sidebar"
           title="サイドバーを開く"
         >
           <SidebarPanelIcon size={19} />
-        </ShellButton>}
+        </ShellButton> : null}
 
         {activeChat && (
           <div className="header-title-fallback truncate hide-xs">{activeChat.title}</div>

@@ -7,7 +7,10 @@ const layout = window.matchMedia('(max-width: 700px)');
 function demoViewport() { document.documentElement.dataset.layoutMode=layout.matches?'mobile':'desktop'; }
 demoViewport(); layout.addEventListener('change', demoViewport);
 const fixture=new URLSearchParams(location.search).get('fixture');
-const lines=fixture==='embeds'?[
+const lines=fixture==='timer'?[
+ 'root = Col([Timer($left,"Clock"),Text("Remaining " + $left)])',
+ '$left = 60',
+]:fixture==='embeds'?[
   'root = Col([Text("前の本文"), HtmlView("<b>HTMLセンチネル</b>", 240, "HTML題名センチネル"), YouTube("https://example.invalid/video","動画題名センチネル"),Text("後ろの本文")])',
 ]:fixture==='copy'?[
  'root = Col([Button("コピーを依頼", @CopyToClipboard("検証用テキスト"))])'

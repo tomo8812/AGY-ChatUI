@@ -5,6 +5,7 @@ export const AnswerButton: React.ComponentType<any>;
 export const AnswerInput: React.ComponentType<any>;
 export const AnswerField: React.ComponentType<any>;
 export const AnswerCheckbox: React.ComponentType<any>;
+export const ControlsProvider: React.Provider<{ direction?: string; pill?: boolean; loading?: boolean }>;
 export const AnswerRadio: React.ComponentType<any>;
 export const AnswerSegments: React.ComponentType<any>;
 export const AnswerSelect: React.ComponentType<any>;

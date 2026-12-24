@@ -1561,14 +1561,19 @@ export const App: React.FC = () => {
         const run = p.run as RunRecord | undefined;
         const msg = p.message as MessageRecord | undefined;
         const nextActiveRun = (p.nextActiveRun as RunRecord | null | undefined) ?? null;
-        if (run) {
-          setChats((prev) =>
-            prev.map((c) =>
-              c.id === run.chatId && c.activeRun?.id === run.id
-                ? { ...c, activeRun: nextActiveRun }
-                : c
-            )
-          );
+        const updatedChatId = run?.chatId ?? evt.chatId;
+        if (updatedChatId && (run || p.unsentInput)) {
+          setChats((prev) => prev.map((c) => {
+            if (c.id !== updatedChatId) return c;
+            const ownsActiveRun = !!run && c.activeRun?.id === run.id;
+            if (!ownsActiveRun && !p.unsentInput) return c;
+            return {
+              ...c,
+              ...(ownsActiveRun ? { activeRun: nextActiveRun } : {}),
+              // The scoped history preview changes even if the sort timestamp does not.
+              ...(p.unsentInput ? { promptRecoverySeq: evt.userSeq ?? evt.eventId } : {}),
+            };
+          }));
         }
         if (evt.chatId === curChatId) {
           if (run) {

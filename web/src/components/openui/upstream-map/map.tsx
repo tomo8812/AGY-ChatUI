@@ -3,7 +3,7 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./map.css";
 import {HostFigure} from "../mobile/hostParts";
-import {MapCanvas} from "../mapCanvas";
+import {MapCanvas, type SvgMapCamera} from "../mapCanvas";
 
 import { defineComponent, reactive, useIsStreaming, useStateField } from "@openuidev/react-lang";
 import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
@@ -14,7 +14,13 @@ import { loadMapLibre, vectorStyle, type MapLibre } from "./basemap";
 import { boundsOf, coordinate, createPinElement, lngLat, partialLine, pinEmoji, reducedMotion, type LatLng } from "./map-utils";
 import {
   MapChatComposerSlot,
+  MapControls,
+  MapOpenNowFilter,
+  ExpandedMapResults,
+  useMapResults,
+  mapFitPadding,
   RouteDetails,
+  RouteLookup,
   mapCredits,
   paintMap,
   useMapDialog,
@@ -30,7 +36,7 @@ const FRAME_PADDING = { top: 70, left: 72, bottom: 50, right: 72 };
 const FLY_MS = 920;
 const DRAW_MS = 760;
 
-export type Place = { key: string; label: string; lat: number; lng: number; category?: string; icon: string | null; order: number };
+export type Place = { key: string; label: string; lat: number; lng: number; category?: string; icon: string | null; order: number; openNow?: boolean | null; timeZone?: string; openingHours?: string[][] };
 
 function setLine(map: MapLibreMap, points: LatLng[]) {
   (map.getSource(ROUTE) as GeoJSONSource | undefined)?.setData({
@@ -48,7 +54,7 @@ export function placesOf(markers: unknown, streaming: boolean): Place[] {
   (Array.isArray(markers) ? markers.flat() : []).forEach((item, order) => {
     const el = item as { type?: string; partial?: boolean; props?: Record<string, unknown> } | null;
     if (el?.type !== "element" || !el.props || (streaming && el.partial)) return;
-    const { label, lat, lng, category, icon } = el.props;
+    const { label, lat, lng, category, icon, openNow, timeZone, openingHours } = el.props;
     if (typeof label !== "string" || !label.trim() || !coordinate({ lat, lng })) return;
     const count = seen.get(label) ?? 0;
     seen.set(label, count + 1);
@@ -60,6 +66,9 @@ export function placesOf(markers: unknown, streaming: boolean): Place[] {
       category: typeof category === "string" && category.trim() ? category.trim() : undefined,
       icon: pinEmoji(icon),
       order,
+      openNow: typeof openNow === "boolean" ? openNow : undefined,
+      timeZone: typeof timeZone === "string" ? timeZone : undefined,
+      openingHours: Array.isArray(openingHours) ? openingHours as string[][] : undefined,
     });
   });
   return out;
@@ -73,8 +82,11 @@ export const MapMarker = defineComponent({
     lng: z.number(),
     category: z.string().optional(),
     icon: z.string().optional(),
+    openNow: z.boolean().nullable().optional(),
+    timeZone: z.string().optional(),
+    openingHours: z.array(z.array(z.string())).optional(),
   }),
-  description: "A place on a Map; icon is one emoji, else the pin shows its number.",
+  description: "A place on a Map; icon is one emoji, else the pin shows its number. Optional openNow is an explicit current boolean. Alternatively use its IANA timeZone and full weekly openingHours rows (weekday mon..sun, start HH:mm, end HH:mm; absent days closed, overnight allowed).",
   component: () => null,
 });
 
@@ -107,7 +119,6 @@ export const MapView = defineComponent({
     const [ready, setReady] = useState(false);
     const [framedKey, setFramedKey] = useState("");
     const [group, setGroup] = useState("all");
-    const [infoOpen, setInfoOpen] = useState(false);
     const [mapError, setMapError] = useState(false);
     const dark = useColorScheme(container) === "dark";
     const mapNight = useRef(dark);
@@ -116,13 +127,14 @@ export const MapView = defineComponent({
 
     const places = placesOf(props.markers, streaming);
     const [expanded, setExpanded, mapChatTarget] = useMapExpansion(statementId, fallbackId, !streaming, places.length > 0);
-    const visible = places.filter((p) => group === "all" || p.category === group);
     const categories = Array.from(new Set(places.map((p) => p.category).filter((c): c is string => !!c)));
-    const placeSignature = JSON.stringify(places.map((p) => [p.key, p.lat, p.lng, p.icon, p.category, p.order]));
+    const placeSignature = JSON.stringify(places.map((p) => [p.key, p.lat, p.lng, p.icon, p.category, p.order, p.openNow, p.timeZone, p.openingHours]));
+    const mapResults = useMapResults(places, placeSignature, { expanded, route: !!props.route, category: group });
+    const visible: Place[] = mapResults.visible;
     const routingKey = visible.map((p) => `${p.lng},${p.lat}`).join(";");
-    const road = useTravelRoute(visible, Boolean(props.route), streaming);
+    // Only complete, route-enabled answers expose an explicit route lookup.
+    const road = useTravelRoute(props.route && !streaming ? routingKey : "");
 
-    const routeKind = props.route ? "overview" : "none";
     select.current = (label) => selection.setValue(label);
     // The answer lives in an isolated stacking context underneath the app
     // header. Use the native top layer, retaining the live MapLibre element.
@@ -159,7 +171,6 @@ export const MapView = defineComponent({
       });
       } catch { setMapError(true); return; }
       instance.touchZoomRotate.disableRotation();
-      instance.addControl(new lib.NavigationControl({ showCompass: false }), "bottom-right");
 
       // Re-adds the route line whenever a style (vector, dark or fallback) finishes loading.
       instance.on("style.load", () => {
@@ -182,6 +193,18 @@ export const MapView = defineComponent({
       };
       // The theme is applied by the effect below without rebuilding the map.
     }, [lib, mapError]);
+
+    // Inline uses MapLibre's original navigation control; expanded uses the
+    // SDK rail. Mount only the active control, without rebuilding the map.
+    useEffect(() => {
+      const instance = map.current;
+      if (expanded || mapError || !lib || !instance) return;
+      const navigation = new lib.NavigationControl({ showCompass: false });
+      instance.addControl(navigation, "bottom-right");
+      return () => {
+        if (instance.hasControl(navigation)) instance.removeControl(navigation);
+      };
+    }, [lib, mapError, expanded]);
 
     useLayoutEffect(() => {
       mapNight.current = dark;
@@ -228,7 +251,7 @@ export const MapView = defineComponent({
         anchored.current = true;
       }
       // Object identities change every token; reconcile completed primitive values only.
-    }, [lib, ready, placeSignature, group, selected]);
+    }, [lib, ready, placeSignature, group, selected, mapResults.visibleKey]);
 
     // Once streaming ends (or the filter changes), fly to fit the markers.
     useEffect(() => {
@@ -239,11 +262,11 @@ export const MapView = defineComponent({
       // A filter change must not keep displaying the previous group's route.
       linePoints.current = []; setLine(map.current, []);
       if (userMoved.current || reducedMotion()) {
-        if (!userMoved.current) map.current.fitBounds(boundsOf(fitPoints.current), { padding: FRAME_PADDING, maxZoom: 13, animate: false });
+        if (!userMoved.current) map.current.fitBounds(boundsOf(fitPoints.current), { padding: mapFitPadding(container.current, FRAME_PADDING), maxZoom: 13, animate: false });
         setFramedKey(routingKey);
         return;
       }
-      map.current.fitBounds(boundsOf(fitPoints.current), { padding: FRAME_PADDING, maxZoom: 13, duration: FLY_MS, linear: false });
+      map.current.fitBounds(boundsOf(fitPoints.current), { padding: mapFitPadding(container.current, FRAME_PADDING), maxZoom: 13, duration: FLY_MS, linear: false });
       // fitBounds may not emit moveend when the viewport already matches.
       const timer = window.setTimeout(() => setFramedKey(routingKey), FLY_MS + 40);
       return () => clearTimeout(timer);
@@ -253,7 +276,8 @@ export const MapView = defineComponent({
     useEffect(() => {
       if (!ready || !map.current || streaming || framedKey !== routingKey) return;
       const instance = map.current;
-      const positions = props.route ? fitPoints.current : [];
+      // Keep a direct line as the fallback until the user opts in to a road lookup.
+      const positions = props.route ? (road.points ?? fitPoints.current) : [];
       linePoints.current = positions.length > 1 ? positions : [];
       if (positions.length < 2 || lineDrawn.current || reducedMotion()) {
         lineDrawn.current = positions.length > 1;
@@ -268,12 +292,29 @@ export const MapView = defineComponent({
         else lineDrawn.current = true;
       });
       return () => { cancelAnimationFrame(frame); setLine(instance, linePoints.current); };
-    }, [ready, framedKey, routingKey, props.route, streaming]);
+    }, [ready, framedKey, routingKey, props.route, streaming, road.points]);
 
     useEffect(() => {
-      const frame = requestAnimationFrame(() => map.current?.resize());
+      const frame = requestAnimationFrame(() => {
+        const instance = map.current;
+        if (!instance) return;
+        instance.resize();
+        if (!userMoved.current && fitPoints.current.length) {
+          instance.fitBounds(boundsOf(road.points ?? fitPoints.current), {
+            padding: mapFitPadding(container.current, FRAME_PADDING), maxZoom: 16, duration: 0,
+          });
+        }
+      });
       return () => cancelAnimationFrame(frame);
     }, [expanded]);
+
+    useEffect(() => {
+      if (ready && map.current && road.points && !streaming && !userMoved.current) {
+        map.current.fitBounds(boundsOf(road.points), {
+          padding: mapFitPadding(container.current, FRAME_PADDING), maxZoom: 16, duration: reducedMotion() ? 0 : 220,
+        });
+      }
+    }, [ready, road.points, streaming]);
 
     const routeNote = road?.label ?? "";
     const routeStatus = routeNote;
@@ -281,6 +322,18 @@ export const MapView = defineComponent({
       <option value="all">すべての地点</option>
       {categories.map(category=><option key={category} value={category}>{category}</option>)}
     </select>;
+    const controls = {
+      expanded, toggle: setExpanded, durationText: road.durationText,
+      category: categories.length > 1 ? filter : null,
+      canFit: visible.length > 0, expandedRoute: road.available,
+      map: ready && !mapError ? map.current : null,
+      fit: (duration: number) => {
+        if (fitPoints.current.length && map.current) map.current.fitBounds(boundsOf(road.points ?? fitPoints.current), {
+          padding: mapFitPadding(container.current, FRAME_PADDING), maxZoom: 16, duration,
+        });
+      },
+    };
+    const renderControls = (svgCamera?: SvgMapCamera) => <MapControls {...controls} svgCamera={svgCamera} />;
     return (
       <HostFigure name="Map" title={road?.label || "周辺地図"} className="agy-openui-map" aria-label="地点の位置図" data-map-engine={mapError?'svg':ready?'maplibre':'loading'}>
 
@@ -296,29 +349,17 @@ export const MapView = defineComponent({
           tabIndex={expanded ? -1 : undefined}
         >
           {mapError?<div className="agy-openui-map-fallback"><MapCanvas key={group} places={visible} selected={selected}
-            onSelect={label=>selection.setValue(label)} route={!!props.route} height={props.height??260} streaming={streaming}/></div>
-            :<div className="iui-map-surface" ref={surface} />}
-          <div className="iui-map-top-left">
-            {categories.length > 1 && (
-              <label className="iui-map-pill iui-map-filter">
-                {filter}
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
-              </label>
-            )}
-            {!mapError&&<button className="iui-map-pill iui-map-recenter" type="button" aria-label="全地点を表示" onClick={() => {
-              if (fitPoints.current.length) map.current?.fitBounds(boundsOf(fitPoints.current), { padding: { top: 55, left: 34, bottom: 35, right: 40 }, maxZoom: 14 });
-            }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="m4.5 4.5 15 5a1 1 0 0 1 0 1.9l-6.1 2-2 6.1a1 1 0 0 1-1.9 0l-5-15z"/></svg></button>}
-            <button className="iui-map-info" type="button" aria-label="地図の使い方" aria-expanded={infoOpen} onClick={() => setInfoOpen(!infoOpen)}><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v5"/><circle cx="10" cy="6.3" r=".6" fill="currentColor" stroke="none"/></svg></button>
-          </div>
-          <button className="iui-map-pill iui-map-expand" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "閉じる" : "拡大"}<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M12 4h4v4M8 16H4v-4M16 12v4h-4M4 8V4h4"/></svg></button>
-          {infoOpen && <div className="iui-map-note">地図をドラッグして移動し、地点を選んで詳細を確認できます。{routeNote}</div>}
-          {expanded && routeKind === "overview" && <div className="iui-map-overview">{routeStatus}</div>}
+            onSelect={label=>selection.setValue(label)} route={road.points ?? !!props.route} height={props.height??260} streaming={streaming} expanded={expanded} renderControls={renderControls}/></div>
+            :<><div className="iui-map-surface" ref={surface} />{renderControls()}</>}
+          <RouteDetails route={road} expanded={expanded} category={categories.length > 1 ? filter : null} />
+          {expanded && mapResults.showOpenNow && <MapOpenNowFilter active={mapResults.active} setOpenOnly={mapResults.setOpenOnly} disabled={streaming} />}
+          {expanded && <ExpandedMapResults places={visible} selected={selected} choose={(label: string) => selection.setValue(label)} disabled={streaming} showAvailability={mapResults.showOpenNow} route={!!props.route} openOnly={mapResults.active} />}
           <span className="iui-map-status" role="status">{routeStatus}</span>
           <MapChatComposerSlot target={mapChatTarget} expanded={expanded} />
 
         </div>
       </div>
-      <RouteDetails route={road} fallback={mapError} />
+      {!expanded && <RouteLookup route={road} />}
       {!visible.length&&!streaming&&<span>表示できる地点がありません。</span>}
       </HostFigure>
     );
