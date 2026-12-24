@@ -63,6 +63,12 @@ export function appsSdkUiPlugin(webRoot: string): Plugin {
     },
     transform(code, id) {
       const normalized = id.split('?')[0].replace(/\\/g, '/');
+      if (/apps-sdk-ui\/dist\/es\/components\/.*\.css$/.test(normalized)) {
+        // Unlayer SDK component CSS so it is not overridden by unlayered legacy stylesheets,
+        // matching v87 build.mjs (@scope (.oi-sdk) promoting @layer components -> @media all).
+        const promoted = code.replaceAll('@layer components', '@media all');
+        return promoted === code ? null : { code: promoted, map: null };
+      }
       if (
         !/apps-sdk-ui\/dist\/es\/components\/(?:Popover\/Popover|Select\/Select|DatePicker\/(?:DatePicker|Calendar)|Slider\/Slider)\.js$/.test(
           normalized

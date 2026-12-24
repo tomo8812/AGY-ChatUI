@@ -2,7 +2,7 @@ import { bindPopup } from '../../utils/anchoredPopup.js';
 import { SidebarPinIcon } from '../SidebarRowTools';
 import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Group, HistoryRow, Row } from '../../v87/chat.jsx';
-import { CloseIcon, PencilIcon, SettingsIcon, TrashIcon } from '../Icons';
+import { PencilIcon, SettingsIcon, TrashIcon } from '../Icons';
 
 export interface RowTarget { kind: 'chat' | 'project'; id: string; ownerId: string }
 
@@ -91,12 +91,8 @@ export function MobileSidebarActions({ anchor, keyboard, project, name, pinned, 
     const el = ref.current!;
     el.showModal();
     const release=bindPopup(panel.current,anchor,{belowFirst:true});
-    if (!keyboard) el.focus({ preventScroll: true });
-    const focusFrame = keyboard ? requestAnimationFrame(() => {
-      if (el.open) el.querySelector<HTMLButtonElement>('[data-row-cancel]')?.focus({ preventScroll: true });
-    }) : null;
+    el.focus({ preventScroll: true });
     return () => {
-      if (focusFrame !== null) cancelAnimationFrame(focusFrame);
       release();
       if (el.open) el.close();
     };
@@ -122,8 +118,6 @@ export function MobileSidebarActions({ anchor, keyboard, project, name, pinned, 
           linkProps={{type:'button',disabled:busy,onClick:() => { ref.current?.close(); onPrimary(); }}} />
         <Row link linkComponent="button" chevron={false} title="削除" after={<TrashIcon />}
           className="mobile-row-delete" linkProps={{type:'button',disabled:busy,onClick:onDelete}} />
-        <Row link linkComponent="button" chevron={false} title="キャンセル" after={<CloseIcon />}
-          linkProps={{type:'button',disabled:busy,'data-row-cancel':'',onClick:close}} />
       </Group>
       {error && <p role="alert">{error}</p>}
     </div>

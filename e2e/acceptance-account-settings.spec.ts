@@ -242,3 +242,45 @@ test('[S03] admin creates a local account with public signup disabled; duplicate
     await app.cleanup();
   }
 });
+
+test('[S04] switching to another web account with the same Antigravity account clears stale chatId and avoids chat-not-found error', async ({ page }) => {
+  const app = await createTestServer({ installDocRuntime: '0' });
+  try {
+    const sharedAgyLabel = 'shared-paid@example.test';
+    const userA = await registerAndSeedAgy(app, 'account_a', sharedAgyLabel);
+    await registerAndSeedAgy(app, 'account_b', sharedAgyLabel);
+
+    const createdA = await userA.client.request<{ chat: { id: string } }>('POST', '/api/chats', {
+      title: 'User A Private Chat',
+    });
+    expect(createdA.status).toBe(201);
+    const chatAId = createdA.data.chat.id;
+
+    // 1. User A opens their chat (URL acquires ?chatId=chatAId) and logs out.
+    await page.goto(`${app.baseUrl}/?chatId=${encodeURIComponent(chatAId)}`);
+    await login(page, 'account_a');
+    await expect(page.locator('.header-bar')).toBeVisible();
+    await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBe(chatAId);
+
+    await logout(page, false);
+    await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeNull();
+
+    // 2. Even if User B opens a stale URL carrying User A's chatId, logging in
+    //    must recover cleanly to a fresh chat with no "チャットが見つかりません" alert.
+    await page.goto(`${app.baseUrl}/?chatId=${encodeURIComponent(chatAId)}`);
+    await login(page, 'account_b');
+    await expect(page.locator('.header-bar')).toBeVisible();
+    await expect.poll(() => new URL(page.url()).searchParams.get('chatId')).toBeNull();
+    await expect(page.locator('.chat-load-error')).toHaveCount(0);
+    await expect(page.getByText('チャットが見つかりません')).toHaveCount(0);
+
+    // 3. User B can send a prompt in a new chat using the same Antigravity account.
+    const composer = page.getByLabel('メッセージ', { exact: true });
+    await composer.fill('Hello from account B');
+    await page.getByRole('button', { name: '送信', exact: true }).click();
+    await expect(page.getByText('Hello from account B')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.chat-load-error')).toHaveCount(0);
+  } finally {
+    await app.cleanup();
+  }
+});

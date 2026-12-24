@@ -2,7 +2,6 @@ import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 import {
   Action,
   Header,
-  HeaderPopup,
   LoadingIndicator,
   Plain,
   TextLink,
@@ -36,6 +35,7 @@ type ShellButtonProps = ComponentProps<'button'> & {
   mobileVariant?: 'primary' | 'secondary' | 'plain' | 'destructive';
   mobileClassName?: string;
   mobileSize?: 'small' | 'large';
+  loading?: boolean;
 };
 
 export function ShellButton({
@@ -55,7 +55,7 @@ export function ShellButton({
 }
 
 export function ShellPopoverSurface(props: ComponentProps<'div'>) {
-  return <HeaderPopup {...props} />;
+  return <Plain {...props} />;
 }
 
 export function ShellLink(props: ComponentProps<'a'>) {

@@ -506,83 +506,14 @@ export const CodeBlock: React.FC<{ language: string; code: string; streaming?: b
   }
 );
 
-function tableCellText(cell: Element, format: 'md' | 'csv'): string {
-  const read = (node: Node): string => {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
-    if (!(node instanceof Element)) return '';
-    if (node.matches('.katex, .katex-display')) {
-      const source = node.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
-      if (source != null) {
-        if (format === 'csv') return source;
-        const delimiter = node.matches('.katex-display') ? '$$' : '$';
-        return delimiter + source + delimiter;
-      }
-    }
-    if (node.matches('br')) return ' ';
-    return Array.from(node.childNodes, read).join('');
-  };
-  return read(cell).replace(/\s+/g, ' ').trim();
-}
-
-const CopyableTable: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => {
-  const tableRef = useRef<HTMLTableElement>(null);
-  const { copied: copiedMode, copy, copyFailed } = useMarkdownCopy<'md' | 'csv'>();
-
-  const extractRows = (format: 'md' | 'csv'): string[][] => {
-    const table = tableRef.current;
-    if (!table) return [];
-    const rows: string[][] = [];
-    for (const tr of Array.from(table.querySelectorAll('tr'))) {
-      const cells = Array.from(tr.cells, (cell) => tableCellText(cell, format));
-      if (cells.length > 0) rows.push(cells);
-    }
-    return rows;
-  };
-
-  const handleCopyMarkdown = async () => {
-    const rows = extractRows('md');
-    if (rows.length === 0) return;
-    const header = `| ${rows[0].map((c) => c.replace(/\|/g, '\\|')).join(' | ')} |`;
-    const sep = `| ${rows[0].map(() => '---').join(' | ')} |`;
-    const body = rows.slice(1).map((r) => `| ${r.map((c) => c.replace(/\|/g, '\\|')).join(' | ')} |`);
-    await copy([header, sep, ...body].join('\n'), 'md');
-  };
-
-  const handleCopyCsv = async () => {
-    const rows = extractRows('csv');
-    if (rows.length === 0) return;
-    const csv = rows
-      .map((r) =>
-        r
-          .map((cell) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell))
-          .join(',')
-      )
-      .join('\n');
-    await copy(csv, 'csv');
-  };
-
-  return (
-    <div className="rich-block table-card">
-      <div className="rich-block-head">
-        <span className="lang-pill">テーブル</span>
-        <div className="row-actions">
-          <ShellButton type="button" className="chip-btn" onClick={handleCopyMarkdown}>
-            {copiedMode === 'md' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-            <span>{copiedMode === 'md' ? 'MDコピー済' : 'Markdown'}</span>
-          </ShellButton>
-          <ShellButton type="button" className="chip-btn" onClick={handleCopyCsv}>
-            {copiedMode === 'csv' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-            <span>{copiedMode === 'csv' ? 'CSVコピー済' : 'CSV'}</span>
-          </ShellButton>
-        </div>
-      </div>
-      <MarkdownCopyFailure failed={copyFailed} />
-      <div className="md-table-scroll">
-        <table ref={tableRef}>{children}</table>
-      </div>
+// Keep the Markdown table and horizontal scrolling without export controls (v87 parity).
+const MarkdownTable: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => (
+  <div className="rich-block table-card">
+    <div className="md-table-scroll">
+      <table>{children}</table>
     </div>
-  );
-});
+  </div>
+));
 
 const CopyableBlockquote: React.FC<{ children: React.ReactNode }> = React.memo(({ children }) => {
   const quoteRef = useRef<HTMLQuoteElement>(null);
@@ -987,7 +918,7 @@ const MarkdownImage: React.FC<{ src?: string; alt?: string }> = React.memo(({ sr
 const MARKDOWN_COMPONENTS: Components = {
   pre: MarkdownPre,
   code: MarkdownCode as Components['code'],
-  table: CopyableTable as Components['table'],
+  table: MarkdownTable as Components['table'],
   blockquote: CopyableBlockquote as Components['blockquote'],
   a: MarkdownLink as Components['a'],
   img: MarkdownImage as Components['img'],

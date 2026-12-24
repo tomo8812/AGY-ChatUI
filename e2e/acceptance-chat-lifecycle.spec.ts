@@ -224,7 +224,7 @@ async function deleteFromHistory(page: Page, title: string, confirm: boolean) {
   ]);
   if (!confirm) {
     const sheet = page.getByRole('dialog', { name: `「${title}」の操作`, exact: true });
-    await sheet.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await page.keyboard.press('Escape');
     await expect(sheet).not.toBeVisible();
   }
 }
