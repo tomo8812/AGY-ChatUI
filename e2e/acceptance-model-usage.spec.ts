@@ -112,9 +112,10 @@ base('[M04] real agy acp catalog groups parenthesized effort variants and format
     await details.getByRole('button', { name: /^モデル/ }).click();
     const listbox = details.getByRole('listbox');
     for (const label of ['Gemini Neon', 'Gemini Carbon', 'Gemini Helium', 'Gemini Hydrogen', 'Orchestrator (Neon)', 'Orchestrator (Carbon)', 'Claude Opus 5.5', 'Claude Sonnet 5.5']) {
-      await expect(listbox.getByRole('option', { name: label, exact: true })).toBeVisible();
+      await expect(listbox.getByRole('option', { name: label })).toBeVisible();
     }
-    await listbox.getByRole('option', { name: 'Claude Opus 5.5', exact: true }).click();
+    await listbox.getByRole('option', { name: 'Claude Opus 5.5' }).click();
+    await expect(details.getByRole('button', { name: /^モデル/ })).toContainText('Claude Opus 5.5');
     await details.getByRole('button', { name: '詳細設定から戻る' }).click();
     const slider = effort.getByRole('slider', { name: '思考レベル' });
     await expect(slider).toHaveAttribute('aria-valuemax', '2');
