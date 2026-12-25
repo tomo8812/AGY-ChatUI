@@ -43,6 +43,12 @@ for(const theme of ['light','dark'] as const){
       const header=viewer.locator('.workspace-header');
       await expect(header.locator('.workspace-filename')).toHaveCount(0);
       await expect(header).not.toContainText('history-notes.txt');
+      const buttons=header.locator('.workspace-header-control');
+      await expect(buttons).toHaveCount(4);
+      await expect.poll(()=>buttons.evaluateAll(els=>Math.min(...els.flatMap(el=>{const r=el.getBoundingClientRect();return [r.width,r.height]})))).toBeGreaterThanOrEqual(43.5);
+      const align=await buttons.evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return (r.top+r.bottom)/2}));
+      expect(Math.max(...align)-Math.min(...align)).toBeLessThanOrEqual(1);
+
       await expect(viewer.locator('.workspace-status')).toHaveCount(0);
       await expect(header.getByRole('button',{name:'バージョン履歴',exact:true})).toBeVisible();
       await expect(header.getByRole('button',{name:'その他の操作',exact:true})).toBeVisible();
@@ -55,9 +61,19 @@ for(const theme of ['light','dark'] as const){
       await expect(details).toContainText('チャット内ファイル');
       await expect(details).toContainText('保存済み');
       await expect(details.getByText('バージョン',{exact:true})).toHaveCount(0);
+      const surface=physicalViewer.locator('.viewer-zoom-scroll');
+      // History over an already-open inspector retains that exact layout,
+      // not just the default layout after the inspector has been removed.
+      await expect.poll(()=>viewer.locator('.workspace-inspector').evaluate(el=>el.getAnimations().length)).toBe(0);
+      const withDetails=await geometry(surface);
+      const overDetails=await openViewerHistory(viewer);
+      await expect(overDetails.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','3');
+      expect(await geometry(surface)).toEqual(withDetails);
+      await closeViewerHistory(overDetails);
+      await expect(details).toBeVisible();
+      expect(await geometry(surface)).toEqual(withDetails);
       await viewer.getByRole('button',{name:'パネルを閉じる'}).click();
       await expect(viewer.locator('.workspace-inspector')).toHaveCount(0);
-      const surface=physicalViewer.locator('.viewer-zoom-scroll');
       const initial=await geometry(surface);
       const history=await openViewerHistory(viewer);
       await expect(history).toHaveClass(/reasoning-dialog/);
@@ -80,7 +96,7 @@ for(const theme of ['light','dark'] as const){
       const apiHistory=await page.request.get(app.baseUrl+'/api/files/'+artifact.id+'/history');
       const versions=(await apiHistory.json()).revisions as Array<{revision:number;createdAt:number}>;
       expect(await rows.evaluateAll(items=>items.map(el=>Number(el.getAttribute('data-history-revision'))))).toEqual([3,2,1]);
-      for(const version of versions)await expect(rows.filter({has:history.getByRole('button',{name:'バージョン '+version.revision,exact:true})}).locator('time')).toHaveAttribute('datetime',new Date(version.createdAt).toISOString());
+      for(const version of versions)await expect(history.locator('[data-history-revision="'+version.revision+'"] time')).toHaveAttribute('datetime',new Date(version.createdAt).toISOString());
       const button=(n:number)=>history.getByRole('button',{name:'バージョン '+n,exact:true});
       await expect(button(3)).toHaveAttribute('aria-pressed','true');
       await expect(history.getByRole('button',{name:'復元',exact:true})).toBeDisabled();
@@ -92,6 +108,11 @@ for(const theme of ['light','dark'] as const){
       expect(app.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(3);
       await history.getByRole('button',{name:'プレビュー',exact:true}).click();
       await expect(history.locator('.workspace-history-source')).toContainText(original.trim());
+      const rowFullyVisible=()=>history.locator('[aria-pressed="true"]').evaluate(el=>{
+        const parent=el.closest('.workspace-history-list')!.getBoundingClientRect(),r=el.getBoundingClientRect();
+        return Math.max(0,parent.top-r.top,r.bottom-parent.bottom);
+      });
+      await expect.poll(rowFullyVisible).toBeLessThanOrEqual(2);
       await history.screenshot({path:testInfo.outputPath('timeline-'+theme+'.png')});
       // Same-content restoration must not create a fictitious revision.
       page.once('dialog',d=>void d.accept());
@@ -131,6 +152,19 @@ for(const theme of ['light','dark'] as const){
       await page.keyboard.press('Escape');
       await expect(history).toHaveCount(0);
       await expect(viewer).toBeVisible();
+      if(theme==='light'){
+        for(let revision=4;revision<12;revision++)expect((await edit(revision,'Archive '+(revision+1)+'\n')).status).toBe(200);
+        await openViewerHistory(viewer);
+        await expect(rows).toHaveCount(12);
+        await expect(history.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','12');
+        await expect.poll(()=>history.locator('.workspace-history-list').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeGreaterThan(0);
+        await button(2).click();
+        await history.getByRole('button',{name:'プレビュー',exact:true}).click();
+        await expect(history.locator('.workspace-history-source')).toContainText(revised.trim());
+        await expect.poll(rowFullyVisible).toBeLessThanOrEqual(2);
+        await history.screenshot({path:testInfo.outputPath('timeline-long.png')});
+        await closeViewerHistory(history);
+      }
       await viewer.getByRole('button',{name:'閉じる',exact:true}).click();
       await expect(viewer).toHaveCount(0);
 

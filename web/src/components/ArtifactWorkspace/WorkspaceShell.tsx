@@ -340,7 +340,7 @@ function WorkspaceShellInner({
   },[revisionKey]);
 
   const openHistory=()=>{
-    setMenu(false);setInspector(null);setHistory(null);setHistoryError(null);setHistoryActionError(null);setHistoryNotice(null);
+    setMenu(false);setHistory(null);setHistoryError(null);setHistoryActionError(null);setHistoryNotice(null);
     setHistoryRevisionKey('');setHistorySelectedRevision(artifact.revision??null);
     setPreviewVersion(null);setPreviewText(null);setDiffRevision(null);
     setHistoryOpen(true);
@@ -796,7 +796,7 @@ function WorkspaceShellInner({
               作業コピーで依頼
             </ShellButton>
           )}
-          {busy&&!historyOpen&&<span className="workspace-header-progress" role="status">処理中…</span>}
+          {busy&&!historyOpen&&!statusWanted&&<span className="workspace-header-progress" role="status">処理中…</span>}
           <ShellButton ref={historyTrigger} type="button" className="circle-icon-btn workspace-header-control"
             aria-label="バージョン履歴" title="バージョン履歴" aria-haspopup="dialog" aria-expanded={historyOpen}
             disabled={busy} onClick={openHistory}><History width={20} height={20} aria-hidden/></ShellButton>
