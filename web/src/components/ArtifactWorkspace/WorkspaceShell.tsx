@@ -2,6 +2,7 @@ import type { ComposerModelConfig } from '../EffortBar';
 import * as V87ChatKit from '../../v87/chat.jsx';
 import { ShellButton } from '../mobile/MobileShell';
 import { Button } from '@openai/apps-sdk-ui/components/Button';
+import {History,DotsHorizontalMoreMenu} from '@openai/apps-sdk-ui/components/Icon';
 import { WorkspaceLink, WorkspaceMenu, WorkspaceCommandField } from './WorkspaceChrome';
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ArtifactRecord, ProjectFileRecord, ProjectRecord } from '../../types';
@@ -25,6 +26,7 @@ import type { DraftEntry, WorkspaceDraft, WorkspaceJump, WorkspaceMode, Workspac
 import { newRequestId } from '../../utils/requestId';
 import { RequestRevisionComparison } from './RequestRevisionComparison';
 import { EditRequestPanel } from './EditRequestPanel';
+import {WorkspaceHistoryDialog,historicalArtifact} from './WorkspaceHistoryDialog';
 import { ConflictResolverDialog, type ConflictDialogState } from './ConflictResolverDialog';
 import { workspaceModuleFor } from './modules/registry';
 import { PreviewUnavailableFallback } from '../shared-ui/pin';
@@ -79,16 +81,10 @@ export interface WorkspaceShellProps {
 
 const inspectorLabels = {
   details: 'ファイル詳細',
-  history: 'バージョン履歴',
   export: 'エクスポート',
   diff: '差分',
   saveProject: 'プロジェクト資料へ保存',
 } as const;
-
-function historicalArtifact(artifact: ArtifactRecord, version: WorkspaceRevision): ArtifactRecord {
-  const { revision, sha256, sizeBytes, dependencyManifestHash } = version;
-  return { ...artifact, revision, sha256, sizeBytes, dependencyManifestHash };
-}
 
 function isEditableElementFocused(): boolean {
   const el = document.activeElement as HTMLElement | null;
@@ -137,6 +133,7 @@ function WorkspaceShellInner({
   const bodyRef = useRef<HTMLDivElement>(null);
   const requestDockRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef<HTMLElement>(null);
+  const historyTrigger=useRef<HTMLButtonElement>(null);
   const [linkedArtifact, setLinkedArtifact] = useState<ArtifactRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [undoState, setUndoState] = useState<{ undoable: boolean; redoable: boolean } | null>(null);
@@ -257,15 +254,21 @@ function WorkspaceShellInner({
         .map((op) => op.operation.slice('export:'.length))
     : [];
 
+  const [historyOpen,setHistoryOpen]=useState(false);
+  const [historySelectedRevision,setHistorySelectedRevision]=useState<number|null>(null);
+  const [historyRevisionKey,setHistoryRevisionKey]=useState('');
   const [history, setHistory] = useState<WorkspaceRevision[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyActionError,setHistoryActionError]=useState<string|null>(null);
+  const [historyNotice,setHistoryNotice]=useState<string|null>(null);
   const restoreAttempt = useRef<{ signature: string; key: string } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    if (inspector === 'history') {
+    if (historyOpen) {
       setHistory(null);
       setHistoryError(null);
+      setHistoryRevisionKey(revisionKey);
     }
     void workspaceApi.history(artifact.id, controller.signal).then(
       (result) => {
@@ -275,17 +278,17 @@ function WorkspaceShellInner({
           } else {
             setUndoState(null);
           }
-          if (inspector === 'history') setHistory(result.revisions);
+          if (historyOpen) setHistory(result.revisions);
         }
       },
       (e) => {
-        if (!controller.signal.aborted && inspector === 'history') {
+        if (!controller.signal.aborted && historyOpen) {
           setHistoryError(e instanceof Error ? e.message : '履歴を読み込めませんでした。');
         }
       }
     );
     return () => controller.abort();
-  }, [inspector, artifact.id, revisionKey]);
+  }, [historyOpen, artifact.id, revisionKey]);
 
   const canPreviewHistory =
     artifact.previewKind === 'pdf' ||
@@ -305,7 +308,7 @@ function WorkspaceShellInner({
   const [previewText, setPreviewText] = useState<{ revision: number; text: string; error?: boolean } | null>(null);
 
   useEffect(() => {
-    if (inspector !== 'history' || !previewVersion || !textHistoryPreview) return;
+    if (!historyOpen || !previewVersion || !textHistoryPreview || historyRevisionKey!==revisionKey) return;
     const controller = new AbortController();
     const url = buildArtifactContentUrl(historicalArtifact(artifact, previewVersion));
     void fetch(url, {
@@ -314,7 +317,7 @@ function WorkspaceShellInner({
       signal: controller.signal,
     })
       .then((response) => {
-        if (!response.ok || response.headers.get('X-Artifact-Revision') !== String(previewVersion.revision)) {
+        if (!response.ok || response.headers.get('X-Artifact-Revision') !== String(previewVersion.revision) || response.headers.get('X-Artifact-Sha256') !== previewVersion.sha256) {
           throw new Error('プレビューを読み込めませんでした。');
         }
         return response.text();
@@ -330,8 +333,26 @@ function WorkspaceShellInner({
         }
       );
     return () => controller.abort();
-  }, [inspector, artifact, previewVersion, textHistoryPreview]);
+  }, [historyOpen, artifact, previewVersion, textHistoryPreview, historyRevisionKey, revisionKey]);
 
+  useLayoutEffect(()=>{
+    setPreviewVersion(null);setPreviewText(null);setDiffRevision(null);
+  },[revisionKey]);
+
+  const openHistory=()=>{
+    setMenu(false);setInspector(null);setHistory(null);setHistoryError(null);setHistoryActionError(null);setHistoryNotice(null);
+    setHistoryRevisionKey('');setHistorySelectedRevision(artifact.revision??null);
+    setPreviewVersion(null);setPreviewText(null);setDiffRevision(null);
+    setHistoryOpen(true);
+  };
+  const closeHistory=()=>{
+    if(busyRef.current)return;
+    setHistoryOpen(false);setPreviewVersion(null);setPreviewText(null);setDiffRevision(null);setHistoryActionError(null);setHistoryNotice(null);
+  };
+  const selectHistoryRevision=(version:number)=>{
+    if(busyRef.current)return;
+    setHistorySelectedRevision(version);setPreviewVersion(null);setPreviewText(null);setDiffRevision(null);
+  };
   const pendingAttempt = useRef<{ signature: string; key: string } | null>(null);
   const busyRef = useRef(false);
   const mounted = useRef(false);
@@ -385,7 +406,12 @@ function WorkspaceShellInner({
   const canRequest = canPin || Boolean(onGeneralDraft && artifact.chatId && artifact.chatId === activeChatId);
 
   useMotionVisibility(requestDockRef,canRequest&&!inspector&&!requestDockHidden);
-  useMotionVisibility(statusRef,!(requestDockHidden&&mode==='view'&&!busy&&!draft),true);
+  // The old always-present metadata footer is gone. Only real outstanding
+  // editing controls can occupy layout at the bottom of the workspace.
+  const statusWanted=Boolean(draft||canEdit&&(undoState?.undoable||undoState?.redoable));
+  const [retainStatus,setRetainStatus]=useState(false);
+  useLayoutEffect(()=>{if(statusWanted)setRetainStatus(true)},[statusWanted]);
+  useMotionVisibility(statusRef,statusWanted,true,()=>setRetainStatus(false));
   // Reserve only a scroll tail for documents / enlarged media so the last
   // content can be brought above the real composer. This never changes the
   // viewer's viewport, image fit, or the size of its content stage.
@@ -409,6 +435,7 @@ function WorkspaceShellInner({
       menuTrigger.current?.focus({ preventScroll: true });
       return false;
     }
+    if (historyOpen) {closeHistory();return false;}
     if (busy || editRequestWork.busy) return false;
     return (!draft && !editRequestWork.dirty) || window.confirm('未保存の変更を破棄して閉じますか？');
   };
@@ -683,8 +710,8 @@ function WorkspaceShellInner({
     if (!window.confirm(confirmation + (draft ? ' 未保存の変更は保持されます。' : ''))) return;
     busyRef.current = true;
     setBusy(true);
-    setError(null);
-    setStatusNotice(null);
+    setHistoryActionError(null);
+    setHistoryNotice(null);
     const signature = JSON.stringify([revisionKey, revision.revision]);
     try {
       if (restoreAttempt.current?.signature !== signature) {
@@ -695,9 +722,10 @@ function WorkspaceShellInner({
       if (next.id !== artifact.id || next.userId !== artifact.userId) throw new Error('復元結果を確認できませんでした。');
       applyUpdatedArtifact(next);
       restoreAttempt.current = null;
-      setStatusNotice(`バージョン ${revision.revision} を復元しました。`);
+      setHistorySelectedRevision(next.revision??null);
+      setHistoryNotice(next.revision===artifact.revision?'現在と同じ内容のため、変更はありません。':`バージョン ${revision.revision} を復元しました。`);
     } catch (e) {
-      if (mounted.current) setError(e instanceof Error ? e.message : '復元できませんでした。');
+      if (mounted.current) setHistoryActionError(e instanceof Error ? e.message : '復元できませんでした。');
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -709,19 +737,20 @@ function WorkspaceShellInner({
     if (!window.confirm(`バージョン ${revision.revision} と依存ファイルをまとめて復元しますか？`)) return;
     busyRef.current = true;
     setBusy(true);
-    setError(null);
-    setStatusNotice(null);
+    setHistoryActionError(null);
+    setHistoryNotice(null);
     try {
       const { batch } = await workspaceApi.restoreBundle(artifact.id, revision.revision, 'overwrite_shared');
       if (!mounted.current) return;
-      await refresh();
+      const next=await refresh();
+      setHistorySelectedRevision(next.revision??null);
       if (batch.status === 'failed_partial') {
-        setError('一部の依存ファイルの復元に失敗しました。バージョン履歴から状態を確認してください。');
+        setHistoryActionError('一部の依存ファイルの復元に失敗しました。バージョン履歴から状態を確認してください。');
       } else {
-        setStatusNotice(`バージョン ${revision.revision} と依存ファイルを一括復元しました。`);
+        setHistoryNotice(`バージョン ${revision.revision} と依存ファイルを一括復元しました。`);
       }
     } catch (e) {
-      if (mounted.current) setError(e instanceof Error ? e.message : '一括復元に失敗しました。');
+      if (mounted.current) setHistoryActionError(e instanceof Error ? e.message : '一括復元に失敗しました。');
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -761,23 +790,18 @@ function WorkspaceShellInner({
         }
       }}>
         <header className="workspace-header">
-          <div className="workspace-filename" title={artifact.filename}>
-            {artifact.filename}
-          </div>
-          <div className="workspace-modes">
-            {isProjectOriginal && activeChatId && artifact.projectId && (
-              <ShellButton
-                type="button"
-                disabled={busy}
-                title="チャット作業コピーを作成して AI へ編集依頼"
-                onClick={() => void createWorkingCopyForPin()}
-              >
-                作業コピーで依頼
-              </ShellButton>
-            )}
-          </div>
+          {isProjectOriginal && activeChatId && artifact.projectId && (
+            <ShellButton type="button" className="btn btn-secondary btn-sm workspace-copy-action" disabled={busy}
+              title="チャット作業コピーを作成して AI へ編集依頼" onClick={()=>void createWorkingCopyForPin()}>
+              作業コピーで依頼
+            </ShellButton>
+          )}
+          {busy&&!historyOpen&&<span className="workspace-header-progress" role="status">処理中…</span>}
+          <ShellButton ref={historyTrigger} type="button" className="circle-icon-btn workspace-header-control"
+            aria-label="バージョン履歴" title="バージョン履歴" aria-haspopup="dialog" aria-expanded={historyOpen}
+            disabled={busy} onClick={openHistory}><History width={20} height={20} aria-hidden/></ShellButton>
           <WorkspaceLink
-            className="icon-btn"
+            className="circle-icon-btn workspace-header-control"
             title="ダウンロード"
             aria-label="ダウンロード"
             href={buildArtifactContentUrl(artifact, { download: true })}
@@ -788,13 +812,13 @@ function WorkspaceShellInner({
           <div ref={overflow} className="workspace-overflow">
             <ShellButton
               ref={menuTrigger}
-              className="icon-btn"
+              className="circle-icon-btn workspace-header-control"
               type="button"
               aria-label="その他の操作"
               aria-expanded={menu}
               onClick={() => setMenu((v) => !v)}
             >
-              …
+              <DotsHorizontalMoreMenu width={20} height={20} aria-hidden/>
             </ShellButton>
             {menu && (
               <WorkspaceMenu trigger={menuTrigger}>
@@ -833,17 +857,6 @@ function WorkspaceShellInner({
                   }}
                 >
                   ファイル詳細
-                </ShellButton>
-                <ShellButton
-                  type="button"
-                  onClick={() => {
-
-                    setInspector('history');
-
-                    setMenu(false);
-                  }}
-                >
-                  バージョン履歴
                 </ShellButton>
                 {artifact.diffPatch && (
                   <ShellButton
@@ -884,13 +897,13 @@ function WorkspaceShellInner({
               </WorkspaceMenu>
             )}
           </div>
-          <ShellButton type="button" className="icon-btn" aria-label="閉じる" onClick={close}>
+          <ShellButton type="button" className="circle-icon-btn workspace-header-control" aria-label="閉じる" onClick={close}>
             <CloseIcon />
           </ShellButton>
         </header>
 
         {capError && <div className="warn-banner">{capError}</div>}
-        {statusNotice && (
+        {!historyOpen && statusNotice && (
           <div className="success-box" role="status">
             {statusNotice}
             <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={() => setStatusNotice(null)}>
@@ -910,7 +923,7 @@ function WorkspaceShellInner({
             </ShellButton>
           </div>
         )}
-        {error && (
+        {!historyOpen && error && (
           <div className="error-box" role="alert">
             {error}
             <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={() => setError(null)}>
@@ -937,7 +950,7 @@ function WorkspaceShellInner({
               const tap=canvasTap.current;canvasTap.current=null;
               const selection=window.getSelection();
               const selectedHere=!!selection?.toString()&&[selection.anchorNode,selection.focusNode].some(node=>node&&event.currentTarget.contains(node));
-              if(!tap?.valid||event.detail===0||mode!=='view'||!canRequest||inspector||selectedHere)return;
+              if(!tap?.valid||event.detail===0||mode!=='view'||!canRequest||inspector||historyOpen||selectedHere)return;
               if(event.target instanceof Element&&event.target.closest('button,a,input,textarea,select,label,[role="button"],[contenteditable],.cm-editor,video,audio,.viewer-controls-top,.viewer-controls-bottom,.workspace-toolbar,.pdf-viewer-toolbar'))return;
               setRequestDockHidden(hidden=>!hidden);
             }}>
@@ -1000,8 +1013,11 @@ function WorkspaceShellInner({
                       <dt>サイズ</dt>
                       <dd>{artifact.sizeBytes.toLocaleString()} B</dd>
                       {imageDetails?.key===revisionKey&&<><dt>解像度</dt><dd>{imageDetails.width} × {imageDetails.height} px</dd></>}
-                      <dt>バージョン</dt>
-                      <dd>{artifact.revision ?? '—'}</dd>
+                      <dt>保存先</dt>
+                      <dd>{isProjectOriginal?'プロジェクト原本':isProjectWorkingCopy?'チャット内コピー':'チャット内ファイル'}</dd>
+                      {isProjectWorkingCopy&&<><dt>原本の基準</dt><dd>{artifact.sourceBaseRevision==null?'不明':'v'+artifact.sourceBaseRevision}</dd></>}
+                      <dt>状態</dt>
+                      <dd>{busy?'処理中…':draft?'未保存の変更 '+draft.entries.length+' 件':'保存済み'}</dd>
                     </dl>
                   ) : renderedInspector === 'saveProject' ? (
                     <div className="workspace-check">
@@ -1031,114 +1047,6 @@ function WorkspaceShellInner({
                     </div>
                   ) : renderedInspector === 'diff' ? (
                     <pre className="workspace-history-source">{artifact.diffPatch}</pre>
-                  ) : renderedInspector === 'history' ? (
-                    <>
-                      {historyError ? (
-                        <p role="alert">{historyError}</p>
-                      ) : !history ? (
-                        <p role="status">読み込み中…</p>
-                      ) : history.length === 0 ? (
-                        <p>履歴がありません。</p>
-                      ) : (
-                        history.map((version) => (
-                          <div key={version.revision} className="workspace-check">
-                            <strong>
-                              バージョン {version.revision}
-                              {version.revision === artifact.revision ? '（現在）' : ''}
-                            </strong>
-                            <div>
-                              {({ user: 'ユーザー', ai: 'AI', system: 'システム' })[version.actorKind]} ·{' '}
-                              {new Date(version.createdAt).toLocaleString()}
-                            </div>
-                            {version.operationSummary && <div>{version.operationSummary}</div>}
-                            <div className="row-actions" style={{ flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-                              {version.previewable && canPreviewHistory && (
-                                <WorkspaceLink
-                                  href={buildArtifactContentUrl(historicalArtifact(artifact, version), { convertedPdf: true })}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                >
-                                  プレビュー
-                                </WorkspaceLink>
-                              )}
-                              {version.previewable && textHistoryPreview && (
-                                <ShellButton mobileVariant="secondary" mobileSize="small"
-                                  type="button"
-                                  className="btn btn-secondary btn-xs"
-                                  aria-expanded={previewVersion?.revision === version.revision}
-                                  onClick={() => {
-                                    setDiffRevision(null);
-                                    setPreviewText(null);
-                                    setPreviewVersion(previewVersion?.revision === version.revision ? null : version);
-                                  }}
-                                >
-                                  プレビュー
-                                </ShellButton>
-                              )}
-                              {version.diffPatch && (
-                                <ShellButton mobileVariant="secondary" mobileSize="small"
-                                  type="button"
-                                  className="btn btn-secondary btn-xs"
-                                  aria-expanded={diffRevision === version.revision}
-                                  onClick={() => {
-                                    setPreviewVersion(null);
-                                    setDiffRevision(diffRevision === version.revision ? null : version.revision);
-                                  }}
-                                >
-                                  差分
-                                </ShellButton>
-                              )}
-                              {version.blobAvailable && (
-                                <WorkspaceLink
-                                  href={buildArtifactContentUrl(historicalArtifact(artifact, version), { download: true })}
-                                  data-agy-download-mime={artifact.mimeType} download={artifact.filename}
-                                >
-                                  ダウンロード
-                                </WorkspaceLink>
-                              )}
-                              {version.restorable && version.revision !== artifact.revision && (
-                                <ShellButton mobileVariant="secondary" mobileSize="small"
-                                  type="button"
-                                  className="btn btn-secondary btn-xs"
-                                  disabled={busy}
-                                  onClick={() => void restoreVersion(version)}
-                                >
-                                  復元
-                                </ShellButton>
-                              )}
-                              {version.restorable &&
-                                version.dependencyManifestHash &&
-                                version.revision !== artifact.revision && (
-                                  <ShellButton mobileVariant="secondary" mobileSize="small"
-                                    type="button"
-                                    className="btn btn-secondary btn-xs"
-                                    disabled={busy}
-                                    onClick={() => void restoreBundleVersion(version)}
-                                  >
-                                    依存ごと復元
-                                  </ShellButton>
-                                )}
-                            </div>
-                            {diffRevision === version.revision && version.diffPatch && (
-                              <pre className="workspace-history-source">{version.diffPatch}</pre>
-                            )}
-                            {previewVersion?.revision === version.revision &&
-                              (previewText?.revision === version.revision ? (
-                                previewText.error ? (
-                                  <p role="alert">{previewText.text}</p>
-                                ) : (
-                                  <>
-                                    <pre className="workspace-history-source">{previewText.text}</pre>
-                                    {version.sizeBytes > 65536 && <small>先頭 64 KiB を表示しています。</small>}
-                                  </>
-                                )
-                              ) : (
-                                <p role="status">読み込み中…</p>
-                              ))}
-                          </div>
-                        ))
-                      )}
-                    </>
                   ) : renderedInspector === 'export' ? (
                     <>
                       {draft && <p>保存済みのバージョン {artifact.revision} を変換します。</p>}
@@ -1188,21 +1096,10 @@ function WorkspaceShellInner({
                 />
         </div>}
         </div>
-        <footer ref={statusRef} className="workspace-status">
-          <div className="workspace-status-identity">
-            <div className="workspace-status-version">
-              <span className="workspace-status-scope">
-                {isProjectOriginal ? 'プロジェクト原本' : isProjectWorkingCopy ? 'チャット内コピー' : 'チャット内ファイル'}
-              </span>
-              {artifact.revision !== undefined && <span>バージョン {artifact.revision}</span>}
-            </div>
-            {isProjectWorkingCopy && (
-              <div className="workspace-status-source">原本の基準: {artifact.sourceBaseRevision == null ? '不明' : 'v' + artifact.sourceBaseRevision}</div>
-            )}
-          </div>
-          <span className="workspace-status-state" data-unsaved={Boolean(draft) || undefined} role="status">
-            {busy ? '処理中…' : draft ? '未保存の変更 ' + draft.entries.length + ' 件' : '保存済み'}
-          </span>
+        {(statusWanted||retainStatus)&&<footer ref={statusRef} className="workspace-status">
+          {(busy||draft)&&<span className="workspace-status-state" data-unsaved={Boolean(draft)||undefined} role="status">
+            {busy?'処理中…':'未保存の変更 '+draft!.entries.length+' 件'}
+          </span>}
           {canEdit && !draft && Boolean(undoState?.undoable) && (
             <ShellButton mobileSize="small"
               type="button"
@@ -1242,7 +1139,18 @@ function WorkspaceShellInner({
               </ShellButton>
             </>
           )}
-        </footer>
+        </footer>}
+
+        <WorkspaceHistoryDialog open={historyOpen} trigger={historyTrigger} artifact={artifact}
+          revisions={historyRevisionKey===revisionKey?history:null}
+          selectedRevision={historySelectedRevision} busy={busy}
+          error={historyError??historyActionError} notice={historyNotice}
+          canPreviewHistory={canPreviewHistory} textHistoryPreview={textHistoryPreview}
+          previewVersion={previewVersion} previewText={previewText} diffRevision={diffRevision}
+          onSelect={selectHistoryRevision}
+          onPreview={version=>{setDiffRevision(null);setPreviewText(null);setPreviewVersion(previewVersion?.revision===version.revision?null:version)}}
+          onDiff={version=>{setPreviewVersion(null);setPreviewText(null);setDiffRevision(diffRevision===version.revision?null:version.revision)}}
+          onRestore={version=>void restoreVersion(version)} onRestoreBundle={version=>void restoreBundleVersion(version)} onClose={closeHistory}/>
 
         {comparison && (
           <RequestRevisionComparison

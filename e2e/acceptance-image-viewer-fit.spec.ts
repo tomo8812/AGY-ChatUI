@@ -65,12 +65,12 @@ async function touchSequence(surface:Locator, events:Array<{type:string,halfSpan
 
 test('portrait and landscape images fit centrally at 100% and share the chat composer without losing its draft',async({page},testInfo)=>{
   test.setTimeout(120_000);
-  // Deliberately extend the real footer layout tween: visibility is reached
+  // Deliberately extend the real detail-panel layout tween: visibility is reached
   // before its size settles. This reproduces the CI race on fast machines.
   await page.addInitScript(()=>{
     const animate=Element.prototype.animate;
     Element.prototype.animate=function(frames,options){
-      if(this.matches('.workspace-status'))options={...(typeof options==='object'?options:{}),duration:1200};
+      if(this.matches('.workspace-inspector'))options={...(typeof options==='object'?options:{}),duration:1200};
       return animate.call(this,frames,options);
     };
   });
@@ -161,17 +161,27 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
         // Releasing a shallow pinch did not destroy the viewer. A single
         // tap on its image hides/restores the entire request dock, not the header.
         const tap=()=>testInfo.project.name==='iphone-webkit'?image.tap():image.click();
-        await tap();await expect(dock).toBeHidden();await expect(viewer.locator(".workspace-status")).toBeHidden();await expect(header).toBeVisible();
+        await tap();await expect(dock).toBeHidden();await expect(viewer.locator(".workspace-status")).toHaveCount(0);await expect(header).toBeVisible();
         await assertCenteredFit(viewer);
-        await tap();await expect(dock).toBeVisible();await expect(viewer.locator(".workspace-status")).toBeVisible();await assertCenteredFit(viewer);
-        // Input owns the actual viewport even while the footer returns.
-        // Cancel must resume that very animation, not strand it.
-        const status=viewer.locator('.workspace-status');
-        const running=()=>status.evaluate(el=>el.getAnimations().some(a=>a.playState==='running'));
-        expect(await running()).toBe(true);
+        await tap();await expect(dock).toBeVisible();await expect(viewer.locator(".workspace-status")).toHaveCount(0);await assertCenteredFit(viewer);
+        // The removed metadata footer no longer resizes the canvas. The real
+        // details inspector still changes the viewport: interrupt that exit
+        // and prove the same gesture/layout hold contract without a ghost footer.
+        const panel=viewer.locator('.workspace-inspector');
+        const running=()=>panel.evaluate(el=>el.getAnimations().some(a=>a.playState==='running'));
+        const startDetailExit=async()=>{
+          await viewer.getByRole('button',{name:'その他の操作'}).click();
+          await viewer.getByRole('button',{name:'ファイル詳細'}).click();
+          await expect(panel).toBeVisible();
+          await expect.poll(()=>panel.evaluate(el=>el.getAnimations().length)).toBe(0);
+          await viewer.getByRole('button',{name:'パネルを閉じる',exact:true}).click();
+          await expect(panel).toBeVisible();
+          expect(await running()).toBe(true);
+        };
+        await startDetailExit();
         await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:56}]);
         await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
-        await expect.poll(()=>status.evaluate(el=>el.getAnimations().some(a=>a.playState==='paused'))).toBe(true);
+        await expect.poll(()=>panel.evaluate(el=>el.getAnimations().some(a=>a.playState==='paused'))).toBe(true);
         const stableDimensions=await surface.evaluate(async el=>{
           const samples:Array<[number,number]>=[];
           for(let i=0;i<4;i++){
@@ -182,9 +192,9 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
         });
         expect(stableDimensions).toBe(true);
         await touchSequence(surface,[{type:'touchcancel'}]);
-        await expect.poll(()=>status.evaluate(el=>el.getAnimations().every(a=>a.playState!=='paused'))).toBe(true);
+        await expect.poll(async()=>await panel.count()===0||await panel.evaluate(el=>el.getAnimations().every(a=>a.playState!=='paused'))).toBe(true);
         await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
-        await expect.poll(()=>status.evaluate(el=>el.getAnimations().length)).toBe(0);
+        await expect(panel).toHaveCount(0);
         await assertCenteredFit(viewer);
         // The new boundary permits a 70% or 66% release to recover.
         for(const ratio of [.7,.66]){
@@ -208,13 +218,13 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
         }
         // Repeat the original CI flow: the deep pinch begins while the
         // actual restoration tween is still running, not after a sleep.
-        await tap();await expect(dock).toBeHidden();await expect(status).toBeHidden();
-        await tap();await expect(dock).toBeVisible();await expect(status).toBeVisible();
-        expect(await running()).toBe(true);
+        await tap();await expect(dock).toBeHidden();await expect(viewer.locator('.workspace-status')).toHaveCount(0);
+        await tap();await expect(dock).toBeVisible();await expect(viewer.locator('.workspace-status')).toHaveCount(0);
+        await startDetailExit();
         // Deep pinch closes through the native modal's guarded animated path.
         await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:40}]);
         await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
-        await expect.poll(()=>status.evaluate(el=>el.getAnimations().some(a=>a.playState==='paused'))).toBe(true);
+        await expect.poll(()=>panel.evaluate(el=>el.getAnimations().some(a=>a.playState==='paused'))).toBe(true);
         const exitFrames=await surface.evaluate(target=>new Promise<number[]>(resolve=>{
           const dialog=target.closest('dialog')!,card=dialog.querySelector<HTMLElement>(':scope > .modal-card')!;
           const values=[Number(getComputedStyle(card).opacity)];

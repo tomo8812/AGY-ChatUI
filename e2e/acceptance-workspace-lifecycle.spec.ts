@@ -1,3 +1,4 @@
+import {openViewerHistory,closeViewerHistory,assertCurrentViewerRevision} from './helpers/viewerMetadata.js';
 import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -278,9 +279,10 @@ scenario('[W03] inspect revision history, cancel then explicitly restore an old 
   const fileLink = page.locator('.workspace-file-link').filter({ hasText: name });
   await fileLink.click();
   const workspace = page.getByRole('dialog', { name, exact: true });
-  const status = workspace.locator('.workspace-status');
   const saved = async (rev: number, value: string) => {
-    await expect(status).toContainText(`バージョン ${rev}`);
+    const sheet=page.getByRole('dialog',{name:'バージョン履歴',exact:true});
+    if(await sheet.isVisible())await expect(sheet.locator('[data-current="true"]')).toHaveAttribute('data-history-revision',String(rev));
+    else await assertCurrentViewerRevision(workspace,rev);
     const response = await page.request.get(app.baseUrl + `/api/files/${artifact.id}/content`);
     expect(response.status()).toBe(200);
     expect(await response.text()).toBe(value);
@@ -293,22 +295,29 @@ scenario('[W03] inspect revision history, cancel then explicitly restore an old 
   expect(updated.status, JSON.stringify(updated.data)).toBe(200);
   await saved(2, edited);
 
-  await workspace.getByRole('button', { name: 'その他の操作', exact: true }).click();
-  await workspace.getByRole('button', { name: 'バージョン履歴', exact: true }).click();
-  const version = (rev: number) => workspace.locator('.workspace-check').filter({
-    has: page.getByText(new RegExp('^バージョン ' + rev + '(?:（現在）)?$')),
-  });
-  const first = version(1);
-  await first.getByRole('button', { name: 'プレビュー', exact: true }).click();
-  await expect(first.locator('pre')).toContainText('Original heading');
-  await version(2).getByRole('button', { name: '差分', exact: true }).click();
-  await expect(version(2).locator('pre')).toContainText('Owner revised heading');
+  const history=await openViewerHistory(workspace);
+  const version=(rev:number)=>history.getByRole('button',{name:'バージョン '+rev,exact:true});
+  const first=version(1);
+  await first.click();
+  await expect(first).toHaveAttribute('aria-pressed','true');
+  await saved(2,edited);
+  const action=(rev:number)=>history.getByRole('region',{name:'選択中のバージョン '+rev});
+  await action(1).getByRole('button',{name:'プレビュー',exact:true}).click();
+  await expect(action(1).locator('pre')).toContainText('Original heading');
+  await version(2).click();
+  await action(2).getByRole('button',{name:'差分',exact:true}).click();
+  await expect(action(2).locator('pre')).toContainText('Owner revised heading');
 
-  const restore = () => first.getByRole('button', { name: '復元', exact: true }).click();
-  await decide(page, restore, 'dismiss');
-  await saved(2, edited);
-  await decide(page, restore, 'accept');
-  await saved(3, source);
+  await first.click();
+  const restore=()=>action(1).getByRole('button',{name:'復元',exact:true}).click();
+  await decide(page,restore,'dismiss');
+  await saved(2,edited);
+  await decide(page,restore,'accept');
+  await saved(3,source);
+  await expect(version(3)).toHaveAttribute('aria-pressed','true');
+  await expect(version(1)).toBeVisible();
+  await expect(version(2)).toBeVisible();
+  await closeViewerHistory(history);
 
   await page.goto(url);
   await fileLink.click();

@@ -3,8 +3,6 @@ import { createPortal } from "react-dom";
 import {
   AnimatePresence,
   motion,
-  useDragControls,
-  useIsPresent,
   useReducedMotion,
 } from "motion/react";
 import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
@@ -14,12 +12,11 @@ import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
   ChevronDownMd,
   ChevronRightMd,
-  X,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { LoadingIndicator } from "@openai/apps-sdk-ui/components/Indicator";
 import { Select } from "@openai/apps-sdk-ui/components/Select";
 import { Slider } from "@openai/apps-sdk-ui/components/Slider";
-import { PortalHost } from "./portal";
+import { PopupDialog, DraggablePopupSheet } from "./popup-sheet";
 import {
   hasModelName,
   resolveModelAndEffortView,
@@ -115,33 +112,9 @@ function SettingsSheet({
   dismiss,
   error,
 }) {
-  const controls = useDragControls();
-  const reduced = useReducedMotion();
   const locked = disabled || !!pending;
   return (
-    <motion.section
-      className="reasoning-sheet"
-      initial={{ y: reduced ? 0 : "110%" }}
-      animate={{ y: 0 }}
-      exit={{ y: reduced ? 0 : "110%" }}
-      transition={
-        reduced
-          ? { duration: 0 }
-          : { type: "tween", duration: 0.32, ease: [0.2, 0.85, 0.18, 1] }
-      }
-      drag="y"
-      dragControls={controls}
-      dragListener={false}
-      dragConstraints={{ top: 0, bottom: 0 }}
-      dragElastic={{ top: 0.04, bottom: 0.95 }}
-      dragMomentum={false}
-      onDragEnd={(_, info) => {
-        if (info.offset.y > 80 || (info.velocity.y > 540 && info.offset.y > 12))
-          dismiss();
-      }}
-    >
-      <div className="reasoning-grip" onPointerDown={(e) => controls.start(e)}>
-        <span aria-hidden="true" />
+    <DraggablePopupSheet onDismiss={dismiss} title={
         <Button
           className="reasoning-title"
           variant="ghost"
@@ -152,7 +125,7 @@ function SettingsSheet({
           詳細設定
           <ChevronRightMd aria-hidden />
         </Button>
-      </div>
+    }>
       <div className="reasoning-fields">
         <div className="reasoning-options">
           {models.length > 0 && (
@@ -176,7 +149,7 @@ function SettingsSheet({
         </div>
         <ChangeStatus pending={pending} error={error} />
       </div>
-    </motion.section>
+    </DraggablePopupSheet>
   );
 }
 
@@ -208,75 +181,16 @@ function PickerDialog({
   ...props
 }) {
   const [detail, setDetail] = useState(index < 0 || levels.length < 2);
-  const [host, setHost] = useState(null);
-  const dialog = useRef(null);
-  const backdropPress = useRef(false);
-  const reduced = useReducedMotion();
-  const sheet = detail || index < 0 || levels.length < 2;
-  // The dialog owns the final unmount. Its children can finish or interrupt
-  // their own exits even if the user backs out twice in quick succession.
-  const present = useIsPresent();
-  const canGoBack = index >= 0 && levels.length > 1;
-  const goBack = () => (sheet && canGoBack ? setDetail(false) : dismiss());
-  useLayoutEffect(() => {
-    const el = dialog.current,
-      opener = trigger.current;
-    setHost(el);
-    el.showModal();
-    return () => {
-      el.close();
-      opener?.focus({ preventScroll: true });
-    };
-  }, []);
-  useLayoutEffect(() => {
-    const el = dialog.current;
-    // Radix exposes the thumb after mounting. Keep keyboard focus on it
-    // across saves, and restore it when returning from the details sheet.
-    const frame = requestAnimationFrame(() => {
-      const target = el.querySelector(
-        sheet ? ".reasoning-title" : '[role="slider"]',
-      );
-      if (el.open) target?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [sheet]);
+  const reduced=useReducedMotion();
+  const sheet=detail||index<0||levels.length<2;
+  const canGoBack=index>=0&&levels.length>1;
+  const goBack=()=>sheet&&canGoBack?setDetail(false):dismiss();
   return (
-    <motion.dialog
-      ref={dialog}
-      id={id}
-      className="reasoning-dialog"
-      data-view={sheet ? "settings" : "slider"}
-      aria-label={sheet ? "詳細設定" : "思考レベル"}
-      aria-modal="true"
-      aria-description={scopeLabel}
-      onCancel={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        goBack();
-      }}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: reduced ? 0 : sheet ? 0.28 : 0.16 }}
-    >
-      <PortalHost.Provider value={host}>
-        <div
-          className="reasoning-scrim"
-          aria-hidden="true"
-          onPointerDown={() => {
-            backdropPress.current =
-              !dialog.current.querySelector('[role="listbox"]');
-          }}
-          onPointerCancel={() => {
-            backdropPress.current = false;
-          }}
-          onClick={() => {
-            if (backdropPress.current) dismiss();
-            backdropPress.current = false;
-          }}
-        />
-        <AnimatePresence initial={false}>
-          {!present ? null : sheet ? (
+    <PopupDialog id={id} trigger={trigger} view={sheet?"settings":"slider"}
+      label={sheet?"詳細設定":"思考レベル"} scopeLabel={scopeLabel}
+      onCancel={goBack} onDismiss={dismiss}
+      focusSelector={sheet?".reasoning-title":'[role="slider"]'}>
+          {sheet ? (
             <SettingsSheet
               key="settings"
               {...props}
@@ -319,20 +233,7 @@ function PickerDialog({
               <ChangeStatus pending={pending} error={error} />
             </motion.div>
           )}
-        </AnimatePresence>
-        <Button
-          aria-label="閉じる"
-          variant="ghost"
-          color="secondary"
-          uniform
-          size="2xl"
-          className="reasoning-close"
-          onClick={dismiss}
-        >
-          <X aria-hidden />
-        </Button>
-      </PortalHost.Provider>
-    </motion.dialog>
+    </PopupDialog>
   );
 }
 

@@ -1,0 +1,162 @@
+import {expect,test,type Locator} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
+import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
+import {buildSyntheticPng} from './fixtures/syntheticAssets.js';
+import {openViewerHistory,closeViewerHistory} from './helpers/viewerMetadata.js';
+
+async function geometry(surface:Locator){
+  return surface.evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return {x:r.x,y:r.y,width:r.width,height:r.height,scrollTop:el.scrollTop,scrollLeft:el.scrollLeft,scale:el.getAttribute('data-zoom-scale')};
+  });
+}
+for(const theme of ['light','dark'] as const){
+  test(`viewer history uses the true top-layer timeline and restores immutable revisions (${theme})`,async({page},testInfo)=>{
+    test.setTimeout(120_000);
+    const app=await createTestServer({installDocRuntime:'off'});
+    try{
+      const {client,userId}=await registerAndSeedAgy(app,'viewer_history_actor');
+      await client.request('PATCH','/api/preferences',{theme,hapticFeedback:true,notifyOnResponse:false});
+      const res=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'History timeline actor'});
+      const chatId=res.data.chat.id;
+      const original='First version\nOriginal words.\n';
+      const revised='Second version\nRevised words.\n';
+      const {artifact}=await app.ctx.artifactService.createArtifact({userId,chatId,scopeKind:'chat',relPath:'history-notes.txt',content:Buffer.from(original),actorKind:'ai'});
+      const imageBytes=buildSyntheticPng(800,1200);
+      const {artifact:image}=await app.ctx.artifactService.createArtifact({userId,chatId,scopeKind:'chat',relPath:'history-image.png',content:imageBytes,actorKind:'ai'});
+      const edit=(revision:number,content:string)=>client.request('POST','/api/files/'+artifact.id+'/edit',{expectedRevision:revision,operations:[{op:'replace_source',content}]});
+      expect((await edit(1,revised)).status).toBe(200);
+      expect((await edit(2,original)).status).toBe(200);
+      const now=Date.now();
+      app.ctx.db.createMessage({id:'viewer-history-actor',chatId,userId,clientMessageId:null,role:'assistant',
+        contentText:'[history-notes.txt](history-notes.txt)\n\n[history-image.png](history-image.png)',thoughtsText:'',toolCalls:[],attachments:[],
+        artifactIds:[artifact.id,image.id],status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now});
+      await page.goto(app.baseUrl+'/?chatId='+chatId);
+      await page.getByLabel('ユーザー名').fill('viewer_history_actor');
+      await page.getByLabel('パスワード').fill('password123');
+      await page.getByRole('button',{name:'ログイン',exact:true}).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+      await page.getByRole('textbox',{name:'メッセージ',exact:true}).fill('チャットの下書き');
+      await page.locator('.workspace-file-link').filter({hasText:'history-notes.txt'}).click();
+      const viewer=page.getByRole('dialog',{name:'history-notes.txt',exact:true});
+      const physicalViewer=page.locator('dialog:has(> .artifact-workspace-modal)');
+      const header=viewer.locator('.workspace-header');
+      await expect(header.locator('.workspace-filename')).toHaveCount(0);
+      await expect(header).not.toContainText('history-notes.txt');
+      await expect(viewer.locator('.workspace-status')).toHaveCount(0);
+      await expect(header.getByRole('button',{name:'バージョン履歴',exact:true})).toBeVisible();
+      await expect(header.getByRole('button',{name:'その他の操作',exact:true})).toBeVisible();
+      await expect(header.getByRole('link',{name:'ダウンロード',exact:true})).toBeVisible();
+      await viewer.getByRole('button',{name:'その他の操作'}).click();
+      await expect(viewer.locator('.workspace-menu').getByRole('button',{name:'バージョン履歴',exact:true})).toHaveCount(0);
+      await viewer.getByRole('button',{name:'ファイル詳細'}).click();
+      const details=viewer.locator('.workspace-inspector dl');
+      await expect(details).toContainText('history-notes.txt');
+      await expect(details).toContainText('チャット内ファイル');
+      await expect(details).toContainText('保存済み');
+      await expect(details.getByText('バージョン',{exact:true})).toHaveCount(0);
+      await viewer.getByRole('button',{name:'パネルを閉じる'}).click();
+      await expect(viewer.locator('.workspace-inspector')).toHaveCount(0);
+      const surface=physicalViewer.locator('.viewer-zoom-scroll');
+      const initial=await geometry(surface);
+      const history=await openViewerHistory(viewer);
+      await expect(history).toHaveClass(/reasoning-dialog/);
+      await expect(history.locator('.reasoning-sheet')).toHaveCount(1);
+      const rows=history.locator('[data-history-revision]');
+      await expect(rows).toHaveCount(3);
+      await expect(history.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','3');
+      await expect(history.locator('[data-current="true"]')).toContainText('現在');
+      await expect(history.locator('[data-current="true"] time')).toHaveText(/\d{4}/);
+      const timeline=history.locator('[data-d-component="list"][data-d-connector="solid"]');
+      await expect(timeline.locator('.dil-list-item-marker')).toHaveCount(3);
+      const markerProof=await timeline.locator('[data-history-revision]').first().evaluate(el=>{
+        const line=getComputedStyle(el,'::after'),marker=el.querySelector('.dil-list-item-marker')!,dot=getComputedStyle(marker,'::before');
+        return {lineWidth:parseFloat(line.inlineSize),lineHeight:parseFloat(line.blockSize),lineColor:line.backgroundColor,
+          dotWidth:parseFloat(dot.width),dotHeight:parseFloat(dot.height),dotShadow:dot.boxShadow};
+      });
+      expect(markerProof.lineWidth).toBeGreaterThan(0);expect(markerProof.lineHeight).toBeGreaterThan(0);
+      expect(markerProof.lineColor).not.toBe('rgba(0, 0, 0, 0)');
+      expect(markerProof.dotWidth).toBeGreaterThan(0);expect(markerProof.dotHeight).toBeGreaterThan(0);expect(markerProof.dotShadow).not.toBe('none');
+      const apiHistory=await page.request.get(app.baseUrl+'/api/files/'+artifact.id+'/history');
+      const versions=(await apiHistory.json()).revisions as Array<{revision:number;createdAt:number}>;
+      expect(await rows.evaluateAll(items=>items.map(el=>Number(el.getAttribute('data-history-revision'))))).toEqual([3,2,1]);
+      for(const version of versions)await expect(rows.filter({has:history.getByRole('button',{name:'バージョン '+version.revision,exact:true})}).locator('time')).toHaveAttribute('datetime',new Date(version.createdAt).toISOString());
+      const button=(n:number)=>history.getByRole('button',{name:'バージョン '+n,exact:true});
+      await expect(button(3)).toHaveAttribute('aria-pressed','true');
+      await expect(history.getByRole('button',{name:'復元',exact:true})).toBeDisabled();
+      expect(await geometry(surface)).toEqual(initial);
+      await button(1).click({trial:true});
+      await button(1).click();
+      await expect(button(1)).toHaveAttribute('aria-pressed','true');
+      await expect(history.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','3');
+      expect(app.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(3);
+      await history.getByRole('button',{name:'プレビュー',exact:true}).click();
+      await expect(history.locator('.workspace-history-source')).toContainText(original.trim());
+      await history.screenshot({path:testInfo.outputPath('timeline-'+theme+'.png')});
+      // Same-content restoration must not create a fictitious revision.
+      page.once('dialog',d=>void d.accept());
+      await history.getByRole('button',{name:'復元',exact:true}).click();
+      await expect(history.getByText('現在と同じ内容のため、変更はありません。')).toBeVisible();
+      await expect(history.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','3');
+      expect(app.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(3);
+      await button(2).click();
+      const oldDownload=history.getByRole('link',{name:'ダウンロード',exact:true});
+      const [download]=await Promise.all([page.waitForEvent('download'),oldDownload.click()]);
+      expect(download.suggestedFilename()).toBe('history-notes.txt');
+      expect((await readFile((await download.path())!)).toString()).toBe(revised);
+      page.once('dialog',d=>void d.dismiss());
+      await history.getByRole('button',{name:'復元',exact:true}).click();
+      expect(app.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(3);
+      page.once('dialog',d=>void d.accept());
+      await history.getByRole('button',{name:'復元',exact:true}).click();
+      await expect(history.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','4');
+      await expect(button(4)).toHaveAttribute('aria-pressed','true');
+      await expect(rows).toHaveCount(4);
+      expect(app.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(4);
+      for(const [rev,text] of [[1,original],[2,revised],[3,original],[4,revised]] as const){
+        const fetched=await page.request.get(app.baseUrl+'/api/files/'+artifact.id+'/revisions/'+rev+'/content');
+        expect(fetched.status()).toBe(200);expect(await fetched.text()).toBe(text);
+      }
+      await closeViewerHistory(history);
+      await expect(viewer.getByRole('button',{name:'バージョン履歴',exact:true})).toBeFocused();
+      await expect(viewer.locator('.workspace-source-text')).toHaveText(revised);
+      // Simulate the existing retention policy on a synthetic historical
+      // snapshot, without removing the metadata or changing current bytes.
+      app.ctx.db.db.prepare('UPDATE artifact_revisions SET blob_available=0 WHERE artifact_id=? AND user_id=? AND revision=1').run(artifact.id,userId);
+      await openViewerHistory(viewer);
+      await button(1).click();
+      await expect(history.getByRole('button',{name:'復元',exact:true})).toBeDisabled();
+      await expect(history.getByRole('link',{name:'ダウンロード',exact:true})).toHaveCount(0);
+      await expect(history.getByText('このバージョンは復元できません。')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(history).toHaveCount(0);
+      await expect(viewer).toBeVisible();
+      await viewer.getByRole('button',{name:'閉じる',exact:true}).click();
+      await expect(viewer).toHaveCount(0);
+
+      // Opening history over a normal or tap-fullscreen image must not
+      // change its 100% stage, and independent header actions remain visible.
+      await page.locator('.workspace-file-link').filter({hasText:'history-image.png'}).click();
+      const imageViewer=page.getByRole('dialog',{name:'history-image.png',exact:true});
+      const img=imageViewer.locator('.workspace-image-preview');
+      await expect(img).toBeVisible();
+      const dock=imageViewer.locator('.request-dock');
+      await expect(dock).toBeVisible();
+      const imageSurface=physicalViewer.locator('.viewer-zoom-scroll');
+      for(const hide of [false,true]){
+        if(hide){await (testInfo.project.name==='iphone-webkit'?img.tap():img.click());await expect(dock).toBeHidden();}
+        const before=await geometry(imageSurface);
+        const popup=await openViewerHistory(imageViewer);
+        await expect(popup.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','1');
+        expect(await geometry(imageSurface)).toEqual(before);
+        await closeViewerHistory(popup);
+        expect(await geometry(imageSurface)).toEqual(before);
+        for(const action of ['バージョン履歴','その他の操作','閉じる'])await expect(imageViewer.locator('.workspace-header').getByRole('button',{name:action,exact:true})).toBeVisible();
+        await expect(imageViewer.locator('.workspace-header').getByRole('link',{name:'ダウンロード',exact:true})).toBeVisible();
+      }
+      await imageViewer.getByRole('button',{name:'閉じる',exact:true}).click();
+      await expect(imageViewer).toHaveCount(0);
+      await expect(page.getByRole('textbox',{name:'メッセージ',exact:true})).toHaveValue('チャットの下書き');
+    }finally{await app.cleanup();}
+  });
+}

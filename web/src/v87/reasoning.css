@@ -83,7 +83,8 @@ body
   touch-action: none;
   transition: background-color 0.17s ease;
 }
-.reasoning-dialog button.Button_Button {
+.reasoning-dialog:where([data-view="settings"],[data-view="slider"]) button.Button_Button,
+.reasoning-dialog button.Button_Button:where(.reasoning-title,.reasoning-close) {
   appearance: none;
   color: inherit;
   border: none;
@@ -195,7 +196,7 @@ body .reasoning-dialog :is(.reasoning-model, .reasoning-title) svg {
     inset 0 0 0 var(--hairline) var(--color-border-strong),
     var(--shadow-lg);
   height: min(
-    440px,
+    var(--popup-sheet-max-height, 440px),
     calc(100% - 2 * var(--sheet-bottom) - env(safe-area-inset-top))
   );
   display: flex;
