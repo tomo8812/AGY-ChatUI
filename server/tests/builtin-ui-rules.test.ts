@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +34,20 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     }
   });
 
+  it('installs the exact replacement design guideline once, without legacy guidance', () => {
+    const md = buildBuiltinUiRulesMarkdown();
+    const frontmatter = '---\ntrigger: always_on\n---\n\n';
+    const boundary = '\n\n## Tool-call descriptions\n';
+    const guideline = md.slice(frontmatter.length, md.indexOf(boundary));
+    expect(guideline.startsWith('Intelligent UI デザイン・回答生成ガイドライン\n')).toBe(true);
+    expect(md.split('Intelligent UI デザイン・回答生成ガイドライン')).toHaveLength(2);
+    // Fingerprint of the supplied text (UTF-8/LF, no trailing newline).
+    expect(createHash('sha256').update(guideline).digest('hex'))
+      .toBe('f85fd48b41846fea01337776a13a5d5b61a068d9bf9ba5c483c3a234c0cc8310');
+    for (const retired of ['基本方針（積極的に見やすい UI を設計する）', '情報タイプ別の推奨コンポーネント',
+      '見やすさとレイアウトの原則', '## 記述例']) expect(md).not.toContain(retired);
+  });
+
   it('authors v87 spacing in explicit pixels, preserves visible card outlines and valid Japanese emphasis', () => {
     const md = buildBuiltinUiRulesMarkdown();
     expect(md).toContain('数値 gap/padding');
@@ -40,15 +55,9 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     expect(md).toContain('variant="soft"` は枠なし');
     expect(md).toContain('「**方法を比較した**」という結果');
     expect(md).toContain('<bold>「方法を比較した」</bold>という結果');
-    const samples = md.split('## 記述例')[1];
-    const grid = readComponent(samples, samples.indexOf('<grid'));
-    expect(grid?.text).toMatch(/,"outline","8px","16px"\)/);
-    expect(grid?.text).toMatch(/,null,220,"12px"\)/);
-    const simulator = readComponent(samples, samples.lastIndexOf('<card'));
-    expect(simulator?.text).toMatch(/,"soft","12px","16px"\)/);
-    expect(samples).not.toMatch(/(?:padding|gap)="\d+"/);
-    // Authored v87 units are intentionally not clamped or reinterpreted to
-    // work around a bad model example. The corrected guide emits px strings.
+    expect(md).toContain('padding="16px"');
+    expect(md).toContain('gap="8px"');
+    // The contract describes the renderer; the renderer is not changed to fit the prompt.
     expect(cardPresentation({variant:'soft', padding:16, gap:8}).style)
       .toMatchObject({padding:'64px', gap:'32px'});
     expect(cardPresentation({variant:'outline', padding:'16px', gap:'8px'}).style)
@@ -59,14 +68,19 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     expect(readComponent(timer, 0)?.text).toContain('Timer($left,"残り時間")');
   });
 
-  it('makes the generated authoring examples valid native programs and retains Markdown boundaries', () => {
+  it('preserves native syntax, Markdown boundaries and local action contracts independently of the design policy', () => {
     const rules = buildBuiltinUiRulesMarkdown();
-    expect(rules).toContain('UI を使う個数や割合に目標を設けない');
-    expect(rules).toContain('長い説明・利点と注意点だけなら普通の見出しと Markdown 箇条書き');
-    expect(rules).toContain('時系列でない通常の箇条書き');
     expect(rules).toContain('Grid の minChildWidth は単位なしの数値 px');
     expect(rules).toContain('別々の Markdown/UI ブロックで状態を共有しない');
-    const examples = rules.split('## 記述例')[1]!;
+    // Parser fixtures, not UI-design examples injected into every chat.
+    const examples = [
+      '「**同じ条件で比較すること**」を確認。<badge color="success">確認済み</badge>',
+      '- 条件を確認する。',
+      '<grid minChildWidth="220" gap="12px"><card variant="outline" padding="16px" gap="8px"><text>例</text></card></grid>',
+      '<card variant="soft" padding="16px" gap="12px"><text>資料</text></card>',
+      '<list timeline gap="12px"><list-item title="準備" /></list>',
+      '<bold>「条件」</bold>を確認する。',
+    ].join('\n\n');
     const segments = splitMarkdownWithDeclarativeUi(examples);
     const programs = segments.filter(seg => seg.kind === 'component');
     expect(programs.map(seg => seg.text.match(/^root = (\w+)/)?.[1])).toEqual(['Badge','Grid','Card','List','Bold']);
