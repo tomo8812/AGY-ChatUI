@@ -359,13 +359,13 @@ export function Sheet({
 import { bindPopup } from "../utils/anchoredPopup.js";
 import {usePopupPresence} from "../hooks/usePopupPresence";
 export { bindPopup };
-export function Context({ target, className, children }) {
+export function Context({ target, className, children, ...props }) {
   const ref = useRef(null);
   useLayoutEffect(() => bindPopup(ref.current,target?.current??target,{
     align:/project-actions-popover|workspace-ios-menu/.test(className)?"end":"start",
     belowFirst:className==="mobile-row-menu"
   }), [target,className]);
-  return <div ref={ref} className={"chat-context " + className}>{children}</div>;
+  return <div ref={ref} className={"chat-context " + className} {...props}>{children}</div>;
 }
 export const HeaderPopup = React.forwardRef(function HeaderPopup({open=true,...props},forwarded){
   const ref = useRef(null);

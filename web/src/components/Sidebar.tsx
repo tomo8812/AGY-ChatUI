@@ -1,3 +1,4 @@
+import { showAppModal } from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
 import {sortPinned as sortProjectMembers} from '../utils/sidebarPins';
 import { sidebarRowFocusEvents, SidebarRowTools, useSidebarPinnedIds, togglePinned, setPinned, partitionSidebarChats, orderSidebarProjects } from './SidebarRowTools';
@@ -39,7 +40,8 @@ function historyMatch(text: string, term: string) {
   return <>{text.slice(0, match.index)}<mark>{text.slice(match.index, end)}</mark>{text.slice(end)}</>;
 }
 
-function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
+function HistorySearchDialog({ shortcut, chats, activeChatId, onClose, onSelect }: {
+  shortcut: boolean;
   chats: ChatRecord[];
   activeChatId: string | null;
   onClose: () => void;
@@ -58,10 +60,9 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    dialog.showModal();
-    inputRef.current?.focus({ preventScroll: true });
+    showAppModal(dialog, shortcut ? inputRef.current : undefined);
     return () => { if (dialog.open) dialog.close(); };
-  }, []);
+  }, [shortcut]);
 
   useEffect(() => {
     if (!term || composing) return;
@@ -246,7 +247,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       </div>
     </div>;
   };
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState<false | 'shortcut' | 'button'>(false);
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const editInProject = useRef(false);
@@ -319,7 +320,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       if (otherDialog) return;
       event.preventDefault();
       if (searchOpen) document.querySelector<HTMLInputElement>('.history-search-dialog input')?.focus();
-      else setSearchOpen(true);
+      else setSearchOpen('shortcut');
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
@@ -480,7 +481,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           <ShellButton type="button" className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
             title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={event => {
               event.currentTarget.focus({ preventScroll: true });
-              setSearchOpen(true);
+              setSearchOpen('button');
             }}><SearchIcon size={19}/></ShellButton>
           <ShellButton ref={closeTrigger} type="button" className="circle-icon-btn sidebar-close-trigger" onClick={closePanel}
             aria-label="サイドバーを閉じる" aria-controls="main-sidebar" aria-expanded={!mobile || openMobile}
@@ -603,7 +604,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           }
           else if (projectTarget) onOpenProjectModal(projectTarget);
         }}/>}
-      {searchOpen && <HistorySearchDialog key={user.id} chats={chats} activeChatId={activeChatId}
+      {searchOpen && <HistorySearchDialog shortcut={searchOpen === 'shortcut'} key={user.id} chats={chats} activeChatId={activeChatId}
         onClose={() => setSearchOpen(false)} onSelect={chatId => {
           setSearchOpen(false);
           onSelectChat(chatId);

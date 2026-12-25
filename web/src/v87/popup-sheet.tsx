@@ -1,3 +1,4 @@
+import { showAppModal } from '../utils/showAppModal';
 import React, {useLayoutEffect,useRef,useState,type ReactNode,type RefObject} from "react";
 import {AnimatePresence,motion,useDragControls,useIsPresent,useReducedMotion} from "motion/react";
 import {Button} from "@openai/apps-sdk-ui/components/Button";
@@ -15,27 +16,31 @@ interface PopupDialogProps {
   scopeLabel?:string;
   onCancel:()=>void;
   onDismiss:()=>void;
-  focusSelector:string;
   dismissDisabled?:boolean;
   children:ReactNode;
 }
-export function PopupDialog({id,trigger,view,label,scopeLabel,onCancel,onDismiss,focusSelector,dismissDisabled=false,children}:PopupDialogProps) {
+export function PopupDialog({id,trigger,view,label,scopeLabel,onCancel,onDismiss,dismissDisabled=false,children}:PopupDialogProps) {
   const [host,setHost]=useState<HTMLDialogElement|null>(null);
   const dialog=useRef<HTMLDialogElement>(null),backdropPress=useRef(false);
   const reduced=useReducedMotion(),present=useIsPresent();
   useLayoutEffect(()=>{
     const el=dialog.current!,opener=trigger.current;
     setHost(el);
-    el.showModal();
+    showAppModal(el);
     return()=>{el.close();opener?.focus({preventScroll:true});};
   },[]);
+  const previousView=useRef(view);
   useLayoutEffect(()=>{
+    if(previousView.current===view)return;
+    previousView.current=view;
     const el=dialog.current!;
-    const frame=requestAnimationFrame(()=>{
-      if(el.open)el.querySelector<HTMLElement>(focusSelector)?.focus({preventScroll:true});
-    });
-    return()=>cancelAnimationFrame(frame);
-  },[focusSelector]);
+    const active=el.ownerDocument.activeElement;
+    const outgoing=active?.closest('[data-popup-view]');
+    // An exiting pane may remain mounted for its animation. Release its
+    // focus before removal, without stealing it from the new pane or chrome.
+    if(el.open && (active===el.ownerDocument.body || (outgoing && el.contains(outgoing) && outgoing.getAttribute('data-popup-view')!==view)))
+      el.querySelector<HTMLElement>(`[data-popup-view="${CSS.escape(view)}"]`)?.focus({preventScroll:true});
+  },[view]);
   return <motion.dialog
     ref={dialog} id={id} className="reasoning-dialog" data-view={view}
     aria-label={label} aria-modal="true" aria-description={scopeLabel}
@@ -55,15 +60,16 @@ export function PopupDialog({id,trigger,view,label,scopeLabel,onCancel,onDismiss
 }
 
 interface DraggablePopupSheetProps {
+  view?:string;
   title:ReactNode;
   onDismiss:()=>void;
   children:ReactNode;
   className?:string;
   dismissDisabled?:boolean;
 }
-export function DraggablePopupSheet({title,onDismiss,children,className="",dismissDisabled=false}:DraggablePopupSheetProps) {
+export function DraggablePopupSheet({view,title,onDismiss,children,className="",dismissDisabled=false}:DraggablePopupSheetProps) {
   const controls=useDragControls(),reduced=useReducedMotion();
-  return <motion.section className={["reasoning-sheet",className].filter(Boolean).join(" ")}
+  return <motion.section data-dialog-surface="" tabIndex={-1} data-popup-view={view} className={["reasoning-sheet",className].filter(Boolean).join(" ")}
     initial={{y:reduced?0:"110%"}} animate={{y:0}} exit={{y:reduced?0:"110%"}}
     transition={reduced?{duration:0}:{type:"tween",duration:0.32,ease:[0.2,0.85,0.18,1]}}
     drag="y" dragControls={controls} dragListener={false}

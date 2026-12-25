@@ -1,3 +1,4 @@
+import {focusDialogSurface} from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
 import { ModalDialog, type ModalDialogHandle } from './ModalDialog';
 import React, { useEffect, useRef, useState } from 'react';
@@ -453,18 +454,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const setMcpBack=React.useCallback((back:CatalogBack|null)=>setCatalogBacks(value=>value.mcp===back?value:{...value,mcp:back}),[]);
   const backRef=useRef<HTMLButtonElement>(null);
   const previousEditor=useRef<Category|null>(null);
-  const focusBackPending=useRef(false);
   const content = useRef<HTMLElement>(null);
   const pages = categories.filter(tab => user.role === 'admin' || (tab.id !== 'skills' && tab.id !== 'mcp'));
   const current = pages.find(tab => tab.id === page) ?? categories[0];
   const nav = useRef<HTMLElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
   const previous = useRef<Category | null>(null);
   const pageMotion=useRef<Animation|null>(null);
   React.useLayoutEffect(() => {
     if (content.current) content.current.scrollTop = 0;
     if (page) {
-      heading.current?.focus({ preventScroll: true });
+      focusDialogSurface(content.current);
     } else if (previous.current) {
       nav.current?.querySelector<HTMLButtonElement>(`[data-category="${previous.current}"]`)?.focus();
     }
@@ -495,15 +494,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const backDisabled=busy||Boolean(logoutMode)||Boolean(editorBack?.disabled);
   const backLabel=editorBack?.label??(mobile&&page?'設定に戻る':null);
   React.useLayoutEffect(()=>{
-    if(previousEditor.current!==editorCategory){
-      previousEditor.current=editorCategory;
-      focusBackPending.current=editorCategory!==null;
-    }
-    if(focusBackPending.current&&!backDisabled){
-      focusBackPending.current=false;
-      backRef.current?.focus({preventScroll:true});
-    }
-  },[editorCategory,backDisabled]);
+    // Enter the new view without putting its Back action into an active state.
+    // Never refocus after async loading: the user may be interacting by then.
+    if(editorCategory && previousEditor.current!==editorCategory)
+      focusDialogSurface(content.current);
+    previousEditor.current=editorCategory;
+  },[editorCategory]);
   const backButton=backLabel&&<ScreenBackButton ref={backRef} label={backLabel}
     className={mobile?undefined:'icon-btn'} disabled={backDisabled} onClick={editorBack?editorBack.onBack:()=>selectPage(null)}/>;
   const isAdmin = user.role === 'admin';
@@ -518,13 +514,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {mobile ? (
           <Navbar component="header" className="agy-settings-navbar" centerTitle
             left={backButton}
-            title={page ? <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3> : <h2>設定</h2>}
+            title={page ? <h3 id="settings-current">{current.label}</h3> : <h2>設定</h2>}
             right={<Button type="button" clear rounded aria-label="閉じる" onClick={closeSettings}
               disabled={Boolean(logoutMode)}><CloseIcon size={19} /></Button>}
           />
         ) : <header className="settings-head">
           <h2>設定</h2>
-          <div className="settings-detail-heading">{backButton}<h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3></div>
+          <div className="settings-detail-heading">{backButton}<h3 id="settings-current">{current.label}</h3></div>
           <V87ChatKit.Action className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={closeSettings}
             disabled={Boolean(logoutMode)}><CloseIcon size={19} /></V87ChatKit.Action>
         </header>}

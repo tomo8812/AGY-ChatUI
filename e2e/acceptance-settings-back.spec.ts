@@ -49,7 +49,7 @@ for(const theme of ['light','dark'] as const){
       const newSkill=modal.getByRole('button',{name:'新規スキルを作成',exact:true});
       await newSkill.click();
       const back=await assertBack(modal,'一覧に戻る');
-      await expect(back).toBeFocused();
+      await expect(modal.locator('[data-dialog-surface]')).toBeFocused();
       await modal.getByLabel('説明（必須）').fill('一時入力');
       await modal.screenshot({path:testInfo.outputPath('skill-editor-'+theme+'.png')});
       await back.click();
@@ -69,7 +69,7 @@ for(const theme of ['light','dark'] as const){
       const importButton=modal.getByRole('button',{name:'JSON 取込',exact:true});
       await importButton.click();
       await assertBack(modal,'一覧に戻る');
-      await expect(back).toBeFocused();
+      await expect(modal.locator('[data-dialog-surface]')).toBeFocused();
       const json=modal.getByLabel('JSON 設定',{exact:true});
       await json.fill('{"temporary":"draft"}');
       await modal.screenshot({path:testInfo.outputPath('mcp-editor-'+theme+'.png')});

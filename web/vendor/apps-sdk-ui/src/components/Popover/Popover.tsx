@@ -293,6 +293,8 @@ export type PopoverContentProps = {
    * @default true
    */
   autoFocus?: boolean
+  /** A declarative, nonmodal preview does not own keyboard focus or Escape. */
+  passive?: boolean
 }
 
 const ContentImpl = ({
@@ -309,6 +311,7 @@ const ContentImpl = ({
   translucent,
   className,
   autoFocus = true,
+  passive = false,
 }: PopoverContentProps) => {
   const { showOnHover, shake, contentRef } = usePopoverContext()
 
@@ -340,7 +343,7 @@ const ContentImpl = ({
   useEffect(() => {
     const contentElement = contentRef.current
 
-    if (!contentElement || !autoFocus) {
+    if (!contentElement || !autoFocus || passive) {
       return
     }
 
@@ -355,7 +358,7 @@ const ContentImpl = ({
     if (!showOnHover) {
       contentElement.focus({ preventScroll: true })
     }
-  }, [contentRef, showOnHover, autoFocus])
+  }, [contentRef, showOnHover, autoFocus, passive])
 
   return (
     <RadixPopover.Content
@@ -368,7 +371,7 @@ const ContentImpl = ({
         "popover-min-width": minWidth,
         "popover-max-width": maxWidth,
       })}
-      onCloseAutoFocus={showOnHover ? preventDefaultHandler : undefined}
+      onCloseAutoFocus={showOnHover || passive ? preventDefaultHandler : undefined}
       // data-surface={surface}
       data-animate={shake ? "shake" : undefined}
       data-translucent={translucent ? "true" : undefined}
@@ -492,7 +495,7 @@ const Content = (props: PopoverContentProps) => {
   const { open, showOnHover, setOpen } = usePopoverContext()
   const portalHost = useContext(PortalHost)
 
-  useEscCloseStack(open, () => {
+  useEscCloseStack(open && !props.passive, () => {
     setOpen(false)
   })
 

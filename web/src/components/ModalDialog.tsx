@@ -1,3 +1,4 @@
+import { showAppModal } from '../utils/showAppModal';
 import { useLayoutEffect, useRef, useImperativeHandle, type Ref, type HTMLAttributes, type ReactNode } from 'react';
 import { Sheet } from '../v87/chat.jsx';
 import { useMobileLayout } from './mobile/MobileKonsta';
@@ -17,7 +18,7 @@ export function DialogSheet({ className, mobileClassName, children }: {
   className: string; mobileClassName: string; children: ReactNode;
 }) {
   return (
-    <Sheet component={SheetFrame} data-desktop-class={className} className={`${className} ${mobileClassName}`}>
+    <Sheet component={SheetFrame} data-dialog-surface="" tabIndex={-1} data-desktop-class={className} className={`${className} ${mobileClassName}`}>
       {children}
     </Sheet>
   );
@@ -39,7 +40,7 @@ export function ModalDialog({ ref:handle, viewer=false, beforeClose, label, size
 
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    dialog.showModal();
+    showAppModal(dialog);
     return () => dialog.close();
   }, []);
   const motion=useViewerDialogPresentation({dialog:ref,enabled:viewer,beforeClose,onClose});

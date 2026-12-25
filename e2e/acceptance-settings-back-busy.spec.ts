@@ -37,7 +37,7 @@ test('the single settings back action waits for a real catalog detail request an
     await expect(search).not.toBeVisible();
     release();
     await expect(back).toBeEnabled();
-    await expect(back).toBeFocused();
+    await expect(back).not.toBeFocused();
     await expect(modal.getByLabel('説明（必須）')).toHaveValue('Navigation fixture');
     await back.click();
     await expect(row).toBeFocused();

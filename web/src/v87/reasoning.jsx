@@ -114,7 +114,7 @@ function SettingsSheet({
 }) {
   const locked = disabled || !!pending;
   return (
-    <DraggablePopupSheet onDismiss={dismiss} title={
+    <DraggablePopupSheet view="settings" onDismiss={dismiss} title={
         <Button
           className="reasoning-title"
           variant="ghost"
@@ -188,8 +188,7 @@ function PickerDialog({
   return (
     <PopupDialog id={id} trigger={trigger} view={sheet?"settings":"slider"}
       label={sheet?"詳細設定":"思考レベル"} scopeLabel={scopeLabel}
-      onCancel={goBack} onDismiss={dismiss}
-      focusSelector={sheet?".reasoning-title":'[role="slider"]'}>
+      onCancel={goBack} onDismiss={dismiss}>
           {sheet ? (
             <SettingsSheet
               key="settings"
@@ -206,7 +205,7 @@ function PickerDialog({
           ) : (
             <motion.div
               key="slider"
-              className="reasoning-panel"
+              className="reasoning-panel" data-dialog-surface="" tabIndex={-1} data-popup-view="slider"
               initial={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: reduced ? 1 : 0.96 }}

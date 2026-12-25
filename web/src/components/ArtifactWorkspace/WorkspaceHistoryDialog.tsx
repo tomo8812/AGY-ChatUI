@@ -62,7 +62,7 @@ export function WorkspaceHistoryDialog({open,trigger,artifact,revisions,selected
   },[open,selected?.revision]);
   return createPortal(<AnimatePresence>
     {open&&<PopupDialog key={id} id={id} trigger={trigger} view="history" label="バージョン履歴" scopeLabel={artifact.filename}
-      onCancel={onClose} onDismiss={onClose} dismissDisabled={busy} focusSelector=".reasoning-title">
+      onCancel={onClose} onDismiss={onClose} dismissDisabled={busy}>
       <DraggablePopupSheet onDismiss={onClose} dismissDisabled={busy} className="workspace-history-sheet" title={
         <Button className="reasoning-title" variant="ghost" color="primary" size="2xl" disabled={busy} aria-label="履歴を閉じる" onClick={onClose}>バージョン履歴<ChevronRightMd aria-hidden/></Button>
       }>

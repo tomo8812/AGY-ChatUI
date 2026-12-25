@@ -10,7 +10,6 @@ import React, {
   use,
   useCallback,
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -19,7 +18,7 @@ import React, {
 } from "react"
 import { useEscCloseStack } from "../../hooks/useEscCloseStack"
 import { useLatestValue } from "../../hooks/useLatestValue"
-import { preventDefaultHandler, toCssVariables, waitForAnimationFrame } from "../../lib/helpers"
+import { preventDefaultHandler, toCssVariables } from "../../lib/helpers"
 import { Check, Info, Search } from "../Icon"
 import { Input } from "../Input"
 import { SelectControl, type SelectControlProps } from "../SelectControl"
@@ -817,10 +816,8 @@ const CustomSelectMenu = ({ onOpenChange }: CustomSelectMenuProps) => {
   const listRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const [searchTerm, setSearchTerm] = useState("")
-  const [highlightedValue, setHighlightedValue] = useState<string>(() => {
-    const selectedValue = multiple ? value[0] : value
-    return (selectedValue || getFirstValidOption(options)?.value) ?? ""
-  })
+  // A saved value is checked, not hovered or keyboard-highlighted.
+  const [highlightedValue, setHighlightedValue] = useState("")
   const typeahead = useMemo(() => createTypeahead(), [])
   const internalListId = useId()
   const listId = `select-list-${internalListId}`
@@ -836,9 +833,6 @@ const CustomSelectMenu = ({ onOpenChange }: CustomSelectMenuProps) => {
     [options, literalSearchTerm, searchPredicateRef],
   )
   const firstOption = useMemo(() => getFirstValidOption(filteredOptions), [filteredOptions])
-
-  // Regrettable requirement for running an effect *after* mount
-  const isMountStableRef = useRef<boolean>(false)
 
   const handleKeyDown = (evt: React.KeyboardEvent) => {
     const key = evt.key
@@ -862,6 +856,7 @@ const CustomSelectMenu = ({ onOpenChange }: CustomSelectMenuProps) => {
       })
 
       // Find the current highlighted option
+      if (!highlightedValue) return
       const selectedOption = findOptionByValue(highlightedValue, menuElement)
       selectedOption?.dispatchEvent(pointerUpEvent)
     }
@@ -886,7 +881,7 @@ const CustomSelectMenu = ({ onOpenChange }: CustomSelectMenuProps) => {
 
       // If value isn't set, or the selected node wasn't found in the DOM,
       // attempt to move focus to the first valid option.
-      const firstValidOption = getFirstValidOption(options)
+      const firstValidOption = getFirstValidOption(filteredOptions)
 
       if (firstValidOption) {
         const firstValidOptionElement = findOptionByValue(firstValidOption.value, menuElement)
@@ -1013,55 +1008,21 @@ const CustomSelectMenu = ({ onOpenChange }: CustomSelectMenuProps) => {
     [listId, highlightedValue, setHighlightedValue, searchTerm, setSearchTerm],
   )
 
-  // On mount behavior
-  useEffect(() => {
-    // Ensure initial highlighted option is in view
-    // NOTE: Allowing for a render frame ensures content is positioned correctly before scrolling it into view.
-    waitForAnimationFrame(() => {
-      if (!menuRef.current) {
-        return
-      }
-
-      // Ensure the highlighted option is in view
-      const currentOption = findOptionByValue(highlightedValue, menuRef.current)
-      // Scroll the selected item into view, and its bottom edge.
-      currentOption?.scrollIntoView({ block: "center" })
-    })
-
-    // Send initial focus to the menu container or search input, to capture key events
-    const autoFocusTarget = searchInputRef.current || menuRef.current
-    autoFocusTarget?.focus({ preventScroll: true })
-
-    // Required for <StrictMode>, because we need to unset this token
-    // when the hooks are re-run. It's an imperative effect that we need to manage.
-    return () => {
-      isMountStableRef.current = false
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Intentionally an onMount effect
+  // Capture navigation keys without opening a soft keyboard or choosing a row.
+  // Tab or a direct click still enters the optional search field.
+  useLayoutEffect(() => {
+    menuRef.current?.focus({ preventScroll: true })
   }, [])
 
-  // On search behavior
+  const previousQuery = useRef(searchTerm)
   useLayoutEffect(() => {
-    // This effect will run on mount, but we want to skip it.
-    // The on mount effect is responsible for handling mount behavior,
-    // but this effect is specifically responsible for handling search changes
-    if (!isMountStableRef.current) {
-      isMountStableRef.current = true
-      return
-    }
-
-    // Impossible while mounted, list ref will exist
-    if (!listRef.current) {
-      return
-    }
-
-    // Reset scroll position to the top
-    listRef.current.scrollTop = 0
-
-    // Highlight first item in the list
-    const maybeFirstOption = getFirstValidOption(filteredOptions)
-    if (maybeFirstOption) setHighlightedValue(maybeFirstOption.value)
-  }, [filteredOptions])
+    if (previousQuery.current === searchTerm) return
+    previousQuery.current = searchTerm
+    if (listRef.current) listRef.current.scrollTop = 0
+    // A deliberate query can be accepted with Enter. Merely opening the
+    // menu (or refreshing its options) doesn't nominate a new value.
+    setHighlightedValue(literalSearchTerm ? firstOption?.value ?? "" : "")
+  }, [searchTerm, literalSearchTerm, firstOption])
 
   return (
     <CustomSelectMenuContext value={store}>

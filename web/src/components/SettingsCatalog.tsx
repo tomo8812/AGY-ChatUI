@@ -1,3 +1,4 @@
+import {focusDialogSurface} from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
 import React, { useCallback, useLayoutEffect, useRef } from 'react';
 import { SearchIcon } from './Icons';
@@ -48,7 +49,7 @@ export function SettingsCatalog({
       if (!editing && active) {
         const node = returnTo.current;
         if (node?.isConnected) node.focus();
-        else container.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+        else focusDialogSurface(container.current);
       }
     }
   }, [editing, active]);
