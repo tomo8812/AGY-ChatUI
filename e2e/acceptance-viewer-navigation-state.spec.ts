@@ -104,15 +104,18 @@ test('continuous PPTX and virtual workbook pages share their active location wit
     await expect(firstGrid).toBeVisible();
     await firstGrid.evaluate(el=>{el.scrollTop=2500;el.scrollLeft=1200});
     await expect.poll(()=>gridPosition(firstGrid)).toEqual({top:2500,left:1200});
-    // A cell in the actually visible range owns selection, not A1 offscreen.
-    const address=await firstGrid.evaluate(el=>{
+    // Native scroll offsets update before the scroll event can commit the
+    // new virtual cell window. Wait for a non-A1 cell at the actual hit
+    // point, then click it through the browser's normal interaction path.
+    const visibleAddress=()=>firstGrid.evaluate(el=>{
       const rect=el.getBoundingClientRect();
       const cell=document.elementFromPoint(rect.left+rect.width*.65,rect.top+rect.height*.45)?.closest<HTMLElement>('[role="gridcell"]');
-      if(!cell||!el.contains(cell))return null;
-      cell.click();return cell.getAttribute('aria-label');
+      return cell&&el.contains(cell)?cell.getAttribute('aria-label'):null;
     });
-    expect(address).toBeTruthy();expect(address).not.toBe('A1');
+    let address:string|null=null;
+    await expect.poll(async()=>{address=await visibleAddress();return address;}).toMatch(/^(?!A1$)[A-Z]+[1-9]\d*$/);
     const selected=firstGrid.getByRole('gridcell',{name:address!,exact:true});
+    await selected.click();
     await expect(selected).toHaveAttribute('aria-selected','true');
     const saved=await gridPosition(firstGrid);
     await revealPage(last);await expect(last.getByRole('grid')).toBeVisible();

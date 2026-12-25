@@ -10,6 +10,8 @@ async function assertBack(modal:Locator,label:string|null){
   await expect(modal.locator('[data-catalog-back],.catalog-back,.settings-previous')).toHaveCount(0);
   await expect(nav).toHaveAttribute('aria-label',label??'閉じる');
   await expect(nav).toBeVisible();
+  // Let the real entrance animation finish before measuring painted bounds.
+  await expect(modal).not.toHaveAttribute('data-viewer-motion','settling');
   const bounds=await nav.evaluate(el=>{
     const b=el.getBoundingClientRect(),i=el.querySelector('svg')!.getBoundingClientRect(),h=el.closest('header')!;
     const r=h.getBoundingClientRect();
