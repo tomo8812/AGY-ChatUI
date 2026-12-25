@@ -172,6 +172,7 @@ export function Graph({
   return (
     <div
       ref={root}
+      data-horizontal-gesture=""
       data-chart-orientation={bars ? (horizontal ? "horizontal" : "vertical") : undefined}
       className={circle ? "oi-chart oi-pie" : "oi-chart"}
       onPointerDown={circle ? selectSector : undefined}

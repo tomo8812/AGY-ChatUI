@@ -1,13 +1,15 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
-async function swipe(target: Locator, from: [number, number], to: [number, number], options: {cancel?: boolean; pinch?: boolean} = {}) {
+async function swipe(target: Locator, from: [number, number], to: [number, number], options: {cancel?: boolean; pinch?: boolean; actual?: boolean; completionClick?: boolean} = {}) {
   return target.evaluate((element, {from, to, options}) => {
-    const touch = (identifier: number, x: number, y: number) => ({identifier, target: element, clientX: x, clientY: y});
+    const target=options.actual?document.elementFromPoint(...from):element;
+    if(!target||!element.contains(target))throw Error('Swipe start does not hit the expected surface');
+    const touch = (identifier: number, x: number, y: number) => ({identifier, target, clientX: x, clientY: y});
     const emit = (type: string, touches: ReturnType<typeof touch>[], changedTouches: ReturnType<typeof touch>[]) => {
       const event = new Event(type, {bubbles: true, cancelable: true});
       Object.defineProperties(event, {touches: {value: touches}, changedTouches: {value: changedTouches}});
-      element.dispatchEvent(event);
+      target.dispatchEvent(event);
       return event.defaultPrevented;
     };
     const start = touch(1, ...from), middle = touch(1,(from[0]+to[0])/2,(from[1]+to[1])/2), end = touch(1,...to);
@@ -15,7 +17,13 @@ async function swipe(target: Locator, from: [number, number], to: [number, numbe
     if (options.pinch) emit('touchstart',[start,touch(2,start.clientX+30,start.clientY)],[touch(2,start.clientX+30,start.clientY)]);
     emit('touchmove',[middle],[middle]);
     if (options.cancel) emit('touchcancel',[],[middle]);
-    return emit('touchend',[],[end]);
+    const owned=emit('touchend',[],[end]);
+    if(options.completionClick){
+      const click=new MouseEvent('click',{bubbles:true,cancelable:true,detail:1});
+      target.dispatchEvent(click);
+      if(!click.defaultPrevented)throw Error('A completed drag must suppress the original tap');
+    }
+    return owned;
   }, {from,to,options});
 }
 
@@ -76,6 +84,7 @@ function expectTrace(trace:Awaited<ReturnType<typeof dragTrace>>,from:number,tar
 }
 
 test('mobile history swipe opens and closes without stealing other gestures', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
   const server = await createTestServer({ installDocRuntime:'off' });
   try {
     const username='sidebar_swipe';
@@ -84,7 +93,7 @@ test('mobile history swipe opens and closes without stealing other gestures', as
     expect(created.status).toBe(201);
     const chatId=created.data.chat.id,now=Date.now();
     server.ctx.db.createMessage({
-      id:'swipe-answer',chatId,userId,clientMessageId:null,role:'assistant',contentText:'Swipe transcript\n\n<col><define name="$n" value="3"/><slider :value="$n" min="0" max="10" step="1" label="Level"/></col>',
+      id:'swipe-answer',chatId,userId,clientMessageId:null,role:'assistant',contentText:'Swipe transcript\n\n<col><text>Static answer content</text><define name="$n" value="3"/><slider :value="$n" min="0" max="10" step="1" label="Level"/></col>\n\n```text\n'+ 'long horizontal code '.repeat(30)+'\n```',
       thoughtsText:'',toolCalls:[],attachments:[],artifactIds:[],status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now,
     });
     await page.goto(server.baseUrl+'/?chatId='+chatId);
@@ -112,6 +121,84 @@ test('mobile history swipe opens and closes without stealing other gestures', as
     expect(await swipe(slider,[42,160],[160,160])).toBe(false);
     await expect(drawer).not.toHaveClass(/\bopen\b/);
     await expect(drawer).not.toHaveAttribute('data-sidebar-swipe',/./);
+    // Horizontal ownership follows the actual touched element rather than
+    // the old 96px edge strip or an entire rich answer wrapper.
+    const plain=page.getByText('Swipe transcript',{exact:true});
+    const staticAnswer=page.getByText('Static answer content',{exact:true});
+    await expect(staticAnswer).toBeVisible();
+    const code=page.locator('.code-pre').first();
+    await expect(code).toBeVisible();
+    expect(await code.evaluate(el=>el.scrollWidth>el.clientWidth+1)).toBe(true);
+    expect(await swipe(code,[150,250],[280,250])).toBe(false);
+    await plain.evaluate(el=>{
+      const range=document.createRange();range.selectNodeContents(el);
+      const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);
+    });
+    expect(await swipe(scroll,[150,160],[280,160])).toBe(false);
+    await page.evaluate(()=>getSelection()?.removeAllRanges());
+    const settled=async(open:boolean)=>{
+      if(open)await expect(drawer).toHaveClass(/\bopen\b/);
+      else await expect(drawer).not.toHaveClass(/\bopen\b/);
+      await expect(drawer).not.toHaveAttribute('data-sidebar-swipe',/./);
+      if(!open)await expect(page.locator('.sidebar-backdrop')).toBeHidden();
+    };
+    const openingY=async()=>{
+      const r=await plain.boundingBox();
+      if(!r)throw Error('No ordinary chat content');
+      return Math.round(r.y+r.height/2);
+    };
+    const openFrom=async(x:number,end:number)=>{
+      const y=await openingY();
+      expect(await swipe(scroll,[x,y],[end,y],{actual:true})).toBe(true);await settled(true);
+    };
+    const closeFrom=async(x:number,end:number,backdrop=false)=>{
+      const surface=backdrop?page.locator('.sidebar-backdrop'):drawer;
+      const bounds=await drawer.boundingBox();
+      if(!bounds)throw Error('No drawer');
+      const y=Math.round(bounds.y+bounds.height*.65);
+      expect(await swipe(surface,[x,y],[end,y],{actual:true})).toBe(true);await settled(false);
+    };
+    // Static text inside a rich answer is swipeable; the real range control
+    // above and a genuinely horizontally scrollable code block are not.
+    const staticBounds=(await staticAnswer.boundingBox())!;
+    const staticX=Math.round(staticBounds.x+Math.min(staticBounds.width/2,90));
+    const staticY=Math.round(staticBounds.y+staticBounds.height/2);
+    expect(await swipe(staticAnswer,[staticX,staticY],[staticX+120,staticY],{actual:true})).toBe(true);
+    await settled(true);await closeFrom(230,90);
+    for(const width of [320,390,430]){
+      await page.setViewportSize({width,height:844});
+      await expect.poll(()=>page.evaluate(()=>innerWidth)).toBe(width);
+      const y=await openingY();
+      expect(await swipe(scroll,[8,y],[130,y],{actual:true})).toBe(false);
+      expect(await swipe(scroll,[width-8,y],[width+70,y],{actual:true})).toBe(false);
+      expect(await swipe(scroll,[Math.round(width*.5),y],[Math.round(width*.52),y+125],{actual:true})).toBe(false);
+      expect(await swipe(scroll,[Math.round(width*.5),y],[width-3,y],{pinch:true,actual:true})).toBe(false);
+      for(const fraction of [.33,.50,.68]){
+        const x=Math.round(width*fraction);
+        await openFrom(x,width-3);
+        const drawerWidth=(await drawer.boundingBox())!.width;
+        if(fraction===.50)await closeFrom(Math.round((drawerWidth+width-24)/2),Math.round(width*.43),true);
+        else await closeFrom(Math.round(drawerWidth*.78),Math.round(drawerWidth*.25));
+      }
+    }
+    await page.setViewportSize({width:390,height:844});
+    const centerY=await openingY();
+    const composer=page.locator('.composer-box');
+    expect(await swipe(composer,[150,700],[280,700])).toBe(false);
+    await page.getByRole('button',{name:'追加',exact:true}).click();
+    await expect(page.locator('#composer-add-menu')).toBeVisible();
+    expect(await swipe(scroll,[150,centerY],[280,centerY],{actual:true})).toBe(false);
+    await settled(false);
+    await page.mouse.click(150,centerY);
+    await expect(page.locator('#composer-add-menu')).toBeHidden();
+    // A tap-only response action has no horizontal input of its own. Starting
+    // there must open history without activating the action on the end click.
+    const copy=page.getByRole('button',{name:'回答をコピー',exact:true});
+    await copy.scrollIntoViewIfNeeded();
+    const action=(await copy.boundingBox())!;
+    const actionX=Math.round(action.x+action.width/2),actionY=Math.round(action.y+action.height/2);
+    expect(await swipe(copy,[actionX,actionY],[actionX+130,actionY],{actual:true,completionClick:true})).toBe(true);
+    await settled(true);await closeFrom(230,90);
     // Slow intentional drag (>650ms) follows each touch and can reverse
     // direction before committing. A short held drag and cancellation return.
     expectTrace(await dragTrace(scroll,42,[62,100,165,120,210,290],750),42,true);

@@ -150,6 +150,7 @@ function FlashDeck({ items }) {
       </div>
       <div
         className="oi-track"
+        data-horizontal-gesture=""
         role="region"
         aria-label="フラッシュカード"
         onKeyDown={(e) => {

@@ -2,7 +2,6 @@ import {useLayoutEffect,useRef,type RefObject} from 'react';
 import {flushSync} from 'react-dom';
 
 const OS_EDGE=24;
-const OPEN_EDGE=96;
 const HORIZONTAL_RATIO=1.6;
 const INTENT_SLOP=12;
 const TRAVEL_FRACTION=.30;
@@ -11,18 +10,30 @@ const FLICK_VELOCITY=.45;
 const FLICK_MAX_PAUSE=120;
 const SETTLE_MS=220;
 
-const controls='input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="slider"], a, button';
-const embedded='[data-native-openui], [data-rich-inline], .agy-openui-surface, pre, canvas, video, svg, iframe, .md-table-scroll, .composer-box';
+// Text-entry and native media controls have their own selection/scrub
+// gestures. Tap-only buttons, links, static images and answer components
+// do not: they may start a swipe, but still receive undragged taps.
+const horizontalControls='input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="slider"], [role="scrollbar"], [role="combobox"], [draggable="true"], [data-horizontal-gesture], video, audio, iframe, .composer-box';
 const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(max,value));
 
 function hasBlockingOverlay(){
-  return Array.from(document.querySelectorAll('dialog[open], [role="dialog"]'))
-    .some(element=>element.getClientRects().length>0);
+  return Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [role="menu"], [role="listbox"]'))
+    .some(element=>element.getClientRects().length>0&&getComputedStyle(element).visibility!=='hidden'
+      &&!element.closest('[hidden], [aria-hidden="true"], [inert]'));
 }
 
-function horizontalScroller(target:Element,boundary:Element){
-  for(let node:Element|null=target;node&&node!==boundary;node=node.parentElement)
-    if(node.scrollWidth>node.clientWidth+1&&/auto|scroll|overlay/.test(getComputedStyle(node).overflowX))return true;
+function ownsHorizontalInput(target:Element,boundary:Element){
+  for(let node:Element|null=target;node;node=node.parentElement){
+    if(node.matches(horizontalControls))return true;
+    const style=getComputedStyle(node);
+    // Detect actual scrollable descendants rather than banning every table,
+    // code block or rich component, including ones with no horizontal range.
+    if(node.scrollWidth>node.clientWidth+1&&/auto|scroll|overlay/.test(style.overflowX))return true;
+    // Native or app-defined horizontal/pointer gesture ownership. Generic
+    // auto/manipulation and vertical-only pan do not reserve a horizontal drag.
+    if(/(?:^|\s)(?:none|pan-x|pan-left|pan-right)(?:\s|$)/.test(style.touchAction??''))return true;
+    if(node===boundary)break;
+  }
   return false;
 }
 
@@ -128,10 +139,11 @@ export function useSidebarSwipe(mobile:boolean,open:boolean,scope:string,refs:Dr
       // Do not compete with Safari's own back/forward swipe.
       if(touch.clientX<OS_EDGE||touch.clientX>window.innerWidth-OS_EDGE)return;
       const boundary=target.closest(startedOpen?'.sidebar.open, .sidebar-backdrop':'.main-pane');
-      if(!boundary||(!startedOpen&&touch.clientX>OPEN_EDGE))return;
-      if(target.closest(embedded)||horizontalScroller(target,boundary))return;
-      const control=target.closest(controls);
-      if(control&&!(startedOpen&&control.closest('.mobile-sidebar-row')))return;
+      // Any ordinary chat surface may start a rightward history gesture,
+      // not just a fixed-width strip. The OS edges, actual interactive
+      // controls and active menus retain their own gesture ownership.
+      if(!boundary)return;
+      if(ownsHorizontalInput(target,boundary))return;
       gesture={id:touch.identifier,x:touch.clientX,y:touch.clientY,target,startedOpen,claimed:false,
         width:0,initialOffset:0,lastX:touch.clientX,lastTime:performance.now(),velocity:0};
     };
