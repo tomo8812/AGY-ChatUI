@@ -547,3 +547,69 @@ test('HTML viewport zoom has no recursive layout growth; SVG fit shares the full
     })).toBeLessThanOrEqual(2);
   }finally{await app.cleanup()}
 });
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`PDF toolbar paints its labels and remains interactive (${theme})`, async ({page}) => {
+    const app = await setup([['viewer.pdf', buildSyntheticPdf([{width:600,height:800},{width:600,height:800}])]]);
+    try {
+      await app.api.request('PATCH','/api/preferences',{theme,hapticFeedback:true,notifyOnResponse:false});
+      await enter(page, app.baseUrl, true);
+      const viewer = await open(page, 'viewer.pdf');
+      const navigation = viewer.getByRole('button',{name:'ナビゲーション',exact:true});
+      await expect(viewer.locator('.pdf-page-indicator')).toHaveText('1 / 2');
+      await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+      // DOM visibility alone cannot detect glyphs covered by the button's own surface.
+      // With every other pixel held constant, hiding only the text ink must change the image.
+      for (const name of ['前','次','ナビゲーション']) {
+        const button = viewer.locator('.pdf-viewer-toolbar').getByRole('button',{name,exact:true});
+        const ink = await button.screenshot({animations:'disabled'});
+        const withoutInk = await button.screenshot({animations:'disabled',style:'.pdf-viewer-toolbar button, .pdf-viewer-toolbar button * {-webkit-text-fill-color:transparent !important;}'});
+        expect(ink.equals(withoutInk), name+' must paint visible label text').toBe(false);
+      }
+      await navigation.click();
+      await expect(navigation).toHaveAttribute('aria-expanded','true');
+      await navigation.click();
+      await viewer.getByRole('button',{name:'次',exact:true}).click();
+      await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+      await viewer.getByRole('button',{name:'前',exact:true}).click();
+      await expect(viewer.locator('.pdf-page-indicator')).toHaveText('1 / 2');
+    } finally { await app.cleanup(); }
+  });
+}
+
+for (const legacy of [false, true]) {
+  test(`PDF without positional editing keeps its normal chat composer and draft (${legacy ? 'unversioned' : 'versioned'})`, async ({page}) => {
+    const app = await setup([['no-pin.pdf',buildSyntheticPdf([{width:600,height:800}])]]);
+    try {
+      // Same capability contract as the deployed demonstration's PDFs.
+      await page.route('**/api/files/*/capabilities',route=>route.fulfill({json:{
+        format:'pdf',directEditUiSupported:false,targetPinSupported:false,operations:[]
+      }}));
+      // Simulate opening an older REST record without a newer v1 WebSocket
+      // replay replacing it. The versioned case exercises the live socket.
+      if (legacy) await page.routeWebSocket('**/api/ws*',()=>{});
+      if (legacy) await page.route('**/api/chats/'+app.chatId,async route=>{
+        const response = await route.fetch();
+        const detail = await response.json();
+        for (const artifact of detail.artifacts) delete artifact.revision;
+        await route.fulfill({response,json:detail});
+      });
+      await enter(page,app.baseUrl,true);
+      const viewer = await open(page,'no-pin.pdf');
+      await expect(viewer.locator('.pdf-page-indicator')).toHaveText('1 / 1');
+      const composer = viewer.getByRole('textbox',{name:'依頼内容'});
+      await expect(composer).toBeVisible();
+      await expect(viewer.getByRole('button',{name:'位置指定'})).toHaveCount(0);
+      await composer.fill('このPDFの要点は？');
+      const surface = viewer.locator('.pdf-page-slot').first();
+      await surface.click({position:{x:40,y:40}});
+      await expect(composer).toBeHidden();
+      await expect(viewer.getByRole('button',{name:'ナビゲーション',exact:true})).toBeVisible();
+      await surface.click({position:{x:40,y:40}});
+      await expect(composer).toHaveValue('このPDFの要点は？');
+      await viewer.getByRole('button',{name:'下書きへ',exact:true}).click();
+      await expect(viewer).toHaveCount(0);
+      await expect(page.locator('.chat-view textarea').first()).toHaveValue(`【no-pin.pdf${legacy ? '' : ' / v1'}】 このPDFの要点は？`);
+    } finally { await app.cleanup(); }
+  });
+}

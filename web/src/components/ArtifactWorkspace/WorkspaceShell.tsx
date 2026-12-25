@@ -373,12 +373,16 @@ function WorkspaceShellInner({
       (!selectorCapabilities.length ||
         selectorCapabilities.some((item) => item.scope === 'mcp_and_ui' && item.availability === 'supported'))
   );
+  // General requests use the current chat's draft bridge, not the file's
+  // positional-edit capability. Never offer a draft route into another chat.
+  const canRequest = canPin || Boolean(onGeneralDraft && artifact.chatId && artifact.chatId === activeChatId);
+
   // Reserve only a scroll tail for documents / enlarged media so the last
   // content can be brought above the real composer. This never changes the
   // viewer's viewport, image fit, or the size of its content stage.
   useLayoutEffect(() => {
     const body = bodyRef.current, dock = requestDockRef.current;
-    if (!body || !dock || inspector || !canPin || requestDockHidden) return;
+    if (!body || !dock || inspector || !canRequest || requestDockHidden) return;
     const measure = () => body.style.setProperty('--workspace-request-cover', `${dock.offsetHeight}px`);
     measure();
     const observer = new ResizeObserver(measure);
@@ -387,7 +391,7 @@ function WorkspaceShellInner({
       observer.disconnect();
       body.style.removeProperty('--workspace-request-cover');
     };
-  }, [canPin, inspector, requestDockHidden]);
+  }, [canRequest, inspector, requestDockHidden]);
   const changed = Boolean(draft && draft.baseRevision !== artifact.revision);
 
   const beforeViewerClose = () => {
@@ -924,7 +928,7 @@ function WorkspaceShellInner({
               const tap=canvasTap.current;canvasTap.current=null;
               const selection=window.getSelection();
               const selectedHere=!!selection?.toString()&&[selection.anchorNode,selection.focusNode].some(node=>node&&event.currentTarget.contains(node));
-              if(!tap?.valid||event.detail===0||mode!=='view'||!canPin||inspector||selectedHere)return;
+              if(!tap?.valid||event.detail===0||mode!=='view'||!canRequest||inspector||selectedHere)return;
               if(event.target instanceof Element&&event.target.closest('button,a,input,textarea,select,label,[role="button"],[contenteditable],.cm-editor,video,audio,.viewer-controls-top,.viewer-controls-bottom,.workspace-toolbar,.pdf-viewer-toolbar'))return;
               setRequestDockHidden(hidden=>!hidden);
             }}>
@@ -1155,9 +1159,9 @@ function WorkspaceShellInner({
           )}
         </div>
 
-        {canPin && <div ref={requestDockRef} className="request-dock" hidden={!!inspector||requestDockHidden}>
+        {canRequest && <div ref={requestDockRef} className="request-dock" hidden={!!inspector||requestDockHidden}>
                 <EditRequestPanel
-                  positionControl={<Button type="button" size="md" pill variant="solid"
+                  positionControl={canPin && <Button type="button" size="md" pill variant="solid"
                     color={mode==='pin'?'primary':'secondary'} aria-pressed={mode==='pin'}
                     onClick={()=>{clearTarget();setMode(mode==='pin'?'view':'pin')}}>{mode==='pin'?'指定を終了':'位置指定'}</Button>}
                   artifact={artifact}

@@ -55,7 +55,10 @@ body :is(.sidebar-section-head, .chat-group-label, .chat-item-proj,
 }
 
 /* Keep native focus, scrolling and the composer grid on both layouts. */
-body .chat-action > .Button_ButtonInner {
+/* Only transparent custom controls flatten their children into the host layout.
+   Filled and outlined buttons need the SDK's positioned content box so their
+   surface is painted behind, not on top of, the label. */
+body .chat-action[data-variant="ghost"] > .Button_ButtonInner {
   display: contents;
 }
 body .chat-action {

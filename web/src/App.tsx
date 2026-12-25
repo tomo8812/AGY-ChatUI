@@ -3253,7 +3253,7 @@ export const App: React.FC = () => {
                 },
               }:undefined}
               onGeneralDraft={(text,artifact)=>artifact.userId===userIdRef.current&&!!artifact.chatId&&
-                (composerDraftBridge.current?.(artifact.chatId, `【${artifact.filename} / v${artifact.revision}】 ${text}`)??false)}
+                (composerDraftBridge.current?.(artifact.chatId, `【${artifact.filename}${artifact.revision == null ? '' : ` / v${artifact.revision}`}】 ${text}`)??false)}
               artifact={viewerArtifact}
               projects={projects}
               activeChatId={activeChatId}
