@@ -1,5 +1,6 @@
+import {focusDialogSurface} from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
-import { ModalDialog } from './ModalDialog';
+import { ModalDialog, type ModalDialogHandle } from './ModalDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, api, type AgyAgentMode } from '../api/client';
 import type {
@@ -26,14 +27,16 @@ import {
   unsubscribePushOnDevice,
 } from '../utils/notifications';
 import { AgyOnboarding } from './AgyOnboarding';
-import { ChevronIcon, CloseIcon, PlugIcon, SettingsIcon, ShieldIcon, SparklesIcon, TerminalIcon } from './Icons';
+import { ChevronIcon, PlugIcon, SettingsIcon, ShieldIcon, SparklesIcon, TerminalIcon } from './Icons';
 import { SkillsSettings } from './SkillsModal';
 import { McpSettings } from './McpModal';
 import './settings.css';
 import { ToggleSwitch } from './ToggleSwitch';
-import { Action as Button, Group as List, Row as ListItem, Header as Navbar } from '../v87/chat.jsx';
+import { Group as List, Row as ListItem, Header as Navbar } from '../v87/chat.jsx';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import { SettingsAction, SettingsField } from './mobile/SettingsChrome';
+import { ScreenNavigationButton } from './mobile/MobileShell';
+import type { CatalogBack } from './SettingsCatalog';
 
 const AGENT_MODE_OPTIONS: { value: AgyAgentMode; label: string }[] = [
   { value: 'auto', label: 'Auto' },
@@ -446,21 +449,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const selectedAgentMode = AGENT_MODE_OPTIONS.find((option) => option.value === agentMode)?.value;
   const [page, setPage] = useState<Category | null>(null);
   const [openedCatalogs, setOpenedCatalogs] = useState({ skills: false, mcp: false });
+  const [catalogBacks,setCatalogBacks]=useState<{skills:CatalogBack|null;mcp:CatalogBack|null}>({skills:null,mcp:null});
+  const setSkillsBack=React.useCallback((back:CatalogBack|null)=>setCatalogBacks(value=>value.skills===back?value:{...value,skills:back}),[]);
+  const setMcpBack=React.useCallback((back:CatalogBack|null)=>setCatalogBacks(value=>value.mcp===back?value:{...value,mcp:back}),[]);
+  const previousEditor=useRef<Category|null>(null);
   const content = useRef<HTMLElement>(null);
   const pages = categories.filter(tab => user.role === 'admin' || (tab.id !== 'skills' && tab.id !== 'mcp'));
   const current = pages.find(tab => tab.id === page) ?? categories[0];
   const nav = useRef<HTMLElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
   const previous = useRef<Category | null>(null);
+  const pageMotion=useRef<Animation|null>(null);
   React.useLayoutEffect(() => {
     if (content.current) content.current.scrollTop = 0;
-    if (page) {
-      heading.current?.focus({ preventScroll: true });
-    } else if (previous.current) {
-      nav.current?.querySelector<HTMLButtonElement>(`[data-category="${previous.current}"]`)?.focus();
+    if (previous.current !== page) focusDialogSurface(content.current ?? nav.current);
+    if(previous.current!==page){
+      const el=mobile?(page?content.current:nav.current):content.current;
+      pageMotion.current?.cancel();pageMotion.current=null;
+      if(el?.animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+        pageMotion.current=el.animate([{opacity:.25,transform:mobile?`translateX(${page?12:-12}px)`:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:180,easing:'ease-out'});
+      }
     }
     previous.current = page;
-  }, [page]);
+  }, [page,mobile]);
+  React.useLayoutEffect(()=>()=>pageMotion.current?.cancel(),[]);
 
   const selectPage = (next: Category | null) => {
     if (logoutMode || busy) return;
@@ -473,30 +484,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAdminMsg(null);
     setNewPassword('');
   };
+  const editorBack=current.id===page&&(page==='skills'||page==='mcp')?catalogBacks[page]:null;
+  const editorCategory=editorBack?page:null;
+  const backDisabled=busy||Boolean(logoutMode)||Boolean(editorBack?.disabled);
+  const backLabel=editorBack?.label??(mobile&&page?'設定に戻る':null);
+  React.useLayoutEffect(()=>{
+    // Enter the new view without putting its Back action into an active state.
+    // Never refocus after async loading: the user may be interacting by then.
+    if(editorCategory && previousEditor.current!==editorCategory)
+      focusDialogSurface(content.current);
+    previousEditor.current=editorCategory;
+  },[editorCategory]);
+  const goBack=editorBack?editorBack.onBack:()=>selectPage(null);
   const isAdmin = user.role === 'admin';
   const version = appInfo?.version || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0');
   const commit = appInfo?.shortSha || (typeof __APP_COMMIT_SHA__ !== 'undefined' && __APP_COMMIT_SHA__);
 
+  const dialog=useRef<ModalDialogHandle>(null);
+  const closeSettings=()=>dialog.current?.requestClose();
+  const beforeSettingsClose=()=>{
+    if(logoutMode)return false;
+    if(!backLabel)return true;
+    if(!backDisabled)goBack();
+    return false;
+  };
+  const navigationButton=<ScreenNavigationButton kind={backLabel?'back':'close'}
+    label={backLabel??'閉じる'} disabled={backLabel?backDisabled:Boolean(logoutMode)}
+    onClick={closeSettings}/>;
   return (
-    <ModalDialog label="設定" size="settings-window" onClose={() => { if (!logoutMode) onClose(); }}>
+    <ModalDialog ref={dialog} label="設定" size="settings-window" beforeClose={beforeSettingsClose} onClose={onClose}>
       <div className="settings-shell" data-index={page === null}>
         {mobile ? (
           <Navbar component="header" className="agy-settings-navbar" centerTitle
-            left={page ? <Button type="button" clear rounded aria-label="設定に戻る"
-              disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}>
-              <ChevronIcon dir="left" size={19} />
-            </Button> : null}
-            title={page ? <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3> : <h2>設定</h2>}
-            right={<Button type="button" clear rounded aria-label="閉じる" onClick={onClose}
-              disabled={Boolean(logoutMode)}><CloseIcon size={19} /></Button>}
+            title={page ? <h3 id="settings-current">{current.label}</h3> : <h2>設定</h2>}
+            left={navigationButton}
           />
         ) : <header className="settings-head">
-          {page && <V87ChatKit.Action className="icon-btn settings-previous" type="button" aria-label="設定に戻る"
-            disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}><ChevronIcon dir="left" size={19} /></V87ChatKit.Action>}
-          <h2>設定</h2>
-          <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3>
-          <V87ChatKit.Action className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={onClose}
-            disabled={Boolean(logoutMode)}><CloseIcon size={19} /></V87ChatKit.Action>
+          <div className="settings-head-leading">
+          {navigationButton}
+          <h2>設定</h2></div>
+
+          <div className="settings-detail-heading"><h3 id="settings-current">{current.label}</h3></div>
+
         </header>}
         <nav className="settings-nav" aria-label="設定の項目" ref={nav}>
           {mobile ? (
@@ -520,7 +549,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <section className="settings-content" ref={content} aria-labelledby="settings-current">
           {current.id === 'general' && (
             <div className="preference-group">
-              <SettingsField explicit desktopClassName="preference" heading={<label htmlFor="settings-theme">外観</label>}>
+              <SettingsField explicit layout="row" heading={<label htmlFor="settings-theme">外観</label>}>
                 <V87ChatKit.Choice id="settings-theme" className="compact-select" value={preferences.theme}
                   onChange={e => void handlePrefChange({ theme: e.target.value as UserPreferences['theme'] })}>
                   <option value="system">システム</option>
@@ -529,7 +558,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </V87ChatKit.Choice>
               </SettingsField>
               {themeError && <V87ChatKit.Notice className="error-box" role="alert">{themeError}</V87ChatKit.Notice>}
-              <SettingsField explicit desktopClassName="preference" heading={<label htmlFor="agy-agent-mode">エージェントモード</label>}>
+              <SettingsField explicit layout="row" heading={<label htmlFor="agy-agent-mode">エージェントモード</label>}>
                 <V87ChatKit.Choice id="agy-agent-mode" aria-label="Antigravity エージェントモード" className="compact-select"
                   value={selectedAgentMode ?? 'current'} disabled={agentModeLoading || agentModeSaving}
                   onChange={e => void handleAgentModeChange(e.target.value)}>
@@ -571,10 +600,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {isAdmin && openedCatalogs.skills && (
-            <div hidden={current.id !== 'skills'}><SkillsSettings onSkillsChanged={onCatalogChanged} /></div>
+            <div hidden={current.id !== 'skills'}><SkillsSettings active={current.id==='skills'} onBackChange={setSkillsBack} onSkillsChanged={onCatalogChanged} /></div>
           )}
           {isAdmin && openedCatalogs.mcp && (
-            <div hidden={current.id !== 'mcp'}><McpSettings /></div>
+            <div hidden={current.id !== 'mcp'}><McpSettings active={current.id==='mcp'} onBackChange={setMcpBack} /></div>
           )}
 
           {current.id === 'agy' && (

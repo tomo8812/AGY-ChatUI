@@ -54,6 +54,8 @@ export function ShellButton({
   );
 }
 
+export {HeaderIconButton,ScreenNavigationButton,ScreenBackButton} from "../ScreenNavigation";
+
 export function ShellPopoverSurface(props: ComponentProps<'div'>) {
   return <Plain {...props} />;
 }

@@ -105,11 +105,18 @@ test('[P01] a saturated rendition shows a recoverable error while another tab us
     const tab = await context.newPage();
     await tab.goto(url);
     const notes = await openViewer(tab, 'notes.txt');
-    await expect(notes.locator('pre code')).toHaveText('This existing file remains available.');
+    await expect(notes.locator('.workspace-source-text')).toHaveText('This existing file remains available.');
     await notes.getByRole('button', { name: '閉じる', exact: true }).click();
+    // The native modal still makes the chat inert during its close motion.
+    // Wait for the chat to become genuinely interactive before typing.
+    await expect(notes).toBeHidden();
     const prompt = 'Chat continues while presentation preview is busy.';
-    await tab.getByRole('textbox', { name: 'メッセージ', exact: true }).fill(prompt);
-    await tab.getByRole('button', { name: '送信', exact: true }).click();
+    const input=tab.getByRole('textbox', { name: 'メッセージ', exact: true });
+    await input.fill(prompt);
+    await expect(input).toHaveValue(prompt);
+    const send=tab.getByRole('button', { name: '送信', exact: true });
+    await expect(send).toBeEnabled();
+    await send.click();
     await expect(tab.locator('.assistant-markdown').filter({ hasText: prompt })).toBeVisible();
     await expect.poll(() => srv!.ctx.db.listMessages(userId, chatId)
       .find((message) => message.role === 'assistant' && message.contentText.includes(prompt))?.status).toBe('completed');
@@ -127,7 +134,9 @@ test('[P01] a saturated rendition shows a recoverable error while another tab us
     await fallback.getByRole('button', { name: '再試行', exact: true }).click();
     expect((await recovered).headers()['content-type']).toMatch(/^image\/png/);
     await expect(fallback).toBeHidden();
-    await expect(slides.locator('[data-layer-kind="background"]')).toBeVisible();
+    const recoveredPage=slides.locator('.workspace-slide-page').first().getByRole('img',{name:'スライド 1'});
+    await expect(recoveredPage).toBeVisible();
+    await expect.poll(()=>recoveredPage.evaluate((image:HTMLImageElement)=>image.naturalWidth)).toBeGreaterThan(0);
     await expect(tab.locator('.assistant-markdown').filter({ hasText: prompt })).toBeVisible();
   } finally {
     release.resolve();

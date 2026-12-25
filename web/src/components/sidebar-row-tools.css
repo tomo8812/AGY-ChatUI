@@ -4,7 +4,7 @@
    the actual open menu's anchor remain operable, independent of selection. */
 #main-sidebar .sidebar-row-tools[data-menu-open="true"],
 #main-sidebar :is(.chat-item,.project-row):is(:hover,[data-keyboard-active="true"]) > .sidebar-row-tools {display:inline-flex;}
-#main-sidebar .sidebar-row-tools button {color:var(--text-secondary);inline-size:28px;block-size:28px;min-inline-size:28px;padding:0;display:grid;place-items:center;}
+#main-sidebar .sidebar-row-tools button {color:var(--text-secondary);inline-size:var(--app-compact-action-size);block-size:var(--app-compact-action-size);min-inline-size:var(--app-compact-action-size);padding:0;display:grid;place-items:center;}
 #main-sidebar .sidebar-row-tools button:is(:hover,:focus-visible) {background:var(--bg-hover);color:var(--text-primary);}
 #main-sidebar .sidebar-row-tools button[aria-pressed="true"] {color:var(--text-primary);}
 .mobile-row-action-dialog {position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:none;background:transparent;color:inherit;}
@@ -16,4 +16,4 @@
    the panel on both platforms using the visible viewport, not the dialog box. */
 .sidebar-anchored-panel {box-sizing:border-box;position:fixed;width:245px;padding:6px;border:1px solid var(--border);border-radius:20px;background:var(--bg-surface);color:var(--text-primary);box-shadow:0 10px 40px #0002;}
 .sidebar-anchored-panel ul {list-style:none;padding:0;margin:0;}
-.sidebar-anchored-panel button {width:100%;min-height:44px;text-align:start;color:inherit;font:inherit;}
+.sidebar-anchored-panel button {width:100%;min-height:var(--app-action-size);text-align:start;color:inherit;font:inherit;}

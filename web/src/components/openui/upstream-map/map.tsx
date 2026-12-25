@@ -2,7 +2,7 @@
 
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./map.css";
-import {HostFigure} from "../mobile/hostParts";
+import {HostFigure} from "../hostParts";
 import {MapCanvas, type SvgMapCamera} from "../mapCanvas";
 
 import { defineComponent, reactive, useIsStreaming, useStateField } from "@openuidev/react-lang";
@@ -350,7 +350,7 @@ export const MapView = defineComponent({
         >
           {mapError?<div className="agy-openui-map-fallback"><MapCanvas key={group} places={visible} selected={selected}
             onSelect={label=>selection.setValue(label)} route={road.points ?? !!props.route} height={props.height??260} streaming={streaming} expanded={expanded} renderControls={renderControls}/></div>
-            :<><div className="iui-map-surface" ref={surface} />{renderControls()}</>}
+            :<><div className="iui-map-surface" data-horizontal-gesture="" ref={surface} />{renderControls()}</>}
           <RouteDetails route={road} expanded={expanded} category={categories.length > 1 ? filter : null} />
           {expanded && mapResults.showOpenNow && <MapOpenNowFilter active={mapResults.active} setOpenOnly={mapResults.setOpenOnly} disabled={streaming} />}
           {expanded && <ExpandedMapResults places={visible} selected={selected} choose={(label: string) => selection.setValue(label)} disabled={streaming} showAvailability={mapResults.showOpenNow} route={!!props.route} openOnly={mapResults.active} />}

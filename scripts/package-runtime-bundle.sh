@@ -27,6 +27,17 @@ mkdir -p "$stage"/{server,web,scripts,release}
 cp package.json package-lock.json "$stage/"
 cp server/package.json "$stage/server/"
 cp web/package.json "$stage/web/"
+# npm still resolves workspace manifests even for the server-only install.
+# Older deployed commits and minimal updater fixtures do not have these
+# source workspaces. Copy metadata of only those that actually exist.
+for vendor in apps-sdk-ui openui-intelligent-ui openui-react-lang; do
+  source_dir="web/vendor/$vendor"
+  if [[ -f "$source_dir/package.json" ]]; then
+    mkdir -p "$stage/$source_dir"
+    cp "$source_dir"/{package.json,LICENSE} "$stage/$source_dir/"
+  fi
+done
+
 cp scripts/version.mjs "$stage/scripts/"
 cp -R server/dist server/scripts "$stage/server/"
 cp -R web/dist "$stage/web/"

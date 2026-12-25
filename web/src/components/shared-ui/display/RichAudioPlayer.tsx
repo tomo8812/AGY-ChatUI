@@ -1,4 +1,4 @@
-import {V1Action} from '../V1MobileChrome';
+import {V1Action} from '../V1Controls';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import './rich-audio-player.css';
 
@@ -43,10 +43,6 @@ function AudioSource({ src, label }: RichAudioPlayerProps) {
   }, []);
 
   const showFallback = useCallback((text: string) => {
-    const activeCustom = document.activeElement?.closest('.rich-audio-custom');
-    if (activeCustom?.parentElement === mode.current?.closest('.rich-audio-player')) {
-      mode.current?.focus({ preventScroll: true });
-    }
     setNotice(text);
     setNative(true);
     const media = audio.current;

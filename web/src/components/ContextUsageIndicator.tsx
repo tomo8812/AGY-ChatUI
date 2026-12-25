@@ -1,4 +1,5 @@
-import { ShellButton } from './mobile/MobileShell';
+import { releaseOwnedFocus } from '../utils/showAppModal';
+import { HeaderIconButton } from './mobile/MobileShell';
 import { HeaderPopup } from '../v87/chat.jsx';
 import React, { useEffect, useId, useRef, useState } from 'react';
 
@@ -9,8 +10,6 @@ type ContextUsage = { used: number; size: number };
 export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const panelId = useId();
 
   const measured = usage && Number.isFinite(usage.used) && usage.used >= 0
@@ -20,17 +19,16 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
   const counts = measured ? `${tokenFormat.format(measured.used)} / ${tokenFormat.format(measured.size)}` : '— / —';
   const tone = percent >= 90 ? 'danger' : percent >= 70 ? 'warn' : 'normal';
 
+  const close=()=>{ releaseOwnedFocus(anchorRef.current); setOpen(false); };
   useEffect(() => {
     if (!open) return;
-    panelRef.current?.focus({ preventScroll: true });
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !anchorRef.current?.contains(event.target)) setOpen(false);
+      if (event.target instanceof Node && !anchorRef.current?.contains(event.target)) close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
-      setOpen(false);
-      triggerRef.current?.focus({ preventScroll: true });
+      close();
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -46,18 +44,17 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
         setOpen(false);
       }
     }}>
-      <ShellButton
-        ref={triggerRef}
+      <HeaderIconButton
         type="button"
         className={`context-ring-btn is-${tone}`}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => open ? close() : setOpen(true)}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? panelId : undefined}
         aria-label={measured ? `コンテキスト利用量 ${label}` : 'コンテキスト利用量（未計測）'}
       >
         <span className="context-ring-face" aria-hidden="true">
-          <svg width="36" height="36" viewBox="0 0 38 38" aria-hidden="true" focusable="false">
+          <svg data-no-autosize="" width="36" height="36" viewBox="0 0 38 38" aria-hidden="true" focusable="false">
             <circle className="context-ring-track" cx="19" cy="19" r="16.5" fill="none" strokeWidth="2.25" />
             <circle
               className="context-ring-fill"
@@ -76,11 +73,9 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
           </svg>
           <span className="context-ring-value">{label}</span>
         </span>
-      </ShellButton>
-      {open && (
-        <HeaderPopup
+      </HeaderIconButton>
+      <HeaderPopup open={open}
           id={panelId}
-          ref={panelRef}
           className="context-popover"
           role="dialog"
           aria-label="コンテキスト利用量"
@@ -89,7 +84,6 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
         >
           <span id={`${panelId}-count`}>{counts} トークン</span>
         </HeaderPopup>
-      )}
     </div>
   );
 }

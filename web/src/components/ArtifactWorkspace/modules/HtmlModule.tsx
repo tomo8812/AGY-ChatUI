@@ -15,7 +15,7 @@ import { buildArtifactContentUrl, buildArtifactSandboxUrl } from '../../../utils
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
-import { CodeBlock } from '../../MarkdownContent';
+import {HTML_SANDBOX_CONTENT_TAP} from '../../../../../shared/html-sandbox-bridge';
 
 type ViewportPreset = 'full' | 'desktop' | 'mobile';
 
@@ -29,6 +29,7 @@ export function HtmlModule({
   onTarget,
   beginTargetSelection,
   jumpTarget,
+  onContentTap,
 }: WorkspaceModuleProps) {
   const resource = useRevisionResource(artifact, 'html-source', async (signal) => {
     const response = await fetch(buildArtifactContentUrl(artifact), { credentials: 'include', signal });
@@ -38,9 +39,10 @@ export function HtmlModule({
   const sandboxUrl = useMemo(() => buildArtifactSandboxUrl(artifact), [artifact]);
   const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
   const [viewport, setViewport] = useState<ViewportPreset>('full');
-  const [showSource, setShowSource] = useState(false);
   const editorRef = useRef<SourceEditorHandle | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const contentTap=useRef({mode,onContentTap});contentTap.current={mode,onContentTap};
+  const lastContentTap=useRef(-Infinity);
   const scrollStateRef = useRef<{ artifactId: string; scrollX: number; scrollY: number }>({
     artifactId: artifact.id,
     scrollX: 0,
@@ -56,7 +58,17 @@ export function HtmlModule({
       const win = iframeRef.current?.contentWindow;
       if (!win || event.source !== win || !event.data || typeof event.data !== 'object') return;
       const msg = event.data as { type?: string; scrollX?: unknown; scrollY?: unknown };
-      if (msg.type === 'agy-sandbox-scroll') {
+      if(msg.type===HTML_SANDBOX_CONTENT_TAP){
+        // This frame is untrusted and has an opaque origin. Accept only
+        // the current frame's narrow chrome hint, not an arbitrary command.
+        // Real input activation propagates from a frame to its ancestor.
+        if(event.origin!=='null'||Object.keys(event.data).length!==1||contentTap.current.mode!=='view'||
+          document.hidden||navigator.userActivation?.isActive===false)return;
+        const now=performance.now();
+        if(now-lastContentTap.current<120)return;
+        lastContentTap.current=now;
+        contentTap.current.onContentTap?.();
+      } else if (msg.type === 'agy-sandbox-scroll') {
         const scrollX = typeof msg.scrollX === 'number' && Number.isFinite(msg.scrollX) ? msg.scrollX : 0;
         const scrollY = typeof msg.scrollY === 'number' && Number.isFinite(msg.scrollY) ? msg.scrollY : 0;
         scrollStateRef.current = { artifactId: artifact.id, scrollX, scrollY };
@@ -200,17 +212,6 @@ export function HtmlModule({
       <ResponsiveCommandBar
         primary={
           <>
-            {mode === 'view' && (
-              <ShellButton mobileVariant="secondary" mobileSize="small"
-                type="button"
-                className="btn btn-secondary btn-xs"
-                aria-pressed={showSource}
-                onClick={() => setShowSource((v) => !v)}
-              >
-                {showSource ? 'プレビュー表示' : 'ソースを表示'}
-              </ShellButton>
-            )}
-            {(!showSource || mode === 'edit') && (
               <AdaptiveSegments className="workspace-modes" role="group" aria-label="表示幅">
                 <AdaptiveSegment type="button" aria-pressed={viewport === 'full'} onClick={() => setViewport('full')}>
                   全幅
@@ -222,18 +223,17 @@ export function HtmlModule({
                   モバイル幅
                 </AdaptiveSegment>
               </AdaptiveSegments>
-            )}
           </>
         }
       />
     );
 
-  const isSandboxView = mode === 'view' && !showSource;
+  const isSandboxView = mode === 'view';
 
   return (
     <UnifiedViewerZoomShell
       resetKey={`${artifact.id}:html`}
-      controlsTop={controls}
+      controlsTop={mode !== 'view' ? controls : undefined}
       fillViewportHeight={isSandboxView}
     >
       {resource.data !== null && resource.error && (
@@ -252,6 +252,7 @@ export function HtmlModule({
       {isSandboxView ? (
         <iframe
           ref={iframeRef}
+          key={sandboxUrl}
           sandbox="allow-scripts"
           src={sandboxUrl}
           title={artifact.filename}
@@ -260,7 +261,7 @@ export function HtmlModule({
         />
       ) : (
         <div className={`workspace-source${mode === 'edit' ? ' split' : ''}`} style={{ flex: 1, minHeight: 0 }}>
-          {mode !== 'view' && resource.data !== null && (
+          {resource.data !== null && (
             <SourceEditor
               onSelectionChange={pin.selection.invalidate}
               editorRef={editorRef}
@@ -278,11 +279,7 @@ export function HtmlModule({
               }}
             />
           )}
-          {mode === 'view' && showSource ? (
-            <div className="workspace-source-preview">
-              <CodeBlock code={value} language="html" />
-            </div>
-          ) : mode === 'edit' ? (
+          {mode === 'edit' ? (
             <div className="workspace-html-preview-wrap">
               <iframe
                 ref={iframeRef}

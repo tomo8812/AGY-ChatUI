@@ -1,2 +1,1 @@
-import { createContext } from "react";
-export const PortalHost = createContext(null);
+export { PortalHost } from "@openai/apps-sdk-ui/portalHost";

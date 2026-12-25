@@ -1,3 +1,4 @@
+import { showAppModal } from './showAppModal';
 import { isAppleMobileBrowser } from './appleMobileBrowser';
 import { isAgyRasterMime } from './rasterMime';
 // Preserve the current document on touch devices: Safari can send an attachment
@@ -26,26 +27,26 @@ function panel(doc: Document, trigger: HTMLElement, original: Original, ready?: 
   dialog.className = 'agy-image-save';
   dialog.setAttribute('aria-label', '画像を保存');
   Object.assign(dialog.style, {margin:'auto', width:'min(92vw, 28rem)', maxHeight:'84dvh', overflow:'auto', padding:'1rem', border:'1px solid var(--border)', borderRadius:'1rem', color:'var(--text-primary)', background:'var(--bg-surface)'});
+  title.tabIndex = -1; title.dataset.dialogSurface = '';
   title.textContent = original.name; title.style.overflowWrap = 'anywhere'; title.style.fontSize = '1rem';
   status.setAttribute('role','status'); status.textContent = '画像を準備中…';
   img.alt = original.name; img.hidden = true;
   Object.assign(img.style, {maxWidth:'100%', maxHeight:'50dvh', objectFit:'contain', WebkitTouchCallout:'default', userSelect:'auto'});
   share.type = close.type = 'button'; share.className = 'btn btn-primary'; close.className = 'btn btn-secondary';
-  share.textContent = '共有・保存'; share.hidden = true; share.style.display = 'none'; close.textContent = '閉じる'; close.autofocus = true;
-  controls.style.cssText = 'display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap';
-  controls.append(share, close); dialog.append(title, img, status, controls);
+  share.textContent = '共有・保存'; share.hidden = true; share.style.display = 'none'; close.textContent = '閉じる';
+  controls.style.cssText = 'display:flex;gap:.5rem;justify-content:space-between;flex-wrap:wrap';
+  controls.append(close, share); dialog.append(title, img, status, controls);
   const finish = () => {
     if (closed) return;
     closed = true; controller.abort();
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     if (openPanels.get(doc) === dialog) openPanels.delete(doc);
     dialog.remove();
-    if (trigger.isConnected && !openPanels.has(doc)) trigger.focus({preventScroll:true});
   };
   dialog.addEventListener('close', finish, {once:true});
   close.onclick = () => dialog.close();
   (doc.fullscreenElement ?? doc.body).append(dialog);
-  openPanels.set(doc, dialog); dialog.showModal();
+  openPanels.set(doc, dialog); showAppModal(dialog);
   const render = (file: File) => {
     if (closed || !dialog.open) return;
     if (!trigger.isConnected) { dialog.close(); return; }

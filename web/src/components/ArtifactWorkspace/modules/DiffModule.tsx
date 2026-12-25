@@ -1,5 +1,4 @@
 import { ShellButton } from '../../mobile/MobileShell';
-import { AdaptiveSegment, AdaptiveSegments } from '../../mobile/AdaptiveControls';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ElementTargetControl,
@@ -16,7 +15,7 @@ import { buildArtifactContentUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
-import { CodeMirrorMergeDiffView, type MergeNavHandle } from '../../shared-ui/editor/CodeMirrorMergeDiffView';
+import { CodeMirrorMergeDiffView } from '../../shared-ui/editor/CodeMirrorMergeDiffView';
 
 interface DiffHunkMeta {
   filePath: string;
@@ -72,45 +71,6 @@ function parseDiffLines(patch: string): ParsedDiffLine[] {
   return out;
 }
 
-interface SplitDiffRow {
-  left?: { num?: number; text: string; kind: 'del' | 'ctx' | 'header' | 'hunk' };
-  right?: { num?: number; text: string; kind: 'add' | 'ctx' | 'header' | 'hunk' };
-}
-
-function buildSplitRows(lines: ParsedDiffLine[]): SplitDiffRow[] {
-  const rows: SplitDiffRow[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.kind === 'header' || line.kind === 'hunk') {
-      rows.push({
-        left: { text: line.text, kind: line.kind },
-        right: { text: line.text, kind: line.kind },
-      });
-      i++;
-    } else if (line.kind === 'ctx') {
-      rows.push({
-        left: { num: line.oldNum, text: line.text, kind: 'ctx' },
-        right: { num: line.newNum, text: line.text, kind: 'ctx' },
-      });
-      i++;
-    } else {
-      const dels: ParsedDiffLine[] = [];
-      const adds: ParsedDiffLine[] = [];
-      while (i < lines.length && lines[i].kind === 'del') dels.push(lines[i++]);
-      while (i < lines.length && lines[i].kind === 'add') adds.push(lines[i++]);
-      const maxLen = Math.max(dels.length, adds.length);
-      for (let k = 0; k < maxLen; k++) {
-        rows.push({
-          left: dels[k] ? { num: dels[k].oldNum, text: dels[k].text, kind: 'del' } : undefined,
-          right: adds[k] ? { num: adds[k].newNum, text: adds[k].text, kind: 'add' } : undefined,
-        });
-      }
-    }
-  }
-  return rows;
-}
-
 function reconstructBeforeAfter(lines: ParsedDiffLine[]): { original: string; modified: string } {
   const before: string[] = [];
   const after: string[] = [];
@@ -148,11 +108,7 @@ export function DiffModule({
     return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
   });
   const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
-  const [layout, setLayout] = useState<'unified' | 'split'>('unified');
   const [selectedHunkIdx, setSelectedHunkIdx] = useState<number>(0);
-  const [viewHunkCount, setViewHunkCount] = useState<number>(0);
-  const [viewHunkIdx, setViewHunkIdx] = useState<number>(0);
-  const mergeNavRef = useRef<MergeNavHandle | null>(null);
   const editorRef = useRef<SourceEditorHandle | null>(null);
 
   const pin = useRegisteredPinModes({
@@ -193,7 +149,6 @@ export function DiffModule({
   const text = resource.data ?? '';
   const value = String(draft?.entries.find((e) => e.key === 'source')?.operation.content ?? text);
   const parsedLines = useMemo(() => parseDiffLines(value), [value]);
-  const splitRows = useMemo(() => (layout === 'split' ? buildSplitRows(parsedLines) : []), [layout, parsedLines]);
 
   function selectHunk() {
     if (artifact.revision === undefined) return;
@@ -300,45 +255,7 @@ export function DiffModule({
     ) : (
       <ResponsiveCommandBar
         primary={
-          mode === 'view' ? (
-            <>
-              <AdaptiveSegments className="workspace-modes" role="group" aria-label="差分表示形式">
-                <AdaptiveSegment type="button" aria-pressed={layout === 'unified'} onClick={() => setLayout('unified')}>
-                  統合表示
-                </AdaptiveSegment>
-                <AdaptiveSegment type="button" aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
-                  左右比較
-                </AdaptiveSegment>
-              </AdaptiveSegments>
-              {viewHunkCount > 0 && (
-                <div className="row-actions" role="group" aria-label="ハンク移動" style={{ gap: 4 }}>
-                  <ShellButton mobileVariant="secondary" mobileSize="small"
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    onClick={() => {
-                      mergeNavRef.current?.prev();
-                      setViewHunkIdx((i) => (i <= 0 ? viewHunkCount - 1 : i - 1));
-                    }}
-                  >
-                    前のハンク
-                  </ShellButton>
-                  <span className="muted-xs" aria-live="polite">
-                    {Math.min(viewHunkIdx + 1, viewHunkCount)} / {viewHunkCount}
-                  </span>
-                  <ShellButton mobileVariant="secondary" mobileSize="small"
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    onClick={() => {
-                      mergeNavRef.current?.next();
-                      setViewHunkIdx((i) => (i + 1 >= viewHunkCount ? 0 : i + 1));
-                    }}
-                  >
-                    次のハンク
-                  </ShellButton>
-                </div>
-              )}
-            </>
-          ) : (
+(
             <ShellButton mobileVariant="secondary" mobileSize="small"
               type="button"
               className="btn btn-secondary btn-xs"
@@ -355,7 +272,7 @@ export function DiffModule({
   const beforeAfter = useMemo(() => reconstructBeforeAfter(parsedLines), [parsedLines]);
 
   return (
-    <UnifiedViewerZoomShell resetKey={`${artifact.id}:diff`} controlsTop={controlsTop}>
+    <UnifiedViewerZoomShell resetKey={`${artifact.id}:diff`} controlsTop={mode === 'view' ? undefined : controlsTop}>
 
       {resource.data !== null && resource.error && (
         <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
@@ -429,13 +346,10 @@ export function DiffModule({
       )}
 
       {resource.data !== null && mode === 'view' && (
-        <div className={`workspace-diff-view ${layout === 'split' ? 'workspace-diff-split' : 'diff-patch-view'}`}>
+        <div className="workspace-diff-view diff-patch-view">
           <CodeMirrorMergeDiffView
             original={beforeAfter.original}
             modified={beforeAfter.modified}
-            layout={layout}
-            navRef={mergeNavRef}
-            onChunkInfo={setViewHunkCount}
           />
         </div>
       )}

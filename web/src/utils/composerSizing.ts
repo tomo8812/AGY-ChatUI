@@ -1,3 +1,4 @@
+export const MODEL_COMPOSER_VIEWPORT_EVENT = 'agy:model-composer-viewport';
 const unzoomedViewportHeights = new WeakMap<HTMLTextAreaElement, number>();
 
 /** Size the composer to its text; keep the pre-pinch layout when only the visual viewport changes. */
@@ -11,7 +12,10 @@ export function bindComposerSizing(el: HTMLTextAreaElement): () => void {
   let width = el.clientWidth;
   const fit = () => {
     if (!active) return;
-    if (unzoomed()) unzoomedViewportHeights.set(el, viewport?.height || win.innerHeight);
+    if (unzoomed()) {
+      const ownedHeight = parseFloat(el.ownerDocument.documentElement.style.getPropertyValue('--model-composer-vh'));
+      unzoomedViewportHeights.set(el, ownedHeight || viewport?.height || win.innerHeight);
+    }
     const viewportHeight = unzoomedViewportHeights.get(el) ?? win.innerHeight;
     const maxHeight = Math.min(180, Math.max(68, Math.floor(viewportHeight * 0.22)));
     // Measure without a scrollbar taking away wrapping space.
@@ -36,10 +40,12 @@ export function bindComposerSizing(el: HTMLTextAreaElement): () => void {
   observer?.observe(el);
   win.addEventListener('resize', onResize);
   viewport?.addEventListener('resize', onResize);
+  win.addEventListener(MODEL_COMPOSER_VIEWPORT_EVENT, onResize);
   return () => {
     active = false;
     observer?.disconnect();
     win.removeEventListener('resize', onResize);
     viewport?.removeEventListener('resize', onResize);
+    win.removeEventListener(MODEL_COMPOSER_VIEWPORT_EVENT, onResize);
   };
 }

@@ -1,8 +1,6 @@
-import * as V87ChatKit from '../v87/chat.jsx';
 import './component-inline.css';
 import {groupInline,inlinePlugin} from '../../../shared/component-tags.js';
 import { ShellButton } from './mobile/MobileShell';
-import hljs from 'highlight.js';
 import DOMPurify from 'dompurify';
 import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
@@ -13,7 +11,6 @@ import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative
 import type { RichDocumentV1 } from '../../../shared/rich-schema';
 import type { ArtifactRecord, MessageRecord } from '../types';
 import {
-  codeHighlightCache,
   fastTextHash,
   mermaidSvgCache,
   normalizeClientLinkReference,
@@ -21,10 +18,12 @@ import {
   resolveLinkCached,
   subscribeArtifactUpdates,
 } from '../utils/viewerCache';
-import { CheckIcon, CopyIcon, DownloadIcon } from './Icons';
+import { CheckIcon, CopyIcon } from './Icons';
 import { UnifiedViewerZoomShell } from './UnifiedViewerZoomShell';
+import {CodeBlock} from './ChatCodeBlock';
+export {CodeBlock} from './ChatCodeBlock';
 import './shared-ui/chart/rich-figures.css';
-import { copyTextToClipboard } from '../utils/clipboard';
+import {useClipboardFeedback as useMarkdownCopy} from '../hooks/useClipboardFeedback';
 import { NativeOpenUiAnswer, type NativeAnswerHost } from './openui/answerEntry';
 import { deferStreamingTableTail } from '../utils/streamingMarkdown';
 import { isValidHttpUrl, validateRichMermaidCode } from './shared-ui/RichExprEvaluator';
@@ -123,33 +122,6 @@ function subscribeTheme(onChange: () => void) {
   return () => observer.disconnect();
 }
 
-function extForLang(lang: string): string {
-  const map: Record<string, string> = {
-    typescript: 'ts',
-    ts: 'ts',
-    tsx: 'tsx',
-    javascript: 'js',
-    js: 'js',
-    jsx: 'jsx',
-    python: 'py',
-    py: 'py',
-    bash: 'sh',
-    sh: 'sh',
-    zsh: 'sh',
-    json: 'json',
-    yaml: 'yaml',
-    yml: 'yml',
-    html: 'html',
-    css: 'css',
-    sql: 'sql',
-    rust: 'rs',
-    go: 'go',
-    markdown: 'md',
-    md: 'md',
-  };
-  return map[lang.toLowerCase()] || 'txt';
-}
-
 function extractReactText(node: React.ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
   if (Array.isArray(node)) return node.map(extractReactText).join('');
@@ -157,32 +129,6 @@ function extractReactText(node: React.ReactNode): string {
     return extractReactText(node.props.children);
   }
   return '';
-}
-
-function useMarkdownCopy<T extends string>() {
-  const [copied, setCopied] = useState<T | null>(null);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const copyAttempt = useRef(0);
-  const resetTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => {
-    copyAttempt.current += 1;
-    window.clearTimeout(resetTimer.current);
-  }, []);
-  const copy = useCallback(async (text: string, action: T) => {
-    const attempt = ++copyAttempt.current;
-    window.clearTimeout(resetTimer.current);
-    setCopied(null);
-    setCopyFailed(false);
-    const ok = await copyTextToClipboard(text);
-    if (attempt !== copyAttempt.current) return;
-    if (!ok) {
-      setCopyFailed(true);
-      return;
-    }
-    setCopied(action);
-    resetTimer.current = window.setTimeout(() => setCopied(null), 1600);
-  }, []);
-  return { copy, copied, copyFailed };
 }
 
 function MarkdownCopyFailure({ failed }: { failed: boolean }) {
@@ -412,7 +358,7 @@ export const MermaidBlock: React.FC<{
     return <div className={'rich-block mermaid-card' + (strictRich ? ' mermaid-card-strict' : '')}>
       {zoomable
         ? <UnifiedViewerZoomShell resetKey={uid} contentKey={renderedCacheKeyRef.current ?? ''}
-          scrollClassName="mermaid-zoom-scroll" fitLabel="幅に合わせる" dragPanMode="direct"
+          scrollClassName="mermaid-zoom-scroll" dragPanMode="direct"
           mermaidToolbar={{ surfaceHidden: !diagramVisible }} toolbarLeft={toolbar} controlsTop={notices}>
           {diagram}
         </UnifiedViewerZoomShell>
@@ -422,88 +368,6 @@ export const MermaidBlock: React.FC<{
           {diagram && <div hidden={!diagramVisible} aria-label="Mermaid の図" role="group">{diagram}</div>}
         </>}
     </div>;
-  }
-);
-
-export const CodeBlock: React.FC<{ language: string; code: string; streaming?: boolean; copyable?: boolean }> = React.memo(
-  ({ language, code, streaming = false, copyable = true }) => {
-    const { copied, copy, copyFailed } = useMarkdownCopy<'source'>();
-    const [wrapped, setWrapped] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
-
-    const normalized = useMemo(() => code.replace(/\n$/, ''), [code]);
-    const lineCount = useMemo(() => normalized.split('\n').length, [normalized]);
-
-    const highlightedHtml = useMemo(() => {
-      const langKey = (language || 'auto').toLowerCase();
-      const cacheKey = `block:${langKey}:${fastTextHash(normalized)}`;
-      const cached = codeHighlightCache.get(cacheKey);
-      if (cached) return cached.html;
-
-      try {
-        if (language && hljs.getLanguage(language) && normalized.length < 100_000) {
-          const res = hljs.highlight(normalized, { language });
-          if (!streaming) {
-            codeHighlightCache.set(cacheKey, { html: res.value, language });
-          }
-          return res.value;
-        }
-        if (!streaming && normalized.length < 25_000) {
-          const res = hljs.highlightAuto(normalized);
-          codeHighlightCache.set(cacheKey, { html: res.value, language: res.language ?? 'auto' });
-          return res.value;
-        }
-      } catch {
-        // fallback to plain code
-      }
-      return '';
-    }, [language, normalized, streaming]);
-
-    const handleCopy = useCallback(() => copy(normalized, 'source'), [normalized, copy]);
-
-    const handleDownload = useCallback(() => {
-      const ext = extForLang(language);
-      const blob = new Blob([normalized + '\n'], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `snippet.${ext}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }, [language, normalized]);
-
-    return (
-      <div className="rich-block code-card">
-        <div className="rich-block-head">
-          <span className="lang-pill">
-            {language || 'text'} ({lineCount}行)
-          </span>
-          <div className="row-actions code-card-actions">
-            <ShellButton type="button" className="chip-btn" aria-pressed={wrapped} onClick={() => setWrapped((w) => !w)}>
-              折り返し
-            </ShellButton>
-            {lineCount > 14 && (
-              <ShellButton type="button" className="chip-btn" aria-expanded={!collapsed} onClick={() => setCollapsed((c) => !c)}>
-                {collapsed ? '展開' : '畳む'}
-              </ShellButton>
-            )}
-            <ShellButton type="button" className="chip-btn" onClick={handleDownload} title="ファイルとして保存" aria-label="コードをファイルとして保存">
-              <DownloadIcon size={13} />
-            </ShellButton>
-            {copyable && <ShellButton type="button" className="chip-btn" onClick={handleCopy}>
-              {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-              <span>{copied ? 'コピー済' : 'コピー'}</span>
-            </ShellButton>}
-          </div>
-        </div>
-        <MarkdownCopyFailure failed={copyFailed} />
-        {!collapsed && (
-          <pre className={`code-pre hljs ${wrapped ? 'wrapped' : ''}`}>
-            {highlightedHtml ? <code dangerouslySetInnerHTML={{ __html: highlightedHtml }} /> : <code>{normalized}</code>}
-          </pre>
-        )}
-      </div>
-    );
   }
 );
 
@@ -835,14 +699,14 @@ const FileLinkButton: React.FC<{
   onOpen: (reference: string) => void;
   children: React.ReactNode;
 }> = ({ reference, onOpen, children }) => (
-  <V87ChatKit.Action
+  <button
     type="button"
     className="md-link workspace-file-link"
     onClick={() => onOpen(reference)}
     title={reference ? `ファイルをプレビュー: ${reference}` : '空のリンク'}
   >
     {children}
-  </V87ChatKit.Action>
+  </button>
 );
 
 const MarkdownLink: React.FC<{ href?: string; children?: React.ReactNode }> = React.memo(({ href, children }) => {

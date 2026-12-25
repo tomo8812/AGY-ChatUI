@@ -151,8 +151,8 @@ export function buildSyntheticSvg(width = 1200, height = 800): string {
 
 /**
  * Builds a minimal, valid Office Open XML DOCX as a stored ZIP archive,
- * without external dependencies. Mammoth converts its paragraphs to HTML
- * so browser E2E tests exercise the real DOCX preview and text zoom.
+ * without external dependencies, to exercise the real Word page renderer
+ * and the paragraph-target inspection path.
  */
 export function buildSyntheticDocx(): Buffer {
   const files: Array<[string, string]> = [
@@ -180,7 +180,7 @@ export function buildSyntheticDocx(): Buffer {
         + '<w:p><w:r><w:t>DOCX viewer zoom fixture</w:t></w:r></w:p>'
         + '<w:p><w:r><w:t>本文の文字サイズだけを拡大し、モーダルと操作UIの位置を維持する検査</w:t></w:r></w:p>'
         + '<w:p><w:r><w:t>Zoomed text must remain readable inside the document preview.</w:t></w:r></w:p>'
-        + '<w:sectPr/>'
+        + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
         + '</w:body></w:document>',
     ],
   ];

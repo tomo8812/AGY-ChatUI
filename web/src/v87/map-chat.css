@@ -6,11 +6,11 @@
 .iui-map.is-expanded .map-chat-composer-slot .composer-jump-latest{display:none}
 /* A top-layer popover is outside the app shell's keyboard sizing. The same
    measured visual viewport must contain its composer, not the layout viewport. */
-html[data-layout-mode="mobile"][data-keyboard-open="true"] .oi-sdk .agy-openui-map .iui-map.is-expanded:popover-open {
+html[data-layout-mode="mobile"][data-visual-keyboard-rect="true"] .oi-sdk .agy-openui-map .iui-map.is-expanded:popover-open {
   inset: var(--app-vv-top, 0px) 0 auto;
   height: var(--app-vh, 100dvh);
 }
 
 .file-chat-viewer .composer-dock{width:100%;color:var(--text-primary)}
 .file-chat-viewer .composer-jump-latest{display:none}
-.file-chat-viewer .composer-inner{max-height:45dvh;max-height:min(45dvh,calc(var(--app-vh,100dvh)*.48));overflow-y:auto}
+.file-chat-viewer .composer-inner{max-height:45dvh;max-height:min(calc(var(--model-composer-layout-vh,100dvh)*.45),calc(var(--model-composer-vh,var(--app-vh,100dvh))*.48));overflow-y:auto}

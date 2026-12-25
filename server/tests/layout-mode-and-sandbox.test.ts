@@ -195,12 +195,13 @@ describe('Unified Viewer Step Zoom & Token-Aware Sandbox HTML Bridge', () => {
     expect(injected).toContain('<textarea>literal </body> inside textarea</textarea>');
     expect(injected).toContain('data-tpl="</body>"');
     // Bridge must be inserted right before the REAL final </body></html>
-    expect(injected).toMatch(/<p>ok<\/p><script>\(function\(\)\{.*agy-sandbox-zoom.*<\/script><\/body><\/html>$/);
+    expect(injected).toMatch(/<p>ok<\/p><script>\(function\(\)\{[\s\S]*agy-sandbox-zoom[\s\S]*<\/script><\/body><\/html>$/);
 
     // Plain HTML fragment without body/html tags appends bridge safely
     const fragment = injectSandboxZoomBridge('<div>Fragment</div>');
     expect(fragment.startsWith('<div>Fragment</div><script>')).toBe(true);
     expect(fragment).toContain('agy-sandbox-zoom');
+    expect(fragment).toContain('agy-sandbox-content-tap');
   });
 });
 

@@ -15,7 +15,6 @@ import { buildArtifactContentUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
-import { CodeBlock } from '../../MarkdownContent';
 
 interface SvgTargetMeta {
   expectedViewBox: string;
@@ -142,7 +141,6 @@ export function SvgModule({
     return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
   });
   const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
-  const [showSource, setShowSource] = useState(false);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [newShapeKind, setNewShapeKind] = useState<'rect' | 'circle' | 'line' | 'text'>('rect');
@@ -367,16 +365,7 @@ export function SvgModule({
     ) : (
       <ResponsiveCommandBar
         primary={
-          mode === 'view' ? (
-            <ShellButton mobileVariant="secondary" mobileSize="small"
-              type="button"
-              className="btn btn-secondary btn-xs"
-              aria-pressed={showSource}
-              onClick={() => setShowSource((v) => !v)}
-            >
-              {showSource ? 'プレビュー表示' : 'ソースを表示'}
-            </ShellButton>
-          ) : (
+(
             <>
               <V87ChatKit.Choice
                 aria-label="追加する図形種別"
@@ -503,12 +492,16 @@ export function SvgModule({
       />
     );
 
+  const spatialPreview = mode === 'pin' || mode === 'view';
   return (
-    <UnifiedViewerZoomShell resetKey={`${artifact.id}:svg`} controlsTop={controlsTop}>
-      {resource.data !== null && resource.error && (
-        <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
-      )}
-      {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
+    <UnifiedViewerZoomShell resetKey={`${artifact.id}:svg:${spatialPreview ? 'image' : 'source'}`}
+      fitContentToViewport={spatialPreview && resource.data !== null}
+      controlsTop={mode === 'view' ? undefined : <>{controlsTop}
+        {resource.data !== null && resource.error && (
+          <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
+        )}
+        {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
+      </>}>
       {resource.loading && <p className="muted-xs">読み込み中…</p>}
       {resource.data === null && !resource.loading && resource.error && (
         <PreviewUnavailableFallback
@@ -519,7 +512,7 @@ export function SvgModule({
         />
       )}
       {resource.data !== null && (
-        <div className={`workspace-source${mode === 'edit' ? ' split' : ''}`}>
+        <div className={spatialPreview ? 'workspace-svg-preview' : `workspace-source${mode === 'edit' ? ' split' : ''}`}>
           {mode === 'edit' && (
             <SourceEditor
               editorRef={editorRef}
@@ -529,11 +522,7 @@ export function SvgModule({
               onChange={(content) => commitSvgSource(content)}
             />
           )}
-          {mode === 'view' && showSource ? (
-            <div className="workspace-source-preview">
-              <CodeBlock code={value} language="xml" />
-            </div>
-          ) : (
+          {(
             <div className="workspace-stage-center">
               <div className="workspace-spatial-stage">
                 {previewBlobUrl ? (

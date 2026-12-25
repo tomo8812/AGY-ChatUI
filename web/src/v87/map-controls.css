@@ -110,7 +110,10 @@
   max-width: min(25rem, calc(100% - var(--map-chat-left, .65rem) - 1rem));
 }
 .oi-sdk .agy-openui-map .iui-map.is-expanded .map-chat-composer-slot {
-  padding-block-end: calc(max(28px, var(--map-credit-height, 28px)) + max(.35rem, env(safe-area-inset-bottom)));
+  padding-block-end: var(--map-chat-slot-padding);
+}
+.oi-sdk .agy-openui-map .iui-map.is-expanded:has(.map-chat-composer-slot) {
+  --map-chat-slot-padding: calc(max(28px, var(--map-credit-height, 28px)) + max(.35rem, env(safe-area-inset-bottom)));
 }
 .oi-sdk .agy-openui-map .iui-map.is-expanded .maplibregl-ctrl-bottom-left .maplibregl-ctrl-attrib {
   max-width: 100%;

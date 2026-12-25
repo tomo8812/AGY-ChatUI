@@ -1,0 +1,446 @@
+@scope (body) {
+@layer components {
+  @media (hover: hover) and (pointer: fine) {
+    .SliderWrap:hover .Reset[data-hide="false"] {
+      cursor: pointer;
+      opacity: 1;
+      transition:
+        visibility 0ms,
+        opacity 250ms ease;
+      visibility: visible;
+    }
+  }.Slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding-bottom: 6px;
+  touch-action: none;
+  -webkit-user-select: none;
+     -moz-user-select: none;
+          user-select: none;
+}
+
+  /* Dirty reach for radix internal to support animated changes */
+  .Slider span:nth-child(2) {
+    transition: left var(--slider-duration) var(--cubic-move);
+  }.Track {
+  position: relative;
+  flex-grow: 1;
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-2xs);
+  background: var(--slider-track-color);
+}.Range {
+  position: absolute;
+  height: 100%;
+  border-radius: var(--radius-2xs);
+  background: var(--slider-range-color);
+  transition: right var(--slider-duration) var(--cubic-move);
+}.Thumb {
+  position: relative;
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--gray-0);
+  box-shadow: inset 0 0 0 2px var(--slider-range-color);
+  cursor: grab;
+  outline: none;
+}
+
+  .Thumb:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--green-600);
+    outline: none;
+  }
+
+  .Thumb:focus {
+    box-shadow: inset 0 0 0 2px var(--slider-range-color);
+  }
+
+  .Thumb:active {
+    cursor: grabbing;
+  }
+
+  .Thumb:disabled {
+    pointer-events: none;
+  }.SliderLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 8px;
+  color: var(--color-text);
+  font-size: 14px;
+}.Reset {
+  /* Ensures cursor switches back immediately after clicking reset button. */
+  cursor: default;
+  opacity: 0;
+  transition:
+    visibility 0ms ease 250ms,
+    opacity 250ms ease;
+  visibility: hidden;
+}
+
+  /* Custom overrides outside the design system. Using the data attribute to win the specificity war. */
+  .Reset[data-size="2xs"] {
+    width: 22px;
+    height: 22px;
+  }
+
+    .Reset[data-size="2xs"] svg {
+      width: 14px;
+      height: 14px;
+    }.SliderValue {
+  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 26px;
+  padding: 0 4px;
+  border: 0.5px solid transparent;
+  border-radius: var(--radius-sm);
+  margin-right: -4px;
+  -webkit-appearance: none;
+     -moz-appearance: none;
+          appearance: none;
+  background: transparent;
+  cursor: text;
+  outline: none;
+  text-align: center;
+  transition: border-color 250ms ease;
+}
+
+  @media (min-width: 768px) {
+    .SliderValue {
+    height: 22px;
+    }
+  }
+
+  .SliderWrap:hover .SliderValue:not(:focus-within) {
+    border-color: var(--gray-200);
+  }
+
+  .SliderValue:focus-within {
+    border-color: var(--gray-500);
+  }.ValueInput {
+  height: 100%;
+  padding: 0;
+  border: 0;
+  -webkit-appearance: none;
+     -moz-appearance: none;
+          appearance: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  text-align: left;
+  transition: width 100ms ease;
+}
+
+  @media (min-width: 768px) {
+    .ValueInput {
+    font-size: 13px;
+    }
+  }.ValueUnit {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  -webkit-user-select: none;
+     -moz-user-select: none;
+          user-select: none;
+}.SliderContainer {
+  position: relative;
+  width: 100%;
+}
+/* Compact presentation is defined by the actual named Slider slots, rather
+   than an external parent guessing the component's child order. */
+.SliderWrap[data-compact]{position:relative;min-width:0}
+.SliderWrap[data-compact] .SliderLabel{position:absolute;inset-inline-end:0;inset-block-end:100%;margin:0;z-index:2;opacity:0;pointer-events:none}
+.SliderWrap[data-compact]:is(:hover,:focus-within) .SliderLabel{opacity:1;pointer-events:auto;background:var(--color-background-elevated);border-radius:6px}
+.SliderWrap[data-compact] .SliderContainer{height:24px;display:flex;align-items:center}
+.SliderWrap[data-compact] .Slider{padding-bottom:0}
+.MarksContainer {
+  position: relative;
+  width: 100%;
+  margin-top: 4px;
+}.Mark {
+  position: absolute;
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: normal;
+}.MarkLabel {
+  display: inline-block;
+  overflow-wrap: break-word;
+  text-align: center;
+  word-wrap: break-word;
+}
+}
+
+}
+
+@scope (:global(.oi-sdk)) {
+@media all {
+  @media (hover: hover) and (pointer: fine) {
+    .SliderWrap:hover .Reset[data-hide="false"] {
+      cursor: pointer;
+      opacity: 1;
+      transition:
+        visibility 0ms,
+        opacity 250ms ease;
+      visibility: visible;
+    }
+  }.Slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding-bottom: 6px;
+  touch-action: none;
+  -webkit-user-select: none;
+     -moz-user-select: none;
+          user-select: none;
+}
+
+  /* Dirty reach for radix internal to support animated changes */
+  .Slider span:nth-child(2) {
+    transition: left var(--slider-duration) var(--cubic-move);
+  }.Track {
+  position: relative;
+  flex-grow: 1;
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-2xs);
+  background: var(--slider-track-color);
+}.Range {
+  position: absolute;
+  height: 100%;
+  border-radius: var(--radius-2xs);
+  background: var(--slider-range-color);
+  transition: right var(--slider-duration) var(--cubic-move);
+}.Thumb {
+  position: relative;
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--gray-0);
+  box-shadow: inset 0 0 0 2px var(--slider-range-color);
+  cursor: grab;
+  outline: none;
+}
+
+  .Thumb:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--green-600);
+    outline: none;
+  }
+
+  .Thumb:focus {
+    box-shadow: inset 0 0 0 2px var(--slider-range-color);
+  }
+
+  .Thumb:active {
+    cursor: grabbing;
+  }
+
+  .Thumb:disabled {
+    pointer-events: none;
+  }.SliderLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 8px;
+  color: var(--color-text);
+  font-size: 14px;
+}.Reset {
+  /* Ensures cursor switches back immediately after clicking reset button. */
+  cursor: default;
+  opacity: 0;
+  transition:
+    visibility 0ms ease 250ms,
+    opacity 250ms ease;
+  visibility: hidden;
+}
+
+  /* Custom overrides outside the design system. Using the data attribute to win the specificity war. */
+  .Reset[data-size="2xs"] {
+    width: 22px;
+    height: 22px;
+  }
+
+    .Reset[data-size="2xs"] svg {
+      width: 14px;
+      height: 14px;
+    }.SliderValue {
+  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 26px;
+  padding: 0 4px;
+  border: 0.5px solid transparent;
+  border-radius: var(--radius-sm);
+  margin-right: -4px;
+  -webkit-appearance: none;
+     -moz-appearance: none;
+          appearance: none;
+  background: transparent;
+  cursor: text;
+  outline: none;
+  text-align: center;
+  transition: border-color 250ms ease;
+}
+
+  @media (min-width: 768px) {
+    .SliderValue {
+    height: 22px;
+    }
+  }
+
+  .SliderWrap:hover .SliderValue:not(:focus-within) {
+    border-color: var(--gray-200);
+  }
+
+  .SliderValue:focus-within {
+    border-color: var(--gray-500);
+  }.ValueInput {
+  height: 100%;
+  padding: 0;
+  border: 0;
+  -webkit-appearance: none;
+     -moz-appearance: none;
+          appearance: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  text-align: left;
+  transition: width 100ms ease;
+}
+
+  @media (min-width: 768px) {
+    .ValueInput {
+    font-size: 13px;
+    }
+  }.ValueUnit {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  -webkit-user-select: none;
+     -moz-user-select: none;
+          user-select: none;
+}.SliderContainer {
+  position: relative;
+  width: 100%;
+}
+/* Compact presentation is defined by the actual named Slider slots, rather
+   than an external parent guessing the component's child order. */
+.SliderWrap[data-compact]{position:relative;min-width:0}
+.SliderWrap[data-compact] .SliderLabel{position:absolute;inset-inline-end:0;inset-block-end:100%;margin:0;z-index:2;opacity:0;pointer-events:none}
+.SliderWrap[data-compact]:is(:hover,:focus-within) .SliderLabel{opacity:1;pointer-events:auto;background:var(--color-background-elevated);border-radius:6px}
+.SliderWrap[data-compact] .SliderContainer{height:24px;display:flex;align-items:center}
+.SliderWrap[data-compact] .Slider{padding-bottom:0}
+.MarksContainer {
+  position: relative;
+  width: 100%;
+  margin-top: 4px;
+}.Mark {
+  position: absolute;
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: normal;
+}.MarkLabel {
+  display: inline-block;
+  overflow-wrap: break-word;
+  text-align: center;
+  word-wrap: break-word;
+}
+}
+
+}
+
+@scope (body) { @layer components {
+
+.DetentTray {
+  --detent-inset:36px;
+  --detent-thumb:40px;
+  --detent-inner:48px;
+  --detent-snap:140ms cubic-bezier(.18,.8,.3,1);
+  --slider-duration:140ms; --cubic-move:cubic-bezier(.18,.8,.3,1);
+  width:100%; min-width:0; height:calc(2 * var(--detent-inset));
+  flex-shrink:0; position:relative; border-radius:999px;
+  background:var(--reasoning-tray); box-shadow:inset 0 0 0 var(--hairline) var(--color-border);
+  touch-action:none; cursor:pointer;
+}
+.DetentTray[data-tracking] { --detent-snap:0s; --slider-duration:0ms; }
+.DetentTray:has([role="slider"]:focus-visible) { outline:2px solid var(--color-ring); outline-offset:5px; }
+.DetentTray .DetentSlider {
+  height:100%; width:calc(100% - 2 * var(--detent-inset) + var(--detent-thumb));
+  margin-inline:auto; padding:0; touch-action:none;
+}
+.DetentTray .DetentTrack { height:var(--detent-inner); background:transparent; pointer-events:none; }
+.DetentTray .DetentRange {
+  width:calc(var(--detent-inner) + (100% - var(--detent-thumb)) * var(--detent-position));
+  margin-inline-start:calc((var(--detent-thumb) - var(--detent-inner)) / 2);
+  border-radius:999px; background:var(--reasoning-accent); transition:width var(--detent-snap);
+}
+.DetentTray .DetentThumb {
+  width:var(--detent-thumb); height:var(--detent-thumb); background:var(--white);
+  border:0; outline:none; box-shadow:0 1px 5px rgb(0 0 0 / .09); transition:transform .15s ease;
+}
+.DetentTray[data-tracking] .DetentThumb { transform:scale(1.06); cursor:grabbing; }
+.DetentMarks {
+  position:absolute; inset:0 calc(var(--detent-thumb) / 2 - 6px);
+  display:flex; align-items:center; justify-content:space-between; pointer-events:none;
+}
+.DetentMarks span { width:12px; height:12px; border-radius:50%; background:var(--reasoning-dot); }
+.DetentMarks span[data-filled] { background:rgb(255 255 255 / .2); }
+@media (max-width:350px) { .DetentTray { --detent-inset:30px; --detent-thumb:34px; --detent-inner:42px; } }
+@media (prefers-reduced-motion:reduce) { .DetentTray { --detent-snap:0s; --slider-duration:0ms; } .DetentTray .DetentThumb { transition:none; } }
+@media (forced-colors:active) { .DetentTray .DetentRange,.DetentMarks span { background:Highlight; } .DetentTray .DetentThumb { background:HighlightText; border:2px solid ButtonText; } }
+
+}}
+@scope (:global(.oi-sdk)) {
+
+.DetentTray {
+  --detent-inset:36px;
+  --detent-thumb:40px;
+  --detent-inner:48px;
+  --detent-snap:140ms cubic-bezier(.18,.8,.3,1);
+  --slider-duration:140ms; --cubic-move:cubic-bezier(.18,.8,.3,1);
+  width:100%; min-width:0; height:calc(2 * var(--detent-inset));
+  flex-shrink:0; position:relative; border-radius:999px;
+  background:var(--reasoning-tray); box-shadow:inset 0 0 0 var(--hairline) var(--color-border);
+  touch-action:none; cursor:pointer;
+}
+.DetentTray[data-tracking] { --detent-snap:0s; --slider-duration:0ms; }
+.DetentTray:has([role="slider"]:focus-visible) { outline:2px solid var(--color-ring); outline-offset:5px; }
+.DetentTray .DetentSlider {
+  height:100%; width:calc(100% - 2 * var(--detent-inset) + var(--detent-thumb));
+  margin-inline:auto; padding:0; touch-action:none;
+}
+.DetentTray .DetentTrack { height:var(--detent-inner); background:transparent; pointer-events:none; }
+.DetentTray .DetentRange {
+  width:calc(var(--detent-inner) + (100% - var(--detent-thumb)) * var(--detent-position));
+  margin-inline-start:calc((var(--detent-thumb) - var(--detent-inner)) / 2);
+  border-radius:999px; background:var(--reasoning-accent); transition:width var(--detent-snap);
+}
+.DetentTray .DetentThumb {
+  width:var(--detent-thumb); height:var(--detent-thumb); background:var(--white);
+  border:0; outline:none; box-shadow:0 1px 5px rgb(0 0 0 / .09); transition:transform .15s ease;
+}
+.DetentTray[data-tracking] .DetentThumb { transform:scale(1.06); cursor:grabbing; }
+.DetentMarks {
+  position:absolute; inset:0 calc(var(--detent-thumb) / 2 - 6px);
+  display:flex; align-items:center; justify-content:space-between; pointer-events:none;
+}
+.DetentMarks span { width:12px; height:12px; border-radius:50%; background:var(--reasoning-dot); }
+.DetentMarks span[data-filled] { background:rgb(255 255 255 / .2); }
+@media (max-width:350px) { .DetentTray { --detent-inset:30px; --detent-thumb:34px; --detent-inner:42px; } }
+@media (prefers-reduced-motion:reduce) { .DetentTray { --detent-snap:0s; --slider-duration:0ms; } .DetentTray .DetentThumb { transition:none; } }
+@media (forced-colors:active) { .DetentTray .DetentRange,.DetentMarks span { background:Highlight; } .DetentTray .DetentThumb { background:HighlightText; border:2px solid ButtonText; } }
+
+}

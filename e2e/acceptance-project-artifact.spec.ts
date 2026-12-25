@@ -1,3 +1,4 @@
+import {assertCurrentViewerRevision} from './helpers/viewerMetadata.js';
 import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -73,6 +74,7 @@ test('[A04] two tabs and agy edit a copy and reconcile the project original thro
     await expect(anotherTab.locator('.header-bar')).toBeVisible();
 
     const originalA = await openOriginal(page);
+    await originalA.getByRole('button',{name:'その他の操作'}).click();
     const [response] = await Promise.all([
       page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/working-copy')),
       originalA.getByRole('button', { name: '作業コピーで依頼', exact: true }).click(),
@@ -98,16 +100,16 @@ test('[A04] two tabs and agy edit a copy and reconcile the project original thro
       operation: { op: 'replace_source', content: agyText },
     } });
     expect(result.isError ?? false, JSON.stringify(result.content)).toBe(false);
-    await expect(copyWorkspace.locator('.workspace-status')).toContainText('バージョン 2');
+    await assertCurrentViewerRevision(copyWorkspace,2);
 
     const originalB = await openOriginal(anotherTab);
-    await expect(originalB.locator('.workspace-status')).toContainText('バージョン 1');
+    await assertCurrentViewerRevision(originalB,1);
     const ownerText = '# Original updated by the owner';
     const edited = await client.request('POST', '/api/files/' + originalId + '/edit', {
       expectedRevision: 1, operations: [{ op: 'replace_source', content: ownerText }],
     });
     expect(edited.status, JSON.stringify(edited.data)).toBe(200);
-    await expect(originalB.locator('.workspace-status')).toContainText('バージョン 2');
+    await assertCurrentViewerRevision(originalB,2);
 
     await copyWorkspace.getByRole('button', { name: 'その他の操作' }).click();
     await copyWorkspace.getByRole('button', { name: 'プロジェクト資料へ反映', exact: true }).click();
@@ -122,7 +124,7 @@ test('[A04] two tabs and agy edit a copy and reconcile the project original thro
     page.once('dialog', (dialog) => void dialog.accept());
     await approve.click();
     await expect(conflict).toHaveCount(0);
-    await expect(originalB.locator('.workspace-status')).toContainText('バージョン 3');
+    await assertCurrentViewerRevision(originalB,3);
     const reopened = await anotherTab.request.get(srv.baseUrl + '/api/files/' + originalId + '/content');
     expect(reopened.status()).toBe(200);
     expect(await reopened.text()).toBe(agyText);

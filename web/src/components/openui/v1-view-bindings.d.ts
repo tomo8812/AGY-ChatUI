@@ -37,7 +37,7 @@ declare module '@agy/v1-view/Title' {
 }
 declare module '@agy/v1-view/Slider' {
   import type { ComponentType, CSSProperties, ReactNode } from 'react';
-  export const Slider:ComponentType<{children?:ReactNode;className?:string;style?:CSSProperties;value:number;min:number;max:number;step:number;label:string;unit?:string;onChange:(v:number)=>void}>;
+  export const Slider:ComponentType<{children?:ReactNode;className?:string;style?:CSSProperties;value:number;min:number;max:number;step:number;label:string;unit?:string;presentation?:"rich";inputId?:string;describedBy?:string;valueText?:string;disabled?:boolean;onChange:(v:number)=>void}>;
 }
 declare module '@agy/v1-view/Checkbox' {
   import type { ComponentType, CSSProperties, ReactNode } from 'react';

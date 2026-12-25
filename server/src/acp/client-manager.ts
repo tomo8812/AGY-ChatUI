@@ -117,6 +117,13 @@ export function workspaceRecoveryError(): ArtifactError {
   );
 }
 
+/** Application shutdown, distinct from native failure or user cancellation. */
+export class AcpShuttingDownError extends ArtifactError {
+  constructor() {
+    super('SERVER_SHUTTING_DOWN', 'サーバーが停止処理中です。再起動後に再試行してください。', 503);
+  }
+}
+
 export class SessionRestoreError extends Error {
   public readonly code = 'SESSION_RESTORE_FAILED' as const;
   public readonly sessionId: string;
@@ -488,6 +495,8 @@ interface WorkerInstance {
 export class AcpClientManager {
   private readonly workers = new Map<string, WorkerInstance>();
   private readonly connecting = new Map<string, Promise<WorkerInstance>>();
+  private shuttingDown = false;
+  private readonly shutdownWorkers = new WeakSet<WorkerInstance>();
   // Live notification snapshots are scoped to the owning bridge and exact native session.
   // Do not rebuild approval data from persisted transcript rows or another native session.
   private readonly toolApprovalSnapshots = new WeakMap<ActiveTurnBridge, Map<string, Map<string, ToolApprovalSnapshot>>>();
@@ -584,10 +593,48 @@ export class AcpClientManager {
   }
 
   async shutdown(): Promise<void> {
+    this.shuttingDown = true;
     clearInterval(this.cleanupTimer);
-    await Promise.allSettled([...this.workers.keys()].map((k) => this.stopWorkerByKey(k)));
-    await Promise.allSettled(this.workspaceHandoffs.values());
-    await Promise.allSettled([...this.backgroundProjectors.values()].flatMap((work) => [...work]));
+    // A startup already owns its bounded native handshake. Stop it only
+    // after it has settled and either registered its worker or cleaned up.
+    await Promise.allSettled([...this.connecting.values()]);
+    const workers = [...this.workers.values()];
+    for (const worker of workers) this.shutdownWorkers.add(worker);
+    await Promise.all(workers.map(async (worker) => {
+      await this.stopWorkerByKey(worker.key);
+      await this.waitForShutdownExit(worker);
+    }));
+    await this.drainWorkspaceWork();
+  }
+
+  async drainWorkspaceWork(): Promise<void> {
+    while (this.workspaceHandoffs.size || this.backgroundProjectors.size) {
+      await Promise.allSettled([
+        ...this.workspaceHandoffs.values(),
+        ...[...this.backgroundProjectors.values()].flatMap((work) => [...work]),
+      ]);
+    }
+  }
+
+  private waitForShutdownExit(worker: WorkerInstance): Promise<void> {
+    const child = worker.process;
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const done = () => { clearTimeout(escalate); clearTimeout(deadline); resolve(); };
+      const escalate = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, 1_000);
+      const deadline = setTimeout(() => {
+        child.off('exit', done);
+        clearTimeout(escalate);
+        reject(new Error('ACP worker did not exit during shutdown'));
+      }, 5_000);
+      child.once('exit', done);
+    });
+  }
+
+  private assertAcceptingWorkers(): void {
+    if (this.shuttingDown) throw new AcpShuttingDownError();
   }
 
   invalidateUserOptionsCache(userId: string): void {
@@ -1076,6 +1123,7 @@ export class AcpClientManager {
       }
     }
 
+    this.assertAcceptingWorkers();
     const replacement = (async () => {
       await this.stopWorkerByKey(key);
       return this.startWorker(userId, chatId, { expectedSessionId });
@@ -1099,6 +1147,7 @@ export class AcpClientManager {
     const key = `${userId}:${chatId}`;
     const replacement: SessionReplacement = { expectedSessionId: project.expectedSessionId, project };
     this.assertReplacementCurrent(userId, chatId, replacement);
+    this.assertAcceptingWorkers();
     const starting = (async () => {
       await this.stopWorkerByKey(key);
       return this.startWorker(userId, chatId, replacement);
@@ -1468,6 +1517,7 @@ export class AcpClientManager {
         await this.waitForBackgroundWorkspaceProjection(projectors, params.abortSignal);
       }
       params.abortSignal.throwIfAborted();
+      this.assertAcceptingWorkers();
     } while (
       this.workers.get(workerKey) !== worker || worker.process.killed || worker.process.exitCode !== null ||
       worker.needsConfigReload || worker.mcpConfigEpoch !== this.getExpectedMcpConfigEpoch(params.userId, params.chatId)
@@ -1683,6 +1733,9 @@ export class AcpClientManager {
     } catch (err) {
       bridge.initialPromptDone = true;
       bridge.parentState = 'idle';
+      // A deliberate application stop is not a native/user cancellation.
+      // Keep the interrupted run and partial transcript for startup recovery.
+      const interruptedByShutdown = this.shutdownWorkers.has(worker) && !params.abortSignal.aborted;
       // Flush partial work even on error so nothing streamed so far is lost
       this.db.updateMessage(params.userId, params.assistantMessageId, {
         contentText: bridge.contentText,
@@ -1690,9 +1743,12 @@ export class AcpClientManager {
         toolCalls: bridge.toolCalls,
         activity: bridge.activity,
         sessionMessages: bridge.sessionMessages,
-        status: 'error',
-        errorMessage: err instanceof Error ? err.message : String(err),
+        ...(interruptedByShutdown ? {} : {
+          status: 'error' as const,
+          errorMessage: err instanceof Error ? err.message : String(err),
+        }),
       });
+      if (interruptedByShutdown) throw new AcpShuttingDownError();
       throw err;
     } finally {
       params.abortSignal.removeEventListener('abort', onAbort);
@@ -1727,6 +1783,7 @@ export class AcpClientManager {
   ): Promise<WorkerInstance> {
     const key = `${userId}:${chatId}`;
     while (true) {
+      this.assertAcceptingWorkers();
       this.assertProjectMirrorReady(userId, chatId);
       if (this.isWorkspaceRecoveryBlocked(userId, chatId)) throw workspaceRecoveryError();
       const existing = this.workers.get(key);
@@ -1769,6 +1826,7 @@ export class AcpClientManager {
         await this.stopWorkerByKey(key);
       }
 
+      this.assertAcceptingWorkers();
       const promise = this.startWorker(userId, chatId).finally(() => {
         this.connecting.delete(key);
       });
@@ -1789,6 +1847,7 @@ export class AcpClientManager {
   }
 
   private async startWorker(userId: string, chatId: string, replacement?: SessionReplacement): Promise<WorkerInstance> {
+    this.assertAcceptingWorkers();
     const startMcpConfigEpoch = this.getExpectedMcpConfigEpoch(userId, chatId);
     const profile = this.db.getAgyProfile(userId);
     if (!profile || profile.authStatus !== 'authenticated') {

@@ -10,7 +10,8 @@ import {
 import { ResponsiveCommandBar } from '../../shared-ui/layout/ResponsiveCommandBar';
 import React,{useDeferredValue,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import { buildArtifactContentUrl } from '../../../utils/viewerCache';
-import { MarkdownContent,CodeBlock } from '../../MarkdownContent';
+import { MarkdownContent } from '../../MarkdownContent';
+import { SourceTextPreview } from '../SourceTextPreview';
 import { UnifiedViewerZoomShell } from '../../UnifiedViewerZoomShell';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
@@ -66,7 +67,7 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
     const update=()=>setOutline(Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6')).map(el=>({label:el.textContent??'',level:Number(el.tagName[1])})));
     update();const observer=new MutationObserver(update);observer.observe(root,{childList:true,subtree:true,characterData:true});return()=>observer.disconnect();
   },[resource.data!==null,markdown,mode]);
-  function jumpHeading(index:number){preview.current?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index]?.scrollIntoView({block:'nearest',inline:'nearest'});setOutlineOpen(false)}
+  function jumpHeading(index:number){preview.current?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index]?.scrollIntoView({block:'nearest',inline:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});setOutlineOpen(false)}
   function find(){
     if(!query)return;
     if(mode!=='view'){editor.current?.findNext(query);return}
@@ -78,7 +79,7 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
     const needle=query.toLocaleLowerCase(),hay=full.toLocaleLowerCase();let at=hay.indexOf(needle,searchOffset.current);if(at<0)at=hay.indexOf(needle);if(at<0)return;
     let start:Text|null=null,end:Text|null=null,startOffset=0,endOffset=0,pos=0;
     for(const n of nodes){const len=n.length;if(!start&&at<pos+len){start=n;startOffset=at-pos}if(start&&at+query.length<=pos+len){end=n;endOffset=at+query.length-pos;break}pos+=len}
-    if(start&&end&&startOffset>=0&&endOffset<=end.length){const range=document.createRange();range.setStart(start,startOffset);range.setEnd(end,endOffset);const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);start.parentElement?.scrollIntoView({block:'nearest',inline:'nearest'});searchOffset.current=at+query.length}
+    if(start&&end&&startOffset>=0&&endOffset<=end.length){const range=document.createRange();range.setStart(start,startOffset);range.setEnd(end,endOffset);const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);start.parentElement?.scrollIntoView({block:'nearest',inline:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});searchOffset.current=at+query.length}
   }
   async function selectLines(targetMode:RegisteredUiMode){
     if(!resource.ready||artifact.revision===undefined||!editor.current)return;
@@ -118,7 +119,7 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
     :null;
   const tools=<ResponsiveCommandBar primary={primary} secondary={secondary} minInlineWidth={640}/>;
   const downloadUrl=buildArtifactContentUrl(artifact);
-  return <UnifiedViewerZoomShell resetKey={artifact.id+':source'} controlsTop={<>{tools}{outlineOpen&&markdown&&mode!=='pin'&&<nav className="workspace-source-outline" aria-label="文書目次">{outline.length?outline.map((item,index)=><ShellButton key={index} type="button" style={{paddingInlineStart:8+(item.level-1)*10}} onClick={()=>jumpHeading(index)}>{item.label}</ShellButton>):<span className="muted-xs">見出しがありません。</span>}</nav>}</>}>
+  return <UnifiedViewerZoomShell resetKey={artifact.id+':source'} controlsTop={mode === 'view' ? undefined : <>{tools}{outlineOpen&&markdown&&mode==='edit'&&<nav className="workspace-source-outline" aria-label="文書目次">{outline.length?outline.map((item,index)=><ShellButton key={index} type="button" style={{paddingInlineStart:8+(item.level-1)*10}} onClick={()=>jumpHeading(index)}>{item.label}</ShellButton>):<span className="muted-xs">見出しがありません。</span>}</nav>}</>}>
     {resource.data!==null&&resource.error&&<TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry}/>}
     {pin.pinError&&<TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError}/>}
     {resource.loading&&<p className="muted-xs">読み込み中…</p>}
@@ -132,7 +133,7 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
     )}
     {resource.data!==null&&<div className={'workspace-source'+(markdown&&mode==='edit'?' split':'')}>
       {mode!=='view'?<SourceEditor onSelectionChange={pin.selection.invalidate} editorRef={editor} language={language} value={mode==='pin'?text:value} readOnly={mode!=='edit'||editingLocked||!resource.ready} onChange={content=>{if(artifact.revision!==undefined)onDraft(artifact.revision,content===text?null:{key:'source',label:'ソースの変更',operation:{op:'replace_source',content}},'source')}}/>:null}
-      {(mode==='view'||markdown&&mode==='edit')&&<div className="workspace-source-preview" ref={preview}>{markdown?<MarkdownContent content={previewValue} chatId={artifact.chatId} artifactContext={{artifactId:artifact.id,scopeKind:artifact.chatId?'chat':'project',relPath:artifact.relPath,revision:artifact.revision??1,dependencyManifestHash:artifact.dependencyManifestHash??null}} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError}/>:<CodeBlock code={value} language={language}/>}</div>}
+      {(mode==='view'||markdown&&mode==='edit')&&<div className="workspace-source-preview" ref={preview}>{markdown?<MarkdownContent content={previewValue} chatId={artifact.chatId} artifactContext={{artifactId:artifact.id,scopeKind:artifact.chatId?'chat':'project',relPath:artifact.relPath,revision:artifact.revision??1,dependencyManifestHash:artifact.dependencyManifestHash??null}} onOpenArtifact={onOpenArtifact} onResolveError={onResolveError}/>:<SourceTextPreview text={value} monospace={!/\.(?:txt|log)$/i.test(artifact.filename)}/>}</div>}
     </div>}
   </UnifiedViewerZoomShell>
 }

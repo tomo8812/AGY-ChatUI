@@ -31,7 +31,6 @@
 .history-search-heading,
 .history-search-field { display: flex; align-items: center; gap: 8px; flex: none; }
 .history-search-heading { justify-content: space-between; margin-bottom: 8px; }
-.history-search-close { min-height: 34px; }
 .history-search-field {
   min-width: 0;
   padding-inline: 10px 4px;
@@ -60,8 +59,8 @@
   display: grid;
   place-items: center;
   flex: none;
-  min-width: 34px;
-  min-height: 34px;
+  min-width:var(--app-compact-action-size);
+  min-height:var(--app-compact-action-size);
   padding: 4px;
   border: 0;
   background: transparent;
@@ -93,7 +92,7 @@
   align-items: flex-start;
   gap: 12px;
   width: 100%;
-  min-height: 44px;
+  min-height:var(--app-action-size);
   padding: 10px 8px;
   border: 0;
   border-radius: 9px;
@@ -128,7 +127,6 @@
     inset-block-start: calc(var(--app-vv-top, 0px) + max(8px, env(safe-area-inset-top)));
     max-height: calc(var(--app-vh, 100dvh) - max(8px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom)));
   }
-  .history-search-close, .history-search-icon { min-width: 44px; min-height: 44px; }
 }
 
 .sidebar .sidebar-recent-chats { margin-top: 0; }
@@ -186,13 +184,6 @@ html[data-layout-mode="mobile"] .mobile-row-menu .mobile-row-delete { color: var
 html[data-layout-mode="mobile"] .mobile-row-action-dialog [role="alert"] { margin: 0; padding: .75rem; }
 html[data-layout-mode="mobile"] .mobile-sidebar-row .mobile-row-inner,
 html[data-layout-mode="mobile"] .mobile-sidebar-row .mobile-row-heading > :first-child { min-width: 0; }
-html[data-layout-mode="mobile"] .chat-item .mobile-row-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 /* Konsta ships without a global reset here: remove WebKit's native beveled
    button face locally without losing keyboard focus rings or sheet dividers. */
 html[data-layout-mode="mobile"] .sidebar .mobile-sidebar-edit,

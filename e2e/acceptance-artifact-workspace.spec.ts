@@ -1,8 +1,10 @@
+import {assertCurrentViewerRevision,assertViewerDetail} from './helpers/viewerMetadata.js';
 import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import JSZip from 'jszip';
+import { buildSyntheticPdf, buildSyntheticSvg } from './fixtures/syntheticAssets.js';
 import { createTestServer, registerAndSeedAgy, seedAuthenticatedMockProfile, TestApiClient } from '../server/tests/helpers/test-harness.js';
 
 const title = 'Workspace actor acceptance';
@@ -78,7 +80,6 @@ async function open(page: Page, name: string) {
   return workspace;
 }
 
-const status = (workspace: Locator) => workspace.locator('.workspace-status');
 const lines = (workspace: Locator) => workspace.locator('.cm-line');
 
 async function revise(api: TestApiClient, artifactId: string, expectedRevision: number, operation: { op: string } & Record<string, unknown>) {
@@ -114,13 +115,17 @@ test('[A01] source and grid: view an external revision, reopen, and download the
     const changed = source.replace('Second original', 'Second revised externally');
     let workspace = await open(page, textName);
     await expectReadOnly(workspace);
-    await expect(workspace.locator('pre code')).toHaveText(source);
+    await expect(workspace.locator('.workspace-source-text')).toHaveText(source);
+    await expect(workspace.locator('.code-card, .viewer-zoom-toolbar, .pdf-zoom-group')).toHaveCount(0);
+    await expect(workspace.getByRole('button',{name:'画面に合わせる',exact:true})).toHaveCount(0);
+    await expect(workspace.getByRole('textbox',{name:'検索',exact:true})).toHaveCount(0);
+    await expect(workspace.locator('.viewer-controls-top,.viewer-controls-bottom')).toHaveCount(0);
     expect(await revise(app.api, app.ids[textName], 1, { op: 'replace_source', content: changed })).toHaveProperty('status', 200);
-    await expect(status(workspace)).toContainText('バージョン 2');
+    await assertCurrentViewerRevision(workspace,2);
     await close(workspace);
     workspace = await open(page, textName);
-    await expect(status(workspace)).toContainText('バージョン 2');
-    await expect(workspace.locator('pre code')).toHaveText(changed);
+    await assertCurrentViewerRevision(workspace,2);
+    await expect(workspace.locator('.workspace-source-text')).toHaveText(changed);
     expect((await download(page, workspace, textName)).toString()).toBe(changed);
     expect((await app.read(textName, 2)).toString()).toBe(changed);
     expect((await app.read(textName, 1)).toString()).toBe(source);
@@ -135,12 +140,13 @@ test('[A01] source and grid: view an external revision, reopen, and download the
     await expect(cell()).toHaveText('8');
     await close(workspace);
     workspace = await open(page, gridName);
-    await expect(status(workspace)).toContainText('バージョン 2');
+    await assertCurrentViewerRevision(workspace,2);
     await expect(workspace.getByRole('gridcell', { name: 'B2', exact: true })).toHaveText('8');
     const persisted = await app.read(gridName, 2);
     expect(persisted.toString()).toMatch(/^Item,Count\r?\nApple,8\r?\nPear,10\r?\n?$/);
     expect(await download(page, workspace, gridName)).toEqual(persisted);
   } finally {
+    await page.close();
     await app.cleanup();
   }
 });
@@ -155,7 +161,9 @@ test('[A01] page: view and download a revised slide through the chat-link Worksp
     await enter(page, app.baseUrl, true);
     let workspace = await open(page, name);
     await expectReadOnly(workspace);
-    await expect(workspace.getByRole('img', { name: 'スライド背景' })).toBeVisible({ timeout: 45_000 });
+    await expect(workspace.getByRole('img', { name: 'スライド 1', exact:true })).toBeVisible({ timeout: 45_000 });
+    await expect(workspace.locator('.workspace-slide-nav')).toHaveCount(0);
+    await expect.poll(()=>workspace.locator('.workspace-slide-page img').first().evaluate(img=>img instanceof HTMLImageElement&&img.complete&&img.naturalWidth>0)).toBe(true);
     const slidePart = 'ppt/slides/slide1.xml';
     const original = await JSZip.loadAsync(await app.read(name, 1));
     const xml = await original.file(slidePart)!.async('string');
@@ -166,16 +174,17 @@ test('[A01] page: view and download a revised slide through the chat-link Worksp
       op: 'pptx.set_shape_text', slidePart, shapeId: Number(titleId![1]), text: updated,
     });
     expect(response.status, JSON.stringify(response.data)).toBe(200);
-    await expect(status(workspace)).toContainText('バージョン 2');
+    await assertCurrentViewerRevision(workspace,2);
     await close(workspace);
     workspace = await open(page, name);
-    await expect(status(workspace)).toContainText('バージョン 2');
-    await expect(workspace.getByRole('img', { name: 'スライド背景' })).toBeVisible({ timeout: 45_000 });
+    await assertCurrentViewerRevision(workspace,2);
+    await expect(workspace.getByRole('img', { name: 'スライド 1', exact:true })).toBeVisible({ timeout: 45_000 });
     const bytes = await download(page, workspace, name);
     expect(bytes).toEqual(await app.read(name, 2));
     const zip = await JSZip.loadAsync(bytes);
     expect(await zip.file('ppt/slides/slide1.xml')!.async('string')).toContain(updated);
   } finally {
+    await page.close();
     await app.cleanup();
   }
 });
@@ -189,25 +198,26 @@ test('[A02] two tabs see the winning revision and a stale writer cannot overwrit
     await enter(tabB, app.baseUrl, false);
     let a = await open(page, name);
     let b = await open(tabB, name);
-    await expect(status(a)).toContainText('バージョン 1');
-    await expect(status(b)).toContainText('バージョン 1');
+    await assertCurrentViewerRevision(a,1);
+    await assertCurrentViewerRevision(b,1);
 
     const fromA = source.replace('Second original', 'Second change from tab A');
     const fromB = source.replace('Second original', 'Second change from tab B');
     expect(await revise(app.api, app.ids[name], 1, { op: 'replace_source', content: fromA })).toHaveProperty('status', 200);
     expect(await revise(app.api, app.ids[name], 1, { op: 'replace_source', content: fromB })).toHaveProperty('status', 409);
-    await expect(status(b)).toContainText('バージョン 2');
+    await assertCurrentViewerRevision(b,2);
     await close(a);
     await close(b);
     a = await open(page, name);
     b = await open(tabB, name);
     for (const workspace of [a, b]) {
-      await expect(status(workspace)).toContainText('バージョン 2');
-      await expect(workspace.locator('pre code')).toHaveText(fromA);
+      await assertCurrentViewerRevision(workspace,2);
+      await expect(workspace.locator('.workspace-source-text')).toHaveText(fromA);
     }
     expect((await app.read(name, 1)).toString()).toBe(source);
     expect((await app.read(name, 2)).toString()).toBe(fromA);
   } finally {
+    await page.close();
     await app.cleanup();
   }
 });
@@ -235,7 +245,7 @@ test('[A03] a newer revision requires reconfirming a pinned request before sendi
 
     const changed = source.replace('Second original', 'Second revised externally');
     expect(await revise(app.api, app.ids[name], 1, { op: 'replace_source', content: changed })).toHaveProperty('status', 200);
-    await expect(status(a)).toContainText('バージョン 2');
+    await assertCurrentViewerRevision(a,2);
     await expect(request).toContainText('再確認が必要');
     await expect(a.getByRole('button', { name: '編集依頼を一括送信' })).toHaveCount(0);
     expect(app.ctx.editRequestService.getRequest(app.userId, app.chatId, draft.id)?.sentMessageId).toBeNull();
@@ -244,13 +254,32 @@ test('[A03] a newer revision requires reconfirming a pinned request before sendi
     await pinLine('Second revised externally');
     await request.getByRole('button', { name: '選択した対象で再確認' }).click();
     await expect(request).toContainText('未送信 · v2');
+    const selector=a.locator('.composer-box .effort-trigger-btn');
+    await expect(selector).toContainText('2.5 Pro');
+    await selector.click();
+    const effort=page.getByRole('dialog',{name:'思考レベル'});
+    await effort.locator('.reasoning-model').click();
+    const details=page.getByRole('dialog',{name:'詳細設定'});
+    await details.getByRole('button',{name:/^モデル/}).click();
+    await details.getByRole('listbox').getByRole('option',{name:/Gemini 2\.5 Flash/}).click();
+    await expect(details.getByRole('button',{name:/^モデル/})).toContainText('Gemini 2.5 Flash');
+    await details.getByRole('button',{name:'詳細設定から戻る'}).click();
+    await page.keyboard.press('Escape');
+    await expect(effort).toBeHidden();
+    await expect(a).toBeVisible();
+    await expect(selector).toContainText('2.5 Flash');
+    expect(app.ctx.db.getChat(app.userId,app.chatId)?.modelId).toBe('gemini-2.5-flash');
     await a.getByRole('button', { name: '編集依頼を一括送信' }).click();
     await expect(request).toContainText('送信済み · v2');
     expect(app.ctx.editRequestService.getRequest(app.userId, app.chatId, draft.id)).toMatchObject({
       baseRevision: 2, selectedContentSnapshot: 'Second revised externally', sentMessageId: expect.any(String),
     });
+    const sent=app.ctx.editRequestService.getRequest(app.userId,app.chatId,draft.id)!;
+    const userMessage=app.ctx.db.getMessage(app.userId,sent.sentMessageId!);
+    expect(app.ctx.db.getRun(app.userId,userMessage!.runId!)?.modelId).toBe('gemini-2.5-flash');
     expect(app.ctx.db.getArtifact(app.userId, app.ids[name])?.revision).toBe(2);
   } finally {
+    await page.close();
     await app.cleanup();
   }
 });
@@ -306,31 +335,32 @@ test('project original and chat copy keep distinct versions through reflection c
       await projectSettings.getByRole('button', { name, exact: true }).click();
       const workspace = tab.getByRole('dialog', { name, exact: true });
       await expect(workspace).toBeVisible();
-      await expect(status(workspace)).toContainText('プロジェクト原本');
-      await expect(status(workspace)).not.toContainText('原本の基準');
+      await assertViewerDetail(workspace,'保存先','プロジェクト原本');
+      await assertViewerDetail(workspace,'原本の基準',null);
       return workspace;
     };
 
     const initial = await openOriginal(page);
     const createdCopy = page.waitForResponse((res) => res.request().method() === 'POST' && res.url().endsWith('/working-copy'));
+    await initial.getByRole('button',{name:'その他の操作'}).click();
     await initial.getByRole('button', { name: '作業コピーで依頼', exact: true }).click();
     const copyResponse = await createdCopy;
     expect(copyResponse.status()).toBe(201);
     const { artifact: { id: copyId } } = await copyResponse.json() as { artifact: { id: string } };
     const copy = page.getByRole('dialog', { name, exact: true });
-    await expect(status(copy)).toContainText('チャット内コピー');
-    await expect(status(copy)).toContainText('原本の基準: v1');
+    await assertViewerDetail(copy,'保存先','チャット内コピー');
+    await assertViewerDetail(copy,'原本の基準','v1');
     await expectReadOnly(copy);
     const more = copy.getByRole('button', { name: 'その他の操作' });
     expect(await revise(client, copyId, 1, { op: 'replace_source', content: fromCopy })).toHaveProperty('status', 200);
-    await expect(status(copy)).toContainText('バージョン 2');
-    await expect(status(copy)).toContainText('原本の基準: v1');
+    await assertCurrentViewerRevision(copy,2);
+    await assertViewerDetail(copy,'原本の基準','v1');
     expect(app.ctx.db.getArtifact(userId, originalId)?.revision).toBe(1);
 
     const original = await openOriginal(b);
     await expectReadOnly(original);
     expect(await revise(client, originalId, 1, { op: 'replace_source', content: fromOriginal })).toHaveProperty('status', 200);
-    await expect(status(original)).toContainText('バージョン 2');
+    await assertCurrentViewerRevision(original,2);
 
     const reflect = async () => {
       await more.click();
@@ -364,11 +394,267 @@ test('project original and chat copy keep distinct versions through reflection c
     page.once('dialog', (dialog) => void dialog.accept());
     await conflict.getByRole('button', { name: '最新原本 (v2) を明示上書き', exact: true }).click();
     await expect(conflict).toHaveCount(0);
-    await expect(status(original)).toContainText('バージョン 3');
-    await expect(status(copy)).toContainText('原本の基準: v3');
+    await assertCurrentViewerRevision(original,3);
+    await assertViewerDetail(copy,'原本の基準','v3');
     const originalBytes = await client.request<string>('GET', '/api/files/' + originalId + '/content');
     expect(originalBytes).toMatchObject({ status: 200, data: fromCopy });
   } finally {
+    await page.close();
     await app.cleanup();
   }
 });
+
+test('PDF viewer preserves page navigation and gestures without zoom buttons', async ({page})=>{
+  const app=await setup([['pages.pdf',buildSyntheticPdf([{width:600,height:800},{width:800,height:600}])]]);
+  try {
+    await enter(page,app.baseUrl,true);
+    const viewer=await open(page,'pages.pdf');
+    const surface=viewer.locator('.pdf-canvas-scroll');
+    await expect(surface).toBeVisible({timeout:20_000});
+    await expect(viewer.locator('.pdf-page-slot')).toHaveCount(2);
+    await expect(viewer.locator('.pdf-zoom-group, .viewer-zoom-toolbar')).toHaveCount(0);
+    await expect(viewer.getByRole('button',{name:'画面に合わせる',exact:true})).toHaveCount(0);
+    await expect(viewer.getByRole('button',{name:'縮小',exact:true})).toHaveCount(0);
+    await expect(viewer.getByRole('button',{name:'拡大',exact:true})).toHaveCount(0);
+    await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+    const bounds=await surface.boundingBox();
+    if(!bounds)throw Error('PDF surface missing');
+    const center={clientX:bounds.x+bounds.width/2,clientY:bounds.y+bounds.height/2};
+    const pageWidths=()=>viewer.locator('.pdf-page-slot').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().width));
+    const baseWidths=await pageWidths();
+    expect(baseWidths).toHaveLength(2);
+    const before=Number(await surface.getAttribute('data-zoom-scale'));
+    // Trigger a shallow actual touch recovery after the PDF is available,
+    // then interrupt the live frame with its first wheel input.
+    const focal=await surface.evaluate(target=>{
+      const dialog=target.closest('dialog')!,card=dialog.querySelector<HTMLElement>(':scope > .modal-card')!;
+      const r=target.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;
+      const dispatch=(type:string,half:number)=>{
+        const event=new Event(type,{bubbles:true,cancelable:true});
+        Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[
+          {identifier:1,target,clientX:cx-half,clientY:cy},{identifier:2,target,clientX:cx+half,clientY:cy}
+        ]});
+        target.dispatchEvent(event);
+      };
+      dispatch('touchstart',80);dispatch('touchmove',66);dispatch('touchend',0);
+      if(dialog.dataset.viewerMotion!=='settling')throw Error('Expected live recovery');
+      const p=dialog.querySelector<HTMLElement>('.pdf-page-slot[data-page-number="1"]')!;
+      const pr=p.getBoundingClientRect(),c=card.getBoundingClientRect();
+      const matrix=new DOMMatrixReadOnly(getComputedStyle(card).transform);
+      const scale=Math.hypot(matrix.a,matrix.b);
+      const x=pr.left+pr.width*.62,y=pr.top+pr.height*.56;
+      const py=c.y+c.height/2-matrix.f;
+      const sample=()=>{const box=card.getBoundingClientRect(),css=getComputedStyle(card);return [box.x,box.y,box.width,box.height,Number(css.opacity)*100,parseFloat(css.borderRadius),Number(getComputedStyle(dialog,'::backdrop').opacity)*100];};
+      const pose=sample();
+      target.dispatchEvent(new WheelEvent('wheel',{clientX:x,clientY:y,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true}));
+      return {clientX:x,clientY:y,settledY:py+(y-py-matrix.f)/scale,relY:.56,jump:Math.max(...sample().map((v,i)=>Math.abs(v-pose[i])))};
+    });
+    expect(focal.jump).toBeLessThanOrEqual(2);
+    await expect.poll(async()=>Number(await surface.getAttribute('data-zoom-scale'))).toBeGreaterThan(before);
+    await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+    await expect(surface).toHaveAttribute('data-fit-mode','manual');
+    await expect(surface).not.toHaveAttribute('data-zoom-interacting','true');
+    const zoomedWidths=await pageWidths();
+    expect(zoomedWidths[0]/baseWidths[0]).toBeCloseTo(zoomedWidths[1]/baseWidths[1],2);
+    await expect.poll(async()=>viewer.locator('.pdf-page-slot[data-page-number="1"]').evaluate((el,f)=>{
+      const r=el.getBoundingClientRect();
+      return Math.abs(r.top+r.height*f.relY-f.settledY);
+    },focal)).toBeLessThanOrEqual(3);
+    await surface.evaluate(el=>{el.scrollTo({top:el.scrollHeight,behavior:'instant'});el.dispatchEvent(new WheelEvent('wheel',{bubbles:true}));});
+    await expect(viewer.locator('.pdf-page-slot').nth(1)).toBeInViewport();
+    // In one pinch, shrink the zoomed page through 100% to 85% of the
+    // outer viewer and release. A shallow recovery must retain page 2.
+    const zoom=Number(await surface.getAttribute('data-zoom-scale'))/100;
+    await surface.evaluate((target,ratio)=>{
+      const r=target.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;
+      const dispatch=(type:string,half:number)=>{
+        const event=new Event(type,{bubbles:true,cancelable:true});
+        Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[
+          {identifier:1,target,clientX:cx-half,clientY:cy},{identifier:2,target,clientX:cx+half,clientY:cy}
+        ]});
+        target.dispatchEvent(event);
+      };
+      dispatch('touchstart',80);dispatch('touchmove',80*.85/ratio);dispatch('touchend',0);
+    },zoom);
+    await expect(viewer).toBeVisible();
+    await expect(viewer).toHaveAttribute('data-viewer-motion','settling');
+    // A fresh wheel during recovery must also be accepted without waiting,
+    // and the visible PDF page must survive both gestures.
+    const recovery=await surface.boundingBox();
+    if(!recovery)throw Error('missing recovering PDF surface');
+    await surface.dispatchEvent('wheel',{clientX:recovery.x+recovery.width*.55,clientY:recovery.y+recovery.height*.6,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true});
+    await expect(surface).toHaveAttribute('data-fit-mode','manual');
+    await expect(surface).not.toHaveAttribute('data-zoom-interacting','true');
+    await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+    await expect(viewer.locator('.pdf-page-slot').nth(1)).toBeInViewport();
+    await surface.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:2000,deltaMode:0,bubbles:true,cancelable:true});
+    await expect(surface).toHaveAttribute('data-zoom-scale','100');
+    await expect(surface).toHaveAttribute('data-fit-mode','auto');
+    await expect(viewer.locator('.pdf-page-slot').nth(1)).toBeInViewport();
+    // An already visited PDF has cached assets and page data. Reopen it
+    // and inject the first physical wheel event during actual opening.
+    await viewer.getByRole('button',{name:'閉じる',exact:true}).click();
+    await expect(viewer).toHaveCount(0);
+    const opening=await page.evaluate(()=>new Promise<{accepted:boolean;jump:number}>(resolve=>{
+      const link=Array.from(document.querySelectorAll<HTMLElement>('.workspace-file-link')).find(el=>el.textContent?.includes('pages.pdf'))!;
+      // This is separate from the unmodified-clock frame tests. Hold the
+      // opening controller after its first painted frame to guarantee an
+      // early input even when PDF worker setup outlasts the entrance.
+      const raf=window.requestAnimationFrame.bind(window);
+      let first=false;
+      const queued:FrameRequestCallback[]=[];
+      window.requestAnimationFrame=(callback)=>{
+        const signature=Function.prototype.toString.call(callback);
+        if(signature.includes('520')&&signature.includes('48')&&signature.includes('requestAnimationFrame')){
+          if(first)return raf(()=>{queued.push(callback)});
+          first=true;
+        }
+        return raf(callback);
+      };
+      const restore=()=>{window.requestAnimationFrame=raf;for(const callback of queued)raf(callback);};
+      link.click();const start=performance.now();
+      const frame=()=>{
+        const dialog=document.querySelector<HTMLDialogElement>('dialog[aria-label="pages.pdf"]');
+        const sc=dialog?.querySelector<HTMLElement>('.pdf-canvas-scroll');
+        const card=dialog?.querySelector<HTMLElement>(':scope > .modal-card');
+        if(first&&queued.length>0&&dialog?.dataset.viewerMotion==='settling'&&card&&sc&&sc.querySelector('.pdf-page-slot')){
+          const r=sc.getBoundingClientRect(),before=card.getBoundingClientRect();
+          sc.dispatchEvent(new WheelEvent('wheel',{clientX:r.x+r.width*.55,clientY:r.y+r.height*.6,ctrlKey:true,deltaY:-220,bubbles:true,cancelable:true}));
+          const after=card.getBoundingClientRect();
+          const accepted=Number(sc.dataset.zoomScale)>100||sc.dataset.zoomInteracting==='true';
+          restore();
+          resolve({accepted,jump:Math.max(Math.abs(after.x-before.x),Math.abs(after.y-before.y),Math.abs(after.width-before.width),Math.abs(after.height-before.height))});return;
+        }
+        if(performance.now()-start>5000){restore();resolve({accepted:false,jump:-1});return}
+        requestAnimationFrame(frame);
+      };requestAnimationFrame(frame);
+    }));
+    expect(opening.accepted,JSON.stringify(opening)).toBe(true);
+    expect(opening.jump).toBeLessThanOrEqual(2);
+    await expect.poll(async()=>Number(await surface.getAttribute('data-zoom-scale'))).toBeGreaterThan(100);
+  }finally{await app.cleanup()}
+});
+
+test('HTML viewport zoom has no recursive layout growth; SVG fit shares the full viewer stage',async({page})=>{
+  const app=await setup([['example.html','<!doctype html><title>Viewport</title><p>Example document</p>'],['wide.svg',buildSyntheticSvg(1200,400)]]);
+  try{
+    await enter(page,app.baseUrl,true);
+    const html=await open(page,'example.html');
+    const sc=html.locator('.viewer-zoom-scroll');
+    await expect(html.locator('iframe.html-sandbox-frame')).toBeVisible({timeout:20000});
+    const frameBody=html.frameLocator('iframe.html-sandbox-frame').locator('body');
+    await expect(frameBody).toContainText('Example document');
+    const frameTouch=(type:string,span:number)=>frameBody.evaluate((body,{type,span})=>{
+      const event=new Event(type,{bubbles:true,cancelable:true});
+      Object.defineProperty(event,'touches',{value:type==='touchcancel'||type==='touchend'?[]:[
+        {identifier:1,target:body,clientX:100-span,clientY:100},
+        {identifier:2,target:body,clientX:100+span,clientY:100},
+      ]});
+      body.dispatchEvent(event);
+    },{type,span});
+    await frameTouch('touchstart',40);
+    await frameTouch('touchmove',80);
+    await expect(sc).toHaveAttribute('data-zoom-interacting','true');
+    await frameTouch('touchcancel',0);
+    await expect(sc).toHaveAttribute('data-zoom-scale','100');
+    await expect(sc).not.toHaveAttribute('data-zoom-interacting','true');
+    // Sandboxed content may report pinch, but can never dismiss the parent.
+    await frameTouch('touchstart',80);
+    await frameTouch('touchmove',30);
+    await frameTouch('touchend',0);
+    await expect(html).toBeVisible();
+    await expect(sc).toHaveAttribute('data-zoom-scale','100');
+    const rect=await sc.boundingBox();
+    if(!rect)throw Error('missing HTML viewport');
+    const center={clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2};
+    await sc.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true});
+    await expect(sc).toHaveAttribute('data-fit-mode','manual');
+    await expect(sc).not.toHaveAttribute('data-zoom-interacting','true');
+    const geometry=()=>sc.evaluate(el=>{
+      const stage=el.querySelector<HTMLElement>('.viewer-zoom-stage')!,inner=el.querySelector<HTMLElement>('.viewer-zoom-content-inner')!;
+      const zoom=Number((el as HTMLElement).dataset.zoomScale)/100;
+      return Math.max(Math.abs(inner.offsetHeight-el.clientHeight),Math.abs(stage.offsetHeight-el.clientHeight*zoom));
+    });
+    await expect.poll(geometry).toBeLessThanOrEqual(4);
+    await sc.dispatchEvent('wheel',{...center,ctrlKey:true,deltaY:2000,deltaMode:0,bubbles:true,cancelable:true});
+    await expect(sc).toHaveAttribute('data-fit-mode','auto');
+    await close(html);
+    const svg=await open(page,'wide.svg');
+    await expect(svg.locator('.workspace-image-preview')).toBeVisible();
+    await expect.poll(()=>svg.evaluate(root=>{
+      const el=root.querySelector<HTMLElement>('.viewer-zoom-scroll')!,img=root.querySelector<HTMLImageElement>('.workspace-image-preview')!;
+      const r=el.getBoundingClientRect(),i=img.getBoundingClientRect();
+      if(!img.complete||!img.naturalWidth)return Infinity;
+      return Math.max(Math.abs((r.left+r.width/2)-(i.left+i.width/2)),Math.abs((r.top+r.height/2)-(i.top+i.height/2)),el.scrollHeight-el.clientHeight,el.scrollWidth-el.clientWidth);
+    })).toBeLessThanOrEqual(2);
+  }finally{await app.cleanup()}
+});
+
+for (const theme of ['light','dark'] as const) {
+  test(`viewer uses one centered filename, leading close and trailing common actions (${theme})`,async({page})=>{
+    const name='a-long-document-filename-with-multiple-pages-and-an-unbroken-title.pdf';
+    const app=await setup([[name,buildSyntheticPdf([{width:600,height:800},{width:800,height:600},{width:600,height:900}])]]);
+    try{
+      await app.api.request('PATCH','/api/preferences',{theme,hapticFeedback:true,notifyOnResponse:false});
+      await enter(page,app.baseUrl,true);
+      const viewer=await open(page,name),header=viewer.locator('.workspace-header');
+      const title=header.getByRole('heading',{name,exact:true}),close=header.getByRole('button',{name:'閉じる',exact:true});
+      await expect(title).toBeVisible();await expect(close).toBeVisible();
+      const actions=header.locator('.workspace-header-actions');
+      for(const label of ['バージョン履歴','その他の操作'])await expect(actions.getByRole('button',{name:label})).toBeVisible();
+      await expect(actions.getByRole('link',{name:'ダウンロード'})).toBeVisible();
+      const [h,x,t,r]=await Promise.all([header,close,title,actions].map(el=>el.boundingBox()));
+      if(!h||!x||!t||!r)throw Error('header layout missing');
+      expect(Math.abs(t.x+t.width/2-h.x-h.width/2)).toBeLessThanOrEqual(1);
+      expect(x.x-h.x).toBeLessThanOrEqual(12);expect(t.x+t.width).toBeLessThanOrEqual(r.x);
+      await expect(viewer.locator('.pdf-page-slot')).toHaveCount(3);
+      await expect(viewer.locator('.pdf-viewer-toolbar,.pdf-navigation-panel,.viewer-controls-top')).toHaveCount(0);
+      const last=viewer.locator('.pdf-page-slot').last();
+      await last.scrollIntoViewIfNeeded();
+      await expect(last.locator('canvas')).toBeInViewport();
+      await expect(viewer.getByRole('textbox',{name:'依頼内容'})).toBeVisible();
+      await actions.getByRole('button',{name:'その他の操作'}).click();
+      await viewer.getByRole('button',{name:'ファイル詳細'}).click();
+      await expect(viewer.locator('.workspace-inspector')).toContainText(name);
+      await viewer.getByRole('button',{name:'ファイル表示に戻る'}).click();
+      await expect(last).toBeInViewport();
+    }finally{await page.close();await app.cleanup();}
+  });
+}
+
+for (const legacy of [false, true]) {
+  test(`PDF without positional editing keeps its normal chat composer and draft (${legacy ? 'unversioned' : 'versioned'})`, async ({page}) => {
+    const app = await setup([['no-pin.pdf',buildSyntheticPdf([{width:600,height:800}])]]);
+    try {
+      // Same capability contract as the deployed demonstration's PDFs.
+      await page.route('**/api/files/*/capabilities',route=>route.fulfill({json:{
+        format:'pdf',directEditUiSupported:false,targetPinSupported:false,operations:[]
+      }}));
+      // Simulate opening an older REST record without a newer v1 WebSocket
+      // replay replacing it. The versioned case exercises the live socket.
+      if (legacy) await page.routeWebSocket('**/api/ws*',()=>{});
+      if (legacy) await page.route('**/api/chats/'+app.chatId,async route=>{
+        const response = await route.fetch();
+        const detail = await response.json();
+        for (const artifact of detail.artifacts) delete artifact.revision;
+        await route.fulfill({response,json:detail});
+      });
+      await enter(page,app.baseUrl,true);
+      const viewer = await open(page,'no-pin.pdf');
+      await expect(viewer.locator('.pdf-page-slot')).toHaveCount(1);
+      const composer = viewer.getByRole('textbox',{name:'依頼内容'});
+      await expect(composer).toBeVisible();
+      await expect(viewer.getByRole('button',{name:'位置指定'})).toHaveCount(0);
+      await composer.fill('このPDFの要点は？');
+      const surface = viewer.locator('.pdf-page-slot').first();
+      await surface.click({position:{x:40,y:40}});
+      await expect(composer).toBeHidden();
+      await expect(viewer.getByRole('button',{name:'ナビゲーション',exact:true})).toHaveCount(0);
+      await surface.click({position:{x:40,y:40}});
+      await expect(composer).toHaveValue('このPDFの要点は？');
+      await viewer.getByRole('button',{name:'下書きへ',exact:true}).click();
+      await expect(viewer).toHaveCount(0);
+      await expect(page.locator('.chat-view textarea').first()).toHaveValue(`【no-pin.pdf${legacy ? '' : ' / v1'}】 このPDFの要点は？`);
+    } finally { await app.cleanup(); }
+  });
+}

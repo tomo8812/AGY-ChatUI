@@ -1,3 +1,4 @@
+import { showAppModal } from '../../utils/showAppModal';
 import { bindPopup } from '../../utils/anchoredPopup.js';
 import { SidebarPinIcon } from '../SidebarRowTools';
 import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
@@ -20,7 +21,6 @@ export function MobileSidebarRow({ enabled, target, name, className, mainClass, 
   useEffect(() => () => dispose.current(), [enabled, target.kind, target.id, target.ownerId]);
   const open = (button: HTMLButtonElement, keyboard: boolean) => {
     if (!enabled || !button.isConnected) return;
-    button.focus({ preventScroll: true });
     onOpen(target, button, keyboard);
   };
   const props: ButtonHTMLAttributes<HTMLButtonElement> = {
@@ -89,9 +89,8 @@ export function MobileSidebarActions({ anchor, keyboard, project, name, pinned, 
   const fromInside = useRef(false);
   useLayoutEffect(() => {
     const el = ref.current!;
-    el.showModal();
+    showAppModal(el);
     const release=bindPopup(panel.current,anchor,{belowFirst:true});
-    el.focus({ preventScroll: true });
     return () => {
       release();
       if (el.open) el.close();
@@ -108,7 +107,7 @@ export function MobileSidebarActions({ anchor, keyboard, project, name, pinned, 
       fromInside.current = false;
     }}
     onClick={e => { if (e.target === e.currentTarget) close(); }}>
-    <div ref={panel} className="mobile-row-menu sidebar-anchored-panel">
+    <div ref={panel} data-dialog-surface="" tabIndex={-1} className="mobile-row-menu sidebar-anchored-panel">
       <Group nested strong dividers>
         {onProjectHome && <Row link linkComponent="button" chevron={false} title="プロジェクトホーム"
           linkProps={{type:'button',disabled:busy,'data-sidebar-project-home':'',onClick:()=>{ref.current?.close();onProjectHome();}}}/>}

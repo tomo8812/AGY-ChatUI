@@ -7,6 +7,7 @@ import { computeStrongEtag, formatHttpDate, isFreshRequest } from '../files/http
 import { resolveArtifactFile, resolveAuthorizedChatFileReference } from '../files/link-resolver.js';
 import { listWorkspaceFiles, resolveContainedExistingPath, validateDeclaredFormatFilename } from '../files/workspace.js';
 import { HTML_SANDBOX_CSP, injectSandboxZoomBridge } from '../files/sandbox-bridge.js';
+import {HTML_SANDBOX_BRIDGE_VERSION} from '../../../shared/html-sandbox-bridge.js';
 import { validateSafeFilename } from '../rich/rich-validator.js';
 import { globalSkillRoot } from '../skills/global-skill-root.js';
 import type { ArtifactRecord } from '../types.js';
@@ -595,7 +596,7 @@ export async function registerFileRoutes(app: FastifyInstance, deps: RouteDeps):
       const isImmutable = Boolean(query.rev && hasMatchingVersion);
 
       const etag = computeStrongEtag([
-        'sandbox-v2',
+        `sandbox-v${HTML_SANDBOX_BRIDGE_VERSION}`,
         artifact.id,
         revision.revision,
         revision.sha256,

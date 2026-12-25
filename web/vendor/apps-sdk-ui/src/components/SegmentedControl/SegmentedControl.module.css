@@ -1,0 +1,467 @@
+@scope (body) {
+@layer components {.SegmentedControl {
+  --segmented-control-option-radius: calc(
+    var(--segmented-control-radius) - var(--segmented-control-gutter)
+  );
+
+  position: relative;
+  overflow: auto;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: var(--segmented-control-gap);
+  height: var(--segmented-control-size);
+  padding: var(--segmented-control-gutter);
+  border-radius: var(--segmented-control-radius);
+  background: var(--segmented-control-background);
+  font-size: var(--segmented-control-font-size);
+  font-weight: var(--segmented-control-font-weight);
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  /* Remove inline-flex baseline gap */
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+  .SegmentedControl::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+
+  .SegmentedControl::-webkit-scrollbar-track,
+  .SegmentedControl::-webkit-scrollbar-thumb {
+    background: transparent;
+  }
+
+  .SegmentedControl:where([data-block]) {
+    overflow: hidden;
+    display: flex;
+    width: 100%;
+    white-space: wrap;
+  }
+
+  /* =============================================
+    Sizes
+  ============================================= */
+  .SegmentedControl:where([data-size="3xs"]) {
+    --segmented-control-size: var(--control-size-3xs);
+    --segmented-control-font-size: var(--control-font-size-sm);
+    --segmented-control-radius: var(--control-radius-sm);
+    --segmented-control-option-gutter: var(--control-gutter-xs);
+  }
+
+  .SegmentedControl:where([data-size="2xs"]) {
+    --segmented-control-size: var(--control-size-2xs);
+    --segmented-control-font-size: var(--control-font-size-sm);
+    --segmented-control-radius: var(--control-radius-sm);
+    --segmented-control-option-gutter: var(--control-gutter-xs);
+  }
+
+  .SegmentedControl:where([data-size="xs"]) {
+    --segmented-control-size: var(--control-size-xs);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-sm);
+    --segmented-control-option-gutter: var(--control-gutter-xs);
+  }
+
+  .SegmentedControl:where([data-size="sm"]) {
+    --segmented-control-size: var(--control-size-sm);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-md);
+    --segmented-control-option-gutter: var(--control-gutter-sm);
+  }
+
+  .SegmentedControl:where([data-size="md"]) {
+    --segmented-control-size: var(--control-size-md);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-md);
+    --segmented-control-option-gutter: var(--control-gutter-md);
+  }
+
+  .SegmentedControl:where([data-size="lg"]) {
+    --segmented-control-size: var(--control-size-lg);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-md);
+    --segmented-control-option-gutter: var(--control-gutter-md);
+  }
+
+  .SegmentedControl:where([data-size="xl"]) {
+    --segmented-control-size: var(--control-size-xl);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-lg);
+    --segmented-control-option-gutter: var(--control-gutter-lg);
+  }
+
+  .SegmentedControl:where([data-size="2xl"]) {
+    --segmented-control-size: var(--control-size-2xl);
+    --segmented-control-font-size: var(--control-font-size-lg);
+    --segmented-control-radius: var(--control-radius-xl);
+    --segmented-control-option-gutter: var(--control-gutter-xl);
+  }
+
+  .SegmentedControl:where([data-size="3xl"]) {
+    --segmented-control-size: var(--control-size-3xl);
+    --segmented-control-font-size: var(--control-font-size-lg);
+    --segmented-control-radius: var(--control-radius-xl);
+    --segmented-control-option-gutter: var(--control-gutter-xl);
+  }
+
+  /* =============================================
+    Gutter sizes
+  ============================================= */
+  .SegmentedControl:where([data-gutter-size="2xs"]) {
+    --segmented-control-option-gutter: var(--control-gutter-2xs);
+  }
+
+  .SegmentedControl:where([data-gutter-size="xs"]) {
+    --segmented-control-option-gutter: var(--control-gutter-xs);
+  }
+
+  .SegmentedControl:where([data-gutter-size="sm"]) {
+    --segmented-control-option-gutter: var(--control-gutter-sm);
+  }
+
+  .SegmentedControl:where([data-gutter-size="md"]) {
+    --segmented-control-option-gutter: var(--control-gutter-md);
+  }
+
+  .SegmentedControl:where([data-gutter-size="lg"]) {
+    --segmented-control-option-gutter: var(--control-gutter-lg);
+  }
+
+  .SegmentedControl:where([data-gutter-size="xl"]) {
+    --segmented-control-option-gutter: var(--control-gutter-xl);
+  }
+
+  /* =============================================
+    Pill
+  ============================================= */
+  .SegmentedControl:where([data-pill]) {
+    --segmented-control-radius: var(--radius-full);
+    --segmented-control-option-radius: var(--radius-full);
+  }.SegmentedControlOption {
+  position: relative;
+  padding: 0 var(--segmented-control-option-gutter);
+  border-radius: var(--segmented-control-option-radius);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  line-height: 1;
+  transition-duration: var(--transition-duration-basic);
+  transition-property: opacity, background-color, color;
+  transition-timing-function: var(--transition-ease-basic);
+}
+
+  .SegmentedControlOption:focus {
+    outline: 0;
+  }
+
+  :where(.SegmentedControl[data-block]) .SegmentedControlOption {
+    flex: 1;
+  }
+
+  :where(.SegmentedControl[data-pill]) .SegmentedControlOption {
+    padding: 0 calc(var(--segmented-control-option-gutter) * var(--control-gutter-pill-scaling));
+  }
+
+  .SegmentedControlOption[data-state="on"]:focus-visible {
+    outline: 2px solid var(--color-ring);
+  }
+
+  .SegmentedControlOption::before {
+    position: absolute;
+    inset: var(--segmented-control-option-highlight-gutter);
+    border-radius: var(--segmented-control-option-radius);
+    background: var(--segmented-control-option-highlight-background-color);
+    content: "";
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(1);
+    transition-duration: var(--transition-duration-basic);
+    transition-property: opacity, transform;
+    transition-timing-function: var(--transition-ease-basic);
+    will-change: transform;
+  }
+
+  .SegmentedControlOption:active::before {
+    transform: scale(var(--scale), 0.97);
+  }
+
+  .SegmentedControlOption svg {
+    display: block;
+  }
+    @media (hover: hover) and (pointer: fine) {.SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover {
+      color: var(--color-text);
+}
+
+      .SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover::before {
+        opacity: 0.5;
+      }
+}
+
+    .SegmentedControlOption[data-state="off"]:where(:not([disabled])):focus-visible {
+      color: var(--color-text);
+      outline: 2px solid var(--color-ring);
+    }
+
+    .SegmentedControlOption[data-state="off"]:where(:not([disabled])):active::before {
+      opacity: 0.75;
+    }
+
+  .SegmentedControlOption[data-state="on"] {
+    color: var(--color-text);
+  }
+
+  .SegmentedControlOption[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+    .SegmentedControlOption[data-disabled]::before {
+      opacity: 0 !important;
+    }.SegmentedControlThumb {
+  position: absolute;
+  top: var(--segmented-control-gutter);
+  bottom: var(--segmented-control-gutter);
+  left: 0;
+  border-radius: var(--segmented-control-option-radius);
+  background: var(--segmented-control-thumb-background);
+  box-shadow: var(--segmented-control-thumb-shadow);
+  pointer-events: none;
+  will-change: transform;
+}
+}
+
+}
+
+@scope (:global(.oi-sdk)) {
+@media all {.SegmentedControl {
+  --segmented-control-option-radius: calc(
+    var(--segmented-control-radius) - var(--segmented-control-gutter)
+  );
+
+  position: relative;
+  overflow: auto;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: var(--segmented-control-gap);
+  height: var(--segmented-control-size);
+  padding: var(--segmented-control-gutter);
+  border-radius: var(--segmented-control-radius);
+  background: var(--segmented-control-background);
+  font-size: var(--segmented-control-font-size);
+  font-weight: var(--segmented-control-font-weight);
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  /* Remove inline-flex baseline gap */
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+  .SegmentedControl::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+
+  .SegmentedControl::-webkit-scrollbar-track,
+  .SegmentedControl::-webkit-scrollbar-thumb {
+    background: transparent;
+  }
+
+  .SegmentedControl:where([data-block]) {
+    overflow: hidden;
+    display: flex;
+    width: 100%;
+    white-space: wrap;
+  }
+
+  /* =============================================
+    Sizes
+  ============================================= */
+  .SegmentedControl:where([data-size="3xs"]) {
+    --segmented-control-size: var(--control-size-3xs);
+    --segmented-control-font-size: var(--control-font-size-sm);
+    --segmented-control-radius: var(--control-radius-sm);
+    --segmented-control-option-gutter: var(--control-gutter-xs);
+  }
+
+  .SegmentedControl:where([data-size="2xs"]) {
+    --segmented-control-size: var(--control-size-2xs);
+    --segmented-control-font-size: var(--control-font-size-sm);
+    --segmented-control-radius: var(--control-radius-sm);
+    --segmented-control-option-gutter: var(--control-gutter-xs);
+  }
+
+  .SegmentedControl:where([data-size="xs"]) {
+    --segmented-control-size: var(--control-size-xs);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-sm);
+    --segmented-control-option-gutter: var(--control-gutter-xs);
+  }
+
+  .SegmentedControl:where([data-size="sm"]) {
+    --segmented-control-size: var(--control-size-sm);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-md);
+    --segmented-control-option-gutter: var(--control-gutter-sm);
+  }
+
+  .SegmentedControl:where([data-size="md"]) {
+    --segmented-control-size: var(--control-size-md);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-md);
+    --segmented-control-option-gutter: var(--control-gutter-md);
+  }
+
+  .SegmentedControl:where([data-size="lg"]) {
+    --segmented-control-size: var(--control-size-lg);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-md);
+    --segmented-control-option-gutter: var(--control-gutter-md);
+  }
+
+  .SegmentedControl:where([data-size="xl"]) {
+    --segmented-control-size: var(--control-size-xl);
+    --segmented-control-font-size: var(--control-font-size-md);
+    --segmented-control-radius: var(--control-radius-lg);
+    --segmented-control-option-gutter: var(--control-gutter-lg);
+  }
+
+  .SegmentedControl:where([data-size="2xl"]) {
+    --segmented-control-size: var(--control-size-2xl);
+    --segmented-control-font-size: var(--control-font-size-lg);
+    --segmented-control-radius: var(--control-radius-xl);
+    --segmented-control-option-gutter: var(--control-gutter-xl);
+  }
+
+  .SegmentedControl:where([data-size="3xl"]) {
+    --segmented-control-size: var(--control-size-3xl);
+    --segmented-control-font-size: var(--control-font-size-lg);
+    --segmented-control-radius: var(--control-radius-xl);
+    --segmented-control-option-gutter: var(--control-gutter-xl);
+  }
+
+  /* =============================================
+    Gutter sizes
+  ============================================= */
+  .SegmentedControl:where([data-gutter-size="2xs"]) {
+    --segmented-control-option-gutter: var(--control-gutter-2xs);
+  }
+
+  .SegmentedControl:where([data-gutter-size="xs"]) {
+    --segmented-control-option-gutter: var(--control-gutter-xs);
+  }
+
+  .SegmentedControl:where([data-gutter-size="sm"]) {
+    --segmented-control-option-gutter: var(--control-gutter-sm);
+  }
+
+  .SegmentedControl:where([data-gutter-size="md"]) {
+    --segmented-control-option-gutter: var(--control-gutter-md);
+  }
+
+  .SegmentedControl:where([data-gutter-size="lg"]) {
+    --segmented-control-option-gutter: var(--control-gutter-lg);
+  }
+
+  .SegmentedControl:where([data-gutter-size="xl"]) {
+    --segmented-control-option-gutter: var(--control-gutter-xl);
+  }
+
+  /* =============================================
+    Pill
+  ============================================= */
+  .SegmentedControl:where([data-pill]) {
+    --segmented-control-radius: var(--radius-full);
+    --segmented-control-option-radius: var(--radius-full);
+  }.SegmentedControlOption {
+  position: relative;
+  padding: 0 var(--segmented-control-option-gutter);
+  border-radius: var(--segmented-control-option-radius);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  line-height: 1;
+  transition-duration: var(--transition-duration-basic);
+  transition-property: opacity, background-color, color;
+  transition-timing-function: var(--transition-ease-basic);
+}
+
+  .SegmentedControlOption:focus {
+    outline: 0;
+  }
+
+  :where(.SegmentedControl[data-block]) .SegmentedControlOption {
+    flex: 1;
+  }
+
+  :where(.SegmentedControl[data-pill]) .SegmentedControlOption {
+    padding: 0 calc(var(--segmented-control-option-gutter) * var(--control-gutter-pill-scaling));
+  }
+
+  .SegmentedControlOption[data-state="on"]:focus-visible {
+    outline: 2px solid var(--color-ring);
+  }
+
+  .SegmentedControlOption::before {
+    position: absolute;
+    inset: var(--segmented-control-option-highlight-gutter);
+    border-radius: var(--segmented-control-option-radius);
+    background: var(--segmented-control-option-highlight-background-color);
+    content: "";
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(1);
+    transition-duration: var(--transition-duration-basic);
+    transition-property: opacity, transform;
+    transition-timing-function: var(--transition-ease-basic);
+    will-change: transform;
+  }
+
+  .SegmentedControlOption:active::before {
+    transform: scale(var(--scale), 0.97);
+  }
+
+  .SegmentedControlOption svg {
+    display: block;
+  }
+    @media (hover: hover) and (pointer: fine) {.SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover {
+      color: var(--color-text);
+}
+
+      .SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover::before {
+        opacity: 0.5;
+      }
+}
+
+    .SegmentedControlOption[data-state="off"]:where(:not([disabled])):focus-visible {
+      color: var(--color-text);
+      outline: 2px solid var(--color-ring);
+    }
+
+    .SegmentedControlOption[data-state="off"]:where(:not([disabled])):active::before {
+      opacity: 0.75;
+    }
+
+  .SegmentedControlOption[data-state="on"] {
+    color: var(--color-text);
+  }
+
+  .SegmentedControlOption[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+    .SegmentedControlOption[data-disabled]::before {
+      opacity: 0 !important;
+    }.SegmentedControlThumb {
+  position: absolute;
+  top: var(--segmented-control-gutter);
+  bottom: var(--segmented-control-gutter);
+  left: 0;
+  border-radius: var(--segmented-control-option-radius);
+  background: var(--segmented-control-thumb-background);
+  box-shadow: var(--segmented-control-thumb-shadow);
+  pointer-events: none;
+  will-change: transform;
+}
+}
+
+}

@@ -1,0 +1,48 @@
+{
+  "name": "@openuidev/react-lang",
+  "version": "1.1.1",
+  "description": "Define component libraries, generate LLM system prompts, and render streaming OpenUI Lang output in React \u2014 the core runtime for OpenUI generative UI",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thesysdev/openui.git",
+    "directory": "packages/react-lang"
+  },
+  "dependencies": {
+    "@openuidev/devtools": "^0.3.1",
+    "@openuidev/lang-core": "^1.1.1",
+    "@openuidev/observability": "^0.0.4"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/sdk": ">=1.0.0",
+    "react": "*",
+    "react-dom": "*",
+    "react-native": "*",
+    "zod": "^3.25.0 || ^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    }
+  },
+  "sideEffects": [
+    "./dist/index.mjs",
+    "./dist/index.cjs",
+    "./src/index.ts",
+    "./src/devtoolsBootstrap.ts"
+  ],
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./types/index.d.mts",
+      "default": "./src/index.ts"
+    }
+  }
+}

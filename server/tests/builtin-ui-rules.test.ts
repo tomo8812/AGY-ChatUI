@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,11 @@ import {
   syncBuiltinUiRulesToProfile,
 } from '../src/rich/builtin-ui-rules.js';
 import { props as COMPONENT_PROPS } from '../../shared/component-props.js';
+import { readComponent, groupInline } from '../../shared/component-tags.js';
+import { splitMarkdownWithDeclarativeUi } from '../../shared/rich-declarative-parser.js';
+import { nativeProgramBudget } from '../../web/src/components/openui/nativeProgramBudget';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { cardPresentation } from '../../web/src/v87/card-style.mjs';
 import { ensureUserDirs } from '../src/files/workspace.js';
 
 describe('Built-in Global Rules for Declarative Interactive UI', () => {
@@ -26,6 +32,92 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     for (const legacy of ['rich_create', 'rich_capabilities', 'rich_validate', 'rich_get', 'rich_save_as_artifact', 'agy-rich://', '<ui:']) {
       expect(md, `Built-in UI rules must not mention deprecated "${legacy}"`).not.toContain(legacy);
     }
+  });
+
+  it('installs the exact replacement design guideline once, without legacy guidance', () => {
+    const md = buildBuiltinUiRulesMarkdown();
+    const frontmatter = '---\ntrigger: always_on\n---\n\n';
+    const boundary = '\n\n## Tool-call descriptions\n';
+    const guideline = md.slice(frontmatter.length, md.indexOf(boundary));
+    expect(guideline.startsWith('Intelligent UI デザイン・回答生成ガイドライン\n')).toBe(true);
+    expect(md.split('Intelligent UI デザイン・回答生成ガイドライン')).toHaveLength(2);
+    // Fingerprint of the supplied text (UTF-8/LF, no trailing newline).
+    expect(createHash('sha256').update(guideline).digest('hex'))
+      .toBe('f85fd48b41846fea01337776a13a5d5b61a068d9bf9ba5c483c3a234c0cc8310');
+    for (const retired of ['基本方針（積極的に見やすい UI を設計する）', '情報タイプ別の推奨コンポーネント',
+      '見やすさとレイアウトの原則', '## 記述例']) expect(md).not.toContain(retired);
+  });
+
+  it('authors v87 spacing in explicit pixels, preserves visible card outlines and valid Japanese emphasis', () => {
+    const md = buildBuiltinUiRulesMarkdown();
+    expect(md).toContain('数値 gap/padding');
+    expect(md).toContain('padding="16" は 64px');
+    expect(md).toContain('variant="soft"` は枠なし');
+    expect(md).toContain('「**方法を比較した**」という結果');
+    expect(md).toContain('<bold>「方法を比較した」</bold>という結果');
+    expect(md).toContain('padding="16px"');
+    expect(md).toContain('gap="8px"');
+    // The contract describes the renderer; the renderer is not changed to fit the prompt.
+    expect(cardPresentation({variant:'soft', padding:16, gap:8}).style)
+      .toMatchObject({padding:'64px', gap:'32px'});
+    expect(cardPresentation({variant:'outline', padding:'16px', gap:'8px'}).style)
+      .toMatchObject({padding:'16px', gap:'8px'});
+
+    const timer = '<col><define name="$left" value="60" /><timer :seconds="$left" label="残り時間" /></col>';
+    expect(md).toContain(timer);
+    expect(readComponent(timer, 0)?.text).toContain('Timer($left,"残り時間")');
+  });
+
+  it('preserves native syntax, Markdown boundaries and local action contracts independently of the design policy', () => {
+    const rules = buildBuiltinUiRulesMarkdown();
+    expect(rules).toContain('Grid の minChildWidth は単位なしの数値 px');
+    expect(rules).toContain('別々の Markdown/UI ブロックで状態を共有しない');
+    // Parser fixtures, not UI-design examples injected into every chat.
+    const examples = [
+      '「**同じ条件で比較すること**」を確認。<badge color="success">確認済み</badge>',
+      '- 条件を確認する。',
+      '<grid minChildWidth="220" gap="12px"><card variant="outline" padding="16px" gap="8px"><text>例</text></card></grid>',
+      '<card variant="soft" padding="16px" gap="12px"><text>資料</text></card>',
+      '<list timeline gap="12px"><list-item title="準備" /></list>',
+      '<bold>「条件」</bold>を確認する。',
+    ].join('\n\n');
+    const segments = splitMarkdownWithDeclarativeUi(examples);
+    const programs = segments.filter(seg => seg.kind === 'component');
+    expect(programs.map(seg => seg.text.match(/^root = (\w+)/)?.[1])).toEqual(['Badge','Grid','Card','List','Bold']);
+    for (const program of programs) expect(nativeProgramBudget(program.text), program.text).toMatchObject({ok:true});
+    expect(programs.map(seg => seg.inline)).toEqual([true,false,false,false,true]);
+    const blocks = groupInline(segments);
+    const first = blocks[0];
+    expect(first).toMatchObject({kind:'markdown',widgets:[{kind:'component',inline:true,text:expect.stringContaining('Badge(')}]});
+    // Exercise the actual Markdown parse contract rather than searching source
+    // strings: CJK quote boundaries keep emphasis and native inline widgets.
+    if(first.kind !== 'markdown') throw Error('Expected ordinary prose before the comparison');
+    const tree = fromMarkdown(first.text);
+    expect(tree.children).toContainEqual(expect.objectContaining({type:'paragraph',children:expect.arrayContaining([
+      expect.objectContaining({type:'strong',children:[expect.objectContaining({type:'text',value:'同じ条件で比較すること'})]})
+    ])}));
+    expect(tree.children).toContainEqual(expect.objectContaining({type:'list'}));
+    expect(programs[1].text).toContain('220,"12px"');
+    expect(programs[3].text).toContain('"12px"');
+    const actionDemo = [
+      '<col><define name="$copies" value="100" />',
+      '<button :action="Action([@Set($copies, $copies + 1)])">追加</button>',
+      '<button :action="Action([@ToAssistant(&quot;送信する本文&quot;)])">確認する</button>',
+      '<text :text="$copies * 120 + &quot;円&quot;" />',
+      '</col>',
+    ].join('');
+    for(const fragment of [
+      '<button :action="Action([@Set($copies, $copies + 1)])">追加</button>',
+      '<button :action="Action([@ToAssistant(&quot;送信する本文&quot;)])">確認する</button>',
+      ':text="$copies * 120 + &quot;円&quot;"',
+    ]) expect(rules).toContain(fragment);
+    const actionProgram = readComponent(actionDemo,0)?.text;
+    expect(actionProgram).toBeDefined();
+    expect(nativeProgramBudget(actionProgram!)).toMatchObject({ok:true});
+    const optionDemo = '<col><define name="$pick" value="&quot;A&quot;" /><radio-group :value="$pick" options=\'["A","B"]\' /></col>';
+    const optionProgram = readComponent(optionDemo,0)?.text;
+    expect(optionProgram).toContain('["A","B"]');
+    expect(nativeProgramBudget(optionProgram!)).toMatchObject({ok:true});
   });
 
   it('syncBuiltinUiRulesToProfile creates, updates only built-in rule, is idempotent, and preserves user rules', () => {

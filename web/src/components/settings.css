@@ -19,11 +19,13 @@
 .settings-head {
   display: grid;
   grid-column: 1/-1;
-  grid-template-columns: var(--rail) minmax(0,1fr) auto;
+  grid-template-columns: var(--rail) minmax(0,1fr);
   align-items: center;
   padding-right: 14px;
   min-height: 64px;
 }
+.settings-head-leading{display:flex;align-items:center;gap:8px;padding-inline-start:14px}
+.settings-head .settings-head-leading h2{padding:0}
 .settings-head :is(h2,h3) {
   margin: 0;
   padding-left: 24px;
@@ -31,7 +33,9 @@
   font-size: 18px;
   outline: none;
 }
-.settings-head .settings-previous, .settings-nav button > svg:last-child { display: none; }
+.settings-nav button > svg:last-child { display: none; }
+.settings-detail-heading { display:flex; align-items:center; gap:4px; min-width:0; padding-left:24px; }
+.settings-head .settings-detail-heading h3 { padding-left:0; }
 .settings-content, .settings-nav {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -39,12 +43,12 @@
   scroll-padding-block: 16px;
 }
 .settings-nav { padding: 0 12px 16px; }
-.settings-nav button, .catalog-item button:first-child:not(.toggle-switch), .catalog-back {
+.settings-nav button, .catalog-item .agy-settings-list-button {
   width: 100%;
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 42px;
+  min-height:var(--app-action-size);
   padding: 0 12px;
   border-radius: 12px;
   border: 0;
@@ -54,7 +58,7 @@
   text-align: left;
 }
 .settings-nav button[aria-current], .settings-nav button:hover:not(:disabled),
-.catalog-item:hover, .catalog-back:hover { background: var(--bg-hover); }
+.catalog-item:hover { background: var(--bg-hover); }
 .settings-nav button[aria-current] { font-weight: 600; }
 .settings-nav button + button { margin-top: 2px; }
 .settings-content {
@@ -78,6 +82,8 @@
   font-size: inherit;
 }
 .preference { flex-wrap: wrap; }
+.preference > label { min-inline-size: 0; flex: 1; }
+.preference > .chat-choice { flex: 0 1 auto; max-inline-size: 52%; }
 .preference-group {
   margin-top: 4px;
   padding: 0 16px;
@@ -102,9 +108,11 @@
 .preference > span.sandbox-inactive { color: var(--warn); }
 .settings-content :is(.error-box, .success-box) { margin: 8px 0; }
 .settings-content > .btn { margin-top: 10px; }
-.settings-content .btn { border-radius: 999px; min-height: 34px; }
-.settings-content .btn-secondary { background: transparent; }
-.settings-content .btn-secondary:hover:not(:disabled) { background: var(--bg-hover); }
+.settings-content .btn { border-radius: 999px; }
+/* Settings uses a transparent secondary surface in the SDK outline variant. */
+.settings-content .chat-action.btn-secondary { --button-outline-surface: transparent; }
+.settings-content .btn-secondary:not(.chat-action) { background: transparent; }
+.settings-content .btn-secondary:not(.chat-action):hover:not(:disabled) { background: var(--bg-hover); }
 .settings-content :is(input, textarea, select) { min-width: 0; max-width: 100%; }
 .settings-content .row-between { flex-wrap: wrap; }
 .settings-signup {
@@ -115,7 +123,7 @@
   padding: 18px 0;
 }
 .settings-signup h4 { margin: 0; width: 100%; font-weight: 500; }
-.settings-signup input, .catalog-search {
+.settings-signup input {
   flex: 1 1 150px;
   min-width: 0;
   padding: 9px 12px;
@@ -124,22 +132,21 @@
   border: 1px solid var(--border);
   color: var(--text-primary);
 }
-.catalog-toolbar, .catalog-search, .catalog-item {
+.catalog-toolbar, .catalog-item {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .catalog-toolbar { flex-wrap: wrap; padding: 16px 0; }
-.catalog-search { border-radius: 999px; }
+.catalog-toolbar > .catalog-search { flex: 1 1 150px; min-inline-size: 0; background: var(--bg-subtle); }
 .catalog-search svg { flex: none; }
-.catalog-search input { width: 100%; background: none; border: 0; padding: 0; color: inherit; }
-.catalog-search:focus-within { outline: 2px solid var(--focus-ring); }
-.catalog-search input:focus-visible { outline: none; }
+.catalog-search input { min-inline-size: 0; }
 .catalog-item { padding-right: 6px; border-radius: 10px; }
-.catalog-item > button:first-child:not(.toggle-switch) { flex: 1; min-width: 0; padding: 0 6px; min-height: 46px; }
+.catalog-item > .chat-row { flex: 1; min-inline-size: 0; }
+.catalog-item > .toggle-setting-row { flex: none; }
+.catalog-item .agy-settings-list-button { padding: 0 6px; min-height: 46px; }
 .catalog-item .truncate { flex: 1; }
 .catalog-subtitle { color: var(--text-muted); margin: 14px 6px 4px; font-size: 13px; font-weight: 500; }
-.settings-catalog .catalog-back { width: fit-content; margin: 8px 0; padding-inline: 6px; gap: 4px; }
 .settings-catalog :is(.mcp-auth-card,.mcp-config-header-card,.mcp-tools-panel,.mcp-tool-policy-row) {
   border: 0;
   border-radius: 0;
@@ -154,6 +161,7 @@
 .settings-catalog .mcp-tool-policy-left { min-width: 0; }
 .settings-catalog .mcp-policy-segmented { max-width: 100%; }
 .settings-catalog .mcp-config-toolbar { flex-wrap: wrap; }
+.settings-catalog .mcp-delete-action { margin-inline-start: auto; }
 .settings-catalog .mcp-tools-panel { padding-block: 0; }
 .settings-catalog :is(.mcp-tool-policy-list,.mcp-oauth-advanced) { max-height: none; overflow: visible; }
 .settings-catalog .mcp-callback-copy { min-width: 0; flex-wrap: wrap; }
@@ -182,10 +190,10 @@ html[data-layout-mode='mobile'] .settings-shell[data-index='false'] .settings-na
 html[data-layout-mode='mobile'] .settings-nav { padding: 8px 16px calc(20px + env(safe-area-inset-bottom)); }
 html[data-layout-mode='mobile'] .settings-content { padding: 0 16px calc(20px + env(safe-area-inset-bottom)); }
 html[data-layout-mode='mobile'] .settings-content :is(input, select, textarea) { font-size: 16px; }
-html[data-layout-mode='mobile'] .settings-content .btn { min-height: 40px; }
 html[data-layout-mode='mobile'] .settings-content .seg-btn { padding-inline: 7px; }
 
 html[data-layout-mode='mobile'] .catalog-toolbar { justify-content: flex-end; }
+html[data-layout-mode='mobile'] .settings-catalog .mcp-delete-action { margin-inline-start: 0; }
 html[data-layout-mode='mobile'] .settings-signup input { flex-basis: 100%; }
 html[data-layout-mode='mobile'] .preference-group .compact-select { font-size: 15px; }
 html[data-layout-mode='mobile'] .preference-group :is(.preference,.toggle-setting-row) { font-size: 14px; }

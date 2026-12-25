@@ -12,7 +12,7 @@ const notSelected = () => false;
 // a new answer. No answer source, marker data or OpenLang state is rewritten.
 export function createMapChatSession() {
   const maps = new Set(), listeners = new Set(), slots = new Map();
-  let file = null, transcript = [], selected = null, baseline = null, composer = null, returnTo = null, handoffFocus = null;
+  let file = null, transcript = [], selected = null, baseline = null, composer = null, handoffFocus = null;
   const emit = () => { for (const fn of listeners) fn(); };
   function restoreFocus(el) {
     if (el?.isConnected && !el.closest("[inert]")) el.focus({preventScroll:true});
@@ -47,11 +47,11 @@ export function createMapChatSession() {
     handoffFocus=null;
     if (target.moveBefore && host.isConnected && target.isConnected) target.moveBefore(host,null);
     else target.appendChild(host);
-    if (focused) {
+    if (focused && (selected || file) && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement || focused.isContentEditable)) {
       // The slot commits just before its parent opens the native popover.
       // Restore only after all layout effects; never reopen a closed viewer.
       const targetAtMove=selected;
-      queueMicrotask(()=>{if(selected===targetAtMove && host.parentNode===target && document.activeElement!==focused)restoreFocus(focused);});
+      queueMicrotask(()=>{if(selected===targetAtMove && host.parentNode===target && document.activeElement===document.body)restoreFocus(focused);});
     }
   }
   const api = {
@@ -88,16 +88,13 @@ export function createMapChatSession() {
       if (!maps.has(map)) return;
       if (!selected) {
         baseline = new Set(transcript.filter(m=>m.status==="completed").map(m=>m.id));
-        returnTo = document.activeElement;
       }
       choose(map);
     },
     close(){
       if (!selected) return;
-      const trigger=returnTo;
-      returnTo=null;baseline=null;
+      baseline=null;
       choose(null);relocate();
-      queueMicrotask(()=>{if (!selected && trigger?.isConnected)restoreFocus(trigger);});
     },
     bindComposer(host,home){
       composer={host,home};relocate();
@@ -123,7 +120,7 @@ export function MapChatMessage({id,eligible,children}){
 
 // Only the portal carrier moves. The mounted ChatComposer, form, input, draft,
 // attachments, retry/stop/queue controls and request callbacks are not cloned.
-export function MapChatComposer({children}){
+export function MapChatComposer({children,onHomeHeightChange}){
   const session=useContext(Chat);
   const home=useRef(null);
   const file=useSyncExternalStore(session.subscribe,()=>session.file,()=>null);
@@ -142,6 +139,16 @@ export function MapChatComposer({children}){
       unbind();
     };
   },[host,session]);
+  // Reserve only the live composer when it is at home. The same carrier can
+  // move into a map or file viewer without leaving an empty transcript spacer.
+  useLayoutEffect(()=>{
+    const dock=host.querySelector(".composer-dock"), node=home.current;
+    if(!dock || !node || !onHomeHeightChange)return;
+    const measure=()=>onHomeHeightChange(host.parentNode===node?Math.ceil(dock.getBoundingClientRect().height):0);
+    const observer=new ResizeObserver(measure);
+    observer.observe(dock,{box:"border-box"});measure();
+    return ()=>observer.disconnect();
+  },[host,session,file,inViewer,onHomeHeightChange]);
   // Keep the original form mounted. Only new messages receive a file target.
   const content=file ? React.cloneElement(children,{
     onSendPrompt:async(text,...args)=>{
@@ -191,7 +198,6 @@ export function useMapDialog(ref,expanded,close,target){
   useLayoutEffect(()=>{
     const box=ref.current;
     if(!expanded||!box)return;
-    const oldFocus=document.activeElement;
     const oldOverflow=document.body.style.overflow;
     document.body.style.overflow="hidden";
     if(!box.contains(document.activeElement))box.focus({preventScroll:true});
@@ -209,7 +215,6 @@ export function useMapDialog(ref,expanded,close,target){
     return ()=>{
       document.body.style.overflow=oldOverflow;
       window.removeEventListener("keydown",handle);
-      if(!target&&!session?.active&&oldFocus?.isConnected)oldFocus.focus({preventScroll:true});
     };
   },[ref,expanded,target,session]);
 }

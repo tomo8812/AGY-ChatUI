@@ -25,11 +25,16 @@ export interface WorkspaceModuleProps {
   beginTargetSelection:()=>()=>boolean;
   onOpenArtifact?:(artifact:ArtifactRecord)=>void;
   onResolveError?:(message:string)=>void;
+  onImageDimensions?:(size:{width:number;height:number})=>void;
+  /** Only the ordinary content surface, never its controls, requested a tap toggle. */
+  onContentTap?:()=>void;
 }
 export interface WorkspaceModule {
   Component:ComponentType<WorkspaceModuleProps>;
   editOperations:readonly string[];
   canPin:boolean;
+  /** Show the checksum of an opaque file in the shared details panel. */
+  showChecksum?:boolean;
   /** Prepare a fresh, ordered operation list without mutating the draft. */
   prepareOperations?:(entries:readonly DraftEntry[])=>EditOperation[];
 }

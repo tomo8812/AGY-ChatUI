@@ -14,7 +14,7 @@
 |SettingsModal / SettingsCatalog|設定の項目、一般、通知、ユーザー・アカウント|Sheet, Navbar, List, ListItem, Button, ListInput, Toggle, Glass|外観/モードは実selectと端末本来のpicker、変更時だけ保存。標準スイッチと明示的なID/ラベルを維持。|
 |ProjectModal|作成・設定・ファイル、操作の確認|Sheet, Segmented, ListInput, Button|名称・説明等の入力・アップロード・保存のハンドラーを維持。|
 |SkillsModal / McpModal|カタログ・設定、スキルの編集/添付、MCP接続・認証・高度なオプション|List, ListItem, Toggle, Segmented, Button, Glass, ListInput, Link|コード/JSON/複数行、資格情報、select、ファイル入力、readOnly等は元のnative要素。|
-|shared-ui/document, layout, pin|PDF・資料ナビゲーション、レスポンシブツールバー・ピン対象|Button|PDFサムネイル、プレビューの座標・キャンバス、エディター、表の直接操作はビュー機能として保持。|
+|shared-ui/document, layout, pin|資料閲覧、位置指定／直接編集のレスポンシブツールバー・ピン対象|Button|PDF連続ページ、プレビューの座標・キャンバス、エディター、表の直接操作はビュー機能として保持。通常閲覧の形式別ナビゲーションは廃止。|
 |App / ModalDialog|更新・復元・エラー、共通ダイアログ|Button, Link, Sheet|積極的なナビゲーション/解除等の追加なし。ネイティブdialogがフォーカスとEscを所有。|
 |ArtifactWorkspace/以下|アーティファクト本体と形式別の個別操作|別担当による統合|この表を個別形式の実動作証明としない。|
 |openui/、shared-ui/V1DocumentSurface・表示部品|現行・保存形式のIntelligent UI|別担当による統合|旧形式・新規形式の各エントリーの動作は他担当の証跡で確認。|
@@ -33,5 +33,5 @@
 ### アーティファクトで共用する操作と、文書・図を表示する部分の区別
 
 - ワークスペースの見出し／モード選択／編集依頼／履歴／競合解決／適用前の比較／保存／復元／ダウンロードは、スマホでは Konsta のボタン、セグメント、ポップオーバー、カード、フォームに接続します。PCの操作と保存API、認可手順は変えていません。
-- 文書・表・スライド・メディア・プレビュー内の操作コマンドも同じ操作部品を使います。PPTXの形状やサイズ変更ハンドル、XLSXのセル座標、PDFページのサムネイル、画像・SVG・音声・動画の座標／再生エンジンなどは、ボタンに置換せず元の直接操作を維持します。
+- 文書・表・スライド・メディア・プレビュー内の操作コマンドも同じ操作部品を使います。PPTXの形状やサイズ変更ハンドル、XLSXのセル座標、PDFの連続ページのスクロール、画像・SVG・音声・動画の座標／再生エンジンなどは、ボタンに置換せず元の直接操作を維持します。
 - 表示データやモデル回答をスマホ用に書き換えません。テスト端末は実iPhoneでなくWebKitのiPhone相当設定です。

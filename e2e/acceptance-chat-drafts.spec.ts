@@ -106,7 +106,7 @@ function emitRecoverable(chat: ChatFixture, draft: Draft) {
 
 async function expectDraft(page: Page, draft: Draft) {
   await expect(composer(page)).toHaveValue(draft.text);
-  await expect(page.locator('.att-chip-row.staged .staged-item')).toHaveCount(draft.attachments.length);
+  await expect(page.locator('.attachment-grid--draft .attachment-tile')).toHaveCount(draft.attachments.length);
   for (const file of draft.attachments) {
     await expect(attachment(page, file.filename)).toBeVisible();
   }

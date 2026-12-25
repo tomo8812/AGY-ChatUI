@@ -56,6 +56,55 @@ async function openSettings(page: Page, section: 'スキル' | 'MCP') {
   return modal;
 }
 
+async function assertCatalogSearch(modal: ReturnType<Page['locator']>, name: string) {
+  const search = modal.getByRole('searchbox', { name, exact: true });
+  await expect(search).toBeVisible();
+  const geometry = await search.evaluate(input => {
+    const field = input.closest('.catalog-search')!;
+    return { direct: input.parentElement === field, border: getComputedStyle(input).borderLeftWidth,
+      fieldBorder: getComputedStyle(field).boxShadow, pill: field.hasAttribute('data-pill') };
+  });
+  expect(geometry).toMatchObject({ direct: true, border: '0px', pill: true });
+  expect(geometry.fieldBorder).not.toBe('none');
+}
+
+async function assertCatalogRow(modal: ReturnType<Page['locator']>, name: string, actionName: string) {
+  const track = modal.getByRole('switch', { name: actionName, exact: true });
+  await expect(track).toBeVisible();
+  const geometry = await track.evaluate(el => {
+    const item = el.closest('.catalog-item')!;
+    const link = item.querySelector('.agy-settings-list-button')!;
+    const a = item.getBoundingClientRect(), b = el.getBoundingClientRect(), c = link.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return { background: style.backgroundColor, width: b.width, height: b.height, right: a.right - b.right,
+      rowCenterDelta: Math.abs((c.top + c.bottom - b.top - b.bottom) / 2), separation: b.left - c.right };
+  });
+  expect(geometry.background).not.toBe('rgba(0, 0, 0, 0)');
+  expect(geometry.width).toBeGreaterThan(geometry.height);
+  expect(geometry.right).toBeLessThan(16);
+  expect(geometry.rowCenterDelta).toBeLessThan(2);
+  expect(geometry.separation).toBeGreaterThanOrEqual(0);
+  await expect(modal.getByRole('button', { name, exact: true })).toBeVisible();
+}
+
+async function assertCatalogBack(modal: ReturnType<Page['locator']>) {
+  const back = modal.getByRole('button', { name: '一覧に戻る', exact: true });
+  await expect(back).toBeVisible();
+  await expect(modal.locator('[data-screen-back]')).toHaveCount(1);
+  await expect(modal.locator('.catalog-back')).toHaveCount(0);
+  const geometry = await back.evaluate(el=>{
+    const icon=el.querySelector('svg')!.getBoundingClientRect(), button=el.getBoundingClientRect();
+    return {centerX:Math.abs((icon.left+icon.right-button.left-button.right)/2),
+      centerY:Math.abs((icon.top+icon.bottom-button.top-button.bottom)/2),
+      header:!!el.closest('header'),width:button.width,height:button.height};
+  });
+  expect(geometry.header).toBe(true);
+  expect(geometry.centerX).toBeLessThan(2);
+  expect(geometry.centerY).toBeLessThan(2);
+  expect(Math.min(geometry.width,geometry.height)).toBeGreaterThanOrEqual(32);
+
+}
+
 async function openPicker(page: Page) {
   await page.getByRole('button', { name: '追加', exact: true }).click();
   await page.locator('#composer-add-menu').getByRole('menuitem', { name: 'プラグイン', exact: true }).click();
@@ -82,6 +131,7 @@ test('[K01] creates and updates a global skill, selects it from another chat and
     const openSkills = () => openSettings(page, 'スキル');
     const slug = 'proposal-review';
     let modal = await openSkills();
+    await assertCatalogSearch(modal, 'スキルを検索');
     await modal.getByRole('button', { name: '新規スキルを作成' }).click();
     await modal.getByLabel(/コマンド名/).fill(slug);
     await modal.getByLabel('説明（必須）').fill('Review a local proposal');
@@ -97,8 +147,10 @@ test('[K01] creates and updates a global skill, selects it from another chat and
     ].join('\n'));
     await modal.getByRole('button', { name: '変更を保存', exact: true }).click();
     await expect(modal.getByRole('status').filter({ hasText: '保存しました' })).toBeVisible();
+    await assertCatalogBack(modal);
     await modal.getByRole('button', { name: '一覧に戻る' }).click();
     await expect(modal.getByRole('button', { name: 'Proposal reviewer' })).toBeVisible();
+    await assertCatalogRow(modal, 'Proposal reviewer', 'スキル「Proposal reviewer」を有効にする');
     await expect(modal).not.toContainText('Updated review of a local proposal');
 
     await openChat(other);
@@ -189,6 +241,7 @@ test('[K02] corrects invalid MCP import, discovers a real local tool, and verifi
     const openMcp = () => openSettings(page, 'MCP');
     const name = 'proposal-local';
     let modal = await openMcp();
+    await assertCatalogSearch(modal, 'MCP を検索');
     await expect(modal.getByLabel('操作ごとの許可を設定')).toHaveCount(0);
     await modal.getByRole('button', { name: 'JSON 取込', exact: true }).click();
     const config = modal.getByLabel('JSON 設定', { exact: true });
@@ -199,6 +252,7 @@ test('[K02] corrects invalid MCP import, discovers a real local tool, and verifi
     await config.fill(JSON.stringify({ mcpServers: { [name]: { command: 'node', args: ['-e', localTool] } } }));
     await modal.getByRole('button', { name: '全員用に取り込む', exact: true }).click();
     await expect(modal.getByRole('heading', { name, exact: true })).toBeVisible();
+    await expect(modal.locator('.mcp-config-title-row .mcp-badge')).toHaveText(['ローカル (stdio)']);
     await modal.getByRole('button', { name: 'ツール一覧を更新', exact: true }).click();
     await expect(modal.getByText('proposal_read', { exact: true })).toBeVisible();
     await modal.getByRole('radio', { name: '接続・認証', exact: true }).click();
@@ -214,7 +268,9 @@ test('[K02] corrects invalid MCP import, discovers a real local tool, and verifi
     await composer.fill('');
     modal = await openMcp();
     const listed = modal.getByRole('button', { name, exact: true });
+    await assertCatalogRow(modal, name, name + ' を有効にする');
     await listed.click();
+    await assertCatalogBack(modal);
     await modal.getByRole('radio', { name: '接続・認証', exact: true }).click();
     await expect(modal.getByLabel('メモ（任意）')).toHaveValue('Shared local tool');
     const enabled = modal.getByRole('switch', { name: name + ' の有効・無効を切り替え' });

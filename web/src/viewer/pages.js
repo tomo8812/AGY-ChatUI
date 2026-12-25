@@ -50,9 +50,3 @@ export async function wordPages(bytes, host) {
   }
   return [...body.querySelectorAll(".docx-wrapper>section")];
 }
-export function pinch(start, ratio, min = 1, max = 5) {
-  return {
-    scale: Math.max(min, Math.min(max, start * ratio)),
-    dismiss: start <= min + 0.001 && ratio <= 0.73,
-  };
-}

@@ -9,8 +9,8 @@ import type {
   SkillSummary,
 } from '../types';
 import { invalidateSkillFileCache, makeSkillFileCacheKey, skillFileCache } from '../utils/viewerCache';
-import { CloseIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
-import { SettingsCatalog } from './SettingsCatalog';
+import { FileIcon, PlusIcon, TrashIcon } from './Icons';
+import { SettingsCatalog, type CatalogNavigation } from './SettingsCatalog';
 import { ToggleSwitch } from './ToggleSwitch';
 
 const RESOURCE_FOLDERS = ['scripts', 'references', 'resources', 'assets'] as const;
@@ -104,7 +104,7 @@ function parseRawSkillMd(raw: string): {
   };
 }
 
-export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => void }) {
+export function SkillsSettings({ onSkillsChanged, ...navigation }: { onSkillsChanged: () => void } & CatalogNavigation) {
   const scope = 'global';
   const [search, setSearch] = useState('');
   const [skillsData, setSkillsData] = useState<SkillsListResponse | null>(null);
@@ -488,10 +488,12 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
   };
 
   return (
-    <SettingsCatalog
+    <SettingsCatalog {...navigation}
       search={search} onSearch={setSearch} searchLabel="スキルを検索"
       busy={busy || loadingDetail} error={error} notice={statusNote}
+      backLabel={previewResource?'同梱ファイルから戻る':'一覧に戻る'}
       onBack={() => {
+        if(previewResource){setPreviewResource(null);return;}
         setError(null);
         setStatusNote(null);
         setEditorMode('idle');
@@ -770,15 +772,8 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
               {previewResource && (
                 <div className="skill-resource-preview">
                   <div className="row-between" style={{ marginBottom: 6 }}>
+
                     <strong className="muted-xs">{previewResource.relPath}</strong>
-                    <ShellButton
-                      type="button"
-                      className="icon-btn-sm"
-                      onClick={() => setPreviewResource(null)}
-                      aria-label="閉じる"
-                    >
-                      <CloseIcon size={13} />
-                    </ShellButton>
                   </div>
                   <pre className="cli-log-box">{previewResource.content}</pre>
                 </div>

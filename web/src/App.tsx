@@ -1,5 +1,5 @@
 import { ProjectHistoryHome } from './components/ProjectHistoryHome';
-import { ShellButton } from './components/mobile/MobileShell';
+import { ShellButton, ScreenNavigationButton } from './components/mobile/MobileShell';
 import { ChatPage } from './components/mobile/MobileShell';
 import { notifyEditRequestsChanged } from './api/workspace';
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -445,6 +445,7 @@ export const App: React.FC = () => {
     undefined
   );
   const [viewerArtifact, setViewerArtifact] = useState<ArtifactRecord | null>(null);
+  const composerDraftBridge=useRef<((chatId:string,text:string)=>boolean)|null>(null);
   const [viewerInitialMode, setViewerInitialMode] = useState<WorkspaceMode>('view');
 
   const activeChatIdRef = useRef<string | null>(null);
@@ -3032,8 +3033,9 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <Sidebar
         openMobile={sidebarMobileOpen}
+        onOpenMobile={handleOpenSidebar}
+        swipeScope={JSON.stringify([user.id, activeChatId, draftProjectId, hubRoute?.projectId, viewingHub])}
         user={user}
-        agyProfile={agyProfile}
         chats={chats}
         projects={projects}
         activeChatId={activeChatId}
@@ -3055,6 +3057,11 @@ export const App: React.FC = () => {
           onNew={()=>handleStartDraftChat(hubProject.id)}
           onChat={id=>{handleSelectChat(id);setHistoryHome({...hubRoute,viewing:false,child:id})}}
           onSettings={()=>setProjectModalTarget(hubProject)}
+          onDeleted={()=>{
+            if(userIdRef.current!==hubProject.userId)return;
+            handleProjectDeleted(hubProject.id,hubProject.userId);
+            setHistoryHome(route=>route?.owner===hubProject.userId&&route.projectId===hubProject.id?null:route);
+          }}
           onFile={async id=>{const owner=user.id;const {artifact}=await api.getArtifact(id);if(userIdRef.current===owner)openAndTrackArtifact(artifact)}}
         /> : <HeaderBar
           onBackProject={hubProject && hubRoute?.child===activeChatId && hubRoute.child ? ()=>setHistoryHome({...hubRoute,viewing:true}) : undefined}
@@ -3088,6 +3095,7 @@ export const App: React.FC = () => {
 
         <div className="content-stage" hidden={viewingHub}>
           <ChatView
+            composerDraftBridge={composerDraftBridge}
             plugins={catalog?.plugins ?? []}
             skillChoices={catalogSkillChoices}
             catalogLoading={catalog?.skillsStatus === 'loading' || catalog?.pluginsStatus === 'loading'}
@@ -3206,10 +3214,9 @@ export const App: React.FC = () => {
           key={viewerArtifact.id}
           fallback={
             <ModalDialog label="ビューアを開けませんでした" size="modal-md" onClose={handleCloseViewer}>
-              <div className="modal-head"><h3>ビューアを開けませんでした</h3></div>
+              <div className="modal-head"><ScreenNavigationButton kind="close" onClick={handleCloseViewer}/><h3>ビューアを開けませんでした</h3></div>
               <p role="status">チャットはそのまま使えます。画面を更新してから、ビューアを開き直してください。</p>
               <div className="row-actions">
-                <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary" onClick={handleCloseViewer}>閉じる</ShellButton>
                 <ShellButton mobileVariant="primary" type="button" className="btn btn-primary" onClick={handleManualReloadUpdate}>今すぐ更新</ShellButton>
               </div>
             </ModalDialog>
@@ -3225,6 +3232,26 @@ export const App: React.FC = () => {
             }
           >
             <ArtifactWorkspace
+              modelConfig={viewerArtifact.chatId&&viewerArtifact.chatId===activeChatId&&viewerArtifact.userId===user.id?{
+                chatId:viewerArtifact.chatId,
+                options:sessionOptions?.configOptions.find(o=>o.id===sessionOptions.effortOptionId)?.options??[],
+                value:selectedEffortValue,
+                modelOptions:sessionOptions?.configOptions.find(o=>o.id===sessionOptions.modelOptionId)?.options??[],
+                selectedModelId,optionsModelId:sessionOptions?.currentModelId,modelIsSavedOnly,effortIsSavedOnly,
+                loading:sessionRecoveryBusy||pendingChatOptions?.chatId===activeChatId,
+                disabled:Boolean(activeRun&&['running','queued','awaiting_permission'].includes(activeRun.status)),
+                pending:pendingOptionScopes.has(optionScope),changeError:optionErrors.get(optionScope),
+                onChange:value=>{
+                  if(userIdRef.current===viewerArtifact.userId&&activeChatIdRef.current===viewerArtifact.chatId&&activeChatRef.current?.id===viewerArtifact.chatId)
+                    return handleChangeEffortCb(value);
+                },
+                onChangeModel:value=>{
+                  if(userIdRef.current===viewerArtifact.userId&&activeChatIdRef.current===viewerArtifact.chatId&&activeChatRef.current?.id===viewerArtifact.chatId)
+                    return handleChangeModelCb(value);
+                },
+              }:undefined}
+              onGeneralDraft={(text,artifact)=>artifact.userId===userIdRef.current&&!!artifact.chatId&&
+                (composerDraftBridge.current?.(artifact.chatId, `【${artifact.filename}${artifact.revision == null ? '' : ` / v${artifact.revision}`}】 ${text}`)??false)}
               artifact={viewerArtifact}
               projects={projects}
               activeChatId={activeChatId}

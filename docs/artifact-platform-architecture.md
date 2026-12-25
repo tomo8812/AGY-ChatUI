@@ -123,10 +123,11 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ## 7. 統合ビューアー（`ArtifactWorkspace`）と共通 UI 層（`shared-ui`）
 
-- **全 4 起動経路の統一**: チャット添付ピル、Markdown 内リンク、ツール出力 Artifact カード、プロジェクト資料モーダルの 4 経路すべてが `ArtifactWorkspace` を起動する。旧 `ArtifactViewerModal.tsx`・旧 CSS・移行シム（`prototypeModuleFor`）は PR 4 で完全撤去済み。
+- **全 4 起動経路の統一**: チャット添付タイル、Markdown 内リンク、ツール出力 Artifact カード、プロジェクト資料モーダルの 4 経路すべてが `ArtifactWorkspace` を起動する。旧 `ArtifactViewerModal.tsx`・旧 CSS・移行シム（`prototypeModuleFor`）は PR 4 で完全撤去済み。
 - **単一所有と非循環構造**: `web/src/components/ArtifactWorkspace/modules/registry.ts` が唯一のコンポジションルートであり、共通シェル→形式モジュール逆依存 0 件、形式モジュール間依存 0 件、循環依存 0 件を維持する。
 - **共通 UI 実共用**: `PdfCanvasCore`（`pdfjs-dist` 単一所有）、`UnifiedViewerZoomShell`（単一ズーム/パン基盤）、`RichChartRenderer`（`d3-scale`/`d3-shape` 単一所有）、`NodeEdgeDiagram`（`@dagrejs/dagre` 単一所有）、`shared-ui/editor/`（`SourceEditor` / `CodeMirrorMergeDiffView`、`@codemirror/*` 単一所有）を `shared-ui` / 共通コンポーネントとして実共用する。
-- **リアルタイム 8 状態維持**: `artifact.updated` 受信時もビューアーを閉じず、頁・スクロール・ズーム・モード・検索・選択・未保存編集・メディア再生位置を維持する。
+- **通常閲覧と位置指定／直接編集の分離**: 通常閲覧は共通ヘッダー・閲覧本体・共通依頼入力欄を基本とし、形式固有のナビゲーション・ページ番号入力・検索パネル・ズームボタンは表示しない。PDF は連続ページをスクロール／ピンチで閲覧する。位置指定／直接編集の対象操作、メディア再生、保存済み依頼の対象への移動は維持する。
+- **リアルタイム状態維持**: `artifact.updated` 受信時もビューアーを閉じず、頁・スクロール・ズーム・モード・選択・未保存編集・メディア再生位置および編集モードに存在する検索状態を維持する。通常閲覧から廃止された検索・ナビゲーションパネルの状態は対象外。
 
 ---
 

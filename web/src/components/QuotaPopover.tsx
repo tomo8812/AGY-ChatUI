@@ -1,18 +1,19 @@
 import * as V87ChatKit from '../v87/chat.jsx';
 import { SettingsField } from './mobile/SettingsChrome';
-import { ShellButton, ShellLink } from './mobile/MobileShell';
+import { ScreenNavigationButton, HeaderIconButton, ShellLink } from './mobile/MobileShell';
 import { HeaderPopup, Progress } from '../v87/chat.jsx';
 import { AdaptiveAction } from './mobile/AdaptiveControls';
 import { googleVerificationLink } from '../../../shared/google-verification-link';
 import React from 'react';
 import type { QuotaBucket, QuotaSnapshotRecord } from '../types';
-import { CloseIcon, CopyIcon, ExternalLinkIcon, RefreshIcon } from './Icons';
+import { CopyIcon, ExternalLinkIcon, RefreshIcon } from './Icons';
 import { formatQuotaWindowLabel, quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
 import { verificationRemaining } from '../utils/verificationLifetime';
 import './account-controls.css';
 
 interface QuotaPopoverProps {
   id: string;
+  open?:boolean;
   quota: QuotaSnapshotRecord | null;
   selectedModelId: string;
   modelIsSavedOnly?: boolean;
@@ -41,13 +42,6 @@ function AccountVerification({
   url, refreshing, refreshFailed, onRefresh,
 }: { url: string | null; refreshing: boolean; refreshFailed: boolean; onRefresh: () => void }) {
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'manual'>('idle');
-  const manualInput = React.useRef<HTMLInputElement>(null);
-
-  React.useEffect(() => {
-    if (copyState !== 'manual') return;
-    manualInput.current?.focus();
-    manualInput.current?.select();
-  }, [copyState]);
 
   const copyLink = async () => {
     if (!url) return;
@@ -73,8 +67,8 @@ function AccountVerification({
       </div>
       {copyState === 'copied' && <p className="muted-sm" role="status">リンクをコピーしました。</p>}
       {copyState === 'manual' && <SettingsField heading={<span>自動でコピーできません。リンクを選択してコピーしてください。</span>}>
-        <V87ChatKit.Field ref={manualInput} type="text" readOnly value={url} aria-label="Google 確認リンク"
-          autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} />
+        <V87ChatKit.Field type="text" readOnly value={url} aria-label="Google 確認リンク"
+          autoComplete="off" spellCheck={false} />
       </SettingsField>}
     </> : <p className="muted-sm">Google の確認リンクを取得できませんでした。利用枠を更新してください。</p>}
     {refreshFailed && <p className="muted-sm" role="status">利用枠を更新できませんでした。再試行してください。</p>}
@@ -86,25 +80,26 @@ function AccountVerification({
 }
 
 export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
-  id, quota, selectedModelId, modelIsSavedOnly = false, refreshing, errorMessage, onRefresh, onClose,
+  id, open=true, quota, selectedModelId, modelIsSavedOnly = false, refreshing, errorMessage, onRefresh, onClose,
 }) => {
   const [now, setNow] = React.useState(Date.now);
   React.useEffect(() => {
+    if(!open)return;
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [open]);
 
   const verification = quota?.status !== 'ok' && quota?.accountAction?.kind === 'verify-account';
   const action = verification ? quota?.accountAction : undefined;
   const [, refreshLifetime] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
-    if (!action?.url) return;
+    if (!open||!action?.url) return;
     const remaining = verificationRemaining(action);
     const timer = window.setTimeout(refreshLifetime, Math.ceil(remaining) + 1);
     const onVisible = () => { if (document.visibilityState === 'visible') refreshLifetime(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
-  }, [action]);
+  }, [action,open]);
   const verificationUrl = verificationRemaining(action) > 0 ? googleVerificationLink(action?.url) : null;
 
   const matched = modelIsSavedOnly ? [] : quotaModelBuckets(quota, selectedModelId);
@@ -124,8 +119,9 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   const scopeLabel = (scope: 'model' | 'shared') => scope === 'shared' ? '共有枠' : '選択中';
 
   return (
-    <HeaderPopup id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
+    <HeaderPopup open={open} id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
       <div className="popover-head">
+          <ScreenNavigationButton kind="close" onClick={onClose}/>
         <div className="popover-head-text">
           <div className="popover-title">利用枠</div>
           {stale && grouped.length > 0 && <span className="quota-stale-note" role="status">
@@ -133,13 +129,10 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
           </span>}
         </div>
         <div className="row-actions">
-          {!verification && <ShellButton type="button" className="icon-btn-sm" onClick={onRefresh} disabled={refreshing}
+          {!verification && <HeaderIconButton onClick={onRefresh} disabled={refreshing}
             aria-label="利用枠を更新" title="更新">
-            <RefreshIcon size={13} className={refreshing ? 'spin' : ''} />
-          </ShellButton>}
-          <ShellButton type="button" className="icon-btn-sm" onClick={onClose} aria-label="閉じる">
-            <CloseIcon size={14} />
-          </ShellButton>
+            <RefreshIcon size={20} className={refreshing ? 'spin' : ''} />
+          </HeaderIconButton>}
         </div>
       </div>
       <div className="popover-body" aria-busy={refreshing || undefined}>
@@ -172,8 +165,10 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
                       const scope = groupScope ? undefined : matchByBucket.get(bucket);
                       return <div key={`${bucket.model}-${index}`} className="quota-bar-row">
                         <div className="quota-item-head">
-                          <span className="quota-window-label">{windowLabel}</span>
-                          {scope && <span className="quota-scope-tag">{scopeLabel(scope)}</span>}
+                          <div className="quota-item-left">
+                            <span className="quota-window-label">{windowLabel}</span>
+                            {scope && <span className="quota-scope-tag">{scopeLabel(scope)}</span>}
+                          </div>
                           <strong className={percent !== null && bucket.status === 'limited' ? 'quota-pct danger' : 'quota-pct'}>
                             {percent !== null ? `残り${percent}%` : passed ? '回復後未確認' : '未確認'}
                           </strong>

@@ -1,20 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import { EditorState } from '@codemirror/state';
 import { EditorView, lineNumbers } from '@codemirror/view';
-import { MergeView, unifiedMergeView, goToNextChunk, goToPreviousChunk, getChunks } from '@codemirror/merge';
-
-export interface MergeNavHandle {
-  prev: () => void;
-  next: () => void;
-}
+import { unifiedMergeView } from '@codemirror/merge';
 
 export const CodeMirrorMergeDiffView: React.FC<{
   original: string;
   modified: string;
-  layout: 'unified' | 'split';
-  navRef: React.MutableRefObject<MergeNavHandle | null>;
-  onChunkInfo: (count: number) => void;
-}> = ({ original, modified, layout, navRef, onChunkInfo }) => {
+}> = ({ original, modified }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -26,29 +18,6 @@ export const CodeMirrorMergeDiffView: React.FC<{
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
     ];
-
-    if (layout === 'split') {
-      const mv = new MergeView({
-        parent,
-        a: { doc: original, extensions: readOnlyExts },
-        b: { doc: modified, extensions: readOnlyExts },
-        gutter: true,
-        highlightChanges: true,
-      });
-      onChunkInfo(mv.chunks.length);
-      navRef.current = {
-        prev: () => {
-          goToPreviousChunk(mv.b);
-        },
-        next: () => {
-          goToNextChunk(mv.b);
-        },
-      };
-      return () => {
-        navRef.current = null;
-        mv.destroy();
-      };
-    }
 
     const view = new EditorView({
       parent,
@@ -65,21 +34,8 @@ export const CodeMirrorMergeDiffView: React.FC<{
         ],
       }),
     });
-    const info = getChunks(view.state);
-    onChunkInfo(info?.chunks.length ?? 0);
-    navRef.current = {
-      prev: () => {
-        goToPreviousChunk(view);
-      },
-      next: () => {
-        goToNextChunk(view);
-      },
-    };
-    return () => {
-      navRef.current = null;
-      view.destroy();
-    };
-  }, [original, modified, layout, navRef, onChunkInfo]);
+    return () => view.destroy();
+  }, [original, modified]);
 
   return <div ref={hostRef} className="workspace-cm-merge-host" />;
 };

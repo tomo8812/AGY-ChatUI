@@ -1,5 +1,6 @@
+import { releaseOwnedFocus } from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
-import { ChatNavbar, ShellButton } from './mobile/MobileShell';
+import { ChatNavbar, ShellButton, ScreenBackButton, HeaderIconButton } from './mobile/MobileShell';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import React, { useEffect, useRef, useState } from 'react';
 import type { WsConnectionStatus } from '../api/ws';
@@ -8,7 +9,7 @@ import type {
   ChatRecord,
   QuotaSnapshotRecord,
 } from '../types';
-import { ChevronIcon, ComposeIcon, GaugeIcon, SidebarPanelIcon } from './Icons';
+import { ComposeIcon, GaugeIcon, SidebarPanelIcon } from './Icons';
 import { ContextUsageIndicator } from './ContextUsageIndicator';
 import { QuotaPopover } from './QuotaPopover';
 import { quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
@@ -49,7 +50,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   const mobile = useMobileLayout();
   const [quotaOpen, setQuotaOpen] = useState(false);
   const quotaAnchorRef = useRef<HTMLDivElement>(null);
-  const quotaTriggerRef = useRef<HTMLButtonElement>(null);
   const quotaPanelId = React.useId();
   const [quotaTime, setQuotaTime] = useState(Date.now);
 
@@ -60,21 +60,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   }, [quota]);
 
   const closeQuota = () => {
+    releaseOwnedFocus(quotaAnchorRef.current);
     setQuotaOpen(false);
-    quotaTriggerRef.current?.focus();
   };
 
   useEffect(() => {
     if (!quotaOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       if (quotaAnchorRef.current && !quotaAnchorRef.current.contains(e.target as Node)) {
-        setQuotaOpen(false);
+        closeQuota();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setQuotaOpen(false);
-        quotaTriggerRef.current?.focus();
+        closeQuota();
       }
     };
     window.addEventListener('pointerdown', onPointerDown);
@@ -99,8 +98,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   return (
     <ChatNavbar left={
       <div className="header-left">
-        {onBackProject ? <ShellButton type="button" className="circle-icon-btn project-back-trigger" onClick={onBackProject}
-          aria-label="プロジェクトに戻る"><ChevronIcon dir="left" size={20}/></ShellButton> : mobile ? <ShellButton
+        {onBackProject ? <ScreenBackButton className="circle-icon-btn project-back-trigger" onClick={onBackProject} label="プロジェクトに戻る"/> : mobile ? <HeaderIconButton
           type="button"
           className="circle-icon-btn"
           onClick={onOpenSidebar}
@@ -108,8 +106,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           aria-controls="main-sidebar"
           title="サイドバーを開く"
         >
-          <SidebarPanelIcon size={19} />
-        </ShellButton> : null}
+          <SidebarPanelIcon size={20} />
+        </HeaderIconButton> : null}
 
         {activeChat && (
           <div className="header-title-fallback truncate hide-xs">{activeChat.title}</div>
@@ -127,14 +125,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
         <div className="quota-anchor" ref={quotaAnchorRef}>
           <ShellButton
             type="button"
-            ref={quotaTriggerRef}
             className={`pill-btn ${quotaOpen ? 'active' : ''}`}
             onClick={() => {
-              setQuotaOpen((prev) => {
-                const next = !prev;
-                if (next) onOpenQuotaPopover?.();
-                return next;
-              });
+              if(quotaOpen) closeQuota();
+              else { setQuotaOpen(true); onOpenQuotaPopover?.(); }
             }}
             aria-expanded={quotaOpen}
             aria-haspopup="dialog"
@@ -145,7 +139,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
             title="アカウント別の利用枠を確認"
           >
             <GaugeIcon size={14} />
-            <span>{quotaPillText}</span>
+            <span className="quota-pill-label">{quotaPillText}</span>
             {primaryPct !== null && (
               <span className="pill-mini-bar" aria-hidden="true">
                 <span
@@ -156,8 +150,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
             )}
           </ShellButton>
 
-          {quotaOpen && (
-            <QuotaPopover
+          <QuotaPopover open={quotaOpen}
               id={quotaPanelId}
               quota={quota}
               selectedModelId={selectedModelId}
@@ -167,22 +160,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
               onRefresh={onRefreshQuota}
               onClose={closeQuota}
             />
-          )}
         </div>
       </div>
 
     } right={
       <div className="header-right">
         <ContextUsageIndicator key={activeChat?.id ?? 'new-chat'} usage={contextUsage} />
-        <ShellButton
-          type="button"
+        <HeaderIconButton
           className="circle-icon-btn"
           onClick={onNewChat}
           aria-label="新しいチャット"
           title="新しいチャットを開始"
         >
-          <ComposeIcon size={17} />
-        </ShellButton>
+          <ComposeIcon size={20} />
+        </HeaderIconButton>
       </div>
     } />
   );

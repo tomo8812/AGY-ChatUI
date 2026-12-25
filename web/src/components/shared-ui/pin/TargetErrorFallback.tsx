@@ -31,6 +31,11 @@ export const TargetInspectionErrorBanner: React.FC<TargetInspectionErrorBannerPr
   onDismiss,
 }) => (
   <div className="error-box shared-pin-error" role="alert">
+      {onDismiss && (
+        <ShellButton type="button" className="btn btn-ghost btn-xs" onClick={onDismiss}>
+          閉じる
+        </ShellButton>
+      )}
     <span>{formatConciseErrorReason(message) ?? '対象を識別できませんでした。対象を選び直すか再試行してください。'}</span>
     <span className="shared-pin-error-actions">
       {onRetry && (
@@ -38,11 +43,7 @@ export const TargetInspectionErrorBanner: React.FC<TargetInspectionErrorBannerPr
           再試行
         </ShellButton>
       )}
-      {onDismiss && (
-        <ShellButton type="button" className="btn btn-ghost btn-xs" onClick={onDismiss}>
-          閉じる
-        </ShellButton>
-      )}
+
     </span>
   </div>
 );

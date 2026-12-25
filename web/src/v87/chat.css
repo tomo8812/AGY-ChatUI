@@ -55,7 +55,10 @@ body :is(.sidebar-section-head, .chat-group-label, .chat-item-proj,
 }
 
 /* Keep native focus, scrolling and the composer grid on both layouts. */
-body .chat-action > .Button_ButtonInner {
+/* Only transparent custom controls flatten their children into the host layout.
+   Filled and outlined buttons need the SDK's positioned content box so their
+   surface is painted behind, not on top of, the label. */
+body .chat-action[data-variant="ghost"] > .Button_ButtonInner {
   display: contents;
 }
 body .chat-action {
@@ -66,10 +69,6 @@ body .chat-action {
 }
 body .chat-action:disabled {
   cursor: default;
-}
-body .chat-action:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 body
   .chat-action:not(.btn):not(.send-btn):not(.stop-btn):not(
@@ -99,16 +98,36 @@ body .chat-action.btn {
   border-radius: 999px;
   box-shadow: none;
 }
-body .chat-action.btn-primary,
-body .sidebar-new-chat-pill.chat-action {
-  color: var(--color-text-inverse);
-  background: var(--color-text);
+/* The SDK variant owns the surface and focus ring. The host supplies only
+   its palette, while native .btn controls use the native button stylesheet. */
+body .chat-action:is(.btn-primary,.sidebar-new-chat-pill) {
+  --button-background-color: var(--accent);
+  --button-background-color-hover: var(--accent-hover);
+  --button-background-color-active: var(--accent-hover);
+  --button-text-color: var(--on-accent);
+}
+body .chat-action.btn-secondary {
+  --button-outline-surface: var(--bg-subtle);
+  --button-border-color: var(--border);
+  --button-border-color-hover: var(--border-strong);
+  --button-background-color-hover: var(--bg-hover);
+  --button-background-color-active: var(--bg-hover);
+  --button-text-color: var(--text-primary);
+  --button-text-color-hover: var(--text-primary);
+}
+body .chat-action.btn-danger-outline {
+  --button-border-color: var(--danger);
+  --button-border-color-hover: var(--danger);
+  --button-background-color-hover: var(--danger-soft);
+  --button-background-color-active: var(--danger-soft);
+  --button-text-color: var(--danger);
+  --button-text-color-hover: var(--danger);
 }
 body .chat-action.btn-ghost {
-  background: transparent;
-}
-body .chat-action.btn-danger {
-  color: white;
+  --button-background-color: var(--bg-subtle);
+  --button-background-color-active: var(--bg-hover);
+  --button-text-color: var(--text-secondary);
+  --button-text-color-hover: var(--text-primary);
 }
 body .chat-action.chat-item-main,
 body .chat-action.chat-row-action,
@@ -120,13 +139,14 @@ body .chat-action.slash-item {
   justify-content: flex-start;
 }
 body .chat-action.chat-item-main {
-  min-height: 40px;
+  min-height:var(--app-action-size);
   flex: 1;
   padding: 9px 10px;
 }
 body .chat-item-texts,
 body .chat-row-text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
   flex: 1;
   min-width: 0;
@@ -147,6 +167,15 @@ body .chat-item-title {
   font-size: var(--chat-small);
   line-height: 1.45;
 }
+/* The visible title truncates without changing its text, edit value or search. */
+body :is(.chat-item-title, .chat-item .mobile-row-title, .history-search-result-title) {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 body .chat-action.sidebar-nav-btn {
   justify-content: flex-start;
   text-align: start;
@@ -165,7 +194,7 @@ body .chat-row .chat-action.chat-row-action {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 44px;
+  min-height:var(--app-action-size);
   padding: 9px 12px;
   border: 0;
   border-radius: 12px;
@@ -209,8 +238,9 @@ body .chat-action[data-color="danger"]:not(.btn-danger) {
   color: var(--danger);
 }
 body .chat-navbar:not(.header-bar) {
+  --navbar-action-size: var(--app-action-size);
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: var(--navbar-action-size) minmax(0, 1fr) var(--navbar-action-size);
   align-items: center;
   text-align: center;
   gap: 8px;
@@ -223,8 +253,8 @@ body .chat-navbar:not(.header-bar) > button {
   border-radius: 50%;
   background: var(--alpha-06);
   color: inherit;
-  width: 40px;
-  height: 40px;
+  width: var(--navbar-action-size);
+  height: var(--navbar-action-size);
   padding: 0;
 }
 body .chat-navbar:not(.header-bar) :is(h2, h3) {
@@ -263,6 +293,7 @@ body .chat-choice button {
   min-height: 36px;
 }
 body .chat-segments {
+  --segmented-control-size:calc(var(--app-action-size) + 2 * var(--segmented-control-gutter));
   max-width: 100%;
   overflow-x: auto;
 }
@@ -396,6 +427,15 @@ html[data-layout-mode="mobile"] .header-bar.chat-navbar > .header-center {
   flex: 1;
   justify-content: center;
 }
+/* A left button and two right buttons have unequal intrinsic widths.
+   Center the connected quota pill in the viewport, not the remaining space.
+   Keep the original flexible layout on compact screens or during sync. */
+@media (min-width: 360px) {
+  html[data-layout-mode="mobile"] .header-bar.chat-navbar:not(:has(.sync-badge)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+}
 html[data-layout-mode="mobile"] .composer-box .chat-writing textarea {
   padding-inline: 14px;
 }
@@ -419,9 +459,6 @@ html[data-layout-mode="mobile"] .chat-notes textarea {
 html[data-layout-mode="mobile"] .mobile-sidebar-row .chat-row-action {
   min-height: 46px;
 }
-html[data-layout-mode="mobile"] .chat-navbar .chat-action {
-  min-height: 38px;
-}
 body .chat-action[data-variant="solid"] > .Button_ButtonInner {
   display: flex;
   align-items: center;
@@ -430,12 +467,6 @@ body .chat-action[data-variant="solid"] > .Button_ButtonInner {
   gap: 7px;
   z-index: 1;
   color: inherit;
-}
-body .sidebar-new-chat-pill.chat-action .Button_ButtonInner {
-  color: var(--color-text-inverse);
-}
-body .chat-action[data-variant="solid"].btn-danger .Button_ButtonInner {
-  color: white;
 }
 body .chat-action.sidebar-new-chat-pill {
   padding-inline: 18px;
@@ -467,7 +498,7 @@ body .chat-action[aria-label="送信"] svg {
 }
 body .chat-add-item {
   cursor: pointer;
-  min-height: 40px;
+  min-height:var(--app-action-size);
   color: var(--color-text);
 }
 body .chat-add-item > div {
@@ -508,9 +539,6 @@ body .chat-group-list .chat-row-text .history-search-snippet {
   font-weight: 400;
   color: var(--text-muted);
 }
-body .chat-add-item {
-  min-height: 42px;
-}
 body .chat-context .workspace-menu {
   position: static;
 }
@@ -531,7 +559,7 @@ body
   box-shadow: 0 0 0 1.5px
     var(--input-outline-border-color-focus, var(--focus-ring)) inset;
 }
-body .chat-input input:not([type="file"]) {
+body .chat-input:not([data-has-start-adornment], [data-has-end-adornment]) input:not([type="file"]) {
   padding: 0 12px;
   min-height: 40px;
 }
@@ -565,30 +593,6 @@ html[data-layout-mode="mobile"] .project-chat-list .chat-item-main {
   padding-block: 0;
   touch-action: pan-y pinch-zoom;
 }
-
-/* Interactive mobile navigation. The live header still owns both actions. */
-.app-shell > .nav-underlay,
-.app-shell > .nav-shade {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-.app-shell > .nav-underlay { z-index: 22; }
-.app-shell > .nav-shade { z-index: 24; background: #000; }
-.app-shell > .main-pane.nav-dragging {
-  position: relative;
-  z-index: 26;
-  box-shadow: -6px 0 22px #0002;
-}
-html[data-layout-mode="mobile"] #main-sidebar.nav-dragging {
-  visibility: visible;
-  pointer-events: none;
-  box-shadow: var(--shadow-lg);
-}
-.app-shell > .sidebar-backdrop ~ .nav-shade { visibility:hidden; }
-.nav-dragging,.nav-underlay {will-change:transform}
-.nav-shade {will-change:opacity}
 
 /* Answer layout changes should not move the reader to a browser-selected anchor. */
 .messages-scroll { overflow-anchor: none; }

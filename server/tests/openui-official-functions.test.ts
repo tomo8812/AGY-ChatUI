@@ -5,7 +5,7 @@ import {describe,expect,it} from 'vitest';
 import {nativeProgramBudget} from '../../web/src/components/openui/nativeProgramBudget';
 const req=createRequire(new URL('../../web/package.json',import.meta.url));
 const core=req('@openuidev/lang-core');
-const {library}=req('@openuidev/intelligent-ui-library');
+import {library} from '../../web/vendor/openui-intelligent-ui/src/index';
 const schema=library.toJSONSchema();
 const functions=Object.fromEntries(Object.entries(schema.functions).map(([name,s])=>[name,{...(s as object),fn:library.functions[name].fn}]));
 const rows=[{k:'a',n:2,d:'2025-03-04'},{k:'b',n:6,d:'2025-03-05'}];

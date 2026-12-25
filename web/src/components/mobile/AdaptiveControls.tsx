@@ -11,7 +11,7 @@ export function AdaptiveAction({
 }: ButtonProps & {
   intent?: 'primary' | 'secondary' | 'plain' | 'destructive';
 }) {
-  return <Action intent={intent} className={className} {...props} />;
+  return <Action intent={intent} className={className} outline={intent === 'destructive' && /\bbtn-danger-outline\b/.test(className ?? '')} {...props} />;
 }
 
 export function AdaptiveSegments({ children, className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

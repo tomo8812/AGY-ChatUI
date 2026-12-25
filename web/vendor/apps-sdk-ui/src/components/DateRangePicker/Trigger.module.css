@@ -1,0 +1,39 @@
+@scope (body) {
+@layer components {.StepperControl {
+  padding-right: calc((var(--select-control-size) - var(--clear-size)) / 2);
+  padding-left: calc((var(--select-control-size) - var(--clear-size)) / 2);
+}.StepperPrevious,
+.StepperNext {
+  --button-size: var(--clear-size);
+  --button-icon-size: var(--clear-icon-size);
+}.RangeText {
+  display: inline-block;
+  font-variant: tabular-nums;
+}.RangeTextSeparator {
+  margin: 0 calc(var(--spacing) * 1);
+  font-size: var(--font-text-sm-size);
+  letter-spacing: 0;
+}
+}
+
+}
+
+@scope (:global(.oi-sdk)) {
+@media all {.StepperControl {
+  padding-right: calc((var(--select-control-size) - var(--clear-size)) / 2);
+  padding-left: calc((var(--select-control-size) - var(--clear-size)) / 2);
+}.StepperPrevious,
+.StepperNext {
+  --button-size: var(--clear-size);
+  --button-icon-size: var(--clear-icon-size);
+}.RangeText {
+  display: inline-block;
+  font-variant: tabular-nums;
+}.RangeTextSeparator {
+  margin: 0 calc(var(--spacing) * 1);
+  font-size: var(--font-text-sm-size);
+  letter-spacing: 0;
+}
+}
+
+}

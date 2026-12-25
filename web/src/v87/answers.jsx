@@ -28,7 +28,6 @@ export { AnswerCard } from "./card-view.jsx";
 export { AnswerBadge, inspectBadge } from "./badge-view.jsx";
 import { Slider } from "@openai/apps-sdk-ui/components/Slider";
 import { Popover } from "@openai/apps-sdk-ui/components/Popover";
-import { CodeBlock } from "@openai/apps-sdk-ui/components/CodeBlock";
 export { Button };
 export function Surface({ dark, children }) {
   const [host, setHost] = useState(null);
@@ -151,6 +150,7 @@ function FlashDeck({ items }) {
       </div>
       <div
         className="oi-track"
+        data-horizontal-gesture=""
         role="region"
         aria-label="フラッシュカード"
         onKeyDown={(e) => {
@@ -268,7 +268,7 @@ export function AnswerButton({ Icon, icon, children, uniform, ...props }) {
   );
 }
 export function AnswerCode({ code, language }) {
-  return <FlowCode code={code} language={language} Block={CodeBlock}/>;
+  return <FlowCode code={code} language={language}/>;
 }
 export function AnswerPopover({ trigger, children }) {
   return (
@@ -385,7 +385,7 @@ export function AnswerSlider({ Original, ...props }) {
   const display = Number.isFinite(props.value)
     ? Math.max(min, Math.min(max, props.value))
     : min;
-  return <div data-agy-batch="controls" data-d-component="slider" data-agy-slider-compact={!props.label&&!props.unit&&!ticks.length?"":undefined}><Slider {...props} value={display} step={step ?? 1} /></div>;
+  return <div data-agy-batch="controls" data-d-component="slider"><Slider {...props} compact={!props.label&&!props.unit&&!ticks.length} value={display} step={step ?? 1} /></div>;
 }
 export function AnswerCelebration({ when, paused }) {
   const before = useRef();

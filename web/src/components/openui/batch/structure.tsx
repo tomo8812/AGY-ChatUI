@@ -17,7 +17,6 @@ function stripTrigger(value:any):any{
  if(value.typeName==='Pressable')return stripTrigger(value.props.children);
  return typeof value.props.label==='string'?value.props.label:null;
 }
-export const structureMobileNames=[...structureLegacyNames];
 export function createStructureComponents(base:Required<Library>){
  const hostLegacy=(n:string)=>base.components[n];
  const children=(base.components.Col.props as z.ZodObject).shape.children as z.ZodType;

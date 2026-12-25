@@ -12,7 +12,7 @@ import type {
 } from '../types';
 import { isStandalonePwa } from '../utils/notifications';
 import { ExternalLinkIcon, PlusIcon, RefreshIcon, TrashIcon } from './Icons';
-import { SettingsCatalog } from './SettingsCatalog';
+import { SettingsCatalog, type CatalogNavigation } from './SettingsCatalog';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface EditableKeyValue {
@@ -43,10 +43,8 @@ function uid(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
-function formatServerStatusBadge(server: McpServerRecord): { label: string; tone: 'ok' | 'warn' | 'err' | 'muted' } {
-  if (server.transport === 'stdio') {
-    return { label: 'ローカル', tone: 'muted' };
-  }
+function formatServerStatusBadge(server: McpServerRecord): { label: string; tone: 'ok' | 'warn' | 'err' | 'muted' } | null {
+  if (server.transport === 'stdio') return null;
   if (server.authType === 'oauth') {
     const st = server.oauth?.status ?? 'disconnected';
     if (st === 'connected') return { label: '認証済', tone: 'ok' };
@@ -60,7 +58,21 @@ function formatServerStatusBadge(server: McpServerRecord): { label: string; tone
   return { label: '認証なし', tone: 'muted' };
 }
 
-export function McpSettings() {
+function ServerAuthBadge({server}: {server: McpServerRecord}) {
+  const badge = formatServerStatusBadge(server);
+  return badge ? <span className={`mcp-badge mcp-badge-${badge.tone}`}>{badge.label}</span> : null;
+}
+
+function ServerConnectionBadges({server}: {server: McpServerRecord}) {
+  return <>
+    <V87ChatKit.Status className="mcp-badge mcp-badge-transport">
+      {TRANSPORT_LABELS[server.transport]}
+    </V87ChatKit.Status>
+    <ServerAuthBadge server={server} />
+  </>;
+}
+
+export function McpSettings(navigation:CatalogNavigation) {
   const [search, setSearch] = useState('');
   const [connectionTab, setConnectionTab] = useState<'tools' | 'connection'>('tools');
   const [servers, setServers] = useState<McpServerRecord[]>([]);
@@ -73,6 +85,8 @@ export function McpSettings() {
   const [toolSavingName, setToolSavingName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [callbackCopyFeedback, setCallbackCopyFeedback] = useState<'copied' | 'failed' | null>(null);
+  const callbackCopyAttempt = useRef(0);
   const [oauthPendingUrl, setOAuthPendingUrl] = useState<string | null>(null);
   const [oauthPendingState, setOAuthPendingState] = useState<string | null>(null);
   const [oauthManualInput, setOAuthManualInput] = useState('');
@@ -150,6 +164,8 @@ export function McpSettings() {
 
   const populateServerState = useCallback(
     (srv: McpServerRecord, nextMode: 'auth' | 'configure', opts?: { keepNotice?: boolean }) => {
+      callbackCopyAttempt.current++;
+      setCallbackCopyFeedback(null);
       setSelectedId(srv.id);
       setEditorRevision(srv.revision);
       setConnectionTab('tools');
@@ -821,11 +837,13 @@ export function McpSettings() {
   };
 
   const copyCallbackUrl = async () => {
+    const attempt = ++callbackCopyAttempt.current;
+    setCallbackCopyFeedback(null);
     try {
       await navigator.clipboard.writeText(callbackUrl);
-      setStatusNote('コールバック URL をコピーしました。');
+      if (callbackCopyAttempt.current === attempt) setCallbackCopyFeedback('copied');
     } catch {
-      setStatusNote(callbackUrl);
+      if (callbackCopyAttempt.current === attempt) setCallbackCopyFeedback('failed');
     }
   };
 
@@ -1278,6 +1296,8 @@ export function McpSettings() {
   );
 
   const exitEditor = () => {
+    callbackCopyAttempt.current++;
+    setCallbackCopyFeedback(null);
     autoProbedServerIdRef.current = null;
     setViewMode('idle');
     setSelectedId(null);
@@ -1295,7 +1315,7 @@ export function McpSettings() {
   };
 
   return (
-    <SettingsCatalog
+    <SettingsCatalog {...navigation}
       search={search} onSearch={setSearch} searchLabel="MCP を検索"
       error={error} notice={statusNote} busy={busy || Boolean(toolSavingName)}
       onBack={exitEditor}
@@ -1312,12 +1332,11 @@ export function McpSettings() {
       ) : !filteredServers.length ? (
         <p className="muted-sm">{search.trim() ? '一致するサーバーはありません' : 'サーバーはありません'}</p>
       ) : filteredServers.map(srv => {
-        const badge = formatServerStatusBadge(srv);
         return (
           <SettingsCatalogRow key={srv.id} title={srv.name} labelled busy={busy} onOpen={() => {
             const needsAuth = srv.transport !== 'stdio' && srv.authType === 'oauth' && srv.oauth?.status !== 'connected';
             populateServerState(srv, needsAuth ? 'auth' : 'configure');
-          }} trailing={srv.authType === 'oauth' && <span className={`mcp-badge mcp-badge-${badge.tone}`}>{badge.label}</span>}
+          }} trailing={srv.authType === 'oauth' && <ServerAuthBadge server={srv} />}
             control={<ToggleSwitch checked={srv.enabled} label="" disabled={busy}
               ariaLabel={`${srv.name} を有効にする`} onChange={next => void handleToggleEnabled(srv, next)} />}
           />
@@ -1377,12 +1396,7 @@ export function McpSettings() {
                   <div>
                     <div className="mcp-auth-title">
                       <strong>{selectedServer.name}</strong>
-                      <V87ChatKit.Status className="mcp-badge mcp-badge-transport">
-                        {selectedServer.transport.toUpperCase()}
-                      </V87ChatKit.Status>
-                      <span className={`mcp-badge mcp-badge-${formatServerStatusBadge(selectedServer).tone}`}>
-                        {formatServerStatusBadge(selectedServer).label}
-                      </span>
+                      <ServerConnectionBadges server={selectedServer} />
                     </div>
                     {selectedServer.url && (
                       <div className="muted-xs" style={{ marginTop: 4, wordBreak: 'break-all' }}>
@@ -1472,6 +1486,8 @@ export function McpSettings() {
                         コピー
                       </SettingsAction>
                     </div>
+                    {callbackCopyFeedback === 'copied' && <p className="muted-sm" role="status">コールバック URL をコピーしました。</p>}
+                    {callbackCopyFeedback === 'failed' && <V87ChatKit.Notice className="error-box" role="alert">コピーできませんでした。表示された URL を選択してコピーしてください。</V87ChatKit.Notice>}
                   </div>
                   {renderConnectionFields('mcp-auth-edit', false)}
                   <div className="row-actions">
@@ -1511,12 +1527,7 @@ export function McpSettings() {
                 <div className="mcp-config-header-main">
                   <div className="mcp-config-title-row">
                     <h4>{selectedServer.name}</h4>
-                    <V87ChatKit.Status className="mcp-badge mcp-badge-transport">
-                      {selectedServer.transport.toUpperCase()}
-                    </V87ChatKit.Status>
-                    <span className={`mcp-badge mcp-badge-${formatServerStatusBadge(selectedServer).tone}`}>
-                      {formatServerStatusBadge(selectedServer).label}
-                    </span>
+                    <ServerConnectionBadges server={selectedServer} />
                   </div>
                 </div>
 
@@ -1571,8 +1582,7 @@ export function McpSettings() {
                 )}
                 <SettingsAction intent="destructive"
                   type="button"
-                  className="btn btn-danger-outline btn-xs"
-                  style={{ marginLeft: 'auto' }}
+                  className="btn btn-danger-outline btn-xs mcp-delete-action"
                   disabled={busy}
                   onClick={() => void handleDelete()}
                 >

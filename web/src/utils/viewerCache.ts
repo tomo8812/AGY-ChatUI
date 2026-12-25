@@ -1,3 +1,4 @@
+import {HTML_SANDBOX_BRIDGE_VERSION} from '../../../shared/html-sandbox-bridge';
 import { api } from '../api/client';
 import type {
   ArtifactRecord,
@@ -302,8 +303,9 @@ export function buildArtifactContentUrl(
 }
 
 export function buildArtifactSandboxUrl(artifact: ArtifactContentVersion): string {
-  const suffix = versionQuery(artifact, true).toString();
-  return `/api/files/${artifact.id}/sandbox${suffix ? `?${suffix}` : ''}`;
+  const query = versionQuery(artifact, true);
+  query.set('bridge',String(HTML_SANDBOX_BRIDGE_VERSION));
+  return `/api/files/${artifact.id}/sandbox?${query}`;
 }
 
 export function normalizeClientLinkReference(rawReference: string): string | null {
@@ -394,12 +396,6 @@ export const tableSheetsCache = new ByteLruCache<string, ParsedSheetData[]>({
   },
 });
 
-export const docxHtmlCache = new ByteLruCache<string, string>({
-  maxEntries: 20,
-  maxBytes: 8 * 1024 * 1024,
-  sizeOf: (html) => html.length * 2,
-});
-
 export const svgMarkupCache = new ByteLruCache<string, string>({
   maxEntries: 40,
   maxBytes: 4 * 1024 * 1024,
@@ -461,7 +457,6 @@ export function clearAllViewerCaches(): void {
   codeHighlightCache.clear();
   diffPatchCache.clear();
   tableSheetsCache.clear();
-  docxHtmlCache.clear();
   svgMarkupCache.clear();
   mermaidSvgCache.clear();
   pdfBytesCache.clear();
@@ -498,7 +493,6 @@ function purgeOldArtifactPayloads(artifact: ArtifactVersion): void {
   codeHighlightCache.deleteWhere(staleCheck);
   diffPatchCache.deleteWhere(staleCheck);
   tableSheetsCache.deleteWhere(staleCheck);
-  docxHtmlCache.deleteWhere(staleCheck);
   svgMarkupCache.deleteWhere(staleCheck);
   pdfBytesCache.deleteWhere(stalePdf);
   pdfPageBitmapCache.deleteWhere(stalePdf);

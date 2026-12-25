@@ -1,4 +1,4 @@
-import {V1Action} from '../V1MobileChrome';
+import {V1Action} from '../V1Controls';
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { extent, sum } from 'd3-array';
 import { scaleLinear, scaleBand } from 'd3-scale';
@@ -542,32 +542,12 @@ export function renderRichChart({ node, context, cycle, select, clipId, sources 
     const active = doc.activeElement;
     if (current && focused.element.isConnected) {
       focused.order = current.order;
-      // A keyed SVG mark can still be temporarily detached when it moves
-      // among siblings. Recover only if actual focus fell back to the body.
-      if (active === doc.body) focused.element.focus({ preventScroll: true });
       return;
     }
     focusedPoint.current = undefined;
-    // Genuine focus leaving the plot is not an invitation to restore it.
-    // Browsers return focus to body when the focused mark is removed.
-    if (active !== focused.element && (focused.element.isConnected || active !== doc.body)) return;
-    const replacement = marksInOrder[Math.min(focused.order, marksInOrder.length - 1)];
-    const element = replacement && interactive
-      ? plot.querySelector<SVGElement>(`[data-chart-order="${replacement.order}"]`)
-      : null;
-    if (element && replacement) {
-      if (active === element) {
-        // Duplicate X values can invalidate a logical point while reusing
-        // its SVG element. Refresh its local readout, not its action.
-        focusedPoint.current = { ...replacement, element };
-        setTabPoint({ key: replacement.key, cohort: replacement.cohort });
-        inspect(replacement);
-      } else {
-        element.focus({ preventScroll: true });
-      }
-    } else {
-      plot.focus({ preventScroll: true });
-    }
+    // The previously focused mark no longer exists. Do not select a
+    // neighboring point, even if a renderer reused its old DOM node.
+    if (active === focused.element) focused.element.blur();
   });
   const hasMarks = marksInOrder.length > 0;
   // Direct SVG hits always win. The fallback makes compact dots and thin/zero

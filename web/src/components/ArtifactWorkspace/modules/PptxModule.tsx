@@ -1,3 +1,5 @@
+import {NearViewport} from '../NearViewport';
+import {PagedViewportList,type PageViewportLocation} from '../PagedViewportList';
 import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import React,{useEffect,useRef,useState} from 'react';
@@ -90,12 +92,18 @@ function useImage(blob:Blob|undefined){
 function Layer({blob,style,alt='',shapeId,zOrder,layerKind}:{blob:Blob;style?:React.CSSProperties;alt?:string;shapeId?:string;zOrder?:number;layerKind?:string}){
   const url=useImage(blob);return url?<img className="workspace-slide-layer" draggable={false} src={url} style={style} alt={alt} data-shape-id={shapeId} data-z-order={zOrder} data-layer-kind={layerKind}/>:null;
 }
+function SlidePage({artifact,index}:{artifact:WorkspaceModuleProps['artifact'];index:number}){
+  const r=useRevisionResource(artifact,'page:'+index,signal=>workspaceApi.render(artifact,{pageIndex:index},signal));
+  const url=useImage(r.ready?r.data??undefined:undefined);
+  if(r.error)return <PreviewUnavailableFallback reason={r.error} filename={artifact.filename} downloadUrl={buildArtifactContentUrl(artifact)} onRetry={r.retry}/>;
+  return url?<img src={url} alt={'スライド '+(index+1)} draggable={false}/>:<span role="status">読み込み中…</span>;
+}
 function MiniSlide({artifact,index,baseIndex,active,onClick,style}:{artifact:WorkspaceModuleProps['artifact'];index:number;baseIndex?:number;active:boolean;onClick:()=>void;style?:React.CSSProperties}){
   const r=useRevisionResource<Blob|null>(artifact,'thumb:'+baseIndex,async signal=>{
     return baseIndex===undefined?null:workspaceApi.render(artifact,{pageIndex:baseIndex},signal);
   });
   const url=useImage(r.ready?r.data??undefined:undefined);
-  return <button type="button" className={'workspace-slide-nav-item '+(active?'active':'')} style={style} data-slide-index={index} aria-label={'スライド '+(index+1)} aria-pressed={active} onClick={onClick}>{url?<img src={url} alt=""/>:<span>{index+1}</span>}<small>{index+1}</small></button>;
+  return <button type="button" className={'workspace-slide-nav-item '+(active?'active':'')} style={style} data-slide-index={index} aria-label={'スライド '+(index+1)} aria-pressed={active} onClick={onClick}>{url?<><img src={url} alt=""/><small>{index+1}</small></>:<span>{index+1}</span>}</button>;
 }
 function SlideThumbnailRail({artifact,slides,activeSlideId,activeIndex,onSelect}:{artifact:WorkspaceModuleProps['artifact'];slides:ProjectedSlide[];activeSlideId?:string;activeIndex:number;onSelect:(slideId:string)=>void}){
   const listRef=useRef<HTMLDivElement>(null);
@@ -145,6 +153,8 @@ function SlideThumbnailRail({artifact,slides,activeSlideId,activeIndex,onSelect}
 }
 export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDraft,onTarget,beginTargetSelection,target,jumpTarget}:WorkspaceModuleProps){
   const [slideId,setSlideId]=useState('');
+  const pageLocation=useRef<PageViewportLocation|null>(null);
+  const [pdfJump,setPdfJump]=useState<{supersedes:WorkspaceModuleProps['jumpTarget'];coords?:{pageIndex:number}}>();
   const [selected,setSelected]=useState('');
   const [baseShape,setBaseShape]=useState('');
   const [canvasText,setCanvasText]=useState(false);
@@ -167,7 +177,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   const stage=useRef<HTMLDivElement>(null);
   const pointer=useRef<{id:string;x:number;y:number;bounds:Bounds;revision:number;part:string}|null>(null);
   const lastSlideIndexRef=useRef(0);
-  useEffect(()=>{lastSlideIndexRef.current=0},[artifact.id]);
+  useEffect(()=>{lastSlideIndexRef.current=0;pageLocation.current=null},[artifact.id]);
   const structure=useRevisionResource(artifact,'pptx-structure',async signal=>{const r=await workspaceApi.structure<Presentation>(artifact.id,signal);assertRevision(artifact,r);return r});
   const savedSlides=structure.data?.slides??[];
   const liveDraft=mode==='edit'&&draft?.baseRevision===artifact.revision?draft:null;
@@ -200,8 +210,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     assertRevision(artifact,result);return result;
   });
   const scene=useRevisionResource<SlideData|null>(artifact,JSON.stringify(['pptx',slide?.id,slide?.part,baseIndex,layered,workerReady]),async signal=>{
-    if(!slide||!workerReady||baseIndex===undefined)return null;
-    if(!layered)return {slideId:slide.id,shapes:[],background:await workspaceApi.render(artifact,{pageIndex:baseIndex},signal),layers:[]};
+    if(!layered||!slide||!workerReady||baseIndex===undefined)return null;
     const r=await workspaceApi.range<{shapes:Shape[]}>(artifact.id,{part:slide.part},signal);assertRevision(artifact,r);
     const background=await workspaceApi.render(artifact,{pageIndex:baseIndex,variant:'background'},signal);
     const layers:SlideData['layers']=[];
@@ -380,13 +389,13 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   }
   const choose=(id:string)=>{setSelected(id);setCanvasText(false);setDrag(null);setResize(null);resizePointer.current=null};
   React.useLayoutEffect(()=>{
-    if(!jumpTarget)return;
+    if(!jumpTarget||pdfJump?.supersedes===jumpTarget)return;
     const selectedSlide=savedSlides.find(item=>item.id===String(jumpTarget.selector.slideId));
     if(!selectedSlide)return;
     if(jumpTarget.selector.kind==='pptx_element'&&typeof jumpTarget.coords?.shapeId!=='number')return;
     const selectedShape=typeof jumpTarget.coords?.shapeId==='number'?String(jumpTarget.coords.shapeId):'';
     setSlideId(selectedSlide.id);setBaseShape(selectedShape);choose(selectedShape);
-  },[jumpTarget,structure.ready]);
+  },[jumpTarget,structure.ready,pdfJump]);
   async function pin(
     targetSlide: Slide,
     shapeId?: string,
@@ -582,6 +591,16 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     {operationError&&<p role="alert">{operationError}</p>}<div className="workspace-toolbar workspace-toolbar-fields"><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!structureEnabled||!validOperation} onClick={stageStructure}>適用</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={()=>chooseOperation('')}>取消</ShellButton></div>
   </div>:null;
   const downloadUrl = buildArtifactContentUrl(artifact);
+  if(mode==='view' && workerReady) {
+    if(structure.error)return <PreviewUnavailableFallback reason={structure.error} filename={artifact.filename} downloadUrl={downloadUrl} onRetry={structure.retry}/>;
+    if(!structure.ready)return <div className="workspace-loading" role="status">読み込み中…</div>;
+    return <UnifiedViewerZoomShell resetKey={artifact.id+':slides'}><PagedViewportList key={artifact.id} location={pageLocation} restoreId={slide?.id} onActive={id=>{
+      if(id!==slideId){setSlideId(id);setSelected('');setBaseShape('');setCanvasText(false)}
+    }}>{savedSlides.map((item,index)=>
+      <section className="workspace-slide-page" key={item.id} data-workspace-page-id={item.id} style={{aspectRatio:size?size.widthPt+'/'+size.heightPt:'16/9'}}>
+        <NearViewport><SlidePage artifact={artifact} index={index}/></NearViewport>
+      </section>)}</PagedViewportList></UnifiedViewerZoomShell>;
+  }
   if (!workerReady && (mode === 'view' || mode === 'pin')) {
     return (
       <div className="workspace-page-view">
@@ -596,7 +615,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           >
             <label>
               スライド{' '}
-              <V87ChatKit.Choice aria-label="対象スライド" value={slide?.id ?? ''} onChange={(event) => { setSlideId(event.target.value); setBaseShape(''); }}>
+              <V87ChatKit.Choice aria-label="対象スライド" value={slide?.id ?? ''} onChange={(event) => { setSlideId(event.target.value); setBaseShape(''); const pageIndex=slides.findIndex(item=>item.id===event.target.value);if(pageIndex>=0)setPdfJump({supersedes:jumpTarget,coords:{pageIndex}}); }}>
                 {slides.map((item, i) => <option key={item.id} value={item.id}>{i + 1}</option>)}
               </V87ChatKit.Choice>
             </label>
@@ -628,7 +647,12 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           />
         )}
         <PdfCanvasViewer
-          jumpLocation={jumpTarget?.coords}
+          jumpLocation={pdfJump&&pdfJump.supersedes===jumpTarget?pdfJump.coords:jumpTarget?.coords}
+          onActivePageChange={pageIndex=>{
+            const active=slides[pageIndex];
+            if(active&&active.id!==slideId){setSlideId(active.id);setBaseShape('');}
+            if(pdfJump?.coords&&pdfJump.supersedes===jumpTarget&&pdfJump.coords.pageIndex!==pageIndex)setPdfJump({supersedes:jumpTarget});
+          }}
           selectedLocation={mode === 'pin' ? target?.contentCoords : undefined}
           documentKey={artifact.id}
           filename={artifact.filename}
@@ -685,7 +709,9 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         onSelect={id=>{setSlideId(id);choose('')}}
       />
     </nav>
-    <UnifiedViewerZoomShell resetKey={artifact.id+':pptx'} controlsTop={<>{toolbar}{operationForm}{tableEditor}</>} scrollClassName="workspace-pptx-scroll">
+    <UnifiedViewerZoomShell resetKey={artifact.id+':pptx'}
+      fitContentToViewport={mode!=='edit'} scrollClassName="workspace-pptx-scroll"
+      controlsTop={<>{toolbar}{operationForm}{tableEditor}
       {(data||draftSlideAddition)&&(structure.error||scene.error)&&(
         <TargetInspectionErrorBanner
           message={structure.error||scene.error||''}
@@ -693,6 +719,18 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
         />
       )}
       {scene.loading&&data&&<p className="workspace-refresh muted-xs" role="status">最新の内容を読み込み中…</p>}
+      </>}
+      controlsBottom={structural.length>0||(mode==='pin'&&pinState.pinError)||(needsPreview&&!previewReady)?<>
+      {structural.length>0&&<div className="workspace-toolbar workspace-toolbar-fields" role="status">
+        {structural.map(entry=><span key={entry.key}>{entry.label}</span>)}
+        <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={editingLocked} onClick={()=>{
+          pendingNavigation.current=null;
+          const entry=structural.at(-1);if(entry&&artifact.revision!==undefined)onDraft(artifact.revision,null,entry.key)
+        }}>最後の構造変更を取消</ShellButton>
+      </div>}
+      {mode==='pin'&&pinState.pinError&&<TargetInspectionErrorBanner message={pinState.pinError} onDismiss={pinState.clearPinError}/>}
+      {needsPreview&&!previewReady&&<p className="muted-xs workspace-draft-preview-status">{currentPreview?.status==='error'||draftBackground.error?<>変更後の描画に失敗しました。<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" onClick={()=>{draftBackground.retry();setPreviewRetry(v=>v+1)}}>再試行</ShellButton></>:'変更後の描画を更新中…'}</p>}
+      </>:undefined}>
       {(!data&&!draftSlideAddition)||!size?.widthPt||!size.heightPt?(
         scene.error||structure.error?(
           <PreviewUnavailableFallback
@@ -835,14 +873,5 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           onPointerCancel={()=>{resizePointer.current=null;setResize(null)}} onLostPointerCapture={()=>{resizePointer.current=null;setResize(null)}}
           onKeyDown={e=>{const b=bounds(shape);if(!b)return;const step=e.shiftKey?10:1;const delta:Record<string,[number,number]>={ArrowRight:[step,0],ArrowLeft:[-step,0],ArrowDown:[0,step],ArrowUp:[0,-step]};if(delta[e.key]){e.preventDefault();writeBounds(shape,{...b,width:Math.min(14400,Math.max(1,b.width+delta[e.key][0])),height:Math.min(14400,Math.max(1,b.height+delta[e.key][1]))})}}}/>} 
       </div>; })()}
-      {structural.length>0&&<div className="workspace-toolbar workspace-toolbar-fields" role="status">
-        {structural.map(entry=><span key={entry.key}>{entry.label}</span>)}
-        <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={editingLocked} onClick={()=>{
-          pendingNavigation.current=null;
-          const entry=structural.at(-1);if(entry&&artifact.revision!==undefined)onDraft(artifact.revision,null,entry.key)
-        }}>最後の構造変更を取消</ShellButton>
-      </div>}
-      {mode==='pin'&&pinState.pinError&&<TargetInspectionErrorBanner message={pinState.pinError} onDismiss={pinState.clearPinError}/>}
-      {needsPreview&&!previewReady&&<p className="muted-xs workspace-draft-preview-status">{currentPreview?.status==='error'||draftBackground.error?<>変更後の描画に失敗しました。<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" onClick={()=>{draftBackground.retry();setPreviewRetry(v=>v+1)}}>再試行</ShellButton></>:'変更後の描画を更新中…'}</p>}
     </UnifiedViewerZoomShell></div>
 }

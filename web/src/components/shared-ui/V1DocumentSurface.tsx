@@ -10,10 +10,9 @@ import { Text as KitText } from '@agy/v1-view/Text';
 import { Quote as KitQuote } from '@agy/v1-view/Quote';
 import { Caption as KitCaption } from '@agy/v1-view/Caption';
 import { Title as KitTitle } from '@agy/v1-view/Title';
-import { BlockTitle, Icon as KIcon, Link as KLink, Card as KCard, ListInput, ListItem, Progressbar, Segmented, SegmentedButton, Radio, Checkbox as KCheckbox } from 'konsta/react';
-import {useIntelligentUiMobile} from '../openui/mobile/IntelligentUiMobile';
-import {V1Action,V1Boolean,V1BoxCarrier} from './V1MobileChrome';
-import './v1-mobile.css';
+
+
+import {V1Action,V1Boolean} from './V1Controls';
 import { z } from 'zod/v4';
 import { defineComponent, useRenderNode, type OpenUIError } from '@openuidev/react-lang';
 import { Button as OpenButton, RadioGroup, RadioItem, Tabs as OpenTabs, TabsList, TabsTrigger, TabsContent, Input as OpenInput, Separator as OpenSeparator, TextArea as OpenTextArea } from '@openuidev/react-components';
@@ -354,7 +353,7 @@ function RichCarousel({width,indicators,children}:{width:number;indicators?:bool
   </div>;
 }
 function SourceAttribution({sources,compact}:{sources:RichSourceEntry[];compact?:boolean}){
-  const SourceLink=useIntelligentUiMobile()?KLink:'a';
+  const SourceLink='a';
   return <div className={'rich-sources'+(compact?' rich-sources-compact':'')}>{sources.map(s=><div key={s.id} className="rich-source"><span className="rich-source-id">{s.id}</span>
     {s.url&&isValidHttpUrl(s.url)?<SourceLink href={s.url} target="_blank" rel="noopener noreferrer">{s.name}</SourceLink>:<span>{s.name}</span>}
     <small>{[s.asOf&&'基準 '+s.asOf,s.fetchedAt&&'取得 '+s.fetchedAt,s.timezone,s.unit,s.currency,s.period,s.valueStatus,s.delayNotice].filter(Boolean).join(' · ')}</small></div>)}</div>;
@@ -364,7 +363,7 @@ function DiagramZoom({enabled,id,children}:{enabled?:boolean;id:string;children:
 }
 function Tabs({items,value,onChange,accessibleName}:{accessibleName?:string;items:Array<{id:string;label:string;badge:string;content:ReactNode}>;value?:string;onChange?:(id:string)=>void}){
   const [local,setLocal]=useState(items[0]?.id??'');
-  const mobile=useIntelligentUiMobile(), id=useId();
+  const id=useId();
   const active=items.some(i=>i.id===(value??local))?(value??local):items[0]?.id;
   const strip=useRef<HTMLDivElement>(null);
   const captureAnchor=useTranscriptAnchor(useContext(TranscriptAnchorContext));
@@ -376,12 +375,7 @@ function Tabs({items,value,onChange,accessibleName}:{accessibleName?:string;item
     else if(tab.right>frame.right)list.scrollLeft+=Math.min(tab.right-frame.right,tab.left-frame.left);
   },[active]);
   function choose(next:string){if(next===active)return;if(strip.current)captureAnchor(strip.current);if(onChange)onChange(next);else setLocal(next)}
-  if(mobile)return <><Segmented rounded ref={strip} role="tablist" aria-label={accessibleName||'回答の表示切り替え'} className="rich-tabs" onKeyDown={e=>{
-    const tabs=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]')];const at=tabs.indexOf(e.target as HTMLButtonElement);if(at<0)return;
-    const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:e.key==='ArrowLeft'?(at+tabs.length-1)%tabs.length:e.key==='ArrowRight'?(at+1)%tabs.length:-1;
-    if(next>=0){e.preventDefault();tabs[next]!.focus();choose(items[next]!.id);}
-  }}>{items.map((i,n)=><SegmentedButton key={i.id} type="button" role="tab" active={i.id===active} aria-selected={active===i.id} tabIndex={active===i.id?0:-1} id={id+'-tab'+n} aria-controls={id+'-panel'+n} onClick={()=>choose(i.id)}><span className="rich-tab-label" title={i.label}>{i.label}</span>{i.badge&&<small>{i.badge}</small>}</SegmentedButton>)}</Segmented>
-    {items.map((i,n)=><div key={i.id} id={id+'-panel'+n} role="tabpanel" aria-labelledby={id+'-tab'+n} hidden={i.id!==active} tabIndex={i.id===active?0:-1}><fieldset className="rich-visibility-scope" disabled={i.id!==active}>{i.content}</fieldset></div>)}</>;
+
   return <OpenTabs value={active} onValueChange={choose}>
     <TabsList ref={strip} className="rich-tabs" aria-label={accessibleName||'回答の表示切り替え'}>
       {items.map(i=><TabsTrigger key={i.id} value={i.id} text={<><span className="rich-tab-label" title={i.label}>{i.label}</span>{i.badge&&<small>{i.badge}</small>}</>}/>)}
@@ -655,7 +649,6 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
   NodeProps&{insideViewport?:boolean;paused?:boolean;onEvictStale?:()=>void}){
   const {store,accounting}=environment;
   const present=useContext(V1Presentation);
-  const mobile=useIntelligentUiMobile();
   const keys=useMemo(()=>richNodeProjection(node),[node]);
   useEffect(()=>()=>{accounting.removeScope(path);accounting.removeScope(path+':lazy');},[accounting,path]);
   const inForm=useContext(RichFormNestingContext);
@@ -667,7 +660,7 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
   accounting.setBaseSteps(snap.stats.computedStepsUsed);
   const cycle:RenderCycle=accounting.beginScope(path,keys);
   addNode(cycle);
-  const scope=preparePaintScope({node,local,path,environment,popoverTrigger},keys,inForm,cycle,mobile);
+  const scope=preparePaintScope({node,local,path,environment,popoverTrigger},keys,inForm,cycle);
   const {v,label,unique}=scope;
   if(!present)throw new Error('無効な表示スコープです。');
   let body=present(node,scope);
@@ -687,7 +680,7 @@ const RichNodePaint=React.memo(function RichNodePaint({node,local,path,environme
 
 type MatchKind<K,U> = U extends {type:infer T} ? K extends T ? U : never : never;
 type V1Kind<K extends RichNode['type']>=MatchKind<K,RichNode>;
-function preparePaintScope({node,local,path,environment,popoverTrigger}:NodeProps,keys:string[],inForm:boolean,cycle:RenderCycle,mobile:boolean){
+function preparePaintScope({node,local,path,environment,popoverTrigger}:NodeProps,keys:string[],inForm:boolean,cycle:RenderCycle){
   const {store,doc,authorized,prefix,host,accounting,fail,dispatch,select,explicit}=environment;
   const c=store.context(local.item,local.index,local.aliases);
   const source=(id:string|undefined,asOf?:string,fetchedAt?:string)=>formatRichSource(doc.sources,id,asOf,fetchedAt);
@@ -699,7 +692,7 @@ function preparePaintScope({node,local,path,environment,popoverTrigger}:NodeProp
     const change=(bind:string,value:unknown,a?:RichStateAction[])=>select(bind,value,a,c);
     const children=(nodes:RichNode[]|undefined,suffix='children')=>nodes?.map((n,i)=><React.Fragment key={n.id}>{renderNode(n,c,path+'-'+suffix+'-'+i)}</React.Fragment>);
     const unique=prefix+'-'+Array.from(path,c=>c.codePointAt(0)!.toString(16)).join('-');
-  return {mobile,store,doc,authorized,prefix,host,accounting,fail,dispatch,select,explicit,keys,inForm,cycle,c,source,renderNode,v,label,read,change,children,unique,local,path,environment,popoverTrigger};
+  return {store,doc,authorized,prefix,host,accounting,fail,dispatch,select,explicit,keys,inForm,cycle,c,source,renderNode,v,label,read,change,children,unique,local,path,environment,popoverTrigger};
 }
 
 type V1PaintScope=ReturnType<typeof preparePaintScope>;
@@ -719,10 +712,10 @@ function viewColumns(node:V1Kind<'columns'>, {children}:V1PaintScope):ReactNode 
   return <KitGrid gap={10} className={node.keepRowOnMobile?'agy-v1-cols agy-v1-keep':'agy-v1-cols'} style={{...styleLayout(node.layout),'--v1-col-weights':node.children.map((_,i)=>'minmax(0,'+finiteBound(node.ratios?.[i],0.1,20,1)+'fr)').join(' '),gridTemplateColumns:'var(--v1-weighted-cols)'} as CSSProperties}>{children(node.children)}</KitGrid>;
 }
 
-function viewContainer(node:V1Kind<'container'|'card'>, {mobile, c, renderNode, v, label, children, path}:V1PaintScope):ReactNode {
+function viewContainer(node:V1Kind<'container'|'card'>, { c, renderNode, v, label, children, path}:V1PaintScope):ReactNode {
   const className='rich-panel rich-panel-'+(node.variant??'default');
   const body=<>{node.type==='card'&&<>{(node.title||node.headerAction)&&<div className="rich-card-header"><strong>{label(v(node.title))}</strong>{node.headerAction&&renderNode(node.headerAction,c,path+'-header')}</div>}{node.subtitle&&<div className="muted-sm">{label(v(node.subtitle))}</div>}</>}{children(node.children)}{node.type==='card'&&node.footer&&renderNode(node.footer,c,path+'-footer')}</>;
-  return mobile?<KCard contentWrap={false} outline={node.variant!=='subtle'} data-v1-konsta="card" className={className} style={styleLayout(node.layout)}>{body}</KCard>:<KitCard variant={node.variant==='subtle'?'soft':'outline'} className={className} style={styleLayout(node.layout)}>{body}</KitCard>;
+  return <KitCard variant={node.variant==='subtle'?'soft':'outline'} className={className} style={styleLayout(node.layout)}>{body}</KitCard>;
 }
 function viewResponsiveBox(node:V1Kind<'responsive_box'>, {children}:V1PaintScope):ReactNode {
   return <KitCol gap={10} className="rich-responsive-box">{children(node.children)}</KitCol>;
@@ -747,36 +740,36 @@ function viewText(node:V1Kind<'text'|'caption'|'note'|'quote'|'emphasis'>, {v, l
   return <KitText className={cls} style={style} weight={node.type==='emphasis'?'semibold':'normal'}>{node.type==='emphasis'?<strong>{content}</strong>:content}</KitText>;
 }
 
-function viewHeading(node:V1Kind<'heading'>, {mobile,v, label}:V1PaintScope):ReactNode {
+function viewHeading(node:V1Kind<'heading'>, {v, label}:V1PaintScope):ReactNode {
   const sizes={1:'3xl',2:'lg',3:'md',4:'sm'} as const;
-  if(mobile)return <BlockTitle component={'h'+node.level} className={'rich-heading agy-v1-ios-title'+toneClass(node.tone)}>{label(v(node.content))}</BlockTitle>;
+
   return <KitTitle className={'rich-heading'+toneClass(node.tone)} size={sizes[node.level]}>{label(v(node.content))}</KitTitle>;
 }
 
 function viewMarkdown(node:V1Kind<'markdown'>, {accounting, keys, v, label, path}:V1PaintScope):ReactNode {
   {const content=label(v(node.content));if(validateRichMarkdownContent(content))throw Error('表示できない文書です。');return <MarkdownContent content={content} strictRich richSvgAccounting={{accounting,scopePath:path+':md',deps:keys}}/>;}
 }
-function viewIcon(node:V1Kind<'icon'>, {mobile,v, label}:V1PaintScope):ReactNode {
-  const Slot=mobile?KIcon:'span';
+function viewIcon(node:V1Kind<'icon'>, {v, label}:V1PaintScope):ReactNode {
+  const Slot='span';
   {const Icon=richIcon(node.name);return Icon?<Slot aria-hidden={node.decorative===true} aria-label={node.decorative?undefined:label(v(node.ariaLabel))||node.name} role={node.decorative?undefined:'img'} className={toneClass(node.tone)}><Icon size={node.size==='lg'?24:node.size==='sm'?14:18}/></Slot>:<span className="muted-xs">{node.name}</span>;}
 }
 function viewBadge(node:V1Kind<'badge'|'status'>, {v, label}:V1PaintScope):ReactNode {
   return <RichBadge tone={node.tone} dot={node.dot}>{label(v(node.label))}</RichBadge>;
 }
-function viewStat(node:V1Kind<'stat'|'kpi_card'>, {mobile,source, v, label, children}:V1PaintScope):ReactNode {
+function viewStat(node:V1Kind<'stat'|'kpi_card'>, {source, v, label, children}:V1PaintScope):ReactNode {
   {
         const value=v(node.value);
         const deltaVal=node.delta!==undefined?v(node.delta):undefined;
         const deltaToneVal=deltaVal!==undefined&&deltaVal!==null?v(node.deltaTone):undefined;
-        const Panel=mobile&&node.type==='kpi_card'?KCard:'div';
-        return <Panel {...(mobile&&node.type==='kpi_card'?{contentWrap:false}:{})} className={'rich-kpi'+(node.type==='stat'?' plain':'')}><span className="muted-sm">{label(v(node.label))}</span><div className="rich-kpi-value">{value==null?node.missingLabel??'—':label(value)}{value!=null&&node.unit&&<small> {label(v(node.unit))}</small>}</div>{value==null&&node.missingReason&&<small>{label(v(node.missingReason))}</small>}{deltaVal!==undefined&&deltaVal!==null&&<span className={deltaToneVal==='positive'?'rich-tone-success':deltaToneVal==='negative'?'rich-tone-danger':''}>{label(deltaVal)}</span>}<small className="rich-cell-meta">{source(node.sourceId,label(v(node.asOf))||undefined,label(v(node.fetchedAt))||undefined)}</small>{children(node.children)}</Panel>;
+        const Panel='div';
+        return <Panel  className={'rich-kpi'+(node.type==='stat'?' plain':'')}><span className="muted-sm">{label(v(node.label))}</span><div className="rich-kpi-value">{value==null?node.missingLabel??'—':label(value)}{value!=null&&node.unit&&<small> {label(v(node.unit))}</small>}</div>{value==null&&node.missingReason&&<small>{label(v(node.missingReason))}</small>}{deltaVal!==undefined&&deltaVal!==null&&<span className={deltaToneVal==='positive'?'rich-tone-success':deltaToneVal==='negative'?'rich-tone-danger':''}>{label(deltaVal)}</span>}<small className="rich-cell-meta">{source(node.sourceId,label(v(node.asOf))||undefined,label(v(node.fetchedAt))||undefined)}</small>{children(node.children)}</Panel>;
 
       }
 }
-function viewProgress(node:V1Kind<'progress'>, {mobile,v, label}:V1PaintScope):ReactNode {
-  {const max=Math.max(0.00001,num(v(node.max),100)),value=Math.min(max,Math.max(0,num(v(node.value),0)));return <label className={'rich-progress'+toneClass(node.tone)}><span className="rich-progress-label"><span>{label(v(node.label))}</span>{node.showPercent&&<strong aria-hidden="true">{Math.round(value/max*100)}%</strong>}</span>{mobile?<Progressbar className="agy-v1-ios-progress" data-v1-konsta="progress" role="progressbar" aria-label={label(v(node.label))} aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} progress={value/max}/>:<progress max={max} value={value}/>}</label>;}
+function viewProgress(node:V1Kind<'progress'>, {v, label}:V1PaintScope):ReactNode {
+  {const max=Math.max(0.00001,num(v(node.max),100)),value=Math.min(max,Math.max(0,num(v(node.value),0)));return <label className={'rich-progress'+toneClass(node.tone)}><span className="rich-progress-label"><span>{label(v(node.label))}</span>{node.showPercent&&<strong aria-hidden="true">{Math.round(value/max*100)}%</strong>}</span>{<progress max={max} value={value}/>}</label>;}
 }
-function viewList(node:V1Kind<'list'|'checklist'|'steps'|'timeline'>, {mobile,cycle, source, v, label, read, change, children, unique}:V1PaintScope):ReactNode {
+function viewList(node:V1Kind<'list'|'checklist'|'steps'|'timeline'>, {cycle, source, v, label, read, change, children, unique}:V1PaintScope):ReactNode {
   {
         const items=safeArray<{id?:string;title:string;description?:string;meta?:string;checked?:boolean;status?:string;sourceId?:string;asOf?:string}>(v(node.items),cycle);
         const saved=node.bindKey?read(node.bindKey):undefined;
@@ -797,11 +790,10 @@ function viewList(node:V1Kind<'list'|'checklist'|'steps'|'timeline'>, {mobile,cy
               {item.description&&<span id={descriptionId} className="rich-list-description">{item.description}</span>}
               {metadata&&<small className="rich-cell-meta">{metadata}</small>}</span>;
             function toggle(nextChecked:boolean){const next=new Set(checkedIds);if(nextChecked)next.add(itemId);else next.delete(itemId);change(node.bindKey!,[...next]);}
-            if(mobile&&!editable)return <ListItem key={itemId} title={item.title} text={item.description} after={metadata||undefined}
-              media={checklist?<span className="rich-checklist-mark" data-checked={checked} aria-label={checked?'完了':'未完了'}>{checked?'✓':'○'}</span>:undefined} data-v1-konsta="list-item"/>;
+
             return <li key={itemId}>{editable?
               <label className="rich-list-row rich-checklist-action" data-checked={checked} onClick={event=>event.stopPropagation()}>
-                {mobile?<KCheckbox component={V1BoxCarrier} data-label-id={titleId} data-details-id={item.description?descriptionId:undefined} checked={checked} onChange={e=>toggle(e.currentTarget.checked)}/>:<input type="checkbox" aria-labelledby={titleId} aria-describedby={item.description?descriptionId:undefined} checked={checked} onChange={e=>toggle(e.currentTarget.checked)}/>}{copy}
+                {<input type="checkbox" aria-labelledby={titleId} aria-describedby={item.description?descriptionId:undefined} checked={checked} onChange={e=>toggle(e.currentTarget.checked)}/>}{copy}
               </label>:<div className="rich-list-row" data-checked={checklist ? checked : undefined}>{checklist&&<span className="rich-checklist-mark"><span className="rich-visually-hidden">{checked?'完了':'未完了'}</span>{checked&&<CheckIcon size={12} aria-hidden="true"/>}</span>}{copy}</div>}</li>;
           })}{children(node.children)}</Tag>
         </>;
@@ -832,7 +824,7 @@ function viewNodeEdgeDiagram(node:V1Kind<'node_edge_diagram'>, {accounting, sele
 function viewChart(node:V1Kind<'chart'>, {doc, accounting, select, keys, cycle, c, unique, path}:V1PaintScope):ReactNode {
   return <RichChart node={node} sources={doc.sources} context={c} cycle={cycle} select={select} clipId={unique+'-clip'} accounting={accounting} scopePath={path+':lazy'} deps={keys}/>;
 }
-function viewButton(node:V1Kind<'button'>, {mobile,explicit, cycle, c, v, label, popoverTrigger}:V1PaintScope):ReactNode {
+function viewButton(node:V1Kind<'button'>, {explicit, cycle, c, v, label, popoverTrigger}:V1PaintScope):ReactNode {
   {
         const Icon=richIcon(node.icon);
         const style=node.variant??'secondary';
@@ -840,16 +832,15 @@ function viewButton(node:V1Kind<'button'>, {mobile,explicit, cycle, c, v, label,
           className:'btn rich-widget-action btn-'+(style==='danger'?'danger-outline':style),
           disabled:Boolean(node.disabledWhen&&expression(node.disabledWhen,c,cycle)),onClick:()=>{popoverTrigger?.toggle();explicit(node.onClick,c)}};
         const content=<>{Icon&&<span aria-hidden="true" className="rich-button-icon"><Icon size={16}/></span>}<span className="rich-action-text">{label(v(node.label))}</span></>;
-        return mobile?<V1Action {...action} primary={style==='primary'}>{content}</V1Action>
-          :<OpenButton {...action} variant={style==='primary'?'primary':'secondary'} tone={style==='danger'?'destructive':'default'}>{content}</OpenButton>;
+        return <OpenButton {...action} variant={style==='primary'?'primary':'secondary'} tone={style==='danger'?'destructive':'default'}>{content}</OpenButton>;
 
       }
 }
-function viewClickable(node:V1Kind<'clickable'|'selectable_card'>, {mobile,dispatch, cycle, c, children}:V1PaintScope):ReactNode {
+function viewClickable(node:V1Kind<'clickable'|'selectable_card'>, {dispatch, cycle, c, children}:V1PaintScope):ReactNode {
   {
         const selected=Boolean(node.selectedWhen&&expression(node.selectedWhen,c,cycle));
-        const Selectable=mobile&&node.type==='selectable_card'?KCard:'div';
-        return <Selectable {...(mobile&&node.type==='selectable_card'?{contentWrap:false}:{})} className={'rich-selectable'+(selected?' selected':'')} role="button" tabIndex={0} aria-pressed={selected}
+        const Selectable='div';
+        return <Selectable  className={'rich-selectable'+(selected?' selected':'')} role="button" tabIndex={0} aria-pressed={selected}
           onClick={event=>{
             if (event.defaultPrevented || originatesInControl(event.target,event.currentTarget)) return;
             event.stopPropagation();
@@ -865,9 +856,9 @@ function viewClickable(node:V1Kind<'clickable'|'selectable_card'>, {mobile,dispa
 
       }
 }
-function viewTextInput(node:V1Kind<'text_input'|'textarea'|'date_input'>, {mobile,unique,v, label, read, change}:V1PaintScope):ReactNode {
+function viewTextInput(node:V1Kind<'text_input'|'textarea'|'date_input'>, {unique,v, label, read, change}:V1PaintScope):ReactNode {
   {const val=label(read(node.bind));const common={value:val,onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>change(node.bind,e.target.value,node.onChange)};
-    if(mobile)return <ListInput component="div" inputId={unique+'-input'} label={<label htmlFor={unique+'-input'}>{label(v(node.label))}</label>} type={node.type==='textarea'?'textarea':node.type==='date_input'?'date':'text'} placeholder={node.type==='date_input'?undefined:node.placeholder} min={node.type==='date_input'?node.min:undefined} max={node.type==='date_input'?node.max:undefined} maxLength={node.type==='date_input'?undefined:node.maxLength??50000} {...common} data-v1-konsta="input"/>;
+
     return <label className="field">{label(v(node.label))}{node.type==='textarea'?<OpenTextArea rows={4} maxLength={node.maxLength??50000} placeholder={node.placeholder} {...common}/>:node.type==='date_input'?<OpenInput type="date" min={node.min} max={node.max} {...common}/>:<OpenInput type="text" maxLength={node.maxLength??50000} placeholder={node.placeholder} {...common}/>}</label>;}
 }
 function viewNumberInput(node:V1Kind<'number_input'|'slider'>, {v, label, read, change, unique}:V1PaintScope):ReactNode {
@@ -892,18 +883,13 @@ function viewCheckbox(node:V1Kind<'checkbox'|'toggle'>, {v, label, read, change}
   return <V1Boolean toggle={node.type==='toggle'} label={title} checked={value} onChange={onChange}/>;
 }
 
-function viewRadioGroup(node:V1Kind<'radio_group'|'select'|'segmented'>, {mobile,select, cycle, v, label, read, change, unique}:V1PaintScope):ReactNode {
+function viewRadioGroup(node:V1Kind<'radio_group'|'select'|'segmented'>, {select, cycle, v, label, read, change, unique}:V1PaintScope):ReactNode {
   const options=safeArray<{value:string|number;label:string;disabled?:boolean}>(v(node.options),cycle);
   const index=options.findIndex(option=>Object.is(option.value,read(node.bind))), title=label(v(node.label));
   const choose=(raw:string)=>{const i=Number(raw),option=options[i];if(i!==index&&option&&!option.disabled)change(node.bind,option.value,node.onChange)};
-  if(mobile&&node.type==='select')return <ListInput component="div" type="select" dropdown inputId={unique+'-input'} label={<label htmlFor={unique+'-input'}>{title}</label>} value={String(index)} onChange={e=>choose(e.currentTarget.value)} data-v1-konsta="select">{index<0&&<option value="-1" disabled>選択してください</option>}{options.map((o,i)=><option key={i} value={i} disabled={o.disabled}>{o.label}</option>)}</ListInput>;
-  if(mobile&&node.type==='radio_group')return <fieldset className="rich-options agy-v1-choices radio_group"><legend>{title}</legend><div role="radiogroup" aria-label={title}>{options.map((o,i)=><label key={i} className="agy-v1-ios-boolean"><Radio component="span" checked={index===i} name={unique} value={i} disabled={o.disabled} onChange={()=>choose(String(i))}/>{o.label}</label>)}</div></fieldset>;
-  if(mobile&&node.type==='segmented')return <fieldset className="rich-options agy-v1-choices segmented"><legend>{title}</legend><Segmented rounded role="radiogroup" aria-label={title} onKeyDown={e=>{
-    const choices=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')],at=choices.indexOf(e.target as HTMLButtonElement);
-    if(at<0||!choices.length)return;
-    const next=e.key==='Home'?0:e.key==='End'?choices.length-1:['ArrowLeft','ArrowUp'].includes(e.key)?(at+choices.length-1)%choices.length:['ArrowRight','ArrowDown'].includes(e.key)?(at+1)%choices.length:-1;
-    if(next>=0){e.preventDefault();e.stopPropagation();choices[next]!.focus();choose(choices[next]!.value);}
-  }}>{options.map((o,i)=><SegmentedButton key={i} type="button" role="radio" active={index===i} aria-checked={index===i} tabIndex={(index<0?options.findIndex(x=>!x.disabled):index)===i?0:-1} value={i} disabled={o.disabled} onClick={()=>choose(String(i))}><span className="agy-v1-choice-label">{o.label}</span></SegmentedButton>)}</Segmented></fieldset>;
+
+
+
   if(node.type==='select')return <label className="field">{title}<select className="compact-select" value={String(index)} onChange={e=>choose(e.target.value)}>{index<0&&<option value="-1" disabled>選択してください</option>}{options.map((o,i)=><option key={i} value={i} disabled={o.disabled}>{o.label}</option>)}</select></label>;
   return <fieldset className={'rich-options agy-v1-choices '+node.type}><legend>{title}</legend><RadioGroup aria-label={title} name={unique} value={String(index)} onValueChange={choose}
       onKeyDownCapture={event=>{
@@ -959,10 +945,10 @@ function viewForm(node:V1Kind<'form'>, {explicit, inForm, c, children}:V1PaintSc
 
       }
 }
-function viewEditableDraft(node:V1Kind<'editable_draft'>, {mobile,unique,accounting, fail, explicit, keys, c, v, label, read, change, path}:V1PaintScope):ReactNode {
+function viewEditableDraft(node:V1Kind<'editable_draft'>, {unique,accounting, fail, explicit, keys, c, v, label, read, change, path}:V1PaintScope):ReactNode {
   return <div className="rich-form">{node.format==='code'
         ?<div className="field">{label(v(node.label))}<CodeDraft language={node.language} value={label(read(node.bind))} onChange={value=>change(node.bind,value)}/></div>
-        :mobile?<ListInput component="div" inputId={unique+'-draft'} type="textarea" label={<label htmlFor={unique+'-draft'}>{label(v(node.label))}</label>} value={label(read(node.bind))} onChange={e=>change(node.bind,e.currentTarget.value)} data-v1-konsta="input"/>:<label className="field">{label(v(node.label))}<OpenTextArea rows={6} value={label(read(node.bind))} onChange={e=>change(node.bind,e.target.value)}/></label>}{node.format==='markdown'&&<MarkdownContent content={label(read(node.bind))} strictRich richSvgAccounting={{accounting,scopePath:path+':draft-md',deps:keys}}/>}{node.saveAction&&<V1Action type="button" className="btn btn-secondary" onClick={()=>{if(node.saveAction?.type==='save_to_artifact')explicit([node.saveAction],c);else fail()}}>ファイルに保存</V1Action>}</div>;
+        :<label className="field">{label(v(node.label))}<OpenTextArea rows={6} value={label(read(node.bind))} onChange={e=>change(node.bind,e.target.value)}/></label>}{node.format==='markdown'&&<MarkdownContent content={label(read(node.bind))} strictRich richSvgAccounting={{accounting,scopePath:path+':draft-md',deps:keys}}/>}{node.saveAction&&<V1Action type="button" className="btn btn-secondary" onClick={()=>{if(node.saveAction?.type==='save_to_artifact')explicit([node.saveAction],c);else fail()}}>ファイルに保存</V1Action>}</div>;
 }
 function viewCodeBlock(node:V1Kind<'code_block'>, {v, label}:V1PaintScope):ReactNode {
   return <CodeBlock code={label(v(node.code))} language={node.language??''} copyable={node.copyable}/>;

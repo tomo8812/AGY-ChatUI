@@ -130,7 +130,6 @@ export async function auditPageLayout(page: Page, options: AuditOptions): Promis
       '.chip-btn',
       '[role="tab"]',
       '.pdf-page-indicator',
-      '.pdf-scale-indicator',
       '.sync-badge',
       '.composer-pill-btn',
     ].join(', ');

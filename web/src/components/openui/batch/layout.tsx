@@ -1,15 +1,11 @@
 import {type ComponentRenderProps, type Library, defineComponent} from '@openuidev/react-lang';
 import {RootTheme} from '@agy/openui-intelligent-theme';
-import {Block} from 'konsta/react';
 import {z} from 'zod/v4';
-import {useIntelligentUiMobile} from '../mobile/IntelligentUiMobile';
-import {KonstaCelebrationHost} from '../mobile/konstaCelebration';
 import * as views from './layoutViews';
 import {batchLayoutContract,batchLayoutDescriptions} from './layoutContract';
 import {ALIGN_VALUES,COL_ALIGN_VALUES,JUSTIFY_VALUES,WRAP_VALUES} from './shared/normalize';
 import './layout.css';
 
-export const layoutMobileNames=Object.keys(batchLayoutContract);
 type Name=keyof typeof batchLayoutContract;
 export function createLayoutComponents(base: Required<Library>){
  const schemas={children:(base.components.Col.props as z.ZodObject).shape.children,
@@ -20,9 +16,7 @@ export function createLayoutComponents(base: Required<Library>){
   const props=z.object(Object.fromEntries(Object.entries(batchLayoutContract[name]).map(([k,type])=>[k,schemas[type]])));
   const View=views[`Batch${name}`];
   return defineComponent({name,props,description:batchLayoutDescriptions[name],component:function Layout({props:p,renderNode,statementId}:ComponentRenderProps){
-   const mobile=useIntelligentUiMobile();
-   const element=<View {...views.batchLayoutInput(name,p)} mobile={mobile} container={mobile?Block:undefined}>{p.children==null?undefined:renderNode(p.children)}</View>;
-   if(statementId==='root'&&(name==='Col'||name==='Row')&&mobile)return <KonstaCelebrationHost>{element}</KonstaCelebrationHost>;
+   const element=<View {...views.batchLayoutInput(name,p)}>{p.children==null?undefined:renderNode(p.children)}</View>;
    return name==='Col'&&statementId==='root'?<RootTheme>{element}</RootTheme>:element;
   }});
  });

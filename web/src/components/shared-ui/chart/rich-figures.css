@@ -99,52 +99,7 @@
   gap: 4px;
 }
 
-.rich-diagram-zoom .viewer-zoom-toolbar {
-  justify-content: flex-end;
-  padding: 0 4px;
-  margin: 0;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-}
-
-.rich-diagram-zoom .viewer-zoom-toolbar .pdf-zoom-group {
-  gap: 2px;
-}
-
-.rich-diagram-zoom .viewer-zoom-toolbar .btn {
-  min-block-size: 28px;
-  padding: 2px 7px;
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  font-weight: 500;
-}
-
-.rich-diagram-zoom .viewer-zoom-toolbar .btn:is(:hover, :focus-visible) {
-  background: var(--bg-hover);
-}
-
-.rich-diagram-zoom .viewer-zoom-toolbar .pdf-zoom-step-btn {
-  min-inline-size: 30px;
-}
-
-.rich-diagram-zoom .viewer-zoom-toolbar .pdf-scale-indicator {
-  min-inline-size: 4ch;
-  font-variant-numeric: tabular-nums;
-}
-
-@media (pointer: coarse) {
-  .rich-diagram-zoom .viewer-zoom-toolbar .btn {
-    min-block-size: 44px;
-  }
-  .rich-diagram-zoom .viewer-zoom-toolbar .pdf-zoom-step-btn {
-    min-inline-size: 44px;
-  }
-}
-
-
-/* Mermaid merges its author and zoom controls into one caption row. */
+/* Mermaid author controls remain in a single caption row. */
 .mermaid-card .mermaid-toolbar {
   display: flex;
   min-inline-size: 0;
@@ -160,8 +115,7 @@
 .mermaid-card .viewer-controls-top { display: contents; }
 
 .mermaid-toolbar-author,
-.mermaid-author-tools,
-.mermaid-zoom-tools {
+.mermaid-author-tools {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
@@ -173,8 +127,7 @@
   justify-content: space-between;
 }
 
-.mermaid-author-tools,
-.mermaid-zoom-tools { flex: none; }
+.mermaid-author-tools { flex: none; }
 
 .mermaid-toolbar-title {
   min-inline-size: 0;
@@ -228,15 +181,7 @@
   stroke-linejoin: round;
 }
 
-.mermaid-toolbar .mermaid-zoom-level {
-  min-inline-size: 4ch;
-  color: var(--text-secondary);
-  font-size: 11px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.mermaid-card :is(.mermaid-zoom-tools, .mermaid-zoom-scroll)[hidden] {
+.mermaid-card .mermaid-zoom-scroll[hidden] {
   display: none;
 }
 
@@ -264,14 +209,10 @@
   .mermaid-toolbar-author {
     flex-basis: 100%;
   }
-
-  .mermaid-toolbar .mermaid-zoom-tools {
-    margin-inline-start: auto;
-  }
 }
 
 @container mermaid-figure (max-width: 175px) {
-  .mermaid-toolbar :is(.mermaid-author-tools, .mermaid-zoom-tools) {
+  .mermaid-toolbar .mermaid-author-tools {
     min-inline-size: 0;
     max-inline-size: 100%;
     justify-content: flex-end;

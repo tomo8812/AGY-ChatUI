@@ -1,18 +1,20 @@
+import { showAppModal, releaseOwnedFocus } from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
 import {sortPinned as sortProjectMembers} from '../utils/sidebarPins';
 import { sidebarRowFocusEvents, SidebarRowTools, useSidebarPinnedIds, togglePinned, setPinned, partitionSidebarChats, orderSidebarProjects } from './SidebarRowTools';
 import './sidebar-row-tools.css';
-import { ShellButton } from './mobile/MobileShell';
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ShellButton, HeaderIconButton, ScreenNavigationButton } from './mobile/MobileShell';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import { Avatar, Row as ListItem } from '../v87/chat.jsx';
 import { DialogSheet } from './ModalDialog';
 import { useMobileLayout } from './mobile/MobileKonsta';
+import { useSidebarSwipe } from '../hooks/useSidebarSwipe';
 import { MobileSidebarActions, MobileSidebarRow, type RowTarget } from './mobile/MobileSidebarActions';
 import { deleteProjectWithConfirmation } from './projectDeletion';
 import './sidebar-history-search.css';
 import './sidebar-header.css';
-import type { AgyProfile, ChatRecord, ProjectRecord, WebUser } from '../types';
+import type { ChatRecord, ProjectRecord, WebUser } from '../types';
 import {
   CloseIcon,
   ComposeIcon,
@@ -38,7 +40,8 @@ function historyMatch(text: string, term: string) {
   return <>{text.slice(0, match.index)}<mark>{text.slice(match.index, end)}</mark>{text.slice(end)}</>;
 }
 
-function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
+function HistorySearchDialog({ shortcut, chats, activeChatId, onClose, onSelect }: {
+  shortcut: boolean;
   chats: ChatRecord[];
   activeChatId: string | null;
   onClose: () => void;
@@ -57,10 +60,9 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    dialog.showModal();
-    inputRef.current?.focus({ preventScroll: true });
+    showAppModal(dialog, shortcut ? inputRef.current : undefined);
     return () => { if (dialog.open) dialog.close(); };
-  }, []);
+  }, [shortcut]);
 
   useEffect(() => {
     if (!term || composing) return;
@@ -133,8 +135,8 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <DialogSheet className="history-search-content" mobileClassName="agy-history-sheet">
       <div className="history-search-heading">
+        <ScreenNavigationButton kind="close" label="検索を閉じる" onClick={close}/>
         <h2 id={id}>チャット履歴を検索</h2>
-        <ShellButton type="button" className="btn btn-ghost btn-xs history-search-close" aria-label="検索を閉じる" onClick={close}>閉じる</ShellButton>
       </div>
       <div className="history-search-field">
         <SearchIcon size={17}/>
@@ -160,7 +162,7 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
           </p>}
         {items.length > 0 && <ul className="history-search-list">
           {items.map(item => {
-            const title = <span className="history-search-result-title">{historyMatch(item.title, term)}</span>;
+            const title = <span className="history-search-result-title" title={item.title}>{historyMatch(item.title, term)}</span>;
             const snippet = term && item.searchSnippet ? <span className="history-search-snippet">{historyMatch(item.searchSnippet, term)}</span> : null;
             const date = <time dateTime={new Date(item.lastMessageAt).toISOString()}>{latestHistory.format(item.lastMessageAt)}</time>;
             const action = { type: 'button' as const, 'data-history-result': true, 'aria-current': item.id === activeChatId ? 'page' as const : undefined, onClick: () => choose(item.id) };
@@ -181,10 +183,11 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
 interface SidebarProps {
   openMobile: boolean;
   user: WebUser;
-  agyProfile: AgyProfile | null;
   chats: ChatRecord[];
   projects: ProjectRecord[];
   activeChatId: string | null;
+  onOpenMobile: () => void;
+  swipeScope: string;
   onCloseMobile: () => void;
   onShowProjectHome: (project: ProjectRecord) => void;
   onNewChat: (projectId?: string | null) => void;
@@ -199,10 +202,11 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = React.memo(({
   openMobile,
   user,
-  agyProfile,
   chats,
   projects,
   activeChatId,
+  onOpenMobile,
+  swipeScope,
   onCloseMobile,
   onShowProjectHome,
   onNewChat,
@@ -243,7 +247,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       </div>
     </div>;
   };
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState<false | 'shortcut' | 'button'>(false);
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const editInProject = useRef(false);
@@ -316,7 +320,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       if (otherDialog) return;
       event.preventDefault();
       if (searchOpen) document.querySelector<HTMLInputElement>('.history-search-dialog input')?.focus();
-      else setSearchOpen(true);
+      else setSearchOpen('shortcut');
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
@@ -324,25 +328,20 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
   const mobile = useMobileLayout();
   const [desktopClosed, setDesktopClosed] = useState(false);
-  const closeTrigger = useRef<HTMLButtonElement>(null);
-  const reopenTrigger = useRef<HTMLButtonElement>(null);
-  const pendingPanelFocus = useRef(false);
-  useLayoutEffect(() => {
-    if (!pendingPanelFocus.current) return;
-    pendingPanelFocus.current = false;
-    (desktopClosed ? reopenTrigger.current : closeTrigger.current)?.focus({ preventScroll: true });
-  }, [desktopClosed]);
+  const drawerRef=useRef<HTMLElement>(null);
+  const backdropRef=useRef<HTMLDivElement>(null);
   const toggleDesktop = () => {
-    pendingPanelFocus.current = true;
+    releaseOwnedFocus(document.getElementById('main-sidebar'));
     setDesktopClosed(closed => !closed);
   };
+  const closeMobilePanel = useCallback(() => {
+    releaseOwnedFocus(document.getElementById('main-sidebar'));
+    onCloseMobile();
+  }, [onCloseMobile]);
+  useSidebarSwipe(mobile,openMobile,swipeScope,{drawer:drawerRef,backdrop:backdropRef},onOpenMobile,closeMobilePanel);
   const closePanel = () => {
     if (!mobile) { toggleDesktop(); return; }
-    onCloseMobile();
-    requestAnimationFrame(() => {
-      const trigger = document.querySelector<HTMLButtonElement>('.header-bar button[aria-controls="main-sidebar"]');
-      if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
-    });
+    closeMobilePanel();
   };
   const [target, setTarget] = useState<(RowTarget & {anchor: HTMLButtonElement; keyboard: boolean}) | null>(null);
   const [busy, setBusy] = useState(false);
@@ -377,7 +376,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       }
       if (operation.current === token) {
         setTarget(null);
-        window.requestAnimationFrame(() => closeTrigger.current?.focus({ preventScroll: true }));
       }
     } catch (err) {
       if (operation.current === token) setError(err instanceof ApiError ? err.message : '削除に失敗しました。');
@@ -389,7 +387,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     const editingHere=editingChatId===chat.id && (inProject===true)===editInProject.current;
     const isActive = chat.id === activeChatId;
     const runStatus = chat.activeRun?.status;
-    const proj = chat.projectId ? projectById.get(chat.projectId) : null;
+    const proj = inProject !== true && chat.projectId ? projectById.get(chat.projectId) : null;
 
     if (mobile && !editingHere) return <MobileSidebarRow key={chat.id} enabled={openMobile}
       target={{ kind: 'chat', id: chat.id, ownerId: chat.userId }} name={chat.title}
@@ -436,7 +434,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                 <ShieldIcon size={13} className="warn-icon" />
               ) : null}
               <div className="chat-item-texts">
-                <div className="chat-item-title truncate">{chat.title}</div>
+                <div className="chat-item-title truncate" title={chat.title}>{chat.title}</div>
                 {proj && (
                   <div className="chat-item-proj truncate">
                     <FolderIcon size={11} /> {proj.name}
@@ -455,22 +453,19 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
   return (
     <>
-      {mobile && openMobile && <div className="sidebar-backdrop" onClick={closePanel} />}
+      {mobile && <div ref={backdropRef} className="sidebar-backdrop" data-open={openMobile} aria-hidden="true" onClick={closePanel} />}
       {!mobile && desktopClosed && <div className="sidebar-reopen-rail">
-        <ShellButton ref={reopenTrigger} type="button" className="circle-icon-btn sidebar-desktop-reopen"
+        <HeaderIconButton className="circle-icon-btn sidebar-desktop-reopen"
           onClick={toggleDesktop} aria-controls="main-sidebar" aria-expanded={false}
-          aria-label="サイドバーを開く" title="サイドバーを開く"><SidebarPanelIcon size={19}/></ShellButton>
+          aria-label="サイドバーを開く" title="サイドバーを開く"><SidebarPanelIcon size={20}/></HeaderIconButton>
       </div>}
-      <aside id="main-sidebar" hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
+      <aside ref={drawerRef} id="main-sidebar" inert={mobile && !openMobile} hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
         <div className="sidebar-top">
-          <ShellButton type="button" className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
-            title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={event => {
-              event.currentTarget.focus({ preventScroll: true });
-              setSearchOpen(true);
-            }}><SearchIcon size={19}/></ShellButton>
-          <ShellButton ref={closeTrigger} type="button" className="circle-icon-btn sidebar-close-trigger" onClick={closePanel}
+          <HeaderIconButton className="circle-icon-btn sidebar-close-trigger" onClick={closePanel}
             aria-label="サイドバーを閉じる" aria-controls="main-sidebar" aria-expanded={!mobile || openMobile}
-            title="サイドバーを閉じる"><SidebarPanelIcon size={19}/></ShellButton>
+            title="サイドバーを閉じる"><SidebarPanelIcon size={20}/></HeaderIconButton>
+          <HeaderIconButton className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
+            title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setSearchOpen('button')}><SearchIcon size={20}/></HeaderIconButton>
         </div>
 
         <div className="sidebar-scroll">
@@ -567,13 +562,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             className="sidebar-avatar-btn"
             onClick={onOpenSettings}
             aria-label="設定を開く"
-            title={`設定：${user.displayName}${agyProfile?.accountLabel ? `（${agyProfile.accountLabel}）` : ''}`}
+            title="設定を開く"
           >
             <Avatar size={28} name={user.displayName || '?'} />
-            <span
-              className={`avatar-status-badge ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`}
-              aria-hidden="true"
-            />
           </ShellButton>
         </div>
       </aside>
@@ -593,14 +584,11 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           }
           else if (projectTarget) onOpenProjectModal(projectTarget);
         }}/>}
-      {searchOpen && <HistorySearchDialog key={user.id} chats={chats} activeChatId={activeChatId}
+      {searchOpen && <HistorySearchDialog shortcut={searchOpen === 'shortcut'} key={user.id} chats={chats} activeChatId={activeChatId}
         onClose={() => setSearchOpen(false)} onSelect={chatId => {
           setSearchOpen(false);
           onSelectChat(chatId);
           onCloseMobile();
-          if (openMobile) window.requestAnimationFrame(() => {
-            document.querySelector<HTMLButtonElement>('.header-bar [aria-controls="main-sidebar"]')?.focus({ preventScroll: true });
-          });
         }}/> }
     </>
   );

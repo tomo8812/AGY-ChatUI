@@ -558,24 +558,10 @@
 [data-agy-batch-picker] [aria-haspopup]{box-sizing:border-box;min-height:40px;border-radius:9999px}
 
 
-/* A track without a label/unit/marks has a 24px lane (F3). Preserve the
-   legacy numeric editor as a focusable/hoverable overlay, not a second row. */
-[data-agy-slider-compact]{position:relative;min-width:0}
-[data-agy-slider-compact] > div > :first-child{position:absolute;inset-inline-end:0;inset-block-end:100%;margin:0;z-index:2;opacity:0;pointer-events:none}
-[data-agy-slider-compact]:is(:hover,:focus-within) > div > :first-child{opacity:1;pointer-events:auto;background:var(--color-background-elevated);border-radius:6px}
-[data-agy-slider-compact] > div > :last-child{height:24px;display:flex;align-items:center}
-[data-agy-slider-compact] [data-orientation=horizontal]:has(> span [role=slider]){padding-bottom:0}
 .dil-form[data-d-auto-spacing][data-d-direction=col]>.oi-field + .oi-field{margin-block-start:4px}
 .dil-form[data-d-auto-spacing][data-d-direction=col]>.oi-field + [data-d-component=button]{margin-block-start:12px}
-/* Existing Konsta primitives retain their native input, touch and focus targets. */
-.agy-openui-ios .agy-oiu-radios[data-direction=row]>[role=radiogroup]{display:flex;flex-flow:row wrap;gap:20px}
-.agy-openui-ios .agy-oiu-radios[data-direction=col]>[role=radiogroup]{display:flex;flex-direction:column;gap:10px}
-.agy-openui-ios [data-pwa-view=Button][aria-busy=true]{position:relative}
-.agy-openui-ios [data-pwa-view=Button][aria-busy=true]>span{visibility:hidden}
-.agy-openui-ios [data-pwa-view=Button][aria-busy=true]::after{content:'';position:absolute;inset:0;margin:auto;width:14px;height:14px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:dil-button-spin .7s linear infinite}
 @media (prefers-reduced-motion: reduce) {
-  .dil-button[data-loading] .dil-button-spinner-ring,
-  .agy-openui-ios [data-pwa-view=Button][aria-busy=true]::after {
+  .dil-button[data-loading] .dil-button-spinner-ring {
     animation: dil-button-pulse 1.2s ease-in-out infinite alternate;
   }
 }

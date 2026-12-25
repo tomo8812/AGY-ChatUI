@@ -5,7 +5,7 @@ import readline from 'node:readline';
 import { promisify } from 'node:util';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/database.js';
-import type { AcpClientManager } from '../acp/client-manager.js';
+import { AcpShuttingDownError, type AcpClientManager } from '../acp/client-manager.js';
 import { buildAgyCommandSpec, buildIsolatedAgyEnv } from '../acp/env-isolation.js';
 import type { SyncHub } from '../sync/hub.js';
 import type { AgyLoginFlowState, AgyProfile } from '../types.js';
@@ -21,6 +21,7 @@ interface ActiveLoginFlow {
 
 export class AgyAuthManager {
   private readonly flows = new Map<string, ActiveLoginFlow>();
+  private shuttingDown = false;
 
   constructor(
     private readonly config: AppConfig,
@@ -44,6 +45,7 @@ export class AgyAuthManager {
   }
 
   async shutdown(): Promise<void> {
+    this.shuttingDown = true;
     for (const userId of [...this.flows.keys()]) {
       await this.cancelLogin(userId);
     }
@@ -54,6 +56,7 @@ export class AgyAuthManager {
    * to capture the official Google OAuth authorization URL without reading token files.
    */
   async startCodePasteLogin(userId: string, opts: { accountLabel?: string | null } = {}): Promise<AgyLoginFlowState> {
+    if (this.shuttingDown) throw new AcpShuttingDownError();
     const profile = this.db.getAgyProfile(userId);
     if (!profile) throw new Error('Antigravity profile missing for user');
 
@@ -63,6 +66,9 @@ export class AgyAuthManager {
     }
 
     await this.acp.stopAllForUser(userId);
+    // Shutdown may start while an admitted HTTP request is stopping its ACP
+    // workers. Do not register a new PTY after the cancellation boundary.
+    if (this.shuttingDown) throw new AcpShuttingDownError();
 
     const probeDir = path.join(profile.profileDir, '.probe');
     fs.mkdirSync(probeDir, { recursive: true, mode: 0o700 });
@@ -107,6 +113,7 @@ export class AgyAuthManager {
     this.db.updateAgyProfile(userId, { authStatus: 'pending_login', lastError: null });
 
     const emitProgress = () => {
+      if (this.flows.get(userId) !== flow) return;
       state.updatedAt = Date.now();
       this.hub.emitDurable({
         userId,
@@ -117,6 +124,7 @@ export class AgyAuthManager {
 
     const rl = readline.createInterface({ input: child.stdout });
     rl.on('line', (line) => {
+      if (this.flows.get(userId) !== flow) return;
       let evt: { type: string; url?: string; line?: string; message?: string; code?: number };
       try {
         evt = JSON.parse(line);
@@ -143,6 +151,7 @@ export class AgyAuthManager {
 
     const errRl = readline.createInterface({ input: child.stderr });
     errRl.on('line', (line) => {
+      if (this.flows.get(userId) !== flow) return;
       if (line.trim()) {
         state.outputLines.push(line.trim());
         if (state.outputLines.length > 30) state.outputLines.shift();
@@ -178,7 +187,13 @@ export class AgyAuthManager {
       // Verify strictly via official ACP probe (`initialize` + `session/new`) without reading tokens!
       state.status = 'verifying';
       emitProgress();
-      const probe = await this.acp.verifyProfileViaOfficialAcp(userId, probeDir);
+      const probe = await this.acp.verifyProfileViaOfficialAcp(userId, probeDir).catch((error: unknown) => ({
+        authenticated: false, authMethods: [],
+        error: error instanceof Error ? error.message : String(error),
+      }));
+      // The login can have been cancelled, replaced or detached during the
+      // native verification await. Only its actual current owner may commit.
+      if (this.flows.get(userId) !== flow) return;
       if (probe.authenticated) {
         this.acp.invalidateUserOptionsCache(userId);
         state.status = 'succeeded';

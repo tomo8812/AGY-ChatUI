@@ -1,4 +1,4 @@
-import {V1Action} from '../V1MobileChrome';
+import {V1Action} from '../V1Controls';
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import './rich-number-input.css';
 import { matchesSliderStep } from './slider-step';

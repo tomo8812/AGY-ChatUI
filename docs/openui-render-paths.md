@@ -1,6 +1,6 @@
 # AGYのOpenUI処理経路：PCとスマホPWA
 
-PCは指定された汎用Web登録を上流Reactで表示する。スマホは同じ装飾タグから変換した内部表現を使い、SwiftUIの表示・操作を参照したKonstaの標準iOS部品で表示する。スマホ用Swiftパーサーやネイティブアプリは作らない。入力の分岐と、画面サイズによる表示の分岐は別々の場所にある。
+PCとスマホPWAは同じ解析器・状態・共通Web登録とReact描画を利用する。画面幅に応じたレスポンシブスタイルを共有し、iOS固有Konstaはチャット外枠や設定の一部に限定する。旧回答内Konsta専用経路は削除済み。
 
 ```text
 AGY/ACP：agent_message_chunk → サーバー → WebSocket → 生成中の回答
@@ -19,21 +19,19 @@ AGY履歴：SQLiteの保存原文 → 履歴API → 保存済みの回答
              @openuidev/lang-core：構文解析・式／参照・ストリーミング
              @openuidev/react-lang Renderer：ストア・状態・フォーム・アクション
                                                  ↓
-                       共通登録／スキーマ → 端末レイアウト別の表示関数
-                               ┌─────────────────┴──────────────────┐
-                               PC                                  スマホPWA
-                    上流 Web Intelligent UI                  KonstaProvider(theme=ios)
-                    React部品→DOM/SVG                       Konsta標準部品・その組み合わせ
-                                                                   ↓
-                                                DOM/SVG。数式、構文、図表・地図等の
-                                                標準部品がない中核は専用描画器を利用
+                       共通登録／スキーマ（catalog）
+                                     ↓
+                    上流Web React + SDK + AGY共通view
+                                     ↓
+                      PC / PWA 共通DOM・SVG・Canvas
+                      viewportに応じた同一CSS/操作
 ```
 
 **入力と副作用。** 二つの端末とも同じTSの解析器とReactの状態を使う。値の変更・再描画にはモデルの呼び出しは不要。ホスト操作は確定後の `onAction → NativeOpenUiAnswer.stageAction → ユーザー確認` を通す。URL、画像認可、外部動画の同意は両端末ともAGYの境界を通る。HTMLの任意スクリプト実行、会話外の画像読み込み、固有ドメインの自動連携は追加しない。PWAの操作ボタン・選択・表示状態をモデルの文章に書き戻さない。「NativeOpenUiAnswer」は装飾タグから変換済みの内部表現を表示する。
 
-**原典と対象外。** Swift側の [IntelligentUI.swift](https://github.com/thesysdev/openui/blob/ddaec487191b83cdc67dfe665b518485098eaeab/packages/libraries/intelligent-ui-swift/Sources/OpenUIIntelligentUI/IntelligentUI.swift) は6グループ50部品。WebにはさらにHtmlViewとYouTubeがあり、AGYの指定汎用拡張はMap、MapMarker、SearchImage。これら5件はSwift移植物ではない。MapMarkerは単独の画面を出さず、Mapのピンと選択リストを構成する。描画・操作はSwiftコードを確認し、対応するKonsta標準があればそのコンポーネントを使う。無いものに限り既存の描画中核と必要な見た目調整を使う。PCとPWAで同じ入力を処理できることと、実機上のSafari・ホーム画面・触感が同じことは別の検証である。
+**原典と対象外。** Swift側の [IntelligentUI.swift](https://github.com/thesysdev/openui/blob/ddaec487191b83cdc67dfe665b518485098eaeab/packages/libraries/intelligent-ui-swift/Sources/OpenUIIntelligentUI/IntelligentUI.swift) は6グループ50部品。WebにはさらにHtmlViewとYouTubeがあり、AGYの指定汎用拡張はMap、MapMarker、SearchImage。これら5件はSwift移植物ではない。MapMarkerは単独の画面を出さず、Mapのピンと選択リストを構成する。描画・操作はWeb原本の共通部品と現役の専用描画中核を使う。旧Swift/Konsta描画比較は歴史資料で、現在の回答rendererではない。PCとPWAで同じ入力を処理できることと、実機上のSafari・ホーム画面・触感が同じことは別の検証である。
 
-**ソースの入口。** `server/src/acp/client-manager.ts`、`web/src/components/{ChatView,MarkdownContent}.tsx`、`shared/rich-declarative-parser.ts`、`web/src/components/shared-ui/V1DocumentSurface.tsx`。新形式と表示の接続は `web/src/components/openui/{answerEntry,NativeOpenUiAnswer,OpenUiSurface,catalog}.tsx` と `mobile/mobileLibrary.tsx`。
+**ソースの入口。** `server/src/acp/client-manager.ts`、`web/src/components/{ChatView,MarkdownContent}.tsx`、`shared/rich-declarative-parser.ts`、`web/src/components/shared-ui/V1DocumentSurface.tsx`。新形式と表示の接続は `web/src/components/openui/{answerEntry,NativeOpenUiAnswer,OpenUiSurface,catalog}.tsx`。
 
 ## テキスト出力モデルへの指示例
 

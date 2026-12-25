@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { wordPages } from "../../viewer/pages.js";
 import { UnifiedViewerZoomShell } from "../UnifiedViewerZoomShell";
+import { PreviewUnavailableFallback } from "../shared-ui/pin";
 
 export function WordPages({
   url,
-  onRead,
+  filename,
+  downloadUrl,
 }: {
   url: string;
-  onRead: () => void;
+  filename: string;
+  downloadUrl: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [state, setState] = useState("loading");
@@ -50,7 +53,11 @@ export function WordPages({
       size();
       setState("ready");
     })().catch(() => {
-      if (!controller.signal.aborted) setState("error");
+      if (!controller.signal.aborted) {
+        observer?.disconnect();
+        host.remove();
+        setState("error");
+      }
     });
     return () => {
       controller.abort();
@@ -62,7 +69,7 @@ export function WordPages({
     <UnifiedViewerZoomShell resetKey={url}>
       {state === "loading" && <div role="status">ページを読み込み中…</div>}
       {state === "error" && (
-        <button onClick={onRead}>ページを表示できません。本文を開く</button>
+        <PreviewUnavailableFallback filename={filename} downloadUrl={downloadUrl} reason="Wordのページを表示できませんでした。" />
       )}
       <div
         ref={ref}

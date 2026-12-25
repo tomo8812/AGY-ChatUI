@@ -1,12 +1,12 @@
 import * as V87ChatKit from '../v87/chat.jsx';
 import { SettingsField } from './mobile/SettingsChrome';
-import { ShellButton, ShellLink } from './mobile/MobileShell';
+import { ScreenNavigationButton, ShellButton, ShellLink } from './mobile/MobileShell';
 import { AdaptiveAction, AdaptiveSegment, AdaptiveSegments } from './mobile/AdaptiveControls';
 import React, { useRef, useState } from 'react';
 import './account-controls.css';
 import { ApiError, api } from '../api/client';
 import type { AgyLoginFlowState, AgyProfile, WebUser } from '../types';
-import { CheckIcon, CloseIcon, CopyIcon, ExternalLinkIcon } from './Icons';
+import { CheckIcon, CopyIcon, ExternalLinkIcon } from './Icons';
 
 interface AgyOnboardingProps {
   user: WebUser;
@@ -147,6 +147,9 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
   const content = (
     <div className={isModal ? 'agy-panel modal-inner' : 'auth-card agy-onboarding-card'}>
       <div className="agy-header">
+        {isModal && onClose && (
+          <ScreenNavigationButton kind="close" onClick={onClose}/>
+        )}
         <div>
           <div className="account-eyebrow">Webアカウント: {user.displayName}</div>
           <h2>Antigravity に接続</h2>
@@ -155,11 +158,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
           </p>
           <p className="muted-xs">接続をやり直しても、このWebアカウントのチャット履歴は残ります。</p>
         </div>
-        {isModal && onClose ? (
-          <ShellButton type="button" className="icon-btn" onClick={onClose} aria-label="閉じる">
-            <CloseIcon size={18} />
-          </ShellButton>
-        ) : (
+        {!isModal && (
           onLogout && (
             <AdaptiveAction intent="plain" type="button" className="btn btn-ghost btn-sm" onClick={() => void handleLogout()} disabled={busy}>
               ログアウト

@@ -215,6 +215,7 @@ export interface SendToUserResult {
 export class PushNotificationService {
   private readonly privateKey: crypto.KeyObject;
   private readonly publicKeyBase64Url: string;
+  private readonly deliveries = new Set<Promise<SendToUserResult>>();
 
   constructor(
     private readonly config: AppConfig,
@@ -291,7 +292,24 @@ export class PushNotificationService {
     }
   }
 
-  async sendToUser(
+  sendToUser(
+    userId: string,
+    payloadObj: NotificationPayload,
+    options?: { currentEndpoint?: string; skipEndpoints?: ReadonlySet<string> }
+  ): Promise<SendToUserResult> {
+    const delivery = this.deliverToUser(userId, payloadObj, options);
+    this.deliveries.add(delivery);
+    const release = () => { this.deliveries.delete(delivery); };
+    void delivery.then(release, release);
+    return delivery;
+  }
+
+  /** A remote endpoint may return a subscription-removal receipt late. */
+  async drain(): Promise<void> {
+    while (this.deliveries.size) await Promise.allSettled([...this.deliveries]);
+  }
+
+  private async deliverToUser(
     userId: string,
     payloadObj: NotificationPayload,
     options?: { currentEndpoint?: string; skipEndpoints?: ReadonlySet<string> }

@@ -2,7 +2,7 @@
 html[data-layout-mode] .composer-box .effort-trigger-btn {
   min-width: 0;
   max-width: min(55vw, 290px);
-  height: 38px;
+  height:var(--app-action-size);
   font-size: var(--chat-body);
   border-radius: 999px;
 }
@@ -20,7 +20,6 @@ html[data-layout-mode] .composer-box .effort-trigger-btn .effort-level-chevron {
   flex-shrink: 0;
 }
 html[data-layout-mode="mobile"] .composer-box .effort-trigger-btn {
-  min-height: 44px;
   padding-inline: 9px;
 }
 html .composer-box .effort-trigger-level {
@@ -76,6 +75,8 @@ body
   grid-area: 1/1;
   position: relative;
 }
+/* Neutral dialog entry is not a selected control. Keyboard rings on actual controls remain. */
+.reasoning-dialog [data-dialog-surface]:focus { outline: none; }
 .reasoning-scrim {
   width: 100%;
   height: 100%;
@@ -83,7 +84,7 @@ body
   touch-action: none;
   transition: background-color 0.17s ease;
 }
-.reasoning-dialog button.Button_Button {
+.reasoning-dialog:where([data-view="settings"],[data-view="slider"]) button.Button_Button {
   appearance: none;
   color: inherit;
   border: none;
@@ -95,17 +96,11 @@ body
 body .reasoning-dialog .reasoning-close {
   position: absolute;
   top: max(12px, env(safe-area-inset-top));
-  right: max(12px, env(safe-area-inset-right));
+  left: max(12px, env(safe-area-inset-left));
   background: var(--color-surface-elevated);
   box-shadow: var(--shadow-hairline), var(--shadow-200);
-  width: 40px;
-  height: 40px;
   color: var(--color-text-secondary);
   border-radius: 50%;
-}
-body .reasoning-dialog .reasoning-close svg {
-  width: 20px;
-  height: 20px;
 }
 .reasoning-panel {
   display: flex;
@@ -130,7 +125,7 @@ body .reasoning-dialog .reasoning-title {
 }
 body
   .reasoning-dialog
-  :is(.reasoning-model, .reasoning-title)
+  .reasoning-model
   .Button_ButtonInner {
   display: flex;
   justify-content: center;
@@ -150,7 +145,7 @@ body
   font-weight: 400;
   font-size: var(--chat-subheading);
 }
-body .reasoning-dialog :is(.reasoning-model, .reasoning-title) svg {
+body .reasoning-dialog .reasoning-model svg {
   width: 19px;
   height: 19px;
   stroke: currentColor;
@@ -183,102 +178,7 @@ body .reasoning-dialog :is(.reasoning-model, .reasoning-title) svg {
   }
 }
 
-/* The reference is 393 CSS px wide. The track is 337 × 72, the blue
-   inner pill is 48 high, and the thumb is 40. Dots mark actual options. */
-.chat-effort {
-  --inner: 48px;
-  --thumb: 40px;
-  --inset: 36px;
-  --diameter: calc(2 * var(--inset));
-  --at: var(--pointer, var(--position));
-  --snap: 140ms cubic-bezier(0.18, 0.8, 0.3, 1);
-  width: 100%;
-  min-width: 0;
-  height: var(--diameter);
-  flex-shrink: 0;
-  position: relative;
-  border-radius: 999px;
-  background: var(--reasoning-tray);
-  box-shadow: inset 0 0 0 var(--hairline) var(--color-border);
-  touch-action: none;
-  cursor: pointer;
-}
-.chat-effort[data-tracking] {
-  --snap: 0s;
-}
-.chat-effort .Slider_SliderLabel,
-.chat-effort .Slider_MarksContainer {
-  display: none;
-}
-.chat-effort :is(.Slider_SliderWrap, .Slider_SliderContainer) {
-  width: 100%;
-  height: 100%;
-}
-.chat-effort .Slider_Slider {
-  height: 100%;
-  width: calc(100% - var(--diameter));
-  margin-inline: var(--inset);
-  padding: 0;
-  touch-action: none;
-}
-.chat-effort .Slider_Slider::before {
-  content: "";
-  position: absolute;
-  inset: 0 calc(-1 * var(--inset));
-}
-.chat-effort .Slider_Track {
-  background: transparent;
-  height: var(--inner);
-  pointer-events: none;
-}
-.chat-effort .Slider_Range {
-  left: calc(-0.5 * var(--inner)) !important;
-  right: auto !important;
-  width: calc(var(--at) + var(--inner));
-  border-radius: 999px;
-  background: var(--reasoning-accent);
-  transition: width var(--snap);
-}
-.chat-effort .Slider_Slider > span:has(> [role="slider"]) {
-  left: var(--at) !important;
-  transition: left var(--snap);
-  z-index: 2;
-}
-.chat-effort .Slider_Thumb {
-  width: var(--thumb);
-  height: var(--thumb);
-  background: var(--white);
-  border: 0;
-  outline: none;
-  box-shadow: 0 1px 5px rgb(0 0 0 / 0.09);
-  transition: transform 0.15s ease;
-}
-.chat-effort:has([role="slider"]:focus-visible) {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 5px;
-}
-.chat-effort[data-tracking] .Slider_Thumb {
-  transform: scale(1.06);
-  cursor: grabbing;
-}
-.reasoning-stops {
-  pointer-events: none;
-  position: absolute;
-  inset: 0 calc(var(--inset) - 6px);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0;
-}
-.reasoning-stops span {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--reasoning-dot);
-}
-.reasoning-stops span[data-filled] {
-  background: rgb(255 255 255 / 0.2);
-}
+
 
 .reasoning-dialog .reasoning-sheet {
   width: min(500px, calc(100% - 2 * var(--sheet-gap)));
@@ -290,7 +190,7 @@ body .reasoning-dialog :is(.reasoning-model, .reasoning-title) svg {
     inset 0 0 0 var(--hairline) var(--color-border-strong),
     var(--shadow-lg);
   height: min(
-    440px,
+    var(--popup-sheet-max-height, 440px),
     calc(100% - 2 * var(--sheet-bottom) - env(safe-area-inset-top))
   );
   display: flex;
@@ -317,11 +217,11 @@ body .reasoning-dialog :is(.reasoning-model, .reasoning-title) svg {
   margin: 4px 0 6px;
 }
 body .reasoning-dialog .reasoning-title {
+  display:grid;
+  place-items:center;
+  margin:0;
   font-size: var(--chat-body);
   font-weight: 500;
-}
-body .reasoning-dialog .reasoning-title .Button_ButtonInner {
-  gap: 4px;
 }
 .reasoning-fields {
   flex: 1;
@@ -383,7 +283,7 @@ body .reasoning-dialog .reasoning-title .Button_ButtonInner {
   color: var(--gray-900);
 }
 .reasoning-dialog .reasoning-option {
-  min-height: 42px;
+  min-height:var(--app-action-size);
   display: flex;
   align-items: center;
   font-size: var(--chat-body);
@@ -413,18 +313,7 @@ html[data-layout-mode="mobile"] .reasoning-dialog .reasoning-model {
 html[data-layout-mode="mobile"] .reasoning-panel .reasoning-status {
   top: calc(100% + 12px);
 }
-html[data-layout-mode="mobile"] .reasoning-close:not(:focus-visible) {
-  clip-path: inset(50%);
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
-}
 @media (max-width: 350px) {
-  .chat-effort {
-    --inset: 30px;
-    --thumb: 34px;
-    --inner: 42px;
-  }
   html[data-layout-mode="mobile"] .reasoning-panel {
     width: calc(100% - 36px);
   }
@@ -444,21 +333,7 @@ html[data-layout-mode="mobile"] .reasoning-close:not(:focus-visible) {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-effort {
-    --snap: 0s;
-  }
-  .reasoning-scrim,
-  .chat-effort .Slider_Thumb {
+  .reasoning-scrim {
     transition: none;
-  }
-}
-@media (forced-colors: active) {
-  .chat-effort .Slider_Range,
-  .reasoning-stops span {
-    background: Highlight;
-  }
-  .chat-effort .Slider_Thumb {
-    background: HighlightText;
-    border: 2px solid ButtonText;
   }
 }

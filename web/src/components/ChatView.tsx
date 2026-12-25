@@ -1,15 +1,19 @@
+import { releaseOwnedFocus } from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
 import './activity.css';
 import {currentActivity, historyLabel, splitToolInput, toolIsActive} from '../utils/activityStatus.js';
 import { ComposerPane, ComposerSpinner, ComposerToolbar, ShellButton, ShellPopoverSurface } from './mobile/MobileShell';
 import { AddMenu, bindPopup } from '../v87/chat.jsx';
+import {usePopupPresence} from '../hooks/usePopupPresence';
 import { MapChatComposer, MapChatLayout, MapChatMessage } from '../v87/map-chat.jsx';
 import { combinedPicker } from '../utils/attachmentPicker';
 import { nativeImageResolver } from './openui/authorizedImage';
 import { TranscriptAnchorContext, useTranscriptAnchor, type TranscriptAnchor } from '../hooks/useTranscriptAnchor';
 import './composer.css';
+import './chat-attachments.css';
+import {AttachmentGrid} from './ChatAttachments';
 import './shell-scroll.css';
-import { bindComposerSizing } from '../utils/composerSizing';
+import { ComposerSurface, ComposerTextArea, ComposerSendButton } from './ComposerSurface';
 import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { RenderBoundary } from './RenderBoundary';
@@ -40,7 +44,7 @@ import type {
   ToolCallItem,
 } from '../types';
 import { getMessageActivity } from '../utils/messageActivity';
-import { EffortBar } from './EffortBar';
+import { EffortBar, useComposerPicker } from './EffortBar';
 import {
   CheckIcon,
   ChevronIcon,
@@ -103,6 +107,7 @@ interface ChatViewProps {
   chat: ChatRecord | null;
   // Empty chats can be selected before they appear in the sidebar records.
   composerChatId: string | null;
+  composerDraftBridge?: React.RefObject<((chatId:string,text:string)=>boolean)|null>;
   draftOwnerId?: string;
   draftProjectId?: string | null;
   project: ProjectRecord | null;
@@ -1242,34 +1247,18 @@ const MessageRow: React.FC<{
       const userLongPress = createLongPressHandlers(msg.contentText);
       return (
         <div className="msg-row user">
-          <div
-            className={`user-bubble${isTouchPress ? ' is-touch-copy-press' : ''}${msg.optimisticPop ? ' pop-in' : ''}${isCopyTarget ? ' is-copy-target' : ''}`}
-            {...userLongPress}
-          >
-            {msg.attachments.length > 0 && (
-              <div className="att-chip-row">
-                {msg.attachments.map((att) => (
-                  <ShellButton
-                    key={att.artifactId}
-                    type="button"
-                    className="att-chip"
-                    onClick={() => onOpenAttachment(att)}
-                  >
-                    <FileIcon size={13} />
-                    <span>{att.filename}</span>
-                  </ShellButton>
-                ))}
-              </div>
-            )}
-
-            {msg.contentText && <div className="user-text">{msg.contentText}</div>}
-            {copyFailure}
-            {msg.status === 'error' && (
-              <div className="error-box" data-undelivered-message="true">
-                <strong>未送信</strong>
-                {msg.errorMessage && <div>{msg.errorMessage}</div>}
-              </div>
-            )}
+          <div className={`user-message-stack${msg.optimisticPop?' pop-in':''}`}>
+            <AttachmentGrid mode="sent" attachments={msg.attachments} artifacts={msgArtifacts} onOpen={onOpenAttachment}/>
+            {(msg.contentText||copyFailure||msg.status==='error')&&<div
+              className={`user-bubble${isTouchPress ? ' is-touch-copy-press' : ''}${isCopyTarget ? ' is-copy-target' : ''}`}
+              {...userLongPress}
+            >
+              {msg.contentText&&<div className="user-text">{msg.contentText}</div>}
+              {copyFailure}
+              {msg.status==='error'&&<div className="error-box" data-undelivered-message="true">
+                <strong>未送信</strong>{msg.errorMessage&&<div>{msg.errorMessage}</div>}
+              </div>}
+            </div>}
           </div>
         </div>
       );
@@ -1463,6 +1452,7 @@ const MessageRow: React.FC<{
 
 interface ChatComposerHandle {
   addFiles: (files: File[]) => void;
+  appendDraft: (text:string)=>boolean;
   showNotice: (msg: string) => void;
   focus: () => void;
 }
@@ -1742,11 +1732,7 @@ const ChatComposer = React.memo(
         setUiNotice(null);
         setSlashDismissed(false);
         setToolPanel(null);
-        if (draftProjectId) {
-          if (document.activeElement === textareaRef.current) textareaRef.current?.blur();
-        } else {
-          textareaRef.current?.focus({ preventScroll: true });
-        }
+        if (document.activeElement === textareaRef.current) textareaRef.current?.blur();
       }, [draftResetToken, draftKey, draftProjectId, detachNewUploadDraft, saveDraft]);
 
       const hasDraft = inputText.trim().length > 0 || stagedAttachments.length > 0;
@@ -1781,10 +1767,6 @@ const ChatComposer = React.memo(
         onDraftChange?.(activeDraft || offChatDraft || sending || uploading);
       }, [draftKey, draftProjectId, inputText, stagedAttachments, sending, uploading, deletedDraftChats, onDraftChange, saveDraft]);
 
-      // Auto-resize without showing scrollbars unless draft text actually overflows.
-      useLayoutEffect(() => {
-        if (textareaRef.current) return bindComposerSizing(textareaRef.current);
-      }, [inputText]);
 
       const handleFilesSelected = useCallback(
         async (files: File[]) => {
@@ -1843,6 +1825,15 @@ const ChatComposer = React.memo(
           addFiles: (files: File[]) => {
             void handleFilesSelected(files);
           },
+          appendDraft: (text: string) => {
+            if (!textareaRef.current || textareaRef.current.disabled) return false;
+            const next = [inputTextRef.current, text].filter(Boolean).join('\n');
+            inputTextRef.current = next;
+            setInputText(next);
+            setToolPanel(null);
+            setSlashDismissed(false);
+            return true;
+          },
           showNotice: (msg: string) => {
             setUiNotice(msg);
           },
@@ -1862,6 +1853,8 @@ const ChatComposer = React.memo(
       const menuOpen = Boolean(toolPanel) || slashOpen;
 
       const closeTools = useCallback(() => {
+        releaseOwnedFocus(toolPanelRef.current);
+        releaseOwnedFocus(addButtonRef.current);
         setToolPanel(null);
         setSlashDismissed(true);
       }, []);
@@ -1896,7 +1889,7 @@ const ChatComposer = React.memo(
           });
       }, [slashOpen, browsingSkills, plugins, skillChoices, availableCommands, slashQuery, mentionQuery]);
 
-      const activeChoiceIndex = activeChoiceKey === null ? 0 : choices.findIndex(item => choiceKey(item) === activeChoiceKey);
+      const activeChoiceIndex = activeChoiceKey === null ? -1 : choices.findIndex(item => choiceKey(item) === activeChoiceKey);
       useLayoutEffect(() => {
         setActiveChoiceKey(null);
         if (toolPanel && focusMenuRef.current) {
@@ -1906,9 +1899,6 @@ const ChatComposer = React.memo(
         }
       }, [slashQuery, slashOpen, toolPanel, mentionQuery]);
 
-      useLayoutEffect(() => {
-        if (slashOpen && activeChoiceKey === null && choices.length) setActiveChoiceKey(choiceKey(choices[0]));
-      }, [slashOpen, activeChoiceKey, choices]);
 
       useEffect(() => {
         if (!menuOpen || toolPanel === 'add') return;
@@ -1921,9 +1911,6 @@ const ChatComposer = React.memo(
         const dismissOnEscape = (e: KeyboardEvent) => {
           if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
           e.preventDefault();
-          if (toolPanelRef.current?.contains(document.activeElement)) {
-            addButtonRef.current?.focus({ preventScroll: true });
-          }
           closeTools();
         };
         window.addEventListener('pointerdown', dismissOutside);
@@ -1957,9 +1944,6 @@ const ChatComposer = React.memo(
         const prefix = 'displayName' in choice ? `${choice.name} を使用して ` : `/${choice.name} `;
         const body = mention ? inputText.slice(0, -mention[1].length) : inputText;
         setInputText(!browsingSkills && slashMatch ? prefix : prefix + body);
-        if (toolPanelRef.current?.contains(document.activeElement)) {
-          addButtonRef.current?.focus({ preventScroll: true });
-        }
         closeTools();
       };
 
@@ -2112,7 +2096,8 @@ const ChatComposer = React.memo(
             }
             if ((e.key === 'Tab' || (e.key === 'Enter' && (slashMatch || browsingSkills))) && !e.shiftKey) {
               e.preventDefault();
-              const chosen = choices[activeChoiceIndex];
+              const exact = choices.find(choice => choice.name.normalize('NFKC').toLowerCase() === (browsingSkills ? mentionQuery : slashQuery));
+              const chosen = choices[activeChoiceIndex] ?? exact ?? (e.key === 'Tab' && choices.length === 1 ? choices[0] : undefined);
               if (chosen) acceptChoice(chosen);
               return;
             }
@@ -2214,23 +2199,16 @@ const ChatComposer = React.memo(
       };
 
       const pickerScope = chatId ?? `draft:${draftResetToken}`;
-      const [openPickerScope, setOpenPickerScope] = useState<string | null>(null);
       const pickerAvailable = effortOptions.length > 0 || modelOptions.length > 0;
       const showPicker = optionsLoading || pickerAvailable || Boolean(currentModelValue || currentEffortValue);
-      const pickerOpen = pickerAvailable && openPickerScope === pickerScope;
-      useEffect(() => {
-        setOpenPickerScope(previous => previous === pickerScope && pickerAvailable ? previous : null);
-      }, [pickerScope, pickerAvailable]);
-      const setPickerOpen = useCallback((next: boolean) => {
-        setOpenPickerScope(next ? pickerScope : null);
-      }, [pickerScope]);
+      const {open:pickerOpen,setOpen:setPickerOpen}=useComposerPicker(pickerScope,pickerAvailable);
       const closedPickerError = pickerOpen ? null : optionChangeError;
       const activeNotice = uiNotice || actionError;
       const isErrorNotice = !uiNotice && Boolean(actionError);
 
       return (
         <div
-          className="composer-dock"
+          className="composer-dock model-composer-dock"
           onPointerDown={event => {
             // On mobile a blur can collapse the empty composer between press
             // and release, moving the notice or jump button out from under the tap.
@@ -2397,7 +2375,7 @@ const ChatComposer = React.memo(
             <div role={isErrorNotice ? 'alert' : 'status'}>
               {activeNotice && activeNotice !== builtinReadinessError?.message && (
                 <div className={`composer-notice ${isErrorNotice ? 'is-error' : ''}`}>
-                  <span>{activeNotice}</span>
+
                   <ShellButton
                     type="button"
                     className="icon-btn-sm"
@@ -2409,13 +2387,14 @@ const ChatComposer = React.memo(
                   >
                     <CloseIcon size={14} />
                   </ShellButton>
+                  <span>{activeNotice}</span>
                 </div>
               )}
             </div>
 
             {closedPickerError && (
               <V87ChatKit.Notice className="composer-notice is-error" role="alert">
-                <span>{closedPickerError}</span>
+
                 <ShellButton
                   type="button"
                   className="icon-btn-sm"
@@ -2424,6 +2403,7 @@ const ChatComposer = React.memo(
                 >
                   <CloseIcon size={14} />
                 </ShellButton>
+                  <span>{closedPickerError}</span>
               </V87ChatKit.Notice>
             )}
 
@@ -2472,7 +2452,7 @@ const ChatComposer = React.memo(
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="composer-box"
+            <ComposerSurface onSubmit={handleSubmit}
               data-collapsible={!showPicker && !hasDraft && !isRunBusy && !uploadingHere && !pickerOpen && !browsingSkills}>
               <V87ChatKit.Field
                 ref={fileInputRef}
@@ -2486,30 +2466,10 @@ const ChatComposer = React.memo(
                 }}
               />
 
-              {stagedAttachments.length > 0 && (
-                <div className="att-chip-row staged" role="group" aria-label="送信前の添付ファイル">
-                  {stagedAttachments.map((att) => (
-                    <div key={att.artifactId} className="att-chip staged-item">
-                      <FileIcon size={13} />
-                      <span title={att.filename}>{att.filename}</span>
-                      <ShellButton
-                        type="button"
-                        className="icon-btn-sm"
-                        onClick={() =>
-                          setStagedAttachments((prev) =>
-                            prev.filter((a) => a.artifactId !== att.artifactId)
-                          )
-                        }
-                        aria-label={`${att.filename} を添付から除外`}
-                      >
-                        <CloseIcon size={12} />
-                      </ShellButton>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <AttachmentGrid mode="draft" attachments={stagedAttachments}
+                onRemove={att=>setStagedAttachments(prev=>prev.filter(a=>a.artifactId!==att.artifactId))}/>
 
-              <V87ChatKit.Writing
+              <ComposerTextArea
                 ref={textareaRef}
                 aria-label="メッセージ"
                 rows={1}
@@ -2618,9 +2578,9 @@ const ChatComposer = React.memo(
                   )}
 
                   {!showStopOnly && (
-                    <ShellButton
+                    <ComposerSendButton
                       type="submit"
-                      className={`send-btn${isFollowupSendMode ? ' followup-btn' : ''}${modelOptionsPending ? ' is-model-loading' : ''}`}
+                      className={`${isFollowupSendMode ? ' followup-btn' : ''}${modelOptionsPending ? ' is-model-loading' : ''}`}
                       disabled={!canSend}
                       loading={modelOptionsPending}
                       aria-busy={modelOptionsPending || undefined}
@@ -2632,11 +2592,11 @@ const ChatComposer = React.memo(
                       ) : (
                         <SendIcon size={24} />
                       )}
-                    </ShellButton>
+                    </ComposerSendButton>
                   )}
                 </ComposerPane>
               </ComposerToolbar>
-            </form>
+            </ComposerSurface>
             <span className="composer-loading-status" role="status">
               {modelOptionsPending ? 'モデルを読み込み中' : ''}
             </span>
@@ -2658,6 +2618,7 @@ const EMPTY_ELICITATIONS: PendingElicitationRecord[] = [];
 export const ChatView: React.FC<ChatViewProps> = React.memo(({
   chat,
   composerChatId,
+  composerDraftBridge,
   draftOwnerId,
   draftProjectId,
   project,
@@ -2746,18 +2707,32 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const menuPointerDownRef = useRef(false);
   const releaseTouchCopyGuardRef = useRef<(() => void) | null>(null);
   const copyMenuRef = useRef<HTMLDivElement>(null);
+  const [retainedMenu,setRetainedMenu]=useState<{scope:typeof composerChatId;menu:LongPressMenuState}|null>(null);
+  const activeMenu=retainedMenu&&retainedMenu.scope===composerChatId?longPressMenu:null;
+  const menuPresent=usePopupPresence(copyMenuRef,!!activeMenu);
+  useLayoutEffect(()=>{if(retainedMenu?.scope!==composerChatId||!menuPresent)setRetainedMenu(null)},[retainedMenu,menuPresent,composerChatId]);
+  const renderedMenu=retainedMenu&&retainedMenu.scope===composerChatId&&retainedMenu.menu.source.isConnected?retainedMenu.menu:null;
 
   const chatViewRef = useRef<HTMLDivElement>(null);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesRailRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
+  useLayoutEffect(()=>{
+    if(!composerDraftBridge)return;
+    const append=(chatId:string,text:string)=>chatId===composerChatId
+      ? composerRef.current?.appendDraft(text)??false : false;
+    composerDraftBridge.current=append;
+    return ()=>{if(composerDraftBridge.current===append)composerDraftBridge.current=null;};
+  },[composerDraftBridge,composerChatId]);
 
   const [readingHistory, setReadingHistory] = useState(false);
   const isNearBottomRef = useRef(true);
   // Distinguish the scroll position from ownership: reaching the tail does not
   // surrender a reader-controlled viewport. Only an explicit navigation does.
   const readerOwnsViewportRef = useRef(false);
-  const claimReaderViewport = useCallback(() => { readerOwnsViewportRef.current = true; }, []);
+  const jumpFrame=useRef<number|null>(null);
+  const cancelJump=useCallback(()=>{if(jumpFrame.current!==null){cancelAnimationFrame(jumpFrame.current);jumpFrame.current=null}},[]);
+  const claimReaderViewport = useCallback(() => { cancelJump();readerOwnsViewportRef.current = true; }, [cancelJump]);
   const observedScrollRef = useRef<ReturnType<typeof readTranscriptScroll> | null>(null);
   const readerScrollIntentAt = useRef(-Infinity);
   const readerTouch = useRef<{ x: number; y: number } | null>(null);
@@ -2865,12 +2840,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const scheduleScrollToBottom = useCallback(() => {
+    if(jumpFrame.current!==null)return;
     if (!isNearBottomRef.current && !readerOwnsViewportRef.current) return;
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
       const el = messagesScrollRef.current;
-      if (!el) return;
+      if (!el||jumpFrame.current!==null) return;
       // A gesture can occur after this frame was scheduled. Recheck the
       // owner before any scroll write, but still keep the jump control current.
       if (readerOwnsViewportRef.current) {
@@ -2895,6 +2871,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       observedScrollRef.current = readTranscriptScroll(el);
     });
   }, []);
+
+  const handleComposerHomeHeight = useCallback((height: number) => {
+    const view = chatViewRef.current;
+    if (!view) return;
+    const value = `${height}px`;
+    if (view.style.getPropertyValue('--chat-composer-height') === value) return;
+    view.style.setProperty('--chat-composer-height', value);
+    scheduleScrollToBottom();
+  }, [scheduleScrollToBottom]);
 
   const handleActivityToggle = useCallback((summary: HTMLElement) => {
     const el = messagesScrollRef.current;
@@ -2945,6 +2930,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const handlePromptSubmitting = useCallback(() => {
+    cancelJump();
     readerOwnsViewportRef.current = false;
     readerScrollIntentAt.current = -Infinity;
     isNearBottomRef.current = true;
@@ -2955,7 +2941,24 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       observedScrollRef.current = readTranscriptScroll(el);
     }
     scheduleScrollToBottom();
-  }, [scheduleScrollToBottom]);
+  }, [scheduleScrollToBottom,cancelJump]);
+
+  const jumpToLatest=useCallback(()=>{
+    cancelJump();
+    const el=messagesScrollRef.current;
+    if(!el||matchMedia('(prefers-reduced-motion: reduce)').matches){handlePromptSubmitting();return}
+    readerOwnsViewportRef.current=false;readerScrollIntentAt.current=-Infinity;
+    const start=el.scrollTop,began=performance.now();
+    const frame=(now:number)=>{
+      if(!el.isConnected){jumpFrame.current=null;return}
+      const t=Math.min(1,(now-began)/260),eased=1-Math.pow(1-t,3);
+      el.scrollTop=start+(Math.max(0,el.scrollHeight-el.clientHeight)-start)*eased;
+      observedScrollRef.current=readTranscriptScroll(el);
+      if(t<1)jumpFrame.current=requestAnimationFrame(frame);
+      else{jumpFrame.current=null;isNearBottomRef.current=true;setReadingHistory(false);scheduleScrollToBottom();}
+    };
+    jumpFrame.current=requestAnimationFrame(frame);
+  },[cancelJump,handlePromptSubmitting,scheduleScrollToBottom]);
 
   const handleMessagesScroll = useCallback(() => {
     const el = messagesScrollRef.current;
@@ -2990,6 +2993,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     prevScrollChatIdRef.current = composerChatId;
 
     if (chatChanged) {
+      cancelJump();
       readerOwnsViewportRef.current = false;
       setReadingHistory(false);
       isNearBottomRef.current = true;
@@ -3009,7 +3013,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     lastMsgToolSummary,
     pendingPermissions.length,
     pendingElicitations.length,
-    scheduleScrollToBottom,
+    scheduleScrollToBottom,cancelJump,
   ]);
 
   useEffect(() => {
@@ -3037,6 +3041,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
   useEffect(() => {
     return () => {
+      cancelJump();
       if (scrollRafRef.current !== null) {
         window.cancelAnimationFrame(scrollRafRef.current);
         scrollRafRef.current = null;
@@ -3111,10 +3116,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   useLayoutEffect(() => {
     const menu = copyMenuRef.current;
     const scroller = messagesScrollRef.current;
-    if (!longPressMenu || !menu || !scroller) return;
+    if (!renderedMenu || !menu || !scroller) return;
 
-    const release = bindPopup(menu, longPressMenu.source, {
-      align: longPressMenu.alignEnd ? 'end' : 'start',
+    const release = bindPopup(menu, renderedMenu.source, {
+      align: renderedMenu.alignEnd ? 'end' : 'start',
       boundary: scroller,
     });
     const onKeyDown = (e: KeyboardEvent) => {
@@ -3128,12 +3133,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       release();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [longPressMenu]);
+  }, [renderedMenu]);
 
   const handleOpenLongPressMenu = useCallback((menu: LongPressMenuState) => {
     menuPointerDownRef.current = false;
-    setLongPressMenu(menu);
-  }, []);
+    setRetainedMenu({scope:composerChatId,menu});setLongPressMenu(menu);
+  }, [composerChatId]);
 
   const modelOption = useMemo(
     () =>
@@ -3347,7 +3352,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         </div>
       </div>
 
-      <MapChatComposer>
+      <MapChatComposer onHomeHeightChange={handleComposerHomeHeight}>
         <ChatComposer
           key={draftOwnerId}
         ownerId={draftOwnerId}
@@ -3403,16 +3408,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onCancelRun={onCancelRun}
         onPromptSubmitting={handlePromptSubmitting}
         jumpToLatest={readingHistory ? () => {
-          handlePromptSubmitting();
-          messagesScrollRef.current?.focus({ preventScroll: true });
+          jumpToLatest();
         } : undefined}
         />
       </MapChatComposer>
 
-      {longPressMenu && typeof document !== 'undefined' &&
+      {renderedMenu&&menuPresent&&typeof document !== 'undefined' &&
         createPortal(
           <div
-            role="presentation"
+            role="presentation" inert={!activeMenu} aria-hidden={!activeMenu||undefined}
             onPointerDown={() => {
               menuPointerDownRef.current = true;
             }}
@@ -3425,14 +3429,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             }}
             onContextMenu={(e) => e.preventDefault()}
           >
-            <div className="msg-context-backdrop" onClick={() => setLongPressMenu(null)} />
+            <div className="msg-context-backdrop" data-closing={!activeMenu||undefined} onClick={() => setLongPressMenu(null)} />
             <ShellPopoverSurface ref={copyMenuRef} className="msg-context-menu" role="menu" aria-label="メッセージ操作">
               <ShellButton
                 type="button"
                 role="menuitem"
                 className="msg-context-item"
                 onClick={() => {
-                  const copy = longPressMenu.copy;
+                  if(!activeMenu)return;
+                  const copy = activeMenu.copy;
                   // The clipboard fallback selects its own textarea synchronously.
                   releaseTouchCopyGuardRef.current?.();
                   setLongPressMenu(null);

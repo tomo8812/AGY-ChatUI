@@ -43,7 +43,7 @@ async function showHistory(page: Page) {
 }
 
 async function hideHistory(page: Page) {
-  const dismiss = page.locator('.sidebar-backdrop');
+  const dismiss = page.locator('.sidebar-backdrop[data-open="true"]');
   if (await dismiss.isVisible()) {
     const bounds = await dismiss.boundingBox();
     if (!bounds) throw new Error('The open history drawer has no backdrop');
@@ -162,8 +162,13 @@ lifecycle('[C09] switch two product chats without merging their drafts and send 
 
 lifecycle('[C10] composer presents slash commands, respects multiline entry, stops active output and sends again', async ({ page, world }, info) => {
   const chatId = await sendFresh(page, 'Keyboard lifecycle chat');
-  await input(page).fill('/comp');
+  await input(page).fill('/');
   await expect(page.getByText('/compact', { exact: true })).toBeVisible();
+  await expect(page.locator('.slash-palette-item[aria-selected="true"]')).toHaveCount(0);
+  await input(page).press('ArrowDown');
+  await expect(page.locator('.slash-palette-item[aria-selected="true"]')).toHaveCount(1);
+  await input(page).fill('/comp');
+  await expect(page.locator('.slash-palette-item[aria-selected="true"]')).toHaveCount(0);
   await input(page).press('Tab');
   await expect(input(page)).toHaveValue('/compact ');
   await expect.poll(() => world.ctx.db.listMessages(world.userId, chatId).length).toBe(2);
@@ -267,13 +272,17 @@ lifecycle('[C11] cancel deletion, then confirm in one tab and re-open the unaffe
 lifecycle('the matching v87 header has one sidebar affordance and a centered context value', async ({ page, world }) => {
   const mobile = await page.evaluate(() => document.documentElement.dataset.layoutMode === 'mobile');
   const contextButton = page.getByRole('button', { name: /コンテキスト利用量/ });
+  await expect(contextButton).toHaveCSS('width','44px');
+  await expect(contextButton).toHaveCSS('height','44px');
   await expect(contextButton.locator('.context-ring-face')).toHaveCount(1);
   const geometry = await contextButton.locator('.context-ring-face').evaluate((face) => {
     const ring = face.querySelector('svg')!.getBoundingClientRect();
     const value = face.querySelector('.context-ring-value')!.getBoundingClientRect();
-    return { dx: Math.abs((ring.left + ring.width / 2) - (value.left + value.width / 2)),
+    return { width: ring.width, height: ring.height, dx: Math.abs((ring.left + ring.width / 2) - (value.left + value.width / 2)),
       dy: Math.abs((ring.top + ring.height / 2) - (value.top + value.height / 2)) };
   });
+  expect(geometry.width).toBe(36);
+  expect(geometry.height).toBe(36);
   expect(geometry.dx).toBeLessThanOrEqual(1);
   expect(geometry.dy).toBeLessThanOrEqual(1);
 
@@ -291,5 +300,60 @@ lifecycle('the matching v87 header has one sidebar affordance and a centered con
     await reopen.click();
     await expect(reopen).toHaveCount(0);
     await expect(history(page)).toBeVisible();
+  }
+});
+
+lifecycle('the measured context ring fits its value and the mobile quota stays centered', async ({ page, world }) => {
+  // Use persisted product data, including the reported small fractional value.
+  const created = await world.client.request<{ chat: { id: string } }>('POST', '/api/chats', { title: 'Measured header' });
+  expect(created.status).toBe(201);
+  const chatId = created.data.chat.id;
+  world.ctx.db.updateChat(world.userId, chatId, { contextUsed: 1700, contextSize: 100000 });
+  await page.goto(world.baseUrl + '/?chatId=' + chatId);
+  const button = page.getByRole('button', {name:'コンテキスト利用量 1.7%'});
+  await expect(button).toBeVisible();
+  const rects = await button.evaluate(el => {
+    const ring = el.querySelector('svg')!.getBoundingClientRect();
+    const value = el.querySelector('.context-ring-value')!.getBoundingClientRect();
+    const outer = el.getBoundingClientRect();
+    return {width: ring.width, height:ring.height,
+      dx: Math.abs((ring.left + ring.width / 2) - (outer.left + outer.width / 2)),
+      dy: Math.abs((ring.top + ring.height / 2) - (outer.top + outer.height / 2)),
+      contains: value.left >= ring.left && value.right <= ring.right &&
+      value.top >= ring.top && value.bottom <= ring.bottom};
+  });
+  expect(rects).toMatchObject({width:36,height:36,contains:true});
+  expect(rects.dx).toBeLessThanOrEqual(1);
+  expect(rects.dy).toBeLessThanOrEqual(1);
+  const quotaAlignment = await page.locator('.quota-anchor .pill-btn').evaluate(el => {
+    const icon = el.querySelector('svg')!.getBoundingClientRect();
+    const label = el.querySelector('.quota-pill-label')!.getBoundingClientRect();
+    return { dy: Math.abs((icon.top + icon.height / 2) - (label.top + label.height / 2)),
+      gap: label.left - icon.right };
+  });
+  expect(quotaAlignment.dy).toBeLessThanOrEqual(1);
+  expect(quotaAlignment.gap).toBeGreaterThanOrEqual(4);
+  await button.click();
+  await expect(page.getByRole('dialog',{name:'コンテキスト利用量'})).toContainText('1,700 / 100,000');
+  await page.keyboard.press('Escape');
+
+  const mobile = await page.evaluate(() => document.documentElement.dataset.layoutMode === 'mobile');
+  if (mobile) {
+    const assertLayout = async (centered: boolean) => {
+      const geometry = await page.locator('.header-bar').evaluate(el => {
+        const header = el.getBoundingClientRect();
+        const left = el.querySelector('.header-left')!.getBoundingClientRect();
+        const quota = el.querySelector('.quota-anchor')!.getBoundingClientRect();
+        const right = el.querySelector('.header-right')!.getBoundingClientRect();
+        return { dx: Math.abs((quota.left + quota.width / 2) - (header.left + header.width / 2)),
+          clear: left.right <= quota.left && quota.right <= right.left };
+      });
+      expect(geometry.clear).toBe(true);
+      if (centered) expect(geometry.dx).toBeLessThanOrEqual(1);
+    };
+    await expect(page.locator('.sync-badge.warn')).toHaveCount(0);
+    await assertLayout((page.viewportSize()?.width ?? 0) >= 360);
+    await page.setViewportSize({width:320,height:700});
+    await assertLayout(false);
   }
 });

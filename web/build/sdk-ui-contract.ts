@@ -13,7 +13,7 @@ const v87SdkSlots: Readonly<Record<string, readonly string[]>> = {
 
 function sdkComponent(file: string): string | undefined {
   const normalized = file.split('?')[0].replace(/\\/g, '/');
-  return /\/node_modules\/@openai\/apps-sdk-ui\/dist\/es\/components\/([^/]+)\/\1\.module\.css$/.exec(normalized)?.[1];
+  return /\/web\/vendor\/apps-sdk-ui\/src\/components\/([^/]+)\/\1\.module\.css$/.exec(normalized)?.[1];
 }
 
 function sdkSlots(file: string) {
@@ -45,14 +45,4 @@ export function verifySdkCssExports(filename: string, exports: Record<string, st
       throw new Error(`SDK CSS slot contract changed: ${filename}:${slot} (expected ${canonical})`);
     }
   }
-}
-
-// Upstream compiled JavaScript lacks a few extension points used in the
-// v87 demo. Require each documented seam exactly once, never a fuzzy match.
-export function replaceSdkSeam(source: string, file: string, from: string, to: string, expected = 1): string {
-  const count = source.split(from).length - 1;
-  if (count !== expected) {
-    throw new Error(`SDK adapter changed (${file}): ${JSON.stringify(from)} expected ${expected}, found ${count}`);
-  }
-  return source.replaceAll(from, () => to);
 }

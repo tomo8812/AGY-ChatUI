@@ -206,7 +206,7 @@ export function MediaModule({
             現在位置を終了に設定
           </ShellButton>
         </div>
-      ) : (
+      ) : mode === 'edit' && (
         <ResponsiveCommandBar
           primary={
             <>
@@ -295,8 +295,8 @@ export function MediaModule({
             />
           ) : (
             <WorkspaceCard className="workspace-audio-card">
-              <div className="workspace-audio-title">{artifact.filename}</div>
               <audio
+                aria-label={artifact.filename}
                 ref={(el) => {
                   mediaRef.current = el;
                 }}

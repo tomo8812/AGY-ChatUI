@@ -76,7 +76,7 @@ export function Action({
     /btn-primary|sidebar-new-chat-pill|send-btn|stop-btn/.test(cls);
   const variant = solid
     ? "solid"
-    : outline || tone === "secondary" || /btn-secondary/.test(cls)
+    : outline || tone === "secondary" || /btn-secondary|btn-danger-outline/.test(cls)
       ? "outline"
       : "ghost";
   const size =
@@ -144,8 +144,7 @@ export function Field({ type, className = "", ...props }) {
     />
   );
 }
-export function Writing({ className = "", ...props }) {
-  const composer = props["aria-label"] === "メッセージ";
+export function Writing({ className = "", composer = false, ...props }) {
   return (
     <Textarea
       {...props}
@@ -272,7 +271,7 @@ export function Row({
 // Both use exactly the same title, row, truncation and touch styling.
 export function HistoryRow({className = "", title, ...props}) {
   return <Row {...props} className={className + " mobile-sidebar-row"}
-    title={<span className="mobile-row-title">{title}</span>} />;
+    title={<span className="mobile-row-title" title={typeof title === "string" ? title : undefined}>{title}</span>} />;
 }
 // Read the scoped list once per revision, not each conversation's full detail.
 // Keep the normal titles/row interaction usable while a summary is loading.
@@ -358,24 +357,27 @@ export function Sheet({
   );
 }
 import { bindPopup } from "../utils/anchoredPopup.js";
+import {usePopupPresence} from "../hooks/usePopupPresence";
 export { bindPopup };
-export function Context({ target, className, children }) {
+export function Context({ target, className, children, ...props }) {
   const ref = useRef(null);
   useLayoutEffect(() => bindPopup(ref.current,target?.current??target,{
     align:/project-actions-popover|workspace-ios-menu/.test(className)?"end":"start",
     belowFirst:className==="mobile-row-menu"
   }), [target,className]);
-  return <div ref={ref} className={"chat-context " + className}>{children}</div>;
+  return <div ref={ref} className={"chat-context " + className} {...props}>{children}</div>;
 }
-export const HeaderPopup = React.forwardRef(function HeaderPopup(props,forwarded){
+export const HeaderPopup = React.forwardRef(function HeaderPopup({open=true,...props},forwarded){
   const ref = useRef(null);
-  React.useImperativeHandle(forwarded,()=>ref.current,[]);
+  const shown=usePopupPresence(ref,open);
+  React.useImperativeHandle(forwarded,()=>ref.current,[shown]);
   useLayoutEffect(()=>{
     const node=ref.current;
+    if(!node)return;
     const anchor=node.parentElement.querySelector("button[aria-controls]");
     return bindPopup(node,anchor,{align:(props.className ?? "").includes("quota")?"center":"end"});
-  },[props.className]);
-  return <div {...props} ref={ref}/>;
+  },[props.className,shown]);
+  return shown?<div {...props} ref={ref} aria-hidden={!open||undefined}/>:null;
 });
 export function Progress({ progress, className }) {
   return <progress className={className} value={progress} max={1} />;

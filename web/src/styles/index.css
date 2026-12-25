@@ -1,5 +1,10 @@
 :root {
   color-scheme: light;
+  /* Product controls, not the answer component library's explicit sizes. */
+  --app-action-size:44px;
+  --app-compact-action-size:36px;
+  --app-action-icon-size:20px;
+  --app-compact-action-icon-size:18px;
   --bg-canvas: #ffffff;
   --bg-sidebar: #f9f9f9;
   --bg-surface: #ffffff;
@@ -38,6 +43,11 @@
   --radius-lg: 18px;
   --font-sans: "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+html[data-layout-mode='mobile'],
+html[data-device-class='mobile-touch'] {
+  --app-compact-action-size:var(--app-action-size);
 }
 
 [data-theme='dark'] {
@@ -104,6 +114,10 @@ input,
 select,
 textarea {
   font: inherit;
+}
+
+/* Native controls inherit host text; SDK Button owns its semantic color. */
+button:not([data-sdk-button]), input, select, textarea {
   color: inherit;
 }
 
@@ -134,11 +148,12 @@ pre {
 
 /* Shared Buttons & Controls */
 .btn {
+  min-block-size:var(--app-action-size);
+  height:auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   padding: 9px 14px;
   font-weight: 500;
@@ -148,6 +163,10 @@ pre {
   flex-shrink: 0;
   text-decoration: none;
   transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.btn:not(.chat-action) {
+  border: 1px solid transparent;
 }
 
 .btn svg {
@@ -174,44 +193,44 @@ pre {
   flex-shrink: 1;
 }
 
-.btn-primary {
+.btn-primary:not(.chat-action) {
   background: var(--accent);
   color: #ffffff;
 }
-[data-theme='dark'] .btn-primary {
+[data-theme='dark'] .btn-primary:not(.chat-action) {
   color: #171717;
   font-weight: 600;
 }
-.btn-primary:hover:not(:disabled) {
+.btn-primary:not(.chat-action):hover:not(:disabled) {
   background: var(--accent-hover);
 }
 
-.btn-secondary {
+.btn-secondary:not(.chat-action) {
   background: var(--bg-subtle);
   border-color: var(--border);
   color: var(--text-primary);
 }
-.btn-secondary:hover:not(:disabled),
-.btn-secondary.active {
+.btn-secondary:not(.chat-action):hover:not(:disabled),
+.btn-secondary:not(.chat-action).active {
   background: var(--bg-hover);
   border-color: var(--border-strong);
 }
 
-.btn-ghost {
+.btn-ghost:not(.chat-action) {
   background: transparent;
   color: var(--text-secondary);
 }
-.btn-ghost:hover:not(:disabled) {
+.btn-ghost:not(.chat-action):hover:not(:disabled) {
   background: var(--bg-subtle);
   color: var(--text-primary);
 }
 
-.btn-danger-outline {
+.btn-danger-outline:not(.chat-action) {
   background: transparent;
   border-color: var(--danger);
   color: var(--danger);
 }
-.btn-danger-outline:hover:not(:disabled) {
+.btn-danger-outline:not(.chat-action):hover:not(:disabled) {
   background: var(--danger-soft);
 }
 
@@ -227,13 +246,15 @@ pre {
   color: var(--text-secondary);
 }
 .icon-btn {
-  width: 34px;
-  height: 34px;
+  width:var(--app-action-size);
+  height:var(--app-action-size);
 }
 .icon-btn-sm {
-  width: 26px;
-  height: 26px;
+  width:var(--app-compact-action-size);
+  height:var(--app-compact-action-size);
 }
+.icon-btn svg:where(:not([data-no-autosize])) {width:var(--app-action-icon-size);height:var(--app-action-icon-size)}
+.icon-btn-sm svg:where(:not([data-no-autosize])) {width:var(--app-compact-action-icon-size);height:var(--app-compact-action-icon-size)}
 .icon-btn:hover,
 .icon-btn-sm:hover {
   background: var(--bg-subtle);
@@ -244,9 +265,32 @@ pre {
   color: var(--danger);
 }
 
+/* Header navigation and its peer icon actions share one real 44px target. */
+.header-icon-btn {
+  --circle-icon-size: var(--app-action-size);
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--circle-icon-size);
+  block-size: var(--circle-icon-size);
+  min-inline-size: var(--circle-icon-size);
+  min-block-size: var(--circle-icon-size);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.header-icon-btn > svg { inline-size:var(--app-action-icon-size); block-size:var(--app-action-icon-size); flex:none; }
+.header-icon-btn:hover:not(:disabled) { background: var(--bg-hover); }
+.header-icon-btn:focus-visible { outline:2px solid var(--focus-ring); outline-offset:-2px; }
+.header-icon-btn:disabled { cursor:default; opacity:.55; }
+
 .circle-icon-btn {
-  width: 36px;
-  height: 36px;
+  width: var(--circle-icon-size,var(--app-action-size));
+  height: var(--circle-icon-size,var(--app-action-size));
   border-radius: 999px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -267,7 +311,7 @@ pre {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
+  height:var(--app-action-size);
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -286,6 +330,7 @@ pre {
 }
 
 .chip-btn {
+  min-height:var(--app-compact-action-size);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -504,6 +549,7 @@ pre {
 }
 
 .seg-btn {
+  min-height:var(--app-action-size);
   background: transparent;
   border: none;
   border-radius: 6px;
@@ -714,6 +760,7 @@ pre {
 
 .sidebar-empty-action {
   width: 100%;
+  min-height:var(--app-action-size);
   text-align: left;
   padding: 8px 10px;
   background: transparent;
@@ -728,6 +775,7 @@ pre {
 
 .sidebar-nav-btn {
   width: 100%;
+  min-height:var(--app-action-size);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -768,6 +816,7 @@ pre {
   background: var(--bg-hover);
 }
 .project-row-main {
+  min-height:var(--app-action-size);
   flex: 1;
   min-width: 0;
   display: flex;
@@ -819,6 +868,7 @@ pre {
 }
 
 .chat-item-main {
+  min-height:var(--app-action-size);
   flex: 1;
   min-width: 0;
   display: flex;
@@ -883,23 +933,14 @@ pre {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 44px;
+  height:var(--app-action-size);
   padding: 0 18px;
   border: none;
   border-radius: 999px;
-  background: var(--accent);
-  color: #ffffff;
   font-size: 14px;
   font-weight: 600;
   box-shadow: var(--shadow-sm);
-  transition: transform 120ms ease, background-color 120ms ease;
-}
-[data-theme='dark'] .sidebar-new-chat-pill {
-  background: #ffffff;
-  color: #111111;
-}
-.sidebar-new-chat-pill:hover {
-  background: var(--accent-hover);
+  transition: transform 120ms ease;
 }
 .sidebar-new-chat-pill:active {
   transform: scale(0.97);
@@ -907,8 +948,8 @@ pre {
 
 .sidebar-avatar-btn {
   position: relative;
-  width: 40px;
-  height: 40px;
+  width:var(--app-action-size);
+  height:var(--app-action-size);
   border-radius: 999px;
   background: var(--bg-surface);
   border: 1.5px solid var(--border-strong);
@@ -929,22 +970,6 @@ pre {
 .sidebar-avatar-btn:hover {
   background: var(--bg-hover);
   border-color: var(--text-muted);
-}
-
-.avatar-status-badge {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  border: 2px solid var(--bg-sidebar);
-}
-.avatar-status-badge.ok {
-  background: var(--ok);
-}
-.avatar-status-badge.warn {
-  background: var(--warn);
 }
 
 /* Main Workspace Area */
@@ -1214,6 +1239,40 @@ pre {
   height: 100%;
   position: relative;
 }
+/* In the mobile chat, the transcript and the actual composer share one
+   layout row. Only the composer surface covers the transcript; its measured
+   height is reserved at the tail so the final message remains reachable. */
+html[data-layout-mode='mobile'] .chat-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  --chat-visible-composer-height: max(0px, calc(var(--chat-composer-height, 0px) - var(--model-composer-offset, 0px)));
+}
+html[data-layout-mode='mobile'] .chat-view > .stale-banner {
+  grid-area: 1 / 1;
+}
+html[data-layout-mode='mobile'] .chat-view > .messages-scroll {
+  grid-area: 2 / 1;
+  z-index: 0;
+  padding-bottom: calc(20px + var(--chat-visible-composer-height, 0px));
+  scroll-padding-bottom: var(--chat-visible-composer-height, 0px);
+}
+html[data-layout-mode='mobile'] .chat-view > .map-chat-composer-home .composer-dock {
+  grid-area: 2 / 1;
+  align-self: end;
+  min-inline-size: 0;
+  /* Same stacking level as the transcript; the later grid item covers it
+     while body-level SDK menus remain above both. */
+  z-index: 0;
+  background: transparent;
+  pointer-events: none;
+}
+html[data-layout-mode='mobile'] .chat-view > .map-chat-composer-home .composer-dock :is(.composer-inner > *, .composer-jump-latest, .slash-palette, .composer-add-menu) {
+  pointer-events: auto;
+}
+html[data-layout-mode='mobile']:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .chat-view > .map-chat-composer-home .composer-inner {
+  pointer-events: auto;
+}
 .chat-view.drag-over::after {
   content: "ファイルをドロップしてチャットに添付";
   position: absolute;
@@ -1288,7 +1347,7 @@ pre {
   gap: 8px;
   transform-origin: bottom right;
 }
-.user-bubble.pop-in {
+.user-message-stack.pop-in {
   animation: userBubblePopIn 320ms cubic-bezier(0.2, 0.72, 0.3, 1) both;
 }
 @keyframes userBubblePopIn {
@@ -1302,7 +1361,7 @@ pre {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .user-bubble.pop-in {
+  .user-message-stack.pop-in {
     animation: none;
   }
 }
@@ -1651,34 +1710,13 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   html[data-device-class='mobile-touch'] .permission-actions > button { padding-inline: 8px; }
 }
 
-.att-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.att-chip-row.staged {
-  margin-bottom: 8px;
-}
-.att-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 12.5px;
-}
-.att-chip.staged-item {
-  padding-right: 4px;
-}
-
 .artifacts-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 .artifact-pill {
+  min-height:var(--app-action-size);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1710,8 +1748,8 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 }
 .msg-action-icon-btn {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width:var(--app-compact-action-size);
+  height:var(--app-compact-action-size);
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
@@ -1722,6 +1760,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   justify-content: center;
   transition: background-color 120ms ease, color 120ms ease;
 }
+.msg-action-icon-btn svg {width:var(--app-compact-action-icon-size);height:var(--app-compact-action-icon-size)}
 .msg-action-icon-btn:hover {
   background: var(--bg-subtle);
   color: var(--text-primary);
@@ -1779,16 +1818,14 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   background: var(--bg-surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
-  animation: messageCopyMenuIn 170ms cubic-bezier(0.2, 0.72, 0.3, 1) both;
+
 }
 @keyframes messageCopyDimIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-@keyframes messageCopyMenuIn {
-  from { opacity: 0; transform: translateY(-5px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+.msg-context-backdrop[data-closing] {animation:messageCopyDimOut 145ms ease-out both;pointer-events:none;}
+@keyframes messageCopyDimOut {from {opacity:1;} to {opacity:0;}}
 @media (prefers-reduced-motion: reduce) {
   .user-bubble,
   .assistant-body {
@@ -1832,7 +1869,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 .composer-dock {
   --composer-inline-padding: 16px;
   --composer-max-width: 780px;
-  --composer-popover-max-height: max(0px, calc(var(--app-vh, 100dvh) - 100% - 12px - env(safe-area-inset-top)));
+  --composer-popover-max-height: max(0px, calc(var(--model-composer-vh, var(--app-vh, 100dvh)) - 100% - 12px - env(safe-area-inset-top)));
   position: relative;
   padding: 8px var(--composer-inline-padding) calc(12px + env(safe-area-inset-bottom));
   background: var(--bg-canvas);
@@ -1971,7 +2008,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   padding: 12px 13px 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 26px;
+  border-radius: 20px;
   box-shadow: var(--shadow-sm);
   transition: border-color 140ms ease;
 }
@@ -2034,7 +2071,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 }
 /* Effort Trigger + Compact PC Popover + Mobile Concentric Pill Overlay */
 .effort-trigger-btn {
-  height: 34px;
+  height:var(--app-action-size);
   min-width: 0;
   padding: 0 9px;
   border-radius: 8px;
@@ -2412,8 +2449,10 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 .composer-icon-btn,
 .send-btn,
 .stop-btn {
-  width: 34px;
-  height: 34px;
+  width:var(--app-action-size);
+  height:var(--app-action-size);
+  min-width:var(--app-action-size);
+  min-height:var(--app-action-size);
   border-radius: 999px;
   border: none;
   display: inline-flex;
@@ -2439,25 +2478,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   position: relative;
   flex: none;
 }
-.context-ring-btn {
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
-  display: grid;
-  grid-template: 1fr / 1fr;
-  place-items: center;
-}
-html[data-layout-mode='mobile'] .context-ring-btn {
-  width: 44px;
-  height: 44px;
-}
-/* One ring face owns the track, fill and value layout; independent of the SDK
-   button's internal wrapper and layout direction. */
+/* The shared 44px header action contains the independent 36px ring face. */
 .context-ring-face {
   display: grid;
   grid-template: 1fr / 1fr;
@@ -2528,28 +2549,6 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-}
-.ios-haptic-switch-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  cursor: pointer;
-  overflow: hidden;
-  border-radius: 999px;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.ios-haptic-switch-overlay input[type='checkbox'] {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  opacity: 0.001;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
 }
 .send-btn {
   background: var(--accent);
@@ -2625,10 +2624,17 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   text-underline-offset: 2px;
 }
 .workspace-file-link {
+  appearance: none;
+  color: inherit;
+  text-decoration: underline dotted currentColor 1px;
+  display: inline;
   background: none;
   border: none;
   padding: 0;
+  font: inherit;
   font-weight: 500;
+  text-align: inherit;
+  cursor: pointer;
 }
 
 .md-inline-img {
@@ -2642,7 +2648,6 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   display: block;
   margin: 8px 0;
 }
-.assistant-markdown .md-inline-img { margin-inline: auto; }
 .md-inline-img.clickable {
   cursor: zoom-in;
 }
@@ -2654,20 +2659,60 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   overflow: hidden;
   background: var(--code-bg);
 }
-.rich-block-head {
+/* Both chat code paths share direct, compact wrap and copy actions. */
+.rich-block.code-card {
+  border-radius: 18px;
+  min-inline-size: 0;
+}
+.code-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  background: var(--code-head);
-  border-bottom: 1px solid var(--border);
+  gap: 4px;
+  padding: 2px 8px 0 14px;
 }
-.lang-pill {
-  font-size: 11.5px;
+.code-card-language {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-secondary);
 }
+.code-card-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.code-card-actions .code-tool {
+  appearance: none;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  width:var(--app-compact-action-size);
+  height:var(--app-compact-action-size);
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-primary);
+  background: transparent;
+}
+.code-card-actions .code-tool:hover,
+.code-card-actions .code-tool[aria-pressed='true'] {
+  background: var(--bg-hover);
+}
+.code-card-actions .code-tool svg {
+  display: block;
+  width:var(--app-compact-action-icon-size);
+  height:var(--app-compact-action-icon-size);
+}
+.code-card > .code-pre {
+  padding-top: 3px;
+}
+.chat-code-line{display:flex;gap:12px}
+.chat-code-line-no{flex:0 0 2ch;text-align:right;color:var(--text-muted);user-select:none}
+.chat-code-line-text{flex:1 1 auto;min-width:0}
 
 .code-pre {
   margin: 0;
@@ -2739,7 +2784,6 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   background: var(--bg-surface);
 }
 .mermaid-svg-wrap > svg { display: block; width: 100%; max-width: 100%; height: auto; }
-.mermaid-card .viewer-zoom-toolbar { padding-inline: 8px; }
 /* Width-fit diagrams are part of the transcript flow. Only manual zoom has
    a dedicated pan window, so the default can show the final node. */
 .mermaid-zoom-scroll[data-fit-mode='manual'] { max-height: min(60vh, 480px); }
@@ -3299,12 +3343,11 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  gap: 8px;
 }
 .pdf-viewer-toolbar {
   flex-wrap: wrap;
   gap: 8px 12px;
-  margin-bottom: 0;
+  margin-bottom: 8px;
   flex-shrink: 0;
 }
 .pdf-toolbar-group {
@@ -3321,19 +3364,6 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
-}
-.pdf-scale-indicator {
-  min-width: 5ch;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.pdf-zoom-step-btn {
-  min-width: 28px;
-  justify-content: center;
-  padding-left: 6px;
-  padding-right: 6px;
 }
 .pdf-canvas-scroll {
   overflow: auto;
@@ -3360,12 +3390,8 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   flex-shrink: 0;
   background: #ffffff;
   box-shadow: var(--shadow-sm);
-  width: calc(var(--page-w, 595px) * var(--page-auto-scale, 1));
-  height: calc(var(--page-h, 842px) * var(--page-auto-scale, 1));
-}
-.pdf-pages-list[data-fit-mode='manual'] .pdf-page-slot {
-  width: calc(var(--page-w, 595px) * var(--pdf-scale, 1));
-  height: calc(var(--page-h, 842px) * var(--pdf-scale, 1));
+  width: calc(var(--page-w, 595px) * var(--page-auto-scale, 1) * var(--pdf-zoom, 1));
+  height: calc(var(--page-h, 842px) * var(--page-auto-scale, 1) * var(--pdf-zoom, 1));
 }
 .pdf-page-slot canvas {
   display: block;
@@ -3377,11 +3403,8 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   position: absolute;
   inset: 0;
   overflow: clip;
-  --pdf-text-scale: var(--page-auto-scale, 1);
+  --pdf-text-scale: calc(var(--page-auto-scale, 1) * var(--pdf-zoom, 1));
   pointer-events: none;
-}
-.pdf-pages-list[data-fit-mode='manual'] .pdf-page-text-viewport {
-  --pdf-text-scale: var(--pdf-scale, 1);
 }
 .pdf-page-text {
   position: absolute;
@@ -3415,14 +3438,6 @@ html[data-layout-mode='mobile'] .context-ring-btn {
 }
 .pdf-page-text ::selection {
   background: rgba(45, 100, 255, 0.3);
-}
-
-.docx-preview {
-  padding: 14px 18px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  line-height: 1.7;
 }
 
 .html-sandbox-frame {
@@ -3502,12 +3517,7 @@ html[data-layout-mode='mobile'] .context-ring-btn {
   html[data-layout-mode='mobile'] .header-bar {
     padding: calc(8px + env(safe-area-inset-top)) 12px 6px;
   }
-  html[data-layout-mode='mobile'] .circle-icon-btn {
-    width: 38px;
-    height: 38px;
-  }
   html[data-layout-mode='mobile'] .pill-btn {
-    height: 38px;
     padding: 0 11px;
   }
   html[data-layout-mode='mobile'] .header-center .popover-panel {
@@ -3530,11 +3540,12 @@ html[data-layout-mode='mobile'] .context-ring-btn {
     max-width: 320px;
     visibility: hidden;
     transform: translateX(-102%);
-    transition: transform 180ms ease;
+    transition: transform 220ms cubic-bezier(.2,.8,.2,1), visibility 0s linear 220ms;
   }
   html[data-layout-mode='mobile'] .sidebar.open {
     visibility: visible;
     transform: translateX(0);
+    transition-delay: 0s;
     box-shadow: var(--shadow-lg);
   }
   html[data-layout-mode='mobile'] .sidebar-backdrop {
@@ -3543,7 +3554,26 @@ html[data-layout-mode='mobile'] .context-ring-btn {
     inset: 0;
     background: rgba(0, 0, 0, 0.55);
     z-index: 25;
+    opacity:0; visibility:hidden; pointer-events:none;
+    transition:opacity 220ms cubic-bezier(.2,.8,.2,1),visibility 0s linear 220ms;
   }
+
+  html[data-layout-mode='mobile'] .sidebar-backdrop[data-open='true'] {opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s;}
+  /* The one real drawer and backdrop use the same painted gesture pose.
+     React's committed .open/data-open still own focus and interaction. */
+  html[data-layout-mode='mobile'] .sidebar:is([data-sidebar-swipe='dragging'],[data-sidebar-swipe='settling']) {
+    visibility:visible;
+    transform:translate3d(var(--sidebar-swipe-offset),0,0);
+    transition-delay:0s;
+    box-shadow:var(--shadow-lg);
+  }
+  html[data-layout-mode='mobile'] .sidebar-backdrop:is([data-sidebar-swipe='dragging'],[data-sidebar-swipe='settling']) {
+    visibility:visible;
+    opacity:var(--sidebar-swipe-opacity);
+    transition-delay:0s;
+  }
+  html[data-layout-mode='mobile'] :is(.sidebar,.sidebar-backdrop)[data-sidebar-swipe] {transition:none}
+  html[data-layout-mode='mobile'] :is(.sidebar-scroll,.sidebar-backdrop) {touch-action:pan-y pinch-zoom}
 
   html[data-layout-mode='mobile'] .chat-item-actions {
     display: flex;
@@ -3561,11 +3591,11 @@ html[data-layout-mode='mobile'] .context-ring-btn {
     --composer-inline-padding: 10px;
     padding: 6px var(--composer-inline-padding) calc(10px + env(safe-area-inset-bottom));
   }
-  html[data-layout-mode='mobile'][data-keyboard-open='true'] .app-shell {
+  html[data-layout-mode='mobile'][data-visual-keyboard-rect='true'] .app-shell {
     position: fixed;
     inset: var(--app-vv-top, 0px) 0 auto;
   }
-  html[data-layout-mode='mobile'][data-keyboard-open='true'] .composer-dock {
+  html[data-layout-mode='mobile'][data-keyboard-open='true'][data-keyboard-owner='model'] .composer-dock {
     padding-bottom: 6px;
   }
   html[data-layout-mode='mobile'] .slash-palette-list {
@@ -3591,25 +3621,7 @@ html[data-layout-mode='mobile'] textarea,
 html[data-layout-mode='mobile'] select {
     font-size: 16px !important;
   }
-  html[data-layout-mode='mobile'] .icon-btn {
-    min-width: 38px;
-    min-height: 38px;
-  }
-  html[data-layout-mode='mobile'] .composer-icon-btn,
-html[data-layout-mode='mobile'] .send-btn,
-html[data-layout-mode='mobile'] .stop-btn {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
-  }
-  html[data-layout-mode='mobile'] .msg-action-icon-btn {
-    width: 32px;
-    height: 32px;
-  }
   html[data-layout-mode='mobile'] .effort-trigger-btn {
-    height: 36px;
-    min-height: 36px;
     padding: 0 8px;
     gap: 4px;
   }
@@ -3668,7 +3680,8 @@ html[data-layout-mode='mobile'] .stop-btn {
   background: transparent;
 }
 .native-dialog:not([open]) { display: none; }
-.native-dialog::backdrop { background: rgba(0, 0, 0, 0.52); }
+.native-dialog::backdrop { background: rgba(0, 0, 0, 0.52); opacity:var(--viewer-backdrop-opacity,1); }
+.native-dialog[data-viewer-motion] > .artifact-workspace-modal { transform-origin:center;will-change:transform,opacity; }
 
 html[data-layout-mode='mobile'] .modal-backdrop,
 html[data-layout-mode='mobile'] .modal-backdrop.native-dialog {
@@ -3717,7 +3730,7 @@ html[data-layout-mode='mobile'][data-keyboard-open='true'] .modal-backdrop.nativ
 }
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .stream-cursor, .spin { animation: none; }
-  .sidebar { transition: none; }
+  html[data-layout-mode='mobile'] :is(.sidebar,.sidebar-backdrop) { transition: none; }
 }
 
 /* ---- Admin MCP Server Management Modal & Project Settings Tabs ---- */
@@ -4024,52 +4037,25 @@ html[data-layout-narrow='true'] .mcp-grid-2 {
   color: var(--danger, #dc2626);
 }
 
-/* Bounded staged attachments & truncation so mobile composer stays reachable on 320x480 */
-.att-chip-row.staged {
-  max-height: 92px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  max-width: 100%;
-  align-content: flex-start;
-}
-.att-chip.staged-item {
-  max-width: 100%;
-  min-width: 0;
-}
-.att-chip.staged-item > svg,
-.att-chip.staged-item > button {
-  flex-shrink: 0;
-}
-.att-chip.staged-item > span {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-html[data-layout-short='true'] .att-chip-row.staged {
-    max-height: 60px;
-  }
-  html[data-layout-short='true'] .composer-inner {
-    max-height: calc(var(--app-vh, 100dvh) - 108px - env(safe-area-inset-bottom));
+  html:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .composer-inner {
+    max-height: calc(var(--model-composer-vh, var(--app-vh, 100dvh)) - 108px - env(safe-area-inset-bottom));
     overflow-y: auto;
   }
   /* Preserve the short viewport's scroll limit, but include the dock gutter
      inside that scrollport. Otherwise its rectangular edge cuts the Konsta
      panes' shadows off exactly at the rounded composer's border. */
-  html[data-layout-mode='mobile'][data-layout-short='true'] .composer-dock {
+  html[data-layout-mode='mobile']:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .composer-dock {
     --dock-bottom: calc(10px + env(safe-area-inset-bottom));
     padding: 0;
   }
-  html[data-layout-mode='mobile'][data-layout-short='true'][data-keyboard-open='true'] .composer-dock {
+  html[data-layout-mode='mobile']:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false']))[data-keyboard-open='true'][data-keyboard-owner='model'] .composer-dock {
     --dock-bottom: 6px;
   }
-  html[data-layout-mode='mobile'][data-layout-short='true'] .composer-inner {
+  html[data-layout-mode='mobile']:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .composer-inner {
     box-sizing: border-box;
     padding: 6px var(--composer-inline-padding) var(--dock-bottom);
   }
-  html[data-layout-short='true'] .composer-hint {
+  html:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .composer-hint {
     display: none;
   }
 
@@ -4608,7 +4594,7 @@ html[data-layout-compact='true'] .mcp-kv-row {
   border: none;
   border-radius: 6px;
   padding: 4px 10px;
-  min-height: 28px;
+  min-height:var(--app-compact-action-size);
   background: transparent;
   color: var(--text-secondary);
   font-size: 11.5px;
@@ -4724,7 +4710,7 @@ html[data-layout-compact='true'] .mcp-tool-policy-top {
   width: 100%;
   justify-content: flex-start;
   text-align: left;
-  min-height: 40px;
+  min-height:var(--app-action-size);
   padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
@@ -4989,8 +4975,7 @@ html[data-device-class='mobile-touch'] body {
   transform-origin: 0 0;
 }
 
-.pdf-viewer-toolbar .btn,
-.viewer-zoom-toolbar .btn {
+.pdf-viewer-toolbar .btn {
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -5001,10 +4986,6 @@ html[data-device-class='mobile-touch'] body {
   flex: 1;
   min-height: 0;
   gap: 8px;
-}
-
-.viewer-zoom-toolbar {
-  justify-content: flex-end;
 }
 
 .viewer-controls-top,
@@ -5022,6 +5003,7 @@ html[data-device-class='mobile-touch'] body {
 
 .pdf-render-error-banner {
   flex-shrink: 0;
+  margin-bottom: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5033,6 +5015,7 @@ html[data-device-class='mobile-touch'] body {
   min-height: 0;
   overflow: auto;
   touch-action: pan-x pan-y;
+  overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -5081,30 +5064,6 @@ html[data-layout-compact='true'] .pdf-toolbar-group {
 
 
 html[data-device-class='mobile-touch'] .activity-summary { min-height: 44px; }
-html[data-device-class='mobile-touch'] .code-card-actions {
-  justify-content: flex-end;
-  gap: 2px;
-}
-html[data-device-class='mobile-touch'] .code-card-actions .chip-btn {
-  min-height: 44px;
-  min-width: 44px;
-  justify-content: center;
-  white-space: nowrap;
-}
-
-/* Similar conversation titles need enough room to show what distinguishes them. */
-html[data-device-class='mobile-touch'] .chat-item-main { min-height: 44px; }
-html[data-device-class='mobile-touch'] .chat-item-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-html[data-device-class='mobile-touch'] .chat-item-actions .icon-btn-sm {
-  width: 36px;
-  min-height: 44px;
-}
 
 /* The percentage already says how much is left. Avoid reserving space twice on mobile. */
 html[data-device-class='mobile-touch'] .header-bar { grid-template-columns: auto minmax(0, 1fr) auto; }
@@ -5112,9 +5071,3 @@ html[data-device-class='mobile-touch'] .header-center { max-width: 100%; }
 html[data-device-class='mobile-touch'] .header-center .pill-mini-bar { display: none; }
 html[data-device-class='mobile-touch'] .header-center .sync-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 html[data-device-class='mobile-touch'] .header-center .quota-anchor { flex-shrink: 0; }
-
-.code-card-actions .chip-btn[aria-pressed='true'] {
-  background: var(--bg-surface);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}

@@ -14,7 +14,6 @@ import { buildArtifactContentUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
-import { CodeBlock } from '../../MarkdownContent';
 
 let mermaidCounter = 0;
 
@@ -35,7 +34,6 @@ export function MermaidModule({
     return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
   });
   const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
-  const [showSource, setShowSource] = useState(false);
   const [renderedSvg, setRenderedSvg] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const editorRef = useRef<SourceEditorHandle | null>(null);
@@ -166,16 +164,7 @@ export function MermaidModule({
     ) : (
       <ResponsiveCommandBar
         primary={
-          mode === 'view' ? (
-            <ShellButton mobileVariant="secondary" mobileSize="small"
-              type="button"
-              className="btn btn-secondary btn-xs"
-              aria-pressed={showSource}
-              onClick={() => setShowSource((v) => !v)}
-            >
-              {showSource ? '図を表示' : 'ソースを表示'}
-            </ShellButton>
-          ) : (
+(
             <ShellButton mobileVariant="secondary" mobileSize="small"
               type="button"
               className="btn btn-secondary btn-xs"
@@ -190,7 +179,7 @@ export function MermaidModule({
     );
 
   return (
-    <UnifiedViewerZoomShell resetKey={`${artifact.id}:mermaid`} controlsTop={controlsTop}>
+    <UnifiedViewerZoomShell resetKey={`${artifact.id}:mermaid`} controlsTop={mode === 'view' ? undefined : controlsTop}>
       {resource.data !== null && resource.error && (
         <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
       )}
@@ -224,11 +213,7 @@ export function MermaidModule({
               }}
             />
           )}
-          {mode === 'view' && showSource ? (
-            <div className="workspace-source-preview">
-              <CodeBlock code={value} language="mermaid" />
-            </div>
-          ) : mode !== 'pin' ? (
+          {mode !== 'pin' ? (
             <div className="workspace-stage-center">
               {renderError ? (
                 <div className="warn-banner">{renderError}</div>

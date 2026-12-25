@@ -1,0 +1,517 @@
+@scope (body) {
+@layer components {/* =============================================
+  Custom Select
+============================================= */.Menu {
+  /* Top-level selector needs to exist */
+}.MenuList {
+  width: var(--popup-preferred-width, max-content);
+  min-width: var(--popup-minimum-width, 0px);
+  max-width: var(--popup-maximum-width, calc(100vw - 24px));
+  border-radius: var(--menu-radius);
+  background: var(--color-surface-elevated);
+  box-shadow: var(--shadow), var(--shadow-hairline);
+  font-size: var(--menu-font-size);
+  line-height: var(--menu-line-height);
+  /* The transform-origin computed from the content and arrow positions/offsets */
+  transform-origin: var(--radix-popover-content-transform-origin);
+  -webkit-user-select: none;
+     -moz-user-select: none;
+          user-select: none;
+  will-change: opacity, transform;
+}
+
+  /* Animation states applied to a wrapping parent */
+  .Menu[data-entering] .MenuList {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+
+  .Menu[data-entering-active] .MenuList,
+  .Menu[data-entering][data-interrupted] .MenuList {
+    opacity: 1;
+    transform: scale(1);
+    transition-duration: 0.35s;
+    transition-property: opacity, transform;
+    transition-timing-function: var(--cubic-enter);
+  }
+
+  .Menu[data-exiting] .MenuList {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .Menu[data-exiting-active] .MenuList,
+  .Menu[data-exiting][data-interrupted] .MenuList {
+    opacity: 0;
+    transform: scale(0.95);
+    transition-duration: 0.2s;
+    transition-property: opacity, transform;
+    transition-timing-function: var(--cubic-exit);
+  }.MenuInner {
+  display: flex;
+  flex-direction: column;
+  /* The remaining height between the trigger and the boundary edge */
+  max-height: min(
+    var(--select-list-max-height, 400px),
+    var(--radix-popover-content-available-height)
+  );
+}
+
+  .MenuInner:focus {
+    outline: 0;
+  }/* =============================================
+  Options
+============================================= */.OptionsList {
+  overflow: auto;
+  flex: 1;
+  padding: var(--menu-gutter);
+}.Option {
+  position: relative;
+  padding: var(--menu-item-padding);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  /* When keyboard navigation snaps item into scrollable view, ensure 20px of spacing to show additional items below */
+  scroll-margin: 15px 0;
+}
+
+  .Option::before {
+    position: absolute;
+    inset: 0;
+    display: block;
+    border-radius: calc(var(--menu-radius) - var(--menu-gutter));
+    background: var(--menu-item-background-color);
+    content: "";
+    opacity: 0;
+    transform: scale(var(--scale, 0.98));
+    transition-duration: var(--transition-duration-basic);
+    transition-property: opacity, background-color, transform;
+    transition-timing-function: var(--cubic-enter);
+    will-change: opacity, transform;
+  }
+
+  .Option[data-selected] {
+    font-weight: var(--font-weight-semibold);
+  }
+    .Option[data-highlight]::before {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .Option[data-highlight]:active::before {
+      transform: scale(var(--scale, 0.98));
+    }
+
+  .Option[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+    .Option[data-disabled]::before {
+      display: none;
+    }.PressableInner {
+  position: relative;
+}.OptionInner {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: calc(var(--spacing) * 1);
+}.OptionCheck {
+  display: block;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}.OptionIndicatorSlot {
+  flex-grow: 0;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}.OptionGroupHeading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: calc(var(--spacing) * 1);
+  padding: var(--menu-item-padding);
+  margin-top: calc(var(--spacing) * 1.5);
+  color: var(--color-text-secondary);
+}
+
+  .OptionGroupHeading:first-child {
+    margin-top: 0;
+  }.OptionHardLimitHeading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: calc(var(--spacing) * 1);
+  padding: var(--menu-item-padding);
+  color: var(--color-text-secondary);
+}.OptionsLimit {
+  color: var(--link-primary-text-color);
+  font-weight: var(--font-weight-medium);
+}/* =============================================
+  Action
+============================================= */.Action {
+  position: relative;
+  padding: var(--menu-item-padding);
+  border-radius: calc(var(--menu-radius) - var(--menu-gutter));
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+  /* Background shape */
+  .Action::before {
+    position: absolute;
+    inset: 0;
+    display: block;
+    border-radius: calc(var(--menu-radius) - var(--menu-gutter));
+    content: "";
+    opacity: 0;
+    transform: scale(var(--scale, 0.98));
+    transition-duration: 0.15s;
+    transition-property: opacity, background-color, transform;
+    transition-timing-function: var(--cubic-enter);
+    will-change: opacity, transform;
+  }
+  .Action::before, :where(:scope[data-theme="light"]) .Action::before {
+background: var(--gray-100);
+}
+  :where(:scope[data-theme="dark"]) .Action::before {
+background: var(--gray-25);
+}
+
+  /* Focus ring */
+  .Action::after {
+    position: absolute;
+    inset: 0;
+    display: block;
+    border-radius: calc(var(--menu-radius) - var(--menu-gutter));
+    content: "";
+    pointer-events: none;
+    transition-duration: 0.15s;
+    transition-property: box-shadow, transform;
+    transition-timing-function: var(--cubic-enter);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .Action:hover::before {
+      opacity: 1;
+      transform: scale(1);
+    }
+}
+
+  .Action:focus {
+    outline: none;
+  }
+
+  .Action:focus-visible::after {
+    box-shadow: 0 0 0 2px var(--color-ring);
+  }
+
+  .Action:active::before,
+  .Action:active::after {
+    transform: scale(var(--scale, 0.98));
+  }
+
+  .Action svg {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+  }.ActionInner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--menu-item-gap);
+}.ActionsContainer {
+  position: relative;
+  padding: var(--menu-gutter);
+  border-top: 1px solid var(--menu-separator-background-color);
+}
+
+  .ActionsContainer::before {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    width: 100%;
+    height: 9px;
+    margin-bottom: 1px;
+    background: var(--color-surface-elevated);
+    content: "";
+    -webkit-mask-image: linear-gradient(180deg, rgb(0 0 0 / 0%), rgb(0 0 0 / 100%));
+            mask-image: linear-gradient(180deg, rgb(0 0 0 / 0%), rgb(0 0 0 / 100%));
+    pointer-events: none;
+  }/* =============================================
+  Search
+============================================= */.Search {
+  position: relative;
+  padding: var(--menu-gutter) var(--menu-gutter) 0;
+}.SearchEmpty {
+  padding: var(--menu-gutter);
+  margin: calc(var(--spacing) * 4) 0;
+}
+
+  .SearchEmpty[data-text-only] {
+    color: var(--color-text-secondary);
+    text-align: center;
+  }
+}
+
+}
+
+@scope (:global(.oi-sdk)) {
+@media all {/* =============================================
+  Custom Select
+============================================= */.Menu {
+  /* Top-level selector needs to exist */
+}.MenuList {
+  width: var(--popup-preferred-width, max-content);
+  min-width: var(--popup-minimum-width, 0px);
+  max-width: var(--popup-maximum-width, calc(100vw - 24px));
+  border-radius: var(--menu-radius);
+  background: var(--color-surface-elevated);
+  box-shadow: var(--shadow), var(--shadow-hairline);
+  font-size: var(--menu-font-size);
+  line-height: var(--menu-line-height);
+  /* The transform-origin computed from the content and arrow positions/offsets */
+  transform-origin: var(--radix-popover-content-transform-origin);
+  -webkit-user-select: none;
+     -moz-user-select: none;
+          user-select: none;
+  will-change: opacity, transform;
+}
+
+  /* Animation states applied to a wrapping parent */
+  .Menu[data-entering] .MenuList {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+
+  .Menu[data-entering-active] .MenuList,
+  .Menu[data-entering][data-interrupted] .MenuList {
+    opacity: 1;
+    transform: scale(1);
+    transition-duration: 0.35s;
+    transition-property: opacity, transform;
+    transition-timing-function: var(--cubic-enter);
+  }
+
+  .Menu[data-exiting] .MenuList {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .Menu[data-exiting-active] .MenuList,
+  .Menu[data-exiting][data-interrupted] .MenuList {
+    opacity: 0;
+    transform: scale(0.95);
+    transition-duration: 0.2s;
+    transition-property: opacity, transform;
+    transition-timing-function: var(--cubic-exit);
+  }.MenuInner {
+  display: flex;
+  flex-direction: column;
+  /* The remaining height between the trigger and the boundary edge */
+  max-height: min(
+    var(--select-list-max-height, 400px),
+    var(--radix-popover-content-available-height)
+  );
+}
+
+  .MenuInner:focus {
+    outline: 0;
+  }/* =============================================
+  Options
+============================================= */.OptionsList {
+  overflow: auto;
+  flex: 1;
+  padding: var(--menu-gutter);
+}.Option {
+  position: relative;
+  padding: var(--menu-item-padding);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  /* When keyboard navigation snaps item into scrollable view, ensure 20px of spacing to show additional items below */
+  scroll-margin: 15px 0;
+}
+
+  .Option::before {
+    position: absolute;
+    inset: 0;
+    display: block;
+    border-radius: calc(var(--menu-radius) - var(--menu-gutter));
+    background: var(--menu-item-background-color);
+    content: "";
+    opacity: 0;
+    transform: scale(var(--scale, 0.98));
+    transition-duration: var(--transition-duration-basic);
+    transition-property: opacity, background-color, transform;
+    transition-timing-function: var(--cubic-enter);
+    will-change: opacity, transform;
+  }
+
+  .Option[data-selected] {
+    font-weight: var(--font-weight-semibold);
+  }
+    .Option[data-highlight]::before {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .Option[data-highlight]:active::before {
+      transform: scale(var(--scale, 0.98));
+    }
+
+  .Option[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+    .Option[data-disabled]::before {
+      display: none;
+    }.PressableInner {
+  position: relative;
+}.OptionInner {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: calc(var(--spacing) * 1);
+}.OptionCheck {
+  display: block;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}.OptionIndicatorSlot {
+  flex-grow: 0;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}.OptionGroupHeading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: calc(var(--spacing) * 1);
+  padding: var(--menu-item-padding);
+  margin-top: calc(var(--spacing) * 1.5);
+  color: var(--color-text-secondary);
+}
+
+  .OptionGroupHeading:first-child {
+    margin-top: 0;
+  }.OptionHardLimitHeading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: calc(var(--spacing) * 1);
+  padding: var(--menu-item-padding);
+  color: var(--color-text-secondary);
+}.OptionsLimit {
+  color: var(--link-primary-text-color);
+  font-weight: var(--font-weight-medium);
+}/* =============================================
+  Action
+============================================= */.Action {
+  position: relative;
+  padding: var(--menu-item-padding);
+  border-radius: calc(var(--menu-radius) - var(--menu-gutter));
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+  /* Background shape */
+  .Action::before {
+    position: absolute;
+    inset: 0;
+    display: block;
+    border-radius: calc(var(--menu-radius) - var(--menu-gutter));
+    content: "";
+    opacity: 0;
+    transform: scale(var(--scale, 0.98));
+    transition-duration: 0.15s;
+    transition-property: opacity, background-color, transform;
+    transition-timing-function: var(--cubic-enter);
+    will-change: opacity, transform;
+  }
+  .Action::before, :where(:scope[data-theme="light"]) .Action::before {
+background: var(--gray-100);
+}
+  :where(:scope[data-theme="dark"]) .Action::before {
+background: var(--gray-25);
+}
+
+  /* Focus ring */
+  .Action::after {
+    position: absolute;
+    inset: 0;
+    display: block;
+    border-radius: calc(var(--menu-radius) - var(--menu-gutter));
+    content: "";
+    pointer-events: none;
+    transition-duration: 0.15s;
+    transition-property: box-shadow, transform;
+    transition-timing-function: var(--cubic-enter);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .Action:hover::before {
+      opacity: 1;
+      transform: scale(1);
+    }
+}
+
+  .Action:focus {
+    outline: none;
+  }
+
+  .Action:focus-visible::after {
+    box-shadow: 0 0 0 2px var(--color-ring);
+  }
+
+  .Action:active::before,
+  .Action:active::after {
+    transform: scale(var(--scale, 0.98));
+  }
+
+  .Action svg {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+  }.ActionInner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--menu-item-gap);
+}.ActionsContainer {
+  position: relative;
+  padding: var(--menu-gutter);
+  border-top: 1px solid var(--menu-separator-background-color);
+}
+
+  .ActionsContainer::before {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    width: 100%;
+    height: 9px;
+    margin-bottom: 1px;
+    background: var(--color-surface-elevated);
+    content: "";
+    -webkit-mask-image: linear-gradient(180deg, rgb(0 0 0 / 0%), rgb(0 0 0 / 100%));
+            mask-image: linear-gradient(180deg, rgb(0 0 0 / 0%), rgb(0 0 0 / 100%));
+    pointer-events: none;
+  }/* =============================================
+  Search
+============================================= */.Search {
+  position: relative;
+  padding: var(--menu-gutter) var(--menu-gutter) 0;
+}.SearchEmpty {
+  padding: var(--menu-gutter);
+  margin: calc(var(--spacing) * 4) 0;
+}
+
+  .SearchEmpty[data-text-only] {
+    color: var(--color-text-secondary);
+    text-align: center;
+  }
+}
+
+}

@@ -34,6 +34,7 @@ export function ImageModule({
   onTarget,
   beginTargetSelection,
   jumpTarget,
+  onImageDimensions,
 }: WorkspaceModuleProps) {
   const src = useMemo(() => buildArtifactContentUrl(artifact), [artifact]);
   const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
@@ -411,17 +412,15 @@ export function ImageModule({
           ) : null
         }
       />
-    ) : naturalSize ? (
-      <div className="workspace-toolbar">
-        <span className="muted-xs">
-          {naturalSize.w} × {naturalSize.h} px
-        </span>
-      </div>
     ) : null;
 
   return (
-    <UnifiedViewerZoomShell resetKey={`${artifact.id}:image`} controlsTop={controlsTop}>
-      {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
+    <UnifiedViewerZoomShell resetKey={`${artifact.id}:image`} fitContentToViewport
+      dragPanMode="direct"
+      controlsTop={controlsTop || pin.pinError ? <>{controlsTop}{pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError}/>}</> : undefined}
+      controlsBottom={draft && draft.entries.length > 0 && mode === 'edit' ? (
+        <div className="workspace-draft-summary muted-xs">予定の編集: {draft.entries.map((entry) => entry.label).join(' / ')}</div>
+      ) : undefined}>
       {loadError ? (
         <PreviewUnavailableFallback
           filename={artifact.filename}
@@ -442,6 +441,7 @@ export function ImageModule({
                 const el = e.currentTarget;
                 if (el.naturalWidth > 0 && el.naturalHeight > 0) {
                   setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
+                  onImageDimensions?.({width:el.naturalWidth,height:el.naturalHeight});
                 }
               }}
               onError={() => setLoadError('画像を読み込めませんでした。')}
@@ -456,11 +456,7 @@ export function ImageModule({
               />
             )}
           </div>
-          {draft && draft.entries.length > 0 && mode === 'edit' && (
-            <div className="workspace-draft-summary muted-xs">
-              予定の編集: {draft.entries.map((entry) => entry.label).join(' / ')}
-            </div>
-          )}
+
         </div>
       )}
     </UnifiedViewerZoomShell>
