@@ -77,7 +77,7 @@ export function WorkspaceHistoryDialog({open,artifact,revisions,selectedRevision
                       {version.revision===artifact.revision&&<Badge color="success" variant="soft">現在</Badge>}
                     </span>
                     <time dateTime={new Date(version.createdAt).toISOString()}>{new Date(version.createdAt).toLocaleString('ja-JP')}</time>
-                    <span className="workspace-history-description">{actorLabel[version.actorKind]}{version.operationSummary?' · '+version.operationSummary:''}</span>
+                    <span className="workspace-history-actor">{actorLabel[version.actorKind]}</span>
                     {!version.blobAvailable&&<small>スナップショットなし</small>}
                   </button>
                 </ListItem>)}

@@ -98,9 +98,17 @@ for(const theme of ['light','dark'] as const){
       expect(markerProof.lineColor).not.toBe('rgba(0, 0, 0, 0)');
       expect(markerProof.dotWidth).toBeGreaterThan(0);expect(markerProof.dotHeight).toBeGreaterThan(0);expect(markerProof.dotShadow).not.toBe('none');
       const apiHistory=await page.request.get(app.baseUrl+'/api/files/'+artifact.id+'/history');
-      const versions=(await apiHistory.json()).revisions as Array<{revision:number;createdAt:number}>;
+      const versions=(await apiHistory.json()).revisions as Array<{revision:number;createdAt:number;actorKind:'user'|'ai'|'system';operationSummary:string|null}>;
       expect(await rows.evaluateAll(items=>items.map(el=>Number(el.getAttribute('data-history-revision'))))).toEqual([3,2,1]);
-      for(const version of versions)await expect(history.locator('[data-history-revision="'+version.revision+'"] time')).toHaveAttribute('datetime',new Date(version.createdAt).toISOString());
+      const actors={user:'ユーザー',ai:'AI',system:'システム'};
+      // The server retains its audit summary, but there is no description field in the history UI.
+      expect(versions.some(v=>Boolean(v.operationSummary))).toBe(true);
+      for(const version of versions){
+        const row=history.locator('[data-history-revision="'+version.revision+'"]');
+        await expect(row.locator('time')).toHaveAttribute('datetime',new Date(version.createdAt).toISOString());
+        await expect(row.locator('.workspace-history-actor')).toHaveText(actors[version.actorKind]);
+        if(version.operationSummary)await expect(row).not.toContainText(version.operationSummary);
+      }
       const button=(n:number)=>history.getByRole('button',{name:'バージョン '+n,exact:true});
       await expect(button(3)).toHaveAttribute('aria-pressed','true');
       await expect(history.getByRole('button',{name:'復元',exact:true})).toBeDisabled();

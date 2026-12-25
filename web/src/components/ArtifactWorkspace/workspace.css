@@ -248,7 +248,7 @@ html[data-layout-mode="mobile"] .workspace-conflict-save-as .row-actions { flex-
 .workspace-history-row[aria-pressed=true]{background:var(--color-surface-elevated);box-shadow:var(--shadow-hairline)}
 .workspace-history-row:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px}
 .workspace-history-row-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px}
-.workspace-history-row time,.workspace-history-description,.workspace-history-row small{font-size:12px;color:var(--color-text-secondary)}
+.workspace-history-row time,.workspace-history-actor,.workspace-history-row small{font-size:12px;color:var(--color-text-secondary)}
 .workspace-history-sheet .workspace-history-actions{flex:none;max-height:53%;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:20px;background:var(--reasoning-group)}
 .workspace-history-action-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .workspace-history-sheet .workspace-history-source{margin:0;max-height:100px;user-select:text;-webkit-user-select:text;font-size:12px}
