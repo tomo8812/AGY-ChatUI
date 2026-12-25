@@ -2618,6 +2618,8 @@ html[data-layout-mode='mobile'] .context-ring-btn {
 }
 .workspace-file-link {
   appearance: none;
+  color: inherit;
+  text-decoration: underline dotted currentColor 1px;
   display: inline;
   background: none;
   border: none;

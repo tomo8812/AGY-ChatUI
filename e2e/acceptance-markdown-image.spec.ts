@@ -1,6 +1,6 @@
 import {expect,test} from '@playwright/test';
 import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
-import {buildSyntheticPng} from './fixtures/syntheticAssets.js';
+import {buildSyntheticDocx,buildSyntheticPdf,buildSyntheticPng} from './fixtures/syntheticAssets.js';
 
 test('Markdown local images align with their paragraph and file aliases open the same artifact without a virtual button frame',async({page})=>{
   const app=await createTestServer({installDocRuntime:'off'});
@@ -43,3 +43,50 @@ test('Markdown local images align with their paragraph and file aliases open the
     await expect(viewer).toBeVisible();
   } finally {await app.cleanup();}
 });
+
+for(const theme of ['light','dark'] as const){
+  test(`downloadable Markdown labels use a dotted text-color underline, external links do not (${theme})`,async({page},info)=>{
+    const app=await createTestServer({installDocRuntime:'off'});
+    try{
+      const username='markdown_file_labels',{client,userId}=await registerAndSeedAgy(app,username);
+      await client.request('PATCH','/api/preferences',{theme});
+      const chat=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'File labels'});
+      const chatId=chat.data.chat.id;
+      const files=[
+        {name:'guide.pdf',label:'資料を読む',content:buildSyntheticPdf([{width:600,height:800}])},
+        {name:'notes.docx',label:'Word 版',content:buildSyntheticDocx()},
+        {name:'outline.txt',label:'テキスト版',content:Buffer.from('テキストの本文')},
+      ];
+      const ids=[];
+      for(const f of files){
+        const {artifact}=await app.ctx.artifactService.createArtifact({userId,chatId,scopeKind:'chat',relPath:f.name,content:f.content,actorKind:'ai'});
+        ids.push(artifact.id);
+      }
+      const now=Date.now();
+      app.ctx.db.createMessage({id:'markdown-file-labels',chatId,userId,clientMessageId:null,role:'assistant',
+        contentText:'各ファイル：'+files.map(f=>'['+f.label+']('+f.name+')').join('、')+'。 [外部サイト](https://example.org/)',
+        thoughtsText:'',toolCalls:[],attachments:[],artifactIds:ids,status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now});
+      await page.goto(app.baseUrl+'/?chatId='+chatId);
+      await page.getByLabel('ユーザー名').fill(username);await page.getByLabel('パスワード').fill('password123');
+      await page.getByRole('button',{name:'ログイン',exact:true}).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+      const markdown=page.locator('.assistant-markdown');
+      for(const f of files){
+        const link=markdown.getByRole('button',{name:f.label,exact:true});
+        await expect(link).toBeVisible();
+        const style=await link.evaluate(el=>{const s=getComputedStyle(el);return {
+          text:s.color===getComputedStyle(el.parentElement!).color,line:s.textDecorationLine,style:s.textDecorationStyle,width:s.textDecorationThickness,
+          ink:s.textDecorationColor===s.color};
+        });
+        expect(style).toEqual({text:true,line:'underline',style:'dotted',width:'1px',ink:true});
+      }
+      const external=markdown.getByRole('link',{name:'外部サイト'});
+      await expect(external).toHaveAttribute('href','https://example.org/');
+      expect(await external.evaluate(el=>{const s=getComputedStyle(el);return s.textDecorationStyle==='solid'&&s.color!==getComputedStyle(el.parentElement!).color})).toBe(true);
+      await markdown.screenshot({path:info.outputPath('downloadable-file-labels-'+theme+'.png')});
+      const f=files[0];await markdown.getByRole('button',{name:f.label}).click();
+      const viewer=page.getByRole('dialog',{name:f.name});await expect(viewer).toBeVisible();
+      await expect(viewer.getByRole('link',{name:'ダウンロード'})).toHaveAttribute('download',f.name);
+    }finally{await page.close();await app.cleanup();}
+  });
+}
