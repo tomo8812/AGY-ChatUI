@@ -675,7 +675,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 test('PDF navigation keeps the real reading position throughout layout motion', async ({page},testInfo)=>{
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const app=await setup([['long.pdf',buildSyntheticPdf([
     {width:600,height:1200},{width:600,height:800},{width:600,height:1200},
     {width:600,height:800},{width:1200,height:600},{width:600,height:1200},
@@ -723,15 +723,16 @@ test('PDF navigation keeps the real reading position throughout layout motion', 
           // Wait for the real flow animation to exist, then simulate a slow
           // frame without altering animation state, time, or rendering.
           const ready=performance.now();
-          while(!root.querySelector('.pdf-navigation-panel')?.getAnimations().length&&performance.now()-ready<1000)
+          const running=()=>root.querySelector('.pdf-navigation-panel')?.getAnimations().some(a=>a.playState==='running'&&!a.pending);
+          while(!running()&&performance.now()-ready<2000)
             await new Promise<void>(r=>requestAnimationFrame(()=>r()));
-          if(!root.querySelector('.pdf-navigation-panel')?.getAnimations().length)throw Error('Layout motion did not start');
+          if(!running())throw Error('Layout motion did not start');
           const stallStart=performance.now();
           while(performance.now()-stallStart<stallMs){/* simulate renderer pressure */}
         }
         const frames=[];let stable=0;
         const started=performance.now();
-        while(performance.now()-started<1800&&stable<3){
+        while(performance.now()-started<5000&&stable<3){
           await new Promise<void>(r=>requestAnimationFrame(()=>r()));
           const curr=sample(),prev=frames.at(-1);
           stable=!curr.animating&&prev&&curr.height===prev.height&&curr.pageHeight===prev.pageHeight?stable+1:0;
@@ -741,6 +742,8 @@ test('PDF navigation keeps the real reading position throughout layout motion', 
       },{n:num,stallMs});
       transitions.push({num,...data});
       expect(data.after.indicator).toBe(num+' / 6');
+      expect(data.after.animating).toBe(false);
+      expect(Math.abs(data.after.panel-(data.before.panel>0?0:101))).toBeLessThanOrEqual(1);
       const delta=Math.max(...data.frames.map(f=>Math.abs(f.ratio-data.before.ratio)));
       console.log('PDF_ANCHOR_TRACE',JSON.stringify({num,atBottom,before:data.before,after:data.after,delta,panels:data.frames.map(f=>f.panel)}));
       if(atBottom)expect(Math.abs(data.after.bottom)).toBeLessThanOrEqual(2);
