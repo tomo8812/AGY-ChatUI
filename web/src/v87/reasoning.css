@@ -151,7 +151,7 @@ body
   font-weight: 400;
   font-size: var(--chat-subheading);
 }
-body .reasoning-dialog :is(.reasoning-model, .reasoning-title) svg {
+body .reasoning-dialog .reasoning-model svg {
   width: 19px;
   height: 19px;
   stroke: currentColor;
@@ -225,9 +225,6 @@ body .reasoning-dialog :is(.reasoning-model, .reasoning-title) svg {
 body .reasoning-dialog .reasoning-title {
   font-size: var(--chat-body);
   font-weight: 500;
-}
-body .reasoning-dialog .reasoning-title .Button_ButtonInner {
-  gap: 4px;
 }
 .reasoning-fields {
   flex: 1;

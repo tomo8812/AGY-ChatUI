@@ -22,14 +22,20 @@ const test = base.extend<{ account: Account }>({
   },
 });
 
-test('[M02] select a model and compatible effort before the first send, then reopen that same chat', async ({ page, account }) => {
+test('[M02] select a model and compatible effort before the first send, then reopen that same chat', async ({ page, account }, testInfo) => {
   const selector = page.locator('.effort-trigger-btn');
   await expect(selector).toContainText('2.5 Pro');
   await page.getByRole('textbox', { name: 'メッセージ', exact: true }).focus();
   await selector.click();
   const effort = page.getByRole('dialog', { name: '思考レベル' });
+  await expect(effort.locator('.reasoning-model svg')).toBeVisible();
   await effort.locator('.reasoning-model').click();
   const details = page.getByRole('dialog', { name: '詳細設定' });
+  const title = details.getByRole('button', { name: '詳細設定から戻る' });
+  await expect(title).toHaveText('詳細設定');
+  await expect(title.locator('svg')).toHaveCount(0);
+  await expect(details.getByRole('button', { name: '閉じる', exact: true })).toBeVisible();
+  await details.screenshot({path:testInfo.outputPath('model-detail-title.png')});
   await details.getByRole('button', { name: /^モデル/ }).click();
   await details.getByRole('listbox').getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
   await expect(details.getByRole('status')).toHaveCount(0);

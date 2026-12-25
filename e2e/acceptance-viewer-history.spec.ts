@@ -78,6 +78,10 @@ for(const theme of ['light','dark'] as const){
       const history=await openViewerHistory(viewer);
       await expect(history).toHaveClass(/reasoning-dialog/);
       await expect(history.locator('.reasoning-sheet')).toHaveCount(1);
+      const historyTitle=history.getByRole('button',{name:'履歴を閉じる',exact:true});
+      await expect(historyTitle).toHaveText('バージョン履歴');
+      await expect(historyTitle.locator('svg')).toHaveCount(0);
+      await expect(history.getByRole('button',{name:'閉じる',exact:true})).toBeVisible();
       const rows=history.locator('[data-history-revision]');
       await expect(rows).toHaveCount(3);
       await expect(history.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','3');

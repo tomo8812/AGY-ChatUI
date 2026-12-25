@@ -123,7 +123,6 @@ function SettingsSheet({
           aria-label="詳細設定から戻る"
         >
           詳細設定
-          <ChevronRightMd aria-hidden />
         </Button>
     }>
       <div className="reasoning-fields">
