@@ -1,5 +1,5 @@
+import {downloadArtifact} from './helpers/downloadArtifact.js';
 import {expect,test,type Locator,type Page} from '@playwright/test';
-import {readFile} from 'node:fs/promises';
 import JSZip from 'jszip';
 import {PNG} from 'pngjs';
 import {beginViewerComposerPaintAudit,expectOpaqueViewerComposerDuringMotion} from './helpers/viewerComposerPaint.js';
@@ -134,9 +134,7 @@ for(const theme of ['light','dark'] as const){
           await expect(viewer.locator('.docx-wrapper>section,.pdf-page-slot canvas')).toHaveCount(0);
           const original=error.getByRole('link',{name:'ダウンロード',exact:true});
           await expect(original).toHaveAttribute('download',fixture.name);
-          const [download]=await Promise.all([page.waitForEvent('download'),original.click()]);
-          expect(download.suggestedFilename()).toBe(fixture.name);
-          expect(await readFile((await download.path())!)).toEqual(docx);
+          expect(await downloadArtifact(page,original,fixture.name)).toEqual(docx);
         }else if(fixture.converted&&!fixture.conversionFails){
           await expect(viewer.locator('.pdf-page-slot canvas').first()).toBeVisible();
           const sheets=viewer.locator('.pdf-page-slot');

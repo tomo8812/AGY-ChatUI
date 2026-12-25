@@ -1,3 +1,4 @@
+import {downloadArtifact} from './helpers/downloadArtifact.js';
 import {openViewerHistory,closeViewerHistory,assertCurrentViewerRevision} from './helpers/viewerMetadata.js';
 import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -78,11 +79,7 @@ async function decide(page: Page, action: () => Promise<unknown>, answer: 'accep
 }
 
 async function download(page: Page, link: Locator, name: string) {
-  const [file] = await Promise.all([page.waitForEvent('download'), link.click()]);
-  expect(file.suggestedFilename()).toBe(name);
-  const filePath = await file.path();
-  if (!filePath) throw new Error(`Browser did not download ${name}`);
-  return readFile(filePath);
+  return downloadArtifact(page,link,name);
 }
 
 scenario('[W01] create and rename a project; cancel edits and deletion; confirmed deletion retains its chat', async ({ page, app }) => {

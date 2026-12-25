@@ -1,6 +1,6 @@
 .map-chat-composer-home,.map-chat-carrier{display:contents}
 .iui-map.is-expanded .map-chat-composer-slot{position:absolute;z-index:1000;inset:auto 0 0;overflow:visible;pointer-events:none}
-.iui-map.is-expanded .map-chat-composer-slot .composer-dock{width:100%;background:transparent;pointer-events:none}
+.iui-map.is-expanded .map-chat-composer-slot .composer-dock{width:100%;background:transparent;color:var(--text-primary);pointer-events:none}
 .iui-map.is-expanded .map-chat-composer-slot .composer-dock .composer-inner{pointer-events:auto}
 .iui-map.is-expanded .map-chat-carrier [data-radix-popper-content-wrapper]{pointer-events:auto}
 .iui-map.is-expanded .map-chat-composer-slot .composer-jump-latest{display:none}

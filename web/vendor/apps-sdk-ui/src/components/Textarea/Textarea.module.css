@@ -274,7 +274,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.Container {
   --textarea-line-height: 20px;
   --textarea-font-weight: var(--font-weight-normal);

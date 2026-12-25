@@ -254,7 +254,7 @@ background-color: var(--color-background-secondary-solid-hover);
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.Container {
   position: relative;
   overflow: hidden;

@@ -96,7 +96,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.Container {
   display: flex;
   font-size: var(--font-text-sm-size);

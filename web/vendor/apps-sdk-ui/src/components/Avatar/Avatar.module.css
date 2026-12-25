@@ -170,7 +170,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.Avatar {
   position: relative;
   overflow: hidden;

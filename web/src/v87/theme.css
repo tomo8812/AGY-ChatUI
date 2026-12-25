@@ -3,14 +3,37 @@
  * Resolve aliases at every theme boundary: the document, body portals,
  * independent answer surfaces, and the filtered HTML frame.
  */
+/* Product surface palette from the v87 ChatGPT observations. The SDK's
+ * generic theme remains intact; these are the host's semantic surfaces.
+ * Light retains the existing v87 app/card colors. A Card's explicit theme
+ * selects the same palette at its own actual rendering boundary. */
+:root,
+:where([data-theme=light]) {
+  --host-surface: var(--color-surface);
+  --host-surface-secondary: var(--color-surface-secondary);
+  --host-surface-elevated: #fff;
+  --host-surface-tertiary: #eee;
+  --host-surface-editor: var(--color-surface-elevated);
+  --host-button-secondary: var(--color-surface-elevated);
+}
+:root[data-theme=dark],
+:where([data-theme=dark]) {
+  --host-surface: #000000;
+  --host-surface-secondary: #000000;
+  --host-surface-elevated: #1b1b1b;
+  --host-surface-tertiary: #212121;
+  --host-surface-editor: #212121;
+  --host-button-secondary: #303030;
+}
 :root,
 :root[data-theme],
 body[data-theme],
 :root .oi-sdk[data-theme] {
   --font-sans: system-ui, -apple-system, sans-serif;
+  --answer-flow-gap: 8px;
   color-scheme: light;
-  --bg-canvas: var(--color-surface);
-  --bg-sidebar: var(--color-surface-secondary);
+  --bg-canvas: var(--host-surface);
+  --bg-sidebar: var(--host-surface-secondary);
   --bg-surface: var(--color-surface-elevated);
   --bg-subtle: var(--color-surface-tertiary);
   --bg-hover: var(--color-background-primary-soft);
@@ -73,7 +96,8 @@ body[data-theme],
 body[data-theme="dark"],
 :root .oi-sdk[data-theme="dark"] {
   color-scheme: dark;
-  --bg-subtle: var(--gray-250);
+  --bg-surface: var(--host-surface-elevated);
+  --bg-subtle: var(--host-surface-tertiary);
   --bg-hover: var(--gray-350);
   --bg-user-bubble: var(--gray-300);
   --viewer-composer-surface: var(--gray-350);
@@ -125,7 +149,7 @@ body :is(.chat-writing, .chat-input, .chat-notes) :is(input, textarea) {
 body .sidebar .sidebar-avatar-btn,
 body .header-bar :is(.circle-icon-btn, .pill-btn) {
   color: var(--text-primary);
-  background: var(--bg-surface);
+  background: var(--host-button-secondary);
   border-color: var(--border);
 }
 :root body .composer-box {
@@ -283,7 +307,7 @@ body .diff-line.del {
   background: var(--danger-soft);
 }
 body .html-sandbox-frame {
-  background: var(--bg-canvas);
+  background: var(--bg-primary);
 }
 body .media-zoom-img {
   background: var(--bg-subtle);

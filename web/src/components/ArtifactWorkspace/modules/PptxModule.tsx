@@ -95,7 +95,7 @@ function Layer({blob,style,alt='',shapeId,zOrder,layerKind}:{blob:Blob;style?:Re
 function SlidePage({artifact,index}:{artifact:WorkspaceModuleProps['artifact'];index:number}){
   const r=useRevisionResource(artifact,'page:'+index,signal=>workspaceApi.render(artifact,{pageIndex:index},signal));
   const url=useImage(r.ready?r.data??undefined:undefined);
-  if(r.error)return <PreviewUnavailableFallback reason={r.error} filename={artifact.filename} downloadUrl={buildArtifactContentUrl(artifact)} onRetry={r.retry}/>;
+  if(r.error)return <PreviewUnavailableFallback mimeType={artifact.mimeType} reason={r.error} filename={artifact.filename} downloadUrl={buildArtifactContentUrl(artifact,{download:true})} onRetry={r.retry}/>;
   return url?<img src={url} alt={'スライド '+(index+1)} draggable={false}/>:<span role="status">読み込み中…</span>;
 }
 function MiniSlide({artifact,index,baseIndex,active,onClick,style}:{artifact:WorkspaceModuleProps['artifact'];index:number;baseIndex?:number;active:boolean;onClick:()=>void;style?:React.CSSProperties}){
@@ -590,9 +590,9 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     {operationKind==='pptx.reorder_slide'&&<label>移動先 <V87ChatKit.Field type="number" aria-label="移動先スライド" min={1} max={slides.length} value={destination} onChange={e=>setDestination(e.target.valueAsNumber)}/></label>}
     {operationError&&<p role="alert">{operationError}</p>}<div className="workspace-toolbar workspace-toolbar-fields"><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!structureEnabled||!validOperation} onClick={stageStructure}>適用</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={()=>chooseOperation('')}>取消</ShellButton></div>
   </div>:null;
-  const downloadUrl = buildArtifactContentUrl(artifact);
+  const downloadUrl = buildArtifactContentUrl(artifact,{download:true});
   if(mode==='view' && workerReady) {
-    if(structure.error)return <PreviewUnavailableFallback reason={structure.error} filename={artifact.filename} downloadUrl={downloadUrl} onRetry={structure.retry}/>;
+    if(structure.error)return <PreviewUnavailableFallback mimeType={artifact.mimeType} reason={structure.error} filename={artifact.filename} downloadUrl={downloadUrl} onRetry={structure.retry}/>;
     if(!structure.ready)return <div className="workspace-loading" role="status">読み込み中…</div>;
     return <UnifiedViewerZoomShell resetKey={artifact.id+':slides'}><PagedViewportList key={artifact.id} location={pageLocation} restoreId={slide?.id} onActive={id=>{
       if(id!==slideId){setSlideId(id);setSelected('');setBaseShape('');setCanvasText(false)}
@@ -733,7 +733,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
       </>:undefined}>
       {(!data&&!draftSlideAddition)||!size?.widthPt||!size.heightPt?(
         scene.error||structure.error?(
-          <PreviewUnavailableFallback
+          <PreviewUnavailableFallback mimeType={artifact.mimeType}
             reason={scene.error||structure.error}
             downloadUrl={downloadUrl}
             filename={artifact.filename}

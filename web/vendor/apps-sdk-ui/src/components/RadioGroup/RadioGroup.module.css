@@ -131,7 +131,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.RadioGroup {
   display: flex;
   gap: var(--radio-group-row-gap);

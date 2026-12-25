@@ -23,11 +23,10 @@ function invalidPackage(): never {
   throw new ArtifactError('INVALID_OFFICE_PACKAGE', '文書の構造を読み取れません。', 422);
 }
 
-function readParts(bytes: Buffer, names: ReadonlySet<string> | null, maxBytes = MAX_PACKAGE_BYTES) {
+function readParts(bytes: Buffer, names: ReadonlySet<string> | null, maxBytes = MAX_PACKAGE_BYTES, declared = new Set<string>()) {
   try {
     if (bytes.length < 22) invalidPackage();
     let remaining = maxBytes;
-    const declared = new Set<string>();
     return unzipSync(bytes, { filter: entry => {
       const { name, originalSize, size } = entry;
       if (declared.size >= MAX_PACKAGE_ENTRIES || declared.has(name) ||
@@ -41,6 +40,27 @@ function readParts(bytes: Buffer, names: ReadonlySet<string> | null, maxBytes = 
       return names === null || names.has(name);
     } });
   } catch { return invalidPackage(); }
+}
+
+// OPC ZIP member names retain percent-encoded URI path segments. Check both
+// spellings for unsafe traversal, using the actual member names to resolve
+// legacy archives with decoded names without silently changing a URI.
+function resolveRelationship(fromPart: string, target: string, names: ReadonlySet<string>) {
+  const raw = target.split('#', 1)[0];
+  if (!raw || /[?:\x00-\x1f]/.test(raw) || /%2f|%5c/i.test(raw) || raw.startsWith('//')) return invalidPackage();
+  let decoded: string;
+  try { decoded = decodeURIComponent(raw); } catch { return invalidPackage(); }
+  const normalize = (value: string) => {
+    if (!value || /[\\:\x00-\x1f]/.test(value)) return invalidPackage();
+    const dest = posix.normalize(value.startsWith('/') ? value.replace(/^\/+/, '') : posix.join(posix.dirname(fromPart), value));
+    if (dest === '.' || dest === '..' || dest.startsWith('../')) return invalidPackage();
+    return dest;
+  };
+  const exact = normalize(raw), legacy = normalize(decoded);
+  if (exact !== legacy && names.has(exact) && names.has(legacy)) return invalidPackage();
+  const resolved = !names.has(exact) && names.has(legacy) ? legacy : exact;
+  if (!names.has(resolved)) return invalidPackage();
+  return resolved;
 }
 
 function xml(data: Uint8Array | undefined, namespace: string, root: string) {
@@ -77,12 +97,13 @@ function textOf(source: string, elements: XmlParsedElement[], element: XmlParsed
 
 export function readPptxTargets(bytes: Buffer) {
   const name = 'ppt/presentation.xml', relationName = 'ppt/_rels/presentation.xml.rels';
-  const parts = readParts(bytes, new Set([name, relationName]));
+  const names = new Set<string>();
+  const parts = readParts(bytes, new Set([name, relationName]), MAX_PACKAGE_BYTES, names);
   const presentation = xml(parts[name], PRESENTATION, 'presentation');
   const relationships = xml(parts[relationName], PACKAGE_REL, 'Relationships');
   const slidePaths = new Map(relationships.elements.filter(element =>
     element.name === 'Relationship' && element.attrs.Type === OFFICE_REL + '/slide' && element.attrs.TargetMode !== 'External'
-  ).map(element => [element.attrs.Id, posix.resolve('/ppt', element.attrs.Target ?? '').slice(1)]));
+  ).map(element => [element.attrs.Id, resolveRelationship(name, element.attrs.Target ?? '', names)]));
   const size = child(presentation.elements, 0, PRESENTATION, 'sldSz');
   const slideSize = size ? { widthPt: Number(size.attrs.cx) / 12700, heightPt: Number(size.attrs.cy) / 12700 } : undefined;
   const slideList = child(presentation.elements, 0, PRESENTATION, 'sldIdLst');
@@ -104,6 +125,7 @@ function relationshipsPath(part: string) {
 function hashPptxDependencies(bytes: Buffer, slidePart: string, slideRelation: Uint8Array | undefined) {
   const hash = createHash('sha256');
   const presentationPart = 'ppt/presentation.xml';
+  const names = new Set<string>();
   const seen = new Set([slidePart, presentationPart]);
   const pending: string[] = [];
   const visitRelationships = (part: string, relationships: Uint8Array | undefined) => {
@@ -125,9 +147,7 @@ function hashPptxDependencies(bytes: Buffer, slidePart: string, slideRelation: U
         if (kind !== 'hyperlink') invalidPackage();
         continue;
       }
-      const target = decodeURIComponent(Target.split('#', 1)[0]);
-      if (!target || /[\\:\0]/.test(target)) invalidPackage();
-      const resolved = posix.resolve('/', posix.dirname(part), target).slice(1);
+      const resolved = resolveRelationship(part, Target, names);
       if (!seen.has(resolved)) {
         seen.add(resolved);
         pending.push(resolved);
@@ -135,7 +155,7 @@ function hashPptxDependencies(bytes: Buffer, slidePart: string, slideRelation: U
     }
   };
   const presentationRelation = relationshipsPath(presentationPart);
-  const presentationParts = readParts(bytes, new Set([presentationPart, presentationRelation]));
+  const presentationParts = readParts(bytes, new Set([presentationPart, presentationRelation]), MAX_PACKAGE_BYTES, names);
   const presentation = xml(presentationParts[presentationPart], PRESENTATION, 'presentation');
   for (const entry of presentation.elements) {
     if (entry.parentIndex !== 0 || ['sldIdLst', 'sldMasterIdLst', 'notesMasterIdLst', 'handoutMasterIdLst'].includes(entry.name)) continue;
@@ -158,7 +178,8 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
   const slide = readPptxTargets(bytes).slides.find(slide => slide.part === part);
   if (!slide) throw new ArtifactError('INVALID_TARGET', 'スライドが見つかりません。', 422);
   const relation = relationshipsPath(part);
-  const parts = readParts(bytes, new Set([part, relation]));
+  const names = new Set<string>();
+  const parts = readParts(bytes, new Set([part, relation]), MAX_PACKAGE_BYTES, names);
   const { source, elements } = xml(parts[part], PRESENTATION, 'sld');
   const common = child(elements, 0, PRESENTATION, 'cSld');
   const tree = common && child(elements, elements.indexOf(common), PRESENTATION, 'spTree');
@@ -301,7 +322,7 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
           r.attrs.Target
       );
       if (!rel?.attrs.Target) return null;
-      return posix.resolve('/', posix.dirname(fromPart), rel.attrs.Target).slice(1);
+      return resolveRelationship(fromPart, rel.attrs.Target, names);
     } catch {
       return null;
     }
@@ -477,6 +498,8 @@ export function readPptxSlideTargets(bytes: Buffer, part: string) {
 }
 
 function docxRelationshipFingerprints(bytes: Buffer, documentPart: string, relations?: Uint8Array) {
+  const names = new Set<string>();
+  readParts(bytes, new Set(), MAX_PACKAGE_BYTES, names);
   const cache = new Map<string, string>();
   const active = new Set<string>();
   const entries = (data?: Uint8Array) => {
@@ -499,9 +522,7 @@ function docxRelationshipFingerprints(bytes: Buffer, documentPart: string, relat
       if (!Type.endsWith('/hyperlink')) invalidPackage();
       return digest(Type, TargetMode, Target);
     }
-    const target = decodeURIComponent(Target.split('#', 1)[0]);
-    if (!target || /[\\:\0]/.test(target)) invalidPackage();
-    const part = posix.resolve('/', posix.dirname(from), target).slice(1);
+    const part = resolveRelationship(from, Target, names);
     return digest(Type, Target, hashPart(part));
   };
   const hashPart = (part: string): string => {
@@ -790,7 +811,8 @@ function parseSharedStringsXml(data: Uint8Array | undefined): string[] {
 export function readXlsxWorkbookTargets(bytes: Buffer): { format: 'xlsx'; sheets: XlsxSheetTargetSummary[] } {
   const wbPath = 'xl/workbook.xml';
   const relPath = 'xl/_rels/workbook.xml.rels';
-  const parts = readParts(bytes, new Set([wbPath, relPath]));
+  const names = new Set<string>();
+  const parts = readParts(bytes, new Set([wbPath, relPath]), MAX_PACKAGE_BYTES, names);
   const workbook = xml(parts[wbPath], SPREADSHEET, 'workbook');
   const relationships = xml(parts[relPath], PACKAGE_REL, 'Relationships');
 
@@ -799,10 +821,7 @@ export function readXlsxWorkbookTargets(bytes: Buffer): { format: 'xlsx'; sheets
     if (el.name !== 'Relationship' || el.attrs.TargetMode === 'External') continue;
     const relType = el.attrs.Type ?? '';
     if (!relType.endsWith('/worksheet') && relType !== OFFICE_REL + '/worksheet') continue;
-    const rawTarget = el.attrs.Target ?? '';
-    const resolved = rawTarget.startsWith('/')
-      ? posix.normalize(rawTarget).slice(1)
-      : posix.resolve('/xl', rawTarget).slice(1);
+    const resolved = resolveRelationship(wbPath, el.attrs.Target ?? '', names);
     if (resolved.startsWith('xl/') && !resolved.includes('..')) {
       sheetPaths.set(el.attrs.Id, resolved);
     }

@@ -496,7 +496,7 @@ pre {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: var(--bg-sidebar);
+  background: var(--bg-secondary);
 }
 
 .auth-card [role="tab"] { white-space: nowrap; }
@@ -597,7 +597,7 @@ pre {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 14px;
-  background: var(--bg-canvas);
+  background: var(--bg-primary);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1868,6 +1868,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 /* Composer */
 .composer-dock {
   --composer-inline-padding: 16px;
+  --composer-surface: var(--host-surface-editor);
   --composer-max-width: 780px;
   --composer-popover-max-height: max(0px, calc(var(--model-composer-vh, var(--app-vh, 100dvh)) - 100% - 12px - env(safe-area-inset-top)));
   position: relative;
@@ -3005,7 +3006,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 .inline-admin-form input {
   flex: 1;
   min-width: 120px;
-  background: var(--bg-canvas);
+  background: var(--bg-primary);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 6px 9px;
@@ -3081,7 +3082,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 .skills-scope-bar {
   padding: 10px 18px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-canvas);
+  background: var(--bg-primary);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3105,7 +3106,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--border);
-  background: var(--bg-sidebar);
+  background: var(--bg-secondary);
   overflow: hidden;
 }
 .skills-list-actions {
@@ -4870,7 +4871,7 @@ html[data-layout-compact='true'] .mcp-tool-policy-top {
   padding: 9px 12px;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
-  background: var(--bg-canvas);
+  background: var(--bg-primary);
   color: var(--text-primary);
   font-size: 13.5px;
   font-family: inherit;

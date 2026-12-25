@@ -100,20 +100,13 @@
   height: 100% !important;
   border-radius: 0;
 }
-/* One actual disclosure in both renderers. Fullscreen gives it a dedicated
-   row BELOW the composer, aligned with the field rather than the map edge.
-   A wrapping credit grows the row instead of covering the field/cards. */
+/* Attribution belongs to the map. Its disclosure grows above the live
+   composer, never adding padding to (or changing the height of) the input. */
 .oi-sdk .agy-openui-map .iui-map.is-expanded :is(.maplibregl-ctrl-bottom-left, .oi-svg-credits) {
   position: absolute;
-  inset: auto auto max(.35rem, env(safe-area-inset-bottom))
+  inset: auto auto calc(var(--map-chat-composer-height, 0px) + .35rem)
     var(--map-chat-left, max(.65rem, env(safe-area-inset-left)));
   max-width: min(25rem, calc(100% - var(--map-chat-left, .65rem) - 1rem));
-}
-.oi-sdk .agy-openui-map .iui-map.is-expanded .map-chat-composer-slot {
-  padding-block-end: var(--map-chat-slot-padding);
-}
-.oi-sdk .agy-openui-map .iui-map.is-expanded:has(.map-chat-composer-slot) {
-  --map-chat-slot-padding: calc(max(28px, var(--map-credit-height, 28px)) + max(.35rem, env(safe-area-inset-bottom)));
 }
 .oi-sdk .agy-openui-map .iui-map.is-expanded .maplibregl-ctrl-bottom-left .maplibregl-ctrl-attrib {
   max-width: 100%;

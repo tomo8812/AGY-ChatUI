@@ -1,5 +1,5 @@
+import {downloadArtifact} from './helpers/downloadArtifact.js';
 import {expect,test,type Locator,type Page} from '@playwright/test';
-import {readFile} from 'node:fs/promises';
 import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
 import {mockArtifactBytes} from '../server/tests/mock-artifact-fixtures.js';
 import JSZip from 'jszip';
@@ -38,9 +38,7 @@ async function closeDetails(viewer:Locator){
   await expect(viewer.locator('.workspace-inspector')).toHaveCount(0);
 }
 async function download(page:Page,link:Locator,name:string,bytes:Buffer){
-  const [file]=await Promise.all([page.waitForEvent('download'),link.click()]);
-  expect(file.suggestedFilename()).toBe(name);
-  expect(await readFile((await file.path())!)).toEqual(bytes);
+  expect(await downloadArtifact(page,link,name)).toEqual(bytes);
 }
 async function openViewer(page:Page,name:string){
   await page.locator('.workspace-file-link').filter({hasText:name}).click();

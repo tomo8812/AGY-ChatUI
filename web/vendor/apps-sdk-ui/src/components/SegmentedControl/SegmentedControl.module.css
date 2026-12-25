@@ -232,7 +232,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.SegmentedControl {
   --segmented-control-option-radius: calc(
     var(--segmented-control-radius) - var(--segmented-control-gutter)

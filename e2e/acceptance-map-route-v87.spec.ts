@@ -3,7 +3,7 @@ import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/te
 
 // Drive the production chat renderer. Network requests are mocked and no location
 // or map coordinates leave the test process.
-test('map lookup is opt-in, mode-specific and renders the returned path', async ({ page }) => {
+test('visible completed route maps fetch actual paths automatically for each travel mode', async ({ page }) => {
   const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const username = 'map_route_v87';
@@ -37,16 +37,22 @@ test('map lookup is opt-in, mode-specific and renders the returned path', async 
     await page.getByRole('button',{name:'ログイン',exact:true}).click();
     const map=page.locator('.agy-openui-map');
     await expect(map).toBeVisible();
-    await expect(map.getByRole('button',{name:'経路を検索'})).toBeVisible();
-    expect(calls).toEqual([]);
-    await map.getByRole('button',{name:'経路を検索'}).click();
+    await expect(map.getByRole('button',{name:'経路を検索'})).toHaveCount(0);
     await expect.poll(()=>calls.length).toBe(1);
     expect(calls[0]).toContain('/routed-foot/');
     await expect(map).toContainText('徒歩 約15分');
     await expect(map.locator('.agy-openui-map-fallback svg path[stroke]')).toBeVisible();
     await map.getByRole('radio',{name:'自転車'}).click();
-    await expect(map.getByRole('button',{name:'経路を検索'})).toBeVisible();
-    expect(calls).toHaveLength(1);
+    await expect(map).toContainText('自転車 約15分');
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain('/routed-bike/');
+    await map.getByRole('radio',{name:'徒歩'}).click();
+    await expect(map).toContainText('徒歩 約15分');
+    expect(calls).toHaveLength(2);
+    await page.route('https://routing.openstreetmap.de/routed-car/**', route => route.fulfill({status:503,body:''}));
+    await map.getByRole('radio',{name:'自動車'}).click();
+    await expect(map).toContainText('経路を取得できませんでした');
+    await expect(map.locator('.agy-openui-map-fallback svg path[stroke]')).toHaveCount(0);
   } finally { await server.cleanup(); }
 });
 

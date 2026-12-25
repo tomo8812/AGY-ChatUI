@@ -1,5 +1,5 @@
+import {downloadArtifact} from './helpers/downloadArtifact.js';
 import {expect,test,type Locator} from '@playwright/test';
-import {readFile} from 'node:fs/promises';
 import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
 import {buildSyntheticPng} from './fixtures/syntheticAssets.js';
 import {openViewerHistory,closeViewerHistory} from './helpers/viewerMetadata.js';
@@ -135,9 +135,7 @@ for(const theme of ['light','dark'] as const){
       expect(app.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(3);
       await button(2).click();
       const oldDownload=history.getByRole('link',{name:'ダウンロード',exact:true});
-      const [download]=await Promise.all([page.waitForEvent('download'),oldDownload.click()]);
-      expect(download.suggestedFilename()).toBe('history-notes.txt');
-      expect((await readFile((await download.path())!)).toString()).toBe(revised);
+      expect((await downloadArtifact(page,oldDownload,'history-notes.txt')).toString()).toBe(revised);
       page.once('dialog',d=>void d.dismiss());
       await history.getByRole('button',{name:'復元',exact:true}).click();
       expect(app.ctx.db.getArtifact(userId,artifact.id)?.revision).toBe(3);

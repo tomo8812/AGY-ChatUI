@@ -294,17 +294,38 @@ def checked_members(package):
     return {entry.filename for entry in entries if not entry.is_dir()}
 
 
-def resolve_relationship(source_dir, target):
-    uri = urlsplit(target)
-    value = unquote(uri.path, errors="strict")
-    if uri.netloc or uri.scheme or uri.query or "\\" in value or "\x00" in value:
+def package_member_names(package, additions=None):
+    # Mutations can refer to parts created earlier in the same transaction.
+    return set(package.namelist()) | (set(additions) if additions else set())
+
+
+def resolve_relationship(source_dir, target, names):
+    if any(ord(char) < 32 for char in target):
         raise ValueError("Invalid internal relationship target")
-    if not value:
-        raise ValueError("Missing internal relationship target")
-    dest = posixpath.normpath(value.lstrip("/") if value.startswith("/") else posixpath.join(source_dir, value))
-    if dest == ".." or dest.startswith("../"):
-        raise ValueError("Relationship escapes package")
-    return dest
+    uri = urlsplit(target)
+    if re.search(r"%(?![0-9a-fA-F]{2})|%2[fF]|%5[cC]", uri.path):
+        raise ValueError("Invalid internal relationship target")
+    decoded = unquote(uri.path, errors="strict")
+    if uri.netloc or uri.scheme or uri.query or not uri.path or not decoded:
+        raise ValueError("Invalid internal relationship target")
+
+    def normalized(value):
+        if "\\" in value or ":" in value or any(ord(char) < 32 for char in value):
+            raise ValueError("Invalid internal relationship target")
+        dest = posixpath.normpath(value.lstrip("/") if value.startswith("/") else posixpath.join(source_dir, value))
+        if dest in (".", "..") or dest.startswith("../"):
+            raise ValueError("Relationship escapes package")
+        return dest
+
+    # OPC part names retain their URI escapes in ZIP. Validate the decoded
+    # form too, so an encoded path escape cannot evade the package boundary.
+    # Prefer the actual URI spelling, and preserve support for older archives
+    # using decoded names only when the URI spelling does not exist.
+    exact = normalized(uri.path)
+    legacy = normalized(decoded)
+    if exact != legacy and exact in names and legacy in names:
+        raise ValueError("Ambiguous relationship target")
+    return legacy if exact not in names and legacy in names else exact
 
 
 def validate_package(package, fmt):
@@ -322,9 +343,11 @@ def validate_package(package, fmt):
             key = child.get("Extension", "").lower()
             mapping = defaults
         elif child.tag == tag(CONTENT_TYPES, "Override"):
-            key = resolve_relationship("", child.attrib["PartName"])
-            if key not in names:
-                raise ValueError("Content type override references a missing part")
+            key = resolve_relationship("", child.attrib["PartName"], names)
+            # Office document producers can leave stale content-type metadata
+            # after deleting a part. Its name and declaration must still be
+            # valid and unique; only existing ZIP parts need a content type.
+            # Missing real relationships are rejected below, as before.
             mapping = overrides
         else:
             raise ValueError("Invalid content type declaration")
@@ -352,7 +375,7 @@ def validate_package(package, fmt):
                         raise ValueError("Invalid or duplicate relationship identifier")
                     seen_ids.add(identifier)
                     if relationship.get("TargetMode") != "External":
-                        target = resolve_relationship(str(parent.parent), relationship.attrib["Target"])
+                        target = resolve_relationship(str(parent.parent), relationship.attrib["Target"], names)
                         if target not in names:
                             raise ValueError("Internal relationship references a missing part")
     if fmt == "xlsx":
@@ -605,13 +628,13 @@ def invalidate_calculation(
     relations = load_edit_part(package, replacements, additions, rel_name)
     for relation in list(relations):
         if relation.get("Type", "").endswith("/calcChain") and relation.get("TargetMode") != "External":
-            removed.add(resolve_relationship("xl", relation.attrib["Target"]))
+            removed.add(resolve_relationship("xl", relation.attrib["Target"], package_member_names(package, additions)))
             relations.remove(relation)
     if removed:
         replacements[rel_name] = relations
         types = load_edit_part(package, replacements, additions, "[Content_Types].xml")
         for item in list(types):
-            if item.tag == tag(CONTENT_TYPES, "Override") and resolve_relationship("", item.attrib["PartName"]) in removed:
+            if item.tag == tag(CONTENT_TYPES, "Override") and resolve_relationship("", item.attrib["PartName"], package_member_names(package, additions)) in removed:
                 types.remove(item)
         replacements["[Content_Types].xml"] = types
 
@@ -1160,7 +1183,7 @@ def update_sheet_metadata(package, replacements, additions, removed, operation):
         validate_sheet_name(sheets, new_name)
         rels = load_edit_part(package, replacements, additions, "xl/_rels/workbook.xml.rels")
         relationship = next(node for node in rels if node.get("Id") == sheet.attrib[tag(OFFICE_REL, "id")])
-        src_target = resolve_relationship("xl", relationship.attrib["Target"])
+        src_target = resolve_relationship("xl", relationship.attrib["Target"], package_member_names(package, additions))
         src_part = load_edit_part(package, replacements, additions, src_target)
         cloned = deepcopy(src_part)
         # Strip external relationship children like drawings/tableParts that need unique target parts.
@@ -1184,7 +1207,7 @@ def update_sheet_metadata(package, replacements, additions, removed, operation):
             raise ValueError("One worksheet must remain visible")
         rels = load_edit_part(package, replacements, additions, "xl/_rels/workbook.xml.rels")
         relationship = next(node for node in rels if node.get("Id") == sheet.attrib[tag(OFFICE_REL, "id")])
-        target = resolve_relationship("xl", relationship.attrib["Target"])
+        target = resolve_relationship("xl", relationship.attrib["Target"], package_member_names(package, additions))
         sheet_part = load_edit_part(package, replacements, additions, target)
         if op == "xlsx.remove_empty_sheet":
             if any(node.tag in {tag(SPREADSHEET, name) for name in (
@@ -2686,7 +2709,8 @@ def workbook_sheets(package, replacements=None, additions=None):
     else:
         root = load_edit_part(package, replacements, additions, workbook_part)
         relations = load_edit_part(package, replacements, additions, relations_part)
-    paths = {relation.get("Id"): resolve_relationship("xl", relation.attrib["Target"])
+    names = package_member_names(package, additions)
+    paths = {relation.get("Id"): resolve_relationship("xl", relation.attrib["Target"], names)
              for relation in relations if relation.get("Type", "").endswith("/worksheet")
              and relation.get("TargetMode") != "External"}
     return [{"id": node.get("sheetId"), "name": node.get("name"), "part": paths[node.get(tag(OFFICE_REL, "id"))]}
@@ -2906,25 +2930,25 @@ def mutate_workbook_grid(package, operation, replacements, additions):
             if rel_type.endswith("/vmlDrawing"):
                 raise UnsupportedStructuralMutation("Target worksheet contains protected VML drawings")
             if rel_type.endswith("/table"):
-                table_part = resolve_relationship(target_dir, rel_target)
+                table_part = resolve_relationship(target_dir, rel_target, package_member_names(package, additions))
                 table_root = load_edit_part(package, replacements, additions, table_part)
                 table_rect = _parse_a1_rect(table_root.get("ref"))
                 if _rect_affected_by_mutation(table_rect, mutation):
                     raise UnsupportedStructuralMutation("Grid mutation intersects or shifts a structured table")
             elif rel_type.endswith("/pivotTable"):
-                pt_part = resolve_relationship(target_dir, rel_target)
+                pt_part = resolve_relationship(target_dir, rel_target, package_member_names(package, additions))
                 pt_root = load_edit_part(package, replacements, additions, pt_part)
                 loc = pt_root.find(tag(SPREADSHEET, "location"))
                 pt_rect = _parse_a1_rect(loc.get("ref")) if loc is not None else None
                 if _rect_affected_by_mutation(pt_rect, mutation):
                     raise UnsupportedStructuralMutation("Grid mutation intersects or shifts a pivot table")
             elif rel_type.endswith("/drawing"):
-                drawing_part = resolve_relationship(target_dir, rel_target)
+                drawing_part = resolve_relationship(target_dir, rel_target, package_member_names(package, additions))
                 drawing_root = load_edit_part(package, replacements, additions, drawing_part)
                 if _drawing_intersects_mutation(drawing_root, mutation):
                     raise UnsupportedStructuralMutation("Grid mutation intersects or shifts a drawing on the target worksheet")
             elif rel_type.endswith("/comments"):
-                comments_part = resolve_relationship(target_dir, rel_target)
+                comments_part = resolve_relationship(target_dir, rel_target, package_member_names(package, additions))
                 comments_root = load_edit_part(package, replacements, additions, comments_part)
                 for comment in comments_root.iter(tag(SPREADSHEET, "comment")):
                     comment_rect = _parse_a1_rect(comment.get("ref"))
@@ -4445,7 +4469,8 @@ def package_relationships(package, source_name):
     if str(name) not in package.namelist():
         return {}
     root = parse_xml(package.read(str(name)))
-    return {relation.attrib["Id"]: (relation.attrib["Type"], resolve_relationship(str(parent), relation.attrib["Target"]))
+    names = package_member_names(package)
+    return {relation.attrib["Id"]: (relation.attrib["Type"], resolve_relationship(str(parent), relation.attrib["Target"], names))
             for relation in root if isinstance(relation.tag, str) and relation.get("TargetMode") != "External"}
 
 
@@ -4837,6 +4862,7 @@ def _recalculate_smartart_drawing_via_libreoffice(package, slide_part, slide_roo
     slides_list = presentation_slides(package, pres_main)
     slide_index = next((idx for idx, s in enumerate(slides_list) if s["part"] == slide_part), 0)
 
+    names = package_member_names(package)
     with tempfile.TemporaryDirectory(prefix="agy-smartart-lo-") as tmpdir:
         td = Path(tmpdir)
         temp_in = td / "input.pptx"
@@ -4853,7 +4879,7 @@ def _recalculate_smartart_drawing_via_libreoffice(package, slide_part, slide_roo
                     rr = parse_xml(package.read(name))
                     for rel in list(rr):
                         if rel.get("Type", "").endswith("/diagramDrawing"):
-                            target = resolve_relationship(str(PurePosixPath(slide_part).parent), rel.get("Target", ""))
+                            target = resolve_relationship(str(PurePosixPath(slide_part).parent), rel.get("Target", ""), names)
                             if target == drawing_part:
                                 rr.remove(rel)
                     raw = XML.tostring(rr, xml_declaration=True, encoding="UTF-8", standalone=True)
@@ -6170,7 +6196,7 @@ def ensure_pptx_notes(package, slide, replacements, additions):
     from pptx import Presentation as SlideDocument
     relation_path = f"ppt/slides/_rels/{PurePosixPath(slide).name}.rels"
     relationships = load_edit_part(package, replacements, additions, relation_path)
-    notes = [resolve_relationship("ppt/slides", node.attrib["Target"]) for node in relationships
+    notes = [resolve_relationship("ppt/slides", node.attrib["Target"], package_member_names(package, additions)) for node in relationships
              if node.get("Type", "").endswith("/notesSlide")]
     if len(notes) == 1:
         return load_edit_part(package, replacements, additions, notes[0])
@@ -6185,7 +6211,7 @@ def ensure_pptx_notes(package, slide, replacements, additions):
         document = load_edit_part(package, replacements, additions, MAIN_PART["pptx"])
         relationship_part = "ppt/_rels/presentation.xml.rels"
         pres_rels = load_edit_part(package, replacements, additions, relationship_part)
-        masters = [resolve_relationship("ppt", node.attrib["Target"]) for node in pres_rels
+        masters = [resolve_relationship("ppt", node.attrib["Target"], package_member_names(package, additions)) for node in pres_rels
                    if node.get("Type", "").endswith("/notesMaster")]
         if len(masters) > 1:
             raise ValueError("Ambiguous notes master")
@@ -6501,7 +6527,7 @@ def create_chart_document(source, fmt, operation, destination):
         relation_part = str(name.parent / "_rels" / (name.name + ".rels"))
         new_rels = parse_xml(generated.read(relation_part))
         relation = next(element for element in new_rels if element.get("Id") == relation_id)
-        related = resolve_relationship(str(name.parent), relation.attrib["Target"])
+        related = resolve_relationship(str(name.parent), relation.attrib["Target"], new_names)
         if related not in new_names:
             raise ValueError("The new chart references an existing package part")
         if relation_part in old_names:
@@ -8059,6 +8085,9 @@ if __name__ == "__main__":
     except UnsupportedByFormatError as error:
         print(str(error), file=sys.stderr)
         sys.exit(4)
-    except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile, XML.LxmlError, subprocess.CalledProcessError) as error:
+    except (FileNotFoundError, subprocess.CalledProcessError) as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(5)
+    except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile, XML.LxmlError) as error:
         print(str(error), file=sys.stderr)
         sys.exit(2)

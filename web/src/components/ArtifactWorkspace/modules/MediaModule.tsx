@@ -268,7 +268,7 @@ export function MediaModule({
       {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
 
       {loadError ? (
-        <PreviewUnavailableFallback
+        <PreviewUnavailableFallback mimeType={artifact.mimeType}
           filename={artifact.filename}
           downloadUrl={downloadUrl}
           reason={loadError}

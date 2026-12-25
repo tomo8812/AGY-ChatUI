@@ -20,7 +20,6 @@ import {
   useMapResults,
   mapFitPadding,
   RouteDetails,
-  RouteLookup,
   mapCredits,
   paintMap,
   useMapDialog,
@@ -132,8 +131,8 @@ export const MapView = defineComponent({
     const mapResults = useMapResults(places, placeSignature, { expanded, route: !!props.route, category: group });
     const visible: Place[] = mapResults.visible;
     const routingKey = visible.map((p) => `${p.lng},${p.lat}`).join(";");
-    // Only complete, route-enabled answers expose an explicit route lookup.
-    const road = useTravelRoute(props.route && !streaming ? routingKey : "");
+    // Only complete, route-enabled answers request roads when visible.
+    const road = useTravelRoute(props.route && !streaming ? routingKey : "", container);
 
     select.current = (label) => selection.setValue(label);
     // The answer lives in an isolated stacking context underneath the app
@@ -274,13 +273,19 @@ export const MapView = defineComponent({
 
     // After framing, draw the route line once; later geometry changes update it in place.
     useEffect(() => {
-      if (!ready || !map.current || streaming || framedKey !== routingKey) return;
+      if (!ready || !map.current) return;
       const instance = map.current;
-      // Keep a direct line as the fallback until the user opts in to a road lookup.
-      const positions = props.route ? (road.points ?? fitPoints.current) : [];
-      linePoints.current = positions.length > 1 ? positions : [];
-      if (positions.length < 2 || lineDrawn.current || reducedMotion()) {
-        lineDrawn.current = positions.length > 1;
+      // Clear the old route even when the new filter has no points to frame.
+      const positions = road.points;
+      if (!positions || streaming || framedKey !== routingKey) {
+        lineDrawn.current = false;
+        linePoints.current = [];
+        setLine(instance, []);
+        return;
+      }
+      linePoints.current = positions;
+      if (lineDrawn.current || reducedMotion()) {
+        lineDrawn.current = true;
         setLine(instance, linePoints.current);
         return;
       }
@@ -349,7 +354,7 @@ export const MapView = defineComponent({
           tabIndex={expanded ? -1 : undefined}
         >
           {mapError?<div className="agy-openui-map-fallback"><MapCanvas key={group} places={visible} selected={selected}
-            onSelect={label=>selection.setValue(label)} route={road.points ?? !!props.route} height={props.height??260} streaming={streaming} expanded={expanded} renderControls={renderControls}/></div>
+            onSelect={label=>selection.setValue(label)} route={road.points} height={props.height??260} streaming={streaming} expanded={expanded} renderControls={renderControls}/></div>
             :<><div className="iui-map-surface" data-horizontal-gesture="" ref={surface} />{renderControls()}</>}
           <RouteDetails route={road} expanded={expanded} category={categories.length > 1 ? filter : null} />
           {expanded && mapResults.showOpenNow && <MapOpenNowFilter active={mapResults.active} setOpenOnly={mapResults.setOpenOnly} disabled={streaming} />}
@@ -359,7 +364,6 @@ export const MapView = defineComponent({
 
         </div>
       </div>
-      {!expanded && <RouteLookup route={road} />}
       {!visible.length&&!streaming&&<span>表示できる地点がありません。</span>}
       </HostFigure>
     );

@@ -496,7 +496,7 @@
   background: var(--color-surface-secondary);
 }
 .oi-sdk[data-theme="dark"] .openui-intelligent-card--variant-outline:not([data-oi-card]) {
-  background: var(--bg-canvas);
+  background: var(--bg-primary);
 }
 .oi-sdk[data-theme="dark"] .openui-intelligent-card--variant-soft:not([data-oi-card]) {
   background: var(--bg-subtle);
@@ -676,9 +676,6 @@
 }
 .oi-sdk .oi-stop small {
   color: var(--color-text-secondary);
-}
-.oi-sdk .agy-openui-map button {
-  text-decoration: none;
 }
 .oi-sdk .agy-openui-map .iui-map .maplibregl-ctrl-attrib a {
   color: inherit;

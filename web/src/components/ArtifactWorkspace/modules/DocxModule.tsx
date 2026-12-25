@@ -425,7 +425,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
 
   if(!resource.data&&resource.error){
     return (
-      <PreviewUnavailableFallback
+      <PreviewUnavailableFallback mimeType={artifact.mimeType}
         filename={artifact.filename}
         downloadUrl={downloadUrl}
         reason={resource.error}

@@ -1,15 +1,6 @@
 .oi-sdk .oi-route .oi-route-modes {
   max-width: 100%;
 }
-.oi-sdk .oi-route-lookup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .375rem .5rem;
-}
-.oi-sdk .oi-route-lookup small {
-  font-size: .75rem;
-}
 .oi-sdk .iui-map .oi-route-inline,
 .oi-sdk .iui-map .oi-route-expanded {
   position: absolute;
@@ -36,7 +27,7 @@
 }
 
 /* Leave the clock, recenter and expand buttons on the first row. Only the
-   selector is over the inline map; permission and search stay below it. */
+   selector is over the inline map. */
 .oi-sdk .iui-map .oi-route-inline {
   inset: 3.85rem auto auto .65rem;
   display: flex;

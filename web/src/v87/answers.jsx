@@ -530,7 +530,7 @@ export function HtmlInput(p) {
 
 export * from "./chat.jsx";
 
-export { RouteDetails, RouteLookup, mapCredits } from "./walking.jsx";
+export { RouteDetails, mapCredits } from "./walking.jsx";
 export { useTravelRoute } from "./route-engine.jsx";
 export { paintMap } from "./map-colors.js";
 
