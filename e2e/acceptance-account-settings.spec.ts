@@ -166,7 +166,30 @@ test('[S02] owner settings survive reload and account switches without changing 
 
     const mode = choiceTrigger(settings, 'agy-agent-mode');
     await expect(mode).toContainText('Auto');
-    await pickChoice(settings, 'agy-agent-mode', 'Plan');
+    // All options retain a single line even when the closed Select is much
+    // narrower than its longest option; the popup may grow, but stays in view.
+    await mode.click();
+    const menu=settings.locator('.Select_MenuList');
+    await expect(menu).toBeVisible();
+    const widthProof=await menu.evaluate(el=>{
+      const rect=el.getBoundingClientRect(),trigger=document.querySelector('#agy-agent-mode')!.getBoundingClientRect();
+      const lines=Array.from(el.querySelectorAll('[role="option"]')).map(option=>{
+        const walker=document.createTreeWalker(option,NodeFilter.SHOW_TEXT);
+        const tops:number[]=[];let node;
+        while((node=walker.nextNode()))if(node.textContent?.trim()){
+          const range=document.createRange();range.selectNodeContents(node);
+          for(const rect of range.getClientRects())tops.push(Math.round(rect.top));
+        }
+        return new Set(tops).size;
+      });
+      return {width:rect.width,trigger:trigger.width,left:rect.left,right:rect.right,viewport:window.innerWidth,lines};
+    });
+    expect(widthProof.width).toBeGreaterThan(widthProof.trigger);
+    expect(widthProof.left).toBeGreaterThanOrEqual(0);
+    expect(widthProof.right).toBeLessThanOrEqual(widthProof.viewport);
+    expect(widthProof.lines).toEqual([1,1,1,1]);
+    await menu.getByRole('option',{name:'Plan',exact:true}).click();
+    await expect(mode).toContainText('Plan');
     const haptic = settings.getByRole('switch', { name: '生成停止時に振動', exact: true });
     await expect(haptic).toHaveAttribute('aria-checked', 'true');
     await haptic.click();

@@ -1,14 +1,23 @@
+/* One grid and one tile body are used for all attachment kinds. */
 .user-message-stack{display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:0;width:100%;transform-origin:bottom right}
-.user-message-images{display:grid;grid-template-columns:repeat(var(--attachment-columns),minmax(0,1fr));gap:5px;width:min(100%,540px);align-self:flex-end}
-.user-message-images[data-columns="2"]{width:min(72%,360px)}
-.user-message-image{appearance:none;display:grid;place-items:center;overflow:hidden;min-width:0;padding:0;border:0;background:var(--bg-subtle);color:inherit;border-radius:18px;aspect-ratio:1;cursor:pointer}
-.user-message-image img{display:block;width:100%;height:100%;object-fit:cover}
-.user-message-images[data-columns="1"]{display:flex;width:auto;max-width:100%}
-.user-message-images[data-columns="1"] .user-message-image{aspect-ratio:auto;max-width:min(44vw,240px);background:transparent}
-.user-message-images[data-columns="1"] .user-message-image img{width:auto;height:auto;max-width:100%;max-height:220px;object-fit:contain;border-radius:inherit}
-.attachment-image-fallback{min-width:0;max-width:100%;padding:10px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;overflow-wrap:anywhere}
-.staged-image-item{position:relative;flex:0 0 72px;width:72px;height:72px;min-width:0;overflow:hidden;border-radius:12px;background:var(--bg-subtle);display:grid;place-items:center}
-.staged-image-item img{display:block;width:100%;height:100%;object-fit:cover}
-.staged-image-item .staged-image-remove{position:absolute;top:2px;right:2px;min-width:28px;min-height:28px;width:28px;height:28px;border-radius:50%;background:var(--bg-surface);color:var(--text-primary);border:0;display:grid;place-items:center;box-shadow:var(--shadow-sm)}
-.staged-image-item .attachment-image-fallback{font-size:9px;padding:3px}
-html:is([data-model-composer-short="true"],[data-layout-short="true"]:not([data-model-composer-short="false"])) .staged-image-item{width:52px;height:52px;flex-basis:52px}
+.attachment-grid{display:grid;grid-template-columns:repeat(var(--attachment-columns),minmax(0,1fr));gap:5px;min-width:0}
+.attachment-grid--sent{width:min(100%,540px);align-self:flex-end}
+.attachment-grid--sent[data-columns="2"]{width:min(72%,360px)}
+.attachment-tile{appearance:none;position:relative;display:grid;place-items:center;overflow:hidden;min-width:0;padding:0;border:0;background:var(--bg-subtle);color:inherit;border-radius:18px;aspect-ratio:1}
+button.attachment-tile{cursor:pointer}
+button.attachment-tile:focus-visible,.attachment-remove:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px}
+.attachment-tile img{display:block;width:100%;height:100%;object-fit:cover}
+.attachment-grid--sent[data-columns="1"]{display:flex;width:auto;max-width:100%}
+.attachment-grid--sent[data-columns="1"] .attachment-tile[data-attachment-kind="image"]{aspect-ratio:auto;max-width:min(44vw,240px);background:transparent}
+.attachment-grid--sent[data-columns="1"] .attachment-tile[data-attachment-kind="image"] img{width:auto;height:auto;max-width:100%;max-height:220px;object-fit:contain;border-radius:inherit}
+.attachment-grid--sent[data-columns="1"] .attachment-tile[data-attachment-kind="file"]{width:min(44vw,240px)}
+.attachment-file-label{width:100%;min-width:0;max-width:100%;padding:10px;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px;text-align:center}
+.attachment-file-label>svg{flex:none}
+.attachment-file-name{min-width:0;max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;text-overflow:ellipsis}
+.attachment-grid--draft{--staged-tile-size:72px;grid-template-columns:repeat(var(--attachment-columns),minmax(0,var(--staged-tile-size)));width:max-content;max-width:100%;max-height:min(calc(2 * var(--staged-tile-size) + 5px),32dvh);overflow:auto;overscroll-behavior:contain;align-content:start;margin:0 0 4px}
+.attachment-grid--draft .attachment-tile{width:var(--staged-tile-size);max-width:100%;border-radius:12px}
+.attachment-grid--draft .attachment-file-label{font-size:10px;padding:4px;gap:3px}
+.attachment-grid--draft .attachment-file-label>svg{width:18px;height:18px}
+.attachment-remove{position:absolute;top:2px;right:2px;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;border-radius:50%;background:var(--bg-surface);color:var(--text-primary);border:0;display:grid;place-items:center;box-shadow:var(--shadow-sm);cursor:pointer}
+html:is([data-model-composer-short="true"],[data-layout-short="true"]:not([data-model-composer-short="false"])) .attachment-grid--draft{--staged-tile-size:52px;max-height:60px}
+html[data-layout-mode="mobile"] .composer-box .attachment-grid--draft{margin-inline:8px}

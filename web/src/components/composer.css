@@ -36,32 +36,6 @@
 }
 
 
-/* The files travel with this draft, so keep them inside its boundary. */
-.composer-box > .att-chip-row.staged {
-  margin: 0 0 4px;
-  gap: 6px;
-}
-.composer-box .att-chip.staged-item {
-  border-radius: 12px;
-  background: var(--bg-subtle);
-}
-html[data-device-class='mobile-touch'] .composer-box > .att-chip-row.staged {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-bottom: 3px;
-}
-html[data-device-class='mobile-touch'] .composer-box .att-chip.staged-item {
-  flex: 0 0 auto;
-  max-width: min(82%, 240px);
-  padding-block: 0;
-  padding-inline-end: 1px;
-}
-html[data-device-class='mobile-touch'] .composer-box .att-chip.staged-item > button {
-  min-width: 44px;
-  min-height: 44px;
-}
-
 /* Keep the important actions in one row on supported iPhone sizes. */
 html[data-device-class='mobile-touch'] .composer-dock .composer-toolbar {
   flex-wrap: nowrap;
@@ -220,7 +194,6 @@ html[data-layout-mode='mobile'] .composer-box .composer-icon-btn > svg {
   height: 27px;
   stroke-width: 1.8;
 }
-html[data-layout-mode='mobile'] .composer-box .att-chip-row.staged { margin-inline: 8px; }
 html[data-layout-mode='mobile'] .composer-dock .composer-box[data-collapsible='true']:not(:has(textarea:focus, .effort-trigger-btn:focus, .composer-icon-btn:focus-visible)) {
   display: grid;
   grid-template-columns: var(--app-action-size) minmax(0, 1fr) var(--app-action-size);

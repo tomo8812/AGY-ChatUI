@@ -3,9 +3,9 @@
   /* CSS Modules requires a top-level class to create the string map entry */
 }.Popover {
   overflow: auto;
-  width: var(--popover-width, auto);
-  min-width: var(--popover-min-width, 300px);
-  max-width: min(var(--popover-max-width, 700px), var(--radix-popover-content-available-width));
+  width: var(--popup-preferred-width, max-content);
+  min-width: var(--popup-minimum-width, 0px);
+  max-width: var(--popup-maximum-width, calc(100vw - 24px));
   max-height: var(--radix-popover-content-available-height);
   border-radius: var(--popover-radius);
   background: var(--color-surface-elevated);
@@ -88,9 +88,9 @@
   /* CSS Modules requires a top-level class to create the string map entry */
 }.Popover {
   overflow: auto;
-  width: var(--popover-width, auto);
-  min-width: var(--popover-min-width, 300px);
-  max-width: min(var(--popover-max-width, 700px), var(--radix-popover-content-available-width));
+  width: var(--popup-preferred-width, max-content);
+  min-width: var(--popup-minimum-width, 0px);
+  max-width: var(--popup-maximum-width, calc(100vw - 24px));
   max-height: var(--radix-popover-content-available-height);
   border-radius: var(--popover-radius);
   background: var(--color-surface-elevated);

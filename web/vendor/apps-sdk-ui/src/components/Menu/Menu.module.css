@@ -3,9 +3,9 @@
   /* Top-level selector needs to exist */
 }.MenuList {
   overflow: auto;
-  width: var(--menu-width, auto);
-  min-width: var(--menu-min-width, 300px);
-  max-width: var(--radix-dropdown-menu-content-available-width);
+  width: var(--popup-preferred-width, max-content);
+  min-width: var(--popup-minimum-width, 0px);
+  max-width: var(--popup-maximum-width, calc(100vw - 24px));
   max-height: min(
     var(--radix-dropdown-menu-content-available-height),
     var(--menu-max-height, 1200px)
@@ -54,6 +54,7 @@
   }.MenuItemContent {
   padding: var(--menu-item-padding);
 }.MenuItem {
+  overflow-wrap: anywhere;
   position: relative;
   display: block;
   /* Defaults to inherit from pressable wrapper, this container is not flex */
@@ -295,9 +296,9 @@
   /* Top-level selector needs to exist */
 }.MenuList {
   overflow: auto;
-  width: var(--menu-width, auto);
-  min-width: var(--menu-min-width, 300px);
-  max-width: var(--radix-dropdown-menu-content-available-width);
+  width: var(--popup-preferred-width, max-content);
+  min-width: var(--popup-minimum-width, 0px);
+  max-width: var(--popup-maximum-width, calc(100vw - 24px));
   max-height: min(
     var(--radix-dropdown-menu-content-available-height),
     var(--menu-max-height, 1200px)
@@ -346,6 +347,7 @@
   }.MenuItemContent {
   padding: var(--menu-item-padding);
 }.MenuItem {
+  overflow-wrap: anywhere;
   position: relative;
   display: block;
   /* Defaults to inherit from pressable wrapper, this container is not flex */

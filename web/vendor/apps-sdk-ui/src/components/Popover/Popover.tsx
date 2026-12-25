@@ -18,7 +18,7 @@ import {
 import { useTimeout } from "usehooks-ts"
 import { useEscCloseStack } from "../../hooks/useEscCloseStack"
 import { useLatestValue } from "../../hooks/useLatestValue"
-import { focusableElements, preventDefaultHandler, toCssVariables } from "../../lib/helpers"
+import { focusableElements, preventDefaultHandler, popupWidthVariables, toCssVariables } from "../../lib/helpers"
 import { TransitionGroup } from "../Transition"
 import { createPointerIntentArea, isPointInPolygon, type Polygon } from "./pointerIntent"
 import s from "./Popover.module.css"
@@ -239,7 +239,7 @@ export type PopoverContentProps = {
   width?: number | "auto"
   /**
    * Set the `min-width` of the popover, in pixels.
-   * @default 300
+   * @default auto
    */
   minWidth?: number | "auto"
   /**
@@ -356,9 +356,7 @@ const ContentImpl = ({
       ref={contentRef}
       className={clsx(s.Popover, className)}
       style={toCssVariables({
-        "popover-width": width,
-        "popover-min-width": minWidth,
-        "popover-max-width": maxWidth,
+        ...popupWidthVariables({width,minWidth,maxWidth:maxWidth??700}),
       })}
       onCloseAutoFocus={preventDefaultHandler}
       // data-surface={surface}

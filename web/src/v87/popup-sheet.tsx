@@ -1,7 +1,7 @@
 import { showAppModal } from '../utils/showAppModal';
 import React, {useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {AnimatePresence,motion,useDragControls,useIsPresent,useReducedMotion} from "motion/react";
-import {ScreenNavigationButton} from "../components/mobile/MobileShell";
+import {ScreenNavigationButton} from "../components/ScreenNavigation";
 import {PortalHost} from "./portal";
 
 // One real top-layer dialog for the compact model picker and other sheets.

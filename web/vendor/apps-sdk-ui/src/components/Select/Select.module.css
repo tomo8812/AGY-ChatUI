@@ -4,10 +4,9 @@
 ============================================= */.Menu {
   /* Top-level selector needs to exist */
 }.MenuList {
-  /* Default to the width of the trigger */
-  width: var(--select-list-width, var(--radix-popover-trigger-width));
-  min-width: var(--select-list-min-width, 300px);
-  max-width: var(--select-list-max-width, none);
+  width: var(--popup-preferred-width, max-content);
+  min-width: var(--popup-minimum-width, 0px);
+  max-width: var(--popup-maximum-width, calc(100vw - 24px));
   border-radius: var(--menu-radius);
   background: var(--color-surface-elevated);
   box-shadow: var(--shadow), var(--shadow-hairline);
@@ -264,10 +263,9 @@ background: var(--gray-25);
 ============================================= */.Menu {
   /* Top-level selector needs to exist */
 }.MenuList {
-  /* Default to the width of the trigger */
-  width: var(--select-list-width, var(--radix-popover-trigger-width));
-  min-width: var(--select-list-min-width, 300px);
-  max-width: var(--select-list-max-width, none);
+  width: var(--popup-preferred-width, max-content);
+  min-width: var(--popup-minimum-width, 0px);
+  max-width: var(--popup-maximum-width, calc(100vw - 24px));
   border-radius: var(--menu-radius);
   background: var(--color-surface-elevated);
   box-shadow: var(--shadow), var(--shadow-hairline);

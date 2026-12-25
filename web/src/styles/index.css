@@ -1710,29 +1710,6 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   html[data-device-class='mobile-touch'] .permission-actions > button { padding-inline: 8px; }
 }
 
-.att-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.att-chip-row.staged {
-  margin-bottom: 8px;
-}
-button.att-chip { min-height:var(--app-action-size); }
-.att-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 12.5px;
-}
-.att-chip.staged-item {
-  padding-right: 4px;
-}
-
 .artifacts-bar {
   display: flex;
   flex-wrap: wrap;
@@ -4046,35 +4023,6 @@ html[data-layout-narrow='true'] .mcp-grid-2 {
   color: var(--danger, #dc2626);
 }
 
-/* Bounded staged attachments & truncation so mobile composer stays reachable on 320x480 */
-.att-chip-row.staged {
-  max-height: 92px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  max-width: 100%;
-  align-content: flex-start;
-}
-.att-chip.staged-item {
-  max-width: 100%;
-  min-width: 0;
-}
-.att-chip.staged-item > svg,
-.att-chip.staged-item > button {
-  flex-shrink: 0;
-}
-.att-chip.staged-item > .icon-btn-sm {width:26px;height:26px}
-.att-chip.staged-item > .icon-btn-sm svg {width:12px;height:12px}
-.att-chip.staged-item > span {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-html:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .att-chip-row.staged {
-    max-height: 60px;
-  }
   html:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .composer-inner {
     max-height: calc(var(--model-composer-vh, var(--app-vh, 100dvh)) - 108px - env(safe-area-inset-bottom));
     overflow-y: auto;

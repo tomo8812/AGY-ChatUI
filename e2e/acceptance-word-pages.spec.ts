@@ -1,7 +1,48 @@
-import {expect,test,type Locator} from '@playwright/test';
+import {expect,test,type Locator,type Page} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
+import JSZip from 'jszip';
+import {PNG} from 'pngjs';
 import {createTestServer, registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
 import {buildSyntheticDocx,buildSyntheticPdf} from './fixtures/syntheticAssets.js';
+
+/** Verify the actual composited browser pixels, plus their form's paint and
+ * hit ownership. A solid computed CSS color alone cannot catch WebKit layers
+ * that remain transparent after the parent or dock has animated. */
+async function expectPaintedComposer(page:Page,viewer:Locator,path:string){
+  const form=viewer.locator('.request-dock .composer-box');
+  await expect(form).toBeVisible();
+  await expect.poll(()=>form.evaluate(el=>{
+    for(let owner:Element|null=el;owner;owner=owner.parentElement)
+      if(Number(getComputedStyle(owner).opacity)<.999)return false;
+    return true;
+  })).toBe(true);
+  const info=await form.evaluate(el=>{
+    const r=el.getBoundingClientRect(),css=getComputedStyle(el),ctx=document.createElement('canvas').getContext('2d')!;
+    ctx.fillStyle=css.backgroundColor;ctx.fillRect(0,0,1,1);
+    const rgba=Array.from(ctx.getImageData(0,0,1,1).data);
+    const points=[[r.left+r.width*.72,r.top+20],[r.left+r.width*.70,r.top+36],[r.left+r.width*.50,r.top+20]]
+      .map(([x,y])=>({x:Math.round(x),y:Math.round(y),owns:el.contains(document.elementFromPoint(x,y))}));
+    return {rgba,points,token:css.getPropertyValue('--composer-surface').trim(),dock:getComputedStyle(el.closest('.request-dock')!).backgroundColor};
+  });
+  expect(info.rgba[3]).toBe(255);
+  expect(info.points.every(p=>p.owns)).toBe(true);
+  expect(info.token).not.toContain('color-mix');
+  expect(info.dock).toBe('rgba(0, 0, 0, 0)');
+  const screenshot=PNG.sync.read(await page.screenshot({path,scale:'css'}));
+  for(const {x,y} of info.points){
+    const offset=(y*screenshot.width+x)*4;
+    expect(Array.from(screenshot.data.subarray(offset,offset+3))).toEqual(info.rgba.slice(0,3));
+  }
+}
+
+async function multiPageDocx(){
+  const doc=await JSZip.loadAsync(buildSyntheticDocx()),part='word/document.xml';
+  const xml=await doc.file(part)!.async('string');
+  const additional=Array.from({length:3},(_,i)=>'<w:p><w:r><w:br w:type="page"/></w:r></w:p>'+
+    Array.from({length:20},(_,j)=>'<w:p><w:r><w:t>Word document page '+i+' paragraph '+j+'</w:t></w:r></w:p>').join('')).join('');
+  doc.file(part,xml.replace('<w:sectPr>',additional+'<w:sectPr>'));
+  return doc.generateAsync({type:'nodebuffer'});
+}
 
 async function expectPagesOnly(viewer:Locator){
   await expect(viewer.getByRole('button',{name:/読取表示|本文を開く|^ページ表示$/})).toHaveCount(0);
@@ -10,14 +51,14 @@ async function expectPagesOnly(viewer:Locator){
 
 for(const theme of ['light','dark'] as const){
   test(`Word uses page rendering only, including conversion and preview failures (${theme})`,async({page},testInfo)=>{
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     const app=await createTestServer({installDocRuntime:'off'});
     try{
       const {client,userId}=await registerAndSeedAgy(app,'word_page_actor');
       await client.request('PATCH','/api/preferences',{theme,hapticFeedback:true,notifyOnResponse:false});
       const chat=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'Word page viewer'});
       const chatId=chat.data.chat.id;
-      const docx=buildSyntheticDocx();
+      const docx=await multiPageDocx();
       const pdf=buildSyntheticPdf([{width:600,height:800},{width:600,height:800}]);
       const cases=[
         {name:'local.docx',converted:false,conversionFails:false,originalFails:false},
@@ -55,6 +96,17 @@ for(const theme of ['light','dark'] as const){
       app.ctx.db.createMessage({id:'word-page-only',chatId,userId,clientMessageId:null,role:'assistant',
         contentText:cases.map(f=>`[${f.name}](${f.name})`).join('\n\n'),
         thoughtsText:'',toolCalls:[],attachments:[],artifactIds:ids,status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now});
+      const mobile=(page.viewportSize()?.width??1280)<700;
+      if(mobile)await page.addInitScript(()=>{
+        Object.defineProperty(navigator,'standalone',{configurable:true,value:true});
+        const vv=window.visualViewport;if(!vv)return;
+        const proto=Object.getPrototypeOf(vv);let crop:{height:number;offsetTop:number;scale:number}|null=null;
+        for(const field of ['height','offsetTop','scale'] as const){
+          const original=Object.getOwnPropertyDescriptor(proto,field)?.get?.bind(vv);
+          Object.defineProperty(vv,field,{configurable:true,get:()=>crop?.[field]??original?.()});
+        }
+        (window as any).__wordCrop=(v:typeof crop)=>{crop=v;vv.dispatchEvent(new Event('resize'));vv.dispatchEvent(new Event('scroll'))};
+      });
       await page.goto(app.baseUrl+'/?chatId='+chatId);
       await page.getByLabel('ユーザー名').fill('word_page_actor');
       await page.getByLabel('パスワード').fill('password123');
@@ -110,7 +162,30 @@ for(const theme of ['light','dark'] as const){
         expect(surface.rgba[3]).toBe(255);
         if(theme==='light')expect(surface.rgba[0]).toBeLessThan(255);
         expect(surface.ownsHit).toBe(true);
-        await viewer.screenshot({path:testInfo.outputPath(fixture.name+'-'+theme+'.png')});
+        await expectPaintedComposer(page,viewer,testInfo.outputPath(fixture.name+'-'+theme+'.png'));
+        if(fixture.name==='local.docx'||fixture.name==='converted.docx'){
+          const slots=viewer.locator(fixture.converted?'.pdf-page-slot':'.docx-wrapper>section');
+          await expect.poll(()=>slots.count()).toBeGreaterThanOrEqual(2);
+          const scroll=viewer.locator(fixture.converted?'.pdf-canvas-scroll':'.viewer-zoom-scroll');
+          await scroll.evaluate(el=>el.scrollTop=Math.min(400,el.scrollHeight-el.clientHeight));
+          await expectPaintedComposer(page,viewer,testInfo.outputPath(fixture.name+'-scroll-'+theme+'.png'));
+          const input=viewer.getByRole('textbox',{name:'依頼内容',exact:true});
+          await input.fill('確認');
+          if(mobile){
+            await page.evaluate(h=>(window as any).__wordCrop({height:h,offsetTop:0,scale:1}),page.viewportSize()!.height-300);
+            await expect.poll(()=>page.evaluate(()=>document.documentElement.dataset.keyboardOwner)).toBe('model');
+          }
+          await expectPaintedComposer(page,viewer,testInfo.outputPath(fixture.name+'-keyboard-'+theme+'.png'));
+          if(mobile)await page.evaluate(()=>(window as any).__wordCrop(null));
+          await input.fill('');await input.blur();
+          const content=slots.nth(1);
+          await content.scrollIntoViewIfNeeded();
+          if(mobile)await content.tap({position:{x:30,y:30}});else await content.click({position:{x:30,y:30}});
+          await expect(viewer.locator('.request-dock')).toBeHidden();
+          if(mobile)await content.tap({position:{x:30,y:30}});else await content.click({position:{x:30,y:30}});
+          await expectPaintedComposer(page,viewer,testInfo.outputPath(fixture.name+'-restored-'+theme+'.png'));
+          await scroll.evaluate(el=>el.scrollTop=0);
+        }
         if(fixture.name==='local.docx'){
           // Explicit pin selection remains a separate editing/inspection tool,
           // not an alternate reading mode.
@@ -131,6 +206,6 @@ for(const theme of ['light','dark'] as const){
         await expect(viewer).toHaveCount(0);
       }
       await expect(chatDraft).toHaveValue('下書きは保持');
-    }finally{await app.cleanup();}
+    }finally{await page.close();await app.cleanup();}
   });
 }

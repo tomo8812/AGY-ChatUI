@@ -76,6 +76,27 @@ export const waitForAnimationFrame = (
   }
 }
 
+/** Shared intrinsic popup sizing. Explicit numeric sizes remain preferences,
+ * but the available viewport wins over every minimum (including the trigger). */
+export function popupWidthVariables({
+  width, minWidth, maxWidth, radix = "popover",
+}: {
+  width?: number | "auto"
+  minWidth?: number | "auto"
+  maxWidth?: number | "auto"
+  radix?: "popover" | "dropdown-menu"
+}) {
+  const available = `min(var(--radix-${radix}-content-available-width, calc(100vw - 24px)), calc(100vw - 24px))`
+  const limit = typeof maxWidth === "number" ? `min(${maxWidth}px, ${available})` : available
+  const minimum = typeof minWidth === "number" ? `${minWidth}px` :
+    typeof width === "number" ? "0px" : `var(--radix-${radix}-trigger-width, 0px)`
+  return {
+    "popup-preferred-width": typeof width === "number" ? width : "max-content",
+    "popup-minimum-width": `min(${minimum}, ${limit})`,
+    "popup-maximum-width": limit,
+  }
+}
+
 export const toCssVariables = (
   variables: Record<string, string | number | undefined>,
 ): CSSProperties => {

@@ -15,6 +15,11 @@ body[data-theme],
   --bg-subtle: var(--color-surface-tertiary);
   --bg-hover: var(--color-background-primary-soft);
   --bg-user-bubble: var(--color-surface-tertiary);
+  /* A document viewer's real composer must remain solid over rendered pages.
+     Use concrete theme palette entries, not a color-mix custom property that
+     an older WebKit can substitute into an invalid transparent background. */
+  --viewer-composer-surface: var(--gray-75);
+  --viewer-composer-stroke: var(--gray-200);
   --bg-primary: var(--color-surface);
   --bg-secondary: var(--color-surface-secondary);
   --bg-tertiary: var(--color-surface-tertiary);
@@ -71,6 +76,8 @@ body[data-theme="dark"],
   --bg-subtle: var(--gray-250);
   --bg-hover: var(--gray-350);
   --bg-user-bubble: var(--gray-300);
+  --viewer-composer-surface: var(--gray-350);
+  --viewer-composer-stroke: var(--gray-450);
   --bg-tertiary: var(--gray-300);
   --field-border: var(--color-border-strong);
   --control-outline: var(--gray-600);

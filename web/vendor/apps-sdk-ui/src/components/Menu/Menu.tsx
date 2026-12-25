@@ -18,7 +18,7 @@ import clsx from "clsx"
 import { PortalHost } from "../../lib/portalHost"
 import { useEscCloseStack } from "../../hooks/useEscCloseStack"
 import { useLatestValue } from "../../hooks/useLatestValue"
-import { preventDefaultHandler, toCssVariables } from "../../lib/helpers"
+import { preventDefaultHandler, popupWidthVariables, toCssVariables } from "../../lib/helpers"
 import { useLinkComponent } from "../AppsSDKUIProvider/internal"
 import { Button } from "../Button"
 import { Check, ChevronRight } from "../Icon"
@@ -269,7 +269,7 @@ export type MenuContentProps = {
   width?: number | "auto"
   /**
    * Defines the `min-width` property of the content, in pixels.
-   * @default 300
+   * @default auto
    */
   minWidth?: number | "auto"
   /**
@@ -309,8 +309,7 @@ const Content = ({
             onCloseAutoFocus={preventDefaultHandler}
             onEntryFocus={preventDefaultHandler}
             style={toCssVariables({
-              "menu-width": width,
-              "menu-min-width": minWidth,
+              ...popupWidthVariables({width,minWidth,radix:"dropdown-menu"}),
               "menu-max-height": maxHeight,
             })}
           >
@@ -470,8 +469,7 @@ const SubContent = ({
             collisionPadding={{ bottom: 30, top: 30, left: 12, right: 12 }}
             onEscapeKeyDown={preventDefaultHandler}
             style={toCssVariables({
-              "menu-width": width,
-              "menu-min-width": minWidth,
+              ...popupWidthVariables({width,minWidth,radix:"dropdown-menu"}),
               "menu-max-height": maxHeight,
             })}
           >

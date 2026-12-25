@@ -18,7 +18,7 @@ import React, {
 } from "react"
 import { useEscCloseStack } from "../../hooks/useEscCloseStack"
 import { useLatestValue } from "../../hooks/useLatestValue"
-import { preventDefaultHandler, toCssVariables } from "../../lib/helpers"
+import { preventDefaultHandler, popupWidthVariables, toCssVariables } from "../../lib/helpers"
 import { Check, Info, Search } from "../Icon"
 import { Input } from "../Input"
 import { SelectControl, type SelectControlProps } from "../SelectControl"
@@ -288,7 +288,7 @@ type SelectContextValue<T extends Option> = (
   align: PopoverAlign
   alignOffset: number
   avoidCollisions: boolean
-  listWidth?: number | "auto" // Default when not passed is to match the width of the trigger
+  listWidth?: number | "auto" // Default fits the options and the trigger.
   listMinWidth: number | "auto"
   listMaxWidth?: number | "auto"
   // References
@@ -366,8 +366,7 @@ export const Select = <T extends Option>(props: SelectProps<T>) => {
   // Align default is dynamic, based on `block`
   const align = props.align ?? (block ? "center" : "start")
   const alignOffset = props.alignOffset ?? (align === "center" ? 0 : -5)
-  // Default to "auto" for block selects and 300 for inline selects.
-  const listMinWidth = props.listMinWidth ?? (block ? "auto" : 300)
+  const listMinWidth = props.listMinWidth ?? "auto"
 
   // Create stable, mutable references to avoid memoization requirements from consumers
   const onSelectRef = useLatestValue((selectedOption: T, removeOption?: boolean) => {
@@ -735,16 +734,14 @@ const CustomSelect = () => {
               align={align}
               alignOffset={alignOffset}
               avoidCollisions={avoidCollisions}
-              collisionPadding={{ bottom: 30, top: 30 }}
+              collisionPadding={{ bottom: 30, top: 30, left: 12, right: 12 }}
               // Prevent Radix auto focus so we can handle our own from within <CustomSelectMenu />
               onOpenAutoFocus={preventDefaultHandler}
               // Closing a menu must not reselect its trigger.
               onCloseAutoFocus={preventDefaultHandler}
               onEscapeKeyDown={preventDefaultHandler}
               style={toCssVariables({
-                "select-list-width": listWidth,
-                "select-list-min-width": listMinWidth,
-                "select-list-max-width": listMaxWidth,
+                ...popupWidthVariables({width:listWidth,minWidth:listMinWidth,maxWidth:listMaxWidth}),
               })}
             >
               <CustomSelectMenu onOpenChange={handleOpenChange} />
