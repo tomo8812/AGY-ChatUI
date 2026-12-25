@@ -15,8 +15,11 @@ async function login(page:Page,origin:string,chatId:string,username:string,theme
 }
 async function showSidebar(page:Page){
   const sidebar=page.locator('#main-sidebar');
-  const trigger=page.getByRole('button',{name:'メニューを開く',exact:true});
-  if(await trigger.isVisible()&&!(await sidebar.evaluate(el=>el.classList.contains('open'))))await trigger.click();
+  // The login page already uses the light theme, before the authenticated shell mounts.
+  await expect(sidebar).toBeAttached();
+  const closed=await sidebar.evaluate(el=>({mobile:el.hasAttribute('inert'),desktop:el.hasAttribute('hidden')}));
+  if(closed.mobile)await page.getByRole('button',{name:'メニューを開く',exact:true}).click();
+  else if(closed.desktop)await page.getByRole('button',{name:'サイドバーを開く',exact:true}).click();
   await expect(sidebar.getByRole('button',{name:'履歴を検索',exact:true})).toBeVisible();
   return sidebar;
 }
