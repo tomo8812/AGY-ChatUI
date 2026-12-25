@@ -65,6 +65,15 @@ async function touchSequence(surface:Locator, events:Array<{type:string,halfSpan
 
 test('portrait and landscape images fit centrally at 100% and share the chat composer without losing its draft',async({page},testInfo)=>{
   test.setTimeout(120_000);
+  // Deliberately extend the real footer layout tween: visibility is reached
+  // before its size settles. This reproduces the CI race on fast machines.
+  await page.addInitScript(()=>{
+    const animate=Element.prototype.animate;
+    Element.prototype.animate=function(frames,options){
+      if(this.matches('.workspace-status'))options={...(typeof options==='object'?options:{}),duration:1200};
+      return animate.call(this,frames,options);
+    };
+  });
   const server=await createTestServer({installDocRuntime:'off'});
   try{
     const username='image_viewer_fit',{client,userId}=await registerAndSeedAgy(server,username);
@@ -155,14 +164,63 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
         await tap();await expect(dock).toBeHidden();await expect(viewer.locator(".workspace-status")).toBeHidden();await expect(header).toBeVisible();
         await assertCenteredFit(viewer);
         await tap();await expect(dock).toBeVisible();await expect(viewer.locator(".workspace-status")).toBeVisible();await assertCenteredFit(viewer);
+        // Input owns the actual viewport even while the footer returns.
+        // Cancel must resume that very animation, not strand it.
+        const status=viewer.locator('.workspace-status');
+        const running=()=>status.evaluate(el=>el.getAnimations().some(a=>a.playState==='running'));
+        expect(await running()).toBe(true);
+        await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:56}]);
+        await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
+        await expect.poll(()=>status.evaluate(el=>el.getAnimations().some(a=>a.playState==='paused'))).toBe(true);
+        const stableDimensions=await surface.evaluate(async el=>{
+          const samples:Array<[number,number]>=[];
+          for(let i=0;i<4;i++){
+            await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+            samples.push([el.clientWidth,el.clientHeight]);
+          }
+          return samples.every(s=>s[0]===samples[0][0]&&s[1]===samples[0][1]);
+        });
+        expect(stableDimensions).toBe(true);
+        await touchSequence(surface,[{type:'touchcancel'}]);
+        await expect.poll(()=>status.evaluate(el=>el.getAnimations().every(a=>a.playState!=='paused'))).toBe(true);
+        await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+        await expect.poll(()=>status.evaluate(el=>el.getAnimations().length)).toBe(0);
+        await assertCenteredFit(viewer);
+        // The new boundary permits a 70% or 66% release to recover.
+        for(const ratio of [.7,.66]){
+          await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:80*ratio}]);
+          await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
+          await expect.poll(async()=>Math.round((await card.boundingBox())!.width/initial.width*100)).toBe(Math.round(ratio*100));
+          await touchSequence(surface,[{type:'touchend'}]);
+          await expect(viewer).toBeVisible();
+          await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+          await assertCenteredFit(viewer);
+        }
+        // Both inclusive 65% and just below it close. Reopen using the
+        // original file link between threshold checks.
+        for(const ratio of [.65,.64]){
+          await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:80*ratio},{type:'touchend'}]);
+          await expect(viewer).toHaveCount(0);
+          await page.locator('.workspace-file-link').filter({hasText:f.name}).click();
+          await expect(image).toBeVisible();
+          await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+          await assertCenteredFit(viewer);
+        }
+        // Repeat the original CI flow: the deep pinch begins while the
+        // actual restoration tween is still running, not after a sleep.
+        await tap();await expect(dock).toBeHidden();await expect(status).toBeHidden();
+        await tap();await expect(dock).toBeVisible();await expect(status).toBeVisible();
+        expect(await running()).toBe(true);
         // Deep pinch closes through the native modal's guarded animated path.
         await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:40}]);
         await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
+        await expect.poll(()=>status.evaluate(el=>el.getAnimations().some(a=>a.playState==='paused'))).toBe(true);
         const exitFrames=await surface.evaluate(target=>new Promise<number[]>(resolve=>{
           const dialog=target.closest('dialog')!,card=dialog.querySelector<HTMLElement>(':scope > .modal-card')!;
           const values=[Number(getComputedStyle(card).opacity)];
           const release=new Event('touchend',{bubbles:true,cancelable:true});Object.defineProperty(release,'touches',{value:[]});target.dispatchEvent(release);
-          const loop=()=>{if(!dialog.isConnected){resolve(values);return}values.push(Number(getComputedStyle(card).opacity));requestAnimationFrame(loop);};requestAnimationFrame(loop);
+          const started=performance.now();
+          const loop=()=>{if(!dialog.isConnected||performance.now()-started>2000){resolve(values);return}values.push(Number(getComputedStyle(card).opacity));requestAnimationFrame(loop);};requestAnimationFrame(loop);
         }));
         expect(exitFrames.some(v=>v<.9&&v>.05),JSON.stringify(exitFrames)).toBe(true);
         expect(exitFrames.at(-1)!).toBeLessThan(.15);

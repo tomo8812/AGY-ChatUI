@@ -1,5 +1,37 @@
 import {useLayoutEffect,useRef,type RefObject} from 'react';
 
+// Only the measured, flow-affecting presence animations are registered.
+// A direct file gesture owns the viewport dimensions until its commit.
+const layoutMotions=new WeakMap<HTMLDialogElement,Set<Animation>>();
+const gestureHolds=new WeakMap<HTMLDialogElement,number>();
+function pauseAnimation(a:Animation){
+  if(a.playState!=='running'&&!a.pending)return;
+  const time=a.currentTime;
+  a.pause();
+  if(time!==null)a.currentTime=time;
+}
+function registerLayoutMotion(el:HTMLElement,a:Animation){
+  const dialog=el.closest('dialog');if(!dialog)return;
+  let set=layoutMotions.get(dialog);
+  if(!set){set=new Set();layoutMotions.set(dialog,set);}
+  set.add(a);
+  if(gestureHolds.get(dialog))pauseAnimation(a);
+  a.finished.then(()=>set!.delete(a),()=>set!.delete(a));
+}
+export function holdViewerLayoutMotion(dialog:HTMLDialogElement){
+  const count=gestureHolds.get(dialog)??0;
+  gestureHolds.set(dialog,count+1);
+  if(!count)layoutMotions.get(dialog)?.forEach(pauseAnimation);
+  let released=false;
+  return ()=>{
+    if(released)return;released=true;
+    const remaining=(gestureHolds.get(dialog)??1)-1;
+    if(remaining>0){gestureHolds.set(dialog,remaining);return}
+    gestureHolds.delete(dialog);
+    layoutMotions.get(dialog)?.forEach(a=>{if(a.playState==='paused'&&dialog.isConnected)a.play();});
+  };
+}
+
 /** Keep one real surface until its exit finishes. Rapid reversal starts at
  * the painted pose; a closing surface immediately leaves the focus order. */
 export function useMotionVisibility<T extends HTMLElement>(
@@ -39,6 +71,7 @@ export function useMotionVisibility<T extends HTMLElement>(
     if(first&&visible&&!onHidden){return;}
     const a=el.animate([fromHidden?closed:painted,visible?opened:closed],{duration:200,easing:'cubic-bezier(.2,.8,.2,1)',fill:'both'});
     animation.current=a;
+    if(collapse)registerLayoutMotion(el,a);
     a.finished.then(()=>{
       if(animation.current!==a)return;
       el.hidden=!visible;

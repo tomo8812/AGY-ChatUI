@@ -1,5 +1,5 @@
 import { ShellButton } from '../../mobile/MobileShell';
-import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type * as PdfJsTypes from 'pdfjs-dist';
 import {PdfNavigationPanel} from './PdfNavigationPanel';
 import {PreviewUnavailableFallback,SpatialPinOverlay,buildPinMarkPresentation,type NormalizedArea} from '../pin';
@@ -282,6 +282,7 @@ export const PdfCanvasViewer: React.FC<{
   onSelectLocation?:(location:PdfLocation,readPage:()=>Promise<string>)=>void;
 }> = React.memo(({ fallback, url, downloadUrl, filename, documentKey = url, onSelectPage, enhancedNavigation=false, selectionMode, onSelectLocation, jumpLocation, selectedLocation }) => {
   const [navigation,setNavigation]=useState(false);
+  const navigationId=useId();
   const [navigationRetained,setNavigationRetained]=useState(false);
   useLayoutEffect(()=>{if(navigation)setNavigationRetained(true)},[navigation]);
   const [navTab,setNavTab]=useState<'pages'|'outline'|'search'|'text'>('pages');
@@ -1187,12 +1188,12 @@ export const PdfCanvasViewer: React.FC<{
           >
             次 <ChevronIcon size={14} dir="right" />
           </ShellButton>
-          {enhancedNavigation&&<ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} onClick={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(v=>!v);}}>ナビゲーション</ShellButton>}
+          {enhancedNavigation&&<ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} aria-controls={navigation||navigationRetained?navigationId:undefined} onClick={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(v=>!v);}}>ナビゲーション</ShellButton>}
           {onSelectPage && <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" disabled={!numPages}
             onClick={() => onSelectPage(pageNumRef.current - 1, numPages, ()=>readPageIdentity(pageNumRef.current-1))}>ページを対象にする</ShellButton>}
         </div>
       </div>
-      {enhancedNavigation&&(navigation||navigationRetained)&&pdfDoc&&<PdfNavigationPanel visible={navigation} onHidden={()=>setNavigationRetained(false)} doc={pdfDoc} page={pageNum} tab={navTab} onTabChange={setNavTab} query={navSearchQuery} onQueryChange={setNavSearchQuery} searchCommitted={navSearchCommitted} onSearchCommittedChange={setNavSearchCommitted} onJump={scrollToPage} onClose={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(false);}}/>}
+      {enhancedNavigation&&(navigation||navigationRetained)&&pdfDoc&&<PdfNavigationPanel id={navigationId} visible={navigation} onHidden={()=>setNavigationRetained(false)} doc={pdfDoc} page={pageNum} tab={navTab} onTabChange={setNavTab} query={navSearchQuery} onQueryChange={setNavSearchQuery} searchCommitted={navSearchCommitted} onSearchCommittedChange={setNavSearchCommitted} onJump={scrollToPage}/>}
       {pageRenderErrorCount > 0 && (
         <div className="warn-banner pdf-render-error-banner" role="status">
           <span>一部ページの描画に失敗しました（他のページは閲覧を継続できます）。</span>

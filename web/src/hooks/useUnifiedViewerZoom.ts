@@ -70,6 +70,10 @@ export interface UseUnifiedViewerZoomResult {
   ) => void;
 }
 
+// Release at or below this outer-card scale dismisses the viewer.
+// Allow a slightly deeper shrink before dismissal; file zoom's fit is unchanged.
+const VIEWER_DISMISS_SCALE=.65;
+
 interface ActiveGestureState<TAnchor = unknown> {
   kind: 'wheel' | 'touch' | 'safari' | 'iframe';
   pinchStartDistance: number;
@@ -85,6 +89,7 @@ interface ActiveGestureState<TAnchor = unknown> {
   startStageRect: DOMRect;
   startViewportWidth:number;
   startViewportHeight:number;
+  startClientWidth:number;startClientHeight:number;
   startAnchorWidth: number;
   startAnchorHeight: number;
   startPointerX: number;
@@ -158,6 +163,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
   const pendingAnchorRef = useRef<PendingFocalAnchor<TAnchor> | null>(null);
   const gestureRef = useRef<ActiveGestureState<TAnchor> | null>(null);
   const gestureActiveFlagRef = useRef(false);
+  const releaseLayoutMotionRef=useRef<(()=>void)|null>(null);
   const rafIdRef = useRef<number | null>(null);
   const wheelCommitTimerRef = useRef<number | null>(null);
   const spacePressedRef = useRef(false);
@@ -216,6 +222,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
   }, []);
 
   const notifyGestureEndedIfActive = useCallback(() => {
+    const release=releaseLayoutMotionRef.current;releaseLayoutMotionRef.current=null;release?.();
     if (gestureActiveFlagRef.current) {
       gestureActiveFlagRef.current = false;
       latestRef.current.onGestureEnd?.();
@@ -238,17 +245,14 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
   // Cancel any in-flight gesture if the scroll container resizes mid-gesture
   useEffect(() => {
     if (!scrollEl || typeof ResizeObserver === 'undefined') return;
-    let lastW = Math.round(scrollEl.clientWidth);
-    let lastH = Math.round(scrollEl.clientHeight);
     const ro = new ResizeObserver(() => {
       const nextW = Math.round(scrollEl.clientWidth);
       const nextH = Math.round(scrollEl.clientHeight);
-      if (Math.abs(nextW - lastW) > 1 || Math.abs(nextH - lastH) > 1) {
-        lastW = nextW;
-        lastH = nextH;
-        if (gestureRef.current) {
-          cancelActiveGesture();
-        }
+      const active=gestureRef.current;
+      // A resize notification may have been queued before direct input.
+      // The actual viewport at gesture start is the cancellation baseline.
+      if(active&&(Math.abs(nextW-active.startClientWidth)>1||Math.abs(nextH-active.startClientHeight)>1)){
+        cancelActiveGesture();
       }
     });
     ro.observe(scrollEl);
@@ -328,8 +332,13 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
         onGestureStart: notifyStart,presentation:viewer,
       } = latestRef.current;
       if (!sc || !st) return null;
+      const releaseLayout=viewer?.holdLayout();
       const basis=kind==='iframe'?undefined:viewer?.begin(kind==='touch'||kind==='safari');
-      if(viewer&&kind!=='iframe'&&!basis)return null;
+      if(viewer&&kind!=='iframe'&&!basis){releaseLayout?.();return null;}
+      // A new direct gesture can arrive before React flushes the prior
+      // scale commit. Acquire first, then release the outgoing hold.
+      releaseLayoutMotionRef.current?.();
+      releaseLayoutMotionRef.current=releaseLayout??null;
 
       if (!gestureActiveFlagRef.current) {
         gestureActiveFlagRef.current = true;
@@ -372,6 +381,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
         presentationActive:(basis?.scale??1)<1,
         startClientX:clientX,startClientY:clientY,curClientX:clientX,curClientY:clientY,
         startStageRect:stRect,startViewportWidth:scRect.width,startViewportHeight:scRect.height,
+        startClientWidth:sc.clientWidth,startClientHeight:sc.clientHeight,
         baseScale: curScale,
         liveScale: curScale,
         scrollRectLeft: scRect.left,
@@ -461,7 +471,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
         if(Math.abs(finalScale-curCommitted)>=.0005)commit(finalScale);
         else pendingAnchorRef.current=null;
         notifyGestureEndedIfActive();
-        if(g.presentationScale<=.73)viewer.dismiss();
+        if(g.presentationScale<=VIEWER_DISMISS_SCALE)viewer.dismiss();
         else viewer.recover();
         return;
       }

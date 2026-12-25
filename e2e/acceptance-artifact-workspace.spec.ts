@@ -597,7 +597,7 @@ test('HTML viewport zoom has no recursive layout growth; SVG fit shares the full
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`PDF toolbar paints its labels and remains interactive (${theme})`, async ({page}) => {
+  test(`PDF toolbar paints its labels and remains interactive (${theme})`, async ({page},testInfo) => {
     const app = await setup([['viewer.pdf', buildSyntheticPdf([{width:600,height:800},{width:600,height:800}])]]);
     try {
       await app.api.request('PATCH','/api/preferences',{theme,hapticFeedback:true,notifyOnResponse:false});
@@ -616,7 +616,66 @@ for (const theme of ['light', 'dark'] as const) {
       }
       await navigation.click();
       await expect(navigation).toHaveAttribute('aria-expanded','true');
+      const panel=viewer.locator('.pdf-navigation-panel');
+      await expect(panel).toBeVisible();
+      await expect(navigation).toHaveAttribute('aria-controls',await panel.getAttribute('id')||'missing');
+      await expect.poll(()=>panel.evaluate(el=>el.getAnimations().length)).toBe(0);
+      const tabs=panel.getByRole('radiogroup',{name:'PDF表示切替'});
+      await expect(tabs).toBeVisible();
+      const boxes=await tabs.locator('[data-state]').evaluateAll(elements=>elements.map(el=>{
+        const r=el.getBoundingClientRect();return {y:r.y,width:r.width};
+      }));
+      expect(boxes).toHaveLength(4);
+      expect(Math.max(...boxes.map(x=>x.y))-Math.min(...boxes.map(x=>x.y))).toBeLessThanOrEqual(1);
+      expect(Math.max(...boxes.map(x=>x.width))-Math.min(...boxes.map(x=>x.width))).toBeLessThanOrEqual(2);
+      await expect(tabs.locator('[data-state="on"]')).toHaveCount(1);
+      const segmentPaint=await tabs.evaluate(el=>{
+        const buttons=Array.from(el.querySelectorAll('button'));
+        const thumb=el.querySelector('[class*="SegmentedControlThumb"]') as HTMLElement;
+        const selected=el.querySelector('[data-state="on"]') as HTMLElement;
+        const selectedBox=selected.getBoundingClientRect(),thumbBox=thumb.getBoundingClientRect();
+        return {borders:buttons.map(button=>getComputedStyle(button).borderTopWidth),
+          fill:getComputedStyle(thumb).backgroundColor,surface:getComputedStyle(el).backgroundColor,
+          leftError:Math.abs(thumbBox.left-selectedBox.left),widthError:Math.abs(thumbBox.width-selectedBox.width)};
+      });
+      expect(segmentPaint.borders).toEqual(['0px','0px','0px','0px']);
+      expect(segmentPaint.fill).not.toBe('rgba(0, 0, 0, 0)');
+      expect(segmentPaint.fill).not.toBe(segmentPaint.surface);
+      expect(segmentPaint.leftError).toBeLessThanOrEqual(2);
+      expect(segmentPaint.widthError).toBeLessThanOrEqual(2);
+      await expect(panel.getByRole('button',{name:'閉じる',exact:true})).toHaveCount(0);
+      await panel.screenshot({path:testInfo.outputPath('pdf-navigation.png')});
+      const jump=panel.getByRole('spinbutton',{name:'移動先ページ'});
+      const move=panel.getByRole('button',{name:'移動',exact:true});
+      await jump.fill('3');await expect(move).toBeDisabled();
+      await jump.fill('2');await move.click();
+      await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+      await tabs.getByRole('radio',{name:'目次',exact:true}).click();
+      await expect(jump).toHaveCount(0);
+      await expect(panel.getByText('目次はありません。')).toBeVisible();
+      await tabs.getByRole('radio',{name:'検索',exact:true}).click();
+      await expect(jump).toHaveCount(0);
+      await panel.getByRole('searchbox',{name:'PDF全文検索'}).fill('Page');
+      await panel.getByRole('button',{name:'検索実行',exact:true}).click();
+      await expect(panel.getByRole('status')).toContainText('2 件');
+      await panel.getByRole('button',{name:/ページ 1/}).click();
+      await expect(viewer.locator('.pdf-page-indicator')).toHaveText('1 / 2');
+      await tabs.getByRole('radio',{name:'本文',exact:true}).click();
+      await expect(jump).toHaveCount(0);
+      await expect(panel.getByRole('textbox',{name:'ページ本文'})).toHaveValue(/Page 1/);
+      await tabs.getByRole('radio',{name:'ページ',exact:true}).click();
+      await expect(jump).toBeVisible();
+      await jump.fill('2');await jump.press('Enter');
+      await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+      await panel.getByRole('button',{name:'ページ 1',exact:true}).click();
+      await expect(viewer.locator('.pdf-page-indicator')).toHaveText('1 / 2');
       await navigation.click();
+      await expect(panel).toHaveCount(0);
+      const pin=viewer.getByRole('button',{name:'位置指定',exact:true});
+      await pin.click();
+      await expect(viewer.getByRole('group',{name:'PDF の対象指定'})).toBeVisible();
+      await viewer.getByRole('button',{name:'指定を終了',exact:true}).click();
+      await expect(viewer.getByRole('group',{name:'PDF の対象指定'})).toHaveCount(0);
       await viewer.getByRole('button',{name:'次',exact:true}).click();
       await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
       await viewer.getByRole('button',{name:'前',exact:true}).click();

@@ -194,7 +194,7 @@ export function Choice({
     </div>
   );
 }
-export function Tabs({ children, className, rounded, strong, ...props }) {
+export function Tabs({ children, className, rounded, strong, size = "lg", ...props }) {
   const items = Children.toArray(children).filter(React.isValidElement);
   const index = items.findIndex(
     ({ props: p }) => p.active || p["aria-selected"] || p["aria-pressed"],
@@ -202,7 +202,7 @@ export function Tabs({ children, className, rounded, strong, ...props }) {
   return (
     <SegmentedControl
       {...props}
-      size="lg"
+      size={size}
       className={
         "chat-segments " +
         (className === "project-hub-tabs" ? "chat-project-tabs" : "")

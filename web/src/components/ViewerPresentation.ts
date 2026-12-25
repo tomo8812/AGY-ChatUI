@@ -1,9 +1,12 @@
 import {createContext,useContext,useMemo,useRef,useLayoutEffect,type RefObject} from 'react';
 
+import {holdViewerLayoutMotion} from '../hooks/useMotionVisibility';
+
 type Point={x:number;y:number};
 interface PresentationBasis {scale:number;point:(p:Point)=>Point;rect:(r:DOMRect)=>DOMRect}
 interface ViewerPresentation {
   begin:(pinch:boolean)=>PresentationBasis|null;
+  holdLayout:()=>()=>void;
   toScreen:(p:Point)=>{point:Point;scale:number};
   update: (ratio:number,start:Point,current:Point)=>void;
   recover: (animated?:boolean)=>void;
@@ -32,6 +35,7 @@ export function useViewerDialogPresentation({dialog,enabled,beforeClose,onClose}
   const alive=useRef(false);
 
   const controller=useMemo(()=>{
+    const holdLayout=()=>dialog.current?holdViewerLayoutMotion(dialog.current):()=>{};
     const sheet=()=>dialog.current?.querySelector<HTMLElement>(':scope > .modal-card');
     const reduced=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const stop=()=>{animation.current?.cancel();animation.current=null};
@@ -227,7 +231,7 @@ export function useViewerDialogPresentation({dialog,enabled,beforeClose,onClose}
       card.style.setProperty('--viewer-corner-radius',`${v.initialRadius+(radius-v.initialRadius)*progress}px`);
       dim(v.initialDim+(.3+.7*scale-v.initialDim)*progress);
     };
-    return {begin,toScreen,toLayout,update,recover,dismiss,mount:()=>{alive.current=true;closing.current=false;settle('open')},unmount:()=>{alive.current=false;stop();clear();active.current=null;closing.current=false}};
+    return {begin,holdLayout,toScreen,toLayout,update,recover,dismiss,mount:()=>{alive.current=true;closing.current=false;settle('open')},unmount:()=>{alive.current=false;stop();clear();active.current=null;closing.current=false}};
   },[dialog]);
 
   useLayoutEffect(()=>{
