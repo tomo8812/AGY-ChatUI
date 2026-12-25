@@ -706,8 +706,8 @@ test('PDF navigation keeps the real reading position throughout layout motion', 
       await expect.poll(async()=>Math.abs((await read(num)).ratio-ratio)).toBeLessThanOrEqual(.02);
     };
     const transitions=[];
-    const toggleTrace=async(num:number,atBottom=false)=>{
-      const data=await viewer.evaluate(async(root,n)=>{
+    const toggleTrace=async(num:number,atBottom=false,stallMs=0)=>{
+      const data=await viewer.evaluate(async(root,{n,stallMs})=>{
         const sc=root.querySelector<HTMLElement>('.pdf-canvas-scroll')!,slot=sc.querySelector<HTMLElement>('.pdf-page-slot[data-page-number="'+n+'"]')!;
         const button=Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.trim()==='ナビゲーション')!;
         const sample=()=>{
@@ -719,6 +719,16 @@ test('PDF navigation keeps the real reading position throughout layout motion', 
             animating:!!p?.getAnimations().some(a=>a.playState==='running'||a.pending)};
         };
         const before=sample();button.click();
+        if(stallMs){
+          // Wait for the real flow animation to exist, then simulate a slow
+          // frame without altering animation state, time, or rendering.
+          const ready=performance.now();
+          while(!root.querySelector('.pdf-navigation-panel')?.getAnimations().length&&performance.now()-ready<1000)
+            await new Promise<void>(r=>requestAnimationFrame(()=>r()));
+          if(!root.querySelector('.pdf-navigation-panel')?.getAnimations().length)throw Error('Layout motion did not start');
+          const stallStart=performance.now();
+          while(performance.now()-stallStart<stallMs){/* simulate renderer pressure */}
+        }
         const frames=[];let stable=0;
         const started=performance.now();
         while(performance.now()-started<1800&&stable<3){
@@ -728,7 +738,7 @@ test('PDF navigation keeps the real reading position throughout layout motion', 
           frames.push(curr);
         }
         return {before,frames,after:sample()};
-      },num);
+      },{n:num,stallMs});
       transitions.push({num,...data});
       expect(data.after.indicator).toBe(num+' / 6');
       const delta=Math.max(...data.frames.map(f=>Math.abs(f.ratio-data.before.ratio)));
@@ -755,7 +765,7 @@ test('PDF navigation keeps the real reading position throughout layout motion', 
     for(const num of [1,3]){
       await position(num,.25);
       const before=await read(num);
-      await toggleTrace(num);await toggleTrace(num);
+      await toggleTrace(num,false,num===3?260:0);await toggleTrace(num);
       const after=await read(num);
       expect(Math.abs(after.top-before.top)).toBeLessThanOrEqual(2);
       expect(Math.abs(after.height-before.height)).toBeLessThanOrEqual(2);
@@ -798,6 +808,71 @@ test('PDF navigation keeps the real reading position throughout layout motion', 
     await expect(indicator).toHaveText('6 / 6');
     await toggleTrace(6,true);await toggleTrace(6,true);
     await testInfo.attach('pdf-reading-position' ,{body:JSON.stringify(transitions),contentType:'application/json'});
+  }finally{await app.cleanup();}
+});
+
+test('PDF navigation paced collapse yields to pinch and respects immediate motion completion',async({page})=>{
+  const app=await setup([['motion.pdf',buildSyntheticPdf([{width:600,height:1200},{width:600,height:1200}])]]);
+  try{
+    await enter(page,app.baseUrl,true);
+    const viewer=await open(page,'motion.pdf');
+    const surface=viewer.locator('.pdf-canvas-scroll'),panel=viewer.locator('.pdf-navigation-panel');
+    const nav=viewer.getByRole('button',{name:'ナビゲーション',exact:true});
+    await expect(viewer.locator('.pdf-page-indicator')).toHaveText('1 / 2');
+    await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+    const held=await surface.evaluate(async(target)=>{
+      const root=target.closest('dialog')!;
+      const button=Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.trim()==='ナビゲーション')!;
+      const frame=()=>new Promise<void>(r=>requestAnimationFrame(()=>r()));
+      button.click();
+      const began=performance.now();
+      let panel=root.querySelector<HTMLElement>('.pdf-navigation-panel');
+      while(!panel?.getAnimations().length&&performance.now()-began<1200){await frame();panel=root.querySelector<HTMLElement>('.pdf-navigation-panel');}
+      const a=panel?.getAnimations()[0];
+      if(!panel||!a)throw Error('Expected real open navigation motion');
+      const r=target.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;
+      const gesture=(type:string,half:number)=>{
+        const event=new Event(type,{bubbles:true,cancelable:true});
+        Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[
+          {identifier:1,target,clientX:cx-half,clientY:cy},
+          {identifier:2,target,clientX:cx+half,clientY:cy}
+        ]});
+        target.dispatchEvent(event);
+      };
+      gesture('touchstart',80);gesture('touchmove',96);
+      await frame();
+      const paused=a.playState, before=panel.getBoundingClientRect().height;
+      const samples=[];
+      for(let i=0;i<3;i++){await frame();samples.push(panel.getBoundingClientRect().height);}
+      const pausedTime=a.currentTime;
+      gesture('touchend',0);
+      await frame();
+      return {paused,before,samples,pausedTime,resumed:a.playState};
+    });
+    expect(held.paused).toBe('paused');
+    expect(held.samples.every(height=>Math.abs(height-held.before)<=1)).toBe(true);
+    expect(held.resumed).not.toBe('paused');
+    await expect.poll(()=>panel.evaluate(el=>el.getAnimations().length)).toBe(0);
+    await expect(surface).not.toHaveAttribute('data-zoom-interacting','true');
+    // The document visibility event is simulated in the headless browser;
+    // it must complete the actual in-flight motion without seeking it.
+    await viewer.evaluate(async(root)=>{
+      const button=Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.trim()==='ナビゲーション')!;
+      button.click();
+      const start=performance.now();
+      while(!root.querySelector('.pdf-navigation-panel')?.getAnimations().length&&performance.now()-start<1000)
+        await new Promise<void>(r=>requestAnimationFrame(()=>r()));
+      if(!root.querySelector('.pdf-navigation-panel')?.getAnimations().length)throw Error('Expected real close navigation motion');
+      const previous=Object.getOwnPropertyDescriptor(document,'hidden');
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      try{document.dispatchEvent(new Event('visibilitychange'));}
+      finally{if(previous)Object.defineProperty(document,'hidden',previous);else Reflect.deleteProperty(document,'hidden');}
+    });
+    await expect(panel).toHaveCount(0);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await nav.click();await expect(panel).toBeVisible();
+    await expect.poll(()=>panel.evaluate(el=>el.getAnimations().length)).toBe(0);
+    await nav.click();await expect(panel).toHaveCount(0);
   }finally{await app.cleanup();}
 });
 

@@ -36,7 +36,7 @@ export function PdfNavigationPanel({
   const numbers=Array.from({length:Math.min(5,doc.numPages)},(_,i)=>first+i);
   const panel=useRef<HTMLElement>(null);
   const strip=useRef<HTMLDivElement>(null);
-  useMotionVisibility(panel,visible,true,onHidden,onSettled);
+  useMotionVisibility(panel,visible,true,onHidden,onSettled,true);
   useEffect(()=>{
     const el=strip.current,selected=el?.querySelector('[aria-pressed="true"]');
     if(!el||!selected)return;

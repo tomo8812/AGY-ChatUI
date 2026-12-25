@@ -35,10 +35,16 @@ export function holdViewerLayoutMotion(dialog:HTMLDialogElement){
 /** Keep one real surface until its exit finishes. Rapid reversal starts at
  * the painted pose; a closing surface immediately leaves the focus order. */
 export function useMotionVisibility<T extends HTMLElement>(
-  ref:RefObject<T|null>, visible:boolean, collapse=false, onHidden?:()=>void, onSettled?:()=>void,
+  ref:RefObject<T|null>, visible:boolean, collapse=false, onHidden?:()=>void, onSettled?:()=>void, paceFrames=false,
 ){
   const previous=useRef<{el:T;visible:boolean;collapse:boolean}|null>(null);
   const animation=useRef<Animation|null>(null);
+  const frameRequest=useRef<number|null>(null);
+  const finishMotion=useRef<(()=>void)|null>(null);
+  const cancelMotion=()=>{
+    if(frameRequest.current!==null){cancelAnimationFrame(frameRequest.current);frameRequest.current=null;}
+    animation.current?.cancel();animation.current=null;finishMotion.current=null;
+  };
   const hiddenCallback=useRef(onHidden);hiddenCallback.current=onHidden;
   const settledCallback=useRef(onSettled);settledCallback.current=onSettled;
   useLayoutEffect(()=>{
@@ -47,7 +53,7 @@ export function useMotionVisibility<T extends HTMLElement>(
     if(!first&&prior.visible===visible&&prior.collapse===collapse)return;
     previous.current={el,visible,collapse};
     if(!el.animate||matchMedia('(prefers-reduced-motion: reduce)').matches){
-      animation.current?.cancel();animation.current=null;
+      cancelMotion();
       el.hidden=!visible;el.inert=!visible;
       if(!visible)hiddenCallback.current?.();
       settledCallback.current?.();
@@ -63,7 +69,7 @@ export function useMotionVisibility<T extends HTMLElement>(
       return collapse?Object.fromEntries([['opacity',css.opacity],...sizeKeys.map(k=>[k,k==='flexBasis'?css.width:css[k]])]):{opacity:css.opacity,transform:css.transform};
     };
     const painted=frame();
-    animation.current?.cancel();animation.current=null;
+    cancelMotion();
     el.hidden=false;el.inert=!visible;
     const natural=frame();
     const opened=collapse?{...natural,opacity:1,overflow:'hidden'}:{opacity:1,transform:'translateY(0)'};
@@ -73,19 +79,59 @@ export function useMotionVisibility<T extends HTMLElement>(
     if(first&&visible&&!onHidden){settledCallback.current?.();return;}
     const a=el.animate([fromHidden?closed:painted,visible?opened:closed],{duration:200,easing:'cubic-bezier(.2,.8,.2,1)',fill:'both'});
     animation.current=a;
+    if(paceFrames){
+      // For expensive layout surfaces the document clock can advance an
+      // entire WAAPI animation between two rendered frames. Keep the same
+      // effect and play/pause ownership, but advance its time from the
+      // rendered-frame clock so an expensive PDF render cannot skip all
+      // intermediate layout poses.
+      a.playbackRate=0;
+      a.currentTime=0;
+    }
     if(collapse)registerLayoutMotion(el,a);
-    a.finished.then(()=>{
+    const complete=()=>{
       if(animation.current!==a)return;
       el.hidden=!visible;
-      a.cancel();animation.current=null;
+      cancelMotion();
       if(!visible)hiddenCallback.current?.();
       settledCallback.current?.();
-    }).catch(()=>{});
+    };
+    if(!paceFrames){
+      finishMotion.current=()=>a.finish();
+      a.finished.then(complete).catch(()=>{});
+      return;
+    }
+    // Direct completion preserves the exact native end pose. Some WebKit
+    // builds momentarily reset it when changing playbackRate and finishing.
+    finishMotion.current=complete;
+    let last=performance.now(),elapsed=0,activeTime=0,paintedFrames=0;
+    let wasRunning=true,terminal=false;
+    const tick=(now:number)=>{
+      frameRequest.current=null;
+      if(animation.current!==a)return;
+      const running=a.playState==='running'&&!a.pending;
+      const dt=running&&wasRunning?Math.max(0,now-last):0;
+      wasRunning=running;last=now;
+      if(running){
+        if(terminal){complete();return;}
+        activeTime+=dt;
+        if(dt>0){
+          elapsed+=Math.min(48,dt);paintedFrames++;
+          const duration=Number(a.effect?.getComputedTiming().endTime)||200;
+          if(paintedFrames>=4&&activeTime>520)elapsed=duration;
+          terminal=elapsed>=duration;
+          a.currentTime=Math.min(duration,elapsed);
+        }
+      }
+      frameRequest.current=requestAnimationFrame(tick);
+    };
+    if(document.hidden)complete();
+    else frameRequest.current=requestAnimationFrame(tick);
   });
   useLayoutEffect(()=>{
     const media=matchMedia('(prefers-reduced-motion: reduce)');
-    const finish=()=>{if(media.matches||document.hidden)animation.current?.finish()};
+    const finish=()=>{if(media.matches||document.hidden)finishMotion.current?.()};
     media.addEventListener('change',finish);document.addEventListener('visibilitychange',finish);
-    return ()=>{media.removeEventListener('change',finish);document.removeEventListener('visibilitychange',finish);animation.current?.cancel();animation.current=null;previous.current=null};
+    return ()=>{media.removeEventListener('change',finish);document.removeEventListener('visibilitychange',finish);cancelMotion();previous.current=null};
   },[]);
 }
