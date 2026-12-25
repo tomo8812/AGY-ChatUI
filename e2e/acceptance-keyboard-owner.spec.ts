@@ -42,6 +42,11 @@ async function seed(page:Page,largeCatalog=false){
       contentText:'[keyboard.pdf](keyboard.pdf)\n\n'+source,thoughtsText:'',toolCalls:[],attachments:[],artifactIds:[artifact.id],
       status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now,
     });
+    if(largeCatalog)app.ctx.db.createMessage({
+      id:'keyboard-map-answer',chatId,userId,clientMessageId:null,role:'assistant',
+      contentText:'<map><map-marker label="North" lat="35.71" lng="139.77"/></map>',thoughtsText:'',toolCalls:[],attachments:[],artifactIds:[],
+      status:'completed',runId:null,errorMessage:null,createdAt:now+1,updatedAt:now+1,
+    });
     await page.goto(app.baseUrl+'/?chatId='+chatId);
     await page.getByLabel('ユーザー名').fill('keyboard_actor');
     await page.getByLabel('パスワード').fill('password123');
@@ -271,5 +276,41 @@ test('actual model picker search is an auxiliary keyboard field in its own dialo
     await expect(effort).toHaveCount(0);
     await expect(model).toHaveValue('モデル選択中も保持する下書き');
     await testInfo.attach('picker-keyboard',{body:JSON.stringify({base,after:await actual(dock,'.messages-scroll')}),contentType:'application/json'});
+    // The same real textarea travels through the expanded Map portal. The
+    // auxiliary picker search must not move this second layout host either.
+    await page.getByRole('button',{name:'地図を全画面表示'}).click();
+    const map=page.locator('.iui-map.is-expanded');
+    const mapDock=map.locator('.composer-dock');
+    const mapModel=map.getByRole('textbox',{name:'メッセージ'});
+    await expect(mapModel).toHaveValue('モデル選択中も保持する下書き');
+    await expect.poll(()=>page.locator('.chat-view').evaluate(el=>parseFloat((el as HTMLElement).style.getPropertyValue('--chat-composer-height')))).toBe(0);
+    const slot=map.locator('.map-chat-composer-slot');
+    const credit=await slot.evaluate(el=>parseFloat(getComputedStyle(el).paddingBlockEnd));
+    expect(credit).toBeGreaterThan(0);
+    await map.locator('.effort-trigger-btn').click();
+    await effort.locator('.reasoning-model').click();
+    await picker.getByRole('button',{name:/^モデル/}).click();
+    await focusField(search);
+    const mapBase=await actual(mapDock,'.messages-scroll');
+    if(mobile){
+      const h=normal-340,top=24;
+      await checkAux(page,mapDock,'.messages-scroll',mapBase,h,top,normal,false);
+      await fieldOnScreen(search,h,top);
+      expect(await slot.evaluate(el=>parseFloat(getComputedStyle(el).paddingBlockEnd))).toBe(credit);
+      console.log('MAP_PICKER_KEYBOARD_GEOMETRY',JSON.stringify({base:mapBase,active:await actual(mapDock,'.messages-scroll'),credit}));
+    }
+    await search.fill('Gemini 2.5 Pro');
+    await expect(search).toHaveValue('Gemini 2.5 Pro');
+    await picker.getByRole('listbox').getByRole('option',{name:/Gemini 2.5 Pro/}).click();
+    if(mobile)await geometry(page,null);
+    await expect(picker.getByRole('button',{name:/^モデル/})).toContainText('Gemini 2.5 Pro');
+    await picker.getByRole('button',{name:'詳細設定から戻る'}).click();
+    await page.keyboard.press('Escape');
+    await expect(effort).toHaveCount(0);
+    await map.getByRole('button',{name:'地図を閉じる'}).click();
+    await expect(map).toHaveCount(0);
+    await expect(model).toHaveValue('モデル選択中も保持する下書き');
+    await expect.poll(()=>page.locator('.chat-view').evaluate(el=>parseFloat((el as HTMLElement).style.getPropertyValue('--chat-composer-height')))).toBeGreaterThan(0);
+
   }finally{await app.cleanup();}
 });
