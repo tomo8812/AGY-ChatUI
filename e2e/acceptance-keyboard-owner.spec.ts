@@ -153,6 +153,54 @@ test('auxiliary chat fields keep the real model composer at the normal edge',asy
     expect((await actual(dock,'.messages-scroll')).offset).toBe(0);
     await page.setViewportSize({width,height:normal});
     await expect.poll(async()=>Math.abs((await actual(dock,'.messages-scroll')).bottom-base.bottom)).toBeLessThanOrEqual(2);
+
+    const layoutTrace=()=>page.evaluate(()=>{
+      const root=document.documentElement, vv=window.visualViewport!;
+      return {layout:window.innerHeight,clientHeight:root.clientHeight,visual:vv.height,top:vv.offsetTop,
+        appHeight:parseFloat(root.style.getPropertyValue('--app-vh')),
+        offset:parseFloat(root.style.getPropertyValue('--model-composer-offset'))||0,
+        owner:root.dataset.keyboardOwner||null,modelHeight:parseFloat(root.style.getPropertyValue('--model-composer-vh'))};
+    });
+    const orderTrace=[];
+    const resized=normal-140;
+    // WebKit can publish VV first. Verify it is initially the correct
+    // auxiliary contraction, then the real layout joins its new height.
+    await checkAux(page,dock,'.messages-scroll',base,resized,0,normal);
+    orderTrace.push({phase:'visual-first pending',...await layoutTrace()});
+    await page.setViewportSize({width,height:resized});
+    await expect.poll(()=>layoutTrace().then(r=>r.layout)).toBe(resized);
+    await geometry(page,null);
+    await expect.poll(()=>layoutTrace().then(r=>r.offset)).toBe(0);
+    await expect.poll(async()=>Math.abs((await actual(dock,'.messages-scroll')).bottom-(base.bottom-140))).toBeLessThanOrEqual(2);
+    expect(await layoutTrace()).toMatchObject({layout:resized,visual:resized,top:0,appHeight:resized,modelHeight:resized,owner:'auxiliary'});
+    orderTrace.push({phase:'visual-first settled',...await layoutTrace()});
+    await page.setViewportSize({width,height:normal});
+    await expect.poll(async()=>Math.abs((await actual(dock,'.messages-scroll')).bottom-base.bottom)).toBeLessThanOrEqual(2);
+
+    // Layout-first: keep the real visual getter at its old height until
+    // the layout resize has actually reached the production hook, then
+    // publish the visual height in a separate event.
+    await geometry(page,{height:normal,top:0});
+    await page.setViewportSize({width,height:resized});
+    await expect.poll(()=>layoutTrace().then(r=>r.layout)).toBe(resized);
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    orderTrace.push({phase:'layout-first pending',...await layoutTrace()});
+    expect(await layoutTrace()).toMatchObject({layout:resized,visual:normal,top:0,appHeight:normal});
+    await geometry(page,{height:resized,top:0});
+    await expect.poll(()=>layoutTrace().then(r=>r.offset)).toBe(0);
+    await expect.poll(async()=>Math.abs((await actual(dock,'.messages-scroll')).bottom-(base.bottom-140))).toBeLessThanOrEqual(2);
+    expect(await layoutTrace()).toMatchObject({layout:resized,visual:resized,top:0,appHeight:resized,modelHeight:resized,owner:'auxiliary'});
+    orderTrace.push({phase:'layout-first settled',...await layoutTrace()});
+    await geometry(page,null);
+    await page.setViewportSize({width,height:normal});
+    await expect.poll(async()=>Math.abs((await actual(dock,'.messages-scroll')).bottom-base.bottom)).toBeLessThanOrEqual(2);
+    // A real VV-only keyboard following either resize is still not a new baseline.
+    await checkAux(page,dock,'.messages-scroll',base,normal-200,18,normal);
+    await geometry(page,null);
+    await expect.poll(async()=>Math.abs((await actual(dock,'.messages-scroll')).bottom-base.bottom)).toBeLessThanOrEqual(2);
+    await expect(model).toHaveValue(draft);
+    console.log('layout-order trace',JSON.stringify(orderTrace));
+
     await field.blur();
     await page.setViewportSize({width,height:normal-140});
     await expect.poll(async()=>Math.abs((await actual(dock,'.messages-scroll')).bottom-(base.bottom-140))).toBeLessThanOrEqual(2);

@@ -60,6 +60,7 @@ export function useVisualViewport(): void {
     let normalHeight = window.innerHeight;
     let layoutWidth = window.innerWidth;
     let previousLayoutHeight = window.innerHeight;
+    let pendingAuxiliaryLayoutHeight: number | null = null;
     let frame: number | undefined;
     let resumeTimer: number | undefined;
     let keyboardWasOpen = false;
@@ -84,18 +85,25 @@ export function useVisualViewport(): void {
       if (window.innerWidth !== layoutWidth) {
         layoutWidth = window.innerWidth;
         normalHeight = layoutHeight;
+        pendingAuxiliaryLayoutHeight = null;
         keyboardWasOpen = false;
         owner = null;
       }
-      // On the visual-only keyboard browsers targeted here (including iOS),
-      // a same-width resize of the entire layout before a keyboard session
-      // is a new layout baseline, not auxiliary keyboard occlusion.
-      // Preserve an already-detected keyboard session, and the historical
-      // model keyboard resize behavior.
-      const auxiliaryLayoutResize=mobile&&keyboardField&&!keyboardField.hasAttribute('data-model-composer-input')
-        &&!previous?.visualKeyboardRect&&layoutHeight!==previousLayoutHeight
-        &&height===layoutHeight&&top===0;
-      if(auxiliaryLayoutResize)normalHeight=layoutHeight;
+      // A genuine same-width layout resize can publish its visual and
+      // layout heights in either order (WebKit). Remember the changed
+      // layout until both rectangles agree, rather than locking in a
+      // transient visual-only contraction as a keyboard session. A real
+      // visual-only keyboard never changes the layout height. The model
+      // input's existing keyboard behavior is deliberately unchanged.
+      const auxiliaryLayoutOwner = mobile && (keyboardField
+        ? !keyboardField.hasAttribute('data-model-composer-input')
+        : owner === 'auxiliary' || active instanceof HTMLIFrameElement);
+      if (!auxiliaryLayoutOwner) pendingAuxiliaryLayoutHeight = null;
+      else if (layoutHeight !== previousLayoutHeight) pendingAuxiliaryLayoutHeight = layoutHeight;
+      if (pendingAuxiliaryLayoutHeight === layoutHeight && height === layoutHeight && top === 0) {
+        normalHeight = layoutHeight;
+        pendingAuxiliaryLayoutHeight = null;
+      }
       previousLayoutHeight=layoutHeight;
       const layoutBottom = Math.max(layoutHeight, normalHeight);
       const heightDrop = layoutBottom - height;
