@@ -11,13 +11,15 @@ async function assertBack(modal:Locator,label:string|null){
     const bounds=await back.evaluate(el=>{
       const b=el.getBoundingClientRect(),i=el.querySelector('svg')!.getBoundingClientRect(),h=el.closest('header')!;
       const r=h.getBoundingClientRect();
+      const close=h.querySelector('button[aria-label="閉じる"]')!.getBoundingClientRect();
       return {isInHeader:b.top>=r.top-1&&b.bottom<=r.bottom+1,
         centered:Math.max(Math.abs((i.left+i.right-b.left-b.right)/2),Math.abs((i.top+i.bottom-b.top-b.bottom)/2)),
-        width:b.width,height:b.height,mobile:document.documentElement.dataset.layoutMode==='mobile'};
+        width:b.width,height:b.height,closeWidth:close.width,closeHeight:close.height,mobile:document.documentElement.dataset.layoutMode==='mobile'};
     });
     expect(bounds.isInHeader).toBe(true);
     expect(bounds.centered).toBeLessThan(2);
     expect(Math.min(bounds.width,bounds.height)).toBeGreaterThanOrEqual(bounds.mobile?44:32);
+    if(bounds.mobile){expect(bounds.width).toBe(bounds.closeWidth);expect(bounds.height).toBe(bounds.closeHeight);}
   }
   return back;
 }

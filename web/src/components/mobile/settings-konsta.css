@@ -30,8 +30,6 @@ html[data-layout-mode='mobile'] .agy-settings-navbar :is(h2, h3) {
 }
 
 html[data-layout-mode='mobile'] .agy-settings-navbar button {
-  min-block-size: 44px;
-  min-inline-size: 44px;
   color: var(--text-primary);
 }
 

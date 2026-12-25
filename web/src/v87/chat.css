@@ -238,8 +238,9 @@ body .chat-action[data-color="danger"]:not(.btn-danger) {
   color: var(--danger);
 }
 body .chat-navbar:not(.header-bar) {
+  --navbar-action-size: 44px;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: var(--navbar-action-size) minmax(0, 1fr) var(--navbar-action-size);
   align-items: center;
   text-align: center;
   gap: 8px;
@@ -252,8 +253,8 @@ body .chat-navbar:not(.header-bar) > button {
   border-radius: 50%;
   background: var(--alpha-06);
   color: inherit;
-  width: 40px;
-  height: 40px;
+  width: var(--navbar-action-size);
+  height: var(--navbar-action-size);
   padding: 0;
 }
 body .chat-navbar:not(.header-bar) :is(h2, h3) {
@@ -457,7 +458,7 @@ html[data-layout-mode="mobile"] .chat-notes textarea {
 html[data-layout-mode="mobile"] .mobile-sidebar-row .chat-row-action {
   min-height: 46px;
 }
-html[data-layout-mode="mobile"] .chat-navbar .chat-action {
+html[data-layout-mode="mobile"] .header-bar.chat-navbar .chat-action {
   min-height: 38px;
 }
 body .chat-action[data-variant="solid"] > .Button_ButtonInner {
