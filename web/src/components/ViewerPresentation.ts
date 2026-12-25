@@ -1,4 +1,5 @@
 import {createContext,useContext,useMemo,useRef,useLayoutEffect,type RefObject} from 'react';
+import {flushSync} from 'react-dom';
 
 import {holdViewerLayoutMotion} from '../hooks/useMotionVisibility';
 
@@ -109,22 +110,25 @@ export function useViewerDialogPresentation({dialog,enabled,beforeClose,onClose}
       const dim0=mode==='open'?0:pose.backdrop,dim1=mode==='close'?0:1;
       const alpha1=mode==='close'?0:1;
       d.dataset.viewerMotion='settling';
-      let deadline=0,frame=0,elapsed=0,last=performance.now(),paintedFrames=0;
+      let deadline=0,frame=0,elapsed=0,last=performance.now(),paintedFrames=0,paintedProgress=0;
       const began=last;
       const finish=()=>{
         if(animation.current!==a||!alive.current)return;
         a.cancel();animation.current=null;
         paint(1);
         if(mode==='close'){
-          options.current.onClose();
-          // A guarded callback may refuse closure. A surviving dialog
-          // must never remain transparent/inert.
-          queueMicrotask(()=>{if(alive.current&&closing.current&&!animation.current&&dialog.current===d){clear();closing.current=false;}});
+          // Closing has already passed beforeClose. Commit the owner update
+          // at the terminal pose; clearing before React commits would paint a
+          // full-size frame again. A callback that leaves this very dialog
+          // mounted is the only case where its interactive pose is restored.
+          flushSync(()=>options.current.onClose());
+          if(alive.current&&closing.current&&dialog.current===d&&d.isConnected){clear();closing.current=false;}
         }else clear();
       };
       const a={cancel:()=>{cancelAnimationFrame(frame);window.clearTimeout(deadline)},finish};
       animation.current=a;
       const paint=(t:number)=>{
+        paintedProgress=t;
         const mix=(x:number,y:number)=>x+(y-x)*t;
         card.style.transform=`translate3d(${mix(a0.x,a1.x)}px,${mix(a0.y,a1.y)}px,0) scale(${mix(a0.s,a1.s)})`;
         card.style.opacity=String(mix(alpha,alpha1));
@@ -143,11 +147,27 @@ export function useViewerDialogPresentation({dialog,enabled,beforeClose,onClose}
         // that frame. A competing input can still cancel a recovery.
         frame=requestAnimationFrame(finish);
       };
+      const terminalAfterStarvation=()=>{
+        if(animation.current!==a||!alive.current)return;
+        // Even after a stalled frame clock, publish the terminal pose before
+        // the owner is unmounted. Resume on the very next paint; an absolute
+        // second deadline still releases a dialog when painting cannot resume.
+        cancelAnimationFrame(frame);
+        const terminal=()=>{
+          if(animation.current!==a||!alive.current)return;
+          paint(1);
+          frame=requestAnimationFrame(finish);
+        };
+        if(paintedFrames<=1&&paintedProgress<1){
+          // On the first resumed browser frame, keep a genuine intermediate
+          // pose if the regular clock was unable to supply one.
+          paint(Math.max(.5,paintedProgress));
+          frame=requestAnimationFrame(terminal);
+        }else terminal();
+        deadline=window.setTimeout(finish,12*duration);
+      };
       if(document.hidden)finish();else {
-        // Rendering a heavy document may starve frames on WebKit. A modal
-        // cannot stay transparent or inert waiting for one more paint.
-        // Both paths commit the same pose, guarded by this transition token.
-        deadline=window.setTimeout(finish,4*duration);
+        deadline=window.setTimeout(terminalAfterStarvation,4*duration);
         frame=requestAnimationFrame(tick);
       }
     };

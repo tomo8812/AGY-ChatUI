@@ -2,7 +2,7 @@
 html[data-layout-mode] .composer-box .effort-trigger-btn {
   min-width: 0;
   max-width: min(55vw, 290px);
-  height: 38px;
+  height:var(--app-action-size);
   font-size: var(--chat-body);
   border-radius: 999px;
 }
@@ -20,7 +20,6 @@ html[data-layout-mode] .composer-box .effort-trigger-btn .effort-level-chevron {
   flex-shrink: 0;
 }
 html[data-layout-mode="mobile"] .composer-box .effort-trigger-btn {
-  min-height: 44px;
   padding-inline: 9px;
 }
 html .composer-box .effort-trigger-level {
@@ -85,8 +84,7 @@ body
   touch-action: none;
   transition: background-color 0.17s ease;
 }
-.reasoning-dialog:where([data-view="settings"],[data-view="slider"]) button.Button_Button,
-.reasoning-dialog button.Button_Button:where(.reasoning-title,.reasoning-close) {
+.reasoning-dialog:where([data-view="settings"],[data-view="slider"]) button.Button_Button {
   appearance: none;
   color: inherit;
   border: none;
@@ -101,14 +99,8 @@ body .reasoning-dialog .reasoning-close {
   left: max(12px, env(safe-area-inset-left));
   background: var(--color-surface-elevated);
   box-shadow: var(--shadow-hairline), var(--shadow-200);
-  width: 40px;
-  height: 40px;
   color: var(--color-text-secondary);
   border-radius: 50%;
-}
-body .reasoning-dialog .reasoning-close svg {
-  width: 20px;
-  height: 20px;
 }
 .reasoning-panel {
   display: flex;
@@ -133,7 +125,7 @@ body .reasoning-dialog .reasoning-title {
 }
 body
   .reasoning-dialog
-  :is(.reasoning-model, .reasoning-title)
+  .reasoning-model
   .Button_ButtonInner {
   display: flex;
   justify-content: center;
@@ -225,6 +217,9 @@ body .reasoning-dialog .reasoning-model svg {
   margin: 4px 0 6px;
 }
 body .reasoning-dialog .reasoning-title {
+  display:grid;
+  place-items:center;
+  margin:0;
   font-size: var(--chat-body);
   font-weight: 500;
 }
@@ -288,7 +283,7 @@ body .reasoning-dialog .reasoning-title {
   color: var(--gray-900);
 }
 .reasoning-dialog .reasoning-option {
-  min-height: 42px;
+  min-height:var(--app-action-size);
   display: flex;
   align-items: center;
   font-size: var(--chat-body);

@@ -1,7 +1,7 @@
 /* These rules only adapt AGY content around the real Konsta controls.
    Desktop keeps its existing DOM, classes and styles. */
 html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel, .account-quota-panel, .artifact-workspace) :is(.agy-settings-segment, .agy-settings-action) {
-  min-height: 44px;
+  min-height:var(--app-action-size);
   min-width: 0;
   gap: 0.35em;
 }
@@ -20,11 +20,9 @@ html[data-layout-mode="mobile"] .auth-brand h1 { font-size: 24px; letter-spacing
 html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel) input:not([type="checkbox"]) { min-height: 44px; font-size: 16px; }
 html[data-layout-mode="mobile"] .auth-card .stack-form > .agy-settings-action { align-self: stretch; }
 html[data-layout-mode="mobile"] .account-quota-panel .quota-group-card { margin: 0; }
-html[data-layout-mode="mobile"] .account-quota-panel .row-actions > button { width: 44px; height: 44px; }
 html[data-layout-mode="mobile"] .account-quota-panel .bg-quota-high { background-color: var(--ok); }
 html[data-layout-mode="mobile"] .account-quota-panel .bg-quota-mid { background-color: var(--warn); }
 html[data-layout-mode="mobile"] .account-quota-panel .bg-quota-low { background-color: var(--danger); }
-html[data-layout-mode="mobile"] .workspace-menu button { min-height: 44px; }
 html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel, .account-quota-panel, .artifact-workspace) button:not(.chat-action):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -3px;

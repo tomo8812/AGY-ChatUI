@@ -25,6 +25,6 @@ export async function assertViewerDetail(workspace:Locator,label:string,value:st
   const term=details.getByText(label,{exact:true});
   if(value===null)await expect(term).toHaveCount(0);
   else await expect(term.locator('xpath=following-sibling::dd[1]')).toHaveText(value);
-  await workspace.getByRole('button',{name:'パネルを閉じる',exact:true}).click();
+  await workspace.getByRole('button',{name:'ファイル表示に戻る',exact:true}).click();
   await expect(workspace.locator('.workspace-inspector')).toHaveCount(0);
 }

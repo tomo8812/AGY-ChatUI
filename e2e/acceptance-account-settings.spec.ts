@@ -1,3 +1,4 @@
+import {closeSettings} from './helpers/settingsNavigation.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
@@ -170,7 +171,7 @@ test('[S02] owner settings survive reload and account switches without changing 
     await expect(haptic).toHaveAttribute('aria-checked', 'true');
     await haptic.click();
     await expect(haptic).toHaveAttribute('aria-checked', 'false');
-    await settings.getByRole('button', { name: '閉じる', exact: true }).click();
+    await closeSettings(settings);
 
     await page.reload();
     settings = await openSettings(page);
@@ -178,7 +179,7 @@ test('[S02] owner settings survive reload and account switches without changing 
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(choiceTrigger(settings, 'agy-agent-mode')).toContainText('Plan');
     await expect(settings.getByRole('switch', { name: '生成停止時に振動' })).toHaveAttribute('aria-checked', 'false');
-    await settings.getByRole('button', { name: '閉じる', exact: true }).click();
+    await closeSettings(settings);
 
     await logout(page, false);
     await page.getByRole('tab', { name: '新規アカウント登録', exact: true }).click();
@@ -195,7 +196,7 @@ test('[S02] owner settings survive reload and account switches without changing 
     await expect(choiceTrigger(settings, 'settings-theme')).toContainText('システム');
     await expect(choiceTrigger(settings, 'agy-agent-mode')).toContainText('Auto');
     await expect(settings.getByRole('switch', { name: '生成停止時に振動' })).toHaveAttribute('aria-checked', 'true');
-    await settings.getByRole('button', { name: '閉じる', exact: true }).click();
+    await closeSettings(settings);
 
     await logout(page, false);
     await login(page, 'actor_prefs');

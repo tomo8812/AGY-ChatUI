@@ -108,22 +108,13 @@ function SettingsSheet({
   pending,
   disabled,
   change,
-  back,
   dismiss,
   error,
 }) {
   const locked = disabled || !!pending;
   return (
     <DraggablePopupSheet view="settings" onDismiss={dismiss} title={
-        <Button
-          className="reasoning-title"
-          variant="ghost"
-          size="2xl"
-          onClick={back}
-          aria-label="詳細設定から戻る"
-        >
-          詳細設定
-        </Button>
+        <h2 className="reasoning-title">詳細設定</h2>
     }>
       <div className="reasoning-fields">
         <div className="reasoning-options">
@@ -179,14 +170,15 @@ function PickerDialog({
   ...props
 }) {
   const [detail, setDetail] = useState(index < 0 || levels.length < 2);
+  const [hasParent,setHasParent]=useState(false);
   const reduced=useReducedMotion();
   const sheet=detail||index<0||levels.length<2;
-  const canGoBack=index>=0&&levels.length>1;
+  const canGoBack=hasParent&&index>=0&&levels.length>1;
   const goBack=()=>sheet&&canGoBack?setDetail(false):dismiss();
   return (
     <PopupDialog id={id} view={sheet?"settings":"slider"}
       label={sheet?"詳細設定":"思考レベル"} scopeLabel={scopeLabel}
-      onCancel={goBack} onDismiss={dismiss}>
+      onCancel={goBack} onDismiss={goBack} back={sheet&&canGoBack?{label:"詳細設定から戻る",onBack:goBack}:undefined}>
           {sheet ? (
             <SettingsSheet
               key="settings"
@@ -197,8 +189,7 @@ function PickerDialog({
               disabled={disabled}
               change={change}
               error={error}
-              back={goBack}
-              dismiss={dismiss}
+              dismiss={goBack}
             />
           ) : (
             <motion.div
@@ -214,7 +205,7 @@ function PickerDialog({
                 variant="ghost"
                 size="2xl"
                 aria-label={title + " " + levels[index].label + " の詳細設定"}
-                onClick={() => setDetail(true)}
+                onClick={() => {setHasParent(true);setDetail(true);}}
               >
                 <span className="reasoning-model-name">{title}</span>
                 <span className="reasoning-mode">{levels[index].label}</span>

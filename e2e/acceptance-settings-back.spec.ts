@@ -3,24 +3,24 @@ import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-
 
 async function assertBack(modal:Locator,label:string|null){
   const back=modal.locator('[data-screen-back]');
+  const nav=modal.locator('[data-screen-navigation]');
+  await expect(nav).toHaveCount(1);
   await expect(back).toHaveCount(label?1:0);
+  await expect(modal.getByRole('button',{name:'閉じる',exact:true})).toHaveCount(label?0:1);
   await expect(modal.locator('[data-catalog-back],.catalog-back,.settings-previous')).toHaveCount(0);
-  if(label){
-    await expect(back).toHaveAttribute('aria-label',label);
-    await expect(back).toBeVisible();
-    const bounds=await back.evaluate(el=>{
-      const b=el.getBoundingClientRect(),i=el.querySelector('svg')!.getBoundingClientRect(),h=el.closest('header')!;
-      const r=h.getBoundingClientRect();
-      const close=h.querySelector('button[aria-label="閉じる"]')!.getBoundingClientRect();
-      return {isInHeader:b.top>=r.top-1&&b.bottom<=r.bottom+1,
-        centered:Math.max(Math.abs((i.left+i.right-b.left-b.right)/2),Math.abs((i.top+i.bottom-b.top-b.bottom)/2)),
-        width:b.width,height:b.height,closeWidth:close.width,closeHeight:close.height,mobile:document.documentElement.dataset.layoutMode==='mobile'};
-    });
-    expect(bounds.isInHeader).toBe(true);
-    expect(bounds.centered).toBeLessThan(2);
-    expect(Math.min(bounds.width,bounds.height)).toBeGreaterThanOrEqual(bounds.mobile?44:32);
-    if(bounds.mobile){expect(bounds.width).toBe(bounds.closeWidth);expect(bounds.height).toBe(bounds.closeHeight);}
-  }
+  await expect(nav).toHaveAttribute('aria-label',label??'閉じる');
+  await expect(nav).toBeVisible();
+  const bounds=await nav.evaluate(el=>{
+    const b=el.getBoundingClientRect(),i=el.querySelector('svg')!.getBoundingClientRect(),h=el.closest('header')!;
+    const r=h.getBoundingClientRect();
+    return {isInHeader:b.top>=r.top-1&&b.bottom<=r.bottom+1,left:b.left-r.left,
+      centered:Math.max(Math.abs((i.left+i.right-b.left-b.right)/2),Math.abs((i.top+i.bottom-b.top-b.bottom)/2)),
+      width:b.width,height:b.height,iconWidth:i.width,iconHeight:i.height};
+  });
+  expect(bounds.isInHeader).toBe(true);
+  expect(bounds.left).toBeLessThanOrEqual(24);
+  expect(bounds.centered).toBeLessThan(2);
+  expect([bounds.width,bounds.height,bounds.iconWidth,bounds.iconHeight]).toEqual([44,44,20,20]);
   return back;
 }
 for(const theme of ['light','dark'] as const){

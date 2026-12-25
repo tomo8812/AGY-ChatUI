@@ -48,7 +48,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 42px;
+  min-height:var(--app-action-size);
   padding: 0 12px;
   border-radius: 12px;
   border: 0;
@@ -108,7 +108,7 @@
 .preference > span.sandbox-inactive { color: var(--warn); }
 .settings-content :is(.error-box, .success-box) { margin: 8px 0; }
 .settings-content > .btn { margin-top: 10px; }
-.settings-content .btn { border-radius: 999px; min-height: 34px; }
+.settings-content .btn { border-radius: 999px; }
 /* Settings uses a transparent secondary surface in the SDK outline variant. */
 .settings-content .chat-action.btn-secondary { --button-outline-surface: transparent; }
 .settings-content .btn-secondary:not(.chat-action) { background: transparent; }
@@ -190,7 +190,6 @@ html[data-layout-mode='mobile'] .settings-shell[data-index='false'] .settings-na
 html[data-layout-mode='mobile'] .settings-nav { padding: 8px 16px calc(20px + env(safe-area-inset-bottom)); }
 html[data-layout-mode='mobile'] .settings-content { padding: 0 16px calc(20px + env(safe-area-inset-bottom)); }
 html[data-layout-mode='mobile'] .settings-content :is(input, select, textarea) { font-size: 16px; }
-html[data-layout-mode='mobile'] .settings-content .btn { min-height: 40px; }
 html[data-layout-mode='mobile'] .settings-content .seg-btn { padding-inline: 7px; }
 
 html[data-layout-mode='mobile'] .catalog-toolbar { justify-content: flex-end; }

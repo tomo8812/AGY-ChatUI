@@ -1,12 +1,12 @@
 import * as V87ChatKit from '../v87/chat.jsx';
 import { SettingsField } from './mobile/SettingsChrome';
-import { ShellButton, ShellLink } from './mobile/MobileShell';
+import { ScreenNavigationButton, HeaderIconButton, ShellLink } from './mobile/MobileShell';
 import { HeaderPopup, Progress } from '../v87/chat.jsx';
 import { AdaptiveAction } from './mobile/AdaptiveControls';
 import { googleVerificationLink } from '../../../shared/google-verification-link';
 import React from 'react';
 import type { QuotaBucket, QuotaSnapshotRecord } from '../types';
-import { CloseIcon, CopyIcon, ExternalLinkIcon, RefreshIcon } from './Icons';
+import { CopyIcon, ExternalLinkIcon, RefreshIcon } from './Icons';
 import { formatQuotaWindowLabel, quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
 import { verificationRemaining } from '../utils/verificationLifetime';
 import './account-controls.css';
@@ -121,9 +121,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   return (
     <HeaderPopup open={open} id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
       <div className="popover-head">
-          <ShellButton type="button" className="icon-btn-sm" onClick={onClose} aria-label="閉じる">
-            <CloseIcon size={14} />
-          </ShellButton>
+          <ScreenNavigationButton kind="close" onClick={onClose}/>
         <div className="popover-head-text">
           <div className="popover-title">利用枠</div>
           {stale && grouped.length > 0 && <span className="quota-stale-note" role="status">
@@ -131,10 +129,10 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
           </span>}
         </div>
         <div className="row-actions">
-          {!verification && <ShellButton type="button" className="icon-btn-sm" onClick={onRefresh} disabled={refreshing}
+          {!verification && <HeaderIconButton onClick={onRefresh} disabled={refreshing}
             aria-label="利用枠を更新" title="更新">
-            <RefreshIcon size={13} className={refreshing ? 'spin' : ''} />
-          </ShellButton>}
+            <RefreshIcon size={20} className={refreshing ? 'spin' : ''} />
+          </HeaderIconButton>}
         </div>
       </div>
       <div className="popover-body" aria-busy={refreshing || undefined}>

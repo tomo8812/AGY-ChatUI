@@ -34,7 +34,7 @@ async function value(dl:Locator,label:string,value:string){
   await expect(dl.getByText(label,{exact:true}).locator('xpath=following-sibling::dd[1]')).toHaveText(value);
 }
 async function closeDetails(viewer:Locator){
-  await viewer.getByRole('button',{name:'パネルを閉じる',exact:true}).click();
+  await viewer.getByRole('button',{name:'ファイル表示に戻る',exact:true}).click();
   await expect(viewer.locator('.workspace-inspector')).toHaveCount(0);
 }
 async function download(page:Page,link:Locator,name:string,bytes:Buffer){

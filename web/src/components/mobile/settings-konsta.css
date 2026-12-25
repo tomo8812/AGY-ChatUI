@@ -105,7 +105,7 @@ html[data-layout-mode='mobile'] :is(.agy-settings-navbar, .agy-settings-index, .
 }
 
 html[data-layout-mode='mobile'] .agy-settings-sheet .agy-settings-action {
-  min-block-size: 44px;
+  min-block-size: var(--app-action-size);
   max-inline-size: 100%;
 }
 

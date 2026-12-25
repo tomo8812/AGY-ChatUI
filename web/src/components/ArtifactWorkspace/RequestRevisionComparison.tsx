@@ -1,11 +1,11 @@
-import { ShellButton } from '../mobile/MobileShell';
+import { ShellButton, ScreenNavigationButton } from '../mobile/MobileShell';
 import { WorkspaceLink } from './WorkspaceChrome';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { createTwoFilesPatch } from 'diff';
 import { workspaceApi, type EditRequestRecord, type WorkspaceRevision } from '../../api/workspace';
 import type { ArtifactRecord } from '../../types';
 import { buildArtifactContentUrl } from '../../utils/viewerCache';
-import { ModalDialog } from '../ModalDialog';
+import { ModalDialog, type ModalDialogHandle } from '../ModalDialog';
 
 function atRevision(artifact: ArtifactRecord, version: WorkspaceRevision): ArtifactRecord {
   const { revision, sha256, sizeBytes, dependencyManifestHash } = version;
@@ -109,10 +109,14 @@ export function RequestRevisionComparison({
     return () => controller.abort();
   }, [artifact, request.baseRevision, request.appliedRevision, text]);
 
+  const dialog=useRef<ModalDialogHandle>(null);
   return (
-    <ModalDialog label="変更前後のバージョン" size="workspace-request-version" onClose={onClose}>
+    <ModalDialog ref={dialog} label="変更前後のバージョン" size="workspace-request-version" onClose={onClose}>
       <div>
-        <h3>変更前後のバージョン</h3>
+        <header className="workspace-comparison-header">
+          <ScreenNavigationButton kind="back" label="ファイル表示に戻る" onClick={()=>dialog.current?.requestClose()}/>
+          <h3>変更前後のバージョン</h3>
+        </header>
         {error && <p role="alert">{error}</p>}
         {!versions && !error && <p role="status">読み込み中…</p>}
         {versions && (

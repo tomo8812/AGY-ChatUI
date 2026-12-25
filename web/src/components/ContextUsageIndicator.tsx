@@ -1,5 +1,5 @@
 import { releaseOwnedFocus } from '../utils/showAppModal';
-import { ShellButton } from './mobile/MobileShell';
+import { HeaderIconButton } from './mobile/MobileShell';
 import { HeaderPopup } from '../v87/chat.jsx';
 import React, { useEffect, useId, useRef, useState } from 'react';
 
@@ -44,7 +44,7 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
         setOpen(false);
       }
     }}>
-      <ShellButton
+      <HeaderIconButton
         type="button"
         className={`context-ring-btn is-${tone}`}
         onClick={() => open ? close() : setOpen(true)}
@@ -73,7 +73,7 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
           </svg>
           <span className="context-ring-value">{label}</span>
         </span>
-      </ShellButton>
+      </HeaderIconButton>
       <HeaderPopup open={open}
           id={panelId}
           className="context-popover"

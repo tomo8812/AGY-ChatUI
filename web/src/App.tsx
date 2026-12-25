@@ -1,5 +1,5 @@
 import { ProjectHistoryHome } from './components/ProjectHistoryHome';
-import { ShellButton } from './components/mobile/MobileShell';
+import { ShellButton, ScreenNavigationButton } from './components/mobile/MobileShell';
 import { ChatPage } from './components/mobile/MobileShell';
 import { notifyEditRequestsChanged } from './api/workspace';
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -3214,10 +3214,9 @@ export const App: React.FC = () => {
           key={viewerArtifact.id}
           fallback={
             <ModalDialog label="ビューアを開けませんでした" size="modal-md" onClose={handleCloseViewer}>
-              <div className="modal-head"><h3>ビューアを開けませんでした</h3></div>
+              <div className="modal-head"><ScreenNavigationButton kind="close" onClick={handleCloseViewer}/><h3>ビューアを開けませんでした</h3></div>
               <p role="status">チャットはそのまま使えます。画面を更新してから、ビューアを開き直してください。</p>
               <div className="row-actions">
-                <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary" onClick={handleCloseViewer}>閉じる</ShellButton>
                 <ShellButton mobileVariant="primary" type="button" className="btn btn-primary" onClick={handleManualReloadUpdate}>今すぐ更新</ShellButton>
               </div>
             </ModalDialog>

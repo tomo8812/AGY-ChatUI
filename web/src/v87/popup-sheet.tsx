@@ -1,8 +1,7 @@
 import { showAppModal } from '../utils/showAppModal';
 import React, {useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {AnimatePresence,motion,useDragControls,useIsPresent,useReducedMotion} from "motion/react";
-import {Button} from "@openai/apps-sdk-ui/components/Button";
-import {X} from "@openai/apps-sdk-ui/components/Icon";
+import {ScreenNavigationButton} from "../components/mobile/MobileShell";
 import {PortalHost} from "./portal";
 
 // One real top-layer dialog for the compact model picker and other sheets.
@@ -16,9 +15,10 @@ interface PopupDialogProps {
   onCancel:()=>void;
   onDismiss:()=>void;
   dismissDisabled?:boolean;
+  back?:{label:string;onBack:()=>void};
   children:ReactNode;
 }
-export function PopupDialog({id,view,label,scopeLabel,onCancel,onDismiss,dismissDisabled=false,children}:PopupDialogProps) {
+export function PopupDialog({id,view,label,scopeLabel,onCancel,onDismiss,dismissDisabled=false,back,children}:PopupDialogProps) {
   const [host,setHost]=useState<HTMLDialogElement|null>(null);
   const dialog=useRef<HTMLDialogElement>(null),backdropPress=useRef(false);
   const reduced=useReducedMotion(),present=useIsPresent();
@@ -37,7 +37,7 @@ export function PopupDialog({id,view,label,scopeLabel,onCancel,onDismiss,dismiss
     const outgoing=active?.closest('[data-popup-view]');
     // An exiting pane may remain mounted for its animation. Release its
     // focus before removal, without stealing it from the new pane or chrome.
-    if(el.open && (active===el.ownerDocument.body || (outgoing && el.contains(outgoing) && outgoing.getAttribute('data-popup-view')!==view)))
+    if(el.open && (active===el.ownerDocument.body || active?.hasAttribute('data-screen-navigation') || (outgoing && el.contains(outgoing) && outgoing.getAttribute('data-popup-view')!==view)))
       el.querySelector<HTMLElement>(`[data-popup-view="${CSS.escape(view)}"]`)?.focus({preventScroll:true});
   },[view]);
   return <motion.dialog
@@ -52,8 +52,8 @@ export function PopupDialog({id,view,label,scopeLabel,onCancel,onDismiss,dismiss
         onPointerCancel={()=>{backdropPress.current=false;}}
         onClick={()=>{if(backdropPress.current)onDismiss();backdropPress.current=false;}}/>
       <AnimatePresence initial={false}>{present?children:null}</AnimatePresence>
-      <Button aria-label="閉じる" variant="ghost" color="secondary" uniform size="2xl"
-        className="reasoning-close" disabled={dismissDisabled} onClick={onDismiss}><X aria-hidden/></Button>
+      <ScreenNavigationButton kind={back?'back':'close'} label={back?.label}
+        className="reasoning-close" disabled={dismissDisabled} onClick={back?.onBack??onDismiss}/>
     </PortalHost.Provider>
   </motion.dialog>;
 }

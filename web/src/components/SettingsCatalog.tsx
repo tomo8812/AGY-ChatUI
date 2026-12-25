@@ -21,35 +21,35 @@ interface CatalogProps extends CatalogNavigation {
   list: React.ReactNode;
   editor: React.ReactNode;
   onBack: () => void;
+  backLabel?: string;
   busy: boolean;
   error?: string | null;
   notice?: string | null;
 }
 
 export function SettingsCatalog({
-  search, onSearch, searchLabel, actions, list, editor, onBack, busy, error, notice, active, onBackChange,
+  search, onSearch, searchLabel, actions, list, editor, onBack, backLabel='一覧に戻る', busy, error, notice, active, onBackChange,
 }: CatalogProps) {
   const container = useRef<HTMLDivElement>(null);
   const editing = Boolean(editor);
-  const lastMode = useRef(editing);
+  const lastMode = useRef({editing,backLabel});
   const latestBack=useRef(onBack);
   latestBack.current=onBack;
   const returnToList=useCallback(()=>latestBack.current(),[]);
 
   useLayoutEffect(()=>{
     if(!active||!editing)return;
-    onBackChange({label:'一覧に戻る',disabled:busy,onBack:returnToList});
+    onBackChange({label:backLabel,disabled:busy,onBack:returnToList});
     return()=>onBackChange(null);
-  },[active,editing,busy,onBackChange,returnToList]);
+  },[active,editing,busy,backLabel,onBackChange,returnToList]);
 
   useLayoutEffect(() => {
-    if (lastMode.current !== editing) {
-      lastMode.current = editing;
-      if (!editing && active) {
-        focusDialogSurface(container.current);
-      }
+    const previous=lastMode.current;
+    lastMode.current={editing,backLabel};
+    if (active && ((!editing && previous.editing) || (editing && previous.backLabel!==backLabel))) {
+      focusDialogSurface(container.current);
     }
-  }, [editing, active]);
+  }, [editing, active, backLabel]);
 
   return (
     <div ref={container} className="settings-catalog">

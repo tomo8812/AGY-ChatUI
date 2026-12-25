@@ -1,3 +1,4 @@
+import {closeSettings} from './helpers/settingsNavigation.js';
 import {expect,test,type Locator,type Page} from '@playwright/test';
 import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
 import {buildSyntheticPdf} from './fixtures/syntheticAssets.js';
@@ -246,7 +247,7 @@ test('auxiliary chat fields keep the real model composer at the normal edge',asy
     await mcp.fill('test');
     await expect(mcp).toHaveValue('test');
     await geometry(page,null);
-    await settings.getByRole('button',{name:'閉じる',exact:true}).click();
+    await closeSettings(settings);
     await expect(settings).toHaveCount(0);
     await expect(model).toHaveValue(draft);
     console.log('CHAT_KEYBOARD_GEOMETRY',JSON.stringify({base,trace}));

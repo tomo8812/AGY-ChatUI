@@ -272,6 +272,8 @@ lifecycle('[C11] cancel deletion, then confirm in one tab and re-open the unaffe
 lifecycle('the matching v87 header has one sidebar affordance and a centered context value', async ({ page, world }) => {
   const mobile = await page.evaluate(() => document.documentElement.dataset.layoutMode === 'mobile');
   const contextButton = page.getByRole('button', { name: /コンテキスト利用量/ });
+  await expect(contextButton).toHaveCSS('width','44px');
+  await expect(contextButton).toHaveCSS('height','44px');
   await expect(contextButton.locator('.context-ring-face')).toHaveCount(1);
   const geometry = await contextButton.locator('.context-ring-face').evaluate((face) => {
     const ring = face.querySelector('svg')!.getBoundingClientRect();

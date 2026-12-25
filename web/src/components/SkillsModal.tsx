@@ -9,7 +9,7 @@ import type {
   SkillSummary,
 } from '../types';
 import { invalidateSkillFileCache, makeSkillFileCacheKey, skillFileCache } from '../utils/viewerCache';
-import { CloseIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
+import { FileIcon, PlusIcon, TrashIcon } from './Icons';
 import { SettingsCatalog, type CatalogNavigation } from './SettingsCatalog';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -491,7 +491,9 @@ export function SkillsSettings({ onSkillsChanged, ...navigation }: { onSkillsCha
     <SettingsCatalog {...navigation}
       search={search} onSearch={setSearch} searchLabel="スキルを検索"
       busy={busy || loadingDetail} error={error} notice={statusNote}
+      backLabel={previewResource?'同梱ファイルから戻る':'一覧に戻る'}
       onBack={() => {
+        if(previewResource){setPreviewResource(null);return;}
         setError(null);
         setStatusNote(null);
         setEditorMode('idle');
@@ -771,15 +773,8 @@ export function SkillsSettings({ onSkillsChanged, ...navigation }: { onSkillsCha
                 <div className="skill-resource-preview">
                   <div className="row-between" style={{ marginBottom: 6 }}>
 
-                    <ShellButton
-                      type="button"
-                      className="icon-btn-sm"
-                      onClick={() => setPreviewResource(null)}
-                      aria-label="閉じる"
-                    >
-                      <CloseIcon size={13} />
-                    </ShellButton>
-                    <strong className="muted-xs">{previewResource.relPath}</strong>                  </div>
+                    <strong className="muted-xs">{previewResource.relPath}</strong>
+                  </div>
                   <pre className="cli-log-box">{previewResource.content}</pre>
                 </div>
               )}

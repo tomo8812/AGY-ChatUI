@@ -1,12 +1,12 @@
 import * as V87ChatKit from '../v87/chat.jsx';
-import { ShellButton } from './mobile/MobileShell';
+import { ScreenNavigationButton, ShellButton } from './mobile/MobileShell';
 import { SettingsField, SettingsAction, SettingsSegment, SettingsSegments } from './mobile/SettingsChrome';
 import { deleteProjectWithConfirmation } from './projectDeletion';
 import { ModalDialog, type ModalDialogHandle } from './ModalDialog';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type { ArtifactRecord, ProjectRecord } from '../types';
-import { CloseIcon, DownloadIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
+import { DownloadIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
 
 type ProjectSettingsTab = 'general' | 'files';
 
@@ -174,9 +174,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       onClose={onClose}
     >
       <div className="modal-head project-modal-head">
-          <ShellButton type="button" className="icon-btn" onClick={requestClose} aria-label="閉じる">
-            <CloseIcon size={18} />
-          </ShellButton>
+          <ScreenNavigationButton kind="close" onClick={requestClose}/>
         <div className="modal-head-title-wrap">
           <h3
             className="truncate"

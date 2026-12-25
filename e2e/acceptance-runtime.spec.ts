@@ -134,7 +134,9 @@ test('[P01] a saturated rendition shows a recoverable error while another tab us
     await fallback.getByRole('button', { name: '再試行', exact: true }).click();
     expect((await recovered).headers()['content-type']).toMatch(/^image\/png/);
     await expect(fallback).toBeHidden();
-    await expect(slides.locator('[data-layer-kind="background"]')).toBeVisible();
+    const recoveredPage=slides.locator('.workspace-slide-page').first().getByRole('img',{name:'スライド 1'});
+    await expect(recoveredPage).toBeVisible();
+    await expect.poll(()=>recoveredPage.evaluate((image:HTMLImageElement)=>image.naturalWidth)).toBeGreaterThan(0);
     await expect(tab.locator('.assistant-markdown').filter({ hasText: prompt })).toBeVisible();
   } finally {
     release.resolve();

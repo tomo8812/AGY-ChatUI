@@ -9,17 +9,9 @@
 #main-sidebar > .sidebar-top > .circle-icon-btn,
 .sidebar-reopen-rail > .sidebar-desktop-reopen {
   flex: none;
-  inline-size: 40px;
-  block-size: 40px;
-  min-inline-size: 40px;
-  min-block-size: 40px;
   margin: 0;
   padding: 0;
   align-self: center;
-}
-html[data-layout-mode="mobile"] #main-sidebar > .sidebar-top > .circle-icon-btn {
-  inline-size: 44px;
-  block-size: 44px;
 }
 #main-sidebar[hidden] { display:none }
 .sidebar-reopen-rail {
@@ -48,11 +40,10 @@ html[data-layout-mode="mobile"] #main-sidebar > .sidebar-top > .circle-icon-btn 
 .project-home-title {display:flex; align-items:center; gap:.4em; font-size:1.1rem; margin:0}
 .project-history-home > nav {display:flex; gap:.5em; padding:.5em 1em}
 .project-round-control {
-  width:44px;height:44px;color:var(--text-primary);background:transparent;border:0;
-  justify-content:center;align-items:center;padding:0;display:inline-flex;
+  color:var(--text-primary);background:transparent;border:0;
 }
 html[data-layout-mode="mobile"] .project-actions-popover {width:min(250px,100vw - 24px)}
-.project-actions-popover .project-source-action {text-align:start;min-height:47px}
+.project-actions-popover .project-source-action {text-align:start;min-height:var(--app-action-size)}
 .project-home-content {overflow:auto; flex:1; margin-inline:1em}
 .project-home-content .chat-item {display:flex; align-items:flex-start; flex-direction:column; inline-size:100%}
 .project-home-content .chat-item small {color:var(--text-secondary); max-inline-size:100%}

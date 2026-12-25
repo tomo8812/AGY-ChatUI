@@ -139,7 +139,7 @@ body .chat-action.slash-item {
   justify-content: flex-start;
 }
 body .chat-action.chat-item-main {
-  min-height: 40px;
+  min-height:var(--app-action-size);
   flex: 1;
   padding: 9px 10px;
 }
@@ -194,7 +194,7 @@ body .chat-row .chat-action.chat-row-action {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 44px;
+  min-height:var(--app-action-size);
   padding: 9px 12px;
   border: 0;
   border-radius: 12px;
@@ -238,7 +238,7 @@ body .chat-action[data-color="danger"]:not(.btn-danger) {
   color: var(--danger);
 }
 body .chat-navbar:not(.header-bar) {
-  --navbar-action-size: 44px;
+  --navbar-action-size: var(--app-action-size);
   display: grid;
   grid-template-columns: var(--navbar-action-size) minmax(0, 1fr) var(--navbar-action-size);
   align-items: center;
@@ -293,6 +293,7 @@ body .chat-choice button {
   min-height: 36px;
 }
 body .chat-segments {
+  --segmented-control-size:calc(var(--app-action-size) + 2 * var(--segmented-control-gutter));
   max-width: 100%;
   overflow-x: auto;
 }
@@ -458,9 +459,6 @@ html[data-layout-mode="mobile"] .chat-notes textarea {
 html[data-layout-mode="mobile"] .mobile-sidebar-row .chat-row-action {
   min-height: 46px;
 }
-html[data-layout-mode="mobile"] .header-bar.chat-navbar .chat-action {
-  min-height: 38px;
-}
 body .chat-action[data-variant="solid"] > .Button_ButtonInner {
   display: flex;
   align-items: center;
@@ -500,7 +498,7 @@ body .chat-action[aria-label="送信"] svg {
 }
 body .chat-add-item {
   cursor: pointer;
-  min-height: 40px;
+  min-height:var(--app-action-size);
   color: var(--color-text);
 }
 body .chat-add-item > div {
@@ -540,9 +538,6 @@ body .chat-field + .chat-field {
 body .chat-group-list .chat-row-text .history-search-snippet {
   font-weight: 400;
   color: var(--text-muted);
-}
-body .chat-add-item {
-  min-height: 42px;
 }
 body .chat-context .workspace-menu {
   position: static;

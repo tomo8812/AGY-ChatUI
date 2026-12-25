@@ -3,7 +3,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { ChatRecord, ProjectRecord } from '../types';
 import { api } from '../api/client';
 import { Context, Group, HistoryRow, Row, Tabs, useProjectPromptPreviews } from '../v87/chat.jsx';
-import { ChatNavbar, ShellButton, ScreenBackButton } from './mobile/MobileShell';
+import { ChatNavbar, ShellButton, ScreenBackButton, HeaderIconButton } from './mobile/MobileShell';
 import { FolderIcon, PencilIcon, PlusIcon, ShieldIcon, TrashIcon } from './Icons';
 import { deleteProjectWithConfirmation } from './projectDeletion';
 
@@ -64,15 +64,15 @@ export function ProjectHistoryHome({ project, chats, returnChat, onBack, onChat,
   const promptPreview = useProjectPromptPreviews(section === 'chats' ? project : null, chats, api.listChats);
   const members=chats.filter(c=>c.userId===project.userId&&c.projectId===project.id);
   return <section className="project-history-home" data-project-hub="" aria-label={project.name}>
-    <ChatNavbar left={<ScreenBackButton className="circle-icon-btn project-back-trigger" label={returnChat?'元のチャットに戻る':'新規チャットに戻る'} onClick={onBack} iconSize={20}/>}
+    <ChatNavbar left={<ScreenBackButton className="circle-icon-btn project-back-trigger" label={returnChat?'元のチャットに戻る':'新規チャットに戻る'} onClick={onBack}/>}
       center={<h2 className="project-home-title"><FolderIcon size={18}/> {project.name}</h2>}
-      right={<ShellButton type="button" className="project-round-control" aria-label="プロジェクトの操作"
+      right={<HeaderIconButton className="project-round-control" aria-label="プロジェクトの操作"
         aria-haspopup="dialog" aria-expanded={!!actionsAnchor} disabled={deleting}
         onClick={event=>setActionsAnchor(event.currentTarget)}>
         <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
           <circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>
         </svg>
-      </ShellButton>}/>
+      </HeaderIconButton>}/>
     {actionsAnchor && <ProjectActions anchor={actionsAnchor} onClose={()=>setActionsAnchor(null)}
       onEdit={onSettings} onDelete={()=>void removeProject()} onNew={onNew}/>}
 

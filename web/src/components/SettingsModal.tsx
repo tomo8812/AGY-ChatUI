@@ -27,15 +27,15 @@ import {
   unsubscribePushOnDevice,
 } from '../utils/notifications';
 import { AgyOnboarding } from './AgyOnboarding';
-import { ChevronIcon, CloseIcon, PlugIcon, SettingsIcon, ShieldIcon, SparklesIcon, TerminalIcon } from './Icons';
+import { ChevronIcon, PlugIcon, SettingsIcon, ShieldIcon, SparklesIcon, TerminalIcon } from './Icons';
 import { SkillsSettings } from './SkillsModal';
 import { McpSettings } from './McpModal';
 import './settings.css';
 import { ToggleSwitch } from './ToggleSwitch';
-import { Action as Button, Group as List, Row as ListItem, Header as Navbar } from '../v87/chat.jsx';
+import { Group as List, Row as ListItem, Header as Navbar } from '../v87/chat.jsx';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import { SettingsAction, SettingsField } from './mobile/SettingsChrome';
-import { ScreenBackButton } from './mobile/MobileShell';
+import { ScreenNavigationButton } from './mobile/MobileShell';
 import type { CatalogBack } from './SettingsCatalog';
 
 const AGENT_MODE_OPTIONS: { value: AgyAgentMode; label: string }[] = [
@@ -452,7 +452,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [catalogBacks,setCatalogBacks]=useState<{skills:CatalogBack|null;mcp:CatalogBack|null}>({skills:null,mcp:null});
   const setSkillsBack=React.useCallback((back:CatalogBack|null)=>setCatalogBacks(value=>value.skills===back?value:{...value,skills:back}),[]);
   const setMcpBack=React.useCallback((back:CatalogBack|null)=>setCatalogBacks(value=>value.mcp===back?value:{...value,mcp:back}),[]);
-  const backRef=useRef<HTMLButtonElement>(null);
   const previousEditor=useRef<Category|null>(null);
   const content = useRef<HTMLElement>(null);
   const pages = categories.filter(tab => user.role === 'admin' || (tab.id !== 'skills' && tab.id !== 'mcp'));
@@ -496,30 +495,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       focusDialogSurface(content.current);
     previousEditor.current=editorCategory;
   },[editorCategory]);
-  const backButton=backLabel&&<ScreenBackButton ref={backRef} label={backLabel}
-    className={mobile?undefined:'icon-btn'} disabled={backDisabled} onClick={editorBack?editorBack.onBack:()=>selectPage(null)}/>;
+  const goBack=editorBack?editorBack.onBack:()=>selectPage(null);
   const isAdmin = user.role === 'admin';
   const version = appInfo?.version || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0');
   const commit = appInfo?.shortSha || (typeof __APP_COMMIT_SHA__ !== 'undefined' && __APP_COMMIT_SHA__);
 
   const dialog=useRef<ModalDialogHandle>(null);
   const closeSettings=()=>dialog.current?.requestClose();
+  const beforeSettingsClose=()=>{
+    if(logoutMode)return false;
+    if(!backLabel)return true;
+    if(!backDisabled)goBack();
+    return false;
+  };
+  const navigationButton=<ScreenNavigationButton kind={backLabel?'back':'close'}
+    label={backLabel??'閉じる'} disabled={backLabel?backDisabled:Boolean(logoutMode)}
+    onClick={closeSettings}/>;
   return (
-    <ModalDialog ref={dialog} label="設定" size="settings-window" beforeClose={()=>!logoutMode} onClose={onClose}>
+    <ModalDialog ref={dialog} label="設定" size="settings-window" beforeClose={beforeSettingsClose} onClose={onClose}>
       <div className="settings-shell" data-index={page === null}>
         {mobile ? (
           <Navbar component="header" className="agy-settings-navbar" centerTitle
             title={page ? <h3 id="settings-current">{current.label}</h3> : <h2>設定</h2>}
-            left={<><Button type="button" clear rounded aria-label="閉じる" onClick={closeSettings}
-              disabled={Boolean(logoutMode)}><CloseIcon size={19} /></Button>{backButton}</>}
+            left={navigationButton}
           />
         ) : <header className="settings-head">
           <div className="settings-head-leading">
-          <V87ChatKit.Action className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={closeSettings}
-            disabled={Boolean(logoutMode)}><CloseIcon size={19} /></V87ChatKit.Action>
+          {navigationButton}
           <h2>設定</h2></div>
 
-          <div className="settings-detail-heading">{backButton}<h3 id="settings-current">{current.label}</h3></div>
+          <div className="settings-detail-heading"><h3 id="settings-current">{current.label}</h3></div>
 
         </header>}
         <nav className="settings-nav" aria-label="設定の項目" ref={nav}>

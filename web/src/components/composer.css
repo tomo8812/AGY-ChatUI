@@ -9,12 +9,12 @@
   position: absolute;
   z-index: 4;
   inset-inline-start: 50%;
-  top: -48px;
+  top: calc(-1 * (var(--app-action-size) + 6px));
   transform: translateX(-50%);
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 0 14px;
-  min-height: 40px;
+  min-height:var(--app-action-size);
   white-space: nowrap;
   color: var(--text-primary);
   background: var(--bg-surface);
@@ -35,17 +35,6 @@
   line-height: 1.4;
 }
 
-html[data-device-class='mobile-touch'] .composer-dock :is(.composer-icon-btn, .send-btn, .stop-btn) {
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
-}
-
-html[data-device-class='mobile-touch'] .composer-jump-latest {
-  min-height: 44px;
-  top: -50px;
-}
 
 /* The files travel with this draft, so keep them inside its boundary. */
 .composer-box > .att-chip-row.staged {
@@ -81,8 +70,7 @@ html[data-device-class='mobile-touch'] .composer-dock .composer-toolbar-right {
   flex: 0 1 auto;
   min-width: 0;
 }
-html[data-device-class='mobile-touch'] .composer-dock .effort-trigger-btn {
-  min-height: 44px;
+html[data-device-class='mobile-touch'] .composer-box .effort-trigger-btn {
   padding-inline: 4px;
 }
 html[data-device-class='mobile-touch'] .composer-dock .effort-dial-fixed { margin-inline-start: auto; }
@@ -173,7 +161,7 @@ html[data-keyboard-owner='auxiliary'][data-visual-keyboard-rect='true'] .app-she
   gap: 12px;
   color: var(--text-primary);
   padding: 8px 12px;
-  min-height: 40px;
+  min-height:var(--app-action-size);
   border-radius: 12px;
   font: inherit;
   font-size: 14px;
@@ -235,7 +223,7 @@ html[data-layout-mode='mobile'] .composer-box .composer-icon-btn > svg {
 html[data-layout-mode='mobile'] .composer-box .att-chip-row.staged { margin-inline: 8px; }
 html[data-layout-mode='mobile'] .composer-dock .composer-box[data-collapsible='true']:not(:has(textarea:focus, .effort-trigger-btn:focus, .composer-icon-btn:focus-visible)) {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: var(--app-action-size) minmax(0, 1fr) var(--app-action-size);
   align-items: center;
   gap: 0;
   margin-inline: 8px;

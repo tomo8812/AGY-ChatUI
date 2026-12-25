@@ -1,7 +1,7 @@
 import { releaseOwnedFocus } from '../../utils/showAppModal';
 import type { ComposerModelConfig } from '../EffortBar';
 import * as V87ChatKit from '../../v87/chat.jsx';
-import { ShellButton } from '../mobile/MobileShell';
+import { ShellButton, HeaderIconButton, ScreenNavigationButton } from '../mobile/MobileShell';
 import { Button } from '@openai/apps-sdk-ui/components/Button';
 import {History,DotsHorizontalMoreMenu} from '@openai/apps-sdk-ui/components/Icon';
 import { WorkspaceLink, WorkspaceMenu, WorkspaceCommandField } from './WorkspaceChrome';
@@ -22,7 +22,7 @@ import {
   notifyArtifactUpdated,
 } from '../../utils/viewerCache';
 import { ModalDialog, type ModalDialogHandle } from '../ModalDialog';
-import { CloseIcon, DownloadIcon } from '../Icons';
+import { DownloadIcon } from '../Icons';
 import type { DraftEntry, WorkspaceDraft, WorkspaceJump, WorkspaceMode, WorkspaceModule } from './types';
 import { newRequestId } from '../../utils/requestId';
 import { RequestRevisionComparison } from './RequestRevisionComparison';
@@ -430,12 +430,20 @@ function WorkspaceShellInner({
   const changed = Boolean(draft && draft.baseRevision !== artifact.revision);
 
   const closeOverflow=()=>{releaseOwnedFocus(overflow.current);setMenu(false);};
+  const closeInspector=()=>{
+    releaseOwnedFocus(inspectorRef.current);
+    setInspector(null);
+    setPreviewVersion(null);
+    setPreviewText(null);
+    setDiffRevision(null);
+  };
   const beforeViewerClose = () => {
     if (menu) {
       closeOverflow();
       return false;
     }
     if (historyOpen) {closeHistory();return false;}
+    if (inspector) {closeInspector();return false;}
     if (busy || editRequestWork.busy) return false;
     return (!draft && !editRequestWork.dirty) || window.confirm('未保存の変更を破棄して閉じますか？');
   };
@@ -790,17 +798,16 @@ function WorkspaceShellInner({
         }
       }}>
         <header className="workspace-header">
-          <ShellButton type="button" className="circle-icon-btn workspace-header-control" aria-label="閉じる" onClick={close}>
-            <CloseIcon />
-          </ShellButton>
+          <ScreenNavigationButton className="circle-icon-btn workspace-header-control"
+            kind={inspector?'back':'close'} label={inspector?'ファイル表示に戻る':'閉じる'} onClick={close}/>
           <h2 className="workspace-filename" title={artifact.filename}>{artifact.filename}</h2>
           <div className="workspace-header-actions">
           {busy&&!historyOpen&&!statusWanted&&<span className="workspace-header-progress" role="status">処理中…</span>}
-          <ShellButton type="button" className="circle-icon-btn workspace-header-control"
+          <HeaderIconButton className="circle-icon-btn workspace-header-control"
             aria-label="バージョン履歴" title="バージョン履歴" aria-haspopup="dialog" aria-expanded={historyOpen}
-            disabled={busy} onClick={openHistory}><History width={20} height={20} aria-hidden/></ShellButton>
+            disabled={busy} onClick={openHistory}><History width={20} height={20} aria-hidden/></HeaderIconButton>
           <WorkspaceLink
-            className="circle-icon-btn workspace-header-control"
+            className="header-icon-btn circle-icon-btn workspace-header-control"
             title="ダウンロード"
             aria-label="ダウンロード"
             href={buildArtifactContentUrl(artifact, { download: true })}
@@ -809,7 +816,7 @@ function WorkspaceShellInner({
             <DownloadIcon size={17} />
           </WorkspaceLink>
           <div ref={overflow} className="workspace-overflow">
-            <ShellButton
+            <HeaderIconButton
               ref={menuTrigger}
               className="circle-icon-btn workspace-header-control"
               type="button"
@@ -818,7 +825,7 @@ function WorkspaceShellInner({
               onClick={() => menu ? closeOverflow() : setMenu(true)}
             >
               <DotsHorizontalMoreMenu width={20} height={20} aria-hidden/>
-            </ShellButton>
+            </HeaderIconButton>
             {menu && (
               <WorkspaceMenu trigger={menuTrigger}>
           {isProjectOriginal && activeChatId && artifact.projectId && (
@@ -991,19 +998,6 @@ function WorkspaceShellInner({
             <aside ref={inspectorRef} className="workspace-inspector">
                 <>
                   <div className="row-between">
-                    <ShellButton
-                      type="button"
-                      className="icon-btn"
-                      aria-label="パネルを閉じる"
-                      onClick={() => {
-                        setInspector(null);
-                        setPreviewVersion(null);
-                        setPreviewText(null);
-                        setDiffRevision(null);
-                      }}
-                    >
-                      <CloseIcon />
-                    </ShellButton>
                     <strong>{inspectorLabels[renderedInspector]}</strong>
                   </div>
 
@@ -1169,9 +1163,8 @@ function WorkspaceShellInner({
           <ModalDialog
             label="依頼するバージョン"
             size="workspace-request-version"
-            onClose={() => {
-              if (!busy) setChooseRequestVersion(false);
-            }}
+            beforeClose={()=>!busy}
+            onClose={()=>setChooseRequestVersion(false)}
           >
             <div>
               <h3>依頼するバージョン</h3>

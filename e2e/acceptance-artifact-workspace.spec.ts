@@ -616,7 +616,7 @@ for (const theme of ['light','dark'] as const) {
       await actions.getByRole('button',{name:'その他の操作'}).click();
       await viewer.getByRole('button',{name:'ファイル詳細'}).click();
       await expect(viewer.locator('.workspace-inspector')).toContainText(name);
-      await viewer.getByRole('button',{name:'パネルを閉じる'}).click();
+      await viewer.getByRole('button',{name:'ファイル表示に戻る'}).click();
       await expect(last).toBeInViewport();
     }finally{await page.close();await app.cleanup();}
   });

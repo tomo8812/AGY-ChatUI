@@ -3,7 +3,7 @@ import * as V87ChatKit from '../v87/chat.jsx';
 import {sortPinned as sortProjectMembers} from '../utils/sidebarPins';
 import { sidebarRowFocusEvents, SidebarRowTools, useSidebarPinnedIds, togglePinned, setPinned, partitionSidebarChats, orderSidebarProjects } from './SidebarRowTools';
 import './sidebar-row-tools.css';
-import { ShellButton } from './mobile/MobileShell';
+import { ShellButton, HeaderIconButton, ScreenNavigationButton } from './mobile/MobileShell';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import { Avatar, Row as ListItem } from '../v87/chat.jsx';
@@ -135,7 +135,7 @@ function HistorySearchDialog({ shortcut, chats, activeChatId, onClose, onSelect 
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <DialogSheet className="history-search-content" mobileClassName="agy-history-sheet">
       <div className="history-search-heading">
-        <ShellButton type="button" className="btn btn-ghost btn-xs history-search-close" aria-label="検索を閉じる" onClick={close}>閉じる</ShellButton>
+        <ScreenNavigationButton kind="close" label="検索を閉じる" onClick={close}/>
         <h2 id={id}>チャット履歴を検索</h2>
       </div>
       <div className="history-search-field">
@@ -460,17 +460,17 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     <>
       {mobile && (openMobile||backdropPresent) && <div className="sidebar-backdrop" data-open={openMobile} aria-hidden="true" onClick={closePanel} />}
       {!mobile && desktopClosed && <div className="sidebar-reopen-rail">
-        <ShellButton type="button" className="circle-icon-btn sidebar-desktop-reopen"
+        <HeaderIconButton className="circle-icon-btn sidebar-desktop-reopen"
           onClick={toggleDesktop} aria-controls="main-sidebar" aria-expanded={false}
-          aria-label="サイドバーを開く" title="サイドバーを開く"><SidebarPanelIcon size={19}/></ShellButton>
+          aria-label="サイドバーを開く" title="サイドバーを開く"><SidebarPanelIcon size={20}/></HeaderIconButton>
       </div>}
       <aside id="main-sidebar" inert={mobile && !openMobile} hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
         <div className="sidebar-top">
-          <ShellButton type="button" className="circle-icon-btn sidebar-close-trigger" onClick={closePanel}
+          <HeaderIconButton className="circle-icon-btn sidebar-close-trigger" onClick={closePanel}
             aria-label="サイドバーを閉じる" aria-controls="main-sidebar" aria-expanded={!mobile || openMobile}
-            title="サイドバーを閉じる"><SidebarPanelIcon size={19}/></ShellButton>
-          <ShellButton type="button" className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
-            title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setSearchOpen('button')}><SearchIcon size={19}/></ShellButton>
+            title="サイドバーを閉じる"><SidebarPanelIcon size={20}/></HeaderIconButton>
+          <HeaderIconButton className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
+            title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setSearchOpen('button')}><SearchIcon size={20}/></HeaderIconButton>
         </div>
 
         <div className="sidebar-scroll">

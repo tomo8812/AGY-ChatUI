@@ -174,7 +174,7 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
           await viewer.getByRole('button',{name:'ファイル詳細'}).click();
           await expect(panel).toBeVisible();
           await expect.poll(()=>panel.evaluate(el=>el.getAnimations().length)).toBe(0);
-          await viewer.getByRole('button',{name:'パネルを閉じる',exact:true}).click();
+          await viewer.getByRole('button',{name:'ファイル表示に戻る',exact:true}).click();
           await expect(panel).toBeVisible();
           expect(await running()).toBe(true);
         };
@@ -290,7 +290,7 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
       await expect(viewer.getByRole('button',{name:'品質検証'})).toHaveCount(0);
       await viewer.getByRole('button',{name:'ファイル詳細'}).click();
       await expect(viewer.getByText(f.width+' × '+f.height+' px',{exact:true})).toBeVisible();
-      await viewer.getByRole('button',{name:'パネルを閉じる',exact:true}).click();
+      await viewer.getByRole('button',{name:'ファイル表示に戻る',exact:true}).click();
       await expect(viewer.locator('.workspace-inspector')).toHaveCount(0);
       const composer=viewer.locator('.request-dock .composer-box');
       await expect(composer.locator('.chat-writing textarea')).toHaveCount(1);

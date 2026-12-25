@@ -31,10 +31,15 @@ test('[M02] select a model and compatible effort before the first send, then reo
   await expect(effort.locator('.reasoning-model svg')).toBeVisible();
   await effort.locator('.reasoning-model').click();
   const details = page.getByRole('dialog', { name: '詳細設定' });
-  const title = details.getByRole('button', { name: '詳細設定から戻る' });
+  const title = details.getByRole('heading', { name: '詳細設定', exact: true });
   await expect(title).toHaveText('詳細設定');
   await expect(title.locator('svg')).toHaveCount(0);
-  await expect(details.getByRole('button', { name: '閉じる', exact: true })).toBeVisible();
+  await expect(details.getByRole('button', { name: '閉じる', exact: true })).toHaveCount(0);
+  const nav=details.locator('[data-screen-navigation]');
+  await expect(nav).toHaveCount(1);
+  await expect(nav).toHaveAttribute('aria-label','詳細設定から戻る');
+  await expect(nav).toHaveCSS('width','44px');
+  await expect(nav).toHaveCSS('height','44px');
   await details.screenshot({path:testInfo.outputPath('model-detail-title.png')});
   await details.getByRole('button', { name: /^モデル/ }).click();
   await details.getByRole('listbox').getByRole('option', { name: /Gemini 2\.5 Flash/ }).click();
@@ -187,4 +192,49 @@ base('[M04] real agy acp catalog groups parenthesized effort variants and format
   } finally {
     await server.cleanup();
   }
+});
+
+base('model details only offer Back when an actually opened slider remains available',async({page})=>{
+  const server=await createTestServer({installDocRuntime:'off'});
+  try{
+    const username='actor_model_parent';
+    await registerAndSeedAgy(server,username,'user:real-v2@gmail.com');
+    await page.goto(server.baseUrl);
+    await page.getByLabel('ユーザー名').fill(username);
+    await page.getByLabel('パスワード').fill('password123');
+    await page.getByRole('button',{name:'ログイン',exact:true}).click();
+    const selector=page.locator('.effort-trigger-btn');
+    await expect(selector).toContainText('Neon');
+    await selector.click();
+    const slider=page.getByRole('dialog',{name:'思考レベル'});
+    const details=page.getByRole('dialog',{name:'詳細設定'});
+    const nav=details.locator('[data-screen-navigation]');
+    await slider.locator('.reasoning-model').click();
+    await expect(nav).toHaveAttribute('data-screen-navigation','back');
+    const choose=async(label:string)=>{
+      await details.getByRole('button',{name:/^モデル/}).click();
+      await details.getByRole('listbox').getByRole('option',{name:label}).click();
+      await expect(details.getByRole('button',{name:/^モデル/})).toContainText(label);
+      await expect(details.getByRole('status')).toHaveCount(0);
+    };
+    // Selecting a model without a slider removes the parent affordance.
+    await choose('Orchestrator (Neon)');
+    await expect(nav).toHaveCount(1);
+    await expect(nav).toHaveAttribute('data-screen-navigation','close');
+    await nav.click();
+    await expect(details).toHaveCount(0);
+    // Opening the single-mode model directly is a root, not a child.
+    await selector.click();
+    await expect(details).toBeVisible();
+    await expect(nav).toHaveAttribute('data-screen-navigation','close');
+    await choose('Claude Opus 5.5');
+    await expect(nav).toHaveCount(1);
+    await expect(nav).toHaveAttribute('data-screen-navigation','close');
+    await nav.click();
+    await expect(details).toHaveCount(0);
+    await selector.click();
+    await expect(slider.getByRole('slider')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(slider).toHaveCount(0);
+  }finally{await server.cleanup();}
 });

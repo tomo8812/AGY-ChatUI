@@ -1,6 +1,6 @@
 import { releaseOwnedFocus } from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
-import { ChatNavbar, ShellButton, ScreenBackButton } from './mobile/MobileShell';
+import { ChatNavbar, ShellButton, ScreenBackButton, HeaderIconButton } from './mobile/MobileShell';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import React, { useEffect, useRef, useState } from 'react';
 import type { WsConnectionStatus } from '../api/ws';
@@ -98,7 +98,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   return (
     <ChatNavbar left={
       <div className="header-left">
-        {onBackProject ? <ScreenBackButton className="circle-icon-btn project-back-trigger" onClick={onBackProject} label="プロジェクトに戻る" iconSize={20}/> : mobile ? <ShellButton
+        {onBackProject ? <ScreenBackButton className="circle-icon-btn project-back-trigger" onClick={onBackProject} label="プロジェクトに戻る"/> : mobile ? <HeaderIconButton
           type="button"
           className="circle-icon-btn"
           onClick={onOpenSidebar}
@@ -106,8 +106,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
           aria-controls="main-sidebar"
           title="サイドバーを開く"
         >
-          <SidebarPanelIcon size={19} />
-        </ShellButton> : null}
+          <SidebarPanelIcon size={20} />
+        </HeaderIconButton> : null}
 
         {activeChat && (
           <div className="header-title-fallback truncate hide-xs">{activeChat.title}</div>
@@ -166,15 +166,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
     } right={
       <div className="header-right">
         <ContextUsageIndicator key={activeChat?.id ?? 'new-chat'} usage={contextUsage} />
-        <ShellButton
-          type="button"
+        <HeaderIconButton
           className="circle-icon-btn"
           onClick={onNewChat}
           aria-label="新しいチャット"
           title="新しいチャットを開始"
         >
-          <ComposeIcon size={17} />
-        </ShellButton>
+          <ComposeIcon size={20} />
+        </HeaderIconButton>
       </div>
     } />
   );

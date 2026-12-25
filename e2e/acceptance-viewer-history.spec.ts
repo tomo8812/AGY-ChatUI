@@ -41,8 +41,7 @@ for(const theme of ['light','dark'] as const){
       const viewer=page.getByRole('dialog',{name:'history-notes.txt',exact:true});
       const physicalViewer=page.locator('dialog:has(> .artifact-workspace-modal)');
       const header=viewer.locator('.workspace-header');
-      await expect(header.locator('.workspace-filename')).toHaveCount(0);
-      await expect(header).not.toContainText('history-notes.txt');
+      await expect(header.locator('.workspace-filename')).toHaveText('history-notes.txt');
       const buttons=header.locator('.workspace-header-control');
       await expect(buttons).toHaveCount(4);
       await expect.poll(()=>buttons.evaluateAll(els=>Math.min(...els.flatMap(el=>{const r=el.getBoundingClientRect();return [r.width,r.height]})))).toBeGreaterThanOrEqual(43.5);
@@ -56,6 +55,8 @@ for(const theme of ['light','dark'] as const){
       await viewer.getByRole('button',{name:'その他の操作'}).click();
       await expect(viewer.locator('.workspace-menu').getByRole('button',{name:'バージョン履歴',exact:true})).toHaveCount(0);
       await viewer.getByRole('button',{name:'ファイル詳細'}).click();
+      await expect(header.locator('[data-screen-navigation]')).toHaveAttribute('data-screen-navigation','back');
+      await expect(header.getByRole('button',{name:'閉じる',exact:true})).toHaveCount(0);
       const details=viewer.locator('.workspace-inspector dl');
       await expect(details).toContainText('history-notes.txt');
       await expect(details).toContainText('チャット内ファイル');
@@ -72,7 +73,7 @@ for(const theme of ['light','dark'] as const){
       await closeViewerHistory(overDetails);
       await expect(details).toBeVisible();
       expect(await geometry(surface)).toEqual(withDetails);
-      await viewer.getByRole('button',{name:'パネルを閉じる'}).click();
+      await viewer.getByRole('button',{name:'ファイル表示に戻る'}).click();
       await expect(viewer.locator('.workspace-inspector')).toHaveCount(0);
       const initial=await geometry(surface);
       const history=await openViewerHistory(viewer);

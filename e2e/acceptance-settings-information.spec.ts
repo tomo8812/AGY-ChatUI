@@ -1,3 +1,4 @@
+import {closeSettings} from './helpers/settingsNavigation.js';
 import {expect,test,type Page} from '@playwright/test';
 import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
 
@@ -43,7 +44,7 @@ for(const theme of ['light','dark'] as const){
       await expect(modal.getByText(account,{exact:true})).toHaveCount(1);
       await expect(modal.getByText('認証済み',{exact:true})).toBeVisible();
       await modal.screenshot({path:testInfo.outputPath('account.png')});
-      await modal.getByRole('button',{name:'閉じる',exact:true}).click();
+      await closeSettings(modal);
       await expect(modal).toHaveCount(0);
       modal=await openSettings(page);
       await modal.getByRole('button',{name:'MCP',exact:true}).click();
@@ -75,7 +76,7 @@ for(const theme of ['light','dark'] as const){
       await expect(row.getByRole('status')).toHaveCount(0);
       await expect(row.getByRole('alert')).toHaveCount(0);
       await expect(badges).toHaveText(['HTTP','未認証']);
-      await modal.getByRole('button',{name:'閉じる',exact:true}).click();
+      await closeSettings(modal);
       await expect(modal).toHaveCount(0);
       modal=await openSettings(page);
       await modal.getByRole('button',{name:'Antigravity',exact:true}).click();
