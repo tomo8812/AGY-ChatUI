@@ -21,9 +21,6 @@ html[data-theme="dark"] .message-activity > .activity-summary { color: #aaaab0; 
 }
 .activity-timeline .owui-tool-item {
   min-width: 0;
-  border-radius: 10px;
-  background: var(--bg-subtle);
-  padding: 4px 10px;
 }
 .activity-timeline .owui-tool-head { max-width: 100%; }
 .activity-timeline .owui-tool-body { max-height: min(330px, 45vh); overflow: auto; }

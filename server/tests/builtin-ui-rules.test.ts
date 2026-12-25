@@ -53,8 +53,8 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     expect(md).toContain('数値 gap/padding');
     expect(md).toContain('padding="16" は 64px');
     expect(md).toContain('variant="soft"` は枠なし');
-    expect(md).toContain('「**方法を比較した**」という結果');
-    expect(md).toContain('<bold>「方法を比較した」</bold>という結果');
+    expect(md).toContain('**「方法を比較した」**という結果');
+    expect(md).toContain('<math inline="true">x^2</math>');
     expect(md).toContain('padding="16px"');
     expect(md).toContain('gap="8px"');
     // The contract describes the renderer; the renderer is not changed to fit the prompt.

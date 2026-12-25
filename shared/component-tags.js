@@ -115,7 +115,7 @@ export function readComponent(source,start,streaming=false) {
     if (!root) return {end:source.length};
     const defs = new Map();
     const program = compile(root,defs);
-    return {end:pos,inline:inline.has(root.name),text:['root = '+program,...Array.from(defs,([k,v])=>k+' = '+v)].join('\n')+(defs.size?'\n':'')};
+    return {end:pos,inline:inline.has(root.name)||(root.name==='Math'&&[...root.attributes].some(([key,value])=>normalize(key)==='inline'&&value==='true')),text:['root = '+program,...Array.from(defs,([k,v])=>k+' = '+v)].join('\n')+(defs.size?'\n':'')};
   }
   function partial() {
     pos=source.length;

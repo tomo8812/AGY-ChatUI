@@ -46,6 +46,8 @@
     "luxon": "3.7.2",
     "maplibre-gl": "6.14.0",
     "mermaid": "^12.3.0",
+    "micromark-core-commonmark": "^2.0.4",
+    "micromark-util-types": "^2.0.3",
     "motion": "^15.0.3",
     "papaparse": "^5.5.2",
     "parse5": "8.1.1",

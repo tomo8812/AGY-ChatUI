@@ -200,10 +200,11 @@ function RichMathBlock({
     addSvgElements(cycle, svgCount);
   }
 
+  const Host=displayMode?'div':'span';
   return (
-    <div className={displayMode ? 'rich-math rich-math-display' : 'rich-math rich-math-inline'}>
+    <Host className={displayMode ? 'rich-math rich-math-display' : 'rich-math rich-math-inline'}>
       {renderedNodes}
-    </div>
+    </Host>
   );
 }
 
