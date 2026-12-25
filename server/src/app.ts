@@ -322,14 +322,33 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
     });
   }
 
-  const shutdown = async () => {
-    scheduler.stopScheduling();
-    await quotaService.shutdown();
-    await agyAuth.shutdown();
-    await acp.shutdown();
-    await mcpService.shutdown();
-    await app.close();
-    db.close();
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = (): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    scheduler.beginShutdown();
+    // Stop accepting new HTTP requests now, but keep the database and MCP
+    // services alive until both native and already admitted handlers settle.
+    const closingHttp = app.close();
+    shutdownPromise = (async () => {
+      const results = await Promise.allSettled([
+        closingHttp, quotaService.shutdown(), agyAuth.shutdown(), acp.shutdown(),
+      ]);
+      // A native completion may register its handoff just as the worker is
+      // stopped. Its scheduler callbacks and delivery receipts still own DB.
+      // If a subsystem could not stop (for example an unresponsive child),
+      // do not close its database while it may still access that resource.
+      for (const result of results) {
+        if (result.status === 'rejected') throw result.reason;
+      }
+      const schedulerResult = await Promise.allSettled([scheduler.drain()]);
+      await acp.drainWorkspaceWork();
+      await agyAuth.shutdown();
+      await mcpService.shutdown();
+      await pushService.drain();
+      db.close();
+      if (schedulerResult[0].status === 'rejected') throw schedulerResult[0].reason;
+    })();
+    return shutdownPromise;
   };
 
   return {

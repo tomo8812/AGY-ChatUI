@@ -5,8 +5,13 @@ async function main(): Promise<void> {
 
   const onSignal = async (signal: string) => {
     console.log(`Received ${signal}, shutting down cleanly...`);
-    await ctx.shutdown();
-    process.exit(0);
+    try {
+      await ctx.shutdown();
+      process.exit(0);
+    } catch (error) {
+      console.error('Server shutdown failed:', error);
+      process.exit(1);
+    }
   };
 
   process.on('SIGINT', () => void onSignal('SIGINT'));

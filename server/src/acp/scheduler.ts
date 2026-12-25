@@ -6,6 +6,7 @@ import type { PushNotificationService } from '../notifications/web-push.js';
 import type { SyncHub } from '../sync/hub.js';
 import type { AttachmentRef, ChatRecord, MessageRecord, RunRecord, SyncEventEnvelope } from '../types.js';
 import {
+  AcpShuttingDownError,
   AttachmentPrepareError,
   SessionRestoreError,
   workspaceRecoveryError,
@@ -43,6 +44,9 @@ export class ExecutionScheduler {
   private readonly activeByUser = new Map<string, number>();
   private lastScheduledUserIndex = 0;
   private closing = false;
+  private acceptingTurns = true;
+  private readonly pendingWork = new Set<Promise<void>>();
+  private backgroundFailure: unknown;
 
   constructor(
     private readonly config: AppConfig,
@@ -57,6 +61,27 @@ export class ExecutionScheduler {
 
   stopScheduling(): void {
     this.closing = true;
+  }
+
+  beginShutdown(): void {
+    this.acceptingTurns = false;
+    this.stopScheduling();
+  }
+
+  // The native slot is released as soon as a turn finishes, but adoption,
+  // notification and quota work may still use the DB. Closing a slot is not
+  // a completion receipt for those tasks.
+  private trackWork(work: Promise<unknown>): void {
+    const tracked = work.then(() => {}, (error: unknown) => {
+      this.backgroundFailure ??= error;
+      console.error('[scheduler] Unexpected background failure:', error);
+    }).finally(() => { this.pendingWork.delete(tracked); });
+    this.pendingWork.add(tracked);
+  }
+
+  async drain(): Promise<void> {
+    while (this.pendingWork.size) await Promise.all([...this.pendingWork]);
+    if (this.backgroundFailure !== undefined) throw this.backgroundFailure;
   }
 
   findDeduplicatedTurn(
@@ -106,6 +131,7 @@ export class ExecutionScheduler {
       if (existing) return existing;
     }
 
+    if (!this.acceptingTurns) throw new AcpShuttingDownError();
     const chat = this.db.getChat(params.userId, params.chatId);
     if (!chat) throw new Error('Chat not found');
     if (this.isRefreshingProjectContext(params.chatId)) throw projectContextRefreshError();
@@ -393,7 +419,7 @@ export class ExecutionScheduler {
       payload: { run, message: msg },
     });
 
-    void this.runAsync(job);
+    this.trackWork(this.runAsync(job));
   }
 
   private async runAsync(job: QueuedTurnJob): Promise<void> {
@@ -417,8 +443,7 @@ export class ExecutionScheduler {
       if (!finalMsg) return;
 
       if (status !== 'cancelled') {
-        void this.pushService
-          ?.notifyRunFinished({
+        if (this.pushService) this.trackWork(this.pushService.notifyRunFinished({
             userId: job.userId,
             chatId: job.chatId,
             runId: job.runId,
@@ -427,10 +452,14 @@ export class ExecutionScheduler {
           })
           .catch((err) => {
             console.warn('[scheduler] Push notification failed:', err);
-          });
-        void this.quotaService?.refreshOnDemand(job.userId, { auto: true, minAgeMs: 5_000 }).catch(() => {});
+          }));
+        if (this.quotaService) this.trackWork(this.quotaService.refreshOnDemand(job.userId, { auto: true, minAgeMs: 5_000 }).catch(() => {}));
       }
     } catch (err) {
+      // Only a native operation interrupted by the application's own stop
+      // belongs to restart recovery. A user cancellation or ordinary failure
+      // still follows the existing durable completion path.
+      if (err instanceof AcpShuttingDownError && !job.abortController.signal.aborted) return;
       // Deletion can cascade the queued/running rows while a closed ACP
       // connection is unwinding. Do not emit a completion for a missing chat.
       if (!this.db.getChat(job.userId, job.chatId)) return;
@@ -494,8 +523,7 @@ export class ExecutionScheduler {
       });
 
       if (!isCancelled) {
-        void this.pushService
-          ?.notifyRunFinished({
+        if (this.pushService) this.trackWork(this.pushService.notifyRunFinished({
             userId: job.userId,
             chatId: job.chatId,
             runId: job.runId,
@@ -504,15 +532,15 @@ export class ExecutionScheduler {
           })
           .catch((pushErr) => {
             console.warn('[scheduler] Error push notification failed:', pushErr);
-          });
-        void this.quotaService?.refreshOnDemand(job.userId, { auto: true, minAgeMs: 5_000 }).catch(() => {});
+          }));
+        if (this.quotaService) this.trackWork(this.quotaService.refreshOnDemand(job.userId, { auto: true, minAgeMs: 5_000 }).catch(() => {}));
       }
     } finally {
       this.activeJobs.delete(job.runId);
       if (workspaceHandoff) {
         // ACP is done, but the previous turn still owns this mutable workspace.
         // Do not keep a global/user slot occupied; only this chat remains queued.
-        void workspaceHandoff.catch((error: unknown) => {
+        this.trackWork(workspaceHandoff.catch((error: unknown) => {
           console.warn('[scheduler] Workspace handoff failed after ACP completion:', error);
         }).then(() => {
           this.activeChatIds.delete(job.chatId);
@@ -525,7 +553,8 @@ export class ExecutionScheduler {
           }
         }).catch((error: unknown) => {
           console.error('[scheduler] Could not return queued drafts after workspace handoff failure:', error);
-        });
+          throw error;
+        }));
       } else {
         this.activeChatIds.delete(job.chatId);
       }
