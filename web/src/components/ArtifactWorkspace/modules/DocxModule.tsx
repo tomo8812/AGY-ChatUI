@@ -213,7 +213,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   const revealHeading=useCallback((index:number)=>{
     const element=canvas.current?.querySelector<HTMLElement>('[data-word-block="'+index+'"]');
     if(!element)return false;
-    element.scrollIntoView({block:'nearest'});
+    element.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
     return true;
   },[]);
 
@@ -360,7 +360,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     if(!revealHeading(index)){
       jumpBlock.current=index;
       const targetChunk=Math.floor(index/CHUNK_SIZE);
-      canvas.current?.querySelector<HTMLElement>('[data-word-chunk="'+targetChunk+'"]')?.scrollIntoView({block:'nearest'});
+      canvas.current?.querySelector<HTMLElement>('[data-word-chunk="'+targetChunk+'"]')?.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
     }
   };
   React.useLayoutEffect(()=>{

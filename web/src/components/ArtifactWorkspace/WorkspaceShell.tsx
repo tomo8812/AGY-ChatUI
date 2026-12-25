@@ -28,6 +28,7 @@ import { EditRequestPanel } from './EditRequestPanel';
 import { ConflictResolverDialog, type ConflictDialogState } from './ConflictResolverDialog';
 import { workspaceModuleFor } from './modules/registry';
 import { PreviewUnavailableFallback } from '../shared-ui/pin';
+import {useMotionVisibility} from '../../hooks/useMotionVisibility';
 import './workspace.css';
 
 class WorkspaceErrorBoundary extends React.Component<
@@ -135,6 +136,7 @@ function WorkspaceShellInner({
   const canvasTap=useRef<{id:number;x:number;y:number;valid:boolean}|null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const requestDockRef = useRef<HTMLDivElement>(null);
+  const statusRef = useRef<HTMLElement>(null);
   const [linkedArtifact, setLinkedArtifact] = useState<ArtifactRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [undoState, setUndoState] = useState<{ undoable: boolean; redoable: boolean } | null>(null);
@@ -227,6 +229,11 @@ function WorkspaceShellInner({
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const overflow = useRef<HTMLDivElement>(null);
   const [inspector, setInspector] = useState<keyof typeof inspectorLabels | null>(null);
+  const [retainedInspector,setRetainedInspector]=useState<typeof inspector>(null);
+  const inspectorRef=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{if(inspector)setRetainedInspector(inspector)},[inspector]);
+  const renderedInspector=inspector??retainedInspector;
+  useMotionVisibility(inspectorRef,!!inspector,true,()=>setRetainedInspector(null));
   const [imageDetails,setImageDetails]=useState<{key:string;width:number;height:number}|null>(null);
   const [exported, setExported] = useState<ArtifactRecord | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -377,12 +384,14 @@ function WorkspaceShellInner({
   // positional-edit capability. Never offer a draft route into another chat.
   const canRequest = canPin || Boolean(onGeneralDraft && artifact.chatId && artifact.chatId === activeChatId);
 
+  useMotionVisibility(requestDockRef,canRequest&&!inspector&&!requestDockHidden);
+  useMotionVisibility(statusRef,!(requestDockHidden&&mode==='view'&&!busy&&!draft),true);
   // Reserve only a scroll tail for documents / enlarged media so the last
   // content can be brought above the real composer. This never changes the
   // viewer's viewport, image fit, or the size of its content stage.
   useLayoutEffect(() => {
     const body = bodyRef.current, dock = requestDockRef.current;
-    if (!body || !dock || inspector || !canRequest || requestDockHidden) return;
+    if (!body || !dock || !canRequest) return;
     const measure = () => body.style.setProperty('--workspace-request-cover', `${dock.offsetHeight}px`);
     measure();
     const observer = new ResizeObserver(measure);
@@ -391,7 +400,7 @@ function WorkspaceShellInner({
       observer.disconnect();
       body.style.removeProperty('--workspace-request-cover');
     };
-  }, [canRequest, inspector, requestDockHidden]);
+  }, [canRequest]);
   const changed = Boolean(draft && draft.baseRevision !== artifact.revision);
 
   const beforeViewerClose = () => {
@@ -962,11 +971,11 @@ function WorkspaceShellInner({
             </WorkspaceErrorBoundary>
           </div>
 
-          {inspector && (
-            <aside className="workspace-inspector">
+          {renderedInspector && (
+            <aside ref={inspectorRef} className="workspace-inspector">
                 <>
                   <div className="row-between">
-                    <strong>{inspector && inspectorLabels[inspector]}</strong>
+                    <strong>{inspectorLabels[renderedInspector]}</strong>
                     <ShellButton
                       type="button"
                       className="icon-btn"
@@ -982,7 +991,7 @@ function WorkspaceShellInner({
                     </ShellButton>
                   </div>
 
-                  {inspector === 'details' ? (
+                  {renderedInspector === 'details' ? (
                     <dl>
                       <dt>名前</dt>
                       <dd>{artifact.filename}</dd>
@@ -994,7 +1003,7 @@ function WorkspaceShellInner({
                       <dt>バージョン</dt>
                       <dd>{artifact.revision ?? '—'}</dd>
                     </dl>
-                  ) : inspector === 'saveProject' ? (
+                  ) : renderedInspector === 'saveProject' ? (
                     <div className="workspace-check">
                       <label className="muted-xs" htmlFor="workspace-save-project-select">
                         保存先プロジェクト
@@ -1020,9 +1029,9 @@ function WorkspaceShellInner({
                         共有資料へ保存
                       </ShellButton>
                     </div>
-                  ) : inspector === 'diff' ? (
+                  ) : renderedInspector === 'diff' ? (
                     <pre className="workspace-history-source">{artifact.diffPatch}</pre>
-                  ) : inspector === 'history' ? (
+                  ) : renderedInspector === 'history' ? (
                     <>
                       {historyError ? (
                         <p role="alert">{historyError}</p>
@@ -1130,7 +1139,7 @@ function WorkspaceShellInner({
                         ))
                       )}
                     </>
-                  ) : inspector === 'export' ? (
+                  ) : renderedInspector === 'export' ? (
                     <>
                       {draft && <p>保存済みのバージョン {artifact.revision} を変換します。</p>}
                       {exportFormats.map((format) => (
@@ -1159,7 +1168,7 @@ function WorkspaceShellInner({
           )}
         </div>
 
-        {canRequest && <div ref={requestDockRef} className="request-dock" hidden={!!inspector||requestDockHidden}>
+        {canRequest && <div ref={requestDockRef} className="request-dock">
                 <EditRequestPanel
                   positionControl={canPin && <Button type="button" size="md" pill variant="solid"
                     color={mode==='pin'?'primary':'secondary'} aria-pressed={mode==='pin'}
@@ -1168,7 +1177,7 @@ function WorkspaceShellInner({
                   modelConfig={artifact.chatId===modelConfig?.chatId?modelConfig:undefined}
                   onGeneral={text=>{
                     if(!onGeneralDraft?.(text,artifact))return false;
-                    onClose();
+                    viewerDialogRef.current?.requestClose(true);
                     return true;
                   }}
                   target={target}
@@ -1179,7 +1188,7 @@ function WorkspaceShellInner({
                 />
         </div>}
         </div>
-        <footer className="workspace-status" hidden={requestDockHidden&&mode==='view'&&!busy&&!draft}>
+        <footer ref={statusRef} className="workspace-status">
           <div className="workspace-status-identity">
             <div className="workspace-status-version">
               <span className="workspace-status-scope">

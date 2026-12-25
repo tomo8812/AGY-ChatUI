@@ -1810,16 +1810,14 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   background: var(--bg-surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
-  animation: messageCopyMenuIn 170ms cubic-bezier(0.2, 0.72, 0.3, 1) both;
+
 }
 @keyframes messageCopyDimIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-@keyframes messageCopyMenuIn {
-  from { opacity: 0; transform: translateY(-5px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+.msg-context-backdrop[data-closing] {animation:messageCopyDimOut 145ms ease-out both;pointer-events:none;}
+@keyframes messageCopyDimOut {from {opacity:1;} to {opacity:0;}}
 @media (prefers-reduced-motion: reduce) {
   .user-bubble,
   .assistant-body {
@@ -3560,11 +3558,12 @@ html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
     max-width: 320px;
     visibility: hidden;
     transform: translateX(-102%);
-    transition: transform 180ms ease;
+    transition: transform 220ms cubic-bezier(.2,.8,.2,1), visibility 0s linear 220ms;
   }
   html[data-layout-mode='mobile'] .sidebar.open {
     visibility: visible;
     transform: translateX(0);
+    transition-delay: 0s;
     box-shadow: var(--shadow-lg);
   }
   html[data-layout-mode='mobile'] .sidebar-backdrop {
@@ -3573,7 +3572,12 @@ html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
     inset: 0;
     background: rgba(0, 0, 0, 0.55);
     z-index: 25;
+    opacity:0; visibility:hidden; pointer-events:none;
+    transition:opacity 220ms cubic-bezier(.2,.8,.2,1),visibility 0s linear 220ms;
   }
+
+  html[data-layout-mode='mobile'] .sidebar-backdrop[data-open='true'] {opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s;}
+  @starting-style {html[data-layout-mode='mobile'] .sidebar-backdrop[data-open='true'] {opacity:0;}}
 
   html[data-layout-mode='mobile'] .chat-item-actions {
     display: flex;
@@ -3699,9 +3703,7 @@ html[data-layout-mode='mobile'] .stop-btn {
 }
 .native-dialog:not([open]) { display: none; }
 .native-dialog::backdrop { background: rgba(0, 0, 0, 0.52); opacity:var(--viewer-backdrop-opacity,1); }
-.native-dialog[data-viewer-motion="settling"]::backdrop { transition:opacity 240ms cubic-bezier(.2,.8,.2,1); }
 .native-dialog[data-viewer-motion] > .artifact-workspace-modal { transform-origin:center;will-change:transform,opacity; }
-.native-dialog[data-viewer-motion="settling"] > .artifact-workspace-modal { transition:border-radius 240ms cubic-bezier(.2,.8,.2,1); }
 
 html[data-layout-mode='mobile'] .modal-backdrop,
 html[data-layout-mode='mobile'] .modal-backdrop.native-dialog {
@@ -3750,7 +3752,7 @@ html[data-layout-mode='mobile'][data-keyboard-open='true'] .modal-backdrop.nativ
 }
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .stream-cursor, .spin { animation: none; }
-  .sidebar { transition: none; }
+  html[data-layout-mode='mobile'] :is(.sidebar,.sidebar-backdrop) { transition: none; }
 }
 
 /* ---- Admin MCP Server Management Modal & Project Settings Tabs ---- */

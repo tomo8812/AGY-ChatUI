@@ -38,7 +38,7 @@ async function revealSidebar(page: Page) {
 }
 
 async function hideSidebar(page: Page) {
-  const overlay = page.locator('.sidebar-backdrop');
+  const overlay = page.locator('.sidebar-backdrop[data-open="true"]');
   if (await overlay.isVisible()) {
     // The exposed right edge of the backdrop sits outside the open drawer.
     const rect = await overlay.boundingBox();

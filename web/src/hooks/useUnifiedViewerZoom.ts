@@ -357,11 +357,10 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
       const focalAnchorX = sc.scrollLeft + startPointerX - anchorOriginX;
       const focalAnchorY = sc.scrollTop + startPointerY - anchorOriginY;
 
-      // The presentation has already settled for a wheel interruption, so
-      // the adapter must see the same normalized point as the scroll engine.
-      // Pinch adapters still measure the live, transformed page.
+      // Custom anchors measure the painted page in screen coordinates,
+      // even while the outer card finishes a presentation motion.
       const customAnchor = adapter ? adapter.capture(
-        kind==='wheel'?pointer.x:clientX,kind==='wheel'?pointer.y:clientY
+        clientX,clientY
       ) : null;
 
       sc.dataset.zoomInteracting = 'true';
@@ -417,6 +416,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
           {x:g.startClientX,y:g.startClientY},
           {x:g.curClientX,y:g.curClientY});
       }else if(g.presentationActive){
+        viewer?.update(1,{x:g.startClientX,y:g.startClientY},{x:g.curClientX,y:g.curClientY});
         g.presentationActive=false;viewer?.recover(false);
       }
     };
@@ -465,7 +465,7 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
         else viewer.recover();
         return;
       }
-      if(g.presentationActive)viewer?.recover(false);
+      if(g.presentationActive){drawGesture(g);viewer?.recover();}
 
       const finalClientX = g.scrollRectLeft + g.curPointerX;
       const finalClientY = g.scrollRectTop + g.curPointerY;
@@ -523,8 +523,9 @@ export function useUnifiedViewerZoom<TAnchor = unknown>({
         // beginGesture has already transformed the first wheel point if
         // it interrupted a moving presentation.
         if(continuing){
-          g.curPointerX = clientX - g.scrollRectLeft;
-          g.curPointerY = clientY - g.scrollRectTop;
+          const pointer=latestRef.current.presentation?.toLayout({x:clientX,y:clientY})??{x:clientX,y:clientY};
+          g.curPointerX = pointer.x - g.scrollRectLeft;
+          g.curPointerY = pointer.y - g.scrollRectTop;
         }
         schedulePreviewFrame();
       }

@@ -13,6 +13,7 @@ import './account-controls.css';
 
 interface QuotaPopoverProps {
   id: string;
+  open?:boolean;
   quota: QuotaSnapshotRecord | null;
   selectedModelId: string;
   modelIsSavedOnly?: boolean;
@@ -86,25 +87,26 @@ function AccountVerification({
 }
 
 export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
-  id, quota, selectedModelId, modelIsSavedOnly = false, refreshing, errorMessage, onRefresh, onClose,
+  id, open=true, quota, selectedModelId, modelIsSavedOnly = false, refreshing, errorMessage, onRefresh, onClose,
 }) => {
   const [now, setNow] = React.useState(Date.now);
   React.useEffect(() => {
+    if(!open)return;
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [open]);
 
   const verification = quota?.status !== 'ok' && quota?.accountAction?.kind === 'verify-account';
   const action = verification ? quota?.accountAction : undefined;
   const [, refreshLifetime] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
-    if (!action?.url) return;
+    if (!open||!action?.url) return;
     const remaining = verificationRemaining(action);
     const timer = window.setTimeout(refreshLifetime, Math.ceil(remaining) + 1);
     const onVisible = () => { if (document.visibilityState === 'visible') refreshLifetime(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
-  }, [action]);
+  }, [action,open]);
   const verificationUrl = verificationRemaining(action) > 0 ? googleVerificationLink(action?.url) : null;
 
   const matched = modelIsSavedOnly ? [] : quotaModelBuckets(quota, selectedModelId);
@@ -124,7 +126,7 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   const scopeLabel = (scope: 'model' | 'shared') => scope === 'shared' ? '共有枠' : '選択中';
 
   return (
-    <HeaderPopup id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
+    <HeaderPopup open={open} id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
       <div className="popover-head">
         <div className="popover-head-text">
           <div className="popover-title">利用枠</div>

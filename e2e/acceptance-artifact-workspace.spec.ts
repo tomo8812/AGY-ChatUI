@@ -406,20 +406,6 @@ test('project original and chat copy keep distinct versions through reflection c
 test('PDF viewer preserves page navigation and gestures without zoom buttons', async ({page})=>{
   const app=await setup([['pages.pdf',buildSyntheticPdf([{width:600,height:800},{width:800,height:600}])]]);
   try {
-    // Hold just the native viewer's open/recover animations in progress so
-    // slow/fast renderer timing cannot conceal a dropped first Ctrl-wheel.
-    await page.addInitScript(()=>{
-      const original=Element.prototype.animate;
-      Element.prototype.animate=function(keyframes,options){
-        const animation=original.call(this,keyframes,options);
-        if(this.matches('.artifact-workspace-modal')&&Array.isArray(keyframes)&&
-           keyframes[1]?.transform==='none'){
-          animation.pause();
-          animation.currentTime=40;
-        }
-        return animation;
-      };
-    });
     await enter(page,app.baseUrl,true);
     const viewer=await open(page,'pages.pdf');
     const surface=viewer.locator('.pdf-canvas-scroll');
@@ -429,26 +415,40 @@ test('PDF viewer preserves page navigation and gestures without zoom buttons', a
     await expect(viewer.getByRole('button',{name:'画面に合わせる',exact:true})).toHaveCount(0);
     await expect(viewer.getByRole('button',{name:'縮小',exact:true})).toHaveCount(0);
     await expect(viewer.getByRole('button',{name:'拡大',exact:true})).toHaveCount(0);
+    await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
     const bounds=await surface.boundingBox();
     if(!bounds)throw Error('PDF surface missing');
-    await expect(surface).toHaveAttribute('data-zoom-scale','100');
+    const center={clientX:bounds.x+bounds.width/2,clientY:bounds.y+bounds.height/2};
     const pageWidths=()=>viewer.locator('.pdf-page-slot').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().width));
     const baseWidths=await pageWidths();
     expect(baseWidths).toHaveLength(2);
     const before=Number(await surface.getAttribute('data-zoom-scale'));
-    const center={clientX:bounds.x+bounds.width/2,clientY:bounds.y+bounds.height/2};
-    await expect(viewer).toHaveAttribute('data-viewer-motion','settling');
-    const focal=await viewer.evaluate(dialog=>{
-      const card=dialog.querySelector<HTMLElement>(':scope > .modal-card')!;
-      const page=dialog.querySelector<HTMLElement>('.pdf-page-slot[data-page-number="1"]')!;
-      const r=page.getBoundingClientRect(),c=card.getBoundingClientRect();
+    // Trigger a shallow actual touch recovery after the PDF is available,
+    // then interrupt the live frame with its first wheel input.
+    const focal=await surface.evaluate(target=>{
+      const dialog=target.closest('dialog')!,card=dialog.querySelector<HTMLElement>(':scope > .modal-card')!;
+      const r=target.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;
+      const dispatch=(type:string,half:number)=>{
+        const event=new Event(type,{bubbles:true,cancelable:true});
+        Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[
+          {identifier:1,target,clientX:cx-half,clientY:cy},{identifier:2,target,clientX:cx+half,clientY:cy}
+        ]});
+        target.dispatchEvent(event);
+      };
+      dispatch('touchstart',80);dispatch('touchmove',66);dispatch('touchend',0);
+      if(dialog.dataset.viewerMotion!=='settling')throw Error('Expected live recovery');
+      const p=dialog.querySelector<HTMLElement>('.pdf-page-slot[data-page-number="1"]')!;
+      const pr=p.getBoundingClientRect(),c=card.getBoundingClientRect();
       const matrix=new DOMMatrixReadOnly(getComputedStyle(card).transform);
       const scale=Math.hypot(matrix.a,matrix.b);
-      const x=r.left+r.width*.62,y=r.top+r.height*.56;
-      const cy=c.y+c.height/2-matrix.f;
-      return {clientX:x,clientY:y,settledY:cy+(y-cy-matrix.f)/scale,relY:.56};
+      const x=pr.left+pr.width*.62,y=pr.top+pr.height*.56;
+      const py=c.y+c.height/2-matrix.f;
+      const sample=()=>{const box=card.getBoundingClientRect(),css=getComputedStyle(card);return [box.x,box.y,box.width,box.height,Number(css.opacity)*100,parseFloat(css.borderRadius),Number(getComputedStyle(dialog,'::backdrop').opacity)*100];};
+      const pose=sample();
+      target.dispatchEvent(new WheelEvent('wheel',{clientX:x,clientY:y,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true}));
+      return {clientX:x,clientY:y,settledY:py+(y-py-matrix.f)/scale,relY:.56,jump:Math.max(...sample().map((v,i)=>Math.abs(v-pose[i])))};
     });
-    await surface.dispatchEvent('wheel',{clientX:focal.clientX,clientY:focal.clientY,ctrlKey:true,deltaY:-220,deltaMode:0,bubbles:true,cancelable:true});
+    expect(focal.jump).toBeLessThanOrEqual(2);
     await expect.poll(async()=>Number(await surface.getAttribute('data-zoom-scale'))).toBeGreaterThan(before);
     await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
     await expect(surface).toHaveAttribute('data-fit-mode','manual');
@@ -461,6 +461,13 @@ test('PDF viewer preserves page navigation and gestures without zoom buttons', a
     },focal)).toBeLessThanOrEqual(3);
     await viewer.getByRole('button',{name:'次',exact:false}).click();
     await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+    // Navigation is now animated; wait for the actual second page rather
+    // than merely the eagerly updated destination label.
+    await expect.poll(()=>viewer.locator('.pdf-page-slot[data-page-number="2"]').evaluate(el=>{
+      const sc=el.closest('.pdf-canvas-scroll')!;
+      const ideal=sc.scrollTop+el.getBoundingClientRect().top-sc.getBoundingClientRect().top-parseFloat(getComputedStyle(sc).paddingTop);
+      return Math.abs(sc.scrollTop-Math.min(sc.scrollHeight-sc.clientHeight,Math.max(0,ideal)));
+    })).toBeLessThanOrEqual(3);
     // In one pinch, shrink the zoomed page through 100% to 85% of the
     // outer viewer and release. A shallow recovery must retain page 2.
     const zoom=Number(await surface.getAttribute('data-zoom-scale'))/100;
@@ -490,6 +497,31 @@ test('PDF viewer preserves page navigation and gestures without zoom buttons', a
     await expect(surface).toHaveAttribute('data-zoom-scale','100');
     await expect(surface).toHaveAttribute('data-fit-mode','auto');
     await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+    // An already visited PDF has cached assets and page data. Reopen it
+    // and inject the first physical wheel event during actual opening.
+    await viewer.getByRole('button',{name:'閉じる',exact:true}).click();
+    await expect(viewer).toHaveCount(0);
+    const opening=await page.evaluate(()=>new Promise<{accepted:boolean;jump:number}>(resolve=>{
+      const link=Array.from(document.querySelectorAll<HTMLElement>('.workspace-file-link')).find(el=>el.textContent?.includes('pages.pdf'))!;
+      link.click();const start=performance.now();
+      const frame=()=>{
+        const dialog=document.querySelector<HTMLDialogElement>('dialog[aria-label="pages.pdf"]');
+        const sc=dialog?.querySelector<HTMLElement>('.pdf-canvas-scroll');
+        const card=dialog?.querySelector<HTMLElement>(':scope > .modal-card');
+        if(dialog?.dataset.viewerMotion==='settling'&&card&&sc&&sc.querySelector('.pdf-page-slot')){
+          const r=sc.getBoundingClientRect(),before=card.getBoundingClientRect();
+          sc.dispatchEvent(new WheelEvent('wheel',{clientX:r.x+r.width*.55,clientY:r.y+r.height*.6,ctrlKey:true,deltaY:-220,bubbles:true,cancelable:true}));
+          const after=card.getBoundingClientRect();
+          const accepted=Number(sc.dataset.zoomScale)>100||sc.dataset.zoomInteracting==='true';
+          resolve({accepted,jump:Math.max(Math.abs(after.x-before.x),Math.abs(after.y-before.y),Math.abs(after.width-before.width),Math.abs(after.height-before.height))});return;
+        }
+        if(performance.now()-start>2500){resolve({accepted:false,jump:-1});return}
+        requestAnimationFrame(frame);
+      };requestAnimationFrame(frame);
+    }));
+    expect(opening.accepted).toBe(true);
+    expect(opening.jump).toBeLessThanOrEqual(2);
+    await expect.poll(async()=>Number(await surface.getAttribute('data-zoom-scale'))).toBeGreaterThan(100);
   }finally{await app.cleanup()}
 });
 

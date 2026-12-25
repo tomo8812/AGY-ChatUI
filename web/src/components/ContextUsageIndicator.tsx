@@ -77,8 +77,7 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
           <span className="context-ring-value">{label}</span>
         </span>
       </ShellButton>
-      {open && (
-        <HeaderPopup
+      <HeaderPopup open={open}
           id={panelId}
           ref={panelRef}
           className="context-popover"
@@ -89,7 +88,6 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
         >
           <span id={`${panelId}-count`}>{counts} トークン</span>
         </HeaderPopup>
-      )}
     </div>
   );
 }

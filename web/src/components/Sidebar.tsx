@@ -329,6 +329,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
   const mobile = useMobileLayout();
   const [desktopClosed, setDesktopClosed] = useState(false);
+  const [backdropPresent,setBackdropPresent]=useState(openMobile);
+  useLayoutEffect(()=>{
+    if(openMobile){setBackdropPresent(true);return}
+    if(!mobile||matchMedia('(prefers-reduced-motion: reduce)').matches){setBackdropPresent(false);return}
+    const timeout=window.setTimeout(()=>setBackdropPresent(false),220);
+    return ()=>window.clearTimeout(timeout);
+  },[openMobile,mobile]);
   const closeTrigger = useRef<HTMLButtonElement>(null);
   const reopenTrigger = useRef<HTMLButtonElement>(null);
   const pendingPanelFocus = useRef(false);
@@ -464,13 +471,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
   return (
     <>
-      {mobile && openMobile && <div className="sidebar-backdrop" onClick={closePanel} />}
+      {mobile && (openMobile||backdropPresent) && <div className="sidebar-backdrop" data-open={openMobile} aria-hidden="true" onClick={closePanel} />}
       {!mobile && desktopClosed && <div className="sidebar-reopen-rail">
         <ShellButton ref={reopenTrigger} type="button" className="circle-icon-btn sidebar-desktop-reopen"
           onClick={toggleDesktop} aria-controls="main-sidebar" aria-expanded={false}
           aria-label="サイドバーを開く" title="サイドバーを開く"><SidebarPanelIcon size={19}/></ShellButton>
       </div>}
-      <aside id="main-sidebar" hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
+      <aside id="main-sidebar" inert={mobile && !openMobile} hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
         <div className="sidebar-top">
           <ShellButton type="button" className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
             title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={event => {

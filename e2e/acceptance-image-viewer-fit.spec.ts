@@ -112,9 +112,42 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
         await expect.poll(async()=>Math.round((await card.boundingBox())!.width/initial.width*100)).toBe(55);
         await expect.poll(async()=>Math.round((await header.boundingBox())!.width/initial.width*100)).toBeLessThanOrEqual(56);
         await expect(dock).toBeVisible();
-        await touchSequence(surface,[{type:'touchmove',halfSpan:68},{type:'touchend'}]);
+        // Release from a displaced card and sample the actual native
+        // dialog every frame, including the last frame before cleanup.
+        await touchSequence(surface,[{type:'touchmove',halfSpan:68,offsetX:18,offsetY:24}]);
+        await expect.poll(async()=>Math.round((await card.boundingBox())!.width/initial.width*100)).toBe(85);
+        const motion=await surface.evaluate(target=>new Promise<Array<{width:number;x:number;y:number;alpha:number;radius:number;dim:number}>>(resolve=>{
+          const dialog=target.closest('dialog')!,card=dialog.querySelector<HTMLElement>(':scope > .modal-card')!;
+          const samples:Array<{width:number;x:number;y:number;alpha:number;radius:number;dim:number}>=[];
+          const sample=()=>{const r=card.getBoundingClientRect(),c=getComputedStyle(card);samples.push({width:r.width,x:r.x,y:r.y,alpha:Number(c.opacity),radius:parseFloat(c.borderRadius),dim:Number(getComputedStyle(dialog,'::backdrop').opacity)});};
+          sample();
+          const release=new Event('touchend',{bubbles:true,cancelable:true});Object.defineProperty(release,'touches',{value:[]});target.dispatchEvent(release);
+          const loop=()=>{sample();if(dialog.dataset.viewerMotion==='settling')requestAnimationFrame(loop);else resolve(samples);};
+          requestAnimationFrame(loop);
+        }));
+        expect(motion.length).toBeGreaterThan(2);
+        expect(motion.some(p=>p.width>initial.width*.87&&p.width<initial.width*.99)).toBe(true);
+        const end=motion.at(-1)!;
+        expect(Math.abs(end.width-initial.width)).toBeLessThanOrEqual(1);
+        expect(Math.abs(end.x-initial.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(end.y-initial.y)).toBeLessThanOrEqual(1);
+        expect(end.alpha).toBe(1);expect(end.dim).toBe(1);
         await expect(viewer).not.toHaveAttribute('data-viewer-motion','dragging');
         await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+        await assertCenteredFit(viewer);
+        // A displaced two-finger gesture crossing fit must not teleport
+        // to the viewport origin. Sample just before and just after fit.
+        await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:64,offsetX:34,offsetY:35}]);
+        await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
+        await touchSequence(surface,[{type:'touchmove',halfSpan:79.92,offsetX:34,offsetY:35}]);
+        await expect.poll(async()=>Math.abs((await card.boundingBox())!.width-initial.width)).toBeLessThanOrEqual(2);
+        const almost=await card.boundingBox();
+        await touchSequence(surface,[{type:'touchmove',halfSpan:80,offsetX:34,offsetY:35}]);
+        await expect(viewer).not.toHaveAttribute('data-viewer-motion','dragging');
+        const atFit=(await card.boundingBox())!;
+        expect(Math.abs(atFit.x-almost!.x)).toBeLessThanOrEqual(2);
+        expect(Math.abs(atFit.y-almost!.y)).toBeLessThanOrEqual(2);
+        await touchSequence(surface,[{type:'touchend'}]);
         await assertCenteredFit(viewer);
         // Releasing a shallow pinch did not destroy the viewer. A single
         // tap on its image hides/restores the entire request dock, not the header.
@@ -125,7 +158,14 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
         // Deep pinch closes through the native modal's guarded animated path.
         await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:40}]);
         await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
-        await touchSequence(surface,[{type:'touchend'}]);
+        const exitFrames=await surface.evaluate(target=>new Promise<number[]>(resolve=>{
+          const dialog=target.closest('dialog')!,card=dialog.querySelector<HTMLElement>(':scope > .modal-card')!;
+          const values=[Number(getComputedStyle(card).opacity)];
+          const release=new Event('touchend',{bubbles:true,cancelable:true});Object.defineProperty(release,'touches',{value:[]});target.dispatchEvent(release);
+          const loop=()=>{if(!dialog.isConnected){resolve(values);return}values.push(Number(getComputedStyle(card).opacity));requestAnimationFrame(loop);};requestAnimationFrame(loop);
+        }));
+        expect(exitFrames.some(v=>v<.9&&v>.05),JSON.stringify(exitFrames)).toBe(true);
+        expect(exitFrames.at(-1)!).toBeLessThan(.15);
         await expect(viewer).toHaveCount(0);
         await page.locator('.workspace-file-link').filter({hasText:f.name}).click();
         await expect(image).toBeVisible();

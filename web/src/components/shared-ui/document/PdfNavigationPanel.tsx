@@ -1,3 +1,4 @@
+import {useMotionVisibility} from '../../../hooks/useMotionVisibility';
 import { ShellButton } from '../../mobile/MobileShell';
 import React,{useEffect,useRef,useState} from 'react';
 import type {PDFDocumentProxy,RenderTask} from 'pdfjs-dist';
@@ -34,6 +35,7 @@ export function PdfNavigationPanel({
   page,
   onJump,
   onClose,
+  visible=true,onHidden,
   tab: controlledTab,
   onTabChange,
   query: controlledQuery,
@@ -45,6 +47,7 @@ export function PdfNavigationPanel({
   page: number;
   onJump: (page: number) => void;
   onClose: () => void;
+  visible?:boolean;onHidden?:()=>void;
   tab?: 'pages' | 'outline' | 'search' | 'text';
   onTabChange?: (tab: 'pages' | 'outline' | 'search' | 'text') => void;
   query?: string;
@@ -200,7 +203,9 @@ export function PdfNavigationPanel({
   const visibleHits = hits.slice(pageStartIdx, pageStartIdx + SEARCH_RESULTS_PAGE_SIZE);
   const first = Math.max(1, Math.min(page - 2, doc.numPages - 4));
   const numbers = Array.from({ length: Math.min(5, doc.numPages) }, (_, i) => first + i);
-  return <section className="pdf-navigation-panel" aria-label="PDFナビゲーション">
+  const panel=useRef<HTMLElement>(null);
+  useMotionVisibility(panel,visible,true,onHidden);
+  return <section ref={panel} className="pdf-navigation-panel" aria-label="PDFナビゲーション">
     <div className="pdf-panel-top"><form onSubmit={e=>{e.preventDefault();const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=doc.numPages)onJump(n)}}><label>ページ <input type="number" aria-label="移動先ページ" value={jump} min={1} max={doc.numPages} onChange={e=>setJump(e.target.value)}/></label><ShellButton mobileVariant="secondary" className="btn btn-secondary btn-xs" type="submit">移動</ShellButton></form><ShellButton className="btn btn-ghost btn-xs" type="button" onClick={onClose}>閉じる</ShellButton></div>
     <div className="pdf-panel-tabs" role="group" aria-label="PDF表示切替">{([['pages','ページ'],['outline','目次'],['search','検索'],['text','本文']] as const).map(([id,label])=><ShellButton mobileVariant="secondary" key={id} type="button" className="btn btn-secondary btn-xs" aria-pressed={tab===id} onClick={()=>{setTab(id);setError('')}}>{label}</ShellButton>)}</div>
     {error&&<p role="alert" className="muted-xs">{error}</p>}

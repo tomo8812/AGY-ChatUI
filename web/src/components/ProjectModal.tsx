@@ -2,7 +2,7 @@ import * as V87ChatKit from '../v87/chat.jsx';
 import { ShellButton } from './mobile/MobileShell';
 import { SettingsField, SettingsAction, SettingsSegment, SettingsSegments } from './mobile/SettingsChrome';
 import { deleteProjectWithConfirmation } from './projectDeletion';
-import { ModalDialog } from './ModalDialog';
+import { ModalDialog, type ModalDialogHandle } from './ModalDialog';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api/client';
 import type { ArtifactRecord, ProjectRecord } from '../types';
@@ -55,9 +55,8 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     if (busy) return false;
     return !dirty || window.confirm('保存していない変更を破棄しますか？');
   };
-  const requestClose = () => {
-    if (canClose()) onClose();
-  };
+  const dialog=useRef<ModalDialogHandle>(null);
+  const requestClose=()=>dialog.current?.requestClose();
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,7 +73,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         });
         onSaved(res.project);
         onStartChatInProject?.(res.project.id);
-        onClose();
+        dialog.current?.requestClose(true);
         return;
       } else {
         const res = await api.updateProject(currentProject.id, {
@@ -169,10 +168,10 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   ];
 
   return (
-    <ModalDialog
+    <ModalDialog ref={dialog} beforeClose={canClose}
       label={currentProject ? 'プロジェクト設定' : '新しいプロジェクト'}
       size={currentProject ? 'modal-xl project-settings-modal' : 'modal-lg'}
-      onClose={requestClose}
+      onClose={onClose}
     >
       <div className="modal-head project-modal-head">
         <div className="modal-head-title-wrap">
@@ -194,7 +193,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               onClick={() => {
                 if (!canClose()) return;
                 onStartChatInProject(currentProject.id);
-                onClose();
+                dialog.current?.requestClose(true);
               }}
             >
               <PlusIcon size={14} /> 新規チャット

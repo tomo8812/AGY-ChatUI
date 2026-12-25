@@ -3,6 +3,7 @@ import './activity.css';
 import {currentActivity, historyLabel, splitToolInput, toolIsActive} from '../utils/activityStatus.js';
 import { ComposerPane, ComposerSpinner, ComposerToolbar, ShellButton, ShellPopoverSurface } from './mobile/MobileShell';
 import { AddMenu, bindPopup } from '../v87/chat.jsx';
+import {usePopupPresence} from '../hooks/usePopupPresence';
 import { MapChatComposer, MapChatLayout, MapChatMessage } from '../v87/map-chat.jsx';
 import { combinedPicker } from '../utils/attachmentPicker';
 import { nativeImageResolver } from './openui/authorizedImage';
@@ -2747,6 +2748,11 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const menuPointerDownRef = useRef(false);
   const releaseTouchCopyGuardRef = useRef<(() => void) | null>(null);
   const copyMenuRef = useRef<HTMLDivElement>(null);
+  const [retainedMenu,setRetainedMenu]=useState<{scope:typeof composerChatId;menu:LongPressMenuState}|null>(null);
+  const activeMenu=retainedMenu&&retainedMenu.scope===composerChatId?longPressMenu:null;
+  const menuPresent=usePopupPresence(copyMenuRef,!!activeMenu);
+  useLayoutEffect(()=>{if(retainedMenu?.scope!==composerChatId||!menuPresent)setRetainedMenu(null)},[retainedMenu,menuPresent,composerChatId]);
+  const renderedMenu=retainedMenu&&retainedMenu.scope===composerChatId&&retainedMenu.menu.source.isConnected?retainedMenu.menu:null;
 
   const chatViewRef = useRef<HTMLDivElement>(null);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
@@ -2765,7 +2771,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   // Distinguish the scroll position from ownership: reaching the tail does not
   // surrender a reader-controlled viewport. Only an explicit navigation does.
   const readerOwnsViewportRef = useRef(false);
-  const claimReaderViewport = useCallback(() => { readerOwnsViewportRef.current = true; }, []);
+  const jumpFrame=useRef<number|null>(null);
+  const cancelJump=useCallback(()=>{if(jumpFrame.current!==null){cancelAnimationFrame(jumpFrame.current);jumpFrame.current=null}},[]);
+  const claimReaderViewport = useCallback(() => { cancelJump();readerOwnsViewportRef.current = true; }, [cancelJump]);
   const observedScrollRef = useRef<ReturnType<typeof readTranscriptScroll> | null>(null);
   const readerScrollIntentAt = useRef(-Infinity);
   const readerTouch = useRef<{ x: number; y: number } | null>(null);
@@ -2873,12 +2881,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const scheduleScrollToBottom = useCallback(() => {
+    if(jumpFrame.current!==null)return;
     if (!isNearBottomRef.current && !readerOwnsViewportRef.current) return;
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = null;
       const el = messagesScrollRef.current;
-      if (!el) return;
+      if (!el||jumpFrame.current!==null) return;
       // A gesture can occur after this frame was scheduled. Recheck the
       // owner before any scroll write, but still keep the jump control current.
       if (readerOwnsViewportRef.current) {
@@ -2962,6 +2971,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   const handlePromptSubmitting = useCallback(() => {
+    cancelJump();
     readerOwnsViewportRef.current = false;
     readerScrollIntentAt.current = -Infinity;
     isNearBottomRef.current = true;
@@ -2972,7 +2982,24 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       observedScrollRef.current = readTranscriptScroll(el);
     }
     scheduleScrollToBottom();
-  }, [scheduleScrollToBottom]);
+  }, [scheduleScrollToBottom,cancelJump]);
+
+  const jumpToLatest=useCallback(()=>{
+    cancelJump();
+    const el=messagesScrollRef.current;
+    if(!el||matchMedia('(prefers-reduced-motion: reduce)').matches){handlePromptSubmitting();return}
+    readerOwnsViewportRef.current=false;readerScrollIntentAt.current=-Infinity;
+    const start=el.scrollTop,began=performance.now();
+    const frame=(now:number)=>{
+      if(!el.isConnected){jumpFrame.current=null;return}
+      const t=Math.min(1,(now-began)/260),eased=1-Math.pow(1-t,3);
+      el.scrollTop=start+(Math.max(0,el.scrollHeight-el.clientHeight)-start)*eased;
+      observedScrollRef.current=readTranscriptScroll(el);
+      if(t<1)jumpFrame.current=requestAnimationFrame(frame);
+      else{jumpFrame.current=null;isNearBottomRef.current=true;setReadingHistory(false);scheduleScrollToBottom();}
+    };
+    jumpFrame.current=requestAnimationFrame(frame);
+  },[cancelJump,handlePromptSubmitting,scheduleScrollToBottom]);
 
   const handleMessagesScroll = useCallback(() => {
     const el = messagesScrollRef.current;
@@ -3007,6 +3034,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     prevScrollChatIdRef.current = composerChatId;
 
     if (chatChanged) {
+      cancelJump();
       readerOwnsViewportRef.current = false;
       setReadingHistory(false);
       isNearBottomRef.current = true;
@@ -3026,7 +3054,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     lastMsgToolSummary,
     pendingPermissions.length,
     pendingElicitations.length,
-    scheduleScrollToBottom,
+    scheduleScrollToBottom,cancelJump,
   ]);
 
   useEffect(() => {
@@ -3054,6 +3082,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
   useEffect(() => {
     return () => {
+      cancelJump();
       if (scrollRafRef.current !== null) {
         window.cancelAnimationFrame(scrollRafRef.current);
         scrollRafRef.current = null;
@@ -3128,10 +3157,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   useLayoutEffect(() => {
     const menu = copyMenuRef.current;
     const scroller = messagesScrollRef.current;
-    if (!longPressMenu || !menu || !scroller) return;
+    if (!renderedMenu || !menu || !scroller) return;
 
-    const release = bindPopup(menu, longPressMenu.source, {
-      align: longPressMenu.alignEnd ? 'end' : 'start',
+    const release = bindPopup(menu, renderedMenu.source, {
+      align: renderedMenu.alignEnd ? 'end' : 'start',
       boundary: scroller,
     });
     const onKeyDown = (e: KeyboardEvent) => {
@@ -3145,12 +3174,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       release();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [longPressMenu]);
+  }, [renderedMenu]);
 
   const handleOpenLongPressMenu = useCallback((menu: LongPressMenuState) => {
     menuPointerDownRef.current = false;
-    setLongPressMenu(menu);
-  }, []);
+    setRetainedMenu({scope:composerChatId,menu});setLongPressMenu(menu);
+  }, [composerChatId]);
 
   const modelOption = useMemo(
     () =>
@@ -3420,16 +3449,16 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onCancelRun={onCancelRun}
         onPromptSubmitting={handlePromptSubmitting}
         jumpToLatest={readingHistory ? () => {
-          handlePromptSubmitting();
+          jumpToLatest();
           messagesScrollRef.current?.focus({ preventScroll: true });
         } : undefined}
         />
       </MapChatComposer>
 
-      {longPressMenu && typeof document !== 'undefined' &&
+      {renderedMenu&&menuPresent&&typeof document !== 'undefined' &&
         createPortal(
           <div
-            role="presentation"
+            role="presentation" inert={!activeMenu} aria-hidden={!activeMenu||undefined}
             onPointerDown={() => {
               menuPointerDownRef.current = true;
             }}
@@ -3442,14 +3471,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             }}
             onContextMenu={(e) => e.preventDefault()}
           >
-            <div className="msg-context-backdrop" onClick={() => setLongPressMenu(null)} />
+            <div className="msg-context-backdrop" data-closing={!activeMenu||undefined} onClick={() => setLongPressMenu(null)} />
             <ShellPopoverSurface ref={copyMenuRef} className="msg-context-menu" role="menu" aria-label="メッセージ操作">
               <ShellButton
                 type="button"
                 role="menuitem"
                 className="msg-context-item"
                 onClick={() => {
-                  const copy = longPressMenu.copy;
+                  if(!activeMenu)return;
+                  const copy = activeMenu.copy;
                   // The clipboard fallback selects its own textarea synchronously.
                   releaseTouchCopyGuardRef.current?.();
                   setLongPressMenu(null);

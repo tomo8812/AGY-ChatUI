@@ -156,8 +156,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
             )}
           </ShellButton>
 
-          {quotaOpen && (
-            <QuotaPopover
+          <QuotaPopover open={quotaOpen}
               id={quotaPanelId}
               quota={quota}
               selectedModelId={selectedModelId}
@@ -167,7 +166,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
               onRefresh={onRefreshQuota}
               onClose={closeQuota}
             />
-          )}
         </div>
       </div>
 

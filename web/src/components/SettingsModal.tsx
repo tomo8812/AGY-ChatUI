@@ -1,5 +1,5 @@
 import * as V87ChatKit from '../v87/chat.jsx';
-import { ModalDialog } from './ModalDialog';
+import { ModalDialog, type ModalDialogHandle } from './ModalDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, api, type AgyAgentMode } from '../api/client';
 import type {
@@ -452,6 +452,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const nav = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const previous = useRef<Category | null>(null);
+  const pageMotion=useRef<Animation|null>(null);
   React.useLayoutEffect(() => {
     if (content.current) content.current.scrollTop = 0;
     if (page) {
@@ -459,8 +460,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } else if (previous.current) {
       nav.current?.querySelector<HTMLButtonElement>(`[data-category="${previous.current}"]`)?.focus();
     }
+    if(previous.current!==page){
+      const el=mobile?(page?content.current:nav.current):content.current;
+      pageMotion.current?.cancel();pageMotion.current=null;
+      if(el?.animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+        pageMotion.current=el.animate([{opacity:.25,transform:mobile?`translateX(${page?12:-12}px)`:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:180,easing:'ease-out'});
+      }
+    }
     previous.current = page;
-  }, [page]);
+  }, [page,mobile]);
+  React.useLayoutEffect(()=>()=>pageMotion.current?.cancel(),[]);
 
   const selectPage = (next: Category | null) => {
     if (logoutMode || busy) return;
@@ -477,8 +486,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const version = appInfo?.version || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0');
   const commit = appInfo?.shortSha || (typeof __APP_COMMIT_SHA__ !== 'undefined' && __APP_COMMIT_SHA__);
 
+  const dialog=useRef<ModalDialogHandle>(null);
+  const closeSettings=()=>dialog.current?.requestClose();
   return (
-    <ModalDialog label="設定" size="settings-window" onClose={() => { if (!logoutMode) onClose(); }}>
+    <ModalDialog ref={dialog} label="設定" size="settings-window" beforeClose={()=>!logoutMode} onClose={onClose}>
       <div className="settings-shell" data-index={page === null}>
         {mobile ? (
           <Navbar component="header" className="agy-settings-navbar" centerTitle
@@ -487,7 +498,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <ChevronIcon dir="left" size={19} />
             </Button> : null}
             title={page ? <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3> : <h2>設定</h2>}
-            right={<Button type="button" clear rounded aria-label="閉じる" onClick={onClose}
+            right={<Button type="button" clear rounded aria-label="閉じる" onClick={closeSettings}
               disabled={Boolean(logoutMode)}><CloseIcon size={19} /></Button>}
           />
         ) : <header className="settings-head">
@@ -495,7 +506,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}><ChevronIcon dir="left" size={19} /></V87ChatKit.Action>}
           <h2>設定</h2>
           <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3>
-          <V87ChatKit.Action className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={onClose}
+          <V87ChatKit.Action className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={closeSettings}
             disabled={Boolean(logoutMode)}><CloseIcon size={19} /></V87ChatKit.Action>
         </header>}
         <nav className="settings-nav" aria-label="設定の項目" ref={nav}>

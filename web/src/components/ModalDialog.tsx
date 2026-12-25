@@ -23,7 +23,7 @@ export function DialogSheet({ className, mobileClassName, children }: {
   );
 }
 
-export interface ModalDialogHandle { requestClose:()=>void }
+export interface ModalDialogHandle { requestClose:(completed?:boolean)=>void }
 interface ModalDialogProps {
   ref?:Ref<ModalDialogHandle>;
   viewer?:boolean;

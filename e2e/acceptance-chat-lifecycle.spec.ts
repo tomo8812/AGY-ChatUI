@@ -43,7 +43,7 @@ async function showHistory(page: Page) {
 }
 
 async function hideHistory(page: Page) {
-  const dismiss = page.locator('.sidebar-backdrop');
+  const dismiss = page.locator('.sidebar-backdrop[data-open="true"]');
   if (await dismiss.isVisible()) {
     const bounds = await dismiss.boundingBox();
     if (!bounds) throw new Error('The open history drawer has no backdrop');

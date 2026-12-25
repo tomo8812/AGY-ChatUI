@@ -357,6 +357,7 @@ export function Sheet({
   );
 }
 import { bindPopup } from "../utils/anchoredPopup.js";
+import {usePopupPresence} from "../hooks/usePopupPresence";
 export { bindPopup };
 export function Context({ target, className, children }) {
   const ref = useRef(null);
@@ -366,15 +367,17 @@ export function Context({ target, className, children }) {
   }), [target,className]);
   return <div ref={ref} className={"chat-context " + className}>{children}</div>;
 }
-export const HeaderPopup = React.forwardRef(function HeaderPopup(props,forwarded){
+export const HeaderPopup = React.forwardRef(function HeaderPopup({open=true,...props},forwarded){
   const ref = useRef(null);
-  React.useImperativeHandle(forwarded,()=>ref.current,[]);
+  const shown=usePopupPresence(ref,open);
+  React.useImperativeHandle(forwarded,()=>ref.current,[shown]);
   useLayoutEffect(()=>{
     const node=ref.current;
+    if(!node)return;
     const anchor=node.parentElement.querySelector("button[aria-controls]");
     return bindPopup(node,anchor,{align:(props.className ?? "").includes("quota")?"center":"end"});
-  },[props.className]);
-  return <div {...props} ref={ref}/>;
+  },[props.className,shown]);
+  return shown?<div {...props} ref={ref} aria-hidden={!open||undefined}/>:null;
 });
 export function Progress({ progress, className }) {
   return <progress className={className} value={progress} max={1} />;

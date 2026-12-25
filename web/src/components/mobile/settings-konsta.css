@@ -16,17 +16,6 @@ html[data-layout-mode='mobile'][data-keyboard-open='true'] .modal-card.agy-setti
   border-radius: 0;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  html[data-layout-mode='mobile'] .modal-card.agy-settings-sheet:not(.artifact-workspace-modal) {
-    animation: agy-settings-sheet-in 250ms cubic-bezier(.23, .67, .37, 1) both;
-  }
-}
-
-@keyframes agy-settings-sheet-in {
-  from { opacity: .55; translate: 0 24px; }
-  to { opacity: 1; translate: none; }
-}
-
 html[data-layout-mode='mobile'] .agy-settings-navbar {
   grid-column: 1 / -1;
   min-block-size: 56px;
