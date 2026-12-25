@@ -132,13 +132,20 @@ export function RichPopover({ trigger, children }: {
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
     };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && document.activeElement === document.body) {
+        event.preventDefault();
+        setOpen(false);
+      }
+    };
     document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape);
+    };
   }, [open]);
   const toggle = () => {
-    // WebKit doesn't focus clicked buttons, and a rich text trigger isn't
-    // focusable itself. Keep a consistent starting point for Escape and Tab.
-    handle.current?.focus({ preventScroll: true });
     setOpen(value => !value);
   };
   return <div ref={root} className="rich-popover"
@@ -150,7 +157,6 @@ export function RichPopover({ trigger, children }: {
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);
-        handle.current?.focus({ preventScroll: true });
       }
     }}>
     {typeof trigger === 'function' ? trigger({ ref: handle, expanded: open, controls: id, toggle }) :
@@ -243,9 +249,6 @@ export function RichTooltip({ trigger, children }: { trigger: ReactNode; childre
       if (event.key !== 'Escape' || !visible || event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
-      // Older rich replies can contain controls in a tooltip. Keep that
-      // content reachable and avoid dropping focus to the page on dismissal.
-      if (event.target instanceof Node && panel.current?.contains(event.target)) triggerRef.current?.focus({ preventScroll: true });
       dismiss();
     }}>
     <div ref={triggerRef} className="rich-overlay-trigger" tabIndex={0} aria-describedby={id}

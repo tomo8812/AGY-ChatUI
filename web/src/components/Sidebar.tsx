@@ -1,4 +1,4 @@
-import { showAppModal } from '../utils/showAppModal';
+import { showAppModal, releaseOwnedFocus } from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
 import {sortPinned as sortProjectMembers} from '../utils/sidebarPins';
 import { sidebarRowFocusEvents, SidebarRowTools, useSidebarPinnedIds, togglePinned, setPinned, partitionSidebarChats, orderSidebarProjects } from './SidebarRowTools';
@@ -335,24 +335,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     const timeout=window.setTimeout(()=>setBackdropPresent(false),220);
     return ()=>window.clearTimeout(timeout);
   },[openMobile,mobile]);
-  const closeTrigger = useRef<HTMLButtonElement>(null);
-  const reopenTrigger = useRef<HTMLButtonElement>(null);
-  const pendingPanelFocus = useRef(false);
-  useLayoutEffect(() => {
-    if (!pendingPanelFocus.current) return;
-    pendingPanelFocus.current = false;
-    (desktopClosed ? reopenTrigger.current : closeTrigger.current)?.focus({ preventScroll: true });
-  }, [desktopClosed]);
   const toggleDesktop = () => {
-    pendingPanelFocus.current = true;
+    releaseOwnedFocus(document.getElementById('main-sidebar'));
     setDesktopClosed(closed => !closed);
   };
   const closeMobilePanel = useCallback(() => {
+    releaseOwnedFocus(document.getElementById('main-sidebar'));
     onCloseMobile();
-    requestAnimationFrame(() => {
-      const trigger = document.querySelector<HTMLButtonElement>('.header-bar button[aria-controls="main-sidebar"]');
-      if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
-    });
   }, [onCloseMobile]);
   useSidebarSwipe(mobile, openMobile, swipeScope, onOpenMobile, closeMobilePanel);
   const closePanel = () => {
@@ -392,7 +381,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       }
       if (operation.current === token) {
         setTarget(null);
-        window.requestAnimationFrame(() => closeTrigger.current?.focus({ preventScroll: true }));
       }
     } catch (err) {
       if (operation.current === token) setError(err instanceof ApiError ? err.message : '削除に失敗しました。');
@@ -472,18 +460,15 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     <>
       {mobile && (openMobile||backdropPresent) && <div className="sidebar-backdrop" data-open={openMobile} aria-hidden="true" onClick={closePanel} />}
       {!mobile && desktopClosed && <div className="sidebar-reopen-rail">
-        <ShellButton ref={reopenTrigger} type="button" className="circle-icon-btn sidebar-desktop-reopen"
+        <ShellButton type="button" className="circle-icon-btn sidebar-desktop-reopen"
           onClick={toggleDesktop} aria-controls="main-sidebar" aria-expanded={false}
           aria-label="サイドバーを開く" title="サイドバーを開く"><SidebarPanelIcon size={19}/></ShellButton>
       </div>}
       <aside id="main-sidebar" inert={mobile && !openMobile} hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
         <div className="sidebar-top">
           <ShellButton type="button" className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
-            title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={event => {
-              event.currentTarget.focus({ preventScroll: true });
-              setSearchOpen('button');
-            }}><SearchIcon size={19}/></ShellButton>
-          <ShellButton ref={closeTrigger} type="button" className="circle-icon-btn sidebar-close-trigger" onClick={closePanel}
+            title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setSearchOpen('button')}><SearchIcon size={19}/></ShellButton>
+          <ShellButton type="button" className="circle-icon-btn sidebar-close-trigger" onClick={closePanel}
             aria-label="サイドバーを閉じる" aria-controls="main-sidebar" aria-expanded={!mobile || openMobile}
             title="サイドバーを閉じる"><SidebarPanelIcon size={19}/></ShellButton>
         </div>
@@ -609,9 +594,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           setSearchOpen(false);
           onSelectChat(chatId);
           onCloseMobile();
-          if (openMobile) window.requestAnimationFrame(() => {
-            document.querySelector<HTMLButtonElement>('.header-bar [aria-controls="main-sidebar"]')?.focus({ preventScroll: true });
-          });
         }}/> }
     </>
   );

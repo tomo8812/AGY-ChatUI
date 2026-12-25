@@ -1,3 +1,4 @@
+import { releaseOwnedFocus } from '../../utils/showAppModal';
 import type { ComposerModelConfig } from '../EffortBar';
 import * as V87ChatKit from '../../v87/chat.jsx';
 import { ShellButton } from '../mobile/MobileShell';
@@ -133,7 +134,6 @@ function WorkspaceShellInner({
   const bodyRef = useRef<HTMLDivElement>(null);
   const requestDockRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef<HTMLElement>(null);
-  const historyTrigger=useRef<HTMLButtonElement>(null);
   const [linkedArtifact, setLinkedArtifact] = useState<ArtifactRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [undoState, setUndoState] = useState<{ undoable: boolean; redoable: boolean } | null>(null);
@@ -429,10 +429,10 @@ function WorkspaceShellInner({
   }, [canRequest]);
   const changed = Boolean(draft && draft.baseRevision !== artifact.revision);
 
+  const closeOverflow=()=>{releaseOwnedFocus(overflow.current);setMenu(false);};
   const beforeViewerClose = () => {
     if (menu) {
-      setMenu(false);
-      menuTrigger.current?.focus({ preventScroll: true });
+      closeOverflow();
       return false;
     }
     if (historyOpen) {closeHistory();return false;}
@@ -786,7 +786,7 @@ function WorkspaceShellInner({
       beforeClose={beforeViewerClose} onClose={onClose}>
       <div className="artifact-workspace" onClickCapture={(event) => {
         if (menu && event.target instanceof Node && !overflow.current?.contains(event.target)) {
-          setMenu(false);
+          closeOverflow();
         }
       }}>
         <header className="workspace-header">
@@ -797,7 +797,7 @@ function WorkspaceShellInner({
             </ShellButton>
           )}
           {busy&&!historyOpen&&!statusWanted&&<span className="workspace-header-progress" role="status">処理中…</span>}
-          <ShellButton ref={historyTrigger} type="button" className="circle-icon-btn workspace-header-control"
+          <ShellButton type="button" className="circle-icon-btn workspace-header-control"
             aria-label="バージョン履歴" title="バージョン履歴" aria-haspopup="dialog" aria-expanded={historyOpen}
             disabled={busy} onClick={openHistory}><History width={20} height={20} aria-hidden/></ShellButton>
           <WorkspaceLink
@@ -816,7 +816,7 @@ function WorkspaceShellInner({
               type="button"
               aria-label="その他の操作"
               aria-expanded={menu}
-              onClick={() => setMenu((v) => !v)}
+              onClick={() => menu ? closeOverflow() : setMenu(true)}
             >
               <DotsHorizontalMoreMenu width={20} height={20} aria-hidden/>
             </ShellButton>
@@ -829,7 +829,7 @@ function WorkspaceShellInner({
                     aria-label="プロジェクト資料へ反映"
                     aria-description={draft ? '保存済みの版のみ反映' : undefined}
                     onClick={() => {
-                      setMenu(false);
+                      closeOverflow();
                       void reflectToProject();
                     }}
                   >
@@ -843,7 +843,7 @@ function WorkspaceShellInner({
                     onClick={() => {
                       setSelectedProjectId((cur) => cur || projects[0]?.id || '');
                       setInspector('saveProject');
-                      setMenu(false);
+                      closeOverflow();
                     }}
                   >
                     プロジェクト資料へ保存
@@ -853,7 +853,7 @@ function WorkspaceShellInner({
                   type="button"
                   onClick={() => {
                     setInspector('details');
-                    setMenu(false);
+                    closeOverflow();
                   }}
                 >
                   ファイル詳細
@@ -865,7 +865,7 @@ function WorkspaceShellInner({
 
                       setInspector('diff');
 
-                      setMenu(false);
+                      closeOverflow();
                     }}
                   >
                     差分を表示
@@ -878,7 +878,7 @@ function WorkspaceShellInner({
 
                       setInspector('export');
 
-                      setMenu(false);
+                      closeOverflow();
                     }}
                   >
                     エクスポート
@@ -888,7 +888,7 @@ function WorkspaceShellInner({
                 <ShellButton
                   type="button"
                   onClick={() => {
-                    setMenu(false);
+                    closeOverflow();
                     void refresh().catch((e) => setError(e.message));
                   }}
                 >
@@ -1142,7 +1142,7 @@ function WorkspaceShellInner({
           )}
         </footer>}
 
-        <WorkspaceHistoryDialog open={historyOpen} trigger={historyTrigger} artifact={artifact}
+        <WorkspaceHistoryDialog open={historyOpen} artifact={artifact}
           revisions={historyRevisionKey===revisionKey?history:null}
           selectedRevision={historySelectedRevision} busy={busy}
           error={historyError??historyActionError} notice={historyNotice}

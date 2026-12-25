@@ -99,7 +99,13 @@ export function useVisualViewport(): void {
         ? !keyboardField.hasAttribute('data-model-composer-input')
         : owner === 'auxiliary' || active instanceof HTMLIFrameElement);
       if (!auxiliaryLayoutOwner) pendingAuxiliaryLayoutHeight = null;
-      else if (layoutHeight !== previousLayoutHeight) pendingAuxiliaryLayoutHeight = layoutHeight;
+      else if (layoutHeight !== previousLayoutHeight) {
+        // A taller real layout is already available to the model dock, even
+        // if the visual viewport still reports its old, smaller height. Keep
+        // that edge if a keyboard crop arrives before the two heights match.
+        normalHeight = Math.max(normalHeight, layoutHeight);
+        pendingAuxiliaryLayoutHeight = layoutHeight;
+      }
       if (pendingAuxiliaryLayoutHeight === layoutHeight && height === layoutHeight && top === 0) {
         normalHeight = layoutHeight;
         pendingAuxiliaryLayoutHeight = null;

@@ -462,11 +462,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const pageMotion=useRef<Animation|null>(null);
   React.useLayoutEffect(() => {
     if (content.current) content.current.scrollTop = 0;
-    if (page) {
-      focusDialogSurface(content.current);
-    } else if (previous.current) {
-      nav.current?.querySelector<HTMLButtonElement>(`[data-category="${previous.current}"]`)?.focus();
-    }
+    if (previous.current !== page) focusDialogSurface(content.current ?? nav.current);
     if(previous.current!==page){
       const el=mobile?(page?content.current:nav.current):content.current;
       pageMotion.current?.cancel();pageMotion.current=null;

@@ -306,6 +306,8 @@ const Content = ({
             avoidCollisions
             collisionPadding={{ bottom: 30, top: 30, left: 12, right: 12 }}
             onEscapeKeyDown={preventDefaultHandler}
+            onCloseAutoFocus={preventDefaultHandler}
+            onEntryFocus={preventDefaultHandler}
             style={toCssVariables({
               "menu-width": width,
               "menu-min-width": minWidth,
@@ -378,8 +380,6 @@ const Sub = ({ children, forceOpen, onOpen, onClose }: SubmenuProps) => {
 
   useEscCloseStack(open, () => {
     handleOpenChange(false)
-    // Ensure trigger is focused
-    triggerRef.current?.focus()
   })
 
   const store = useMemo<SubmenuContextValue>(

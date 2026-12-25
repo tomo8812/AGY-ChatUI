@@ -54,12 +54,12 @@ for(const theme of ['light','dark'] as const){
       await modal.screenshot({path:testInfo.outputPath('skill-editor-'+theme+'.png')});
       await back.click();
       await expect(skillSearch).toHaveValue('残す検索');
-      await expect(newSkill).toBeFocused();
+      await expect(modal.locator('[data-dialog-surface]')).toBeFocused();
       await assertBack(modal,parentLabel);
       if(mobile){
         await modal.locator('[data-screen-back]').click();
         await assertBack(modal,null);
-        await expect(skills).toBeFocused();
+        await expect(modal.locator('[data-dialog-surface]')).toBeFocused();
       }
       const mcp=modal.getByRole('button',{name:'MCP',exact:true});
       await mcp.click();
@@ -86,7 +86,7 @@ for(const theme of ['light','dark'] as const){
       }
       await back.click();
       await expect(mcpSearch).toHaveValue('保持');
-      await expect(importButton).toBeFocused();
+      await expect(modal.locator('[data-dialog-surface]')).toBeFocused();
       await assertBack(modal,parentLabel);
       await importButton.click();
       await expect(json).toHaveValue('');
@@ -94,7 +94,7 @@ for(const theme of ['light','dark'] as const){
       if(mobile){
         await modal.locator('[data-screen-back]').click();
         await assertBack(modal,null);
-        await expect(mcp).toBeFocused();
+        await expect(modal.locator('[data-dialog-surface]')).toBeFocused();
       }
       await modal.getByRole('button',{name:'閉じる',exact:true}).click();
       await expect(modal).toHaveCount(0);

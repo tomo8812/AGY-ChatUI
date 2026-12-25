@@ -1,5 +1,5 @@
 import { showAppModal } from '../utils/showAppModal';
-import React, {useLayoutEffect,useRef,useState,type ReactNode,type RefObject} from "react";
+import React, {useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {AnimatePresence,motion,useDragControls,useIsPresent,useReducedMotion} from "motion/react";
 import {Button} from "@openai/apps-sdk-ui/components/Button";
 import {X} from "@openai/apps-sdk-ui/components/Icon";
@@ -10,7 +10,6 @@ import {PortalHost} from "./portal";
 // are the same regardless of what content the dialog hosts.
 interface PopupDialogProps {
   id:string;
-  trigger:RefObject<HTMLButtonElement|null>;
   view:string;
   label:string;
   scopeLabel?:string;
@@ -19,15 +18,15 @@ interface PopupDialogProps {
   dismissDisabled?:boolean;
   children:ReactNode;
 }
-export function PopupDialog({id,trigger,view,label,scopeLabel,onCancel,onDismiss,dismissDisabled=false,children}:PopupDialogProps) {
+export function PopupDialog({id,view,label,scopeLabel,onCancel,onDismiss,dismissDisabled=false,children}:PopupDialogProps) {
   const [host,setHost]=useState<HTMLDialogElement|null>(null);
   const dialog=useRef<HTMLDialogElement>(null),backdropPress=useRef(false);
   const reduced=useReducedMotion(),present=useIsPresent();
   useLayoutEffect(()=>{
-    const el=dialog.current!,opener=trigger.current;
+    const el=dialog.current!;
     setHost(el);
     showAppModal(el);
-    return()=>{el.close();opener?.focus({preventScroll:true});};
+    return()=>el.close();
   },[]);
   const previousView=useRef(view);
   useLayoutEffect(()=>{

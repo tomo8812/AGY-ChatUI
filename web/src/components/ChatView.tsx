@@ -1,3 +1,4 @@
+import { releaseOwnedFocus } from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
 import './activity.css';
 import {currentActivity, historyLabel, splitToolInput, toolIsActive} from '../utils/activityStatus.js';
@@ -1738,11 +1739,7 @@ const ChatComposer = React.memo(
         setUiNotice(null);
         setSlashDismissed(false);
         setToolPanel(null);
-        if (draftProjectId) {
-          if (document.activeElement === textareaRef.current) textareaRef.current?.blur();
-        } else {
-          textareaRef.current?.focus({ preventScroll: true });
-        }
+        if (document.activeElement === textareaRef.current) textareaRef.current?.blur();
       }, [draftResetToken, draftKey, draftProjectId, detachNewUploadDraft, saveDraft]);
 
       const hasDraft = inputText.trim().length > 0 || stagedAttachments.length > 0;
@@ -1863,6 +1860,8 @@ const ChatComposer = React.memo(
       const menuOpen = Boolean(toolPanel) || slashOpen;
 
       const closeTools = useCallback(() => {
+        releaseOwnedFocus(toolPanelRef.current);
+        releaseOwnedFocus(addButtonRef.current);
         setToolPanel(null);
         setSlashDismissed(true);
       }, []);
@@ -1897,7 +1896,7 @@ const ChatComposer = React.memo(
           });
       }, [slashOpen, browsingSkills, plugins, skillChoices, availableCommands, slashQuery, mentionQuery]);
 
-      const activeChoiceIndex = activeChoiceKey === null ? 0 : choices.findIndex(item => choiceKey(item) === activeChoiceKey);
+      const activeChoiceIndex = activeChoiceKey === null ? -1 : choices.findIndex(item => choiceKey(item) === activeChoiceKey);
       useLayoutEffect(() => {
         setActiveChoiceKey(null);
         if (toolPanel && focusMenuRef.current) {
@@ -1907,9 +1906,6 @@ const ChatComposer = React.memo(
         }
       }, [slashQuery, slashOpen, toolPanel, mentionQuery]);
 
-      useLayoutEffect(() => {
-        if (slashOpen && activeChoiceKey === null && choices.length) setActiveChoiceKey(choiceKey(choices[0]));
-      }, [slashOpen, activeChoiceKey, choices]);
 
       useEffect(() => {
         if (!menuOpen || toolPanel === 'add') return;
@@ -1922,9 +1918,6 @@ const ChatComposer = React.memo(
         const dismissOnEscape = (e: KeyboardEvent) => {
           if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
           e.preventDefault();
-          if (toolPanelRef.current?.contains(document.activeElement)) {
-            addButtonRef.current?.focus({ preventScroll: true });
-          }
           closeTools();
         };
         window.addEventListener('pointerdown', dismissOutside);
@@ -1958,9 +1951,6 @@ const ChatComposer = React.memo(
         const prefix = 'displayName' in choice ? `${choice.name} を使用して ` : `/${choice.name} `;
         const body = mention ? inputText.slice(0, -mention[1].length) : inputText;
         setInputText(!browsingSkills && slashMatch ? prefix : prefix + body);
-        if (toolPanelRef.current?.contains(document.activeElement)) {
-          addButtonRef.current?.focus({ preventScroll: true });
-        }
         closeTools();
       };
 
@@ -2113,7 +2103,8 @@ const ChatComposer = React.memo(
             }
             if ((e.key === 'Tab' || (e.key === 'Enter' && (slashMatch || browsingSkills))) && !e.shiftKey) {
               e.preventDefault();
-              const chosen = choices[activeChoiceIndex];
+              const exact = choices.find(choice => choice.name.normalize('NFKC').toLowerCase() === (browsingSkills ? mentionQuery : slashQuery));
+              const chosen = choices[activeChoiceIndex] ?? exact ?? (e.key === 'Tab' && choices.length === 1 ? choices[0] : undefined);
               if (chosen) acceptChoice(chosen);
               return;
             }
@@ -3450,7 +3441,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onPromptSubmitting={handlePromptSubmitting}
         jumpToLatest={readingHistory ? () => {
           jumpToLatest();
-          messagesScrollRef.current?.focus({ preventScroll: true });
         } : undefined}
         />
       </MapChatComposer>

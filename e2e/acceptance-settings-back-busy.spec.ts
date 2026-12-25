@@ -1,7 +1,7 @@
 import {expect,test} from '@playwright/test';
 import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
 
-test('the single settings back action waits for a real catalog detail request and restores row focus',async({page})=>{
+test('the single settings back action waits for a real catalog detail request and returns without selecting a row',async({page})=>{
   const app=await createTestServer({installDocRuntime:'off'});
   let release=()=>{};
   try{
@@ -40,7 +40,8 @@ test('the single settings back action waits for a real catalog detail request an
     await expect(back).not.toBeFocused();
     await expect(modal.getByLabel('説明（必須）')).toHaveValue('Navigation fixture');
     await back.click();
-    await expect(row).toBeFocused();
+    await expect(modal.locator('[data-dialog-surface]')).toBeFocused();
+    await expect(row).not.toBeFocused();
     await expect(search).toHaveValue('nav-fixture');
     await expect(modal.locator('[data-catalog-back]')).toHaveCount(0);
   }finally{release();await app.cleanup();}

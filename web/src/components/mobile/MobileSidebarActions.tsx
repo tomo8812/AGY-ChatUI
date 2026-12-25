@@ -21,7 +21,6 @@ export function MobileSidebarRow({ enabled, target, name, className, mainClass, 
   useEffect(() => () => dispose.current(), [enabled, target.kind, target.id, target.ownerId]);
   const open = (button: HTMLButtonElement, keyboard: boolean) => {
     if (!enabled || !button.isConnected) return;
-    button.focus({ preventScroll: true });
     onOpen(target, button, keyboard);
   };
   const props: ButtonHTMLAttributes<HTMLButtonElement> = {

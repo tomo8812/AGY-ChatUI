@@ -1,3 +1,4 @@
+import { releaseOwnedFocus } from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
 import { ChatNavbar, ShellButton, ScreenBackButton } from './mobile/MobileShell';
 import { useMobileLayout } from './mobile/MobileKonsta';
@@ -49,7 +50,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   const mobile = useMobileLayout();
   const [quotaOpen, setQuotaOpen] = useState(false);
   const quotaAnchorRef = useRef<HTMLDivElement>(null);
-  const quotaTriggerRef = useRef<HTMLButtonElement>(null);
   const quotaPanelId = React.useId();
   const [quotaTime, setQuotaTime] = useState(Date.now);
 
@@ -60,21 +60,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   }, [quota]);
 
   const closeQuota = () => {
+    releaseOwnedFocus(quotaAnchorRef.current);
     setQuotaOpen(false);
-    quotaTriggerRef.current?.focus();
   };
 
   useEffect(() => {
     if (!quotaOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       if (quotaAnchorRef.current && !quotaAnchorRef.current.contains(e.target as Node)) {
-        setQuotaOpen(false);
+        closeQuota();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setQuotaOpen(false);
-        quotaTriggerRef.current?.focus();
+        closeQuota();
       }
     };
     window.addEventListener('pointerdown', onPointerDown);
@@ -126,14 +125,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
         <div className="quota-anchor" ref={quotaAnchorRef}>
           <ShellButton
             type="button"
-            ref={quotaTriggerRef}
             className={`pill-btn ${quotaOpen ? 'active' : ''}`}
             onClick={() => {
-              setQuotaOpen((prev) => {
-                const next = !prev;
-                if (next) onOpenQuotaPopover?.();
-                return next;
-              });
+              if(quotaOpen) closeQuota();
+              else { setQuotaOpen(true); onOpenQuotaPopover?.(); }
             }}
             aria-expanded={quotaOpen}
             aria-haspopup="dialog"

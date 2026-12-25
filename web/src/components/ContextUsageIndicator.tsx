@@ -1,3 +1,4 @@
+import { releaseOwnedFocus } from '../utils/showAppModal';
 import { ShellButton } from './mobile/MobileShell';
 import { HeaderPopup } from '../v87/chat.jsx';
 import React, { useEffect, useId, useRef, useState } from 'react';
@@ -9,8 +10,6 @@ type ContextUsage = { used: number; size: number };
 export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const panelId = useId();
 
   const measured = usage && Number.isFinite(usage.used) && usage.used >= 0
@@ -20,17 +19,16 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
   const counts = measured ? `${tokenFormat.format(measured.used)} / ${tokenFormat.format(measured.size)}` : '— / —';
   const tone = percent >= 90 ? 'danger' : percent >= 70 ? 'warn' : 'normal';
 
+  const close=()=>{ releaseOwnedFocus(anchorRef.current); setOpen(false); };
   useEffect(() => {
     if (!open) return;
-    panelRef.current?.focus({ preventScroll: true });
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !anchorRef.current?.contains(event.target)) setOpen(false);
+      if (event.target instanceof Node && !anchorRef.current?.contains(event.target)) close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
-      setOpen(false);
-      triggerRef.current?.focus({ preventScroll: true });
+      close();
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -47,10 +45,9 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
       }
     }}>
       <ShellButton
-        ref={triggerRef}
         type="button"
         className={`context-ring-btn is-${tone}`}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => open ? close() : setOpen(true)}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? panelId : undefined}
@@ -79,7 +76,6 @@ export function ContextUsageIndicator({ usage }: { usage?: ContextUsage | null }
       </ShellButton>
       <HeaderPopup open={open}
           id={panelId}
-          ref={panelRef}
           className="context-popover"
           role="dialog"
           aria-label="コンテキスト利用量"

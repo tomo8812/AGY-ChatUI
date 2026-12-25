@@ -59,9 +59,14 @@ test('opening a window focuses its surface, not a control; explicit search and T
     expect(await seen()).toEqual([]);
     await page.keyboard.press('Tab');
     await expect.poll(()=>history.evaluate(el=>el.contains(document.activeElement) && document.activeElement?.matches('button,input,[href]')===true)).toBe(true);
+    await page.evaluate(()=>{
+      (window as any).__searchRestores=0;
+      document.addEventListener('focusin',event=>{if(event.target instanceof Element && event.target.matches('button[aria-label="履歴を検索"]'))(window as any).__searchRestores++;});
+    });
     await page.keyboard.press('Escape');
     await expect(history).toHaveCount(0);
-    await expect(searchButton).toBeFocused();
+    await expect(searchButton).not.toBeFocused();
+    expect(await page.evaluate(()=>(window as any).__searchRestores)).toBe(0);
     await page.keyboard.press('Control+k');
     await expect(history.getByRole('searchbox')).toBeFocused();
     await page.keyboard.type('specific');

@@ -1,4 +1,4 @@
-import {useId,useLayoutEffect,useRef,type RefObject} from 'react';
+import {useId,useLayoutEffect,useRef} from 'react';
 import {createPortal} from 'react-dom';
 import {AnimatePresence} from 'motion/react';
 import {Button} from '@openai/apps-sdk-ui/components/Button';
@@ -19,7 +19,6 @@ export function historicalArtifact(artifact:ArtifactRecord,version:WorkspaceRevi
 
 interface Props {
   open:boolean;
-  trigger:RefObject<HTMLButtonElement|null>;
   artifact:ArtifactRecord;
   revisions:WorkspaceRevision[]|null;
   selectedRevision:number|null;
@@ -40,7 +39,7 @@ interface Props {
 }
 const actorLabel={user:'ユーザー',ai:'AI',system:'システム'} as const;
 
-export function WorkspaceHistoryDialog({open,trigger,artifact,revisions,selectedRevision,busy,error,notice,
+export function WorkspaceHistoryDialog({open,artifact,revisions,selectedRevision,busy,error,notice,
   canPreviewHistory,textHistoryPreview,previewVersion,previewText,diffRevision,onSelect,onPreview,onDiff,onRestore,onRestoreBundle,onClose}:Props){
   const id=useId(),listRef=useRef<HTMLDivElement>(null);
   const sorted=revisions?[...revisions].sort((a,b)=>b.revision-a.revision):null;
@@ -60,7 +59,7 @@ export function WorkspaceHistoryDialog({open,trigger,artifact,revisions,selected
     return()=>observer.disconnect();
   },[open,selected?.revision]);
   return createPortal(<AnimatePresence>
-    {open&&<PopupDialog key={id} id={id} trigger={trigger} view="history" label="バージョン履歴" scopeLabel={artifact.filename}
+    {open&&<PopupDialog key={id} id={id} view="history" label="バージョン履歴" scopeLabel={artifact.filename}
       onCancel={onClose} onDismiss={onClose} dismissDisabled={busy}>
       <DraggablePopupSheet onDismiss={onClose} dismissDisabled={busy} className="workspace-history-sheet" title={
         <Button className="reasoning-title" variant="ghost" color="primary" size="2xl" disabled={busy} aria-label="履歴を閉じる" onClick={onClose}>バージョン履歴</Button>

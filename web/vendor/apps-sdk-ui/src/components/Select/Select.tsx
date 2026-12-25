@@ -689,33 +689,11 @@ const CustomSelect = () => {
     listMaxWidth,
   } = useSelectContext()
   const [open, setOpen] = useState<boolean>(false)
-  const selectContentRef = useRef<HTMLDivElement>(null)
 
   const handleOpenChange = (maybeNextState?: boolean) => {
     // Toggle the current state when called without a specific state
     const nextState = maybeNextState === undefined ? !open : maybeNextState
     setOpen(nextState)
-
-    // When we're closing, manage focus back to trigger manually
-    if (!nextState) {
-      // Wait until the next tick to determine if another element has become focused
-      setTimeout(() => {
-        // This should never happen because TransitionGroup should keep the select content in the DOM long
-        // enough for this callback to run. However, in the event that the ref is null, not focusing is safer.
-        if (!selectContentRef.current) {
-          return
-        }
-
-        const activeElement = document.activeElement
-
-        // Don't restore focus to the trigger if focus has moved outside of the select menu
-        if (activeElement && !selectContentRef.current.contains(activeElement)) {
-          return
-        }
-
-        document.getElementById(triggerId)?.focus()
-      })
-    }
   }
 
   const portalHost = useContext(PortalHost)
@@ -749,7 +727,6 @@ const CustomSelect = () => {
           {open && (
             <Popover.Content
               key="dropdown"
-              ref={selectContentRef}
               forceMount
               className={s.MenuList}
               aria-labelledby={triggerId}
@@ -761,7 +738,7 @@ const CustomSelect = () => {
               collisionPadding={{ bottom: 30, top: 30 }}
               // Prevent Radix auto focus so we can handle our own from within <CustomSelectMenu />
               onOpenAutoFocus={preventDefaultHandler}
-              // Radix waits until the animation completes before directing focus, which is janky.
+              // Closing a menu must not reselect its trigger.
               onCloseAutoFocus={preventDefaultHandler}
               onEscapeKeyDown={preventDefaultHandler}
               style={toCssVariables({

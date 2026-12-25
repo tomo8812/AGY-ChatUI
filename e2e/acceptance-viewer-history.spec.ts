@@ -142,8 +142,13 @@ for(const theme of ['light','dark'] as const){
         const fetched=await page.request.get(app.baseUrl+'/api/files/'+artifact.id+'/revisions/'+rev+'/content');
         expect(fetched.status()).toBe(200);expect(await fetched.text()).toBe(text);
       }
+      await page.evaluate(()=>{
+        (window as any).__historyRestoreFocus=0;
+        document.addEventListener('focusin',event=>{if(event.target instanceof Element && event.target.matches('.workspace-header button[aria-label="バージョン履歴"]'))(window as any).__historyRestoreFocus++;});
+      });
       await closeViewerHistory(history);
-      await expect(viewer.getByRole('button',{name:'バージョン履歴',exact:true})).toBeFocused();
+      await expect(viewer.getByRole('button',{name:'バージョン履歴',exact:true})).not.toBeFocused();
+      expect(await page.evaluate(()=>(window as any).__historyRestoreFocus)).toBe(0);
       await expect(viewer.locator('.workspace-source-text')).toHaveText(revised);
       // Simulate the existing retention policy on a synthetic historical
       // snapshot, without removing the metadata or changing current bytes.

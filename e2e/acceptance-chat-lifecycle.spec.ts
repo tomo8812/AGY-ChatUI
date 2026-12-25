@@ -162,8 +162,13 @@ lifecycle('[C09] switch two product chats without merging their drafts and send 
 
 lifecycle('[C10] composer presents slash commands, respects multiline entry, stops active output and sends again', async ({ page, world }, info) => {
   const chatId = await sendFresh(page, 'Keyboard lifecycle chat');
-  await input(page).fill('/comp');
+  await input(page).fill('/');
   await expect(page.getByText('/compact', { exact: true })).toBeVisible();
+  await expect(page.locator('.slash-palette-item[aria-selected="true"]')).toHaveCount(0);
+  await input(page).press('ArrowDown');
+  await expect(page.locator('.slash-palette-item[aria-selected="true"]')).toHaveCount(1);
+  await input(page).fill('/comp');
+  await expect(page.locator('.slash-palette-item[aria-selected="true"]')).toHaveCount(0);
   await input(page).press('Tab');
   await expect(input(page)).toHaveValue('/compact ');
   await expect.poll(() => world.ctx.db.listMessages(world.userId, chatId).length).toBe(2);

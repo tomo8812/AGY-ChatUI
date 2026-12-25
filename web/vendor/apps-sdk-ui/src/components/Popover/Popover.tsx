@@ -46,7 +46,6 @@ export const Popover = ({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const openTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const hoverOpenFocusedWithTab = useRef<boolean>(false)
   const isPointerInTransitRef = useRef<boolean>(false)
   const isOpen = controlledOpen ?? open
 
@@ -71,14 +70,6 @@ export const Popover = ({
       // clear any running shake animation on close
       setShake(false)
 
-      // Check for specific hover conditions where focus should be
-      // immediately restored to the trigger before closing
-      if (showOnHover && hoverOpenFocusedWithTab.current) {
-        triggerRef.current?.focus()
-      }
-
-      // Always cleanup this state
-      hoverOpenFocusedWithTab.current = false
     }
 
     latestOpenChange.current?.(nextState)
@@ -123,7 +114,6 @@ export const Popover = ({
       isPointerInTransitRef,
       triggerRef,
       contentRef,
-      hoverOpenFocusedWithTab,
     }),
     [
       isOpen,
@@ -132,7 +122,6 @@ export const Popover = ({
       setShake,
       showOnHover,
       temporarilyPreventClickToClose,
-      hoverOpenFocusedWithTab,
       isPointerInTransitRef,
       handleTriggerEnter,
       handleTriggerLeave,
@@ -371,7 +360,7 @@ const ContentImpl = ({
         "popover-min-width": minWidth,
         "popover-max-width": maxWidth,
       })}
-      onCloseAutoFocus={showOnHover || passive ? preventDefaultHandler : undefined}
+      onCloseAutoFocus={preventDefaultHandler}
       // data-surface={surface}
       data-animate={shake ? "shake" : undefined}
       data-translucent={translucent ? "true" : undefined}
@@ -394,7 +383,7 @@ const ContentImpl = ({
 }
 
 const ContentHoverable = (props: PopoverContentProps) => {
-  const { setOpen, triggerRef, contentRef, isPointerInTransitRef, hoverOpenFocusedWithTab } =
+  const { setOpen, triggerRef, contentRef, isPointerInTransitRef } =
     usePopoverContext()
   const [pointerGraceArea, setPointerGraceArea] = useState<Polygon | null>(null)
 
@@ -463,7 +452,6 @@ const ContentHoverable = (props: PopoverContentProps) => {
 
   // Hoverable doesn't place focus in the popover by default
   // If this is open, and tab is pressed, and focusableElements() has an element, prevent default behavior and focus it
-  // Then set a flag (probably in context) that tells us to restore focus to the trigger on close (e.g., not execute the onCloseAutoFocus handler)
 
   useEffect(() => {
     const handleKeyDown = (evt: KeyboardEvent) => {
@@ -471,13 +459,13 @@ const ContentHoverable = (props: PopoverContentProps) => {
         return
       }
 
-      // Only assume forward tab is attempting to move into the popup
-      if (evt.key === "Tab" && !evt.shiftKey) {
+      // Tab enters a hover popup only when its own trigger is focused.
+      // A passive popup must not redirect the keyboard from an unrelated field.
+      if (evt.key === "Tab" && !evt.shiftKey && triggerRef.current?.contains(document.activeElement)) {
         const [firstFocusable] = focusableElements(contentRef.current)
         if (firstFocusable) {
           evt.preventDefault()
           firstFocusable.focus()
-          hoverOpenFocusedWithTab.current = true
           document.removeEventListener("keydown", handleKeyDown)
         }
       }
@@ -486,7 +474,7 @@ const ContentHoverable = (props: PopoverContentProps) => {
     return () => {
       document.removeEventListener("keydown", handleKeyDown)
     }
-  }, [contentRef, hoverOpenFocusedWithTab])
+  }, [contentRef, triggerRef])
 
   return <ContentImpl {...props} />
 }

@@ -22,10 +22,10 @@ function ProjectActions({anchor, onClose, onEdit, onDelete, onNew}: {
     showAppModal(dialog);
     return () => { if (dialog.open) dialog.close(); };
   }, []);
-  const choose = (action: () => void) => { ref.current?.close(); onClose(); action(); };
+  const choose = (action?: () => void) => { ref.current?.close(); onClose(); action?.(); };
   return <dialog ref={ref} className="mobile-row-action-dialog" aria-label="プロジェクトの操作"
-    onCancel={event=>{event.preventDefault();event.stopPropagation();choose(()=>anchor.focus({preventScroll:true}));}}
-    onClick={event=>{if(event.target===event.currentTarget) choose(()=>anchor.focus({preventScroll:true}));}}>
+    onCancel={event=>{event.preventDefault();event.stopPropagation();choose();}}
+    onClick={event=>{if(event.target===event.currentTarget) choose();}}>
     <Context data-dialog-surface="" tabIndex={-1} target={anchor} className="mobile-row-menu project-actions-popover">
       <Group>
         <Row title="新規チャット" media={<PlusIcon size={18}/>} contentClassName="project-source-action"

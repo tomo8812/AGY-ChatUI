@@ -42,13 +42,6 @@ function AccountVerification({
   url, refreshing, refreshFailed, onRefresh,
 }: { url: string | null; refreshing: boolean; refreshFailed: boolean; onRefresh: () => void }) {
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'manual'>('idle');
-  const manualInput = React.useRef<HTMLInputElement>(null);
-
-  React.useEffect(() => {
-    if (copyState !== 'manual') return;
-    manualInput.current?.focus();
-    manualInput.current?.select();
-  }, [copyState]);
 
   const copyLink = async () => {
     if (!url) return;
@@ -74,8 +67,8 @@ function AccountVerification({
       </div>
       {copyState === 'copied' && <p className="muted-sm" role="status">リンクをコピーしました。</p>}
       {copyState === 'manual' && <SettingsField heading={<span>自動でコピーできません。リンクを選択してコピーしてください。</span>}>
-        <V87ChatKit.Field ref={manualInput} type="text" readOnly value={url} aria-label="Google 確認リンク"
-          autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} />
+        <V87ChatKit.Field type="text" readOnly value={url} aria-label="Google 確認リンク"
+          autoComplete="off" spellCheck={false} />
       </SettingsField>}
     </> : <p className="muted-sm">Google の確認リンクを取得できませんでした。利用枠を更新してください。</p>}
     {refreshFailed && <p className="muted-sm" role="status">利用枠を更新できませんでした。再試行してください。</p>}

@@ -42,7 +42,6 @@ function panel(doc: Document, trigger: HTMLElement, original: Original, ready?: 
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     if (openPanels.get(doc) === dialog) openPanels.delete(doc);
     dialog.remove();
-    if (trigger.isConnected && !openPanels.has(doc)) trigger.focus({preventScroll:true});
   };
   dialog.addEventListener('close', finish, {once:true});
   close.onclick = () => dialog.close();

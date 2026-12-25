@@ -26,7 +26,12 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     return false;
   } finally {
     field.remove();
-    if (active instanceof HTMLElement) active.focus({ preventScroll: true });
+    // Retain an explicitly edited field across the synchronous copy fallback,
+    // but do not select a previously clicked copy/menu button.
+    if (active instanceof HTMLElement && active.isConnected && document.activeElement === document.body &&
+        (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active.isContentEditable)) {
+      active.focus({ preventScroll: true });
+    }
     if (selection && ranges.length) {
       selection.removeAllRanges();
       for (const range of ranges) selection.addRange(range);

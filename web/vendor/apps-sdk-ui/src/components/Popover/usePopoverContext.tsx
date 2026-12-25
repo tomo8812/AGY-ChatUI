@@ -11,7 +11,6 @@ export type PopoverContextValue = {
   temporarilyPreventClickToClose: boolean
   onTriggerEnter: () => void
   onTriggerLeave: () => void
-  hoverOpenFocusedWithTab: RefObject<boolean>
   isPointerInTransitRef: RefObject<boolean>
   triggerRef: RefObject<HTMLButtonElement | null>
   contentRef: RefObject<HTMLDivElement | null>

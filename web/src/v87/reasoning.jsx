@@ -165,7 +165,6 @@ function ChangeStatus({ pending, error }) {
 
 function PickerDialog({
   id,
-  trigger,
   title,
   index,
   preview,
@@ -185,7 +184,7 @@ function PickerDialog({
   const canGoBack=index>=0&&levels.length>1;
   const goBack=()=>sheet&&canGoBack?setDetail(false):dismiss();
   return (
-    <PopupDialog id={id} trigger={trigger} view={sheet?"settings":"slider"}
+    <PopupDialog id={id} view={sheet?"settings":"slider"}
       label={sheet?"詳細設定":"思考レベル"} scopeLabel={scopeLabel}
       onCancel={goBack} onDismiss={dismiss}>
           {sheet ? (
@@ -252,7 +251,6 @@ export const EffortPicker = memo(function EffortPicker({
   onChange,
   onChangeModel,
 }) {
-  const trigger = useRef(null);
   const id = useId();
   const saving = useRef(null);
   const queued = useRef(null);
@@ -341,7 +339,6 @@ export const EffortPicker = memo(function EffortPicker({
     <>
       <Tooltip content={[scopeLabel, description].filter(Boolean).join(" · ")} side="top">
         <Button
-          ref={trigger}
           variant="ghost"
           size="lg"
           className="effort-trigger-btn"
@@ -377,7 +374,6 @@ export const EffortPicker = memo(function EffortPicker({
               key={id}
               {...{
                 id,
-                trigger,
                 title,
                 index,
                 level,
