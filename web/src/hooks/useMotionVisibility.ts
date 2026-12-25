@@ -35,11 +35,12 @@ export function holdViewerLayoutMotion(dialog:HTMLDialogElement){
 /** Keep one real surface until its exit finishes. Rapid reversal starts at
  * the painted pose; a closing surface immediately leaves the focus order. */
 export function useMotionVisibility<T extends HTMLElement>(
-  ref:RefObject<T|null>, visible:boolean, collapse=false, onHidden?:()=>void,
+  ref:RefObject<T|null>, visible:boolean, collapse=false, onHidden?:()=>void, onSettled?:()=>void,
 ){
   const previous=useRef<{el:T;visible:boolean;collapse:boolean}|null>(null);
   const animation=useRef<Animation|null>(null);
   const hiddenCallback=useRef(onHidden);hiddenCallback.current=onHidden;
+  const settledCallback=useRef(onSettled);settledCallback.current=onSettled;
   useLayoutEffect(()=>{
     const el=ref.current;if(!el){previous.current=null;return}
     const prior=previous.current,first=prior?.el!==el;
@@ -49,9 +50,10 @@ export function useMotionVisibility<T extends HTMLElement>(
       animation.current?.cancel();animation.current=null;
       el.hidden=!visible;el.inert=!visible;
       if(!visible)hiddenCallback.current?.();
+      settledCallback.current?.();
       return;
     }
-    if((el.hidden||first)&&!visible){el.hidden=true;el.inert=true;hiddenCallback.current?.();return}
+    if((el.hidden||first)&&!visible){el.hidden=true;el.inert=true;hiddenCallback.current?.();settledCallback.current?.();return}
     const fromHidden=el.hidden||first;
     const inline=collapse&&el.parentElement&&getComputedStyle(el.parentElement).flexDirection==='row';
     const sizeKeys=inline?['flexBasis','paddingLeft','paddingRight','borderLeftWidth','borderRightWidth'] as const:
@@ -68,7 +70,7 @@ export function useMotionVisibility<T extends HTMLElement>(
     const closed=collapse?Object.fromEntries([['opacity',0],['overflow','hidden'],...sizeKeys.map(k=>[k,'0px'])]):{opacity:0,transform:'translateY(12px)'};
     // Already-present initial surfaces should not resize their parent
     // during the containing dialog's own entrance.
-    if(first&&visible&&!onHidden){return;}
+    if(first&&visible&&!onHidden){settledCallback.current?.();return;}
     const a=el.animate([fromHidden?closed:painted,visible?opened:closed],{duration:200,easing:'cubic-bezier(.2,.8,.2,1)',fill:'both'});
     animation.current=a;
     if(collapse)registerLayoutMotion(el,a);
@@ -77,6 +79,7 @@ export function useMotionVisibility<T extends HTMLElement>(
       el.hidden=!visible;
       a.cancel();animation.current=null;
       if(!visible)hiddenCallback.current?.();
+      settledCallback.current?.();
     }).catch(()=>{});
   });
   useLayoutEffect(()=>{

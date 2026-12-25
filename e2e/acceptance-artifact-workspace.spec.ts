@@ -620,50 +620,40 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(panel).toBeVisible();
       await expect(navigation).toHaveAttribute('aria-controls',await panel.getAttribute('id')||'missing');
       await expect.poll(()=>panel.evaluate(el=>el.getAnimations().length)).toBe(0);
-      const tabs=panel.getByRole('radiogroup',{name:'PDF表示切替'});
-      await expect(tabs).toBeVisible();
-      const boxes=await tabs.locator('[data-state]').evaluateAll(elements=>elements.map(el=>{
-        const r=el.getBoundingClientRect();return {y:r.y,width:r.width};
-      }));
-      expect(boxes).toHaveLength(4);
-      expect(Math.max(...boxes.map(x=>x.y))-Math.min(...boxes.map(x=>x.y))).toBeLessThanOrEqual(1);
-      expect(Math.max(...boxes.map(x=>x.width))-Math.min(...boxes.map(x=>x.width))).toBeLessThanOrEqual(2);
-      await expect(tabs.locator('[data-state="on"]')).toHaveCount(1);
-      const segmentPaint=await tabs.evaluate(el=>{
-        const buttons=Array.from(el.querySelectorAll('button'));
-        const thumb=el.querySelector('[class*="SegmentedControlThumb"]') as HTMLElement;
-        const selected=el.querySelector('[data-state="on"]') as HTMLElement;
-        const selectedBox=selected.getBoundingClientRect(),thumbBox=thumb.getBoundingClientRect();
-        return {borders:buttons.map(button=>getComputedStyle(button).borderTopWidth),
-          fill:getComputedStyle(thumb).backgroundColor,surface:getComputedStyle(el).backgroundColor,
-          leftError:Math.abs(thumbBox.left-selectedBox.left),widthError:Math.abs(thumbBox.width-selectedBox.width)};
-      });
-      expect(segmentPaint.borders).toEqual(['0px','0px','0px','0px']);
-      expect(segmentPaint.fill).not.toBe('rgba(0, 0, 0, 0)');
-      expect(segmentPaint.fill).not.toBe(segmentPaint.surface);
-      expect(segmentPaint.leftError).toBeLessThanOrEqual(2);
-      expect(segmentPaint.widthError).toBeLessThanOrEqual(2);
+      await expect(panel.getByRole('radiogroup')).toHaveCount(0);
+      await expect(panel.getByRole('searchbox')).toHaveCount(0);
+      await expect(panel.getByRole('textbox',{name:'ページ本文'})).toHaveCount(0);
+      await expect(panel.getByText('目次',{exact:true})).toHaveCount(0);
       await expect(panel.getByRole('button',{name:'閉じる',exact:true})).toHaveCount(0);
+      await expect(panel.locator('.pdf-nav-thumbnail')).toHaveCount(2);
+      await expect(panel.getByRole('button',{name:'ページ 1',exact:true})).toHaveAttribute('aria-pressed','true');
+      await expect.poll(()=>panel.locator('canvas').evaluateAll(els=>els.every(el=>el.width===48&&el.height===64))).toBe(true);
+      const dimensions=await panel.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        const thumbs=Array.from(el.querySelectorAll('.pdf-nav-thumbnail')).map(b=>{
+          const rect=b.getBoundingClientRect(),c=b.querySelector('canvas')!.getBoundingClientRect();
+          return {width:rect.width,height:rect.height,canvasWidth:c.width,canvasHeight:c.height,font:getComputedStyle(b.querySelector('span')!).fontSize};
+        });
+        return {height:r.height,thumbs};
+      });
+      expect(dimensions.height).toBeLessThanOrEqual(106);
+      for(const thumb of dimensions.thumbs){
+        expect(thumb.width).toBeGreaterThanOrEqual(44);
+        expect(thumb.height).toBeGreaterThanOrEqual(44);
+        expect(thumb.canvasWidth).toBeLessThanOrEqual(48);
+        expect(thumb.canvasHeight).toBeLessThanOrEqual(64);
+        expect(thumb.canvasWidth/thumb.canvasHeight).toBeCloseTo(.75,2);
+        expect(thumb.font).toBe('12px');
+      }
       await panel.screenshot({path:testInfo.outputPath('pdf-navigation.png')});
+      await viewer.screenshot({path:testInfo.outputPath('pdf-viewer.png')});
       const jump=panel.getByRole('spinbutton',{name:'移動先ページ'});
       const move=panel.getByRole('button',{name:'移動',exact:true});
       await jump.fill('3');await expect(move).toBeDisabled();
       await jump.fill('2');await move.click();
       await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
-      await tabs.getByRole('radio',{name:'目次',exact:true}).click();
-      await expect(jump).toHaveCount(0);
-      await expect(panel.getByText('目次はありません。')).toBeVisible();
-      await tabs.getByRole('radio',{name:'検索',exact:true}).click();
-      await expect(jump).toHaveCount(0);
-      await panel.getByRole('searchbox',{name:'PDF全文検索'}).fill('Page');
-      await panel.getByRole('button',{name:'検索実行',exact:true}).click();
-      await expect(panel.getByRole('status')).toContainText('2 件');
-      await panel.getByRole('button',{name:/ページ 1/}).click();
+      await panel.getByRole('button',{name:'ページ 1',exact:true}).click();
       await expect(viewer.locator('.pdf-page-indicator')).toHaveText('1 / 2');
-      await tabs.getByRole('radio',{name:'本文',exact:true}).click();
-      await expect(jump).toHaveCount(0);
-      await expect(panel.getByRole('textbox',{name:'ページ本文'})).toHaveValue(/Page 1/);
-      await tabs.getByRole('radio',{name:'ページ',exact:true}).click();
       await expect(jump).toBeVisible();
       await jump.fill('2');await jump.press('Enter');
       await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
@@ -683,6 +673,133 @@ for (const theme of ['light', 'dark'] as const) {
     } finally { await app.cleanup(); }
   });
 }
+
+test('PDF navigation keeps the real reading position throughout layout motion', async ({page},testInfo)=>{
+  test.setTimeout(90_000);
+  const app=await setup([['long.pdf',buildSyntheticPdf([
+    {width:600,height:1200},{width:600,height:800},{width:600,height:1200},
+    {width:600,height:800},{width:1200,height:600},{width:600,height:1200},
+  ])]]);
+  try{
+    await enter(page,app.baseUrl,true);
+    const viewer=await open(page,'long.pdf');
+    const surface=viewer.locator('.pdf-canvas-scroll');
+    const nav=viewer.getByRole('button',{name:'ナビゲーション',exact:true});
+    const indicator=viewer.locator('.pdf-page-indicator');
+    const panel=viewer.locator('.pdf-navigation-panel');
+    await expect(indicator).toHaveText('1 / 6');
+    await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+    const read=(num:number)=>surface.evaluate((sc,n)=>{
+      const rect=sc.getBoundingClientRect(),slot=sc.querySelector('.pdf-page-slot[data-page-number="'+n+'"]')!.getBoundingClientRect();
+      const padding=parseFloat(getComputedStyle(sc).paddingTop)||0;
+      return {ratio:(rect.top+padding-slot.top)/slot.height,x:(rect.left+rect.width/2-slot.left)/slot.width,top:sc.scrollTop,left:sc.scrollLeft,height:sc.clientHeight,pageHeight:slot.height};
+    },num);
+    const position=async(num:number,ratio:number,x=.5)=>{
+      await surface.evaluate((sc,{num,ratio,x})=>{
+        sc.dispatchEvent(new WheelEvent('wheel',{deltaY:1,bubbles:true,cancelable:true}));
+        const rect=sc.getBoundingClientRect(),slot=sc.querySelector('.pdf-page-slot[data-page-number="'+num+'"]')!.getBoundingClientRect();
+        const padding=parseFloat(getComputedStyle(sc).paddingTop)||0;
+        sc.scrollTo({top:sc.scrollTop+slot.top-rect.top-padding+ratio*slot.height,
+          left:sc.scrollLeft+slot.left+x*slot.width-(rect.left+rect.width/2),behavior:'instant'});
+      },{num,ratio,x});
+      await expect(indicator).toHaveText(num+' / 6');
+      await expect.poll(async()=>Math.abs((await read(num)).ratio-ratio)).toBeLessThanOrEqual(.02);
+    };
+    const transitions=[];
+    const toggleTrace=async(num:number,atBottom=false)=>{
+      const data=await viewer.evaluate(async(root,n)=>{
+        const sc=root.querySelector<HTMLElement>('.pdf-canvas-scroll')!,slot=sc.querySelector<HTMLElement>('.pdf-page-slot[data-page-number="'+n+'"]')!;
+        const button=Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.trim()==='ナビゲーション')!;
+        const sample=()=>{
+          const rect=sc.getBoundingClientRect(),s=slot.getBoundingClientRect(),p=root.querySelector('.pdf-navigation-panel');
+          const padding=parseFloat(getComputedStyle(sc).paddingTop)||0;
+          return {ratio:(rect.top+padding-s.top)/s.height,x:(rect.left+rect.width/2-s.left)/s.width,
+            top:sc.scrollTop,left:sc.scrollLeft,height:sc.clientHeight,pageHeight:s.height,bottom:sc.scrollHeight-sc.clientHeight-sc.scrollTop,
+            panel:p?.getBoundingClientRect().height??0,indicator:root.querySelector('.pdf-page-indicator')?.textContent,
+            animating:!!p?.getAnimations().some(a=>a.playState==='running'||a.pending)};
+        };
+        const before=sample();button.click();
+        const frames=[];let stable=0;
+        const started=performance.now();
+        while(performance.now()-started<1800&&stable<3){
+          await new Promise<void>(r=>requestAnimationFrame(()=>r()));
+          const curr=sample(),prev=frames.at(-1);
+          stable=!curr.animating&&prev&&curr.height===prev.height&&curr.pageHeight===prev.pageHeight?stable+1:0;
+          frames.push(curr);
+        }
+        return {before,frames,after:sample()};
+      },num);
+      transitions.push({num,...data});
+      expect(data.after.indicator).toBe(num+' / 6');
+      const delta=Math.max(...data.frames.map(f=>Math.abs(f.ratio-data.before.ratio)));
+      console.log('PDF_ANCHOR_TRACE',JSON.stringify({num,atBottom,before:data.before,after:data.after,delta,panels:data.frames.map(f=>f.panel)}));
+      if(atBottom)expect(Math.abs(data.after.bottom)).toBeLessThanOrEqual(2);
+      else{
+        expect(Math.abs(data.after.ratio-data.before.ratio)).toBeLessThanOrEqual(.02);
+        expect(delta).toBeLessThanOrEqual(.04);
+      }
+      const full=Math.max(data.before.panel,data.after.panel);
+      expect(data.frames.some(f=>f.panel>1&&f.panel<full-1)).toBe(true);
+      const sizes=[data.before,...data.frames,data.after];
+      const direction=data.after.panel>data.before.panel?1:-1;
+      for(let i=1;i<sizes.length;i++){
+        expect(direction*(sizes[i].panel-sizes[i-1].panel)).toBeGreaterThanOrEqual(-1);
+        // The panel's own collapsing dimensions own the entire viewer layout,
+        // including the end. A flex gap must not suddenly disappear.
+        expect(Math.abs(sizes[i].height+sizes[i].panel-(data.before.height+data.before.panel))).toBeLessThanOrEqual(2);
+      }
+      expect(data.frames.every(f=>f.indicator===num+' / 6')).toBe(true);
+      expect(data.frames.some(f=>f.height!==data.before.height)).toBe(true);
+      return data;
+    };
+    for(const num of [1,3]){
+      await position(num,.25);
+      const before=await read(num);
+      await toggleTrace(num);await toggleTrace(num);
+      const after=await read(num);
+      expect(Math.abs(after.top-before.top)).toBeLessThanOrEqual(2);
+      expect(Math.abs(after.height-before.height)).toBeLessThanOrEqual(2);
+    }
+    // A new page selection must win if the panel closes during its smooth jump.
+    await nav.click();await expect(panel).toBeVisible();
+    await panel.getByRole('button',{name:'ページ 4',exact:true}).click();
+    await nav.click();
+    await expect(panel).toHaveCount(0);
+    await expect(indicator).toHaveText('4 / 6');
+    await expect.poll(async()=>Math.abs((await read(4)).ratio)).toBeLessThanOrEqual(.02);
+    // Manual zoom on a landscape page makes both axes scrollable.
+    await viewer.getByRole('button',{name:'次',exact:true}).click();
+    await expect(indicator).toHaveText('5 / 6');
+    await expect.poll(async()=>Math.abs((await read(5)).ratio)).toBeLessThanOrEqual(.02);
+    await surface.evaluate(sc=>{
+      const r=sc.getBoundingClientRect();
+      sc.dispatchEvent(new WheelEvent('wheel',{clientX:r.left+r.width/2,clientY:r.top+r.height/2,ctrlKey:true,deltaY:-700,deltaMode:0,bubbles:true,cancelable:true}));
+    });
+    await expect(surface).toHaveAttribute('data-fit-mode','manual');
+    await expect(surface).not.toHaveAttribute('data-zoom-interacting','true');
+    await position(5,.25,.65);
+    const manual=await read(5);
+    await toggleTrace(5);await toggleTrace(5);
+    const afterManual=await read(5);
+    expect(Math.abs(afterManual.x-manual.x)).toBeLessThanOrEqual(.02);
+    expect(Math.abs(afterManual.left-manual.left)).toBeLessThanOrEqual(2);
+    expect(Math.abs(afterManual.top-manual.top)).toBeLessThanOrEqual(2);
+    // Rapid reversal and explicit reading input must invalidate the old anchor.
+    await nav.click();await nav.click();await nav.click();
+    await position(3,.25);
+    await expect(panel).toBeVisible();
+    await expect.poll(()=>panel.evaluate(el=>el.getAnimations().length)).toBe(0);
+    await toggleTrace(3);
+    await expect(indicator).toHaveText('3 / 6');
+    await surface.evaluate(sc=>{
+      sc.dispatchEvent(new WheelEvent('wheel',{deltaY:1,bubbles:true,cancelable:true}));
+      sc.scrollTop=sc.scrollHeight-sc.clientHeight;
+    });
+    await expect(indicator).toHaveText('6 / 6');
+    await toggleTrace(6,true);await toggleTrace(6,true);
+    await testInfo.attach('pdf-reading-position' ,{body:JSON.stringify(transitions),contentType:'application/json'});
+  }finally{await app.cleanup();}
+});
 
 for (const legacy of [false, true]) {
   test(`PDF without positional editing keeps its normal chat composer and draft (${legacy ? 'unversioned' : 'versioned'})`, async ({page}) => {

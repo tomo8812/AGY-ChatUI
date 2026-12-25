@@ -14,7 +14,7 @@ export function AdaptiveAction({
   return <Action intent={intent} className={className} outline={intent === 'destructive' && /\bbtn-danger-outline\b/.test(className ?? '')} {...props} />;
 }
 
-export function AdaptiveSegments({ children, className, ...props }: React.HTMLAttributes<HTMLDivElement> & { block?: boolean; size?: 'sm' | 'md' | 'lg' }) {
+export function AdaptiveSegments({ children, className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <Tabs className={className} {...props}>
       {children}

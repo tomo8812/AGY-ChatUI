@@ -3347,12 +3347,11 @@ html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  gap: 8px;
 }
 .pdf-viewer-toolbar {
   flex-wrap: wrap;
   gap: 8px 12px;
-  margin-bottom: 0;
+  margin-bottom: 8px;
   flex-shrink: 0;
 }
 .pdf-toolbar-group {
@@ -5052,6 +5051,7 @@ html[data-device-class='mobile-touch'] body {
 
 .pdf-render-error-banner {
   flex-shrink: 0;
+  margin-bottom: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;

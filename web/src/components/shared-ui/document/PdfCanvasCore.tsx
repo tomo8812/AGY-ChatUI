@@ -285,9 +285,6 @@ export const PdfCanvasViewer: React.FC<{
   const navigationId=useId();
   const [navigationRetained,setNavigationRetained]=useState(false);
   useLayoutEffect(()=>{if(navigation)setNavigationRetained(true)},[navigation]);
-  const [navTab,setNavTab]=useState<'pages'|'outline'|'search'|'text'>('pages');
-  const [navSearchQuery,setNavSearchQuery]=useState('');
-  const [navSearchCommitted,setNavSearchCommitted]=useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const pagesListRef = useRef<HTMLDivElement | null>(null);
@@ -301,17 +298,23 @@ export const PdfCanvasViewer: React.FC<{
   const isZoomInteractingRef = useRef(false);
   // Explicit navigation owns the active page until the user scrolls the document.
   // Wall-clock timeouts cannot distinguish a delayed layout event from user input.
-  const programmaticScrollRef = useRef<{ targetPage: number; offsetRatio: number; moving?:boolean; settled?: { top:number;width:number;height:number;scrollHeight:number } } | null>(null);
+  const programmaticScrollRef = useRef<{ targetPage: number; offsetRatio: number; horizontalRatio?:number; atBottom?:boolean; navigationAnchor?:boolean; moving?:boolean; settled?: { top:number;left:number;width:number;height:number;scrollHeight:number;scrollWidth:number } } | null>(null);
+  // Keep the same page anchor throughout the presence animation and the
+  // resulting ResizeObserver/React layout commits, including rapid reversals.
+  const navigationLayoutRef=useRef(false);
+  const navigationUserInputRef=useRef(false);
+  const navigationLayoutEpoch=useRef(0);
+  const navigationLayoutFrame=useRef<number|null>(null);
   const rememberScrollPosition=(container:HTMLDivElement)=>{
     const anchor=programmaticScrollRef.current;
-    if(anchor)anchor.settled={top:container.scrollTop,width:container.clientWidth,height:container.clientHeight,scrollHeight:container.scrollHeight};
+    if(anchor)anchor.settled={top:container.scrollTop,left:container.scrollLeft,width:container.clientWidth,height:container.clientHeight,scrollHeight:container.scrollHeight,scrollWidth:container.scrollWidth};
   };
   // Layout changes can reset the browser scroll offset before ResizeObserver
   // reports the new size. Only offsets in the same geometry supersede a jump.
-  const sameScrollGeometry=(container:HTMLDivElement,settled:{width:number;height:number;scrollHeight:number})=>
-    settled.width===container.clientWidth&&settled.height===container.clientHeight&&settled.scrollHeight===container.scrollHeight;
-  const movedFromAnchor=(container:HTMLDivElement,settled:{top:number;width:number;height:number;scrollHeight:number})=>
-    sameScrollGeometry(container,settled)&&Math.abs(container.scrollTop-settled.top)>2;
+  const sameScrollGeometry=(container:HTMLDivElement,settled:{width:number;height:number;scrollHeight:number;scrollWidth:number})=>
+    settled.width===container.clientWidth&&settled.height===container.clientHeight&&settled.scrollHeight===container.scrollHeight&&settled.scrollWidth===container.scrollWidth;
+  const movedFromAnchor=(container:HTMLDivElement,settled:{top:number;left:number;width:number;height:number;scrollHeight:number;scrollWidth:number})=>
+    (!navigationLayoutRef.current||navigationUserInputRef.current)&&sameScrollGeometry(container,settled)&&(Math.abs(container.scrollTop-settled.top)>2||Math.abs(container.scrollLeft-settled.left)>2);
   const scrollRafRef = useRef<number | null>(null);
   const scheduleRenderRef = useRef<() => void>(() => {});
   const pageNumRef = useRef(1);
@@ -327,6 +330,26 @@ export const PdfCanvasViewer: React.FC<{
   const fitMode = zoom === VIEWER_DEFAULT_SCALE ? 'auto' : 'manual';
   const [pageSizes, setPageSizes] = useState<Array<PdfPageSize | null>>([]);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const committedContainerSize=useRef(containerSize);
+  useLayoutEffect(()=>{committedContainerSize.current=containerSize},[containerSize]);
+  const finishNavigationLayout=useCallback(()=>{
+    const epoch=navigationLayoutEpoch.current;
+    let stable=0;
+    if(navigationLayoutFrame.current!==null)cancelAnimationFrame(navigationLayoutFrame.current);
+    const verify=()=>{
+      navigationLayoutFrame.current=null;
+      const sc=scrollRef.current,size=committedContainerSize.current;
+      if(!sc||epoch!==navigationLayoutEpoch.current||!sc.isConnected)return;
+      // The final animation frame can precede the observer's fit commit.
+      // Wait until the measured viewport is the one rendered by React.
+      const matches=size.width===sc.clientWidth&&size.height===sc.clientHeight;
+      stable=matches?stable+1:0;
+      if(stable>=2){navigationLayoutRef.current=false;navigationUserInputRef.current=false;return;}
+      navigationLayoutFrame.current=requestAnimationFrame(verify);
+    };
+    navigationLayoutFrame.current=requestAnimationFrame(verify);
+  },[]);
+  useEffect(()=>()=>{if(navigationLayoutFrame.current!==null)cancelAnimationFrame(navigationLayoutFrame.current)},[]);
   const [error, setError] = useState<string | null>(null);
   const [pageRenderErrorCount, setPageRenderErrorCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -404,13 +427,14 @@ export const PdfCanvasViewer: React.FC<{
     if (!sameDocument) {
       setPageNum(1);
       setZoom(VIEWER_DEFAULT_SCALE);
-      setNavTab('pages');
-      setNavSearchQuery('');
-      setNavSearchCommitted(false);
     }
     setPageSizes([]);
     isZoomInteractingRef.current = false;
     programmaticScrollRef.current = null;
+    navigationLayoutRef.current=false;
+    navigationUserInputRef.current=false;
+    navigationLayoutEpoch.current++;
+    if(navigationLayoutFrame.current!==null){cancelAnimationFrame(navigationLayoutFrame.current);navigationLayoutFrame.current=null;}
     pageElementsRef.current.clear();
     canvasElementsRef.current.clear();
     visiblePagesRef.current = new Set([previousPage, previousPage + 1]);
@@ -599,10 +623,14 @@ export const PdfCanvasViewer: React.FC<{
     // scrollbar scroll. Never restore an old page over new input when the
     // actual viewport and document geometry are unchanged.
     if(settled&&movedFromAnchor(sc,settled)){programmaticScrollRef.current=null;return;}
-    if(settled&&sameScrollGeometry(sc,settled)&&fitMode==='manual')return;
+    if(settled&&sameScrollGeometry(sc,settled)&&fitMode==='manual'&&!navigationLayoutRef.current)return;
     const rect=slot.getBoundingClientRect(), viewport=sc.getBoundingClientRect();
     const padding=parseFloat(window.getComputedStyle(sc).paddingTop)||0;
-    sc.scrollTo({top:Math.max(0,sc.scrollTop+rect.top-viewport.top-padding+lock.offsetRatio*rect.height),behavior:'instant'});
+    const top=lock.atBottom?sc.scrollHeight-sc.clientHeight:
+      sc.scrollTop+rect.top-viewport.top-padding+lock.offsetRatio*rect.height;
+    const left=lock.horizontalRatio===undefined?sc.scrollLeft:
+      sc.scrollLeft+rect.left+lock.horizontalRatio*rect.width-(viewport.left+viewport.width/2);
+    sc.scrollTo({top:Math.max(0,top),left:Math.max(0,left),behavior:'instant'});
     rememberScrollPosition(sc);
     pageNumRef.current=lock.targetPage;setPageNum(lock.targetPage);
     scheduleRenderRef.current();
@@ -939,8 +967,46 @@ export const PdfCanvasViewer: React.FC<{
     scrollToPage(page+1,height>0&&Number.isFinite(y)?Math.min(1,Math.max(0,y/height)):0);
   },[jumpLocation,numPages,scrollToPage]);
 
+  // A single reading-position capture is shared by nav toggles and new
+  // explicit user scrolls during a nav size transition.
+  const captureReadingPosition=(sc:HTMLDivElement,targetPage:number)=>{
+    const slot=pageElementsRef.current.get(targetPage);
+    if(!slot)return;
+    const rect=slot.getBoundingClientRect(),viewport=sc.getBoundingClientRect();
+    const padding=parseFloat(getComputedStyle(sc).paddingTop)||0;
+    const atBottom=sc.scrollHeight>sc.clientHeight+2&&sc.scrollHeight-sc.clientHeight-sc.scrollTop<=2;
+    programmaticScrollRef.current={targetPage,
+      offsetRatio:(viewport.top+padding-rect.top)/Math.max(1,rect.height),
+      horizontalRatio:fitMode==='manual'?(viewport.left+viewport.width/2-rect.left)/Math.max(1,rect.width):undefined,
+      atBottom,navigationAnchor:true};
+    rememberScrollPosition(sc);
+  };
+  const toggleNavigation=()=>{
+    const sc=scrollRef.current;
+    if(sc){
+      const existing=programmaticScrollRef.current;
+      if(existing?.settled&&movedFromAnchor(sc,existing.settled))programmaticScrollRef.current=null;
+      const lock=programmaticScrollRef.current;
+      // Preserve an unfinished explicit jump or the logical nav anchor even
+      // when temporarily clamped by the smaller viewport. A stale pin/zoom
+      // lock does not replace the actual settled reading position.
+      if(!lock||(!lock.moving&&!lock.navigationAnchor&&!navigationLayoutRef.current)){
+        captureReadingPosition(sc,lock?.targetPage??pageNumRef.current);
+      }else if(fitMode==='manual'&&lock.horizontalRatio===undefined){
+        const rect=pageElementsRef.current.get(lock.targetPage)?.getBoundingClientRect(),viewport=sc.getBoundingClientRect();
+        if(rect)lock.horizontalRatio=(viewport.left+viewport.width/2-rect.left)/Math.max(1,rect.width);
+      }
+    }
+    navigationLayoutRef.current=true;
+    navigationUserInputRef.current=false;
+    navigationLayoutEpoch.current++;
+    if(navigationLayoutFrame.current!==null){cancelAnimationFrame(navigationLayoutFrame.current);navigationLayoutFrame.current=null;}
+    setNavigation(v=>!v);
+  };
+
   const cancelProgrammaticScrollLock = useCallback(() => {
     programmaticScrollRef.current = null;
+    navigationUserInputRef.current=navigationLayoutRef.current;
   }, []);
 
   const handleGestureStart = useCallback(() => {
@@ -988,50 +1054,56 @@ export const PdfCanvasViewer: React.FC<{
     [numPages]
   );
 
+  const resolveActivePage=(container:HTMLDivElement)=>{
+    const containerRect=container.getBoundingClientRect();
+    const paddingTop=parseFloat(getComputedStyle(container).paddingTop)||0;
+    const rects:Array<{pageNum:number;top:number;bottom:number}>=[];
+    for(const p of findNearestCandidatePages(container)){
+      const el=pageElementsRef.current.get(p);
+      if(!el)continue;
+      const r=el.getBoundingClientRect();
+      rects.push({pageNum:p,top:r.top,bottom:r.bottom});
+    }
+    if(!rects.length)return pageNumRef.current;
+    const atBottom=container.scrollHeight>container.clientHeight+2&&container.scrollHeight-container.clientHeight-container.scrollTop<=2;
+    return atBottom&&rects.some(r=>r.pageNum===numPages&&r.bottom>containerRect.top)
+      ?numPages:findActivePdfPage(containerRect.top,container.clientHeight,paddingTop,rects);
+  };
+  const adoptActivePage=(container:HTMLDivElement)=>{
+    const nextActive=resolveActivePage(container);
+    if(nextActive!==pageNumRef.current){
+      pageNumRef.current=nextActive;
+      setPageNum(nextActive);
+      scheduleRenderRef.current();
+    }
+    return nextActive;
+  };
+
   const handleScroll = useCallback(() => {
     if (isZoomInteractingRef.current) return;
     const sc=scrollRef.current,lock=programmaticScrollRef.current,settled=lock?.settled;
-    if(sc&&settled&&movedFromAnchor(sc,settled)){
-      programmaticScrollRef.current=null;
+    if(sc&&settled&&movedFromAnchor(sc,settled))programmaticScrollRef.current=null;
+    if(sc&&navigationLayoutRef.current&&navigationUserInputRef.current&&!programmaticScrollRef.current){
+      // Capture real input before the next observer/fit commit can resize
+      // the pages beneath it. Subsequent scrolls in unchanged geometry
+      // supersede this anchor; internal re-anchors record their own offset.
+      captureReadingPosition(sc,adoptActivePage(sc));
     }
     if (scrollRafRef.current !== null) return;
-    scrollRafRef.current = window.requestAnimationFrame(() => {
+    scrollRafRef.current = requestAnimationFrame(() => {
       scrollRafRef.current = null;
       if (isZoomInteractingRef.current) return;
-      const container = scrollRef.current;
-      if (!container || numPages <= 0) return;
-
+      const container=scrollRef.current;
+      if(!container||numPages<=0)return;
       const anchor=programmaticScrollRef.current;
       if(anchor){
         const settled=anchor.settled;
-        // Viewport changes are handled by the layout effect. Scrolling in
-        // unchanged geometry selects the page at the new offset.
         if(!settled||!movedFromAnchor(container,settled))return;
         programmaticScrollRef.current=null;
       }
-
-      const containerRect = container.getBoundingClientRect();
-      const paddingTop = parseFloat(window.getComputedStyle(container).paddingTop) || 0;
-      const candidateNums = findNearestCandidatePages(container);
-      const rects: Array<{ pageNum: number; top: number; bottom: number }> = [];
-      for (const p of candidateNums) {
-        const el = pageElementsRef.current.get(p);
-        if (!el) continue;
-        const r = el.getBoundingClientRect();
-        rects.push({ pageNum: p, top: r.top, bottom: r.bottom });
-      }
-      if (rects.length === 0) return;
-      const atBottom = container.scrollHeight > container.clientHeight + 2 &&
-        container.scrollHeight - container.clientHeight - container.scrollTop <= 2;
-      const nextActive = atBottom && rects.some(r => r.pageNum === numPages && r.bottom > containerRect.top)
-        ? numPages : findActivePdfPage(containerRect.top, container.clientHeight, paddingTop, rects);
-      if (nextActive !== pageNumRef.current) {
-        pageNumRef.current = nextActive;
-        setPageNum(nextActive);
-        scheduleRenderRef.current();
-      }
+      adoptActivePage(container);
     });
-  }, [numPages, findNearestCandidatePages]);
+  }, [numPages,findNearestCandidatePages,fitMode]);
 
   // Page-level focal anchor adapter: pins zoom center to exact normalized (relX, relY) inside
   // the actual target PDF page so mixed portrait/landscape auto-fit -> manual transitions never jump pages.
@@ -1188,12 +1260,12 @@ export const PdfCanvasViewer: React.FC<{
           >
             次 <ChevronIcon size={14} dir="right" />
           </ShellButton>
-          {enhancedNavigation&&<ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} aria-controls={navigation||navigationRetained?navigationId:undefined} onClick={()=>{if(!programmaticScrollRef.current&&pageNumRef.current>1)programmaticScrollRef.current={targetPage:pageNumRef.current,offsetRatio:0};setNavigation(v=>!v);}}>ナビゲーション</ShellButton>}
+          {enhancedNavigation&&<ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} aria-controls={navigation||navigationRetained?navigationId:undefined} onClick={toggleNavigation}>ナビゲーション</ShellButton>}
           {onSelectPage && <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" disabled={!numPages}
             onClick={() => onSelectPage(pageNumRef.current - 1, numPages, ()=>readPageIdentity(pageNumRef.current-1))}>ページを対象にする</ShellButton>}
         </div>
       </div>
-      {enhancedNavigation&&(navigation||navigationRetained)&&pdfDoc&&<PdfNavigationPanel id={navigationId} visible={navigation} onHidden={()=>setNavigationRetained(false)} doc={pdfDoc} page={pageNum} tab={navTab} onTabChange={setNavTab} query={navSearchQuery} onQueryChange={setNavSearchQuery} searchCommitted={navSearchCommitted} onSearchCommittedChange={setNavSearchCommitted} onJump={scrollToPage}/>}
+      {enhancedNavigation&&(navigation||navigationRetained)&&pdfDoc&&<PdfNavigationPanel id={navigationId} visible={navigation} onHidden={()=>setNavigationRetained(false)} doc={pdfDoc} page={pageNum} onSettled={finishNavigationLayout} onJump={scrollToPage}/>}
       {pageRenderErrorCount > 0 && (
         <div className="warn-banner pdf-render-error-banner" role="status">
           <span>一部ページの描画に失敗しました（他のページは閲覧を継続できます）。</span>

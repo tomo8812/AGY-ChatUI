@@ -72,7 +72,7 @@ html[data-layout-mode="mobile"] :is(.auth-shell, .agy-panel, .account-quota-pane
 }
 
 /* Text-bearing actions must grow when the agent or document supplies a long label. */
-html[data-layout-mode="mobile"] :is(.agy-shell-reading-row, .pdf-panel-results .k-button) {
+html[data-layout-mode="mobile"] .agy-shell-reading-row {
   height: auto;
   min-height: 44px;
   white-space: normal;
