@@ -31,6 +31,8 @@ export interface WorkspaceModule {
   Component:ComponentType<WorkspaceModuleProps>;
   editOperations:readonly string[];
   canPin:boolean;
+  /** Show the checksum of an opaque file in the shared details panel. */
+  showChecksum?:boolean;
   /** Prepare a fresh, ordered operation list without mutating the draft. */
   prepareOperations?:(entries:readonly DraftEntry[])=>EditOperation[];
 }

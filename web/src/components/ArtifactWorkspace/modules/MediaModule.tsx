@@ -295,8 +295,8 @@ export function MediaModule({
             />
           ) : (
             <WorkspaceCard className="workspace-audio-card">
-              <div className="workspace-audio-title">{artifact.filename}</div>
               <audio
+                aria-label={artifact.filename}
                 ref={(el) => {
                   mediaRef.current = el;
                 }}

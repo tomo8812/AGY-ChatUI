@@ -3036,7 +3036,6 @@ export const App: React.FC = () => {
         onOpenMobile={handleOpenSidebar}
         swipeScope={JSON.stringify([user.id, activeChatId, draftProjectId, hubRoute?.projectId, viewingHub])}
         user={user}
-        agyProfile={agyProfile}
         chats={chats}
         projects={projects}
         activeChatId={activeChatId}

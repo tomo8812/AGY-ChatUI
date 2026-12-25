@@ -120,5 +120,5 @@ export function workspaceModuleFor(artifact: ArtifactRecord): WorkspaceModule {
       canPin: hasRegisteredUiPin(artifact.previewKind, artifact),
     };
   }
-  return { Component: BinaryModule, editOperations: [], canPin: false };
+  return { Component: BinaryModule, editOperations: [], canPin: false, showChecksum: true };
 }

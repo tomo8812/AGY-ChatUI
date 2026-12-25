@@ -23,7 +23,7 @@ export function currentActivity(blocks, status, hasAnswer) {
 }
 
 export function historyLabel({status, createdAt, updatedAt, activity}) {
-  if (status === 'cancelled') return '停止しました';
+  if (status === 'cancelled') return '作業の履歴';
   if (status === 'error') return 'エラーで終了しました';
   // Earlier records have no per-entry timestamp.
   const last = activity?.findLast(entry => entry.kind !== 'answer_end');

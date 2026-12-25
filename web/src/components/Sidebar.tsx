@@ -13,7 +13,7 @@ import { MobileSidebarActions, MobileSidebarRow, type RowTarget } from './mobile
 import { deleteProjectWithConfirmation } from './projectDeletion';
 import './sidebar-history-search.css';
 import './sidebar-header.css';
-import type { AgyProfile, ChatRecord, ProjectRecord, WebUser } from '../types';
+import type { ChatRecord, ProjectRecord, WebUser } from '../types';
 import {
   CloseIcon,
   ComposeIcon,
@@ -182,7 +182,6 @@ function HistorySearchDialog({ chats, activeChatId, onClose, onSelect }: {
 interface SidebarProps {
   openMobile: boolean;
   user: WebUser;
-  agyProfile: AgyProfile | null;
   chats: ChatRecord[];
   projects: ProjectRecord[];
   activeChatId: string | null;
@@ -202,7 +201,6 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = React.memo(({
   openMobile,
   user,
-  agyProfile,
   chats,
   projects,
   activeChatId,
@@ -405,7 +403,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     const editingHere=editingChatId===chat.id && (inProject===true)===editInProject.current;
     const isActive = chat.id === activeChatId;
     const runStatus = chat.activeRun?.status;
-    const proj = chat.projectId ? projectById.get(chat.projectId) : null;
+    const proj = inProject !== true && chat.projectId ? projectById.get(chat.projectId) : null;
 
     if (mobile && !editingHere) return <MobileSidebarRow key={chat.id} enabled={openMobile}
       target={{ kind: 'chat', id: chat.id, ownerId: chat.userId }} name={chat.title}
@@ -583,13 +581,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             className="sidebar-avatar-btn"
             onClick={onOpenSettings}
             aria-label="設定を開く"
-            title={`設定：${user.displayName}${agyProfile?.accountLabel ? `（${agyProfile.accountLabel}）` : ''}`}
+            title="設定を開く"
           >
             <Avatar size={28} name={user.displayName || '?'} />
-            <span
-              className={`avatar-status-badge ${agyProfile?.authStatus === 'authenticated' ? 'ok' : 'warn'}`}
-              aria-hidden="true"
-            />
           </ShellButton>
         </div>
       </aside>

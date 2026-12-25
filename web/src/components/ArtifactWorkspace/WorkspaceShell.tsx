@@ -1009,9 +1009,10 @@ function WorkspaceShellInner({
                       <dt>名前</dt>
                       <dd>{artifact.filename}</dd>
                       <dt>種類</dt>
-                      <dd>{artifact.mimeType}</dd>
+                      <dd>{module.showChecksum ? artifact.mimeType || 'application/octet-stream' : artifact.mimeType}</dd>
                       <dt>サイズ</dt>
                       <dd>{artifact.sizeBytes.toLocaleString()} B</dd>
+                      {module.showChecksum&&artifact.sha256&&<><dt>SHA-256</dt><dd className="workspace-mono-wrap">{artifact.sha256}</dd></>}
                       {imageDetails?.key===revisionKey&&<><dt>解像度</dt><dd>{imageDetails.width} × {imageDetails.height} px</dd></>}
                       <dt>保存先</dt>
                       <dd>{isProjectOriginal?'プロジェクト原本':isProjectWorkingCopy?'チャット内コピー':'チャット内ファイル'}</dd>

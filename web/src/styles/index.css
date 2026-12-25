@@ -929,22 +929,6 @@ pre {
   border-color: var(--text-muted);
 }
 
-.avatar-status-badge {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  border: 2px solid var(--bg-sidebar);
-}
-.avatar-status-badge.ok {
-  background: var(--ok);
-}
-.avatar-status-badge.warn {
-  background: var(--warn);
-}
-
 /* Main Workspace Area */
 .main-pane {
   flex: 1;

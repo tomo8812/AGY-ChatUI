@@ -252,6 +252,7 @@ test('[K02] corrects invalid MCP import, discovers a real local tool, and verifi
     await config.fill(JSON.stringify({ mcpServers: { [name]: { command: 'node', args: ['-e', localTool] } } }));
     await modal.getByRole('button', { name: '全員用に取り込む', exact: true }).click();
     await expect(modal.getByRole('heading', { name, exact: true })).toBeVisible();
+    await expect(modal.locator('.mcp-config-title-row .mcp-badge')).toHaveText(['ローカル (stdio)']);
     await modal.getByRole('button', { name: 'ツール一覧を更新', exact: true }).click();
     await expect(modal.getByText('proposal_read', { exact: true })).toBeVisible();
     await modal.getByRole('radio', { name: '接続・認証', exact: true }).click();

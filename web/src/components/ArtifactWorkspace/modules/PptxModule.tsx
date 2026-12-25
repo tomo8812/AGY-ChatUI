@@ -95,7 +95,7 @@ function MiniSlide({artifact,index,baseIndex,active,onClick,style}:{artifact:Wor
     return baseIndex===undefined?null:workspaceApi.render(artifact,{pageIndex:baseIndex},signal);
   });
   const url=useImage(r.ready?r.data??undefined:undefined);
-  return <button type="button" className={'workspace-slide-nav-item '+(active?'active':'')} style={style} data-slide-index={index} aria-label={'スライド '+(index+1)} aria-pressed={active} onClick={onClick}>{url?<img src={url} alt=""/>:<span>{index+1}</span>}<small>{index+1}</small></button>;
+  return <button type="button" className={'workspace-slide-nav-item '+(active?'active':'')} style={style} data-slide-index={index} aria-label={'スライド '+(index+1)} aria-pressed={active} onClick={onClick}>{url?<><img src={url} alt=""/><small>{index+1}</small></>:<span>{index+1}</span>}</button>;
 }
 function SlideThumbnailRail({artifact,slides,activeSlideId,activeIndex,onSelect}:{artifact:WorkspaceModuleProps['artifact'];slides:ProjectedSlide[];activeSlideId?:string;activeIndex:number;onSelect:(slideId:string)=>void}){
   const listRef=useRef<HTMLDivElement>(null);
