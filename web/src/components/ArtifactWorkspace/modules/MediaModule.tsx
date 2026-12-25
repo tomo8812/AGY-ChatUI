@@ -206,7 +206,7 @@ export function MediaModule({
             現在位置を終了に設定
           </ShellButton>
         </div>
-      ) : (
+      ) : mode === 'edit' && (
         <ResponsiveCommandBar
           primary={
             <>

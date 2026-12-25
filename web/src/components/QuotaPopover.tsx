@@ -121,6 +121,9 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
   return (
     <HeaderPopup open={open} id={id} className="popover-panel account-quota-panel" role="dialog" aria-label="利用枠とアカウント状態">
       <div className="popover-head">
+          <ShellButton type="button" className="icon-btn-sm" onClick={onClose} aria-label="閉じる">
+            <CloseIcon size={14} />
+          </ShellButton>
         <div className="popover-head-text">
           <div className="popover-title">利用枠</div>
           {stale && grouped.length > 0 && <span className="quota-stale-note" role="status">
@@ -132,9 +135,6 @@ export const QuotaPopover: React.FC<QuotaPopoverProps> = ({
             aria-label="利用枠を更新" title="更新">
             <RefreshIcon size={13} className={refreshing ? 'spin' : ''} />
           </ShellButton>}
-          <ShellButton type="button" className="icon-btn-sm" onClick={onClose} aria-label="閉じる">
-            <CloseIcon size={14} />
-          </ShellButton>
         </div>
       </div>
       <div className="popover-body" aria-busy={refreshing || undefined}>

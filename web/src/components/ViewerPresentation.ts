@@ -109,20 +109,20 @@ export function useViewerDialogPresentation({dialog,enabled,beforeClose,onClose}
       const dim0=mode==='open'?0:pose.backdrop,dim1=mode==='close'?0:1;
       const alpha1=mode==='close'?0:1;
       d.dataset.viewerMotion='settling';
-      let frame=0,elapsed=0,last=performance.now(),paintedFrames=0;
+      let deadline=0,frame=0,elapsed=0,last=performance.now(),paintedFrames=0;
       const began=last;
       const finish=()=>{
         if(animation.current!==a||!alive.current)return;
-        cancelAnimationFrame(frame);animation.current=null;
+        a.cancel();animation.current=null;
         paint(1);
         if(mode==='close'){
           options.current.onClose();
           // A guarded callback may refuse closure. A surviving dialog
           // must never remain transparent/inert.
-          requestAnimationFrame(()=>{if(alive.current&&closing.current){clear();closing.current=false;}});
+          queueMicrotask(()=>{if(alive.current&&closing.current&&!animation.current&&dialog.current===d){clear();closing.current=false;}});
         }else clear();
       };
-      const a={cancel:()=>cancelAnimationFrame(frame),finish};
+      const a={cancel:()=>{cancelAnimationFrame(frame);window.clearTimeout(deadline)},finish};
       animation.current=a;
       const paint=(t:number)=>{
         const mix=(x:number,y:number)=>x+(y-x)*t;
@@ -143,7 +143,13 @@ export function useViewerDialogPresentation({dialog,enabled,beforeClose,onClose}
         // that frame. A competing input can still cancel a recovery.
         frame=requestAnimationFrame(finish);
       };
-      if(document.hidden)finish();else frame=requestAnimationFrame(tick);
+      if(document.hidden)finish();else {
+        // Rendering a heavy document may starve frames on WebKit. A modal
+        // cannot stay transparent or inert waiting for one more paint.
+        // Both paths commit the same pose, guarded by this transition token.
+        deadline=window.setTimeout(finish,4*duration);
+        frame=requestAnimationFrame(tick);
+      }
     };
     const recover=(animated=true)=>{
       if(closing.current)return;

@@ -1,7 +1,6 @@
 import { ShellButton } from '../../mobile/MobileShell';
-import React,{useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type * as PdfJsTypes from 'pdfjs-dist';
-import {PdfNavigationPanel} from './PdfNavigationPanel';
 import {PreviewUnavailableFallback,SpatialPinOverlay,buildPinMarkPresentation,type NormalizedArea} from '../pin';
 import {useUnifiedViewerZoom,type ZoomAnchorAdapter} from '../../../hooks/useUnifiedViewerZoom';
 import {computePdfAutoFitScale,findActivePdfPage} from '../../../utils/pdfFit';
@@ -9,7 +8,6 @@ import {VIEWER_DEFAULT_SCALE,VIEWER_MAX_SCALE} from '../../../utils/contentZoom'
 import {closeBitmapIfOwned,commitPdfBitmapToCanvas,computeBoundedPdfDpr,isPdfRenderCancelledError,MAX_PDF_CONCURRENT_RENDERS,MAX_TOTAL_PDF_CANVAS_PIXELS,PdfRenderJobTracker,selectPdfCanvasesToRelease} from '../../../utils/pdfRenderBudget';
 import {pdfBytesCache,pdfPageBitmapCache} from '../../../utils/viewerCache';
 import {sha256Hex} from '../../../utils/sha256';
-import {ChevronIcon} from '../../Icons';
 
 let pdfjsPromise: Promise<typeof import('pdfjs-dist')> | null = null;
 function loadPdfJs(): Promise<typeof import('pdfjs-dist')> {
@@ -275,16 +273,12 @@ export const PdfCanvasViewer: React.FC<{
   /** Stable identity enables page/zoom/scroll restoration on a newer revision. */
   documentKey?: string;
   onSelectPage?: (pageIndex: number, pageCount: number, readPage?:()=>Promise<string>) => void;
-  enhancedNavigation?: boolean;
   jumpLocation?:Record<string,unknown>;
   selectedLocation?:Record<string,unknown>;
   selectionMode?:LocationSelection;
   onSelectLocation?:(location:PdfLocation,readPage:()=>Promise<string>)=>void;
-}> = React.memo(({ fallback, url, downloadUrl, filename, documentKey = url, onSelectPage, enhancedNavigation=false, selectionMode, onSelectLocation, jumpLocation, selectedLocation }) => {
-  const [navigation,setNavigation]=useState(false);
-  const navigationId=useId();
-  const [navigationRetained,setNavigationRetained]=useState(false);
-  useLayoutEffect(()=>{if(navigation)setNavigationRetained(true)},[navigation]);
+}> = React.memo(({ fallback, url, downloadUrl, filename, documentKey = url, onSelectPage, selectionMode, onSelectLocation, jumpLocation, selectedLocation }) => {
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const pagesListRef = useRef<HTMLDivElement | null>(null);
@@ -298,13 +292,9 @@ export const PdfCanvasViewer: React.FC<{
   const isZoomInteractingRef = useRef(false);
   // Explicit navigation owns the active page until the user scrolls the document.
   // Wall-clock timeouts cannot distinguish a delayed layout event from user input.
-  const programmaticScrollRef = useRef<{ targetPage: number; offsetRatio: number; horizontalRatio?:number; atBottom?:boolean; navigationAnchor?:boolean; moving?:boolean; settled?: { top:number;left:number;width:number;height:number;scrollHeight:number;scrollWidth:number } } | null>(null);
+  const programmaticScrollRef = useRef<{ targetPage: number; offsetRatio: number; horizontalRatio?:number; atBottom?:boolean; moving?:boolean; settled?: { top:number;left:number;width:number;height:number;scrollHeight:number;scrollWidth:number } } | null>(null);
   // Keep the same page anchor throughout the presence animation and the
   // resulting ResizeObserver/React layout commits, including rapid reversals.
-  const navigationLayoutRef=useRef(false);
-  const navigationUserInputRef=useRef(false);
-  const navigationLayoutEpoch=useRef(0);
-  const navigationLayoutFrame=useRef<number|null>(null);
   const rememberScrollPosition=(container:HTMLDivElement)=>{
     const anchor=programmaticScrollRef.current;
     if(anchor)anchor.settled={top:container.scrollTop,left:container.scrollLeft,width:container.clientWidth,height:container.clientHeight,scrollHeight:container.scrollHeight,scrollWidth:container.scrollWidth};
@@ -314,7 +304,7 @@ export const PdfCanvasViewer: React.FC<{
   const sameScrollGeometry=(container:HTMLDivElement,settled:{width:number;height:number;scrollHeight:number;scrollWidth:number})=>
     settled.width===container.clientWidth&&settled.height===container.clientHeight&&settled.scrollHeight===container.scrollHeight&&settled.scrollWidth===container.scrollWidth;
   const movedFromAnchor=(container:HTMLDivElement,settled:{top:number;left:number;width:number;height:number;scrollHeight:number;scrollWidth:number})=>
-    (!navigationLayoutRef.current||navigationUserInputRef.current)&&sameScrollGeometry(container,settled)&&(Math.abs(container.scrollTop-settled.top)>2||Math.abs(container.scrollLeft-settled.left)>2);
+    sameScrollGeometry(container,settled)&&(Math.abs(container.scrollTop-settled.top)>2||Math.abs(container.scrollLeft-settled.left)>2);
   const scrollRafRef = useRef<number | null>(null);
   const scheduleRenderRef = useRef<() => void>(() => {});
   const pageNumRef = useRef(1);
@@ -330,26 +320,6 @@ export const PdfCanvasViewer: React.FC<{
   const fitMode = zoom === VIEWER_DEFAULT_SCALE ? 'auto' : 'manual';
   const [pageSizes, setPageSizes] = useState<Array<PdfPageSize | null>>([]);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
-  const committedContainerSize=useRef(containerSize);
-  useLayoutEffect(()=>{committedContainerSize.current=containerSize},[containerSize]);
-  const finishNavigationLayout=useCallback(()=>{
-    const epoch=navigationLayoutEpoch.current;
-    let stable=0;
-    if(navigationLayoutFrame.current!==null)cancelAnimationFrame(navigationLayoutFrame.current);
-    const verify=()=>{
-      navigationLayoutFrame.current=null;
-      const sc=scrollRef.current,size=committedContainerSize.current;
-      if(!sc||epoch!==navigationLayoutEpoch.current||!sc.isConnected)return;
-      // The final animation frame can precede the observer's fit commit.
-      // Wait until the measured viewport is the one rendered by React.
-      const matches=size.width===sc.clientWidth&&size.height===sc.clientHeight;
-      stable=matches?stable+1:0;
-      if(stable>=2){navigationLayoutRef.current=false;navigationUserInputRef.current=false;return;}
-      navigationLayoutFrame.current=requestAnimationFrame(verify);
-    };
-    navigationLayoutFrame.current=requestAnimationFrame(verify);
-  },[]);
-  useEffect(()=>()=>{if(navigationLayoutFrame.current!==null)cancelAnimationFrame(navigationLayoutFrame.current)},[]);
   const [error, setError] = useState<string | null>(null);
   const [pageRenderErrorCount, setPageRenderErrorCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -431,10 +401,6 @@ export const PdfCanvasViewer: React.FC<{
     setPageSizes([]);
     isZoomInteractingRef.current = false;
     programmaticScrollRef.current = null;
-    navigationLayoutRef.current=false;
-    navigationUserInputRef.current=false;
-    navigationLayoutEpoch.current++;
-    if(navigationLayoutFrame.current!==null){cancelAnimationFrame(navigationLayoutFrame.current);navigationLayoutFrame.current=null;}
     pageElementsRef.current.clear();
     canvasElementsRef.current.clear();
     visiblePagesRef.current = new Set([previousPage, previousPage + 1]);
@@ -623,7 +589,7 @@ export const PdfCanvasViewer: React.FC<{
     // scrollbar scroll. Never restore an old page over new input when the
     // actual viewport and document geometry are unchanged.
     if(settled&&movedFromAnchor(sc,settled)){programmaticScrollRef.current=null;return;}
-    if(settled&&sameScrollGeometry(sc,settled)&&fitMode==='manual'&&!navigationLayoutRef.current)return;
+    if(settled&&sameScrollGeometry(sc,settled)&&fitMode==='manual')return;
     const rect=slot.getBoundingClientRect(), viewport=sc.getBoundingClientRect();
     const padding=parseFloat(window.getComputedStyle(sc).paddingTop)||0;
     const top=lock.atBottom?sc.scrollHeight-sc.clientHeight:
@@ -634,7 +600,7 @@ export const PdfCanvasViewer: React.FC<{
     rememberScrollPosition(sc);
     pageNumRef.current=lock.targetPage;setPageNum(lock.targetPage);
     scheduleRenderRef.current();
-  },[containerSize.width,containerSize.height,pageSizes,pdfDoc,loading,scrollEl,fitMode,navigation]);
+  },[containerSize.width,containerSize.height,pageSizes,pdfDoc,loading,scrollEl,fitMode]);
 
   // Single shared IntersectionObserver for all pages (replaces N observers!)
   useEffect(() => {
@@ -967,46 +933,8 @@ export const PdfCanvasViewer: React.FC<{
     scrollToPage(page+1,height>0&&Number.isFinite(y)?Math.min(1,Math.max(0,y/height)):0);
   },[jumpLocation,numPages,scrollToPage]);
 
-  // A single reading-position capture is shared by nav toggles and new
-  // explicit user scrolls during a nav size transition.
-  const captureReadingPosition=(sc:HTMLDivElement,targetPage:number)=>{
-    const slot=pageElementsRef.current.get(targetPage);
-    if(!slot)return;
-    const rect=slot.getBoundingClientRect(),viewport=sc.getBoundingClientRect();
-    const padding=parseFloat(getComputedStyle(sc).paddingTop)||0;
-    const atBottom=sc.scrollHeight>sc.clientHeight+2&&sc.scrollHeight-sc.clientHeight-sc.scrollTop<=2;
-    programmaticScrollRef.current={targetPage,
-      offsetRatio:(viewport.top+padding-rect.top)/Math.max(1,rect.height),
-      horizontalRatio:fitMode==='manual'?(viewport.left+viewport.width/2-rect.left)/Math.max(1,rect.width):undefined,
-      atBottom,navigationAnchor:true};
-    rememberScrollPosition(sc);
-  };
-  const toggleNavigation=()=>{
-    const sc=scrollRef.current;
-    if(sc){
-      const existing=programmaticScrollRef.current;
-      if(existing?.settled&&movedFromAnchor(sc,existing.settled))programmaticScrollRef.current=null;
-      const lock=programmaticScrollRef.current;
-      // Preserve an unfinished explicit jump or the logical nav anchor even
-      // when temporarily clamped by the smaller viewport. A stale pin/zoom
-      // lock does not replace the actual settled reading position.
-      if(!lock||(!lock.moving&&!lock.navigationAnchor&&!navigationLayoutRef.current)){
-        captureReadingPosition(sc,lock?.targetPage??pageNumRef.current);
-      }else if(fitMode==='manual'&&lock.horizontalRatio===undefined){
-        const rect=pageElementsRef.current.get(lock.targetPage)?.getBoundingClientRect(),viewport=sc.getBoundingClientRect();
-        if(rect)lock.horizontalRatio=(viewport.left+viewport.width/2-rect.left)/Math.max(1,rect.width);
-      }
-    }
-    navigationLayoutRef.current=true;
-    navigationUserInputRef.current=false;
-    navigationLayoutEpoch.current++;
-    if(navigationLayoutFrame.current!==null){cancelAnimationFrame(navigationLayoutFrame.current);navigationLayoutFrame.current=null;}
-    setNavigation(v=>!v);
-  };
-
   const cancelProgrammaticScrollLock = useCallback(() => {
     programmaticScrollRef.current = null;
-    navigationUserInputRef.current=navigationLayoutRef.current;
   }, []);
 
   const handleGestureStart = useCallback(() => {
@@ -1083,12 +1011,6 @@ export const PdfCanvasViewer: React.FC<{
     if (isZoomInteractingRef.current) return;
     const sc=scrollRef.current,lock=programmaticScrollRef.current,settled=lock?.settled;
     if(sc&&settled&&movedFromAnchor(sc,settled))programmaticScrollRef.current=null;
-    if(sc&&navigationLayoutRef.current&&navigationUserInputRef.current&&!programmaticScrollRef.current){
-      // Capture real input before the next observer/fit commit can resize
-      // the pages beneath it. Subsequent scrolls in unchanged geometry
-      // supersede this anchor; internal re-anchors record their own offset.
-      captureReadingPosition(sc,adoptActivePage(sc));
-    }
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = requestAnimationFrame(() => {
       scrollRafRef.current = null;
@@ -1239,33 +1161,10 @@ export const PdfCanvasViewer: React.FC<{
 
   return (
     <div className="pdf-viewer-wrap">
-      <div className="viewer-toolbar pdf-viewer-toolbar">
-        <div className="pdf-toolbar-group pdf-nav-group">
-          <ShellButton mobileVariant="secondary"
-            type="button"
-            className="btn btn-secondary btn-xs"
-            disabled={pageNum <= 1}
-            onClick={() => scrollToPage(pageNum - 1)}
-          >
-            <ChevronIcon size={14} dir="left" /> 前
-          </ShellButton>
-          <span className="muted-xs pdf-page-indicator">
-            {pageNum} / {numPages}
-          </span>
-          <ShellButton mobileVariant="secondary"
-            type="button"
-            className="btn btn-secondary btn-xs"
-            disabled={pageNum >= numPages}
-            onClick={() => scrollToPage(pageNum + 1)}
-          >
-            次 <ChevronIcon size={14} dir="right" />
-          </ShellButton>
-          {enhancedNavigation&&<ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" aria-expanded={navigation} aria-controls={navigation||navigationRetained?navigationId:undefined} onClick={toggleNavigation}>ナビゲーション</ShellButton>}
-          {onSelectPage && <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" disabled={!numPages}
-            onClick={() => onSelectPage(pageNumRef.current - 1, numPages, ()=>readPageIdentity(pageNumRef.current-1))}>ページを対象にする</ShellButton>}
-        </div>
-      </div>
-      {enhancedNavigation&&(navigation||navigationRetained)&&pdfDoc&&<PdfNavigationPanel id={navigationId} visible={navigation} onHidden={()=>setNavigationRetained(false)} doc={pdfDoc} page={pageNum} onSettled={finishNavigationLayout} onJump={scrollToPage}/>}
+      {onSelectPage && <div className="viewer-toolbar">
+        <ShellButton mobileVariant="secondary" type="button" className="btn btn-secondary btn-xs" disabled={!numPages}
+          onClick={() => onSelectPage(pageNumRef.current - 1, numPages, ()=>readPageIdentity(pageNumRef.current-1))}>ページを対象にする</ShellButton>
+      </div>}
       {pageRenderErrorCount > 0 && (
         <div className="warn-banner pdf-render-error-banner" role="status">
           <span>一部ページの描画に失敗しました（他のページは閲覧を継続できます）。</span>

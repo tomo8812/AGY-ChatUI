@@ -122,7 +122,6 @@ export function PdfModule({ artifact, mode, capabilities, target, onTarget, begi
         downloadUrl={buildArtifactContentUrl(artifact, { download: true })}
         filename={artifact.filename}
         documentKey={artifact.id}
-        enhancedNavigation
         selectionMode={spatialSelectionMode}
         onSelectLocation={mode === 'pin' ? (location) => void capture(location.pageIndex, location) : undefined}
         onSelectPage={mode === 'pin' && pin.activeMode?.primitive === 'whole' ? (index) => void capture(index) : undefined}

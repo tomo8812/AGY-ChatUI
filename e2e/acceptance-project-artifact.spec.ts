@@ -74,6 +74,7 @@ test('[A04] two tabs and agy edit a copy and reconcile the project original thro
     await expect(anotherTab.locator('.header-bar')).toBeVisible();
 
     const originalA = await openOriginal(page);
+    await originalA.getByRole('button',{name:'その他の操作'}).click();
     const [response] = await Promise.all([
       page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/working-copy')),
       originalA.getByRole('button', { name: '作業コピーで依頼', exact: true }).click(),

@@ -2382,7 +2382,7 @@ const ChatComposer = React.memo(
             <div role={isErrorNotice ? 'alert' : 'status'}>
               {activeNotice && activeNotice !== builtinReadinessError?.message && (
                 <div className={`composer-notice ${isErrorNotice ? 'is-error' : ''}`}>
-                  <span>{activeNotice}</span>
+
                   <ShellButton
                     type="button"
                     className="icon-btn-sm"
@@ -2394,13 +2394,14 @@ const ChatComposer = React.memo(
                   >
                     <CloseIcon size={14} />
                   </ShellButton>
+                  <span>{activeNotice}</span>
                 </div>
               )}
             </div>
 
             {closedPickerError && (
               <V87ChatKit.Notice className="composer-notice is-error" role="alert">
-                <span>{closedPickerError}</span>
+
                 <ShellButton
                   type="button"
                   className="icon-btn-sm"
@@ -2409,6 +2410,7 @@ const ChatComposer = React.memo(
                 >
                   <CloseIcon size={14} />
                 </ShellButton>
+                  <span>{closedPickerError}</span>
               </V87ChatKit.Notice>
             )}
 

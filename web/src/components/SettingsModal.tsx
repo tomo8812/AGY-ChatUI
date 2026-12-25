@@ -509,16 +509,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="settings-shell" data-index={page === null}>
         {mobile ? (
           <Navbar component="header" className="agy-settings-navbar" centerTitle
-            left={backButton}
             title={page ? <h3 id="settings-current">{current.label}</h3> : <h2>設定</h2>}
-            right={<Button type="button" clear rounded aria-label="閉じる" onClick={closeSettings}
-              disabled={Boolean(logoutMode)}><CloseIcon size={19} /></Button>}
+            left={<><Button type="button" clear rounded aria-label="閉じる" onClick={closeSettings}
+              disabled={Boolean(logoutMode)}><CloseIcon size={19} /></Button>{backButton}</>}
           />
         ) : <header className="settings-head">
-          <h2>設定</h2>
-          <div className="settings-detail-heading">{backButton}<h3 id="settings-current">{current.label}</h3></div>
+          <div className="settings-head-leading">
           <V87ChatKit.Action className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={closeSettings}
             disabled={Boolean(logoutMode)}><CloseIcon size={19} /></V87ChatKit.Action>
+          <h2>設定</h2></div>
+
+          <div className="settings-detail-heading">{backButton}<h3 id="settings-current">{current.label}</h3></div>
+
         </header>}
         <nav className="settings-nav" aria-label="設定の項目" ref={nav}>
           {mobile ? (

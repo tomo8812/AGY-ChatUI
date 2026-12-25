@@ -1,3 +1,4 @@
+import {NearViewport} from '../NearViewport';
 import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import React,{useEffect,useRef,useState} from 'react';
@@ -89,6 +90,12 @@ function useImage(blob:Blob|undefined){
 }
 function Layer({blob,style,alt='',shapeId,zOrder,layerKind}:{blob:Blob;style?:React.CSSProperties;alt?:string;shapeId?:string;zOrder?:number;layerKind?:string}){
   const url=useImage(blob);return url?<img className="workspace-slide-layer" draggable={false} src={url} style={style} alt={alt} data-shape-id={shapeId} data-z-order={zOrder} data-layer-kind={layerKind}/>:null;
+}
+function SlidePage({artifact,index}:{artifact:WorkspaceModuleProps['artifact'];index:number}){
+  const r=useRevisionResource(artifact,'page:'+index,signal=>workspaceApi.render(artifact,{pageIndex:index},signal));
+  const url=useImage(r.ready?r.data??undefined:undefined);
+  if(r.error)return <PreviewUnavailableFallback reason={r.error} filename={artifact.filename} downloadUrl={buildArtifactContentUrl(artifact)} onRetry={r.retry}/>;
+  return url?<img src={url} alt={'スライド '+(index+1)} draggable={false}/>:<span role="status">読み込み中…</span>;
 }
 function MiniSlide({artifact,index,baseIndex,active,onClick,style}:{artifact:WorkspaceModuleProps['artifact'];index:number;baseIndex?:number;active:boolean;onClick:()=>void;style?:React.CSSProperties}){
   const r=useRevisionResource<Blob|null>(artifact,'thumb:'+baseIndex,async signal=>{
@@ -200,8 +207,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     assertRevision(artifact,result);return result;
   });
   const scene=useRevisionResource<SlideData|null>(artifact,JSON.stringify(['pptx',slide?.id,slide?.part,baseIndex,layered,workerReady]),async signal=>{
-    if(!slide||!workerReady||baseIndex===undefined)return null;
-    if(!layered)return {slideId:slide.id,shapes:[],background:await workspaceApi.render(artifact,{pageIndex:baseIndex},signal),layers:[]};
+    if(!layered||!slide||!workerReady||baseIndex===undefined)return null;
     const r=await workspaceApi.range<{shapes:Shape[]}>(artifact.id,{part:slide.part},signal);assertRevision(artifact,r);
     const background=await workspaceApi.render(artifact,{pageIndex:baseIndex,variant:'background'},signal);
     const layers:SlideData['layers']=[];
@@ -582,6 +588,14 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     {operationError&&<p role="alert">{operationError}</p>}<div className="workspace-toolbar workspace-toolbar-fields"><ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={!structureEnabled||!validOperation} onClick={stageStructure}>適用</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={()=>chooseOperation('')}>取消</ShellButton></div>
   </div>:null;
   const downloadUrl = buildArtifactContentUrl(artifact);
+  if(mode==='view' && workerReady) {
+    if(structure.error)return <PreviewUnavailableFallback reason={structure.error} filename={artifact.filename} downloadUrl={downloadUrl} onRetry={structure.retry}/>;
+    if(!structure.ready)return <div className="workspace-loading" role="status">読み込み中…</div>;
+    return <UnifiedViewerZoomShell resetKey={artifact.id+':slides'}>{savedSlides.map((item,index)=>
+      <section className="workspace-slide-page" key={item.id} style={{aspectRatio:size?size.widthPt+'/'+size.heightPt:'16/9'}}>
+        <NearViewport><SlidePage artifact={artifact} index={index}/></NearViewport>
+      </section>)}</UnifiedViewerZoomShell>;
+  }
   if (!workerReady && (mode === 'view' || mode === 'pin')) {
     return (
       <div className="workspace-page-view">

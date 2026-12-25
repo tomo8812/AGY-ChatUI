@@ -70,6 +70,7 @@ for(const theme of ['light','dark'] as const){
         await page.locator('.workspace-file-link').filter({hasText:fixture.name}).click();
         const viewer=page.getByRole('dialog',{name:fixture.name,exact:true});
         await expect(viewer).toBeVisible();
+        await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
         if(convertedResponse)expect((await convertedResponse).status()).toBe(fixture.conversionFails?422:200);
         if(fixture.originalFails){
           const error=viewer.locator('.shared-preview-unavailable');
@@ -83,9 +84,11 @@ for(const theme of ['light','dark'] as const){
           expect(await readFile((await download.path())!)).toEqual(docx);
         }else if(fixture.converted&&!fixture.conversionFails){
           await expect(viewer.locator('.pdf-page-slot canvas').first()).toBeVisible();
-          await expect(viewer.locator('.pdf-page-indicator')).toHaveText('1 / 2');
-          await viewer.getByRole('button',{name:'次',exact:true}).click();
-          await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
+          const sheets=viewer.locator('.pdf-page-slot');
+          await expect(sheets).toHaveCount(2);
+          await sheets.last().scrollIntoViewIfNeeded();
+          await expect(sheets.last().locator('canvas')).toBeInViewport();
+          await expect(viewer.locator('.pdf-viewer-toolbar,.pdf-navigation-panel')).toHaveCount(0);
         }else{
           const sheets=viewer.locator('.docx-wrapper>section');
           await expect(sheets.first()).toBeVisible();
@@ -96,6 +99,17 @@ for(const theme of ['light','dark'] as const){
         }
         await expectPagesOnly(viewer);
         await expect(viewer.getByRole('textbox',{name:'依頼内容',exact:true})).toBeVisible();
+        const composer=viewer.locator('.composer-box');
+        const surface=await composer.evaluate(el=>{
+          const style=getComputedStyle(el),r=el.getBoundingClientRect();
+          const sample=document.createElement('canvas').getContext('2d')!;
+          sample.fillStyle=style.backgroundColor;sample.fillRect(0,0,1,1);
+          return {rgba:Array.from(sample.getImageData(0,0,1,1).data),outline:style.borderTopStyle,
+            ownsHit:el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))};
+        });
+        expect(surface.rgba[3]).toBe(255);
+        if(theme==='light')expect(surface.rgba[0]).toBeLessThan(255);
+        expect(surface.ownsHit).toBe(true);
         await viewer.screenshot({path:testInfo.outputPath(fixture.name+'-'+theme+'.png')});
         if(fixture.name==='local.docx'){
           // Explicit pin selection remains a separate editing/inspection tool,

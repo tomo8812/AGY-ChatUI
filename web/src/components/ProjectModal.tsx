@@ -174,6 +174,9 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       onClose={onClose}
     >
       <div className="modal-head project-modal-head">
+          <ShellButton type="button" className="icon-btn" onClick={requestClose} aria-label="閉じる">
+            <CloseIcon size={18} />
+          </ShellButton>
         <div className="modal-head-title-wrap">
           <h3
             className="truncate"
@@ -199,9 +202,6 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               <PlusIcon size={14} /> 新規チャット
             </SettingsAction>
           )}
-          <ShellButton type="button" className="icon-btn" onClick={requestClose} aria-label="閉じる">
-            <CloseIcon size={18} />
-          </ShellButton>
         </div>
       </div>
 

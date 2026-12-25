@@ -15,7 +15,6 @@ import { buildArtifactContentUrl } from '../../../utils/viewerCache';
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
-import { SourceTextPreview } from '../SourceTextPreview';
 
 interface SvgTargetMeta {
   expectedViewBox: string;
@@ -142,7 +141,6 @@ export function SvgModule({
     return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
   });
   const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
-  const [showSource, setShowSource] = useState(false);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [newShapeKind, setNewShapeKind] = useState<'rect' | 'circle' | 'line' | 'text'>('rect');
@@ -367,16 +365,7 @@ export function SvgModule({
     ) : (
       <ResponsiveCommandBar
         primary={
-          mode === 'view' ? (
-            <ShellButton mobileVariant="secondary" mobileSize="small"
-              type="button"
-              className="btn btn-secondary btn-xs"
-              aria-pressed={showSource}
-              onClick={() => setShowSource((v) => !v)}
-            >
-              {showSource ? 'プレビュー表示' : 'ソースを表示'}
-            </ShellButton>
-          ) : (
+(
             <>
               <V87ChatKit.Choice
                 aria-label="追加する図形種別"
@@ -503,11 +492,11 @@ export function SvgModule({
       />
     );
 
-  const spatialPreview = mode === 'pin' || (mode === 'view' && !showSource);
+  const spatialPreview = mode === 'pin' || mode === 'view';
   return (
     <UnifiedViewerZoomShell resetKey={`${artifact.id}:svg:${spatialPreview ? 'image' : 'source'}`}
       fitContentToViewport={spatialPreview && resource.data !== null}
-      controlsTop={<>{controlsTop}
+      controlsTop={mode === 'view' ? undefined : <>{controlsTop}
         {resource.data !== null && resource.error && (
           <TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry} />
         )}
@@ -533,11 +522,7 @@ export function SvgModule({
               onChange={(content) => commitSvgSource(content)}
             />
           )}
-          {mode === 'view' && showSource ? (
-            <div className="workspace-source-preview">
-              <SourceTextPreview text={value} />
-            </div>
-          ) : (
+          {(
             <div className="workspace-stage-center">
               <div className="workspace-spatial-stage">
                 {previewBlobUrl ? (

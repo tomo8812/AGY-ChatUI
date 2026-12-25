@@ -147,6 +147,11 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
   const content = (
     <div className={isModal ? 'agy-panel modal-inner' : 'auth-card agy-onboarding-card'}>
       <div className="agy-header">
+        {isModal && onClose && (
+          <ShellButton type="button" className="icon-btn" onClick={onClose} aria-label="閉じる">
+            <CloseIcon size={18} />
+          </ShellButton>
+        )}
         <div>
           <div className="account-eyebrow">Webアカウント: {user.displayName}</div>
           <h2>Antigravity に接続</h2>
@@ -155,11 +160,7 @@ export const AgyOnboarding: React.FC<AgyOnboardingProps> = ({
           </p>
           <p className="muted-xs">接続をやり直しても、このWebアカウントのチャット履歴は残ります。</p>
         </div>
-        {isModal && onClose ? (
-          <ShellButton type="button" className="icon-btn" onClick={onClose} aria-label="閉じる">
-            <CloseIcon size={18} />
-          </ShellButton>
-        ) : (
+        {!isModal && (
           onLogout && (
             <AdaptiveAction intent="plain" type="button" className="btn btn-ghost btn-sm" onClick={() => void handleLogout()} disabled={busy}>
               ログアウト

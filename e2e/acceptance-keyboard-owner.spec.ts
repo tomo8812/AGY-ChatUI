@@ -254,55 +254,27 @@ test('auxiliary chat fields keep the real model composer at the normal edge',asy
   }finally{await app.cleanup();}
 });
 
-test('PDF page input does not move the model request composer, its own input still follows',async({page},testInfo)=>{
-  test.setTimeout(90_000);
+test('PDF contains only the model composer input and preserves its draft across gestures',async({page})=>{
   const app=await seed(page);
   try{
     await page.locator('.workspace-file-link').filter({hasText:'keyboard.pdf'}).click();
     const viewer=page.getByRole('dialog',{name:'keyboard.pdf',exact:true});
-    const dock=viewer.locator('.request-dock');
     const model=viewer.getByRole('textbox',{name:'依頼内容'});
     await expect(model).toBeVisible();
-    await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
-    await viewer.getByRole('button',{name:'ナビゲーション',exact:true}).click();
-    const panel=viewer.locator('.pdf-navigation-panel');
-    await expect.poll(()=>panel.evaluate(el=>el.getAnimations().length)).toBe(0);
-    const field=panel.getByRole('spinbutton',{name:'移動先ページ'});
-    const mobile=await page.evaluate(()=>document.documentElement.dataset.deviceClass==='mobile-touch');
-    const normal=page.viewportSize()!.height;
-    await model.fill('依頼の下書きを保持する');
-    await focusField(field);
-    const base=await actual(dock,'.pdf-canvas-scroll');
-    if(!mobile){
-      expect(base.owner).toBeNull();
-      await field.fill('2');await field.press('Enter');
-      await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');return;
+    await expect(viewer.getByRole('spinbutton')).toHaveCount(0);
+    await expect(viewer.getByRole('searchbox')).toHaveCount(0);
+    await model.fill('依頼の下書きを保持する');await focusField(model);
+    if(await page.evaluate(()=>document.documentElement.dataset.deviceClass==='mobile-touch')){
+      await geometry(page,{height:page.viewportSize()!.height-300,top:0});
+      await expect(page.locator('html')).toHaveAttribute('data-keyboard-owner','model');
+      await geometry(page,null);
     }
-    const trace=[];
-    for(const [drop,top] of [[70,18],[320,26]]){
-      const h=normal-drop;
-      await checkAux(page,dock,'.pdf-canvas-scroll',base,h,top,normal);
-      await fieldOnScreen(field,h,top);
-      trace.push({height:h,top,...await actual(dock,'.pdf-canvas-scroll')});
-    }
-    const h=normal-320,top=26;
-    await field.fill('2');await field.press('Enter');
-    await expect(viewer.locator('.pdf-page-indicator')).toHaveText('2 / 2');
-    await checkAux(page,dock,'.pdf-canvas-scroll',base,h,top,normal);
-    await focusField(model);
-    await expect(page.locator('html')).toHaveAttribute('data-keyboard-owner','model');
-    await expect.poll(()=>dock.evaluate(el=>Math.abs(el.getBoundingClientRect().bottom-el.closest('.workspace-body')!.getBoundingClientRect().bottom))).toBeLessThanOrEqual(2);
+    const pages=viewer.locator('.pdf-page-slot');
+    await pages.last().scrollIntoViewIfNeeded();
+    await expect(pages.last()).toBeInViewport();
     await expect(model).toHaveValue('依頼の下書きを保持する');
-    await focusField(field);
-    await checkAux(page,dock,'.pdf-canvas-scroll',base,h,top,normal);
-    await field.blur();await geometry(page,null);
-    await expect.poll(async()=>Math.abs((await actual(dock,'.pdf-canvas-scroll')).bottom-base.bottom)).toBeLessThanOrEqual(2);
-    await expect(model).toHaveValue('依頼の下書きを保持する');
-    console.log('VIEWER_KEYBOARD_GEOMETRY',JSON.stringify({base,trace}));
-    await testInfo.attach('viewer-keyboard-geometry',{body:JSON.stringify({base,trace}),contentType:'application/json'});
-  }finally{await app.cleanup();}
+  }finally{await page.close();await app.cleanup();}
 });
-
 
 test('actual model picker search is an auxiliary keyboard field in its own dialog',async({page},testInfo)=>{
   test.setTimeout(90_000);

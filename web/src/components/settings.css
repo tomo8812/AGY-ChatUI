@@ -19,11 +19,13 @@
 .settings-head {
   display: grid;
   grid-column: 1/-1;
-  grid-template-columns: var(--rail) minmax(0,1fr) auto;
+  grid-template-columns: var(--rail) minmax(0,1fr);
   align-items: center;
   padding-right: 14px;
   min-height: 64px;
 }
+.settings-head-leading{display:flex;align-items:center;gap:8px;padding-inline-start:14px}
+.settings-head .settings-head-leading h2{padding:0}
 .settings-head :is(h2,h3) {
   margin: 0;
   padding-left: 24px;

@@ -1,3 +1,4 @@
+import {NearViewport} from '../NearViewport';
 import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import { isExactXlsxNumber } from '../../../../../shared/xlsx-number';
@@ -75,6 +76,25 @@ async function csvTile(artifact:WorkspaceModuleProps['artifact'],r0:number,r1:nu
   return {rows:[[await workspaceApi.csvCell(artifact,sourceRow,c0,signal)]],sourceRows:filter?[sourceRow]:undefined};
 }
 export function GridModule(props:WorkspaceModuleProps){
+  if(props.mode==='view' && /\.xlsx$/i.test(props.artifact.filename))return <WorkbookPages {...props}/>;
+  return <GridSheet {...props}/>;
+}
+
+function WorkbookPages(props:WorkspaceModuleProps){
+  const {artifact}=props;
+  const structure=useRevisionResource(artifact,'workbook-pages',async signal=>{
+    const result=await workspaceApi.structure<{sheets:Sheet[]}>(artifact.id,signal);
+    assertRevision(artifact,result);return result;
+  });
+  if(structure.error)return <PreviewUnavailableFallback reason={structure.error} downloadUrl={buildArtifactContentUrl(artifact)} filename={artifact.filename} onRetry={structure.retry}/>;
+  if(!structure.ready)return <div className="workspace-loading" role="status">読み込み中…</div>;
+  return <UnifiedViewerZoomShell resetKey={artifact.id+':workbook'}>{structure.data!.sheets.map(sheet=>
+    <section key={sheet.id} className="workspace-sheet-page" aria-label={sheet.name}><h3>{sheet.name}</h3>
+      <NearViewport><GridSheet {...props} fixedSheet={sheet}/></NearViewport>
+    </section>)}</UnifiedViewerZoomShell>;
+}
+
+function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet}){
   const {artifact,mode,draft,capabilities,editingLocked,onDraft,onTarget,beginTargetSelection,jumpTarget}=props;
   const xlsx=/\.xlsx$/i.test(artifact.filename);
   const [sheetId,setSheetId]=useState('');
@@ -96,6 +116,7 @@ export function GridModule(props:WorkspaceModuleProps){
   const pendingReveal=useRef<Coordinate|null>(null);
   const [viewport,setViewport]=useState({top:0,left:0,width:800,height:420});
   const structure=useRevisionResource<{sheets:Sheet[];rowCount?:number;colCount?:number}>(artifact,'grid-structure:'+filter,async signal=>{
+    if(props.fixedSheet)return {sheets:[props.fixedSheet]};
     if(xlsx){
       const result=await workspaceApi.structure<{sheets:Sheet[]}>(artifact.id,signal);assertRevision(artifact,result);return result;
     }
@@ -737,7 +758,7 @@ export function GridModule(props:WorkspaceModuleProps){
     {filter&&<ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={()=>{setFilterInput('');setAppliedFilter('');move(0,0)}}>絞り込み解除</ShellButton>}
   </form>;
   const downloadUrl=buildArtifactContentUrl(artifact);
-  return <UnifiedViewerZoomShell resetKey={artifact.id+':grid'} controlsTop={<>{toolbar}{filters}</>} controlsBottom={tabs}>
+  const content=<>
     {sheet&&(structure.error||rangeError||pinState.pinError)&&<TargetInspectionErrorBanner
       message={pinState.pinError||rangeError||structure.error||''}
       onRetry={()=>{structure.retry();setRetry(v=>v+1);pinState.clearPinError()}}
@@ -792,5 +813,7 @@ export function GridModule(props:WorkspaceModuleProps){
         </div>})}
       </div>
     </div>}
-  </UnifiedViewerZoomShell>
+  </>;
+  if(props.fixedSheet)return content;
+  return <UnifiedViewerZoomShell resetKey={artifact.id+':grid'} controlsTop={mode==='view'?undefined:<>{toolbar}{filters}</>} controlsBottom={mode==='view'?undefined:tabs}>{content}</UnifiedViewerZoomShell>;
 }

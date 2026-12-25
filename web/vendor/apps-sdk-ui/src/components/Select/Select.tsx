@@ -787,7 +787,7 @@ type CustomSelectMenuProps = {
 }
 
 const CustomSelectMenu = ({ onOpenChange }: CustomSelectMenuProps) => {
-  const { multiple, value, options, searchable, searchPredicateRef } = useSelectContext()
+  const { triggerId, multiple, value, options, searchable, searchPredicateRef } = useSelectContext()
   const requestCloseRef = useRef<() => void>(() => onOpenChange(false))
   const menuRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -811,7 +811,7 @@ const CustomSelectMenu = ({ onOpenChange }: CustomSelectMenuProps) => {
   )
   const firstOption = useMemo(() => getFirstValidOption(filteredOptions), [filteredOptions])
 
-  const handleKeyDown = (evt: React.KeyboardEvent) => {
+  const handleKeyDown = (evt: React.KeyboardEvent | KeyboardEvent) => {
     const key = evt.key
     const firstValue = multiple ? value[0] : value
     const targetValue = highlightedValue || firstOption?.value || firstValue
@@ -985,11 +985,30 @@ const CustomSelectMenu = ({ onOpenChange }: CustomSelectMenuProps) => {
     [listId, highlightedValue, setHighlightedValue, searchTerm, setSearchTerm],
   )
 
-  // Capture navigation keys without opening a soft keyboard or choosing a row.
-  // Tab or a direct click still enters the optional search field.
+  // A pointer-opened menu must not focus any of its rows, inputs or the
+  // list itself. Hand off navigation only on a deliberate keyboard action.
+  const keyHandler=useRef(handleKeyDown)
+  keyHandler.current=handleKeyDown
   useLayoutEffect(() => {
-    menuRef.current?.focus({ preventScroll: true })
-  }, [])
+    const trigger=document.getElementById(triggerId)
+    const menu=menuRef.current
+    if(!trigger||!menu)return
+    const owner=trigger.closest('dialog') ?? trigger.ownerDocument
+    const onKey=(event:KeyboardEvent)=>{
+      const target=event.target
+      // Native touch activation may leave focus on the dialog's neutral
+      // surface (or body), rather than its trigger. Never hijack another
+      // input, another popup, or an event already handled inside this menu.
+      if(!(target instanceof Element) || (target!==trigger && !target.matches('[data-dialog-surface]') && target!==trigger.ownerDocument.body))return
+      if(owner instanceof HTMLDialogElement && target.closest('dialog')!==owner)return
+      if(!["ArrowDown","ArrowUp","Home","End","Enter"," "].includes(event.key))return
+      event.stopPropagation()
+      menu.focus({preventScroll:true})
+      keyHandler.current(event)
+    }
+    owner.addEventListener("keydown",onKey as EventListener,true)
+    return ()=>owner.removeEventListener("keydown",onKey as EventListener,true)
+  },[triggerId])
 
   const previousQuery = useRef(searchTerm)
   useLayoutEffect(() => {
@@ -1178,7 +1197,8 @@ const CustomSelectExpandableLimit = ({
 
   const isHighlighted = value === highlightedValue
 
-  const handlePointerMove = () => {
+  const handlePointerMove = (event:React.PointerEvent) => {
+    if (event.pointerType!=="mouse" || (!event.movementX && !event.movementY))return
     if (isHighlighted) {
       return
     }
@@ -1250,7 +1270,8 @@ const CustomSelectOption = (option: Option) => {
     }
   }
 
-  const handlePointerMove = () => {
+  const handlePointerMove = (event:React.PointerEvent) => {
+    if (event.pointerType!=="mouse" || (!event.movementX && !event.movementY))return
     if (isHighlighted) {
       return
     }

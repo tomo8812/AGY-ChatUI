@@ -8,7 +8,7 @@ export async function openViewerHistory(workspace:Locator){
   return sheet;
 }
 export async function closeViewerHistory(sheet:Locator){
-  await sheet.getByRole('button',{name:'履歴を閉じる',exact:true}).click();
+  await sheet.getByRole('button',{name:'閉じる',exact:true}).click();
   await expect(sheet).toHaveCount(0);
 }
 export async function assertCurrentViewerRevision(workspace:Locator,revision:number){

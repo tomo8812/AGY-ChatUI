@@ -770,7 +770,7 @@ export function SkillsSettings({ onSkillsChanged, ...navigation }: { onSkillsCha
               {previewResource && (
                 <div className="skill-resource-preview">
                   <div className="row-between" style={{ marginBottom: 6 }}>
-                    <strong className="muted-xs">{previewResource.relPath}</strong>
+
                     <ShellButton
                       type="button"
                       className="icon-btn-sm"
@@ -779,7 +779,7 @@ export function SkillsSettings({ onSkillsChanged, ...navigation }: { onSkillsCha
                     >
                       <CloseIcon size={13} />
                     </ShellButton>
-                  </div>
+                    <strong className="muted-xs">{previewResource.relPath}</strong>                  </div>
                   <pre className="cli-log-box">{previewResource.content}</pre>
                 </div>
               )}

@@ -408,7 +408,7 @@ function WorkspaceShellInner({
   useMotionVisibility(requestDockRef,canRequest&&!inspector&&!requestDockHidden);
   // The old always-present metadata footer is gone. Only real outstanding
   // editing controls can occupy layout at the bottom of the workspace.
-  const statusWanted=Boolean(draft||canEdit&&(undoState?.undoable||undoState?.redoable));
+  const statusWanted=Boolean(mode==='edit'&&(draft||canEdit&&(undoState?.undoable||undoState?.redoable)));
   const [retainStatus,setRetainStatus]=useState(false);
   useLayoutEffect(()=>{if(statusWanted)setRetainStatus(true)},[statusWanted]);
   useMotionVisibility(statusRef,statusWanted,true,()=>setRetainStatus(false));
@@ -790,12 +790,11 @@ function WorkspaceShellInner({
         }
       }}>
         <header className="workspace-header">
-          {isProjectOriginal && activeChatId && artifact.projectId && (
-            <ShellButton type="button" className="btn btn-secondary btn-sm workspace-copy-action" disabled={busy}
-              title="チャット作業コピーを作成して AI へ編集依頼" onClick={()=>void createWorkingCopyForPin()}>
-              作業コピーで依頼
-            </ShellButton>
-          )}
+          <ShellButton type="button" className="circle-icon-btn workspace-header-control" aria-label="閉じる" onClick={close}>
+            <CloseIcon />
+          </ShellButton>
+          <h2 className="workspace-filename" title={artifact.filename}>{artifact.filename}</h2>
+          <div className="workspace-header-actions">
           {busy&&!historyOpen&&!statusWanted&&<span className="workspace-header-progress" role="status">処理中…</span>}
           <ShellButton type="button" className="circle-icon-btn workspace-header-control"
             aria-label="バージョン履歴" title="バージョン履歴" aria-haspopup="dialog" aria-expanded={historyOpen}
@@ -822,6 +821,12 @@ function WorkspaceShellInner({
             </ShellButton>
             {menu && (
               <WorkspaceMenu trigger={menuTrigger}>
+          {isProjectOriginal && activeChatId && artifact.projectId && (
+            <ShellButton type="button" className="workspace-menu-action" disabled={busy}
+              title="チャット作業コピーを作成して AI へ編集依頼" onClick={()=>void createWorkingCopyForPin()}>
+              作業コピーで依頼
+            </ShellButton>
+          )}
                 {isProjectWorkingCopy && (
                   <ShellButton
                     type="button"
@@ -897,18 +902,16 @@ function WorkspaceShellInner({
               </WorkspaceMenu>
             )}
           </div>
-          <ShellButton type="button" className="circle-icon-btn workspace-header-control" aria-label="閉じる" onClick={close}>
-            <CloseIcon />
-          </ShellButton>
+          </div>
         </header>
 
         {capError && <div className="warn-banner">{capError}</div>}
         {!historyOpen && statusNotice && (
           <div className="success-box" role="status">
-            {statusNotice}
             <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={() => setStatusNotice(null)}>
               閉じる
             </ShellButton>
+            {statusNotice}
           </div>
         )}
         {changed && (
@@ -925,10 +928,10 @@ function WorkspaceShellInner({
         )}
         {!historyOpen && error && (
           <div className="error-box" role="alert">
-            {error}
             <ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={() => setError(null)}>
               閉じる
             </ShellButton>
+            {error}
           </div>
         )}
 
@@ -988,7 +991,6 @@ function WorkspaceShellInner({
             <aside ref={inspectorRef} className="workspace-inspector">
                 <>
                   <div className="row-between">
-                    <strong>{inspectorLabels[renderedInspector]}</strong>
                     <ShellButton
                       type="button"
                       className="icon-btn"
@@ -1002,6 +1004,7 @@ function WorkspaceShellInner({
                     >
                       <CloseIcon />
                     </ShellButton>
+                    <strong>{inspectorLabels[renderedInspector]}</strong>
                   </div>
 
                   {renderedInspector === 'details' ? (

@@ -69,9 +69,9 @@ export function VideoView({video,title}:{video:unknown;title:unknown}){
   const watch=id?'https://www.youtube.com/watch?v='+id:undefined;
   return <HostFigure name="YouTube" className="agy-openui-video" title={name}>
     {!id?<HostNote>有効な YouTube の動画 ID または URL がありません。</HostNote>:<>
-    {loaded===id&&!pending?<><iframe title={name} src={'https://www.youtube-nocookie.com/embed/'+id}
+    {loaded===id&&!pending?<><button type="button" onClick={close}>プレーヤーを閉じる</button><iframe title={name} src={'https://www.youtube-nocookie.com/embed/'+id}
       sandbox="allow-scripts allow-same-origin allow-presentation" allow="encrypted-media; picture-in-picture; fullscreen"
-      referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/>{<button type="button" onClick={close}>プレーヤーを閉じる</button>}</>:
+      referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/></>:
       <button type="button" disabled={pending} onClick={open}>YouTube に接続してプレーヤーを表示</button>}
     {!pending&&(<a href={watch}>YouTube で開く</a>)}</>}
   </HostFigure>;

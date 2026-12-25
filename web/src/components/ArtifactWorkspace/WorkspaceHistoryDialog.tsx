@@ -1,7 +1,6 @@
 import {useId,useLayoutEffect,useRef} from 'react';
 import {createPortal} from 'react-dom';
 import {AnimatePresence} from 'motion/react';
-import {Button} from '@openai/apps-sdk-ui/components/Button';
 import {Badge} from '@openai/apps-sdk-ui/components/Badge';
 import {PopupDialog,DraggablePopupSheet} from '../../v87/popup-sheet';
 import {List,ListItem} from '../openui/batch/structure/List';
@@ -62,7 +61,7 @@ export function WorkspaceHistoryDialog({open,artifact,revisions,selectedRevision
     {open&&<PopupDialog key={id} id={id} view="history" label="バージョン履歴" scopeLabel={artifact.filename}
       onCancel={onClose} onDismiss={onClose} dismissDisabled={busy}>
       <DraggablePopupSheet onDismiss={onClose} dismissDisabled={busy} className="workspace-history-sheet" title={
-        <Button className="reasoning-title" variant="ghost" color="primary" size="2xl" disabled={busy} aria-label="履歴を閉じる" onClick={onClose}>バージョン履歴</Button>
+        <h2 className="reasoning-title">バージョン履歴</h2>
       }>
         <div className="workspace-history-content">
           <div ref={listRef} className="workspace-history-list">

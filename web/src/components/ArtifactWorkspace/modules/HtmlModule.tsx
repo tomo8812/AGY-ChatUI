@@ -15,7 +15,6 @@ import { buildArtifactContentUrl, buildArtifactSandboxUrl } from '../../../utils
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
-import { SourceTextPreview } from '../SourceTextPreview';
 
 type ViewportPreset = 'full' | 'desktop' | 'mobile';
 
@@ -38,7 +37,6 @@ export function HtmlModule({
   const sandboxUrl = useMemo(() => buildArtifactSandboxUrl(artifact), [artifact]);
   const downloadUrl = useMemo(() => buildArtifactContentUrl(artifact, { download: true }), [artifact]);
   const [viewport, setViewport] = useState<ViewportPreset>('full');
-  const [showSource, setShowSource] = useState(false);
   const editorRef = useRef<SourceEditorHandle | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const scrollStateRef = useRef<{ artifactId: string; scrollX: number; scrollY: number }>({
@@ -200,17 +198,6 @@ export function HtmlModule({
       <ResponsiveCommandBar
         primary={
           <>
-            {mode === 'view' && (
-              <ShellButton mobileVariant="secondary" mobileSize="small"
-                type="button"
-                className="btn btn-secondary btn-xs"
-                aria-pressed={showSource}
-                onClick={() => setShowSource((v) => !v)}
-              >
-                {showSource ? 'プレビュー表示' : 'ソースを表示'}
-              </ShellButton>
-            )}
-            {(!showSource || mode === 'edit') && (
               <AdaptiveSegments className="workspace-modes" role="group" aria-label="表示幅">
                 <AdaptiveSegment type="button" aria-pressed={viewport === 'full'} onClick={() => setViewport('full')}>
                   全幅
@@ -222,18 +209,17 @@ export function HtmlModule({
                   モバイル幅
                 </AdaptiveSegment>
               </AdaptiveSegments>
-            )}
           </>
         }
       />
     );
 
-  const isSandboxView = mode === 'view' && !showSource;
+  const isSandboxView = mode === 'view';
 
   return (
     <UnifiedViewerZoomShell
       resetKey={`${artifact.id}:html`}
-      controlsTop={controls}
+      controlsTop={mode !== 'view' ? controls : undefined}
       fillViewportHeight={isSandboxView}
     >
       {resource.data !== null && resource.error && (
@@ -278,11 +264,7 @@ export function HtmlModule({
               }}
             />
           )}
-          {mode === 'view' && showSource ? (
-            <div className="workspace-source-preview">
-              <SourceTextPreview text={value} />
-            </div>
-          ) : mode === 'edit' ? (
+          {mode === 'edit' ? (
             <div className="workspace-html-preview-wrap">
               <iframe
                 ref={iframeRef}

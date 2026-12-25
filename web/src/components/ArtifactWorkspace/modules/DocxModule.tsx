@@ -365,7 +365,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   if(mode==='view'){
     const local=<WordPages key={revisionKey} url={buildArtifactContentUrl(artifact)} filename={artifact.filename} downloadUrl={downloadUrl}/>;
     return <div className="workspace-page-view">
-      {canRender&&artifact.revision!==undefined?<PdfCanvasViewer fallback={local} enhancedNavigation documentKey={artifact.id} filename={artifact.filename} url={buildArtifactContentUrl(artifact,{convertedPdf:true})} downloadUrl={downloadUrl}/>:local}
+      {canRender&&artifact.revision!==undefined?<PdfCanvasViewer fallback={local} documentKey={artifact.id} filename={artifact.filename} url={buildArtifactContentUrl(artifact,{convertedPdf:true})} downloadUrl={downloadUrl}/>:local}
     </div>
   }
 

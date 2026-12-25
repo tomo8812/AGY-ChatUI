@@ -123,8 +123,8 @@ body .header-bar :is(.circle-icon-btn, .pill-btn) {
 }
 :root body .composer-box {
   color: var(--text-primary);
-  background: var(--bg-surface);
-  border-color: var(--border-strong);
+  background: var(--composer-surface, var(--bg-surface));
+  border-color: var(--composer-stroke, var(--border-strong));
   box-shadow: var(--shadow-sm);
 }
 :root body .composer-box:focus-within {

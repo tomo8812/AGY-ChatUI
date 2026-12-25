@@ -135,8 +135,8 @@ function HistorySearchDialog({ shortcut, chats, activeChatId, onClose, onSelect 
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <DialogSheet className="history-search-content" mobileClassName="agy-history-sheet">
       <div className="history-search-heading">
-        <h2 id={id}>チャット履歴を検索</h2>
         <ShellButton type="button" className="btn btn-ghost btn-xs history-search-close" aria-label="検索を閉じる" onClick={close}>閉じる</ShellButton>
+        <h2 id={id}>チャット履歴を検索</h2>
       </div>
       <div className="history-search-field">
         <SearchIcon size={17}/>
@@ -466,11 +466,11 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       </div>}
       <aside id="main-sidebar" inert={mobile && !openMobile} hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
         <div className="sidebar-top">
-          <ShellButton type="button" className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
-            title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setSearchOpen('button')}><SearchIcon size={19}/></ShellButton>
           <ShellButton type="button" className="circle-icon-btn sidebar-close-trigger" onClick={closePanel}
             aria-label="サイドバーを閉じる" aria-controls="main-sidebar" aria-expanded={!mobile || openMobile}
             title="サイドバーを閉じる"><SidebarPanelIcon size={19}/></ShellButton>
+          <ShellButton type="button" className="circle-icon-btn sidebar-history-trigger" aria-label="履歴を検索"
+            title="履歴を検索" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setSearchOpen('button')}><SearchIcon size={19}/></ShellButton>
         </div>
 
         <div className="sidebar-scroll">

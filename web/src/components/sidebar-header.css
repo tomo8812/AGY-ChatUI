@@ -1,7 +1,7 @@
 /* Use the same shell action for both controls, in reading/tab order. */
 #main-sidebar > .sidebar-top {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: center;
   gap: 4px;
   flex: none;

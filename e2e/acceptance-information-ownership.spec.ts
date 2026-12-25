@@ -84,9 +84,7 @@ for(const theme of ['light','dark'] as const){
         else{
           await expect(audio).toHaveAttribute('aria-label',name);
           expect(await audio.evaluate(el=>(el as HTMLAudioElement).controls)).toBe(true);
-          await viewer.locator('.chat-choice [role="button"]').click();
-          await page.getByRole('option',{name:'1.5x',exact:true}).click();
-          await expect.poll(()=>audio.evaluate(el=>(el as HTMLAudioElement).playbackRate)).toBe(1.5);
+          await expect(viewer.getByLabel('再生速度')).toHaveCount(0);
           const duration=await audio.evaluate(el=>(el as HTMLAudioElement).duration);
           expect(duration).toBeGreaterThan(0);
           await audio.evaluate((el,t)=>{(el as HTMLAudioElement).currentTime=t;},duration/2);
@@ -251,26 +249,15 @@ test('PPTX thumbnail placeholder and rendered tile each contain one page number'
     });
     try{
       await login(page,app.baseUrl,chatId,username,'dark');
-      const viewer=await openViewer(page,name),nav=viewer.getByRole('navigation',{name:'スライド一覧',exact:true});
-      const tile=(n:number)=>nav.getByRole('button',{name:'スライド '+n,exact:true});
-      await expect(tile(1)).toBeVisible();
-      await expect(tile(2)).toBeVisible();
-      await viewer.screenshot({path:testInfo.outputPath('pptx-pending.png')});
-      await expect(tile(1)).toHaveText('1');
-      await expect(tile(2)).toHaveText('2');
-      await expect(tile(1)).toHaveAttribute('aria-pressed','true');
+      const viewer=await openViewer(page,name),slides=viewer.locator('.workspace-slide-page');
+      await expect(viewer.getByRole('navigation',{name:'スライド一覧'})).toHaveCount(0);
+      await expect(slides).toHaveCount(2);
+      await expect(slides.first().getByRole('status')).toBeVisible();
       release();
-      await expect(tile(2).locator('img')).toBeVisible();
-      await expect(tile(2)).toHaveText('2');
-      await expect(tile(1).locator('img')).toHaveCount(0);
-      await expect(tile(1)).toHaveText('1');
-      await tile(2).click();
-      await expect(tile(2)).toHaveAttribute('aria-pressed','true');
-      await expect(tile(1)).toHaveAttribute('aria-pressed','false');
-      await expect(viewer.getByRole('img',{name:'スライド背景'})).toBeVisible();
+      await expect(slides.first().locator('.shared-preview-unavailable')).toBeVisible();
+      await slides.nth(1).scrollIntoViewIfNeeded();
+      await expect(slides.nth(1).getByRole('img',{name:'スライド 2'})).toBeVisible();
       await viewer.screenshot({path:testInfo.outputPath('pptx-ready.png')});
-      await tile(1).click();
-      await expect(tile(1)).toHaveAttribute('aria-pressed','true');
       await closeViewer(viewer);
     }finally{release();}
   }finally{await app.cleanup();}

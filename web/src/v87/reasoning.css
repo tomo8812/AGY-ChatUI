@@ -76,6 +76,8 @@ body
   grid-area: 1/1;
   position: relative;
 }
+/* Neutral dialog entry is not a selected control. Keyboard rings on actual controls remain. */
+.reasoning-dialog [data-dialog-surface]:focus { outline: none; }
 .reasoning-scrim {
   width: 100%;
   height: 100%;
@@ -96,7 +98,7 @@ body
 body .reasoning-dialog .reasoning-close {
   position: absolute;
   top: max(12px, env(safe-area-inset-top));
-  right: max(12px, env(safe-area-inset-right));
+  left: max(12px, env(safe-area-inset-left));
   background: var(--color-surface-elevated);
   box-shadow: var(--shadow-hairline), var(--shadow-200);
   width: 40px;
@@ -315,12 +317,6 @@ html[data-layout-mode="mobile"] .reasoning-dialog .reasoning-model {
 }
 html[data-layout-mode="mobile"] .reasoning-panel .reasoning-status {
   top: calc(100% + 12px);
-}
-html[data-layout-mode="mobile"] .reasoning-close:not(:focus-visible) {
-  clip-path: inset(50%);
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
 }
 @media (max-width: 350px) {
   html[data-layout-mode="mobile"] .reasoning-panel {
