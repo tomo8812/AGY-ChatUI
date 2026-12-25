@@ -170,15 +170,65 @@ for(const theme of ['light','dark'] as const){
 
       // Opening history over a normal or tap-fullscreen image must not
       // change its 100% stage, and independent header actions remain visible.
+      // Observe the one actual dialog throughout entrance, including an
+      // early activation of its real history control. The ordinary
+      // pointer-driven open/close cases below use settled painted geometry.
+      await page.evaluate(()=>{
+        const frames:Array<{motion:string|null;clientWidth:number;clientHeight:number;paintedWidth:number}>=[];
+        const result={activated:false,frames};
+        Object.assign(window,{__historyEntrance:result});
+        const observe=()=>{
+          const dialog=document.querySelector<HTMLDialogElement>('dialog:has(> .artifact-workspace-modal)');
+          const card=dialog?.querySelector<HTMLElement>(':scope > .modal-card');
+          const button=card?.querySelector<HTMLButtonElement>('.workspace-header button[aria-label="バージョン履歴"]');
+          if(!dialog||!card||!button){requestAnimationFrame(observe);return;}
+          const motion=dialog.getAttribute('data-viewer-motion');
+          frames.push({motion,clientWidth:card.clientWidth,clientHeight:card.clientHeight,paintedWidth:card.getBoundingClientRect().width});
+          if(!result.activated&&motion==='settling'){
+            result.activated=true;
+            button.click();
+          }
+          if(!result.activated||motion==='settling')requestAnimationFrame(observe);
+        };
+        requestAnimationFrame(observe);
+      });
       await page.locator('.workspace-file-link').filter({hasText:'history-image.png'}).click();
       const imageViewer=page.getByRole('dialog',{name:'history-image.png',exact:true});
+      const early=page.getByRole('dialog',{name:'バージョン履歴',exact:true});
+      await expect(early.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','1');
+      await expect(physicalViewer).not.toHaveAttribute('data-viewer-motion','settling');
+      const entranceTrace=()=>page.evaluate(()=>((window as unknown as {__historyEntrance:{activated:boolean;frames:Array<{motion:string|null;clientWidth:number;clientHeight:number;paintedWidth:number}>}}).__historyEntrance));
+      await expect.poll(async()=>(await entranceTrace()).frames.at(-1)?.motion).toBeNull();
+      const entrance=await entranceTrace();
+      expect(entrance.activated).toBe(true);
+      expect(entrance.frames[0].motion).toBe('settling');
+      expect(entrance.frames.length).toBeGreaterThan(2);
+      const terminal=entrance.frames.at(-1)!;
+      expect(terminal.motion).toBeNull();
+      for(const [i,frame] of entrance.frames.entries()){
+        expect(frame.clientWidth).toBe(terminal.clientWidth);
+        expect(frame.clientHeight).toBe(terminal.clientHeight);
+        if(i>0)expect(frame.paintedWidth).toBeGreaterThanOrEqual(entrance.frames[i-1].paintedWidth-1);
+      }
+      await closeViewerHistory(early);
       const img=imageViewer.locator('.workspace-image-preview');
       await expect(img).toBeVisible();
       const dock=imageViewer.locator('.request-dock');
       await expect(dock).toBeVisible();
       const imageSurface=physicalViewer.locator('.viewer-zoom-scroll');
+      const waitForSettledImage=async()=>{
+        await expect(physicalViewer).not.toHaveAttribute('data-viewer-motion','settling');
+        await expect.poll(()=>imageSurface.evaluate(async el=>{
+          const card=el.closest('.modal-card')!;
+          const measure=()=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height,el.scrollTop,el.scrollLeft];};
+          const before=measure();
+          await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+          return getComputedStyle(card).transform==='none'&&JSON.stringify(before)===JSON.stringify(measure());
+        })).toBe(true);
+      };
       for(const hide of [false,true]){
         if(hide){await (testInfo.project.name==='iphone-webkit'?img.tap():img.click());await expect(dock).toBeHidden();}
+        await waitForSettledImage();
         const before=await geometry(imageSurface);
         const popup=await openViewerHistory(imageViewer);
         await expect(popup.locator('[data-current="true"]')).toHaveAttribute('data-history-revision','1');
