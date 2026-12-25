@@ -490,7 +490,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAdminMsg(null);
     setNewPassword('');
   };
-  const editorBack=page==='skills'||page==='mcp'?catalogBacks[page]:null;
+  const editorBack=current.id===page&&(page==='skills'||page==='mcp')?catalogBacks[page]:null;
   const editorCategory=editorBack?page:null;
   const backDisabled=busy||Boolean(logoutMode)||Boolean(editorBack?.disabled);
   const backLabel=editorBack?.label??(mobile&&page?'設定に戻る':null);

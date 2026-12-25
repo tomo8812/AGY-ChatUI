@@ -90,6 +90,8 @@ for(const theme of ['light','dark'] as const){
           const sheets=viewer.locator('.docx-wrapper>section');
           await expect(sheets.first()).toBeVisible();
           await expect(sheets.first()).toContainText('DOCX viewer zoom fixture');
+          const ratio=await sheets.first().evaluate(el=>{const r=el.getBoundingClientRect();return r.width/r.height});
+          expect(ratio).toBeCloseTo(612/792,1);
           await expect(viewer.locator('.shared-preview-unavailable')).toHaveCount(0);
         }
         await expectPagesOnly(viewer);

@@ -180,7 +180,7 @@ export function buildSyntheticDocx(): Buffer {
         + '<w:p><w:r><w:t>DOCX viewer zoom fixture</w:t></w:r></w:p>'
         + '<w:p><w:r><w:t>本文の文字サイズだけを拡大し、モーダルと操作UIの位置を維持する検査</w:t></w:r></w:p>'
         + '<w:p><w:r><w:t>Zoomed text must remain readable inside the document preview.</w:t></w:r></w:p>'
-        + '<w:sectPr/>'
+        + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
         + '</w:body></w:document>',
     ],
   ];

@@ -13,11 +13,11 @@ async function assertBack(modal:Locator,label:string|null){
       const r=h.getBoundingClientRect();
       return {isInHeader:b.top>=r.top-1&&b.bottom<=r.bottom+1,
         centered:Math.max(Math.abs((i.left+i.right-b.left-b.right)/2),Math.abs((i.top+i.bottom-b.top-b.bottom)/2)),
-        width:b.width,height:b.height};
+        width:b.width,height:b.height,mobile:document.documentElement.dataset.layoutMode==='mobile'};
     });
     expect(bounds.isInHeader).toBe(true);
     expect(bounds.centered).toBeLessThan(2);
-    expect(Math.min(bounds.width,bounds.height)).toBeGreaterThanOrEqual(32);
+    expect(Math.min(bounds.width,bounds.height)).toBeGreaterThanOrEqual(bounds.mobile?44:32);
   }
   return back;
 }
