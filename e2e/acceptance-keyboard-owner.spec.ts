@@ -26,10 +26,10 @@ async function geometry(page:Page, value:ViewportOverride){
   const desired=value?.height??page.viewportSize()!.height;
   await expect.poll(()=>page.evaluate(()=>parseFloat(document.documentElement.style.getPropertyValue('--app-vh')))).toBe(desired);
 }
-async function seed(page:Page){
+async function seed(page:Page,largeCatalog=false){
   const app=await createTestServer({installDocRuntime:'off'});
   try{
-    const {client,userId}=await registerAndSeedAgy(app,'keyboard_actor');
+    const {client,userId}=await registerAndSeedAgy(app,'keyboard_actor',largeCatalog?'keyboard-long-catalog@example.test':undefined);
     const res=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'Keyboard owner'});
     const chatId=res.data.chat.id,now=Date.now();
     const {artifact}=await app.ctx.artifactService.createArtifact({
@@ -232,5 +232,44 @@ test('PDF page input does not move the model request composer, its own input sti
     await expect(model).toHaveValue('依頼の下書きを保持する');
     console.log('VIEWER_KEYBOARD_GEOMETRY',JSON.stringify({base,trace}));
     await testInfo.attach('viewer-keyboard-geometry',{body:JSON.stringify({base,trace}),contentType:'application/json'});
+  }finally{await app.cleanup();}
+});
+
+
+test('actual model picker search is an auxiliary keyboard field in its own dialog',async({page},testInfo)=>{
+  test.setTimeout(90_000);
+  const app=await seed(page,true);
+  try{
+    const model=page.getByRole('textbox',{name:'メッセージ',exact:true});
+    await model.fill('モデル選択中も保持する下書き');
+    const dock=page.locator('.chat-view .composer-dock');
+    const trigger=page.locator('.effort-trigger-btn');
+    await expect(trigger).toContainText('2.5 Pro');
+    await trigger.click();
+    const effort=page.getByRole('dialog',{name:'思考レベル'});
+    await effort.locator('.reasoning-model').click();
+    const picker=page.getByRole('dialog',{name:'詳細設定'});
+    await picker.getByRole('button',{name:/^モデル/}).click();
+    const search=picker.getByRole('combobox',{name:'検索',exact:true});
+    await expect(search).toBeVisible();
+    await focusField(search);
+    const base=await actual(dock,'.messages-scroll'),normal=page.viewportSize()!.height;
+    const mobile=await page.evaluate(()=>document.documentElement.dataset.deviceClass==='mobile-touch');
+    if(mobile){
+      const h=normal-340,top=24;
+      await checkAux(page,dock,'.messages-scroll',base,h,top,normal);
+      await fieldOnScreen(search,h,top);
+      console.log('PICKER_KEYBOARD_GEOMETRY',JSON.stringify({base,active:await actual(dock,'.messages-scroll')}));
+    }
+    await search.fill('Gemini 2.5 Flash');
+    await expect(search).toHaveValue('Gemini 2.5 Flash');
+    await picker.getByRole('listbox').getByRole('option',{name:/Gemini 2.5 Flash/}).click();
+    if(mobile)await geometry(page,null);
+    await expect(picker.getByRole('button',{name:/^モデル/})).toContainText('Gemini 2.5 Flash');
+    await picker.getByRole('button',{name:'詳細設定から戻る'}).click();
+    await page.keyboard.press('Escape');
+    await expect(effort).toHaveCount(0);
+    await expect(model).toHaveValue('モデル選択中も保持する下書き');
+    await testInfo.attach('picker-keyboard',{body:JSON.stringify({base,after:await actual(dock,'.messages-scroll')}),contentType:'application/json'});
   }finally{await app.cleanup();}
 });

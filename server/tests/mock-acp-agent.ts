@@ -234,6 +234,16 @@ const LEGACY_MOCK_MODELS = [
   { value: 'gemini-3-pro-preview', name: 'Gemini 3 Pro Preview', description: '最新プレビューモデル' },
 ] as const;
 
+// Test-only catalog with enough distinct model groups to exercise the SDK's
+// real searchable Select. The normal mock and real-v2 catalogs stay unchanged.
+const KEYBOARD_LONG_CATALOG = [
+  ...LEGACY_MOCK_MODELS,
+  ...Array.from({length:18},(_,i)=>({value:'keyboard-test-model-'+(i+1),name:'Keyboard Test Model '+(i+1),description:'Local keyboard focus fixture'})),
+];
+function legacyMockCatalog(){
+  return readMockAuth()?.label?.includes('keyboard-long-catalog') ? KEYBOARD_LONG_CATALOG : LEGACY_MOCK_MODELS;
+}
+
 function isRealV2Catalog(homeDir: string): boolean {
   return (
     process.env.MOCK_AGY_CATALOG === 'real-v2' ||
@@ -247,7 +257,7 @@ function defaultMockModelId(homeDir: string): string {
 }
 
 function buildModelsState(homeDir: string, { modelId }: SessionState) {
-  const catalog = isRealV2Catalog(homeDir) ? REAL_V2_MODELS : LEGACY_MOCK_MODELS;
+  const catalog = isRealV2Catalog(homeDir) ? REAL_V2_MODELS : legacyMockCatalog();
   return {
     currentModelId: modelId,
     availableModels: catalog.map((m) => ({
@@ -308,7 +318,7 @@ function buildConfigOptions(homeDir: string, { modelId, effortValue, mode }: Ses
       category: 'model',
       type: 'select',
       currentValue: modelId,
-      options: LEGACY_MOCK_MODELS.map((m) => ({ ...m })),
+      options: legacyMockCatalog().map((m) => ({ ...m })),
     },
     {
       id: 'reasoning_effort',
