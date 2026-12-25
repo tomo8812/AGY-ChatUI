@@ -26,6 +26,8 @@ export interface WorkspaceModuleProps {
   onOpenArtifact?:(artifact:ArtifactRecord)=>void;
   onResolveError?:(message:string)=>void;
   onImageDimensions?:(size:{width:number;height:number})=>void;
+  /** Only the ordinary content surface, never its controls, requested a tap toggle. */
+  onContentTap?:()=>void;
 }
 export interface WorkspaceModule {
   Component:ComponentType<WorkspaceModuleProps>;

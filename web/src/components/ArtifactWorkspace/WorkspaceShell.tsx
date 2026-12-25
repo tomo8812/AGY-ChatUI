@@ -418,6 +418,11 @@ function WorkspaceShellInner({
   // positional-edit capability. Never offer a draft route into another chat.
   const canRequest = canPin || Boolean(onGeneralDraft && artifact.chatId && artifact.chatId === activeChatId);
 
+  const toggleContentChrome=()=>{
+    if(mode!=='view'||!canRequest||inspector||historyOpen)return;
+    setRequestDockHidden(hidden=>!hidden);
+  };
+
   useMotionVisibility(requestDockRef,canRequest&&!inspector&&!requestDockHidden,false,undefined,undefined,false,'opaque-slide');
   // The old always-present metadata footer is gone. Only real outstanding
   // editing controls can occupy layout at the bottom of the workspace.
@@ -973,9 +978,9 @@ function WorkspaceShellInner({
               const tap=canvasTap.current;canvasTap.current=null;
               const selection=window.getSelection();
               const selectedHere=!!selection?.toString()&&[selection.anchorNode,selection.focusNode].some(node=>node&&event.currentTarget.contains(node));
-              if(!tap?.valid||event.detail===0||mode!=='view'||!canRequest||inspector||historyOpen||selectedHere)return;
+              if(!tap?.valid||event.detail===0||selectedHere)return;
               if(event.target instanceof Element&&event.target.closest('button,a,input,textarea,select,label,[role="button"],[contenteditable],.cm-editor,video,audio,.viewer-controls-top,.viewer-controls-bottom,.workspace-toolbar,.pdf-viewer-toolbar'))return;
-              setRequestDockHidden(hidden=>!hidden);
+              toggleContentChrome();
             }}>
             <WorkspaceErrorBoundary
               resetKey={revisionKey}
@@ -1002,6 +1007,7 @@ function WorkspaceShellInner({
                   }}
                   onResolveError={(msg) => setError(msg)}
                   onImageDimensions={size=>setImageDetails({key:revisionKey,...size})}
+                  onContentTap={toggleContentChrome}
                 />
               </Suspense>
             </WorkspaceErrorBoundary>

@@ -15,6 +15,7 @@ import { buildArtifactContentUrl, buildArtifactSandboxUrl } from '../../../utils
 import { useRevisionResource } from '../useRevisionResource';
 import type { WorkspaceModuleProps } from '../types';
 import { SourceEditor, type SourceEditorHandle } from '../../shared-ui/editor/SourceEditor';
+import {HTML_SANDBOX_CONTENT_TAP} from '../../../../../shared/html-sandbox-bridge';
 
 type ViewportPreset = 'full' | 'desktop' | 'mobile';
 
@@ -28,6 +29,7 @@ export function HtmlModule({
   onTarget,
   beginTargetSelection,
   jumpTarget,
+  onContentTap,
 }: WorkspaceModuleProps) {
   const resource = useRevisionResource(artifact, 'html-source', async (signal) => {
     const response = await fetch(buildArtifactContentUrl(artifact), { credentials: 'include', signal });
@@ -39,6 +41,8 @@ export function HtmlModule({
   const [viewport, setViewport] = useState<ViewportPreset>('full');
   const editorRef = useRef<SourceEditorHandle | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const contentTap=useRef({mode,onContentTap});contentTap.current={mode,onContentTap};
+  const lastContentTap=useRef(-Infinity);
   const scrollStateRef = useRef<{ artifactId: string; scrollX: number; scrollY: number }>({
     artifactId: artifact.id,
     scrollX: 0,
@@ -54,7 +58,17 @@ export function HtmlModule({
       const win = iframeRef.current?.contentWindow;
       if (!win || event.source !== win || !event.data || typeof event.data !== 'object') return;
       const msg = event.data as { type?: string; scrollX?: unknown; scrollY?: unknown };
-      if (msg.type === 'agy-sandbox-scroll') {
+      if(msg.type===HTML_SANDBOX_CONTENT_TAP){
+        // This frame is untrusted and has an opaque origin. Accept only
+        // the current frame's narrow chrome hint, not an arbitrary command.
+        // Real input activation propagates from a frame to its ancestor.
+        if(event.origin!=='null'||Object.keys(event.data).length!==1||contentTap.current.mode!=='view'||
+          document.hidden||navigator.userActivation?.isActive===false)return;
+        const now=performance.now();
+        if(now-lastContentTap.current<120)return;
+        lastContentTap.current=now;
+        contentTap.current.onContentTap?.();
+      } else if (msg.type === 'agy-sandbox-scroll') {
         const scrollX = typeof msg.scrollX === 'number' && Number.isFinite(msg.scrollX) ? msg.scrollX : 0;
         const scrollY = typeof msg.scrollY === 'number' && Number.isFinite(msg.scrollY) ? msg.scrollY : 0;
         scrollStateRef.current = { artifactId: artifact.id, scrollX, scrollY };
@@ -238,6 +252,7 @@ export function HtmlModule({
       {isSandboxView ? (
         <iframe
           ref={iframeRef}
+          key={sandboxUrl}
           sandbox="allow-scripts"
           src={sandboxUrl}
           title={artifact.filename}

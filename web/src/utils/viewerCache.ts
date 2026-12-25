@@ -1,3 +1,4 @@
+import {HTML_SANDBOX_BRIDGE_VERSION} from '../../../shared/html-sandbox-bridge';
 import { api } from '../api/client';
 import type {
   ArtifactRecord,
@@ -302,8 +303,9 @@ export function buildArtifactContentUrl(
 }
 
 export function buildArtifactSandboxUrl(artifact: ArtifactContentVersion): string {
-  const suffix = versionQuery(artifact, true).toString();
-  return `/api/files/${artifact.id}/sandbox${suffix ? `?${suffix}` : ''}`;
+  const query = versionQuery(artifact, true);
+  query.set('bridge',String(HTML_SANDBOX_BRIDGE_VERSION));
+  return `/api/files/${artifact.id}/sandbox?${query}`;
 }
 
 export function normalizeClientLinkReference(rawReference: string): string | null {
