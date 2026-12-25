@@ -1,6 +1,7 @@
 import {expect,it,vi} from 'vitest';
 import {createTestServer,registerAndSeedAgy} from './helpers/test-harness.js';
 import fs from 'node:fs';
+import {AppDatabase} from '../src/db/database.js';
 
 for(const action of ['replace','shutdown'] as const){
   it(`a detached verifying OAuth flow cannot write profile or emit progress after ${action}`,async()=>{
@@ -66,3 +67,44 @@ for(const action of ['replace','shutdown'] as const){
     }
   });
 }
+
+it('stops admitting OAuth flows before a single shutdown, including an HTTP start already awaiting ACP',async()=>{
+  // Use the normal HTTP graceful-close policy so the previously admitted
+  // request can return its shutdown error, rather than a forced test socket close.
+  const app=await createTestServer({installDocRuntime:'off',nodeEnv:'development'});
+  const {client,userId}=await registerAndSeedAgy(app,'auth_shutdown_admission');
+  const initial=app.ctx.db.getAgyProfile(userId)!;
+  let release!:()=>void,entered!:()=>void;
+  const hold=new Promise<void>(resolve=>{release=resolve;});
+  const began=new Promise<void>(resolve=>{entered=resolve;});
+  const stopOriginal=app.ctx.acp.stopAllForUser.bind(app.ctx.acp);
+  const stop=vi.spyOn(app.ctx.acp,'stopAllForUser').mockImplementationOnce(async(...args)=>{
+    await stopOriginal(...args);
+    entered();
+    await hold;
+  });
+  const authShutdown=vi.spyOn(app.ctx.agyAuth,'shutdown');
+  let request:ReturnType<typeof client.request>|undefined;
+  try{
+    request=client.request('POST','/api/agy/login/start',{accountLabel:'late@example.test'},{headers:{Connection:'close'}});
+    await began;
+    expect(app.ctx.agyAuth.getFlowState(userId).status).toBe('idle');
+    const stopping=app.ctx.shutdown();
+    expect(app.ctx.shutdown()).toBe(stopping);
+    release();
+    const response=await request;
+    expect(response.status).toBe(503);
+    expect(response.data).toMatchObject({code:'SERVER_SHUTTING_DOWN'});
+    await stopping;
+    expect(authShutdown).toHaveBeenCalledTimes(1);
+    expect(app.ctx.agyAuth.getFlowState(userId).status).toBe('idle');
+    await expect(app.ctx.agyAuth.startCodePasteLogin(userId)).rejects.toMatchObject({code:'SERVER_SHUTTING_DOWN',statusCode:503});
+    const db=new AppDatabase(app.ctx.config.dbPath);
+    try{expect(db.getAgyProfile(userId)).toEqual(initial);}finally{db.close();}
+  }finally{
+    release();
+    await request?.catch(()=>{});
+    await app.cleanup();
+    stop.mockRestore();authShutdown.mockRestore();
+  }
+});

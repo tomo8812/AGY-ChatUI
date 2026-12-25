@@ -1,6 +1,6 @@
 # Artifact Platform 機能棚卸し・適合性マトリクス（PR 4 最終確定版）
 
-本書は設計書 §11.1 の要件トレーサビリティ台帳（最終確定版）。PR 1・PR 2・PR 3A・PR 3B の実装・検証履歴および PR 4 の旧実装撤去・最終アーキテクチャ/E2E/低リソース性能/セキュリティ監査結果を収録する。
+本書は設計書 §11.1 の要件トレーサビリティ台帳（最終確定版）。PR 1・PR 2・PR 3A・PR 3B の実装・検証履歴および PR 4 の旧実装撤去・最終アーキテクチャ/E2E/低リソース性能/セキュリティ監査結果を収録する。 当時のビューアー操作や検証の記述は履歴であり、現在の通常閲覧 UI は末尾の「通常閲覧ビューアーの簡素化（2026-12-25）」を参照する。
 
 ## 1. スコープおよびステータス定義
 
@@ -764,6 +764,8 @@ PR #40 途上コミット `449d652add3b353e0b8d2035ced04121f34fc83b` を起点�
 | **既存機能回帰（認証/RBAC/ACP/MCP/同期/ズーム）**<br>(`auth-and-rbac.test.ts`, `acp-transparency.test.ts`, `mcp-management.test.ts`, `concurrency-and-sync.test.ts`, `pdf-zoom-invariants.spec.ts`, `ui-layout-and-zoom.spec.ts`) | `L1`, `L2`, `L4` | 認証境界（誤パスワード `401`・ログアウト失効 `401`・非管理者 `403`・CSRF `403`・PTY ログイン）、ACP 透過性・`--disable-telemetry`、MCP 権限・OAuth、WebSocket 順序保証、PDF ズーム構造不変条件（ジェスチャ中再描画 `0`・確定後可視頁限定描画・焦点精度）合格 | `L1`/`L2`: **`VERIFIED (REAL RUNTIME)`**（ACP 経路は Mock）<br>`L4`: **`VERIFIED (MOCK / EMULATION)`** |
 | **残存 `UNVERIFIED` 項目（未実施理由を明示）** | `L3`, `L5` | (1) **`L5` 実 `agy acp` バイナリ結合**（`ARCH-15`, `PIN-05`, `ACP-02`, `MCP-01`〜`16`, `PERF-01` 実 `agy` 稼働・Linux 隔離環境での内蔵 Global Rules 自動読込および宣言型 `<ui:...>` 自発生成の実機確認）：開発・CI 環境に `agy` CLI バイナリが存在しないため未実施（`AGY_REAL_TEST=1 node scripts/verify-real-agy-artifact-mcp.mjs` で再現可能）。<br>(2) **`L5` 物理 iPhone（iOS Safari/PWA）実機・人手 UX レビュー**（`UX-01`, `UX-02`, `UX-09`）：物理端末不在のため未実施（§17.4 チェックリスト提供）。<br>(3) **`L5` 実 Microsoft Office デスクトップ再開封**（`FUNC-01`〜`03`）：デスクトップ Office 不在のため未実施。<br>(4) **`L3` 厳格 `bwrap` PID 名前空間掃討＋`--unshare-net`＋Full Runtime 結合（`PERF-02`, `SEC-04`）**: `bwrap` 非搭載環境および GitHub Actions Ubuntu ランナーの AppArmor/userns 制約下では strict `bwrap` 分岐は未実行（`bwrap` 有効な Linux 実ホストで `npm --workspace=server test -- tests/resource-governance-and-bounds.test.ts` および `AGY_REQUIRE_STRICT_ARTIFACT_RUNTIME=1` により検証可能）。 | **`UNVERIFIED`**（`FAILED` 項目は **0 件**） |
 
-### PDF ビューアーのナビゲーション簡素化（2026-12-25）
+### 通常閲覧ビューアーの簡素化（2026-12-25）
 
-現在の PDF ナビゲーションはページ番号指定と近傍の縮小サムネイルによるページ移動に限定する。上記履歴に記載した専用の全文検索・目次・本文表示パネルと、その表示状態の保存は廃止した。PDF 本体の文字選択、コピー、描画、ピン／領域指定およびサーバー側の編集・抽出機能は維持する。ナビゲーションの開閉による自動フィットの再計算中は、現在のページとページ内閲覧位置を保持する。
+現在の通常閲覧では、共通ヘッダー・閲覧本体・共通依頼入力欄を使用する。PDF は連続ページを直接スクロール／ピンチで閲覧する。ページ番号入力、ページ移動ボタン、近傍サムネイル、ナビゲーションパネル、全文検索、目次、本文表示パネルおよびそれらの開閉・表示状態保存は廃止した。通常閲覧の DOCX、PPTX、XLSX、ソース等も形式固有のナビゲーション・検索・ズーム操作ボタンは表示しない。位置指定・直接編集に必要な操作は該当モードに限って表示する。PDF 本体の文字選択・コピー・描画、ピン／領域指定、サーバー側の編集・抽出機能および保存済み依頼の対象への移動は維持する。PPTX／XLSX の通常閲覧と位置指定の切替では、現在のスライド／シート・閲覧位置を共有する。
+
+現在の通常閲覧 UI の回帰は `e2e/acceptance-artifact-workspace.spec.ts`（専用ナビゲーション・検索・フィットボタンが存在しないこと、共通入力欄の動作）と `e2e/acceptance-viewer-navigation-state.spec.ts`（スライド／シート・位置指定・対象移動の状態保持）を参照する。上記履歴の旧パネルの検索・ナビゲーション検証は現行 UI の機能を意味しない。

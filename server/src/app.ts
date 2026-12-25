@@ -342,7 +342,6 @@ export async function createApp(configOverrides: Partial<AppConfig> = {}): Promi
       }
       const schedulerResult = await Promise.allSettled([scheduler.drain()]);
       await acp.drainWorkspaceWork();
-      await agyAuth.shutdown();
       await mcpService.shutdown();
       await pushService.drain();
       db.close();
