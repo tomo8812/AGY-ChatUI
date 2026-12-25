@@ -126,7 +126,7 @@
   background-color: var(--accent-hover);
 }
 
-:root :is(.icon-btn,.icon-btn-sm,.circle-icon-btn,.btn,.chip-btn,.chat-item-main,.send-btn,.stop-btn,.md-link,.md-inline-img.clickable,.sidebar-new-chat-pill):not(.chat-action):focus-visible {
+:root :is(.icon-btn,.icon-btn-sm,.circle-icon-btn,.btn,.chip-btn,.chat-item-main,.send-btn,.stop-btn,.md-link,.code-tool,.md-inline-img.clickable,.sidebar-new-chat-pill):not(.chat-action):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -227,7 +227,7 @@
 }
 
 @media (forced-colors: active) {
-  :root :is(.icon-btn,.icon-btn-sm,.circle-icon-btn,.btn,.chip-btn,.chat-item-main,.send-btn,.stop-btn,.md-link,.md-inline-img.clickable,.sidebar-new-chat-pill):not(.chat-action):focus-visible,
+  :root :is(.icon-btn,.icon-btn-sm,.circle-icon-btn,.btn,.chip-btn,.chat-item-main,.send-btn,.stop-btn,.md-link,.code-tool,.md-inline-img.clickable,.sidebar-new-chat-pill):not(.chat-action):focus-visible,
   :root .rich-document :is(button,input,select,textarea,summary,[tabindex]):focus-visible {
     outline-color: Highlight;
   }

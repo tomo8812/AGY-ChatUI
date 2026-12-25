@@ -30,6 +30,12 @@ test('Markdown code keeps a compact header and direct wrap/copy actions', async 
       await expect(block.locator('.code-card-actions button').first()).toHaveAttribute('aria-label','折り返し');
       await expect(block.locator('.code-card-actions button').last()).toHaveAttribute('aria-label','コピー');
       await expect(block).not.toContainText('not a displayed title');
+      const controls = block.locator('.code-card-actions button');
+      await expect(controls.locator('span')).toHaveCount(0);
+      for (const button of await controls.all()) {
+        const paint = await button.evaluate(el => ({border:getComputedStyle(el).borderWidth,before:getComputedStyle(el,'::before').content,after:getComputedStyle(el,'::after').content}));
+        expect(paint).toEqual({border:'0px',before:'none',after:'none'});
+      }
     }
     const card=cards.first();
     const head = card.locator('.code-card-head');

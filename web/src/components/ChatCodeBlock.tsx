@@ -3,7 +3,6 @@ import hljs from 'highlight.js';
 import {codeHighlightCache,fastTextHash} from '../utils/viewerCache';
 import {useClipboardFeedback} from '../hooks/useClipboardFeedback';
 import {CheckIcon,CopyIcon,WrapTextIcon} from './Icons';
-import {ShellButton} from './mobile/MobileShell';
 
 interface CodeBlockProps extends Omit<React.HTMLAttributes<HTMLDivElement>,'onCopy'|'children'>{
   language:string;
@@ -52,10 +51,10 @@ export const CodeBlock=React.memo(function CodeBlock({
     <div className="code-card-head">
       <span className="code-card-language">{(language&&hljs.getLanguage(language)?.name)||'text'}</span>
       <div className="code-card-actions" role="group" aria-label="コードの操作">
-        <ShellButton type="button" className="code-tool" aria-label="折り返し" aria-pressed={wrapped}
-          title={wrapped?'折り返しを解除':'折り返し'} onClick={()=>setWrapped(v=>!v)}><WrapTextIcon size={18}/></ShellButton>
-        {copyable&&<ShellButton type="button" className="code-tool" aria-label={copied?'コピー済':'コピー'}
-          title={copied?'コピー済':'コピー'} onClick={handleCopy}>{copied?<CheckIcon size={18}/>:<CopyIcon size={18}/>}</ShellButton>}
+        <button type="button" className="code-tool" aria-label="折り返し" aria-pressed={wrapped}
+          title={wrapped?'折り返しを解除':'折り返し'} onClick={()=>setWrapped(v=>!v)}><WrapTextIcon size={18}/></button>
+        {copyable&&<button type="button" className="code-tool" aria-label={copied?'コピー済':'コピー'}
+          title={copied?'コピー済':'コピー'} onClick={handleCopy}>{copied?<CheckIcon size={18}/>:<CopyIcon size={18}/>}</button>}
       </div>
     </div>
     {copyFailed&&<div role="alert" className="muted-xs">クリップボードにコピーできませんでした。ブラウザの許可を確認するか、画面の本文を選択してコピーしてください。</div>}
