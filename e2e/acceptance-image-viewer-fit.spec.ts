@@ -225,15 +225,31 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
         await touchSequence(surface,[{type:'touchstart',halfSpan:80},{type:'touchmove',halfSpan:40}]);
         await expect(viewer).toHaveAttribute('data-viewer-motion','dragging');
         await expect.poll(()=>panel.evaluate(el=>el.getAnimations().some(a=>a.playState==='paused'))).toBe(true);
-        const exitFrames=await surface.evaluate(target=>new Promise<number[]>(resolve=>{
+        const exit=await surface.evaluate(target=>new Promise<{disconnected:boolean;frames:Array<{elapsed:number;opacity:number;width:number;height:number}>}>(resolve=>{
           const dialog=target.closest('dialog')!,card=dialog.querySelector<HTMLElement>(':scope > .modal-card')!;
-          const values=[Number(getComputedStyle(card).opacity)];
-          const release=new Event('touchend',{bubbles:true,cancelable:true});Object.defineProperty(release,'touches',{value:[]});target.dispatchEvent(release);
           const started=performance.now();
-          const loop=()=>{if(!dialog.isConnected||performance.now()-started>2000){resolve(values);return}values.push(Number(getComputedStyle(card).opacity));requestAnimationFrame(loop);};requestAnimationFrame(loop);
+          const sample=(elapsed:number)=>{const r=card.getBoundingClientRect();return {elapsed,opacity:Number(getComputedStyle(card).opacity),width:r.width,height:r.height};};
+          const frames=[sample(0)];
+          const release=new Event('touchend',{bubbles:true,cancelable:true});Object.defineProperty(release,'touches',{value:[]});target.dispatchEvent(release);
+          const loop=()=>{
+            const elapsed=performance.now()-started;
+            if(!dialog.isConnected||elapsed>8000){resolve({disconnected:!dialog.isConnected,frames});return;}
+            frames.push(sample(elapsed));
+            requestAnimationFrame(loop);
+          };
+          requestAnimationFrame(loop);
         }));
-        expect(exitFrames.some(v=>v<.9&&v>.05),JSON.stringify(exitFrames)).toBe(true);
-        expect(exitFrames.at(-1)!).toBeLessThan(.15);
+        // A loaded WPE renderer can pause between real frames for >2s.
+        // Do not mistake an observation deadline for the animation terminal
+        // state: require actual disconnect as well as the final painted pose.
+        expect(exit.disconnected,JSON.stringify(exit.frames)).toBe(true);
+        const exitFrames=exit.frames.map(f=>f.opacity);
+        expect(exitFrames.some(v=>v<.9&&v>.05),JSON.stringify(exit.frames)).toBe(true);
+        expect(exitFrames.at(-1)!,JSON.stringify(exit.frames)).toBeLessThan(.15);
+        for(let i=1;i<exit.frames.length;i++){
+          expect(exit.frames[i].opacity).toBeLessThanOrEqual(exit.frames[i-1].opacity+.001);
+          expect(exit.frames[i].width).toBeLessThanOrEqual(exit.frames[i-1].width+1);
+        }
         await expect(viewer).toHaveCount(0);
         await page.locator('.workspace-file-link').filter({hasText:f.name}).click();
         await expect(image).toBeVisible();
