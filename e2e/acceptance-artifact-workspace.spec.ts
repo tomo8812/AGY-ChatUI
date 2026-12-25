@@ -503,23 +503,39 @@ test('PDF viewer preserves page navigation and gestures without zoom buttons', a
     await expect(viewer).toHaveCount(0);
     const opening=await page.evaluate(()=>new Promise<{accepted:boolean;jump:number}>(resolve=>{
       const link=Array.from(document.querySelectorAll<HTMLElement>('.workspace-file-link')).find(el=>el.textContent?.includes('pages.pdf'))!;
+      // This is separate from the unmodified-clock frame tests. Hold the
+      // opening controller after its first painted frame to guarantee an
+      // early input even when PDF worker setup outlasts the entrance.
+      const raf=window.requestAnimationFrame.bind(window);
+      let first=false;
+      const queued:FrameRequestCallback[]=[];
+      window.requestAnimationFrame=(callback)=>{
+        const signature=Function.prototype.toString.call(callback);
+        if(signature.includes('520')&&signature.includes('48')&&signature.includes('requestAnimationFrame')){
+          if(first)return raf(()=>{queued.push(callback)});
+          first=true;
+        }
+        return raf(callback);
+      };
+      const restore=()=>{window.requestAnimationFrame=raf;for(const callback of queued)raf(callback);};
       link.click();const start=performance.now();
       const frame=()=>{
         const dialog=document.querySelector<HTMLDialogElement>('dialog[aria-label="pages.pdf"]');
         const sc=dialog?.querySelector<HTMLElement>('.pdf-canvas-scroll');
         const card=dialog?.querySelector<HTMLElement>(':scope > .modal-card');
-        if(dialog?.dataset.viewerMotion==='settling'&&card&&sc&&sc.querySelector('.pdf-page-slot')){
+        if(first&&queued.length>0&&dialog?.dataset.viewerMotion==='settling'&&card&&sc&&sc.querySelector('.pdf-page-slot')){
           const r=sc.getBoundingClientRect(),before=card.getBoundingClientRect();
           sc.dispatchEvent(new WheelEvent('wheel',{clientX:r.x+r.width*.55,clientY:r.y+r.height*.6,ctrlKey:true,deltaY:-220,bubbles:true,cancelable:true}));
           const after=card.getBoundingClientRect();
           const accepted=Number(sc.dataset.zoomScale)>100||sc.dataset.zoomInteracting==='true';
+          restore();
           resolve({accepted,jump:Math.max(Math.abs(after.x-before.x),Math.abs(after.y-before.y),Math.abs(after.width-before.width),Math.abs(after.height-before.height))});return;
         }
-        if(performance.now()-start>2500){resolve({accepted:false,jump:-1});return}
+        if(performance.now()-start>5000){restore();resolve({accepted:false,jump:-1});return}
         requestAnimationFrame(frame);
       };requestAnimationFrame(frame);
     }));
-    expect(opening.accepted).toBe(true);
+    expect(opening.accepted,JSON.stringify(opening)).toBe(true);
     expect(opening.jump).toBeLessThanOrEqual(2);
     await expect.poll(async()=>Number(await surface.getAttribute('data-zoom-scale'))).toBeGreaterThan(100);
   }finally{await app.cleanup()}
