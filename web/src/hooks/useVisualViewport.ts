@@ -1,28 +1,9 @@
 import { useEffect } from 'react';
 import { MODEL_COMPOSER_VIEWPORT_EVENT } from '../utils/composerSizing';
+import {deepActiveElement,focusedTextInput} from '../utils/focusedTextInput';
 
 const KEYBOARD_HEIGHT_THRESHOLD = 120;
-const NON_TEXT_INPUTS = new Set([
-  'button', 'checkbox', 'color', 'date', 'datetime-local', 'file', 'hidden',
-  'image', 'month', 'radio', 'range', 'reset', 'submit', 'time', 'week',
-]);
-
 type KeyboardOwner = 'model' | 'auxiliary';
-
-function deepActiveElement(): Element | null {
-  let element = document.activeElement;
-  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
-  return element;
-}
-
-function focusedTextInput(element = deepActiveElement()): HTMLElement | null {
-  if (!(element instanceof HTMLElement)) return null;
-  if (element instanceof HTMLTextAreaElement) return element.readOnly || element.disabled ? null : element;
-  if (element instanceof HTMLInputElement) {
-    return !element.readOnly && !element.disabled && !NON_TEXT_INPUTS.has(element.type) ? element : null;
-  }
-  return element.isContentEditable ? element : null;
-}
 
 function inlineAnswerScrollHost(input: HTMLElement | null): HTMLElement | null {
   if (!input || input.hasAttribute('data-model-composer-input')) return null;

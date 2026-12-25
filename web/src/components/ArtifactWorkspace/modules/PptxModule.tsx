@@ -154,7 +154,7 @@ function SlideThumbnailRail({artifact,slides,activeSlideId,activeIndex,onSelect}
 export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDraft,onTarget,beginTargetSelection,target,jumpTarget}:WorkspaceModuleProps){
   const [slideId,setSlideId]=useState('');
   const pageLocation=useRef<PageViewportLocation|null>(null);
-  const [pdfJump,setPdfJump]=useState<{pageIndex:number}>();
+  const [pdfJump,setPdfJump]=useState<{supersedes:WorkspaceModuleProps['jumpTarget'];coords?:{pageIndex:number}}>();
   const [selected,setSelected]=useState('');
   const [baseShape,setBaseShape]=useState('');
   const [canvasText,setCanvasText]=useState(false);
@@ -389,13 +389,13 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   }
   const choose=(id:string)=>{setSelected(id);setCanvasText(false);setDrag(null);setResize(null);resizePointer.current=null};
   React.useLayoutEffect(()=>{
-    if(!jumpTarget)return;
+    if(!jumpTarget||pdfJump?.supersedes===jumpTarget)return;
     const selectedSlide=savedSlides.find(item=>item.id===String(jumpTarget.selector.slideId));
     if(!selectedSlide)return;
     if(jumpTarget.selector.kind==='pptx_element'&&typeof jumpTarget.coords?.shapeId!=='number')return;
     const selectedShape=typeof jumpTarget.coords?.shapeId==='number'?String(jumpTarget.coords.shapeId):'';
     setSlideId(selectedSlide.id);setBaseShape(selectedShape);choose(selectedShape);
-  },[jumpTarget,structure.ready]);
+  },[jumpTarget,structure.ready,pdfJump]);
   async function pin(
     targetSlide: Slide,
     shapeId?: string,
@@ -615,7 +615,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           >
             <label>
               スライド{' '}
-              <V87ChatKit.Choice aria-label="対象スライド" value={slide?.id ?? ''} onChange={(event) => { setSlideId(event.target.value); setBaseShape(''); const pageIndex=slides.findIndex(item=>item.id===event.target.value);if(pageIndex>=0)setPdfJump({pageIndex}); }}>
+              <V87ChatKit.Choice aria-label="対象スライド" value={slide?.id ?? ''} onChange={(event) => { setSlideId(event.target.value); setBaseShape(''); const pageIndex=slides.findIndex(item=>item.id===event.target.value);if(pageIndex>=0)setPdfJump({supersedes:jumpTarget,coords:{pageIndex}}); }}>
                 {slides.map((item, i) => <option key={item.id} value={item.id}>{i + 1}</option>)}
               </V87ChatKit.Choice>
             </label>
@@ -647,11 +647,11 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           />
         )}
         <PdfCanvasViewer
-          jumpLocation={jumpTarget?.coords??pdfJump}
+          jumpLocation={pdfJump&&pdfJump.supersedes===jumpTarget?pdfJump.coords:jumpTarget?.coords}
           onActivePageChange={pageIndex=>{
             const active=slides[pageIndex];
             if(active&&active.id!==slideId){setSlideId(active.id);setBaseShape('');}
-            if(pdfJump&&pdfJump.pageIndex!==pageIndex)setPdfJump(undefined);
+            if(pdfJump?.coords&&pdfJump.supersedes===jumpTarget&&pdfJump.coords.pageIndex!==pageIndex)setPdfJump({supersedes:jumpTarget});
           }}
           selectedLocation={mode === 'pin' ? target?.contentCoords : undefined}
           documentKey={artifact.id}

@@ -2,7 +2,7 @@ import {expect,test,type Locator,type Page} from '@playwright/test';
 import JSZip from 'jszip';
 import {mockArtifactBytes} from '../server/tests/mock-artifact-fixtures.js';
 import {createTestServer,registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
-import {buildSyntheticPng} from './fixtures/syntheticAssets.js';
+import {buildSyntheticPdf,buildSyntheticPng} from './fixtures/syntheticAssets.js';
 
 async function cloneWorkbook(){
   const zip=await JSZip.loadAsync(mockArtifactBytes('xlsx'));
@@ -164,5 +164,69 @@ test('continuous PPTX and virtual workbook pages share their active location wit
     await expect(deck.locator('.workspace-slide-counter')).toHaveText('4 / 4');
     await deck.getByRole('button',{name:'指定を終了',exact:true}).click();
     await expect(slides.nth(3).getByRole('img',{name:'スライド 4'})).toBeInViewport();
+  }finally{await page.close();await app.cleanup();}
+});
+
+test('a saved slide request jumps from ordinary view and a newer PDF slide choice wins',async({page})=>{
+  test.setTimeout(120_000);
+  const app=await createTestServer({installDocRuntime:'off'});
+  try{
+    const username='viewer_converted_jump',{client,userId}=await registerAndSeedAgy(app,username);
+    const chat=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'Converted slide jump'});
+    const chatId=chat.data.chat.id,name='converted-state.pptx';
+    const {artifact}=await app.ctx.artifactService.createArtifact({userId,chatId,scopeKind:'chat',relPath:name,content:await clonePresentation(),actorKind:'ai'});
+    const now=Date.now();
+    app.ctx.db.createMessage({id:'converted-slide-answer',chatId,userId,clientMessageId:null,role:'assistant',contentText:`[${name}](${name})`,
+      thoughtsText:'',toolCalls:[],attachments:[],artifactIds:[artifact.id],status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now});
+    // Only the missing PDF conversion worker is modeled. The real server
+    // parses all four slide IDs and resolves the actual saved edit request.
+    await page.route('**/api/files/'+artifact.id+'/capabilities',async route=>{
+      const response=await route.fetch(),json=await response.json();
+      const render=json.operations.find((op:{operation:string})=>op.operation==='render_png');
+      render.availability='unavailable';
+      await route.fulfill({response,json});
+    });
+    const pdf=buildSyntheticPdf(Array.from({length:4},()=>({width:600,height:800})));
+    await page.route('**/api/files/'+artifact.id+'/content?**',route=>{
+      const query=new URL(route.request().url()).searchParams;
+      if(query.get('converted')==='pdf')return route.fulfill({status:200,contentType:'application/pdf',body:pdf});
+      return route.continue();
+    });
+    await page.goto(app.baseUrl+'/?chatId='+chatId);
+    await page.getByLabel('ユーザー名').fill(username);
+    await page.getByLabel('パスワード').fill('password123');
+    await page.getByRole('button',{name:'ログイン',exact:true}).click();
+    const viewer=await openViewer(page,name),pages=viewer.locator('.pdf-page-slot');
+    await expect(pages).toHaveCount(4);
+    await viewer.getByRole('button',{name:'位置指定',exact:true}).click();
+    const mode=viewer.getByRole('combobox',{name:'PPTX の選択方法',exact:true});
+    await mode.selectOption('slide');
+    const slideChoice=viewer.locator('.workspace-pptx-target-bar .chat-choice').first().getByRole('button');
+    const selectSlide=async(index:string)=>{
+      await slideChoice.click();
+      await page.getByRole('option',{name:index,exact:true}).click();
+      await expect(slideChoice).toHaveText(index);
+      await expect(pages.nth(Number(index)-1)).toBeInViewport({ratio:.35});
+    };
+    await selectSlide('2');
+    const whole=viewer.getByRole('button',{name:'スライド全体を対象にする',exact:true});
+    await expect(whole).toBeEnabled({timeout:30000});
+    await whole.click();
+    await expect(viewer.locator('.workspace-selection')).toContainText('スライド 2');
+    await viewer.getByRole('textbox',{name:'依頼内容',exact:true}).fill('スライド2の内容を確認する');
+    await viewer.getByRole('button',{name:'依頼を追加',exact:true}).click();
+    await expect(viewer.getByText('スライド2の内容を確認する',{exact:true})).toBeVisible();
+    await viewer.getByRole('button',{name:'指定を終了',exact:true}).click();
+    await expect(viewer.getByRole('button',{name:'位置指定',exact:true})).toBeVisible();
+    await revealPage(pages.first());
+    const jump=viewer.getByRole('button',{name:'対象へ移動',exact:true});
+    const resolution=page.waitForResponse(response=>response.request().method()==='GET'&&/\/edit-requests\/[^/?]+$/.test(new URL(response.url()).pathname));
+    await jump.click();
+    expect((await resolution).ok()).toBe(true);
+    await expect(viewer.getByRole('button',{name:'指定を終了',exact:true})).toBeVisible();
+    await expect(slideChoice).toHaveText('2');
+    await expect(pages.nth(1)).toBeInViewport({ratio:.35});
+    await selectSlide('4');
+    await expect(pages.nth(1)).not.toBeInViewport();
   }finally{await page.close();await app.cleanup();}
 });

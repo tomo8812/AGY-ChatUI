@@ -93,7 +93,7 @@ test('mobile history swipe opens and closes without stealing other gestures', as
     expect(created.status).toBe(201);
     const chatId=created.data.chat.id,now=Date.now();
     server.ctx.db.createMessage({
-      id:'swipe-answer',chatId,userId,clientMessageId:null,role:'assistant',contentText:'Swipe transcript\n\n<col><text>Static answer content</text><html-view html="&lt;label&gt;&lt;input type=&quot;checkbox&quot; aria-label=&quot;Local checkbox&quot;&gt;Local checkbox&lt;/label&gt;"/><define name="$n" value="3"/><slider :value="$n" min="0" max="10" step="1" label="Level"/></col>\n\n```text\n'+ 'long horizontal code '.repeat(30)+'\n```',
+      id:'swipe-answer',chatId,userId,clientMessageId:null,role:'assistant',contentText:'Swipe transcript\n\n<col><text>Static answer content</text><html-view html="&lt;label&gt;&lt;input type=&quot;checkbox&quot; aria-label=&quot;Local checkbox&quot;&gt;Local checkbox&lt;/label&gt;&lt;input type=&quot;text&quot; readonly aria-label=&quot;Readonly text&quot; value=&quot;locked&quot;&gt;&lt;textarea readonly aria-label=&quot;Readonly textarea&quot;&gt;locked&lt;/textarea&gt;&lt;input type=&quot;date&quot; aria-label=&quot;Local date&quot;&gt;&lt;input type=&quot;time&quot; aria-label=&quot;Local time&quot;&gt;"/><define name="$n" value="3"/><slider :value="$n" min="0" max="10" step="1" label="Level"/></col>\n\n```text\n'+ 'long horizontal code '.repeat(30)+'\n```',
       thoughtsText:'',toolCalls:[],attachments:[],artifactIds:[],status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now,
     });
     await page.goto(server.baseUrl+'/?chatId='+chatId);
@@ -167,12 +167,14 @@ test('mobile history swipe opens and closes without stealing other gestures', as
     await settled(true);await closeFrom(230,90);
     // A native checkbox may retain focus after a tap without opening a
     // keyboard; this must not disable a later swipe in ordinary content.
-    const check=page.getByRole('checkbox',{name:'Local checkbox',exact:true});
-    await expect(check).toBeVisible();
-    await check.focus();
-    await expect(check).toBeFocused();
-    await openFrom(150,280);
-    await closeFrom(230,90);
+    for(const name of ['Local checkbox','Readonly text','Readonly textarea','Local date','Local time']){
+      const field=page.getByLabel(name,{exact:true});
+      await expect(field).toBeVisible();
+      await field.focus();
+      await expect(field).toBeFocused();
+      await openFrom(150,280);
+      await closeFrom(230,90);
+    }
     for(const width of [320,390,430]){
       await page.setViewportSize({width,height:844});
       await expect.poll(()=>page.evaluate(()=>innerWidth)).toBe(width);

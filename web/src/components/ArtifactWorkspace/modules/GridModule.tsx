@@ -859,5 +859,5 @@ function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet;navigation:Wo
     </div>}
   </>;
   if(props.fixedSheet)return content;
-  return <UnifiedViewerZoomShell resetKey={artifact.id+':grid'} controlsTop={mode==='view'?undefined:<>{toolbar}{filters}</>} controlsBottom={mode==='view'?undefined:tabs}>{content}</UnifiedViewerZoomShell>;
+  return <UnifiedViewerZoomShell resetKey={artifact.id+':grid'} controlsTop={mode==='view'?undefined:<>{toolbar}{filters}{tabs}</>}>{content}</UnifiedViewerZoomShell>;
 }

@@ -1,5 +1,6 @@
 import {useLayoutEffect,useRef,type RefObject} from 'react';
 import {flushSync} from 'react-dom';
+import {focusedTextInput} from '../utils/focusedTextInput';
 
 const OS_EDGE=24;
 const HORIZONTAL_RATIO=1.6;
@@ -69,14 +70,8 @@ export function useSidebarSwipe(mobile:boolean,open:boolean,scope:string,refs:Dr
     };
     const opacity=()=>Number(getComputedStyle(backdrop).opacity);
     const hiddenOffset=(w:number)=>-w*1.02;
-    const textEntryFocused=()=>{
-      const element=document.activeElement;
-      if(element instanceof HTMLInputElement)
-        return !['checkbox','radio','range','color','file','button','submit','reset','image','hidden'].includes(element.type);
-      return element?.matches('textarea, [contenteditable]:not([contenteditable="false"])');
-    };
     const unavailable=()=> (window.visualViewport?.scale??1)!==1
-      || textEntryFocused()
+      || Boolean(focusedTextInput())
       || document.getSelection()?.isCollapsed===false || hasBlockingOverlay();
     const setPhase=(phase:'dragging'|'settling')=>{
       drawer.dataset.sidebarSwipe=phase;

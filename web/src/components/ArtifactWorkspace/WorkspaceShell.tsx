@@ -142,10 +142,14 @@ function WorkspaceShellInner({
   const isProjectWorkingCopy = Boolean(artifact.chatId && artifact.sourceArtifactId);
 
   const targetGeneration = useRef(0);
+  const pendingModeJump=useRef<{revisionKey:string;target:WorkspaceJump}|null>(null);
+  const latestRevisionKey=useRef(revisionKey);latestRevisionKey.current=revisionKey;
   useLayoutEffect(() => {
     targetGeneration.current++;
     setTarget(null);
-    setJumpTarget(null);
+    const pending=pendingModeJump.current;
+    pendingModeJump.current=null;
+    setJumpTarget(mode==='pin'&&pending?.revisionKey===revisionKey?pending:null);
     return () => {
       targetGeneration.current++;
     };
@@ -183,20 +187,27 @@ function WorkspaceShellInner({
 
   const clearTarget = () => {
     targetGeneration.current++;
+    pendingModeJump.current=null;
     setTarget(null);
     setJumpTarget(null);
   };
 
   const beginTargetSelection = () => {
     const generation = ++targetGeneration.current;
+    pendingModeJump.current=null;
     setTarget(null);
     setJumpTarget(null);
     return () => mode === 'pin' && generation === targetGeneration.current;
   };
 
   const jumpToRequest = async (request: EditRequestRecord) => {
-    if (!artifact.chatId) return;
-    const isCurrent = beginTargetSelection();
+    if (!artifact.chatId||!canPin) return;
+    // A saved request can be opened from the normal viewer too. Resolve
+    // first against this exact artifact revision; only a current successful
+    // result is allowed to enter pin mode and transfer its location.
+    clearTarget();
+    const generation=targetGeneration.current;
+    const isCurrent=()=>generation===targetGeneration.current&&latestRevisionKey.current===revisionKey;
     try {
       setError(null);
       const result = await workspaceApi.requestLocation(artifact.chatId, request.id);
@@ -205,14 +216,16 @@ function WorkspaceShellInner({
       if (anchored.artifactId !== artifact.id || targetRevision !== artifact.revision || reResolution.status !== 'resolved') {
         throw new Error('対象を特定できませんでした。');
       }
-      setJumpTarget({
-        revisionKey,
-        target: {
-          selector: anchored.selector,
-          range: reResolution.resolvedRange,
-          coords: reResolution.resolvedCoords,
-        },
-      });
+      const jump={revisionKey,target:{
+        selector:anchored.selector,
+        range:reResolution.resolvedRange,
+        coords:reResolution.resolvedCoords,
+      }};
+      if(mode==='pin')setJumpTarget(jump);
+      else{
+        pendingModeJump.current=jump;
+        setMode('pin');
+      }
     } catch (e) {
       if (isCurrent()) setError(e instanceof Error ? e.message : '対象を特定できませんでした。');
     }
@@ -1088,7 +1101,7 @@ function WorkspaceShellInner({
                   }}
                   target={target}
                   onClear={clearTarget}
-                  onJump={(request) => void jumpToRequest(request)}
+                  onJump={canPin?(request) => void jumpToRequest(request):undefined}
                   onCompare={setComparison}
                   onWorkChange={setEditRequestWork}
                 />

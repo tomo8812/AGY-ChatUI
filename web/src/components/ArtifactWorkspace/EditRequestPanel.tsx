@@ -11,7 +11,7 @@ import { subscribeEditRequests, workspaceApi } from '../../api/workspace';
 
 export function EditRequestPanel({artifact,onGeneral,target,onClear,onJump,onCompare,onWorkChange,positionControl,modelConfig}:{
   onGeneral:(text:string)=>boolean;artifact:ArtifactRecord;target:WorkspaceTarget|null;onClear:()=>void;
-  onJump:(request:EditRequestRecord)=>void;onCompare:(request:EditRequestRecord)=>void;
+  onJump?:(request:EditRequestRecord)=>void;onCompare:(request:EditRequestRecord)=>void;
   onWorkChange:(work:{dirty:boolean;busy:boolean})=>void;
   positionControl?: React.ReactNode;
   modelConfig?: ComposerModelConfig;
@@ -149,7 +149,7 @@ export function EditRequestPanel({artifact,onGeneral,target,onClear,onJump,onCom
       <small>{req.status==='draft'?'未送信':req.status==='applied_unverified'?'確認待ち':req.status==='resolved'?'確認済み':req.status==='sent'?'送信済み':'再確認が必要'} · v{req.baseRevision}{req.appliedRevision!==null&&<> → v{req.appliedRevision}</>}</small>
       {req.selectedContentSnapshot&&<details className="workspace-request-target"><summary>対象の内容</summary><pre>{req.selectedContentSnapshot}</pre></details>}
       <div className="workspace-request-actions">
-        <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={disabled} onClick={()=>onJump(req)}>対象へ移動</ShellButton>
+        {onJump&&<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={disabled} onClick={()=>onJump(req)}>対象へ移動</ShellButton>}
         {req.appliedRevision!==null&&<ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={disabled} onClick={()=>onCompare(req)}>変更前後を比較</ShellButton>}
         {req.status==='draft'&&editing!==req.id&&<><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={disabled} onClick={()=>{setEditing(req.id);setEditedInstruction(req.instruction)}}>指示を修正</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={disabled||drafts[0]?.id===req.id} onClick={()=>reorder(req.id,-1)}>上へ</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={disabled||drafts.at(-1)?.id===req.id} onClick={()=>reorder(req.id,1)}>下へ</ShellButton><ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" disabled={disabled} onClick={()=>remove(req.id)}>削除</ShellButton></>}
         {(req.status==='needs_review'||req.status==='stale')&&target?.baseRevision===artifact.revision&&target&&
