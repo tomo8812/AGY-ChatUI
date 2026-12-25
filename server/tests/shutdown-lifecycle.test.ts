@@ -1,24 +1,30 @@
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {expect,it,vi} from 'vitest';
 import {createApp,type AppContext} from '../src/app.js';
 import {AppDatabase} from '../src/db/database.js';
 import {createTestServer,registerAndSeedAgy} from './helpers/test-harness.js';
 
 it('joins native startup and active prompt before closing DB, preserving restart recovery',async()=>{
-  const app=await createTestServer({installDocRuntime:'off'});
+  const app=await createTestServer({installDocRuntime:'off',mockAgentPath:fileURLToPath(new URL('./mock-acp-agent.ts',import.meta.url))});
   const {client,userId}=await registerAndSeedAgy(app,'shutdown_actor');
   let closed=false,restarted:AppContext|undefined,gate:string|undefined;
   try{
     await client.connectWs({clientId:'shutdown-actor'});
-    const newChat=async()=>{
-      const res=await client.request<{chat:{id:string;workspaceDir:string}}>('POST','/api/chats',{});
-      expect(res.status).toBe(201);
-      const chat=res.data.chat;
-      fs.writeFileSync(path.join(chat.workspaceDir,'.acceptance-shutdown-track'),'');
-      return chat;
+    // A persisted chat with no native session is a legitimate cold-start
+    // case. POST /api/chats eagerly starts ACP, so seed just these two
+    // synthetic chat records before sending through the real messages route.
+    const newColdChat=()=>{
+      const id=crypto.randomUUID(),workspaceDir=path.join(app.ctx.config.workspacesRoot,userId,id);
+      fs.mkdirSync(workspaceDir,{recursive:true});
+      fs.writeFileSync(path.join(workspaceDir,'.acceptance-shutdown-track'),'');
+      const prefs=app.ctx.db.getPreferences(userId);
+      return app.ctx.db.createChat({id,userId,workspaceDir,projectId:null,projectContextVersion:0,title:'Cold shutdown actor',
+        modelId:prefs.defaultModelId,effortValue:prefs.defaultEffortValue});
     };
-    const active=await newChat(),starting=await newChat();
+    const active=newColdChat(),starting=newColdChat();
     const send=async(chatId:string,text:string)=>{
       const res=await client.request<{run:{id:string};assistantMessage:{id:string}}>('POST','/api/chats/'+chatId+'/messages',{text});
       expect(res.status).toBe(202);
@@ -33,7 +39,7 @@ it('joins native startup and active prompt before closing DB, preserving restart
     gate=path.join(starting.workspaceDir,'.acceptance-shutdown-startup-hold');
     fs.writeFileSync(gate,'');
     const inStartup=await send(starting.id,'Do not start a new turn during shutdown');
-    await vi.waitFor(()=>expect(fs.existsSync(gate!+'.entered')).toBe(true),{timeout:10_000});
+    await vi.waitFor(()=>expect(fs.existsSync(gate!+'.entered'), JSON.stringify({run:app.ctx.db.getRun(userId,inStartup.run.id),mockAgentPath:app.ctx.config.mockAgentPath,files:fs.readdirSync(starting.workspaceDir),queue:app.ctx.scheduler.getQueueSnapshotForUser(userId)})).toBe(true),{timeout:10_000});
     const queued=await send(starting.id,'Queued behind starting turn');
     expect(app.ctx.db.getRun(userId,queued.run.id)?.status).toBe('queued');
     const pids=[active,starting].map(chat=>Number(fs.readFileSync(path.join(chat.workspaceDir,'.acceptance-shutdown-pid'),'utf8')));
@@ -74,7 +80,7 @@ it('joins native startup and active prompt before closing DB, preserving restart
 });
 
 it('keeps DB and ACP handoff ownership until the completed turn adoption is finished',async()=>{
-  const app=await createTestServer({installDocRuntime:'off'});
+  const app=await createTestServer({installDocRuntime:'off',mockAgentPath:fileURLToPath(new URL('./mock-acp-agent.ts',import.meta.url))});
   const {client,userId}=await registerAndSeedAgy(app,'shutdown_handoff');
   let closed=false;
   let release!:()=>void,entered!:()=>void;

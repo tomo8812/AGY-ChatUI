@@ -422,20 +422,6 @@ function runAcpServer(): void {
 
   const app = agent({ name: 'mock-agy-acp' })
     .onRequest(methods.agent.initialize, async ({ params }) => {
-      // Shutdown actor: gate the real native startup across the application's
-      // close request, and retain the worker's real PID for exit verification.
-      const shutdownGate = path.join(process.cwd(), '.acceptance-shutdown-startup-hold');
-      if (fs.existsSync(path.join(process.cwd(), '.acceptance-shutdown-track'))) {
-        fs.writeFileSync(path.join(process.cwd(), '.acceptance-shutdown-pid'), String(process.pid));
-      }
-      if (fs.existsSync(shutdownGate)) {
-        fs.writeFileSync(shutdownGate + '.entered', '');
-        const deadline = Date.now() + 15_000;
-        while (fs.existsSync(shutdownGate)) {
-          if (Date.now() >= deadline) throw new Error('Shutdown actor startup gate was not released');
-          await delay(20);
-        }
-      }
       advertisedCapabilities = params.clientCapabilities as Record<string, unknown> | undefined;
       if (process.env.MOCK_CLIENT_INFO_PATH) {
         try {
@@ -488,6 +474,21 @@ function runAcpServer(): void {
     })
     .onRequest(methods.agent.session.new, async ({ params, client }) => {
       requireAuthenticated();
+      // Shutdown actor: gate the real native session startup across the application's
+      // close request, and retain the worker's real PID for exit verification.
+      const shutdownGate = path.join(params.cwd, '.acceptance-shutdown-startup-hold');
+      if (fs.existsSync(path.join(params.cwd, '.acceptance-shutdown-track'))) {
+        fs.writeFileSync(path.join(params.cwd, '.acceptance-shutdown-pid'), String(process.pid));
+      }
+      if (fs.existsSync(shutdownGate)) {
+        fs.writeFileSync(shutdownGate + '.entered', '');
+        const deadline = Date.now() + 15_000;
+        while (fs.existsSync(shutdownGate)) {
+          if (Date.now() >= deadline) throw new Error('Shutdown actor startup gate was not released');
+          await delay(20);
+        }
+      }
+
       if (fs.existsSync(path.join(params.cwd, '.acceptance-reject-session-new'))) {
         throw new RequestError(-32002, 'Mock ACP refused project context replacement');
       }
