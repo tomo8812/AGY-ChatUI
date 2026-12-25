@@ -794,11 +794,17 @@ describe('Workspace viewer module and zoom-shell contracts', () => {
     expect(fs.existsSync(legacyModalPath)).toBe(false);
   });
 
-  it('DocxModule passes separate document and revision identities to its HTML zoom shell', () => {
-    // Stable identity and revision wiring only. The actual zoom/scroll
-    // behavior is covered by e2e/docx-revision-zoom.spec.ts.
+  it('DocxModule keeps revision-specific page renderers without a secondary reading view', () => {
     const docx = readWeb('components/ArtifactWorkspace/modules/DocxModule.tsx');
-    expect(docx).toContain("<UnifiedViewerZoomShell resetKey={artifact.id+':docx-html'} contentKey={revisionKey}");
+    expect(docx).toContain('documentKey={artifact.id}');
+    expect(docx).toContain('buildArtifactContentUrl(artifact,{convertedPdf:true})');
+    expect(docx).toContain('<WordPages key={revisionKey}');
+    expect(docx).toContain('downloadUrl={downloadUrl}');
+    expect(docx).toContain("fallback={local}");
+    expect(docx).not.toMatch(/setReading|docxHtmlCache|loadDocxPreview|読取表示/);
+    const pages = readWeb('components/ArtifactWorkspace/WordPages.tsx');
+    expect(pages).toContain('PreviewUnavailableFallback');
+    expect(pages).not.toMatch(/onRead|本文を開く/);
   });
 
   it('DocxModule tracks revision-scoped subsequent chunk errors and renders TargetInspectionErrorBanner with retry', () => {

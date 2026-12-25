@@ -2,8 +2,8 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { ChatRecord, ProjectRecord } from '../types';
 import { api } from '../api/client';
 import { Context, Group, HistoryRow, Row, Tabs, useProjectPromptPreviews } from '../v87/chat.jsx';
-import { ChatNavbar, ShellButton } from './mobile/MobileShell';
-import { ChevronIcon, FolderIcon, PencilIcon, PlusIcon, ShieldIcon, TrashIcon } from './Icons';
+import { ChatNavbar, ShellButton, ScreenBackButton } from './mobile/MobileShell';
+import { FolderIcon, PencilIcon, PlusIcon, ShieldIcon, TrashIcon } from './Icons';
 import { deleteProjectWithConfirmation } from './projectDeletion';
 
 // Use the same anchored top-layer context and rows as the v87 project menu.
@@ -64,7 +64,7 @@ export function ProjectHistoryHome({ project, chats, returnChat, onBack, onChat,
   const promptPreview = useProjectPromptPreviews(section === 'chats' ? project : null, chats, api.listChats);
   const members=chats.filter(c=>c.userId===project.userId&&c.projectId===project.id);
   return <section className="project-history-home" data-project-hub="" aria-label={project.name}>
-    <ChatNavbar left={<ShellButton type="button" className="circle-icon-btn project-back-trigger" aria-label={returnChat?'元のチャットに戻る':'新規チャットに戻る'} onClick={onBack}><ChevronIcon dir="left" size={20}/></ShellButton>}
+    <ChatNavbar left={<ScreenBackButton className="circle-icon-btn project-back-trigger" label={returnChat?'元のチャットに戻る':'新規チャットに戻る'} onClick={onBack} iconSize={20}/>}
       center={<h2 className="project-home-title"><FolderIcon size={18}/> {project.name}</h2>}
       right={<ShellButton type="button" className="project-round-control" aria-label="プロジェクトの操作"
         aria-haspopup="dialog" aria-expanded={!!actionsAnchor} disabled={deleting}

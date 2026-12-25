@@ -10,7 +10,7 @@ import type {
 } from '../types';
 import { invalidateSkillFileCache, makeSkillFileCacheKey, skillFileCache } from '../utils/viewerCache';
 import { CloseIcon, FileIcon, PlusIcon, TrashIcon } from './Icons';
-import { SettingsCatalog } from './SettingsCatalog';
+import { SettingsCatalog, type CatalogNavigation } from './SettingsCatalog';
 import { ToggleSwitch } from './ToggleSwitch';
 
 const RESOURCE_FOLDERS = ['scripts', 'references', 'resources', 'assets'] as const;
@@ -104,7 +104,7 @@ function parseRawSkillMd(raw: string): {
   };
 }
 
-export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => void }) {
+export function SkillsSettings({ onSkillsChanged, ...navigation }: { onSkillsChanged: () => void } & CatalogNavigation) {
   const scope = 'global';
   const [search, setSearch] = useState('');
   const [skillsData, setSkillsData] = useState<SkillsListResponse | null>(null);
@@ -488,7 +488,7 @@ export function SkillsSettings({ onSkillsChanged }: { onSkillsChanged: () => voi
   };
 
   return (
-    <SettingsCatalog
+    <SettingsCatalog {...navigation}
       search={search} onSearch={setSearch} searchLabel="スキルを検索"
       busy={busy || loadingDetail} error={error} notice={statusNote}
       onBack={() => {

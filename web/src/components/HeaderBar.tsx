@@ -1,5 +1,5 @@
 import * as V87ChatKit from '../v87/chat.jsx';
-import { ChatNavbar, ShellButton } from './mobile/MobileShell';
+import { ChatNavbar, ShellButton, ScreenBackButton } from './mobile/MobileShell';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import React, { useEffect, useRef, useState } from 'react';
 import type { WsConnectionStatus } from '../api/ws';
@@ -8,7 +8,7 @@ import type {
   ChatRecord,
   QuotaSnapshotRecord,
 } from '../types';
-import { ChevronIcon, ComposeIcon, GaugeIcon, SidebarPanelIcon } from './Icons';
+import { ComposeIcon, GaugeIcon, SidebarPanelIcon } from './Icons';
 import { ContextUsageIndicator } from './ContextUsageIndicator';
 import { QuotaPopover } from './QuotaPopover';
 import { quotaModelBuckets, quotaRemaining, quotaResetPassed, quotaSnapshotStale } from './quotaPresentation';
@@ -99,8 +99,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = React.memo(({
   return (
     <ChatNavbar left={
       <div className="header-left">
-        {onBackProject ? <ShellButton type="button" className="circle-icon-btn project-back-trigger" onClick={onBackProject}
-          aria-label="プロジェクトに戻る"><ChevronIcon dir="left" size={20}/></ShellButton> : mobile ? <ShellButton
+        {onBackProject ? <ScreenBackButton className="circle-icon-btn project-back-trigger" onClick={onBackProject} label="プロジェクトに戻る" iconSize={20}/> : mobile ? <ShellButton
           type="button"
           className="circle-icon-btn"
           onClick={onOpenSidebar}

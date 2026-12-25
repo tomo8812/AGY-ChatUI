@@ -34,6 +34,8 @@ import { ToggleSwitch } from './ToggleSwitch';
 import { Action as Button, Group as List, Row as ListItem, Header as Navbar } from '../v87/chat.jsx';
 import { useMobileLayout } from './mobile/MobileKonsta';
 import { SettingsAction, SettingsField } from './mobile/SettingsChrome';
+import { ScreenBackButton } from './mobile/MobileShell';
+import type { CatalogBack } from './SettingsCatalog';
 
 const AGENT_MODE_OPTIONS: { value: AgyAgentMode; label: string }[] = [
   { value: 'auto', label: 'Auto' },
@@ -446,6 +448,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const selectedAgentMode = AGENT_MODE_OPTIONS.find((option) => option.value === agentMode)?.value;
   const [page, setPage] = useState<Category | null>(null);
   const [openedCatalogs, setOpenedCatalogs] = useState({ skills: false, mcp: false });
+  const [catalogBacks,setCatalogBacks]=useState<{skills:CatalogBack|null;mcp:CatalogBack|null}>({skills:null,mcp:null});
+  const setSkillsBack=React.useCallback((back:CatalogBack|null)=>setCatalogBacks(value=>value.skills===back?value:{...value,skills:back}),[]);
+  const setMcpBack=React.useCallback((back:CatalogBack|null)=>setCatalogBacks(value=>value.mcp===back?value:{...value,mcp:back}),[]);
+  const backRef=useRef<HTMLButtonElement>(null);
+  const previousEditor=useRef<Category|null>(null);
+  const focusBackPending=useRef(false);
   const content = useRef<HTMLElement>(null);
   const pages = categories.filter(tab => user.role === 'admin' || (tab.id !== 'skills' && tab.id !== 'mcp'));
   const current = pages.find(tab => tab.id === page) ?? categories[0];
@@ -482,6 +490,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAdminMsg(null);
     setNewPassword('');
   };
+  const editorBack=page==='skills'||page==='mcp'?catalogBacks[page]:null;
+  const editorCategory=editorBack?page:null;
+  const backDisabled=busy||Boolean(logoutMode)||Boolean(editorBack?.disabled);
+  const backLabel=editorBack?.label??(mobile&&page?'設定に戻る':null);
+  React.useLayoutEffect(()=>{
+    if(previousEditor.current!==editorCategory){
+      previousEditor.current=editorCategory;
+      focusBackPending.current=editorCategory!==null;
+    }
+    if(focusBackPending.current&&!backDisabled){
+      focusBackPending.current=false;
+      backRef.current?.focus({preventScroll:true});
+    }
+  },[editorCategory,backDisabled]);
+  const backButton=backLabel&&<ScreenBackButton ref={backRef} label={backLabel}
+    className={mobile?undefined:'icon-btn'} disabled={backDisabled} onClick={editorBack?editorBack.onBack:()=>selectPage(null)}/>;
   const isAdmin = user.role === 'admin';
   const version = appInfo?.version || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0');
   const commit = appInfo?.shortSha || (typeof __APP_COMMIT_SHA__ !== 'undefined' && __APP_COMMIT_SHA__);
@@ -493,19 +517,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="settings-shell" data-index={page === null}>
         {mobile ? (
           <Navbar component="header" className="agy-settings-navbar" centerTitle
-            left={page ? <Button type="button" clear rounded aria-label="設定に戻る"
-              disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}>
-              <ChevronIcon dir="left" size={19} />
-            </Button> : null}
+            left={backButton}
             title={page ? <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3> : <h2>設定</h2>}
             right={<Button type="button" clear rounded aria-label="閉じる" onClick={closeSettings}
               disabled={Boolean(logoutMode)}><CloseIcon size={19} /></Button>}
           />
         ) : <header className="settings-head">
-          {page && <V87ChatKit.Action className="icon-btn settings-previous" type="button" aria-label="設定に戻る"
-            disabled={busy || Boolean(logoutMode)} onClick={() => selectPage(null)}><ChevronIcon dir="left" size={19} /></V87ChatKit.Action>}
           <h2>設定</h2>
-          <h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3>
+          <div className="settings-detail-heading">{backButton}<h3 tabIndex={-1} ref={heading} id="settings-current">{current.label}</h3></div>
           <V87ChatKit.Action className="icon-btn settings-close" type="button" aria-label="閉じる" onClick={closeSettings}
             disabled={Boolean(logoutMode)}><CloseIcon size={19} /></V87ChatKit.Action>
         </header>}
@@ -582,10 +601,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {isAdmin && openedCatalogs.skills && (
-            <div hidden={current.id !== 'skills'}><SkillsSettings onSkillsChanged={onCatalogChanged} /></div>
+            <div hidden={current.id !== 'skills'}><SkillsSettings active={current.id==='skills'} onBackChange={setSkillsBack} onSkillsChanged={onCatalogChanged} /></div>
           )}
           {isAdmin && openedCatalogs.mcp && (
-            <div hidden={current.id !== 'mcp'}><McpSettings /></div>
+            <div hidden={current.id !== 'mcp'}><McpSettings active={current.id==='mcp'} onBackChange={setMcpBack} /></div>
           )}
 
           {current.id === 'agy' && (

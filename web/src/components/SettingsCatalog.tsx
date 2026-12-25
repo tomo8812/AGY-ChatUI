@@ -1,10 +1,18 @@
 import * as V87ChatKit from '../v87/chat.jsx';
-import React, { useLayoutEffect, useRef } from 'react';
-import { ChevronIcon, SearchIcon } from './Icons';
-import { SettingsAction } from './mobile/SettingsChrome';
-import { useMobileLayout } from './mobile/MobileKonsta';
+import React, { useCallback, useLayoutEffect, useRef } from 'react';
+import { SearchIcon } from './Icons';
 
-interface CatalogProps {
+export interface CatalogBack {
+  label:string;
+  disabled:boolean;
+  onBack:()=>void;
+}
+export interface CatalogNavigation {
+  active:boolean;
+  onBackChange:(back:CatalogBack|null)=>void;
+}
+
+interface CatalogProps extends CatalogNavigation {
   search: string;
   onSearch: (value: string) => void;
   searchLabel: string;
@@ -18,39 +26,35 @@ interface CatalogProps {
 }
 
 export function SettingsCatalog({
-  search, onSearch, searchLabel, actions, list, editor, onBack, busy, error, notice,
+  search, onSearch, searchLabel, actions, list, editor, onBack, busy, error, notice, active, onBackChange,
 }: CatalogProps) {
   const container = useRef<HTMLDivElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
   const editing = Boolean(editor);
   const lastMode = useRef(editing);
-  const mobile = useMobileLayout();
-  const focusWhenReady = useRef(false);
+  const latestBack=useRef(onBack);
+  latestBack.current=onBack;
+  const returnToList=useCallback(()=>latestBack.current(),[]);
+
+  useLayoutEffect(()=>{
+    if(!active||!editing)return;
+    onBackChange({label:'一覧に戻る',disabled:busy,onBack:returnToList});
+    return()=>onBackChange(null);
+  },[active,editing,busy,onBackChange,returnToList]);
 
   useLayoutEffect(() => {
     if (lastMode.current !== editing) {
       lastMode.current = editing;
-      focusWhenReady.current = mobile && editing && busy;
-      if (editing) {
-        if (!focusWhenReady.current) container.current?.querySelector<HTMLElement>('[data-catalog-back]')?.focus();
-      } else {
+      if (!editing && active) {
         const node = returnTo.current;
         if (node?.isConnected) node.focus();
         else container.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
       }
-    } else if (mobile && editing && !busy && focusWhenReady.current) {
-      focusWhenReady.current = false;
-      container.current?.querySelector<HTMLElement>('[data-catalog-back]')?.focus();
     }
-  }, [editing, busy, mobile]);
+  }, [editing, active]);
 
   return (
     <div ref={container} className="settings-catalog">
-      {editing && (
-        <SettingsAction type="button" intent="plain" className="catalog-back" data-catalog-back aria-label="一覧に戻る" disabled={busy} onClick={onBack}>
-          <ChevronIcon dir="left" size={19} /><span>一覧に戻る</span>
-        </SettingsAction>
-      )}
       {error && <V87ChatKit.Notice className="error-box" role="alert">{error}</V87ChatKit.Notice>}
       {notice && <div className="success-box" role="status">{notice}</div>}
       <div hidden={editing} onClickCapture={(event) => {

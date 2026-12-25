@@ -115,10 +115,6 @@ html[data-layout-mode='mobile'] .agy-settings-sheet .agy-settings-action[data-in
   color: var(--danger);
 }
 
-html[data-layout-mode='mobile'] .settings-catalog [data-catalog-back] {
-  margin-block: 2px 4px;
-}
-
 html[data-layout-mode='mobile'] :is(.settings-window, .project-settings-modal) .agy-settings-segments {
   margin-block: 8px;
   max-width: 100%;

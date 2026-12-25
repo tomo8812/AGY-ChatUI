@@ -12,7 +12,7 @@ import type {
 } from '../types';
 import { isStandalonePwa } from '../utils/notifications';
 import { ExternalLinkIcon, PlusIcon, RefreshIcon, TrashIcon } from './Icons';
-import { SettingsCatalog } from './SettingsCatalog';
+import { SettingsCatalog, type CatalogNavigation } from './SettingsCatalog';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface EditableKeyValue {
@@ -60,7 +60,7 @@ function formatServerStatusBadge(server: McpServerRecord): { label: string; tone
   return { label: '認証なし', tone: 'muted' };
 }
 
-export function McpSettings() {
+export function McpSettings(navigation:CatalogNavigation) {
   const [search, setSearch] = useState('');
   const [connectionTab, setConnectionTab] = useState<'tools' | 'connection'>('tools');
   const [servers, setServers] = useState<McpServerRecord[]>([]);
@@ -1295,7 +1295,7 @@ export function McpSettings() {
   };
 
   return (
-    <SettingsCatalog
+    <SettingsCatalog {...navigation}
       search={search} onSearch={setSearch} searchLabel="MCP を検索"
       error={error} notice={statusNote} busy={busy || Boolean(toolSavingName)}
       onBack={exitEditor}

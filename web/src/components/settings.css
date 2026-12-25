@@ -31,7 +31,9 @@
   font-size: 18px;
   outline: none;
 }
-.settings-head .settings-previous, .settings-nav button > svg:last-child { display: none; }
+.settings-nav button > svg:last-child { display: none; }
+.settings-detail-heading { display:flex; align-items:center; gap:4px; min-width:0; padding-left:24px; }
+.settings-head .settings-detail-heading h3 { padding-left:0; }
 .settings-content, .settings-nav {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -39,7 +41,7 @@
   scroll-padding-block: 16px;
 }
 .settings-nav { padding: 0 12px 16px; }
-.settings-nav button, .catalog-item .agy-settings-list-button, .catalog-back {
+.settings-nav button, .catalog-item .agy-settings-list-button {
   width: 100%;
   display: flex;
   align-items: center;
@@ -54,7 +56,7 @@
   text-align: left;
 }
 .settings-nav button[aria-current], .settings-nav button:hover:not(:disabled),
-.catalog-item:hover, .catalog-back:hover { background: var(--bg-hover); }
+.catalog-item:hover { background: var(--bg-hover); }
 .settings-nav button[aria-current] { font-weight: 600; }
 .settings-nav button + button { margin-top: 2px; }
 .settings-content {
@@ -143,7 +145,6 @@
 .catalog-item .agy-settings-list-button { padding: 0 6px; min-height: 46px; }
 .catalog-item .truncate { flex: 1; }
 .catalog-subtitle { color: var(--text-muted); margin: 14px 6px 4px; font-size: 13px; font-weight: 500; }
-.settings-catalog .catalog-back { width: fit-content; margin: 8px 0; padding-inline: 6px; gap: 4px; }
 .settings-catalog :is(.mcp-auth-card,.mcp-config-header-card,.mcp-tools-panel,.mcp-tool-policy-row) {
   border: 0;
   border-radius: 0;

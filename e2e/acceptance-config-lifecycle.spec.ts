@@ -90,14 +90,19 @@ async function assertCatalogRow(modal: ReturnType<Page['locator']>, name: string
 async function assertCatalogBack(modal: ReturnType<Page['locator']>) {
   const back = modal.getByRole('button', { name: '一覧に戻る', exact: true });
   await expect(back).toBeVisible();
-  const geometry = await back.evaluate(el => {
-    const a = el.querySelector('svg')!.getBoundingClientRect();
-    const text = Array.from(el.querySelectorAll('span')).find(span => span.textContent === '一覧に戻る' && span.children.length === 0)!;
-    const b = text.getBoundingClientRect();
-    return { centerDelta: Math.abs((a.top + a.bottom - b.top - b.bottom) / 2), separation: b.left - a.right };
+  await expect(modal.locator('[data-screen-back]')).toHaveCount(1);
+  await expect(modal.locator('.catalog-back')).toHaveCount(0);
+  const geometry = await back.evaluate(el=>{
+    const icon=el.querySelector('svg')!.getBoundingClientRect(), button=el.getBoundingClientRect();
+    return {centerX:Math.abs((icon.left+icon.right-button.left-button.right)/2),
+      centerY:Math.abs((icon.top+icon.bottom-button.top-button.bottom)/2),
+      header:!!el.closest('header'),width:button.width,height:button.height};
   });
-  expect(geometry.centerDelta).toBeLessThan(2);
-  expect(geometry.separation).toBeGreaterThanOrEqual(0);
+  expect(geometry.header).toBe(true);
+  expect(geometry.centerX).toBeLessThan(2);
+  expect(geometry.centerY).toBeLessThan(2);
+  expect(Math.min(geometry.width,geometry.height)).toBeGreaterThanOrEqual(32);
+
 }
 
 async function openPicker(page: Page) {

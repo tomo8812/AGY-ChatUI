@@ -6758,7 +6758,7 @@ export class ArtifactService {
         return true;
       },
     });
-    if (!converted) throw new ArtifactError('CONVERSION_UNAVAILABLE', '文書のページ表示に失敗しました。読取表示をご利用ください。', 422);
+    if (!converted) throw new ArtifactError('CONVERSION_UNAVAILABLE', '文書のページ表示に失敗しました。', 422);
     return converted;
   }
 

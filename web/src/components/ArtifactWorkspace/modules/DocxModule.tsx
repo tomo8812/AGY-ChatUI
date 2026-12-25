@@ -15,9 +15,8 @@ import { workspaceApi,supportsOperation,MAX_WORKSPACE_IMAGE_BYTES } from '../../
 import {ResponsiveCommandBar} from '../../shared-ui/layout/ResponsiveCommandBar';
 import { UnifiedViewerZoomShell } from '../../UnifiedViewerZoomShell';
 import { PdfCanvasViewer } from '../../shared-ui/document/PdfCanvasCore';
-import { artifactVersionKey,buildArtifactContentUrl,ByteLruCache,docxHtmlCache } from '../../../utils/viewerCache';
+import { artifactVersionKey,buildArtifactContentUrl,ByteLruCache } from '../../../utils/viewerCache';
 import { assertRevision,useRevisionResource } from '../useRevisionResource';
-import { loadDocxPreview } from '../../../utils/docxPreview';
 import type { WorkspaceModuleProps } from '../types';
 
 interface WordBlock {
@@ -81,7 +80,6 @@ function WordChunk({index,count,blocks,error,onRetry,onVisibility,renderBlock}:W
 }
 
 export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDraft,onTarget,beginTargetSelection,target,jumpTarget}:WorkspaceModuleProps){
-  const [reading,setReading]=useState<'page'|'text'>('page');
   const pdfCap=capabilities?.operations.find(op=>op.operation==='export:pdf');
   const canRender=pdfCap?.availability==='supported'||pdfCap?.availability==='partial';
   const [outlineOpen,setOutlineOpen]=useState(false);
@@ -113,23 +111,12 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     assertRevision(artifact,data);
     return data;
   });
-  const useHtml=reading==='text'&&mode==='view'&&!!capabilities&&!capabilities.directEditUiSupported&&!canRender;
-  // Keep the same query scope while the same document is revised. The HTML
-  // fetch is pinned to its revision and does not depend on the range response.
-  const html=useRevisionResource(artifact,'docx:html:'+useHtml,async signal=>{
-    if(!useHtml)return null;
-    const cached=docxHtmlCache.get(revisionKey);
-    if(cached!==undefined)return cached;
-    const response=await fetch(buildArtifactContentUrl(artifact),{credentials:'include',signal});
-    if(!response.ok)throw Error('文書を読み込めません。');
-    return loadDocxPreview(response,revisionKey);
-  });
   const blockCount=resource.data?.blockCount??resource.data?.blocks.length??0;
   const totalChunks=Math.max(1,Math.ceil(blockCount/CHUNK_SIZE));
   const selectedChunk=selected===null?-1:Math.floor(selected/CHUNK_SIZE);
   const targetChunk=typeof target?.selector.blockIndex==='number'?Math.floor(target.selector.blockIndex/CHUNK_SIZE):-1;
   const retained=useMemo(()=>new Set([...visibleChunks,selectedChunk,targetChunk]),[visibleChunks,selectedChunk,targetChunk]);
-  const displayed=!useHtml&&(mode!=='view'||reading!=='page'||!canRender)&&!!resource.data;
+  const displayed=mode!=='view'&&!!resource.data;
   const activeChunks=loaded.revisionKey===revisionKey?loaded.chunks:undefined;
   const activeChunkErrors=chunkErrors.revisionKey===revisionKey?chunkErrors.errors:undefined;
   const retryChunk=useCallback((index:number)=>{
@@ -289,7 +276,6 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   }
 
   const primary=<>
-    {mode==='view'&&blockCount>0&&<span className="muted-xs">全 {blockCount} ブロック</span>}
     {mode==='edit'&&<>
       <ShellButton mobileVariant="secondary" mobileSize="small" type="button" className="btn btn-secondary btn-xs" disabled={locked||!editableSelection} onMouseDown={e=>e.preventDefault()} onClick={()=>{const ed=activeEditor.current;if(ed&&!ed.isDestroyed&&ed.isEditable)ed.chain().focus().selectAll().run()}}>段落全選択</ShellButton>
       {([['bold','太字'],['italic','斜体'],['underline','下線']] as const).map(([mark,label])=><ShellButton mobileVariant="secondary" mobileSize="small" key={mark} type="button" className="btn btn-secondary btn-xs" disabled={locked||!editableSelection} onMouseDown={e=>e.preventDefault()} onClick={()=>{const ed=activeEditor.current;if(ed&&!ed.isDestroyed&&ed.isEditable)ed.chain().focus().toggleMark(mark).run()}}>{label}</ShellButton>)}
@@ -376,19 +362,9 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
 
   const downloadUrl=buildArtifactContentUrl(artifact,{download:true});
 
-  const htmlRefreshing=useHtml&&html.loading&&html.data!==null&&!resource.error&&!html.error;
-  if(useHtml)return <UnifiedViewerZoomShell resetKey={artifact.id+':docx-html'} contentKey={revisionKey}
-    controlsTop={htmlRefreshing&&<div role="status" className="workspace-loading">前のバージョンを表示中。最新版を読み込んでいます。</div>}>
-    {html.error?<PreviewUnavailableFallback filename={artifact.filename} downloadUrl={downloadUrl} reason={html.error} onRetry={()=>{resource.retry();html.retry()}}/>:
-      html.data!=null?<div className="docx-preview" dangerouslySetInnerHTML={{__html:html.data}}/>:<div className="workspace-loading">読み込み中…</div>}
-  </UnifiedViewerZoomShell>;
-
-  if(mode==='view'&&reading==='page'){
-    const local=<WordPages key={revisionKey} url={buildArtifactContentUrl(artifact)} onRead={()=>setReading('text')}/>
+  if(mode==='view'){
+    const local=<WordPages key={revisionKey} url={buildArtifactContentUrl(artifact)} filename={artifact.filename} downloadUrl={downloadUrl}/>;
     return <div className="workspace-page-view">
-      <div className="workspace-toolbar">
-        <ShellButton type="button" className="btn btn-secondary btn-xs" onClick={()=>setReading('text')}>読取表示</ShellButton>
-      </div>
       {canRender&&artifact.revision!==undefined?<PdfCanvasViewer fallback={local} enhancedNavigation documentKey={artifact.id} filename={artifact.filename} url={buildArtifactContentUrl(artifact,{convertedPdf:true})} downloadUrl={downloadUrl}/>:local}
     </div>
   }
@@ -458,7 +434,7 @@ export function DocxModule({artifact,mode,capabilities,draft,editingLocked,onDra
     );
   }
 
-  return <UnifiedViewerZoomShell resetKey={artifact.id+':docx'} controlsTop={<>{mode==='view'&&canRender&&<div className="workspace-toolbar"><ShellButton mobileVariant="secondary" mobileSize="small" className="btn btn-secondary btn-xs" type="button" onClick={()=>setReading('page')}>ページ表示</ShellButton></div>}{toolbar}{outline}</>}>
+  return <UnifiedViewerZoomShell resetKey={artifact.id+':docx'} controlsTop={<>{toolbar}{outline}</>}>
     {imageError&&<p role="alert">{imageError}</p>}
     {pin.pinError&&mode==='pin'&&<TargetInspectionErrorBanner message={pin.pinError} onRetry={()=>{if(block)void pinParagraph(block)}} onDismiss={pin.clearPinError}/>}
     {resource.error&&<TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry}/>}

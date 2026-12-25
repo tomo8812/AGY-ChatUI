@@ -3445,14 +3445,6 @@ html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
   background: rgba(45, 100, 255, 0.3);
 }
 
-.docx-preview {
-  padding: 14px 18px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  line-height: 1.7;
-}
-
 .html-sandbox-frame {
   width: 100%;
   display: block;

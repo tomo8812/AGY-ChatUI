@@ -1,4 +1,5 @@
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
+import {ChevronIcon} from '../Icons';
 import {
   Action,
   Header,
@@ -52,6 +53,11 @@ export function ShellButton({
       mobileSize={mobileSize}
     />
   );
+}
+
+/** A route's one-step back affordance, independent of close/dismiss actions. */
+export function ScreenBackButton({label,iconSize=19,...props}:Omit<ShellButtonProps,'children'|'aria-label'> & {label:string;iconSize?:number}) {
+  return <ShellButton {...props} type="button" aria-label={label} data-screen-back=""><ChevronIcon dir="left" size={iconSize}/></ShellButton>;
 }
 
 export function ShellPopoverSurface(props: ComponentProps<'div'>) {
