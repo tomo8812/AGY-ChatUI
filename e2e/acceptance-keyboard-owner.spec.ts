@@ -196,6 +196,16 @@ test('auxiliary chat fields keep the real model composer at the normal edge',asy
     await expect.poll(async()=>Math.abs((await actual(dock,'.messages-scroll')).bottom-base.bottom)).toBeLessThanOrEqual(2);
     // A real VV-only keyboard following either resize is still not a new baseline.
     await checkAux(page,dock,'.messages-scroll',base,normal-200,18,normal);
+    // With an actual auxiliary keyboard session established, an independent
+    // layout change must not discard its old model baseline while VV/top
+    // still describe the keyboard crop.
+    await page.setViewportSize({width,height:resized});
+    await expect.poll(()=>layoutTrace().then(r=>r.layout)).toBe(resized);
+    await checkAux(page,dock,'.messages-scroll',base,normal-200,18,normal);
+    orderTrace.push({phase:'layout changed during keyboard',...await layoutTrace()});
+    await page.setViewportSize({width,height:normal});
+    await expect.poll(()=>layoutTrace().then(r=>r.layout)).toBe(normal);
+    await checkAux(page,dock,'.messages-scroll',base,normal-200,18,normal);
     await geometry(page,null);
     await expect.poll(async()=>Math.abs((await actual(dock,'.messages-scroll')).bottom-base.bottom)).toBeLessThanOrEqual(2);
     await expect(model).toHaveValue(draft);
