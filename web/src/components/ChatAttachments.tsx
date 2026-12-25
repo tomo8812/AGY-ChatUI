@@ -1,24 +1,37 @@
 import {useState,type CSSProperties} from 'react';
 import type {ArtifactRecord,AttachmentRef} from '../types';
 import {buildArtifactContentUrl} from '../utils/viewerCache';
-import {CloseIcon,FileIcon} from './Icons';
+import {CloseIcon} from './Icons';
+import {FileAudio,FileCode,FileDocument,FileImage,FilePresentation,FileSpreadsheet,FileVideo,FileZip} from '@openai/apps-sdk-ui/components/Icon';
 
 const isImageAttachment=(att:AttachmentRef)=>att.previewKind==='image'||att.previewKind==='svg';
 
-function FileTile({name}:{name:string}){
-  return <span className="attachment-file-label" title={name}>
-    <FileIcon size={20}/><span className="attachment-file-name">{name}</span>
+function attachmentFileIcon({previewKind,mimeType,filename}:AttachmentRef){
+  if(previewKind==='image'||previewKind==='svg')return FileImage;
+  if(previewKind==='table')return FileSpreadsheet;
+  if(previewKind==='pptx')return FilePresentation;
+  if(previewKind==='audio')return FileAudio;
+  if(previewKind==='video')return FileVideo;
+  if(/(?:zip|compressed|archive)/i.test(mimeType)||/\.(zip|7z|rar|tar|gz)$/i.test(filename))return FileZip;
+  if(previewKind==='html'||previewKind==='diff'||previewKind==='code'&&!/\.(txt|md)$/i.test(filename))return FileCode;
+  return FileDocument;
+}
+
+function FileTile({attachment}:{attachment:AttachmentRef}){
+  const Icon=attachmentFileIcon(attachment);
+  return <span className="attachment-file-label" title={attachment.filename}>
+    <Icon width={20} height={20} aria-hidden="true" focusable="false"/><span className="attachment-file-name">{attachment.filename}</span>
   </span>;
 }
-function Thumbnail({src,name}:{src:string;name:string}){
+function Thumbnail({src,attachment}:{src:string;attachment:AttachmentRef}){
   const [failed,setFailed]=useState(false);
-  return failed?<FileTile name={name}/>:
-    <img src={src} alt={name} loading="lazy" decoding="async" draggable={false} onError={()=>setFailed(true)}/>;
+  return failed?<FileTile attachment={attachment}/>:
+    <img src={src} alt={attachment.filename} loading="lazy" decoding="async" draggable={false} onError={()=>setFailed(true)}/>;
 }
 function AttachmentContent({attachment,artifact}:{attachment:AttachmentRef;artifact?:ArtifactRecord}){
-  if(!isImageAttachment(attachment))return <FileTile name={attachment.filename}/>;
+  if(!isImageAttachment(attachment))return <FileTile attachment={attachment}/>;
   const src=artifact?buildArtifactContentUrl(artifact):`/api/files/${encodeURIComponent(attachment.artifactId)}/content`;
-  return <Thumbnail key={src} src={src} name={attachment.filename}/>;
+  return <Thumbnail key={src} src={src} attachment={attachment}/>;
 }
 
 type AttachmentGridProps={

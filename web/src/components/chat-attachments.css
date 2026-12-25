@@ -11,13 +11,22 @@ button.attachment-tile:focus-visible,.attachment-remove:focus-visible{outline:2p
 .attachment-grid--sent[data-columns="1"] .attachment-tile[data-attachment-kind="image"]{aspect-ratio:auto;max-width:min(44vw,240px);background:transparent}
 .attachment-grid--sent[data-columns="1"] .attachment-tile[data-attachment-kind="image"] img{width:auto;height:auto;max-width:100%;max-height:220px;object-fit:contain;border-radius:inherit}
 .attachment-grid--sent[data-columns="1"] .attachment-tile[data-attachment-kind="file"]{width:min(44vw,240px)}
-.attachment-file-label{width:100%;min-width:0;max-width:100%;padding:10px;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px;text-align:center}
-.attachment-file-label>svg{flex:none}
-.attachment-file-name{min-width:0;max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;text-overflow:ellipsis}
+/* File tiles paint the existing square itself. The icon and name are anchored
+   to opposite left corners; no thumbnail, badge, or extra metadata surface. */
+.attachment-tile[data-attachment-kind="file"]{background:var(--gray-100);color:var(--text-primary)}
+html[data-theme="dark"] .attachment-tile[data-attachment-kind="file"]{background:var(--gray-400)}
+.attachment-file-label{width:100%;height:100%;min-width:0;min-height:0;max-width:100%;box-sizing:border-box;padding:var(--attachment-file-padding,12px);display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:4px;font-size:var(--attachment-file-font,16px);line-height:1.25;font-weight:400;text-align:left;overflow:hidden}
+.attachment-file-label>svg{flex:none;color:var(--blue-500);width:var(--attachment-file-icon,20px);height:var(--attachment-file-icon,20px)}
+html[data-theme="dark"] .attachment-file-label>svg{color:var(--blue-400)}
+.attachment-file-name{width:100%;min-width:0;min-height:0;max-width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;text-overflow:ellipsis}
+.attachment-grid--sent[data-columns="3"]{--attachment-file-padding:10px;--attachment-file-font:14px;--attachment-file-icon:18px}
+@media(max-width:360px){.attachment-grid--sent[data-columns="3"]{--attachment-file-padding:8px;--attachment-file-font:13px;--attachment-file-icon:16px}}
 .attachment-grid--draft{--staged-tile-size:72px;grid-template-columns:repeat(var(--attachment-columns),minmax(0,var(--staged-tile-size)));width:max-content;max-width:100%;max-height:min(calc(2 * var(--staged-tile-size) + 5px),32dvh);overflow:auto;overscroll-behavior:contain;align-content:start;margin:0 0 4px}
 .attachment-grid--draft .attachment-tile{width:var(--staged-tile-size);max-width:100%;border-radius:12px}
-.attachment-grid--draft .attachment-file-label{font-size:10px;padding:4px;gap:3px}
-.attachment-grid--draft .attachment-file-label>svg{width:18px;height:18px}
+.attachment-grid--draft{--attachment-file-padding:7px;--attachment-file-font:10px;--attachment-file-icon:17px}
+.attachment-grid--draft .attachment-file-label{gap:2px}
+.attachment-grid--draft .attachment-file-name{-webkit-line-clamp:3}
 .attachment-remove{position:absolute;top:2px;right:2px;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;border-radius:50%;background:var(--bg-surface);color:var(--text-primary);border:0;display:grid;place-items:center;box-shadow:var(--shadow-sm);cursor:pointer}
-html:is([data-model-composer-short="true"],[data-layout-short="true"]:not([data-model-composer-short="false"])) .attachment-grid--draft{--staged-tile-size:52px;max-height:60px}
+html:is([data-model-composer-short="true"],[data-layout-short="true"]:not([data-model-composer-short="false"])) .attachment-grid--draft{--staged-tile-size:52px;--attachment-file-padding:5px;--attachment-file-font:9px;--attachment-file-icon:15px;max-height:60px}
+html:is([data-model-composer-short="true"],[data-layout-short="true"]:not([data-model-composer-short="false"])) .attachment-grid--draft .attachment-file-name{-webkit-line-clamp:2}
 html[data-layout-mode="mobile"] .composer-box .attachment-grid--draft{margin-inline:8px}

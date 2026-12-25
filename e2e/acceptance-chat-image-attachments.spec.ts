@@ -143,3 +143,65 @@ test('mixed image and file attachments share square tiles, preserve order and th
     expect(final.map(item=>item.name)).toEqual(fixtures.filter(f=>f.name!=='report.pdf').map(f=>'stage-'+f.name));
   }finally{await page.close();await server.cleanup();}
 });
+
+for(const theme of ['light','dark'] as const){
+  test(`file tiles keep the existing 2x2 grid with a blue file icon and left-aligned truncated name (${theme})`,async({page},testInfo)=>{
+    const server=await createTestServer({installDocRuntime:'off'});
+    try{
+      const username='file_tiles_reference',{client,userId}=await registerAndSeedAgy(server,username);
+      await client.request('PATCH','/api/preferences',{theme});
+      const {data:{chat}}=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'File tiles'});
+      const names=['AGY チャットの仕様確認資料 バージョン管理 第3版.docx','AGY Badge 可変サイズと表示の条件検証メモ.pdf','AGY 6.2 Sol 55部品の可変パラメーター資料 4.md','AGY 6.2 Sol 1ファイルの検証項目一覧と結果 2.txt'];
+      const contents=[buildSyntheticDocx(),buildSyntheticPdf([{width:600,height:800}]),Buffer.from('Markdown'),Buffer.from('Text')];
+      const attachments:AttachmentRef[]=[];
+      for(let i=0;i<names.length;i++){
+        const {artifact}=await server.ctx.artifactService.createArtifact({userId,chatId:chat.id,scopeKind:'chat',relPath:names[i],content:contents[i],actorKind:'user'});
+        attachments.push({artifactId:artifact.id,filename:artifact.filename,mimeType:artifact.mimeType,sizeBytes:artifact.sizeBytes,relPath:artifact.relPath,previewKind:artifact.previewKind});
+      }
+      const now=Date.now();
+      server.ctx.db.createMessage({id:'file-tile-reference',chatId:chat.id,userId,clientMessageId:null,role:'user',
+        contentText:'添付資料',thoughtsText:'',toolCalls:[],attachments,artifactIds:[],status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now});
+      await page.goto(server.baseUrl+'/?chatId='+chat.id);
+      await page.getByLabel('ユーザー名').fill(username);
+      await page.getByLabel('パスワード').fill('password123');
+      await page.getByRole('button',{name:'ログイン',exact:true}).click();
+      const grid=page.getByRole('group',{name:'添付ファイル'});
+      await expect(grid).toHaveAttribute('data-columns','2');
+      const tiles=grid.locator('.attachment-tile');
+      await expect(tiles).toHaveCount(4);
+      await expect(tiles.locator('img')).toHaveCount(0);
+      await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+      const proof=await grid.evaluate(el=>{
+        const g=el.getBoundingClientRect(),stack=el.parentElement!.getBoundingClientRect();
+        const records=Array.from(el.querySelectorAll<HTMLElement>('.attachment-tile')).map(tile=>{
+          const t=tile.getBoundingClientRect(),label=tile.querySelector<HTMLElement>('.attachment-file-label')!,icon=label.querySelector('svg')!,name=label.querySelector<HTMLElement>('.attachment-file-name')!;
+          const i=icon.getBoundingClientRect(),n=name.getBoundingClientRect(),css=getComputedStyle(name),color=getComputedStyle(icon).color;
+          return {x:t.x,y:t.y,w:t.width,h:t.height,iconLeft:i.left-t.left,iconTop:i.top-t.top,nameLeft:n.left-t.left,nameBottom:t.bottom-n.bottom,
+            gap:n.top-i.bottom,lines:css.webkitLineClamp,textAlign:css.textAlign,name:tile.getAttribute('aria-label'),title:label.title,background:getComputedStyle(tile).backgroundColor,color};
+        });
+        return {width:g.width,expectedWidth:Math.min(stack.width*.72,360),right:Math.abs(g.right-stack.right),records};
+      });
+      expect(Math.abs(proof.width-proof.expectedWidth)).toBeLessThanOrEqual(1);
+      expect(proof.right).toBeLessThanOrEqual(1);
+      expect(proof.records.map(v=>v.name)).toEqual(names);
+      expect(new Set(proof.records.map(v=>Math.round(v.x))).size).toBe(2);
+      expect(new Set(proof.records.map(v=>Math.round(v.y))).size).toBe(2);
+      for(const tile of proof.records){
+        expect(Math.abs(tile.w-tile.h)).toBeLessThanOrEqual(1);
+        expect(tile.w).toBeCloseTo(proof.records[0].w,0);
+        expect(Math.abs(tile.iconLeft-12)).toBeLessThanOrEqual(1);
+        expect(Math.abs(tile.iconTop-12)).toBeLessThanOrEqual(1);
+        expect(Math.abs(tile.nameLeft-tile.iconLeft)).toBeLessThanOrEqual(1);
+        expect(tile.nameBottom).toBeGreaterThanOrEqual(10);
+        expect(tile.nameBottom).toBeLessThanOrEqual(14);
+        expect(tile.gap).toBeGreaterThan(0);
+        expect(tile.lines).toBe('3');
+        expect(tile.textAlign).toBe('left');
+        expect(tile.title).toBe(tile.name);
+        expect(tile.background).toBe(theme==='dark'?'rgb(65, 65, 65)':'rgb(237, 237, 237)');
+        expect(tile.color).toBe(theme==='dark'?'rgb(2, 133, 255)':'rgb(1, 105, 204)');
+      }
+      await grid.screenshot({path:testInfo.outputPath('file-tiles-'+theme+'.png')});
+    }finally{await page.close();await server.cleanup();}
+  });
+}
