@@ -328,13 +328,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
   const mobile = useMobileLayout();
   const [desktopClosed, setDesktopClosed] = useState(false);
-  const [backdropPresent,setBackdropPresent]=useState(openMobile);
-  useLayoutEffect(()=>{
-    if(openMobile){setBackdropPresent(true);return}
-    if(!mobile||matchMedia('(prefers-reduced-motion: reduce)').matches){setBackdropPresent(false);return}
-    const timeout=window.setTimeout(()=>setBackdropPresent(false),220);
-    return ()=>window.clearTimeout(timeout);
-  },[openMobile,mobile]);
+  const drawerRef=useRef<HTMLElement>(null);
+  const backdropRef=useRef<HTMLDivElement>(null);
   const toggleDesktop = () => {
     releaseOwnedFocus(document.getElementById('main-sidebar'));
     setDesktopClosed(closed => !closed);
@@ -343,7 +338,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     releaseOwnedFocus(document.getElementById('main-sidebar'));
     onCloseMobile();
   }, [onCloseMobile]);
-  useSidebarSwipe(mobile, openMobile, swipeScope, onOpenMobile, closeMobilePanel);
+  useSidebarSwipe(mobile,openMobile,swipeScope,{drawer:drawerRef,backdrop:backdropRef},onOpenMobile,closeMobilePanel);
   const closePanel = () => {
     if (!mobile) { toggleDesktop(); return; }
     closeMobilePanel();
@@ -458,13 +453,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
   return (
     <>
-      {mobile && (openMobile||backdropPresent) && <div className="sidebar-backdrop" data-open={openMobile} aria-hidden="true" onClick={closePanel} />}
+      {mobile && <div ref={backdropRef} className="sidebar-backdrop" data-open={openMobile} aria-hidden="true" onClick={closePanel} />}
       {!mobile && desktopClosed && <div className="sidebar-reopen-rail">
         <HeaderIconButton className="circle-icon-btn sidebar-desktop-reopen"
           onClick={toggleDesktop} aria-controls="main-sidebar" aria-expanded={false}
           aria-label="サイドバーを開く" title="サイドバーを開く"><SidebarPanelIcon size={20}/></HeaderIconButton>
       </div>}
-      <aside id="main-sidebar" inert={mobile && !openMobile} hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
+      <aside ref={drawerRef} id="main-sidebar" inert={mobile && !openMobile} hidden={!mobile && desktopClosed} className={`sidebar ${mobile && openMobile ? 'open' : ''}`}>
         <div className="sidebar-top">
           <HeaderIconButton className="circle-icon-btn sidebar-close-trigger" onClick={closePanel}
             aria-label="サイドバーを閉じる" aria-controls="main-sidebar" aria-expanded={!mobile || openMobile}

@@ -81,7 +81,11 @@ export function useViewerDialogPresentation({dialog,enabled,beforeClose,onClose}
       const restingRadius=getComputedStyle(card).getPropertyValue('--viewer-settled-radius')||pose.radius;
       const edge=isViewer?'translate3d(0,18px,0) scale(.92)':document.documentElement.dataset.layoutMode==='mobile'?'translate3d(0,24px,0)':'translate3d(0,8px,0) scale(.98)';
       const from=mode==='open'?edge:pose.transform;
-      const alpha=mode==='open'?0:pose.opacity;
+      // A live viewer contains the real chat composer. Fading its ancestor
+      // would make even an opaque form reveal the page/chat underneath.
+      // Entrance/recovery therefore animate geometry and backdrop only.
+      // Closing remains a fade of the already inert presentation.
+      const alpha=isViewer&&mode!=='close'?1:mode==='open'?0:pose.opacity;
       if(!animated||reduced()){
         clear();
         if(mode==='close'&&alive.current){closing.current=false;options.current.onClose();}

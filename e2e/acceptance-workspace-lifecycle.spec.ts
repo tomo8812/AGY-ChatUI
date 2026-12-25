@@ -96,7 +96,7 @@ scenario('[W01] create and rename a project; cancel edits and deletion; confirme
   await expect(page.getByRole('heading', { name: oldName, exact: true })).toBeVisible();
   if ((page.viewportSize()?.width ?? 1280) < 700) {
     await expect(page.locator('.sidebar.open')).toHaveCount(0);
-    await expect(page.locator('.sidebar-backdrop')).toHaveCount(0);
+    await expect(page.locator('.sidebar-backdrop')).toBeHidden();
   }
   await composer(page).click();
   await composer(page).fill(prompt);

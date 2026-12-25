@@ -1,5 +1,6 @@
 import {expect,test,type Locator} from '@playwright/test';
 import {PNG} from 'pngjs';
+import {beginViewerComposerPaintAudit,expectOpaqueViewerComposerDuringMotion} from './helpers/viewerComposerPaint.js';
 import {dispatchTouchPinch} from './helpers/layoutAudit.js';
 import {createTestServer, registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
 
@@ -101,11 +102,13 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
     const chatGeometry=await page.locator('.composer-dock .composer-box').evaluate(composerGeometry);
     let expectedDraft='既存下書き';
     for(const f of files){
+      await beginViewerComposerPaintAudit(page);
       await page.locator('.workspace-file-link').filter({hasText:f.name}).click();
       const viewer=page.getByRole('dialog',{name:f.name,exact:true});
       const image=viewer.locator('.workspace-image-preview');
       await expect(image).toBeVisible({timeout:20_000});
       await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+      await expectOpaqueViewerComposerDuringMotion(page,'entrance');
       await expect.poll(()=>image.evaluate((el:HTMLImageElement)=>el.complete&&el.naturalWidth>0)).toBe(true);
       await assertCenteredFit(viewer);
       const surface=viewer.locator('.viewer-zoom-scroll');
@@ -163,7 +166,10 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
         const tap=()=>testInfo.project.name==='iphone-webkit'?image.tap():image.click();
         await tap();await expect(dock).toBeHidden();await expect(viewer.locator(".workspace-status")).toHaveCount(0);await expect(header).toBeVisible();
         await assertCenteredFit(viewer);
+        await beginViewerComposerPaintAudit(page);
         await tap();await expect(dock).toBeVisible();await expect(viewer.locator(".workspace-status")).toHaveCount(0);await assertCenteredFit(viewer);
+        await expect.poll(()=>dock.evaluate(el=>el.getAnimations().length)).toBe(0);
+        await expectOpaqueViewerComposerDuringMotion(page,'reveal');
         // The removed metadata footer no longer resizes the canvas. The real
         // details inspector still changes the viewport: interrupt that exit
         // and prove the same gesture/layout hold contract without a ghost footer.

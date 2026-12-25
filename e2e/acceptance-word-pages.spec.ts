@@ -2,6 +2,7 @@ import {expect,test,type Locator,type Page} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import JSZip from 'jszip';
 import {PNG} from 'pngjs';
+import {beginViewerComposerPaintAudit,expectOpaqueViewerComposerDuringMotion} from './helpers/viewerComposerPaint.js';
 import {createTestServer, registerAndSeedAgy} from '../server/tests/helpers/test-harness.js';
 import {buildSyntheticDocx,buildSyntheticPdf} from './fixtures/syntheticAssets.js';
 
@@ -119,10 +120,12 @@ for(const theme of ['light','dark'] as const){
           const url=new URL(response.url());
           return url.pathname==='/api/files/'+ids[cases.indexOf(fixture)]+'/content'&&url.searchParams.get('converted')==='pdf';
         }):null;
+        await beginViewerComposerPaintAudit(page);
         await page.locator('.workspace-file-link').filter({hasText:fixture.name}).click();
         const viewer=page.getByRole('dialog',{name:fixture.name,exact:true});
         await expect(viewer).toBeVisible();
         await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
+        await expectOpaqueViewerComposerDuringMotion(page,'entrance');
         if(convertedResponse)expect((await convertedResponse).status()).toBe(fixture.conversionFails?422:200);
         if(fixture.originalFails){
           const error=viewer.locator('.shared-preview-unavailable');
@@ -182,7 +185,10 @@ for(const theme of ['light','dark'] as const){
           await content.scrollIntoViewIfNeeded();
           if(mobile)await content.tap({position:{x:30,y:30}});else await content.click({position:{x:30,y:30}});
           await expect(viewer.locator('.request-dock')).toBeHidden();
+          await beginViewerComposerPaintAudit(page);
           if(mobile)await content.tap({position:{x:30,y:30}});else await content.click({position:{x:30,y:30}});
+          await expect.poll(()=>viewer.locator('.request-dock').evaluate(el=>el.getAnimations().length)).toBe(0);
+          await expectOpaqueViewerComposerDuringMotion(page,'reveal');
           await expectPaintedComposer(page,viewer,testInfo.outputPath(fixture.name+'-restored-'+theme+'.png'));
           await scroll.evaluate(el=>el.scrollTop=0);
         }

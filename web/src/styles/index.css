@@ -3559,7 +3559,21 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
   }
 
   html[data-layout-mode='mobile'] .sidebar-backdrop[data-open='true'] {opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s;}
-  @starting-style {html[data-layout-mode='mobile'] .sidebar-backdrop[data-open='true'] {opacity:0;}}
+  /* The one real drawer and backdrop use the same painted gesture pose.
+     React's committed .open/data-open still own focus and interaction. */
+  html[data-layout-mode='mobile'] .sidebar[data-sidebar-swipe] {
+    visibility:visible;
+    transform:translate3d(var(--sidebar-swipe-offset),0,0);
+    transition-delay:0s;
+    box-shadow:var(--shadow-lg);
+  }
+  html[data-layout-mode='mobile'] .sidebar-backdrop[data-sidebar-swipe] {
+    visibility:visible;
+    opacity:var(--sidebar-swipe-opacity);
+    transition-delay:0s;
+  }
+  html[data-layout-mode='mobile'] :is(.sidebar,.sidebar-backdrop)[data-sidebar-swipe] {transition:none}
+  html[data-layout-mode='mobile'] :is(.sidebar-scroll,.sidebar-backdrop) {touch-action:pan-y pinch-zoom}
 
   html[data-layout-mode='mobile'] .chat-item-actions {
     display: flex;

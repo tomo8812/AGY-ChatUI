@@ -405,7 +405,7 @@ function WorkspaceShellInner({
   // positional-edit capability. Never offer a draft route into another chat.
   const canRequest = canPin || Boolean(onGeneralDraft && artifact.chatId && artifact.chatId === activeChatId);
 
-  useMotionVisibility(requestDockRef,canRequest&&!inspector&&!requestDockHidden);
+  useMotionVisibility(requestDockRef,canRequest&&!inspector&&!requestDockHidden,false,undefined,undefined,false,'opaque-slide');
   // The old always-present metadata footer is gone. Only real outstanding
   // editing controls can occupy layout at the bottom of the workspace.
   const statusWanted=Boolean(mode==='edit'&&(draft||canEdit&&(undoState?.undoable||undoState?.redoable)));

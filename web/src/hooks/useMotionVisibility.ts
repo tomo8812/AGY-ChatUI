@@ -36,13 +36,16 @@ export function holdViewerLayoutMotion(dialog:HTMLDialogElement){
  * the painted pose; a closing surface immediately leaves the focus order. */
 export function useMotionVisibility<T extends HTMLElement>(
   ref:RefObject<T|null>, visible:boolean, collapse=false, onHidden?:()=>void, onSettled?:()=>void, paceFrames=false,
+  presentation:'fade'|'opaque-slide'='fade',
 ){
   const previous=useRef<{el:T;visible:boolean;collapse:boolean}|null>(null);
   const animation=useRef<Animation|null>(null);
   const frameRequest=useRef<number|null>(null);
+  const deadline=useRef<number|null>(null);
   const finishMotion=useRef<(()=>void)|null>(null);
   const cancelMotion=()=>{
     if(frameRequest.current!==null){cancelAnimationFrame(frameRequest.current);frameRequest.current=null;}
+    if(deadline.current!==null){window.clearTimeout(deadline.current);deadline.current=null;}
     animation.current?.cancel();animation.current=null;finishMotion.current=null;
   };
   const hiddenCallback=useRef(onHidden);hiddenCallback.current=onHidden;
@@ -72,12 +75,17 @@ export function useMotionVisibility<T extends HTMLElement>(
     cancelMotion();
     el.hidden=false;el.inert=!visible;
     const natural=frame();
+    const opaqueSlide=!collapse&&presentation==='opaque-slide';
     const opened=collapse?{...natural,opacity:1,overflow:'hidden'}:{opacity:1,transform:'translateY(0)'};
-    const closed=collapse?Object.fromEntries([['opacity',0],['overflow','hidden'],...sizeKeys.map(k=>[k,'0px'])]):{opacity:0,transform:'translateY(12px)'};
+    const closed=collapse?Object.fromEntries([['opacity',0],['overflow','hidden'],...sizeKeys.map(k=>[k,'0px'])]):
+      opaqueSlide?{opacity:1,transform:'translateY(100%)'}:{opacity:0,transform:'translateY(12px)'};
     // Already-present initial surfaces should not resize their parent
     // during the containing dialog's own entrance.
     if(first&&visible&&!onHidden){settledCallback.current?.();return;}
-    const a=el.animate([fromHidden?closed:painted,visible?opened:closed],{duration:200,easing:'cubic-bezier(.2,.8,.2,1)',fill:'both'});
+    // Slide the existing clipped dock out of the viewport instead of fading
+    // the live input's actual paint. Interrupted transitions keep its opacity.
+    const from=fromHidden?closed:opaqueSlide?{...painted,opacity:1}:painted;
+    const a=el.animate([from,visible?opened:closed],{duration:200,easing:'cubic-bezier(.2,.8,.2,1)',fill:'both'});
     animation.current=a;
     if(paceFrames){
       // For expensive layout surfaces the document clock can advance an
@@ -97,7 +105,17 @@ export function useMotionVisibility<T extends HTMLElement>(
       settledCallback.current?.();
     };
     if(!paceFrames){
-      finishMotion.current=()=>a.finish();
+      // A heavy render may suspend a WAAPI completion callback on mobile
+      // WebKit. The actual composer must finish entering or leaving even
+      // when that callback never arrives; keep the same owner and token.
+      if(opaqueSlide){
+        const finishDock=()=>{
+          if(animation.current!==a)return;
+          complete();
+        };
+        finishMotion.current=finishDock;
+        deadline.current=window.setTimeout(finishDock,800);
+      }else finishMotion.current=()=>a.finish();
       a.finished.then(complete).catch(()=>{});
       return;
     }
