@@ -107,6 +107,7 @@ export class AgyAuthManager {
     this.db.updateAgyProfile(userId, { authStatus: 'pending_login', lastError: null });
 
     const emitProgress = () => {
+      if (this.flows.get(userId) !== flow) return;
       state.updatedAt = Date.now();
       this.hub.emitDurable({
         userId,
@@ -117,6 +118,7 @@ export class AgyAuthManager {
 
     const rl = readline.createInterface({ input: child.stdout });
     rl.on('line', (line) => {
+      if (this.flows.get(userId) !== flow) return;
       let evt: { type: string; url?: string; line?: string; message?: string; code?: number };
       try {
         evt = JSON.parse(line);
@@ -143,6 +145,7 @@ export class AgyAuthManager {
 
     const errRl = readline.createInterface({ input: child.stderr });
     errRl.on('line', (line) => {
+      if (this.flows.get(userId) !== flow) return;
       if (line.trim()) {
         state.outputLines.push(line.trim());
         if (state.outputLines.length > 30) state.outputLines.shift();
@@ -178,7 +181,13 @@ export class AgyAuthManager {
       // Verify strictly via official ACP probe (`initialize` + `session/new`) without reading tokens!
       state.status = 'verifying';
       emitProgress();
-      const probe = await this.acp.verifyProfileViaOfficialAcp(userId, probeDir);
+      const probe = await this.acp.verifyProfileViaOfficialAcp(userId, probeDir).catch((error: unknown) => ({
+        authenticated: false, authMethods: [],
+        error: error instanceof Error ? error.message : String(error),
+      }));
+      // The login can have been cancelled, replaced or detached during the
+      // native verification await. Only its actual current owner may commit.
+      if (this.flows.get(userId) !== flow) return;
       if (probe.authenticated) {
         this.acp.invalidateUserOptionsCache(userId);
         state.status = 'succeeded';
