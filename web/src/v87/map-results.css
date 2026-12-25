@@ -7,7 +7,7 @@
 .oi-sdk .iui-map-results {
   position: absolute;
   inset-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
-  inset-block-end: calc(var(--map-chat-composer-height, 0px) + .5rem);
+  inset-block-end: calc(max(var(--map-chat-slot-padding, 0px), calc(var(--map-chat-composer-height, 0px) - var(--model-composer-offset, 0px))) + .5rem);
   z-index: 499;
   max-height: min(26dvh, 12rem);
   overflow: auto;

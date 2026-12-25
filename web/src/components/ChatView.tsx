@@ -2224,7 +2224,7 @@ const ChatComposer = React.memo(
 
       return (
         <div
-          className="composer-dock"
+          className="composer-dock model-composer-dock"
           onPointerDown={event => {
             // On mobile a blur can collapse the empty composer between press
             // and release, moving the notice or jump button out from under the tap.

@@ -17,7 +17,7 @@ export const ComposerTextArea = forwardRef<HTMLTextAreaElement, React.ComponentP
     const ref=useRef<HTMLTextAreaElement>(null);
     useImperativeHandle(forwarded,()=>ref.current!,[]);
     useLayoutEffect(()=>ref.current ? bindComposerSizing(ref.current) : undefined,[value]);
-    return <Writing {...props} composer ref={ref} value={value}/>;
+    return <Writing {...props} composer ref={ref} value={value} data-model-composer-input=""/>;
   }
 );
 

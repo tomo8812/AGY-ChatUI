@@ -1219,6 +1219,7 @@ html[data-layout-mode='mobile'] .chat-view {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
+  --chat-visible-composer-height: max(0px, calc(var(--chat-composer-height, 0px) - var(--model-composer-offset, 0px)));
 }
 html[data-layout-mode='mobile'] .chat-view > .stale-banner {
   grid-area: 1 / 1;
@@ -1226,8 +1227,8 @@ html[data-layout-mode='mobile'] .chat-view > .stale-banner {
 html[data-layout-mode='mobile'] .chat-view > .messages-scroll {
   grid-area: 2 / 1;
   z-index: 0;
-  padding-bottom: calc(20px + var(--chat-composer-height, 0px));
-  scroll-padding-bottom: var(--chat-composer-height, 0px);
+  padding-bottom: calc(20px + var(--chat-visible-composer-height, 0px));
+  scroll-padding-bottom: var(--chat-visible-composer-height, 0px);
 }
 html[data-layout-mode='mobile'] .chat-view > .map-chat-composer-home .composer-dock {
   grid-area: 2 / 1;
@@ -1242,7 +1243,7 @@ html[data-layout-mode='mobile'] .chat-view > .map-chat-composer-home .composer-d
 html[data-layout-mode='mobile'] .chat-view > .map-chat-composer-home .composer-dock :is(.composer-inner > *, .composer-jump-latest, .slash-palette, .composer-add-menu) {
   pointer-events: auto;
 }
-html[data-layout-mode='mobile'][data-layout-short='true'] .chat-view > .map-chat-composer-home .composer-inner {
+html[data-layout-mode='mobile']:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .chat-view > .map-chat-composer-home .composer-inner {
   pointer-events: auto;
 }
 .chat-view.drag-over::after {
@@ -1861,7 +1862,7 @@ html[data-device-class='mobile-touch'] .permission-actions > button {
 .composer-dock {
   --composer-inline-padding: 16px;
   --composer-max-width: 780px;
-  --composer-popover-max-height: max(0px, calc(var(--app-vh, 100dvh) - 100% - 12px - env(safe-area-inset-top)));
+  --composer-popover-max-height: max(0px, calc(var(--model-composer-vh, var(--app-vh, 100dvh)) - 100% - 12px - env(safe-area-inset-top)));
   position: relative;
   padding: 8px var(--composer-inline-padding) calc(12px + env(safe-area-inset-bottom));
   background: var(--bg-canvas);
@@ -3594,11 +3595,11 @@ html[data-device-class='mobile-touch'] .code-card-actions .code-tool {
     --composer-inline-padding: 10px;
     padding: 6px var(--composer-inline-padding) calc(10px + env(safe-area-inset-bottom));
   }
-  html[data-layout-mode='mobile'][data-keyboard-open='true'] .app-shell {
+  html[data-layout-mode='mobile'][data-visual-keyboard-rect='true'] .app-shell {
     position: fixed;
     inset: var(--app-vv-top, 0px) 0 auto;
   }
-  html[data-layout-mode='mobile'][data-keyboard-open='true'] .composer-dock {
+  html[data-layout-mode='mobile'][data-keyboard-open='true'][data-keyboard-owner='model'] .composer-dock {
     padding-bottom: 6px;
   }
   html[data-layout-mode='mobile'] .slash-palette-list {
@@ -4082,28 +4083,28 @@ html[data-layout-narrow='true'] .mcp-grid-2 {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-html[data-layout-short='true'] .att-chip-row.staged {
+html:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .att-chip-row.staged {
     max-height: 60px;
   }
-  html[data-layout-short='true'] .composer-inner {
-    max-height: calc(var(--app-vh, 100dvh) - 108px - env(safe-area-inset-bottom));
+  html:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .composer-inner {
+    max-height: calc(var(--model-composer-vh, var(--app-vh, 100dvh)) - 108px - env(safe-area-inset-bottom));
     overflow-y: auto;
   }
   /* Preserve the short viewport's scroll limit, but include the dock gutter
      inside that scrollport. Otherwise its rectangular edge cuts the Konsta
      panes' shadows off exactly at the rounded composer's border. */
-  html[data-layout-mode='mobile'][data-layout-short='true'] .composer-dock {
+  html[data-layout-mode='mobile']:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .composer-dock {
     --dock-bottom: calc(10px + env(safe-area-inset-bottom));
     padding: 0;
   }
-  html[data-layout-mode='mobile'][data-layout-short='true'][data-keyboard-open='true'] .composer-dock {
+  html[data-layout-mode='mobile']:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false']))[data-keyboard-open='true'][data-keyboard-owner='model'] .composer-dock {
     --dock-bottom: 6px;
   }
-  html[data-layout-mode='mobile'][data-layout-short='true'] .composer-inner {
+  html[data-layout-mode='mobile']:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .composer-inner {
     box-sizing: border-box;
     padding: 6px var(--composer-inline-padding) var(--dock-bottom);
   }
-  html[data-layout-short='true'] .composer-hint {
+  html:is([data-model-composer-short='true'],[data-layout-short='true']:not([data-model-composer-short='false'])) .composer-hint {
     display: none;
   }
 

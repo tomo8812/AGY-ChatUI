@@ -1168,7 +1168,7 @@ function WorkspaceShellInner({
           )}
         </div>
 
-        {canRequest && <div ref={requestDockRef} className="request-dock">
+        {canRequest && <div ref={requestDockRef} className="request-dock model-composer-dock">
                 <EditRequestPanel
                   positionControl={canPin && <Button type="button" size="md" pill variant="solid"
                     color={mode==='pin'?'primary':'secondary'} aria-pressed={mode==='pin'}

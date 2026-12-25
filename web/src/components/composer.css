@@ -1,5 +1,8 @@
-.composer-dock {
+/* Both existing model-writing docks are placed at the normal layout edge
+   while an auxiliary field owns the keyboard. No duplicate input is mounted. */
+.model-composer-dock {
   position: relative;
+  inset-block-start: var(--model-composer-offset, 0px);
 }
 
 .composer-jump-latest {
@@ -85,7 +88,7 @@ html[data-device-class='mobile-touch'] .composer-dock .effort-trigger-btn {
 html[data-device-class='mobile-touch'] .composer-dock .effort-dial-fixed { margin-inline-start: auto; }
 
 /* A jump control must not cover the field the reader is editing. */
-html[data-keyboard-open='true'] .app-shell:has(.rich-document :read-write:focus) .composer-jump-latest {
+html[data-keyboard-owner='auxiliary'][data-visual-keyboard-rect='true'] .app-shell .composer-jump-latest {
   visibility: hidden;
 }
 
