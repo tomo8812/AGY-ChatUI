@@ -273,11 +273,12 @@ export const PdfCanvasViewer: React.FC<{
   /** Stable identity enables page/zoom/scroll restoration on a newer revision. */
   documentKey?: string;
   onSelectPage?: (pageIndex: number, pageCount: number, readPage?:()=>Promise<string>) => void;
+  onActivePageChange?: (pageIndex:number)=>void;
   jumpLocation?:Record<string,unknown>;
   selectedLocation?:Record<string,unknown>;
   selectionMode?:LocationSelection;
   onSelectLocation?:(location:PdfLocation,readPage:()=>Promise<string>)=>void;
-}> = React.memo(({ fallback, url, downloadUrl, filename, documentKey = url, onSelectPage, selectionMode, onSelectLocation, jumpLocation, selectedLocation }) => {
+}> = React.memo(({ fallback, url, downloadUrl, filename, documentKey = url, onSelectPage, onActivePageChange, selectionMode, onSelectLocation, jumpLocation, selectedLocation }) => {
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
@@ -314,6 +315,8 @@ export const PdfCanvasViewer: React.FC<{
   const [pdfDoc, setPdfDoc] = useState<PdfJsTypes.PDFDocumentProxy | null>(null);
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(0);
+  const activePageChange=useRef(onActivePageChange);activePageChange.current=onActivePageChange;
+  useEffect(()=>{if(numPages>0)activePageChange.current?.(pageNum-1)},[pageNum,numPages]);
   // PDF uses the same 100% = fit zoom factor as other viewers. Each page
   // retains its own base fit scale, including mixed portrait/landscape files.
   const [zoom, setZoom] = useState(VIEWER_DEFAULT_SCALE);

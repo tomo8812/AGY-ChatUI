@@ -1,8 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { buildBuiltinUiRulesMarkdown } from '../server/src/rich/builtin-ui-rules.js';
 import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
 
-test('the built-in authoring guide examples render through the real answer surface', async ({ page }, testInfo) => {
+test('composed Markdown and UI examples render through the real answer surface', async ({ page }, testInfo) => {
   const server = await createTestServer({installDocRuntime:'off'});
   try {
     const username='guide_example';
@@ -10,9 +9,57 @@ test('the built-in authoring guide examples render through the real answer surfa
     const created=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'Guide example'});
     expect(created.status).toBe(201);
     const chatId=created.data.chat.id,now=Date.now();
-    // Render the current generated guidance, not an independently maintained
-    // fixture or a user's private answer. Its example content is the contract.
-    const contentText=buildBuiltinUiRulesMarkdown().split('## 記述例')[1]!;
+    // Rendering is an independent contract from the replaceable authoring
+    // policy (whose verbatim content is tested by builtin-ui-rules.test.ts).
+    // Keep the complete prior rendering case, not a policy-dependent slice.
+    const contentText=`### 1. 説明文・要点と本当に比較するカード
+結論は「**同じ条件で比較すること**」が重要です。確認状況は <badge color="success">確認済み</badge> です。
+
+理由：
+- 条件がそろうと結果を比較しやすい。
+- 未確認の項目は比較に含めない。
+
+例えば次の二つのプランは、同じ利用条件で比較できます。
+
+<grid minChildWidth="220" gap="12px">
+  <card variant="outline" padding="16px" gap="8px">
+    <row align="center" justify="between">
+      <title size="md">ライト</title>
+      <badge color="secondary">入門向け</badge>
+    </row>
+    <text size="sm" color="secondary">月間の利用が少ない個人利用向け。</text>
+  </card>
+  <card variant="outline" padding="16px" gap="8px">
+    <row align="center" justify="between">
+      <title size="md">スタンダード</title>
+      <badge color="success">おすすめ</badge>
+    </row>
+    <text size="sm" color="secondary">日常的な業務利用に十分な容量と速度。</text>
+  </card>
+</grid>
+
+### 2. 手元で試せるインタラクティブ試算
+
+<card variant="soft" padding="16px" gap="12px">
+  <define name="$count" value="50" />
+  <title size="md">印刷費シミュレーター</title>
+  <slider :value="$count" min="10" max="200" step="10" label="部数" unit="部" />
+  <row align="center" justify="between">
+    <text color="secondary">概算合計</text>
+    <title size="lg" :text="$count * 180 + &quot;円&quot;" />
+  </row>
+</card>
+
+### 3. 順序に意味がある手順
+
+<list timeline gap="12px">
+  <list-item title="準備" description="条件を確認する。" />
+  <list-item title="実行" description="同じ条件で測定する。" />
+  <list-item title="確認" description="結果を確認する。" />
+</list>
+
+<bold>「結果だけでなく条件も確認する」</bold>と覚えておきましょう。
+`;
     server.ctx.db.createMessage({
       id:'guide-answer',chatId,userId,clientMessageId:null,role:'assistant',contentText,thoughtsText:'',
       toolCalls:[],attachments:[],artifactIds:[],status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now,

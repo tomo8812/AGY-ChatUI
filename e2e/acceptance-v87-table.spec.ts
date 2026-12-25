@@ -16,7 +16,7 @@ test('matrix and structured tables share the v87 frame and native table semantic
       id:'v87-table-answer',userId,chatId,role:'assistant',status:'completed',contentText:[
         '<col>',
         '<table columns=\'["時間帯","参加人数","数値","通常"]\' rows=\'[["午前","3人",1234.5,"**項目**"],["午後","7人",42,"別項目"]]\' column-alignment=\'["auto","right","auto","auto"]\'/>',
-        '<table columns=\'["Invalid","Default numeric"]\' rows=\'[["word",12]]\' column-alignment=\'["invalid","auto"]\'/>',
+        '<table columns=\'["Invalid","Default numeric"]\' rows=\'[["word",12]]\' column-alignment=\'["invalid","auto"]\' column-sizing="equal" dividers="false"/>',
         '<table column-sizing="equal" dividers="false">',
         '<table-section type="head"><table-row><table-cell header="true" col-span="2" align="center">Header span</table-cell></table-row></table-section>',
         '<table-section type="body"><table-row><table-cell row-span="2" align="end" valign="center">Rows span</table-cell><table-cell align="center" valign="end">Centered</table-cell></table-row><table-row><table-cell>Last row</table-cell></table-row></table-section>',
@@ -45,6 +45,8 @@ test('matrix and structured tables share the v87 frame and native table semantic
     const invalid=frames.nth(1);
     await expect(invalid.locator('tbody td').nth(0)).toHaveCSS('text-align','start');
     await expect(invalid.locator('tbody td').nth(1)).toHaveCSS('text-align','right');
+    await expect(invalid.locator('table')).toHaveCSS('table-layout','fixed');
+    await expect(invalid.locator('thead th').first()).toHaveCSS('border-bottom-width','0px');
     const structured=frames.nth(2);
     await expect(structured.locator('table')).toHaveCSS('table-layout','fixed');
     await expect(structured.locator('thead th')).toHaveAttribute('colspan','2');

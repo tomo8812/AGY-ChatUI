@@ -65,7 +65,7 @@ export function createStructureKit(host:Host){
     const {sections,columnSizing,dividers}=a.props;
     const Frame=host.TableFrame;
     const presentation={columnSizing:normalizeEnum(columnSizing,TABLE_COLUMN_SIZINGS,'auto'),dividers:dividers!==false};
-    if(!Array.isArray(sections))return <Frame {...prepareTableMatrix(a.props,a.renderNode)}/>;
+    if(!Array.isArray(sections))return <Frame {...prepareTableMatrix(a.props,a.renderNode)} {...presentation}/>;
     const valid=flat(sections);
     const sectionsOnly=valid.every(n=>isElement(n)&&n.typeName==='TableSection');
     const rendered=valid.filter(n=>isElement(n)&&n.typeName===(sectionsOnly?'TableSection':'TableRow')).map((n,i)=><Fragment key={i}>{a.renderNode(n)}</Fragment>);

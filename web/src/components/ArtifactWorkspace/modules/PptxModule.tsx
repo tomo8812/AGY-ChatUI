@@ -1,4 +1,5 @@
 import {NearViewport} from '../NearViewport';
+import {PagedViewportList,type PageViewportLocation} from '../PagedViewportList';
 import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import React,{useEffect,useRef,useState} from 'react';
@@ -152,6 +153,8 @@ function SlideThumbnailRail({artifact,slides,activeSlideId,activeIndex,onSelect}
 }
 export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDraft,onTarget,beginTargetSelection,target,jumpTarget}:WorkspaceModuleProps){
   const [slideId,setSlideId]=useState('');
+  const pageLocation=useRef<PageViewportLocation|null>(null);
+  const [pdfJump,setPdfJump]=useState<{pageIndex:number}>();
   const [selected,setSelected]=useState('');
   const [baseShape,setBaseShape]=useState('');
   const [canvasText,setCanvasText]=useState(false);
@@ -174,7 +177,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   const stage=useRef<HTMLDivElement>(null);
   const pointer=useRef<{id:string;x:number;y:number;bounds:Bounds;revision:number;part:string}|null>(null);
   const lastSlideIndexRef=useRef(0);
-  useEffect(()=>{lastSlideIndexRef.current=0},[artifact.id]);
+  useEffect(()=>{lastSlideIndexRef.current=0;pageLocation.current=null},[artifact.id]);
   const structure=useRevisionResource(artifact,'pptx-structure',async signal=>{const r=await workspaceApi.structure<Presentation>(artifact.id,signal);assertRevision(artifact,r);return r});
   const savedSlides=structure.data?.slides??[];
   const liveDraft=mode==='edit'&&draft?.baseRevision===artifact.revision?draft:null;
@@ -591,10 +594,12 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
   if(mode==='view' && workerReady) {
     if(structure.error)return <PreviewUnavailableFallback reason={structure.error} filename={artifact.filename} downloadUrl={downloadUrl} onRetry={structure.retry}/>;
     if(!structure.ready)return <div className="workspace-loading" role="status">読み込み中…</div>;
-    return <UnifiedViewerZoomShell resetKey={artifact.id+':slides'}>{savedSlides.map((item,index)=>
-      <section className="workspace-slide-page" key={item.id} style={{aspectRatio:size?size.widthPt+'/'+size.heightPt:'16/9'}}>
+    return <UnifiedViewerZoomShell resetKey={artifact.id+':slides'}><PagedViewportList key={artifact.id} location={pageLocation} restoreId={slide?.id} onActive={id=>{
+      if(id!==slideId){setSlideId(id);setSelected('');setBaseShape('');setCanvasText(false)}
+    }}>{savedSlides.map((item,index)=>
+      <section className="workspace-slide-page" key={item.id} data-workspace-page-id={item.id} style={{aspectRatio:size?size.widthPt+'/'+size.heightPt:'16/9'}}>
         <NearViewport><SlidePage artifact={artifact} index={index}/></NearViewport>
-      </section>)}</UnifiedViewerZoomShell>;
+      </section>)}</PagedViewportList></UnifiedViewerZoomShell>;
   }
   if (!workerReady && (mode === 'view' || mode === 'pin')) {
     return (
@@ -610,7 +615,7 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           >
             <label>
               スライド{' '}
-              <V87ChatKit.Choice aria-label="対象スライド" value={slide?.id ?? ''} onChange={(event) => { setSlideId(event.target.value); setBaseShape(''); }}>
+              <V87ChatKit.Choice aria-label="対象スライド" value={slide?.id ?? ''} onChange={(event) => { setSlideId(event.target.value); setBaseShape(''); const pageIndex=slides.findIndex(item=>item.id===event.target.value);if(pageIndex>=0)setPdfJump({pageIndex}); }}>
                 {slides.map((item, i) => <option key={item.id} value={item.id}>{i + 1}</option>)}
               </V87ChatKit.Choice>
             </label>
@@ -642,7 +647,12 @@ export function PptxModule({artifact,mode,capabilities,draft,editingLocked,onDra
           />
         )}
         <PdfCanvasViewer
-          jumpLocation={jumpTarget?.coords}
+          jumpLocation={jumpTarget?.coords??pdfJump}
+          onActivePageChange={pageIndex=>{
+            const active=slides[pageIndex];
+            if(active&&active.id!==slideId){setSlideId(active.id);setBaseShape('');}
+            if(pdfJump&&pdfJump.pageIndex!==pageIndex)setPdfJump(undefined);
+          }}
           selectedLocation={mode === 'pin' ? target?.contentCoords : undefined}
           documentKey={artifact.id}
           filename={artifact.filename}

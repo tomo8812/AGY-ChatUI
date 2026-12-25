@@ -1,4 +1,5 @@
 import {NearViewport} from '../NearViewport';
+import {PagedViewportList,type PageViewportLocation} from '../PagedViewportList';
 import * as V87ChatKit from '../../../v87/chat.jsx';
 import { ShellButton } from '../../mobile/MobileShell';
 import { isExactXlsxNumber } from '../../../../../shared/xlsx-number';
@@ -22,6 +23,9 @@ const horizontalAlignment={general:'標準',left:'左揃え',center:'中央揃�
 type HorizontalAlignment=keyof typeof horizontalAlignment;
 type Cell = Partial<Record<CellMark, boolean>> & {address:string;value:unknown;type?:string;formula?:string;formulaStatus?:string;horizontal?:string;fontColor?:string;backgroundColor?:string};
 type Coordinate={row:number;col:number};
+type SheetViewport={top:number;left:number;selected:Coordinate;anchor:Coordinate};
+type WorkbookNavigation={activeSheetId:string;location:{current:PageViewportLocation|null};sheets:Map<string,SheetViewport>};
+const emptySheetViewport=():SheetViewport=>({top:0,left:0,selected:{row:0,col:0},anchor:{row:0,col:0}});
 const hasFormula=(cell:Cell|undefined)=>cell?.formula!==undefined||!!cell?.formulaStatus;
 const FORMULA_STATUS:Record<string,string>={
   evaluated_lo:'再計算済み',
@@ -76,11 +80,12 @@ async function csvTile(artifact:WorkspaceModuleProps['artifact'],r0:number,r1:nu
   return {rows:[[await workspaceApi.csvCell(artifact,sourceRow,c0,signal)]],sourceRows:filter?[sourceRow]:undefined};
 }
 export function GridModule(props:WorkspaceModuleProps){
-  if(props.mode==='view' && /\.xlsx$/i.test(props.artifact.filename))return <WorkbookPages {...props}/>;
-  return <GridSheet {...props}/>;
+  const navigation=useMemo<WorkbookNavigation>(()=>({activeSheetId:'',location:{current:null},sheets:new Map()}),[props.artifact.id]);
+  if(props.mode==='view' && /\.xlsx$/i.test(props.artifact.filename))return <WorkbookPages key={props.artifact.id} {...props} navigation={navigation}/>;
+  return <GridSheet key={props.artifact.id} {...props} navigation={navigation}/>;
 }
 
-function WorkbookPages(props:WorkspaceModuleProps){
+function WorkbookPages(props:WorkspaceModuleProps & {navigation:WorkbookNavigation}){
   const {artifact}=props;
   const structure=useRevisionResource(artifact,'workbook-pages',async signal=>{
     const result=await workspaceApi.structure<{sheets:Sheet[]}>(artifact.id,signal);
@@ -88,16 +93,16 @@ function WorkbookPages(props:WorkspaceModuleProps){
   });
   if(structure.error)return <PreviewUnavailableFallback reason={structure.error} downloadUrl={buildArtifactContentUrl(artifact)} filename={artifact.filename} onRetry={structure.retry}/>;
   if(!structure.ready)return <div className="workspace-loading" role="status">読み込み中…</div>;
-  return <UnifiedViewerZoomShell resetKey={artifact.id+':workbook'}>{structure.data!.sheets.map(sheet=>
-    <section key={sheet.id} className="workspace-sheet-page" aria-label={sheet.name}><h3>{sheet.name}</h3>
+  return <UnifiedViewerZoomShell resetKey={artifact.id+':workbook'}><PagedViewportList location={props.navigation.location} restoreId={props.navigation.activeSheetId} onActive={id=>{props.navigation.activeSheetId=id;}}>{structure.data!.sheets.map(sheet=>
+    <section key={sheet.id} data-workspace-page-id={sheet.id} className="workspace-sheet-page" aria-label={sheet.name}><h3>{sheet.name}</h3>
       <NearViewport><GridSheet {...props} fixedSheet={sheet}/></NearViewport>
-    </section>)}</UnifiedViewerZoomShell>;
+    </section>)}</PagedViewportList></UnifiedViewerZoomShell>;
 }
 
-function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet}){
+function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet;navigation:WorkbookNavigation}){
   const {artifact,mode,draft,capabilities,editingLocked,onDraft,onTarget,beginTargetSelection,jumpTarget}=props;
   const xlsx=/\.xlsx$/i.test(artifact.filename);
-  const [sheetId,setSheetId]=useState('');
+  const [sheetId,setSheetId]=useState(()=>props.fixedSheet?.id??props.navigation.activeSheetId);
   const pendingSheetSelection=useRef<{name:string;revision:number}|null>(null);
   const [selected,setSelected]=useState<Coordinate>({row:0,col:0});
   const [anchor,setAnchor]=useState<Coordinate>({row:0,col:0});
@@ -115,6 +120,7 @@ function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet}){
   const scroll=useRef<HTMLDivElement>(null);
   const pendingReveal=useRef<Coordinate|null>(null);
   const [viewport,setViewport]=useState({top:0,left:0,width:800,height:420});
+  const hydratedSheet=useRef<{id:string;el:HTMLDivElement}|null>(null);
   const structure=useRevisionResource<{sheets:Sheet[];rowCount?:number;colCount?:number}>(artifact,'grid-structure:'+filter,async signal=>{
     if(props.fixedSheet)return {sheets:[props.fixedSheet]};
     if(xlsx){
@@ -179,12 +185,39 @@ function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet}){
   const rowOrigin=(row:number)=>savedGridOrigin(row,projectedRows,xlsx?savedRowCount:undefined);
   const colOrigin=(col:number)=>savedGridOrigin(col,projectedCols,xlsx?savedColCount:undefined);
   const csvEmpty=structure.ready&&!xlsx&&!filter&&liveCsvRows===0;
-  const updateViewport=()=>{const el=scroll.current;if(!el)return;const next={top:el.scrollTop,left:el.scrollLeft,width:el.clientWidth,height:el.clientHeight};setViewport(old=>old.top===next.top&&old.left===next.left&&old.width===next.width&&old.height===next.height?old:next)};
+  const updateViewport=()=>{
+    const el=scroll.current;if(!el)return;
+    const next={top:el.scrollTop,left:el.scrollLeft,width:el.clientWidth,height:el.clientHeight};
+    if(xlsx&&sheet&&hydratedSheet.current?.id===sheet.id&&hydratedSheet.current.el===el){
+      const previous=props.navigation.sheets.get(sheet.id)??emptySheetViewport();
+      props.navigation.sheets.set(sheet.id,{...previous,top:next.top,left:next.left});
+    }
+    setViewport(old=>old.top===next.top&&old.left===next.left&&old.width===next.width&&old.height===next.height?old:next);
+  };
+  // Workbook pages may unmount across the near-viewport boundary. Retain
+  // only lightweight per-sheet coordinates in the module owner, not the
+  // grids, observers, range tiles, or other heavyweight page resources.
+  useLayoutEffect(()=>{
+    const el=scroll.current;
+    if(!xlsx||!sheet||!el||!structure.ready)return;
+    if(hydratedSheet.current?.id!==sheet.id||hydratedSheet.current.el!==el){
+      hydratedSheet.current={id:sheet.id,el};
+      const saved=props.navigation.sheets.get(sheet.id)??emptySheetViewport();
+      if(!props.fixedSheet)props.navigation.activeSheetId=sheet.id;
+      setSelected(saved.selected);setAnchor(saved.anchor);
+      el.scrollTop=saved.top;el.scrollLeft=saved.left;
+      props.navigation.sheets.set(sheet.id,saved);
+      updateViewport();
+      return;
+    }
+    const saved=props.navigation.sheets.get(sheet.id)??emptySheetViewport();
+    props.navigation.sheets.set(sheet.id,{...saved,selected,anchor});
+  },[xlsx,sheet?.id,structure.ready,selected,anchor]);
   useEffect(()=>{
     const el=scroll.current;if(!el)return;updateViewport();
     const observer=new ResizeObserver(updateViewport);observer.observe(el);
     return()=>observer.disconnect();
-  },[!!sheet]);
+  },[sheet?.id]);
   const rowAxis=axis(rowCount,CELL_HEIGHT,CELL_HEIGHT,viewport.height,viewport.top),colAxis=axis(colCount,CELL_WIDTH,HEADER,viewport.width,viewport.left);
   // Keep the rendered cell count proportional to the viewport.
   const items=(a:ReturnType<typeof axis>)=>Array.from({length:a.length},(_,index)=>({index,start:a.margin+index*a.cell,size:a.cell}));
@@ -409,7 +442,18 @@ function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet}){
       String((projected??cell)?.value??'');
     return {text,preview:!!liveXlsxDraft&&formulaStatus==='evaluated_lo',status};
   }
+  const activateFixedSheet=()=>{
+    if(!props.fixedSheet||!sheet)return;
+    props.navigation.activeSheetId=sheet.id;
+    const page=scroll.current?.closest<HTMLElement>('.workspace-sheet-page');
+    const scroller=page?.closest<HTMLElement>('.viewer-zoom-scroll');
+    if(page&&scroller){
+      const rect=page.getBoundingClientRect();
+      if(rect.height)props.navigation.location.current={id:sheet.id,offsetRatio:(scroller.getBoundingClientRect().top-rect.top)/rect.height};
+    }
+  };
   function move(row:number,col:number,extend=false){
+    activateFixedSheet();
     row=Math.max(0,Math.min(rowCount-1,row));col=Math.max(0,Math.min(colCount-1,col));
     setSelected({row,col});if(!extend)setAnchor({row,col});
     pendingReveal.current={row,col};
@@ -734,7 +778,7 @@ function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet}){
     pendingSheetSelection.current=selected&&isGridStructureId(id)&&artifact.revision!==undefined
       ? {name:selected.name,revision:artifact.revision}
       : null;
-    setSheetId(id);move(0,0);
+    setSheetId(id);if(xlsx)pendingReveal.current=null;else move(0,0);
   };
   const sheetTabs=sheets.length>1&&<div className={'workspace-sheet-switcher'+(sheets.length<=3?' has-tabs':'')}>
     <V87ChatKit.Choice aria-label="シート" value={sheet?.id??''} onChange={event=>selectSheet(event.target.value)}>
@@ -792,7 +836,7 @@ function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet}){
           onRetry={()=>{structure.retry();setRetry(v=>v+1)}}
         />
       ):<div className="workspace-loading">読み込み中…</div>
-    ):<div className="workspace-virtual-grid" ref={scroll} role="grid" aria-label="表データ" aria-busy={loading} aria-rowcount={rowCount+1} aria-colcount={colCount+1} tabIndex={0} onScroll={updateViewport} onKeyDown={e=>{const delta:Record<string,[number,number]>={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};if(delta[e.key]){e.preventDefault();move(current.row+delta[e.key][0],current.col+delta[e.key][1],e.shiftKey)}else if(e.key==='Enter'&&mode==='edit'){e.preventDefault();formulaInput.current?.focus()}}}>
+    ):<div className="workspace-virtual-grid" ref={scroll} role="grid" aria-label="表データ" aria-busy={loading} aria-rowcount={rowCount+1} aria-colcount={colCount+1} tabIndex={0} onPointerDown={activateFixedSheet} onFocus={activateFixedSheet} onScroll={updateViewport} onKeyDown={e=>{const delta:Record<string,[number,number]>={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};if(delta[e.key]){e.preventDefault();move(current.row+delta[e.key][0],current.col+delta[e.key][1],e.shiftKey)}else if(e.key==='Enter'&&mode==='edit'){e.preventDefault();formulaInput.current?.focus()}}}>
       <div className="workspace-grid-plane" style={{width:colAxis.plane,height:rowAxis.plane}}>
         <div role="row" className="workspace-grid-header" style={{height:CELL_HEIGHT}}><div role="columnheader" className="workspace-grid-corner" style={{width:HEADER}}/>{cols.map(c=><div key={colAxis.start+c.index} role="columnheader" className="workspace-grid-col" style={{left:c.start,width:c.size}}>{colName(colAxis.start+c.index)}</div>)}</div>
         {rows.map(r=>{const row=rowAxis.start+r.index;return <div key={row} role="row" aria-rowindex={row+2} className="workspace-grid-row" style={{top:r.start,height:r.size}}>

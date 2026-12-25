@@ -69,8 +69,14 @@ export function useSidebarSwipe(mobile:boolean,open:boolean,scope:string,refs:Dr
     };
     const opacity=()=>Number(getComputedStyle(backdrop).opacity);
     const hiddenOffset=(w:number)=>-w*1.02;
+    const textEntryFocused=()=>{
+      const element=document.activeElement;
+      if(element instanceof HTMLInputElement)
+        return !['checkbox','radio','range','color','file','button','submit','reset','image','hidden'].includes(element.type);
+      return element?.matches('textarea, [contenteditable]:not([contenteditable="false"])');
+    };
     const unavailable=()=> (window.visualViewport?.scale??1)!==1
-      || document.activeElement?.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
+      || textEntryFocused()
       || document.getSelection()?.isCollapsed===false || hasBlockingOverlay();
     const setPhase=(phase:'dragging'|'settling')=>{
       drawer.dataset.sidebarSwipe=phase;
@@ -82,10 +88,17 @@ export function useSidebarSwipe(mobile:boolean,open:boolean,scope:string,refs:Dr
     };
     const release=()=>{
       cancelClock();settling=null;
-      drawer.removeAttribute('data-sidebar-swipe');
-      backdrop.removeAttribute('data-sidebar-swipe');
+      // Rejoin React's committed class with transitions still disabled.
+      // Otherwise WebKit can start a second native tween from the last
+      // composited frame while the custom gesture pose is being removed.
+      drawer.dataset.sidebarSwipe='releasing';
+      backdrop.dataset.sidebarSwipe='releasing';
       drawer.style.removeProperty('--sidebar-swipe-offset');
       backdrop.style.removeProperty('--sidebar-swipe-opacity');
+      void getComputedStyle(drawer).transform;
+      void getComputedStyle(backdrop).opacity;
+      drawer.removeAttribute('data-sidebar-swipe');
+      backdrop.removeAttribute('data-sidebar-swipe');
     };
     const settled=()=>{
       if(settling===null||latest.current.open!==settling)return;
