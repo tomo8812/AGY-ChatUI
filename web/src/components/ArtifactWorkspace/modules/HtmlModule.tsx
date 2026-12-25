@@ -246,7 +246,7 @@ export function HtmlModule({
         />
       ) : (
         <div className={`workspace-source${mode === 'edit' ? ' split' : ''}`} style={{ flex: 1, minHeight: 0 }}>
-          {mode !== 'view' && resource.data !== null && (
+          {resource.data !== null && (
             <SourceEditor
               onSelectionChange={pin.selection.invalidate}
               editorRef={editorRef}
