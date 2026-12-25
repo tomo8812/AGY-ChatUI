@@ -291,6 +291,7 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
       await viewer.getByRole('button',{name:'ファイル詳細'}).click();
       await expect(viewer.getByText(f.width+' × '+f.height+' px',{exact:true})).toBeVisible();
       await viewer.getByRole('button',{name:'パネルを閉じる',exact:true}).click();
+      await expect(viewer.locator('.workspace-inspector')).toHaveCount(0);
       const composer=viewer.locator('.request-dock .composer-box');
       await expect(composer.locator('.chat-writing textarea')).toHaveCount(1);
       const position=viewer.locator('.workspace-position-control').getByRole('button',{name:/位置指定|指定を終了/});
@@ -316,6 +317,14 @@ test('portrait and landscape images fit centrally at 100% and share the chat com
       expect(await position.evaluate(el=>getComputedStyle(el,'::before').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
       const instruction='画像の表示を確認する';
       const textarea=composer.getByRole('textbox',{name:'依頼内容',exact:true});
+      // Measure the composer independently of the preceding inspector exit
+      // and pin-mode layout change. Require the real fit and settled stage.
+      await assertCenteredFit(viewer);
+      await expect.poll(()=>surface.evaluate(async el=>{
+        const a=el.getBoundingClientRect().height;
+        await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+        return Math.abs(el.getBoundingClientRect().height-a);
+      })).toBeLessThanOrEqual(.5);
       const initialHeight=(await assertOverlay(viewer)).height;
       await textarea.fill(Array.from({length:8},(_,i)=>'入力欄の高さ確認 '+i).join('\n'));
       await assertCenteredFit(viewer);
