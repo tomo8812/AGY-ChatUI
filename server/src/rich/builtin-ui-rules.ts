@@ -1,5 +1,6 @@
 import { BuiltinReadinessError } from '../acp/builtin-readiness.js';
 import { INTELLIGENT_UI_GUIDELINE } from './intelligent-ui-guideline.js';
+import { buildUiPracticeMarkdown } from './intelligent-ui-practice.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -60,6 +61,8 @@ export function buildBuiltinUiRulesMarkdown(): string {
     '- Form 内の送信は検証を通る必要がある。チャットには @ToAssistant の第1引数で作った本文だけが送られる。フォームの全入力や context が自動で送られるとはみなさない。',
     '- Options は ["A","B"] または [{"value":"a","label":"表示A"}] の JSON 配列。value は重複させない。切り替える表示も同じ状態を参照させる。',
     '- 各部品の必須属性・型・子要素・例は、別の内蔵ルール ' + BUILTIN_UI_COMPONENT_RULE_FILENAME + ' を参照する。',
+    '',
+    buildUiPracticeMarkdown(),
     '',
   ].join('\n');
 

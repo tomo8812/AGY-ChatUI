@@ -49,10 +49,19 @@ test('visible completed route maps fetch actual paths automatically for each tra
     await map.getByRole('radio',{name:'徒歩'}).click();
     await expect(map).toContainText('徒歩 約15分');
     expect(calls).toHaveLength(2);
-    await page.route('https://routing.openstreetmap.de/routed-car/**', route => route.fulfill({status:503,body:''}));
+    let carRequests=0;
+    await page.route('https://routing.openstreetmap.de/routed-car/**', route => {
+      if (++carRequests === 1) return route.fulfill({status:503,body:''});
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({code:'Ok',routes:[{
+        geometry:{type:'LineString',coordinates:[[139.77,35.71],[139.768,35.708],[139.76,35.70]]},distance:1500,duration:900,
+      }]})});
+    });
     await map.getByRole('radio',{name:'自動車'}).click();
     await expect(map).toContainText('経路を取得できませんでした');
     await expect(map.locator('.agy-openui-map-fallback svg path[stroke]')).toHaveCount(0);
+    await expect(map).toContainText('自動車 約15分');
+    expect(carRequests).toBe(2);
+    await expect(map.locator('.agy-openui-map-fallback svg path[stroke]')).toBeVisible();
   } finally { await server.cleanup(); }
 });
 

@@ -40,9 +40,9 @@ export function createRouteStore({fetcher = (...args) => fetch(...args), now = D
   const entries = new Map(), listeners = new Map(), consumers = new Map(), queue = new Map();
   let active, timer, nextStart = 0;
   const current = id => id ? entries.get(id)?.value ?? idle : unavailable;
-  function publish(id, value) {
+  function publish(id, value, retryable = false) {
     entries.delete(id);
-    if (value !== idle) entries.set(id, {value, at:now()});
+    if (value !== idle) entries.set(id, {value, at:now(), retryable});
     for (const cb of listeners.get(id) || []) cb();
     // Never evict a result with visible consumers.
     trim();
@@ -57,36 +57,54 @@ export function createRouteStore({fetcher = (...args) => fetch(...args), now = D
     }
   }
   function schedule() {
-    if (timer !== undefined || active || !queue.size) return;
-    // A timer also coalesces mount/unmount and StrictMode's effect replay.
-    timer = setTimeout(start, Math.min(2147483647, Math.max(0, nextStart - now())));
+    if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    if (active || !queue.size) return;
+    // Waiting retries cannot block unrelated ready jobs. The global rate
+    // limit still applies to every request, including retry attempts.
+    const earliest = Math.min(...Array.from(queue.values(), job => job.readyAt));
+    timer = setTimeout(start, Math.min(2147483647, Math.max(0, Math.max(nextStart, earliest) - now())));
   }
   async function start() {
     timer = undefined;
     if (active || !queue.size) return;
     if (now() < nextStart) { schedule(); return; }
-    const [id, {mode, key}] = queue.entries().next().value;
+    const ready = Array.from(queue).find(([,job]) => job.readyAt <= now());
+    if (!ready) { schedule(); return; }
+    const [id, {mode, key, attempt}] = ready;
     queue.delete(id);
     const controller = new AbortController();
-    active = {id, controller};
+    const task = {id, controller, cancelled:false, timedOut:false};
+    active = task;
     nextStart = now() + 1100;
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    publish(id, loading);
+    const timeout = setTimeout(() => { task.timedOut = true; controller.abort(); }, 10000);
+    let retryable = true; // transport/network failure before receiving a response
     try {
       const res = await fetcher(routeURL(mode,key), {credentials:'omit', redirect:'error', referrerPolicy:'origin', signal:controller.signal});
       if (!res.ok) {
-        if (res.status === 429) {
+        retryable = res.status === 408 || res.status === 425 || res.status === 429 || res.status >= 500;
+        if (res.status === 429 || res.status === 503 && res.headers?.has?.('retry-after')) {
           const after = res.headers?.get('retry-after');
           const retryAt = after && /^\d+$/.test(after) ? now() + Number(after) * 1000 : Date.parse(after || '');
           nextStart = Math.max(nextStart, Number.isFinite(retryAt) ? retryAt : now() + 60000);
         }
         throw Error('Route search failed');
       }
+      retryable = false; // syntactically invalid payloads or NoRoute are not transient
       const data = await res.json();
-      if (data?.code !== 'Ok') throw Error('No route');
-      if (!controller.signal.aborted) publish(id, decodeRoute(mode, data.routes?.[0]));
-      else if (consumers.has(id) && !queue.has(id)) publish(id, failed);
+      if (controller.signal.aborted || data?.code !== 'Ok') throw Error('No route');
+      if (!task.cancelled && consumers.has(id)) publish(id, decodeRoute(mode, data.routes?.[0]));
     } catch {
-      if (consumers.has(id) && !queue.has(id)) publish(id, failed);
+      if (!task.cancelled && consumers.has(id) && !queue.has(id)) {
+        const transient = retryable || task.timedOut;
+        // A still-visible map may recover automatically, but only twice
+        // after its first transient failure. Respect shared Retry-After.
+        if (transient && attempt < 2) {
+          const delay = attempt === 0 ? 3000 : 15000;
+          queue.set(id, {mode,key,attempt:attempt+1,readyAt:now()+delay});
+        }
+        publish(id, failed, transient);
+      }
     } finally {
       clearTimeout(timeout);
       active = undefined;
@@ -107,8 +125,9 @@ export function createRouteStore({fetcher = (...args) => fetch(...args), now = D
       const id = mode + '|' + key;
       consumers.set(id, (consumers.get(id) || 0) + 1);
       const snapshot = current(id);
-      if (snapshot === idle || snapshot === failed && now() - entries.get(id).at >= 30000) {
-        queue.set(id,{mode,key});
+      const recorded = entries.get(id);
+      if (!queue.has(id) && (snapshot === idle || snapshot === failed && recorded?.retryable && now() - recorded.at >= 30000)) {
+        queue.set(id,{mode,key,attempt:0,readyAt:now()});
         publish(id, loading);
         schedule();
       }
@@ -116,11 +135,14 @@ export function createRouteStore({fetcher = (...args) => fetch(...args), now = D
         const left = (consumers.get(id) || 0) - 1;
         if (left > 0) { consumers.set(id,left); return; }
         consumers.delete(id);
-        queue.delete(id);
-        if (!queue.size) { clearTimeout(timer); timer = undefined; }
-        if (active?.id === id) active.controller.abort();
-        if (current(id) === loading) publish(id,idle);
+        const queued = queue.delete(id);
+        if (active?.id === id) {
+          active.cancelled = true;
+          active.controller.abort();
+        }
+        if (current(id) === loading || queued && current(id) === failed) publish(id,idle);
         trim();
+        schedule();
       };
     },
   };

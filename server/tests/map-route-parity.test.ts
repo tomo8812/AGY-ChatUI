@@ -61,4 +61,48 @@ describe('automatic map routing', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+  it('recovers a visible map after a transient error, without changing mode',async()=>{
+    vi.useFakeTimers();
+    const fetcher=vi.fn().mockResolvedValueOnce({ok:false,status:503,headers:new Headers()}).mockResolvedValue(response());
+    const store=createRouteStore({fetcher});
+    store.acquire('foot',key);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(store.current('foot|'+key).state).toBe('error');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(store.current('foot|'+key).points).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('bounds retry attempts, respects Retry-After and stops after demand is released',async()=>{
+    vi.useFakeTimers();
+    const fetcher=vi.fn().mockResolvedValue({ok:false,status:429,headers:new Headers({'retry-after':'8'})});
+    const store=createRouteStore({fetcher});
+    const release=store.acquire('foot',key);
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    release();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    store.acquire('foot',key);
+    await vi.advanceTimersByTimeAsync(90000);
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(store.current('foot|'+key).state).toBe('error');
+  });
+  it('does not retry a genuine NoRoute result, even after a map is hidden and shown',async()=>{
+    vi.useFakeTimers();
+    const fetcher=vi.fn().mockResolvedValue({ok:true,json:async()=>({code:'NoRoute'})});
+    const store=createRouteStore({fetcher});
+    const release=store.acquire('foot',key);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    release();
+    store.acquire('foot',key);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(store.current('foot|'+key).points).toBeUndefined();
+  });
 });

@@ -14,6 +14,7 @@ import {
 } from '../src/rich/builtin-ui-rules.js';
 import { props as COMPONENT_PROPS } from '../../shared/component-props.js';
 import { COMPONENT_EXAMPLES, COMPONENT_GUIDE } from '../src/rich/intelligent-ui-components.js';
+import { buildUiPracticeMarkdown, UI_PRACTICE_EXAMPLES } from '../src/rich/intelligent-ui-practice.js';
 import { readComponent, groupInline } from '../../shared/component-tags.js';
 import { splitMarkdownWithDeclarativeUi } from '../../shared/rich-declarative-parser.js';
 import { nativeProgramBudget } from '../../web/src/components/openui/nativeProgramBudget';
@@ -62,6 +63,25 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     }
     expect(md).not.toContain('Intelligent UI デザイン・回答生成ガイドライン');
     expect(buildBuiltinUiRulesMarkdown()).toContain(BUILTIN_UI_COMPONENT_RULE_FILENAME);
+  });
+
+  it('delivers the practical answer-design guidance and admits all published usage examples', () => {
+    const base = buildBuiltinUiRulesMarkdown();
+    const contract = buildBuiltinUiComponentRulesMarkdown();
+    expect(base).toContain(buildUiPracticeMarkdown());
+    expect(base.split('## UI の使い分けと実践例')).toHaveLength(2);
+    expect(contract).not.toContain('## UI の使い分けと実践例');
+    expect(UI_PRACTICE_EXAMPLES).toHaveLength(7);
+    for (const [title, description, example] of UI_PRACTICE_EXAMPLES) {
+      expect(base).toContain(title);
+      expect(base).toContain(description);
+      expect(base).toContain(example);
+      const parsed = splitMarkdownWithDeclarativeUi(example);
+      expect(parsed, title).toHaveLength(1);
+      expect(parsed[0], title).toMatchObject({kind:'component'});
+      expect(nativeProgramBudget(parsed[0].text, false, {snapshot:{}}), title).toMatchObject({ok:true});
+    }
+    expect(Buffer.byteLength(base, 'utf8')).toBeLessThanOrEqual(24000);
   });
 
   it('installs the exact replacement design guideline once, without legacy guidance', () => {
@@ -250,6 +270,7 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       expect(() => assertChatBuiltinProjection(profileDir, workspaceDir, tmpDir, true)).toThrow();
       syncBuiltinUiRulesToProfile(profileDir);
       expect(installedRule).toBe(buildBuiltinUiRulesMarkdown());
+      expect(installedRule).toContain(buildUiPracticeMarkdown());
       const toolDescriptionRule = installedRule.split('## Tool-call descriptions\n')[1]?.split('\n## ')[0];
       expect(toolDescriptionRule).toContain('`toolSummary`, write its value in the user’s language');
       expect(toolDescriptionRule).not.toContain('`purpose`');
