@@ -154,7 +154,7 @@
   --btn-fg: var(--color-text-primary);
 }
 
-.dil-button:hover:not(:disabled) {
+.dil-button:hover:where(:root[data-pointer-hover="true"] *):not(:disabled) {
   background-color: var(--btn-bg-hover);
 }
 

@@ -60,7 +60,7 @@ export const pressableStyles = {
         )
         center / 12px no-repeat;
     }
-    &:hover:not([aria-disabled="true"]) {
+    &:hover:where(:root[data-pointer-hover="true"] *):not([aria-disabled="true"]) {
       ${WASH}: 0.05;
       transform: scale(1.01);
     }
@@ -73,7 +73,7 @@ export const pressableStyles = {
       ${CHECK}: none;
       box-shadow: none;
     }
-    &:hover:has(> ${ROW}),
+    &:hover:where(:root[data-pointer-hover="true"] *):has(> ${ROW}),
     &:active:has(> ${ROW}) {
       transform: none;
     }
@@ -92,7 +92,7 @@ export const pressableStyles = {
       &::after {
         transition: none;
       }
-      &:hover:not([aria-disabled="true"]),
+      &:hover:where(:root[data-pointer-hover="true"] *):not([aria-disabled="true"]),
       &:active:not([aria-disabled="true"]) {
         transform: none;
       }

@@ -69,6 +69,9 @@ for (const engine of ['maplibre', 'svg'] as const) {
           : inline.getByRole('button',{name:'地図を拡大', exact:true});
         await expect(zoom).toHaveCSS('width', engine === 'maplibre' ? '28px' : sdkSize);
         await expect(zoom).toHaveCSS('height', engine === 'maplibre' ? '28px' : sdkSize);
+        // Native zoom controls are reachable without a mouse hover.
+        if(engine==='maplibre' && await page.evaluate(()=>document.documentElement.dataset.pointerHover==='false'))
+          await expect(native).toHaveCSS('opacity','1');
       };
       const pin = engine === 'maplibre'
         ? map.locator('.iui-map-marker[aria-label="北の入口"]')

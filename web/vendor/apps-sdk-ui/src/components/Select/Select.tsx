@@ -1,5 +1,7 @@
 "use client"
 
+import { isMouseHoverMovement } from "../../../../../../shared/pointer-hover"
+
 import clsx from "clsx"
 import { PortalHost } from "../../lib/portalHost"
 import { useSelectActivation } from "../../lib/selectActivation"
@@ -1195,7 +1197,7 @@ const CustomSelectExpandableLimit = ({
   const isHighlighted = value === highlightedValue
 
   const handlePointerMove = (event:React.PointerEvent) => {
-    if (event.pointerType!=="mouse" || (!event.movementX && !event.movementY))return
+    if (!isMouseHoverMovement(event))return
     if (isHighlighted) {
       return
     }
@@ -1268,7 +1270,7 @@ const CustomSelectOption = (option: Option) => {
   }
 
   const handlePointerMove = (event:React.PointerEvent) => {
-    if (event.pointerType!=="mouse" || (!event.movementX && !event.movementY))return
+    if (!isMouseHoverMovement(event))return
     if (isHighlighted) {
       return
     }

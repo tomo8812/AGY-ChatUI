@@ -188,11 +188,11 @@
   .SegmentedControlOption svg {
     display: block;
   }
-    @media (hover: hover) and (pointer: fine) {.SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover {
+    @media (hover: hover) and (pointer: fine) {.SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover:where(:root[data-pointer-hover="true"] *) {
       color: var(--color-text);
 }
 
-      .SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover::before {
+      .SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
         opacity: 0.5;
       }
 }
@@ -422,11 +422,11 @@
   .SegmentedControlOption svg {
     display: block;
   }
-    @media (hover: hover) and (pointer: fine) {.SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover {
+    @media (hover: hover) and (pointer: fine) {.SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover:where(:root[data-pointer-hover="true"] *) {
       color: var(--color-text);
 }
 
-      .SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover::before {
+      .SegmentedControlOption[data-state="off"]:where(:not([disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
         opacity: 0.5;
       }
 }

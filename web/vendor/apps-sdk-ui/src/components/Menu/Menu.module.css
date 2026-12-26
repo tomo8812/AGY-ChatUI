@@ -72,7 +72,7 @@
     outline: none;
   }
 
-  @media (hover: hover) and (pointer: fine) {.MenuItem:hover {
+  @media (hover: hover) and (pointer: fine) {.MenuItem:hover:where(:root[data-pointer-hover="true"] *) {
     /* Prevent links from changing colors */
     color: var(--color-text);
 }
@@ -97,11 +97,11 @@
       transform: scale(1);
     }
 
-    .MenuItem[data-state="open"]:has(.ItemActions:hover)::before, .MenuItem[data-highlighted]:has(.ItemActions:hover)::before {
+    .MenuItem[data-state="open"]:has(.ItemActions:hover:where(:root[data-pointer-hover="true"] *))::before, .MenuItem[data-highlighted]:has(.ItemActions:hover:where(:root[data-pointer-hover="true"] *))::before {
       opacity: 0.4;
     }
 
-    .MenuItem[data-state="open"]:not(:has(.ItemActions:hover)):active::before, .MenuItem[data-highlighted]:not(:has(.ItemActions:hover)):active::before {
+    .MenuItem[data-state="open"]:not(:has(.ItemActions:hover:where(:root[data-pointer-hover="true"] *))):active::before, .MenuItem[data-highlighted]:not(:has(.ItemActions:hover:where(:root[data-pointer-hover="true"] *))):active::before {
       transform: scale(var(--scale, 0.98));
     }
 
@@ -365,7 +365,7 @@
     outline: none;
   }
 
-  @media (hover: hover) and (pointer: fine) {.MenuItem:hover {
+  @media (hover: hover) and (pointer: fine) {.MenuItem:hover:where(:root[data-pointer-hover="true"] *) {
     /* Prevent links from changing colors */
     color: var(--color-text);
 }
@@ -390,11 +390,11 @@
       transform: scale(1);
     }
 
-    .MenuItem[data-state="open"]:has(.ItemActions:hover)::before, .MenuItem[data-highlighted]:has(.ItemActions:hover)::before {
+    .MenuItem[data-state="open"]:has(.ItemActions:hover:where(:root[data-pointer-hover="true"] *))::before, .MenuItem[data-highlighted]:has(.ItemActions:hover:where(:root[data-pointer-hover="true"] *))::before {
       opacity: 0.4;
     }
 
-    .MenuItem[data-state="open"]:not(:has(.ItemActions:hover)):active::before, .MenuItem[data-highlighted]:not(:has(.ItemActions:hover)):active::before {
+    .MenuItem[data-state="open"]:not(:has(.ItemActions:hover:where(:root[data-pointer-hover="true"] *))):active::before, .MenuItem[data-highlighted]:not(:has(.ItemActions:hover:where(:root[data-pointer-hover="true"] *))):active::before {
       transform: scale(var(--scale, 0.98));
     }
 

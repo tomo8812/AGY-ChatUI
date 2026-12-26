@@ -118,7 +118,7 @@ export const radioGroupStyles = {
     transition:
       background 0.15s,
       border-color 0.15s;
-    &:hover {
+    &:hover:where(:root[data-pointer-hover="true"] *) {
       background: ${tokens.hover};
     }
     &[data-selected] {

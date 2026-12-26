@@ -1,3 +1,4 @@
+import { isMouseHoverMovement } from '../../../utils/pointerHover';
 
 
 import {V1Action} from '../V1Controls';
@@ -226,16 +227,17 @@ export function RichTooltip({ trigger, children }: { trigger: ReactNode; childre
   useEffect(() => removeDescription, [removeDescription]);
 
   return <div ref={root} className="rich-tooltip"
-    onPointerEnter={event => {
-      if (event.pointerType !== 'touch') {
+    onPointerMove={event => {
+      if (!hover && isMouseHoverMovement(event.nativeEvent)) {
         setHover(true);
         setDismissed(false);
       }
     }}
     onPointerLeave={event => {
-      if (event.pointerType !== 'touch') setHover(false);
+      if (event.pointerType === 'mouse') setHover(false);
     }}
     onFocus={event => {
+      if (!(event.target instanceof Element) || !event.target.matches(':focus-visible')) return;
       setFocused(true);
       if (!event.currentTarget.contains(event.relatedTarget)) setDismissed(false);
     }}

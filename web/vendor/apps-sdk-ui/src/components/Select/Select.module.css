@@ -192,7 +192,7 @@ background: var(--gray-25);
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .Action:hover::before {
+    .Action:hover:where(:root[data-pointer-hover="true"] *)::before {
       opacity: 1;
       transform: scale(1);
     }
@@ -451,7 +451,7 @@ background: var(--gray-25);
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .Action:hover::before {
+    .Action:hover:where(:root[data-pointer-hover="true"] *)::before {
       opacity: 1;
       transform: scale(1);
     }

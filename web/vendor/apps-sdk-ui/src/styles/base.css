@@ -92,7 +92,7 @@
 ============================================= */
 @custom-variant hover {
   @media (hover: hover) and (pointer: fine) {
-    &:hover {
+    &:hover:where(:root[data-pointer-hover="true"] *) {
       @slot;
     }
   }

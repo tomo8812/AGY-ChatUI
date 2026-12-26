@@ -51,7 +51,7 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.rich-audio-player .rich-audio-mode:hover {
+.rich-audio-player .rich-audio-mode:hover:where(:root[data-pointer-hover="true"] *) {
   background: var(--bg-subtle);
   color: var(--text-primary);
 }
@@ -67,7 +67,7 @@
   background: var(--accent);
   color: var(--on-accent);
 }
-.rich-audio-player .rich-audio-play:hover { background: var(--accent-hover); }
+.rich-audio-player .rich-audio-play:hover:where(:root[data-pointer-hover="true"] *) { background: var(--accent-hover); }
 .rich-audio-play svg { inline-size: 20px; block-size: 20px; }
 .rich-audio-timeline { flex: 1; min-inline-size: 0; }
 .rich-audio-times {

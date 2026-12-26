@@ -83,7 +83,7 @@
   transition: opacity 150ms ease, background-color 150ms ease;
 }
 
-.dil-pressable[data-d-component="pressable"]:hover:not(:disabled) {
+.dil-pressable[data-d-component="pressable"]:hover:where(:root[data-pointer-hover="true"] *):not(:disabled) {
   background-image:linear-gradient(color-mix(in srgb,currentColor 4%,transparent),color-mix(in srgb,currentColor 4%,transparent));
 }
 

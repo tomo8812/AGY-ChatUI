@@ -45,15 +45,15 @@ export const fieldStyles = {
       padding: ${pad};
       border-radius: var(--openui-radius-l, 10px);
     }
-    &.openui-select-trigger:not(:hover):not([data-state="open"]):not([aria-invalid="true"]),
-    & .openui-date-picker-trigger:not(:hover):not([data-state="open"]) {
+    &.openui-select-trigger:not(:hover:where(:root[data-pointer-hover="true"] *)):not([data-state="open"]):not([aria-invalid="true"]),
+    & .openui-date-picker-trigger:not(:hover:where(:root[data-pointer-hover="true"] *)):not([data-state="open"]) {
       border-color: ${interactive};
     }
     & .openui-date-picker-trigger {
       background-color: ${subtle};
       box-shadow: none;
     }
-    & .openui-date-picker-trigger:hover,
+    & .openui-date-picker-trigger:hover:where(:root[data-pointer-hover="true"] *),
     & .openui-date-picker-trigger[data-state="open"] {
       background-color: ${highlight};
     }

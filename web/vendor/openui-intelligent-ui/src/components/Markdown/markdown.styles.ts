@@ -172,7 +172,7 @@ export const markdownStyles = {
   `,
   row: css`
     transition: background 0.15s;
-    &:hover {
+    &:hover:where(:root[data-pointer-hover="true"] *) {
       background: color-mix(in srgb, ${tokens.surface} 70%, transparent);
     }
     &:last-child {

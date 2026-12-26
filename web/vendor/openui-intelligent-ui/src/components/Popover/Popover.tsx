@@ -25,9 +25,9 @@ export interface PopoverProps {
  * Opens a small, non-modal panel. Positioned from the panel's measured size
  * (before paint, so it never jumps): below the trigger, or above when there
  * is no room below and there is room above, and kept inside the screen.
- * Focus moves into the panel on open. Escape, or tabbing past the panel's
- * first or last control, closes it and returns focus to the trigger, so the
- * page's tab order continues from there; clicking elsewhere closes it too.
+ * Opening and dismissing the panel do not move focus automatically.
+ * Explicit Tab from the trigger enters the panel; leaving by Tab continues
+ * the page keyboard order. Clicking elsewhere or Escape closes it.
  * An icon-only trigger is named "Show details", which also names the panel.
  */
 export function Popover({ trigger, children }: PopoverProps) {
@@ -46,10 +46,9 @@ export function Popover({ trigger, children }: PopoverProps) {
   const [unnamed, setUnnamed] = useState(false);
   useBrowserLayoutEffect(() => setUnnamed(!button.current?.textContent?.trim()), [trigger]);
 
-  const close = (refocus: boolean) => {
+  const close = () => {
     setOpen(false);
     setAt(null);
-    if (refocus) button.current?.focus();
   };
 
   useBrowserLayoutEffect(() => {
@@ -64,22 +63,27 @@ export function Popover({ trigger, children }: PopoverProps) {
   }, [open]);
 
   useEffect(() => {
-    if (at) panel.current?.focus({ preventScroll: true });
-  }, [at]);
-
-  useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!panel.current?.contains(target) && !button.current?.contains(target)) close(false);
+      if (!panel.current?.contains(target) && !button.current?.contains(target)) close();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close(true);
+      if (event.key === "Escape") close();
+      if (event.key === "Tab" && !event.shiftKey && !event.defaultPrevented &&
+          document.activeElement === button.current && panel.current) {
+        const candidates = panel.current.querySelectorAll<HTMLElement>("a[href],button:not(:disabled),input:not(:disabled):not([type='hidden']),select:not(:disabled),textarea:not(:disabled),[tabindex='0']");
+        for (const first of candidates) {
+          if (first.tabIndex < 0 || first.closest("[inert]") || !first.getClientRects().length) continue;
+          first.focus();
+          if (document.activeElement === first) { event.preventDefault(); break; }
+        }
+      }
     };
     const onScroll = (event: Event) => {
       // Capturing sees every scroll on the page, including a table or carousel inside the panel.
       if (event.target instanceof Node && panel.current?.contains(event.target)) return;
-      close(!!panel.current?.contains(document.activeElement));
+      close();
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -102,7 +106,7 @@ export function Popover({ trigger, children }: PopoverProps) {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={unnamed ? "Show details" : undefined}
-        onClick={() => (open ? close(false) : setOpen(true))}
+        onClick={() => (open ? close() : setOpen(true))}
       >
         {trigger}
       </button>
@@ -134,12 +138,17 @@ export function Popover({ trigger, children }: PopoverProps) {
                 : document.activeElement === last ||
                   (focusable.length === 0 && document.activeElement === panel.current);
               if (!leaving) return;
-              event.preventDefault();
-              close(true);
+              // A Tab boundary is explicit keyboard navigation. Resume
+              // the trigger's native document/tab order, without attempting
+              // to infer arbitrary focus order across modal or portal scopes.
+              const trigger = button.current;
+              trigger?.focus();
+              if (document.activeElement === trigger) event.preventDefault();
+              close();
             }}
             onBlur={(event) => {
               const next = event.relatedTarget as Node | null;
-              if (next && !panel.current?.contains(next) && next !== button.current) close(false);
+              if (next && !panel.current?.contains(next) && next !== button.current) close();
             }}
           >
             {children}

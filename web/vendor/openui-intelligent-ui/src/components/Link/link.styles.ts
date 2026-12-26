@@ -13,7 +13,7 @@ export const linkStyles = {
     text-decoration: underline;
     text-decoration-color: ${tokens.borderStrong};
     text-underline-offset: 3px;
-    &:hover {
+    &:hover:where(:root[data-pointer-hover="true"] *) {
       text-decoration-color: currentColor;
     }
     &:focus-visible {

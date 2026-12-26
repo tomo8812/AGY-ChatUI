@@ -255,7 +255,7 @@ background-color: var(--alpha-08);
       opacity 0.15s var(--cubic-enter);
   }
 
-  .InteractiveDay:hover::before {
+  .InteractiveDay:hover:where(:root[data-pointer-hover="true"] *)::before {
     opacity: 1;
   }
 
@@ -554,7 +554,7 @@ background-color: var(--alpha-08);
       opacity 0.15s var(--cubic-enter);
   }
 
-  .InteractiveDay:hover::before {
+  .InteractiveDay:hover:where(:root[data-pointer-hover="true"] *)::before {
     opacity: 1;
   }
 

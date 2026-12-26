@@ -115,12 +115,12 @@ export const buttonStyles = {
       --openui-interactive-accent-disabled: ${tokens.ink};
       --openui-text-accent-primary: ${tokens.onInk};
       --openui-border-accent: transparent;
-      &.openui-button:hover:not(:disabled) {
+      &.openui-button:hover:where(:root[data-pointer-hover="true"] *):not(:disabled) {
         filter: var(${HOVER_FILTER}, none);
       }
     `,
     outline: css`
-      &.openui-button:not(:hover, :active),
+      &.openui-button:not(:hover:where(:root[data-pointer-hover="true"] *), :active),
       &.openui-button:disabled {
         background-color: ${tokens.canvas};
       }
@@ -131,7 +131,7 @@ export const buttonStyles = {
     soft: css`
       --openui-highlight: ${tokens.pressed};
       --openui-border-interactive: transparent;
-      &.openui-button:not(:hover, :active),
+      &.openui-button:not(:hover:where(:root[data-pointer-hover="true"] *), :active),
       &.openui-button:disabled {
         background-color: ${tokens.surface};
       }

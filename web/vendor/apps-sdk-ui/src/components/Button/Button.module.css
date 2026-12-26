@@ -319,11 +319,11 @@
         opacity: 1;
         transform: scale(1);
       }
-      @media (hover: hover) and (pointer: fine) {.Button[data-variant="ghost"]:where(:not([data-disabled])):hover {
+      @media (hover: hover) and (pointer: fine) {.Button[data-variant="ghost"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *) {
         color: var(--button-text-color-hover);
 }
 
-        .Button[data-variant="ghost"]:where(:not([data-disabled])):hover::before {
+        .Button[data-variant="ghost"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           opacity: 1;
           transform: scale(1);
         }
@@ -416,7 +416,7 @@
         background-color: var(--button-background-color-hover);
       }
       @media (hover: hover) and (pointer: fine) {
-        .Button[data-variant="solid"]:where(:not([data-disabled])):hover::before {
+        .Button[data-variant="solid"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           background-color: var(--button-background-color-hover);
         }
 }
@@ -507,7 +507,7 @@
         background-color: var(--button-background-color-hover);
       }
       @media (hover: hover) and (pointer: fine) {
-        .Button[data-variant="soft"]:where(:not([data-disabled])):hover::before {
+        .Button[data-variant="soft"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           background-color: var(--button-background-color-hover);
         }
 }
@@ -612,11 +612,11 @@
           0 0 0 1px var(--button-border-color-hover) inset,
           var(--button-shadow-custom, 0 0 #00000000);
       }
-      @media (hover: hover) and (pointer: fine) {.Button[data-variant="outline"]:where(:not([data-disabled])):hover {
+      @media (hover: hover) and (pointer: fine) {.Button[data-variant="outline"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *) {
         color: var(--button-text-color-hover);
 }
 
-        .Button[data-variant="outline"]:where(:not([data-disabled])):hover::before {
+        .Button[data-variant="outline"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           background-color: var(--button-background-color-hover);
           box-shadow:
             0 0 0 1px var(--button-border-color-hover) inset,
@@ -1166,11 +1166,11 @@
         opacity: 1;
         transform: scale(1);
       }
-      @media (hover: hover) and (pointer: fine) {.Button[data-variant="ghost"]:where(:not([data-disabled])):hover {
+      @media (hover: hover) and (pointer: fine) {.Button[data-variant="ghost"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *) {
         color: var(--button-text-color-hover);
 }
 
-        .Button[data-variant="ghost"]:where(:not([data-disabled])):hover::before {
+        .Button[data-variant="ghost"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           opacity: 1;
           transform: scale(1);
         }
@@ -1263,7 +1263,7 @@
         background-color: var(--button-background-color-hover);
       }
       @media (hover: hover) and (pointer: fine) {
-        .Button[data-variant="solid"]:where(:not([data-disabled])):hover::before {
+        .Button[data-variant="solid"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           background-color: var(--button-background-color-hover);
         }
 }
@@ -1354,7 +1354,7 @@
         background-color: var(--button-background-color-hover);
       }
       @media (hover: hover) and (pointer: fine) {
-        .Button[data-variant="soft"]:where(:not([data-disabled])):hover::before {
+        .Button[data-variant="soft"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           background-color: var(--button-background-color-hover);
         }
 }
@@ -1459,11 +1459,11 @@
           0 0 0 1px var(--button-border-color-hover) inset,
           var(--button-shadow-custom, 0 0 #00000000);
       }
-      @media (hover: hover) and (pointer: fine) {.Button[data-variant="outline"]:where(:not([data-disabled])):hover {
+      @media (hover: hover) and (pointer: fine) {.Button[data-variant="outline"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *) {
         color: var(--button-text-color-hover);
 }
 
-        .Button[data-variant="outline"]:where(:not([data-disabled])):hover::before {
+        .Button[data-variant="outline"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           background-color: var(--button-background-color-hover);
           box-shadow:
             0 0 0 1px var(--button-border-color-hover) inset,

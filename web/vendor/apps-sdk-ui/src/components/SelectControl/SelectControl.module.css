@@ -330,7 +330,7 @@
         transform: scale(1);
       }
       @media (hover: hover) and (pointer: fine) {
-        .SelectControl[data-variant="ghost"]:where(:not([data-disabled])):hover::before {
+        .SelectControl[data-variant="ghost"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           opacity: 1;
           transform: scale(1);
         }
@@ -354,7 +354,7 @@
         }
 
         @media (hover: hover) and (pointer: fine) {
-          .SelectControl[data-variant="ghost"]:where(:not([data-disabled]))[data-invalid]:hover::before {
+          .SelectControl[data-variant="ghost"]:where(:not([data-disabled]))[data-invalid]:hover:where(:root[data-pointer-hover="true"] *)::before {
             --select-control-background-color: var(--color-background-primary-ghost-hover);
           }
 }
@@ -373,7 +373,7 @@
         --select-control-background-color: var(--color-background-primary-soft-alpha-hover);
       }
       @media (hover: hover) and (pointer: fine) {
-        .SelectControl[data-variant="soft"]:where(:not([data-disabled])):hover::before {
+        .SelectControl[data-variant="soft"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           --select-control-background-color: var(--color-background-primary-soft-alpha-hover);
         }
 }
@@ -407,7 +407,7 @@
     .SelectControl[data-variant="outline"][data-state="open"] {
       --select-control-border-color: var(--input-outline-border-color-hover);
     }
-      @media (hover: hover) and (pointer: fine) {.SelectControl[data-variant="outline"]:where(:not([data-disabled])):hover {
+      @media (hover: hover) and (pointer: fine) {.SelectControl[data-variant="outline"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *) {
         --select-control-border-color: var(--input-outline-border-color-hover);
 }
 }
@@ -434,8 +434,8 @@
     Hover
   ============================================= */
     @media (hover: hover) and (pointer: fine) {
-      .SelectControl:not([data-disabled]):hover .Clear,
-      .SelectControl:not([data-disabled]):hover .DropdownIcon {
+      .SelectControl:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) .Clear,
+      .SelectControl:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) .DropdownIcon {
         opacity: 1;
       }
 }
@@ -878,7 +878,7 @@
         transform: scale(1);
       }
       @media (hover: hover) and (pointer: fine) {
-        .SelectControl[data-variant="ghost"]:where(:not([data-disabled])):hover::before {
+        .SelectControl[data-variant="ghost"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           opacity: 1;
           transform: scale(1);
         }
@@ -902,7 +902,7 @@
         }
 
         @media (hover: hover) and (pointer: fine) {
-          .SelectControl[data-variant="ghost"]:where(:not([data-disabled]))[data-invalid]:hover::before {
+          .SelectControl[data-variant="ghost"]:where(:not([data-disabled]))[data-invalid]:hover:where(:root[data-pointer-hover="true"] *)::before {
             --select-control-background-color: var(--color-background-primary-ghost-hover);
           }
 }
@@ -921,7 +921,7 @@
         --select-control-background-color: var(--color-background-primary-soft-alpha-hover);
       }
       @media (hover: hover) and (pointer: fine) {
-        .SelectControl[data-variant="soft"]:where(:not([data-disabled])):hover::before {
+        .SelectControl[data-variant="soft"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *)::before {
           --select-control-background-color: var(--color-background-primary-soft-alpha-hover);
         }
 }
@@ -955,7 +955,7 @@
     .SelectControl[data-variant="outline"][data-state="open"] {
       --select-control-border-color: var(--input-outline-border-color-hover);
     }
-      @media (hover: hover) and (pointer: fine) {.SelectControl[data-variant="outline"]:where(:not([data-disabled])):hover {
+      @media (hover: hover) and (pointer: fine) {.SelectControl[data-variant="outline"]:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *) {
         --select-control-border-color: var(--input-outline-border-color-hover);
 }
 }
@@ -982,8 +982,8 @@
     Hover
   ============================================= */
     @media (hover: hover) and (pointer: fine) {
-      .SelectControl:not([data-disabled]):hover .Clear,
-      .SelectControl:not([data-disabled]):hover .DropdownIcon {
+      .SelectControl:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) .Clear,
+      .SelectControl:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) .DropdownIcon {
         opacity: 1;
       }
 }

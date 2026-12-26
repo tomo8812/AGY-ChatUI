@@ -155,7 +155,7 @@
   cursor: pointer;
 }
 
-.mermaid-toolbar .mermaid-tool:is(:hover, [aria-expanded="true"]) {
+.mermaid-toolbar .mermaid-tool:is(:hover:where(:root[data-pointer-hover="true"] *), [aria-expanded="true"]) {
   color: var(--text-primary);
   background: var(--bg-hover);
 }

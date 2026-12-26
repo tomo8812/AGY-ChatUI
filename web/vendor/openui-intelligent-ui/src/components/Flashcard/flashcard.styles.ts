@@ -30,7 +30,7 @@ export const flashcardStyles = {
     text-align: center;
     cursor: pointer;
     perspective: 900px;
-    &:hover {
+    &:hover:where(:root[data-pointer-hover="true"] *) {
       ${FACE_BORDER}: ${tokens.borderStrong};
     }
     &[aria-pressed="true"] {

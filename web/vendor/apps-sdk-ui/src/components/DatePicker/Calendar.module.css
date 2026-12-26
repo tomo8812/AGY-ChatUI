@@ -160,7 +160,7 @@ background-color: var(--alpha-08);
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .InteractiveDay:hover::before {
+    .InteractiveDay:hover:where(:root[data-pointer-hover="true"] *)::before {
       opacity: 1;
     }
 }
@@ -358,7 +358,7 @@ background-color: var(--alpha-08);
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .InteractiveDay:hover::before {
+    .InteractiveDay:hover:where(:root[data-pointer-hover="true"] *)::before {
       opacity: 1;
     }
 }
