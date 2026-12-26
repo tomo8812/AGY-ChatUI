@@ -329,9 +329,10 @@ const ContentImpl = ({
   }
 
   // A nonmodal popup leaves focus where the user placed it. An explicit Tab
-  // from its own trigger enters its controls (never an unrelated input).
+  // from its own trigger enters its controls, even for a passive preview
+  // (never an unrelated input).
   useEffect(() => {
-    if (!open || passive) return
+    if (!open) return
     const enter = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.key !== "Tab" || event.shiftKey ||
           !triggerRef.current?.contains(document.activeElement) || !contentRef.current) return
@@ -346,7 +347,7 @@ const ContentImpl = ({
     }
     document.addEventListener("keydown", enter)
     return () => document.removeEventListener("keydown", enter)
-  }, [open, passive, triggerRef, contentRef])
+  }, [open, triggerRef, contentRef])
 
   // An explicit API opt-in can focus the neutral content surface, but no
   // normal opening automatically chooses an item or steals focus.

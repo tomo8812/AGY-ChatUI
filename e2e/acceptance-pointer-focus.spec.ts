@@ -41,6 +41,18 @@ test('long-press chat and message menus do not select an action; settings stays 
     await page.getByLabel('パスワード').fill('password123');
     await page.getByRole('button',{name:'ログイン',exact:true}).click();
     const mobile=testInfo.project.name==='iphone-webkit';
+    const effort=page.locator('.effort-trigger-btn');
+    await expect(effort).toBeVisible();
+    // A stationary/synthesized mouse event must not open an SDK tooltip.
+    await effort.dispatchEvent('pointermove',{pointerType:'mouse',isPrimary:true,movementX:0,movementY:0,bubbles:true});
+    await page.waitForTimeout(300);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    if(!mobile){
+      await effort.hover();
+      await expect(page.getByRole('tooltip')).toHaveCount(1);
+      await page.mouse.move(0,0);
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+    }
     const message=page.locator('.assistant-body').filter({hasText:'長押しする本文です。'});
     await expect(message).toBeVisible();
     let release:()=>Promise<unknown>;
@@ -163,5 +175,35 @@ test('ordinary answer popover waits for explicit keyboard navigation and does no
       await next.click();
     }else await next.tap();
     await expect(page.locator('.oi-deck-count')).toHaveText('2 / 2');
+  }finally{await app.cleanup()}
+});
+
+
+test('initially open answer popover is passive until its own trigger receives explicit Tab',async({page})=>{
+  const app=await createTestServer({installDocRuntime:'off'});
+  try{
+    const username='passive_tab_actor';
+    const {client,userId}=await registerAndSeedAgy(app,username);
+    const {data:{chat}}=await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'Passive popup'});
+    const now=Date.now();
+    app.ctx.db.createMessage({id:'passive-popup',chatId:chat.id,userId,clientMessageId:null,role:'assistant',
+      contentText:'<col><popover open="true"><slot name="trigger"><popover-trigger>受信した補足</popover-trigger></slot><slot name="content"><popover-content><button>受信補足操作</button></popover-content></slot></popover><button>通常次</button></col>',
+      thoughtsText:'',toolCalls:[],attachments:[],artifactIds:[],status:'completed',runId:null,errorMessage:null,createdAt:now,updatedAt:now});
+    await page.goto(app.baseUrl+'/?chatId='+chat.id);
+    await page.getByLabel('ユーザー名').fill(username);
+    await page.getByLabel('パスワード').fill('password123');
+    await page.getByRole('button',{name:'ログイン',exact:true}).click();
+    const popup=page.locator('[data-d-component="popover-content"]').filter({hasText:'受信補足操作'}).last();
+    const ownTrigger=page.getByRole('button',{name:'受信した補足',exact:true});
+    const ownAction=popup.getByRole('button',{name:'受信補足操作'});
+    await expect(ownAction).toBeVisible();
+    expect(await focusedControl(popup)).toBe(false);
+    // This is a deliberate keyboard action on this popup, not incoming
+    // model content stealing focus from the unrelated composer.
+    await ownTrigger.focus();await page.keyboard.press('Tab');
+    await expect(ownAction).toBeFocused();
+    await page.keyboard.press('Escape');await expect(popup).toHaveCount(0);
+    await expect(ownTrigger).not.toBeFocused();
+    await expect(page.getByRole('button',{name:'通常次'})).toBeVisible();
   }finally{await app.cleanup()}
 });

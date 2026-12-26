@@ -1,5 +1,7 @@
 "use client"
 
+import { isMouseHoverMovement } from "../../../../../../shared/pointer-hover"
+
 import clsx from "clsx"
 import { Tooltip as RadixTooltip, Slot } from "radix-ui"
 import { useState, type MouseEventHandler, type PointerEventHandler } from "react"
@@ -128,7 +130,7 @@ export const Tooltip = (props: TooltipProps) => {
       onOpenChange={handleOpenChange}
       disableHoverableContent={!interactive}
     >
-      <RadixTooltip.Trigger asChild>
+      <Trigger asChild>
         <Slot.Root
           {...restProps}
           ref={forwardedRef}
@@ -143,7 +145,7 @@ export const Tooltip = (props: TooltipProps) => {
         >
           {children}
         </Slot.Root>
-      </RadixTooltip.Trigger>
+      </Trigger>
       <Content
         maxWidth={maxWidth}
         compact={compact}
@@ -255,10 +257,20 @@ type TooltipTriggerProps = RadixTooltip.TooltipTriggerProps & {
 export const Trigger = ({
   children,
   asChild = true,
+  onPointerMove,
+  onFocus,
   ...restProps
 }: RadixTooltip.TooltipTriggerProps) => {
   return (
-    <RadixTooltip.Trigger asChild={asChild} {...restProps}>
+    <RadixTooltip.Trigger asChild={asChild} {...restProps}
+      onPointerMove={event => {
+        onPointerMove?.(event)
+        if (!isMouseHoverMovement(event)) event.preventDefault()
+      }}
+      onFocus={event => {
+        onFocus?.(event)
+        if (!event.currentTarget.matches(":focus-visible")) event.preventDefault()
+      }}>
       {children}
     </RadixTooltip.Trigger>
   )
