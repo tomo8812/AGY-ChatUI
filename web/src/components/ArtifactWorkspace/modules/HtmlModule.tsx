@@ -242,7 +242,7 @@ export function HtmlModule({
       {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
       {resource.loading && mode !== 'view' && <p className="muted-xs">読み込み中…</p>}
       {resource.data === null && !resource.loading && resource.error && mode !== 'view' && (
-        <PreviewUnavailableFallback
+        <PreviewUnavailableFallback mimeType={artifact.mimeType}
           filename={artifact.filename}
           downloadUrl={downloadUrl}
           reason={resource.error}

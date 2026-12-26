@@ -257,7 +257,7 @@ background: var(--gray-25);
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {/* =============================================
   Custom Select
 ============================================= */.Menu {

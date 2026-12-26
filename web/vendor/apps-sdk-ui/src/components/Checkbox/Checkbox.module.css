@@ -184,7 +184,7 @@ background-color: var(--gray-200);
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.Container {
   position: relative;
   display: flex;

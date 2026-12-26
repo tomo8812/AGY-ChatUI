@@ -4,12 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  BUILTIN_UI_COMPONENT_RULE_FILENAME,
+  BUILTIN_UI_COMPONENT_RULE_REL_PATH,
   BUILTIN_UI_RULE_FILENAME,
   BUILTIN_UI_RULE_REL_PATH,
   buildBuiltinUiRulesMarkdown,
+  buildBuiltinUiComponentRulesMarkdown,
   syncBuiltinUiRulesToProfile,
 } from '../src/rich/builtin-ui-rules.js';
 import { props as COMPONENT_PROPS } from '../../shared/component-props.js';
+import { COMPONENT_EXAMPLES, COMPONENT_GUIDE } from '../src/rich/intelligent-ui-components.js';
+import { buildUiPracticeMarkdown, UI_PRACTICE_EXAMPLES } from '../src/rich/intelligent-ui-practice.js';
 import { readComponent, groupInline } from '../../shared/component-tags.js';
 import { splitMarkdownWithDeclarativeUi } from '../../shared/rich-declarative-parser.js';
 import { nativeProgramBudget } from '../../web/src/components/openui/nativeProgramBudget';
@@ -19,8 +24,8 @@ import { ensureUserDirs } from '../src/files/workspace.js';
 
 describe('Built-in Global Rules for Declarative Interactive UI', () => {
   it('has trigger: always_on frontmatter and covers all v87 components from shared/component-props.js', () => {
-    const md = buildBuiltinUiRulesMarkdown();
-    expect(md).toMatch(/^---\r?\ntrigger:\s*always_on\r?\n---/);
+    const md = buildBuiltinUiComponentRulesMarkdown();
+    expect(md).toMatch(/^---\r?\ntrigger:\s*always_on\r?\n/);
 
     const componentNames = Object.keys(COMPONENT_PROPS);
     expect(componentNames.length).toBeGreaterThanOrEqual(70);
@@ -32,6 +37,51 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     for (const legacy of ['rich_create', 'rich_capabilities', 'rich_validate', 'rich_get', 'rich_save_as_artifact', 'agy-rich://', '<ui:']) {
       expect(md, `Built-in UI rules must not mention deprecated "${legacy}"`).not.toContain(legacy);
     }
+  });
+
+  it('covers the same set of components as the shared parser, and every published example enters the native renderer', () => {
+    const md = buildBuiltinUiComponentRulesMarkdown();
+    expect(Object.keys(COMPONENT_GUIDE).sort()).toEqual(Object.keys(COMPONENT_PROPS).sort());
+    for (const [name, [, fields]] of Object.entries(COMPONENT_GUIDE)) {
+      // Each attribute heading must be present exactly once. Splitting on
+      // separators deliberately ignores values and nested JSON keys.
+      const headers = fields.split('; ').flatMap(field => field.split(':', 1)[0].split('/').map(key => key.replace(/!$/, '')));
+      expect(headers.sort(), name).toEqual(COMPONENT_PROPS[name].split(' ').sort());
+    }
+    for (const [label, example] of COMPONENT_EXAMPLES) {
+      expect(md).toContain(example);
+      const parts = splitMarkdownWithDeclarativeUi(example);
+      const programs = parts.filter(part => part.kind === 'component');
+      expect(programs.length, label).toBeGreaterThan(0);
+      for (const {text} of programs) {
+        expect(nativeProgramBudget(text, false, {snapshot:{}}), label + ': ' + text).toMatchObject({ok:true});
+      }
+    }
+    // The Antigravity per-file UTF-8 limit is 24,000 bytes after includes.
+    for (const rule of [md, buildBuiltinUiRulesMarkdown()]) {
+      expect(Buffer.byteLength(rule, 'utf8')).toBeLessThanOrEqual(24000);
+    }
+    expect(md).not.toContain('Intelligent UI デザイン・回答生成ガイドライン');
+    expect(buildBuiltinUiRulesMarkdown()).toContain(BUILTIN_UI_COMPONENT_RULE_FILENAME);
+  });
+
+  it('delivers the practical answer-design guidance and admits all published usage examples', () => {
+    const base = buildBuiltinUiRulesMarkdown();
+    const contract = buildBuiltinUiComponentRulesMarkdown();
+    expect(base).toContain(buildUiPracticeMarkdown());
+    expect(base.split('## UI の使い分けと実践例')).toHaveLength(2);
+    expect(contract).not.toContain('## UI の使い分けと実践例');
+    expect(UI_PRACTICE_EXAMPLES).toHaveLength(7);
+    for (const [title, description, example] of UI_PRACTICE_EXAMPLES) {
+      expect(base).toContain(title);
+      expect(base).toContain(description);
+      expect(base).toContain(example);
+      const parsed = splitMarkdownWithDeclarativeUi(example);
+      expect(parsed, title).toHaveLength(1);
+      expect(parsed[0], title).toMatchObject({kind:'component'});
+      expect(nativeProgramBudget(parsed[0].text, false, {snapshot:{}}), title).toMatchObject({ok:true});
+    }
+    expect(Buffer.byteLength(base, 'utf8')).toBeLessThanOrEqual(24000);
   });
 
   it('installs the exact replacement design guideline once, without legacy guidance', () => {
@@ -53,8 +103,8 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     expect(md).toContain('数値 gap/padding');
     expect(md).toContain('padding="16" は 64px');
     expect(md).toContain('variant="soft"` は枠なし');
-    expect(md).toContain('「**方法を比較した**」という結果');
-    expect(md).toContain('<bold>「方法を比較した」</bold>という結果');
+    expect(md).toContain('**「方法を比較した」**という結果');
+    expect(md).toContain('<math inline="true">x^2</math>');
     expect(md).toContain('padding="16px"');
     expect(md).toContain('gap="8px"');
     // The contract describes the renderer; the renderer is not changed to fit the prompt.
@@ -134,6 +184,9 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       expect(first.filePath).toBe(path.join(profileDir, BUILTIN_UI_RULE_REL_PATH));
       expect(fs.readFileSync(first.filePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
 
+      const componentFile = path.join(profileDir, BUILTIN_UI_COMPONENT_RULE_REL_PATH);
+      expect(fs.readFileSync(componentFile, 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
+
       // Second sync is a no-op
       const second = syncBuiltinUiRulesToProfile(profileDir);
       expect(second.updated).toBe(false);
@@ -144,12 +197,19 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       expect(third.updated).toBe(true);
       expect(fs.readFileSync(first.filePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
 
+      // The sibling rule can also be repaired without changing the guide.
+      fs.writeFileSync(componentFile, 'outdated component rule', 'utf8');
+      const fourth = syncBuiltinUiRulesToProfile(profileDir);
+      expect(fourth.updated).toBe(true);
+      expect(fs.readFileSync(first.filePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
+      expect(fs.readFileSync(componentFile, 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
+
       // User's own rule file is completely untouched
       expect(fs.readFileSync(userRulePath, 'utf8')).toBe(
         '---\ntrigger: always_on\n---\nUser custom rule content\n'
       );
       const ruleFiles = fs.readdirSync(path.join(profileDir, '.gemini', 'config', 'rules')).sort();
-      expect(ruleFiles).toEqual([BUILTIN_UI_RULE_FILENAME, 'my-custom-rule.md']);
+      expect(ruleFiles).toEqual([BUILTIN_UI_COMPONENT_RULE_FILENAME, BUILTIN_UI_RULE_FILENAME, 'my-custom-rule.md']);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -166,6 +226,7 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       });
       const rulePath = path.join(profileDir, BUILTIN_UI_RULE_REL_PATH);
       expect(fs.existsSync(rulePath)).toBe(true);
+      expect(fs.readFileSync(path.join(profileDir, BUILTIN_UI_COMPONENT_RULE_REL_PATH), 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
       expect(fs.readFileSync(rulePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -176,6 +237,7 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     const {
       buildAgyCommandSpec,
       ensurePerChatHomeDir,
+      assertChatBuiltinProjection,
       SANDBOX_HOME_MOUNT,
     } = await import('../src/acp/env-isolation.js');
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rules-runtime-'));
@@ -201,7 +263,14 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       const chatHome = ensurePerChatHomeDir(profileDir, workspaceDir, null);
       const chatRulePath = path.join(chatHome, BUILTIN_UI_RULE_REL_PATH);
       const installedRule = fs.readFileSync(chatRulePath, 'utf8');
+      const componentRulePath = path.join(chatHome, BUILTIN_UI_COMPONENT_RULE_REL_PATH);
+      expect(fs.readFileSync(componentRulePath, 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
+      expect(() => assertChatBuiltinProjection(profileDir, workspaceDir, tmpDir, true)).not.toThrow();
+      fs.writeFileSync(componentRulePath, 'stale component contract', 'utf8');
+      expect(() => assertChatBuiltinProjection(profileDir, workspaceDir, tmpDir, true)).toThrow();
+      syncBuiltinUiRulesToProfile(profileDir);
       expect(installedRule).toBe(buildBuiltinUiRulesMarkdown());
+      expect(installedRule).toContain(buildUiPracticeMarkdown());
       const toolDescriptionRule = installedRule.split('## Tool-call descriptions\n')[1]?.split('\n## ')[0];
       expect(toolDescriptionRule).toContain('`toolSummary`, write its value in the user’s language');
       expect(toolDescriptionRule).not.toContain('`purpose`');
@@ -242,6 +311,7 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
 
       expect(spec.sandboxed).toBe(true);
       expect(fs.readFileSync(builtinRulePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
+      expect(fs.readFileSync(path.join(profileDir, BUILTIN_UI_COMPONENT_RULE_REL_PATH), 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
       const argsStr = spec.args.join('\n');
       expect(argsStr).toContain(
         `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'rules'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/rules`

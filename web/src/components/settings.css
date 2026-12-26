@@ -12,7 +12,7 @@
   grid-template-columns: var(--rail) minmax(0,1fr);
   grid-template-rows: auto minmax(0,1fr);
   height: 100%;
-  background: linear-gradient(to right, var(--bg-sidebar) var(--rail), var(--bg-surface) var(--rail));
+  background: linear-gradient(to right, var(--bg-secondary) var(--rail), var(--bg-surface) var(--rail));
   color: var(--text-primary);
   font-size: 14px;
 }
@@ -183,7 +183,7 @@ html[data-layout-mode='mobile'] .settings-shell {
   font-size: 15px;
 }
 html[data-layout-mode='mobile'] .settings-shell[data-index='true'] {
-  background: var(--bg-sidebar);
+  background: var(--bg-secondary);
 }
 html[data-layout-mode='mobile'] .settings-shell[data-index='true'] .settings-content,
 html[data-layout-mode='mobile'] .settings-shell[data-index='false'] .settings-nav { display: none; }

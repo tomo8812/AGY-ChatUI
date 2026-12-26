@@ -280,7 +280,7 @@ export function DiffModule({
       {pin.pinError && <TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError} />}
       {resource.loading && <p className="muted-xs">読み込み中…</p>}
       {resource.data === null && !resource.loading && resource.error && (
-        <PreviewUnavailableFallback
+        <PreviewUnavailableFallback mimeType={artifact.mimeType}
           filename={artifact.filename}
           downloadUrl={downloadUrl}
           reason={resource.error}

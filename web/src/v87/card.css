@@ -1,10 +1,10 @@
 /* Standalone answer Card. Inherited palette is local, not the application theme. */
 .oi-sdk,[data-oi-card][data-theme=light] {
- --cw-soft-radius:12px;--cw-radius:20px;--cw-surface:#fff;--cw-soft:#eee;--cw-canvas:#fcfcfc;--cw-secondary:#f2f2f2;
+ --cw-soft-radius:12px;--cw-radius:20px;--cw-surface:var(--host-surface-elevated);--cw-soft:var(--host-surface-tertiary);--cw-canvas:#fcfcfc;--cw-secondary:#f2f2f2;
  --cw-border:rgba(13,13,13,.10);--cw-ink:#0d0d0d;--cw-caption:#5d5d5d;--cw-shadow:rgba(0,0,0,.08);
 }
 .oi-sdk[data-theme=dark],[data-oi-card][data-theme=dark] {
- --cw-soft-radius:16px;--cw-radius:16px;--cw-surface:#1b1b1b;--cw-soft:#212121;--cw-canvas:#000;--cw-secondary:#242424;
+ --cw-soft-radius:16px;--cw-radius:16px;--cw-surface:var(--host-surface-elevated);--cw-soft:var(--host-surface-tertiary);--cw-canvas:#000;--cw-secondary:#242424;
  --cw-border:rgba(255,255,255,.15);--cw-ink:#ededed;--cw-caption:#cdcdcd;--cw-shadow:rgba(0,0,0,.20);
 }
 .oi-sdk [data-oi-card] {

@@ -83,7 +83,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.Transition {
   /* CSS Modules requires a top-level class to create the string map entry */
 }.Popover {

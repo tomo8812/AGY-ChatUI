@@ -93,7 +93,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.CodeBlock {
   position: relative;
   border: 1px solid var(--color-border);

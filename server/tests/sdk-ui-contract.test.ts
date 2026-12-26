@@ -23,7 +23,7 @@ describe('v87 SDK class contract', () => {
     const result = fs.readFileSync(new URL('../../web/vendor/apps-sdk-ui/src/components/Button/Button.module.css', import.meta.url), 'utf8');
     expect(result).toContain('@scope (body) {');
     expect(result).toContain('@layer components');
-    expect(result).toContain('@scope (:global(.oi-sdk)) {');
+    expect(result).toContain('@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {');
     expect(result).toContain('@media all');
     const plugin = fs.readFileSync(new URL('../../web/build/apps-sdk-ui-plugin.ts', import.meta.url), 'utf8');
     expect(plugin).not.toMatch(/\b(?:transform|load|resolveId|transformIndexHtml)\s*[:(]/);

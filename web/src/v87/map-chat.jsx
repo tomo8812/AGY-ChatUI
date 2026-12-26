@@ -183,11 +183,11 @@ export function MapChatComposerSlot({target,expanded}){
       if(form)box.style.setProperty("--map-chat-left",form.getBoundingClientRect().left-box.getBoundingClientRect().left+"px");
     };
     size();
-    // The attribution row is slot padding: watch border-box, not only content.
+    // Use the actual dock footprint for map controls, including safe-area padding.
     const observer=new ResizeObserver(size);observer.observe(slot,{box:"border-box"});
     return ()=>{observer.disconnect();box.style.removeProperty("--map-chat-composer-height");box.style.removeProperty("--map-chat-left");session.slot(target,null);};
   },[expanded,target,session]);
-  return target&&expanded?<div ref={ref} className="map-chat-composer-slot"/>:null;
+  return target&&expanded?<div ref={ref} data-host-ui="" className="map-chat-composer-slot"/>:null;
 }
 
 // The map is the top-layer region, including the real composer. Keep keyboard

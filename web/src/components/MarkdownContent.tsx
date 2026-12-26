@@ -7,6 +7,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import {remarkMarkdownAttention} from '../../../shared/markdown-attention';
 import { splitMarkdownWithDeclarativeUi } from '../../../shared/rich-declarative-parser';
 import type { RichDocumentV1 } from '../../../shared/rich-schema';
 import type { ArtifactRecord, MessageRecord } from '../types';
@@ -90,7 +91,7 @@ function rehypeUniqueHeadingIds() {
   };
 }
 
-const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkMarkdownAttention];
 const REHYPE_PLUGINS = [rehypeKatex, rehypeUniqueHeadingIds];
 
 let mermaidRenderSeq = 0;

@@ -1625,7 +1625,7 @@
     inherits: false;
   }
 }
-@scope (.oi-sdk) {
+@scope (.oi-sdk) to ([data-host-ui]) {
   /*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
   @layer properties {
     @supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))) {

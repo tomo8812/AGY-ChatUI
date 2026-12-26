@@ -314,6 +314,9 @@ test('actual model picker search is an auxiliary keyboard field in its own dialo
     await testInfo.attach('picker-keyboard',{body:JSON.stringify({base,after:await actual(dock,'.messages-scroll')}),contentType:'application/json'});
     // The same real textarea travels through the expanded Map portal. The
     // auxiliary picker search must not move this second layout host either.
+    // The map no longer reserves a separate attribution band below the
+    // shared composer; its real bottom edge must match the chat's.
+    const chatFormBottom=await dock.locator('.composer-box').evaluate(el=>el.getBoundingClientRect().bottom);
     await page.getByRole('button',{name:'地図を全画面表示'}).click();
     const map=page.locator('.iui-map.is-expanded');
     const mapDock=map.locator('.composer-dock');
@@ -322,7 +325,8 @@ test('actual model picker search is an auxiliary keyboard field in its own dialo
     await expect.poll(()=>page.locator('.chat-view').evaluate(el=>parseFloat((el as HTMLElement).style.getPropertyValue('--chat-composer-height')))).toBe(0);
     const slot=map.locator('.map-chat-composer-slot');
     const credit=await slot.evaluate(el=>parseFloat(getComputedStyle(el).paddingBlockEnd));
-    expect(credit).toBeGreaterThan(0);
+    expect(credit).toBe(0);
+    await expect.poll(()=>mapDock.locator('.composer-box').evaluate((el,bottom)=>Math.abs(el.getBoundingClientRect().bottom-bottom),chatFormBottom)).toBeLessThanOrEqual(2);
     await map.locator('.effort-trigger-btn').click();
     await effort.locator('.reasoning-model').click();
     await picker.getByRole('button',{name:/^モデル/}).click();

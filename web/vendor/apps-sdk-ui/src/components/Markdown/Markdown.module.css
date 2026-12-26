@@ -235,7 +235,7 @@ background-color: var(--alpha-10);
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.MarkdownContent {
   overflow-wrap: anywhere;
 }

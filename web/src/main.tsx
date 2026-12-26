@@ -1,5 +1,5 @@
 import './components/openui/dev-policy';
-import { installImageDownload } from './utils/imageSave';
+import { installFileDownload } from './utils/fileSave';
 // Polyfill Promise.withResolvers for Safari < 17.4 / older iPhone iOS builds required by pdfjs-dist v5
 if (typeof (Promise as unknown as { withResolvers?: unknown }).withResolvers !== 'function') {
   (Promise as unknown as { withResolvers: unknown }).withResolvers = function <T>() {
@@ -24,7 +24,7 @@ import { initLayoutMode } from './utils/layoutMode';
 import './v87/styles';
 
 initLayoutMode();
-installImageDownload();
+installFileDownload();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {

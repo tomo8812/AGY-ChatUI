@@ -54,6 +54,69 @@ class DocumentWorkerTest(unittest.TestCase):
         subprocess.run([sys.executable, str(WORKER)], env=env, check=True, cwd=self.directory)
         return self.result.read_bytes()
 
+    def test_ooxml_preview_accepts_escaped_part_names_and_unused_content_type_overrides(self):
+        # Real libraries generate packages with the same normal image bytes
+        # and associated URI-escaped part names.
+        from docx.opc.packuri import PackURI as DocxUri
+        from pptx.opc.packuri import PackURI as PptxUri
+        from openpyxl.drawing.image import Image as XlsxImage
+        image = self.directory / "image.png"
+        Image.new("RGB", (12, 12), (48, 67, 89)).save(image)
+
+        def rewrite_package(content, change):
+            destination = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(content)) as original, zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as edited:
+                for name in original.namelist():
+                    changed_name, raw = change(name, original.read(name))
+                    edited.writestr(changed_name, raw)
+            return destination.getvalue()
+
+        for fmt in ("docx", "pptx", "xlsx"):
+            with self.subTest(format=fmt):
+                output = io.BytesIO()
+                if fmt == "docx":
+                    document = Document(); document.add_paragraph("Normal document"); document.add_picture(str(image))
+                    part = next(r.target_part for r in document.part.rels.values() if r.reltype.endswith("/image"))
+                    part.partname = DocxUri("/word/media/team%20photo.png")
+                    document.save(output)
+                    self.assertEqual(len(Document(io.BytesIO(output.getvalue())).inline_shapes), 1)
+                elif fmt == "pptx":
+                    slides = Presentation(); slide = slides.slides.add_slide(slides.slide_layouts[6]); slide.shapes.add_picture(str(image), 0, 0)
+                    part = next(r.target_part for r in slide.part.rels.values() if r.reltype.endswith("/image"))
+                    part.partname = PptxUri("/ppt/media/team%20photo.png")
+                    slides.save(output)
+                    self.assertEqual(len(Presentation(io.BytesIO(output.getvalue())).slides[0].shapes), 1)
+                else:
+                    book = Workbook(); sheet = book.active; sheet["A1"] = "Normal spreadsheet"; sheet.add_image(XlsxImage(str(image)), "A2"); book.save(output)
+                content = output.getvalue()
+                if fmt == "xlsx":
+                    def rename_image(name, raw):
+                        return name.replace("image1.png", "team%20photo.png"), raw.replace(b"image1.png", b"team%20photo.png") if name.endswith((".rels", ".xml")) else raw
+                    content = rewrite_package(content, rename_image)
+                    reopened = load_workbook(io.BytesIO(content)); self.assertEqual(reopened.active["A1"].value, "Normal spreadsheet"); self.assertEqual(len(reopened.active._images), 1)
+
+                def add_unused_override(name, raw):
+                    if name == "[Content_Types].xml":
+                        root = XML.fromstring(raw)
+                        XML.SubElement(root, "{http://schemas.openxmlformats.org/package/2006/content-types}Override", PartName="/unused/deleted.xml", ContentType="application/xml")
+                        raw = XML.tostring(root)
+                    return name, raw
+
+                self.source.write_bytes(rewrite_package(content, add_unused_override))
+                self.assertEqual(json.loads(self.run_worker(fmt, "structure"))["format"], fmt)
+
+                # A missing *real* relationship and an encoded path escape
+                # remain rejected; only orphaned unused metadata is tolerated.
+                for target in (b"missing.png", b"%2e%2e/%2e%2e/%2e%2e/outside.png"):
+                    def bad_reference(name, raw):
+                        if name.endswith(".rels"):
+                            raw = raw.replace(b"team%20photo.png", target)
+                        return name, raw
+                    self.source.write_bytes(rewrite_package(content, bad_reference))
+                    with self.assertRaises(subprocess.CalledProcessError) as rejected:
+                        self.run_worker(fmt, "structure")
+                    self.assertEqual(rejected.exception.returncode, 2)
+
     @unittest.skipUnless(shutil.which("rsvg-convert"), "SVG runtime not installed")
     def test_svg_renders_styles_and_images_supplied_by_the_snapshot(self):
         self.source.write_text(

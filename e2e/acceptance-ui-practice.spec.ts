@@ -1,0 +1,64 @@
+import { expect, test } from '@playwright/test';
+import { createTestServer, registerAndSeedAgy } from '../server/tests/helpers/test-harness.js';
+import { UI_PRACTICE_EXAMPLES } from '../server/src/rich/intelligent-ui-practice.js';
+
+test('published usage examples work in the real chat answer across screen sizes', async ({ page }, testInfo) => {
+  const server = await createTestServer({installDocRuntime:'off'});
+  try {
+    const {client,userId} = await registerAndSeedAgy(server,'usage_guide');
+    const res = await client.request<{chat:{id:string}}>('POST','/api/chats',{title:'UI Usage Examples'});
+    expect(res.status).toBe(201); const chatId=res.data.chat.id;
+    server.ctx.db.createMessage({
+      id:'ui-guide-answer',chatId,userId,clientMessageId:null,role:'assistant',
+      contentText:UI_PRACTICE_EXAMPLES.map(([title,description,markup])=>
+        '### '+title+'\n\n'+description+'\n\n'+markup).join('\n\n'),
+      thoughtsText:'',toolCalls:[],attachments:[],artifactIds:[],status:'completed',runId:null,errorMessage:null,
+      createdAt:Date.now(),updatedAt:Date.now()
+    });
+    await page.route(/^https?:\/\//, route=>new URL(route.request().url()).origin===new URL(server.baseUrl).origin?route.continue():route.abort());
+    await page.goto(server.baseUrl+'/?chatId='+chatId);
+    await page.getByLabel('ユーザー名').fill('usage_guide');
+    await page.getByLabel('パスワード').fill('password123');
+    await page.getByRole('button',{name:'ログイン',exact:true}).click();
+    const root=page.locator('.assistant-markdown');
+    await expect(root.locator('[data-native-openui] .agy-openui-surface')).toHaveCount(UI_PRACTICE_EXAMPLES.length);
+    await expect(root.locator('.agy-openui-diagnostic')).toHaveCount(0);
+    await expect(root.getByRole('row',{name:'5 500 460'})).toBeVisible();
+    await expect(root.locator('.recharts-responsive-container')).toBeVisible();
+    const a=root.getByText('案A：具体的な事例から',{exact:true});
+    const b=root.getByText('案B：仕組みの全体像から',{exact:true});
+    await expect(a).toBeVisible(); await expect(b).toBeVisible();
+    const [ab,bb]=await Promise.all([a.boundingBox(),b.boundingBox()]);
+    if(testInfo.project.name==='iphone-webkit' || (page.viewportSize()?.width??0)<500) expect(bb!.y).toBeGreaterThan(ab!.y+ab!.height);
+    else expect(bb!.x).toBeGreaterThan(ab!.x);
+    await expect(root.getByText('結果発表',{exact:true})).toBeVisible();
+    const front=root.getByRole('button',{name:/バリデーション精度は何に使う/});
+    await expect(front).toHaveAttribute('aria-pressed','false');
+    await front.click();
+    const back=root.getByRole('button',{name:/最終テストの前に、候補のモデルや設定を選ぶ/});
+    await expect(back).toHaveAttribute('aria-pressed','true');
+    await back.press('Enter');
+    await expect(front).toHaveAttribute('aria-pressed','false');
+    const slider=root.getByRole('slider');
+    const check=async(a:number,b:number,s:string)=>{
+      await expect(root.getByText('A：'+a+'円',{exact:true})).toBeVisible();
+      await expect(root.getByText('B：'+b+'円',{exact:true})).toBeVisible();
+      await expect(root.getByText(s,{exact:true})).toBeVisible();
+    };
+    await check(300,340,'Aが40円安い');
+    await slider.focus(); await slider.press('ArrowRight'); await check(400,400,'同額');
+    await slider.press('ArrowRight'); await check(500,460,'Bが40円安い');
+    await slider.press('Home'); await check(100,220,'Aが120円安い');
+    await slider.press('End'); await check(1000,760,'Bが240円安い');
+    await root.getByRole('button',{name:'3冊に戻す'}).click(); await check(300,340,'Aが40円安い');
+    const start=root.getByRole('button',{name:'チャットに送る内容を確認'});
+    const group=root.getByRole('group',{name:'操作の確認'});
+    await start.click(); await expect(group).toHaveCount(0);
+    await root.getByRole('textbox',{name:/綴じ方の希望/}).fill('中綴じ');
+    await start.click();
+    await expect(group.getByText('印刷見積もりの下書きを作ってください。綴じ方: 中綴じ',{exact:true})).toBeVisible();
+    expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user')).toHaveLength(0);
+    await group.getByRole('button',{name:'キャンセル'}).click(); await expect(group).toHaveCount(0);
+    expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user')).toHaveLength(0);
+  } finally {await page.close(); await server.cleanup();}
+});

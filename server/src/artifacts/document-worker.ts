@@ -203,8 +203,13 @@ export class DocumentWorker {
         const detail = result.stderr.trim().split('\n')[0] || 'This operation is not supported for this document layout or format.';
         throw unsupportedOperationError(operation, 'unsupported_by_format', detail);
       }
-      if (result.exitCode !== 0 || !result.outputBuffer) {
+      if (result.exitCode === 2) {
         throw new ArtifactError('DOCUMENT_WORKER_REJECTED', 'Document processing rejected the input or operation.', 422);
+      }
+      if (result.exitCode !== 0 || !result.outputBuffer) {
+        // A broken/missing renderer is not evidence of a malformed upload.
+        // Do not return stderr or private sandbox paths to the client.
+        throw new ArtifactError('DOCUMENT_WORKER_FAILED', 'Document processing could not complete. Please retry.', 500);
       }
       return result.outputBuffer;
     } finally {

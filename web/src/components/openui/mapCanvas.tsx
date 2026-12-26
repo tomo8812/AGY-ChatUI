@@ -20,10 +20,10 @@ function fit(places:Pick<Place, "lat" | "lng">[], frame:{fitWidth:number;fitHeig
   return {x:wrap(start+span/2),y:-(north+south)/2,
     s:clamp(Math.min(frame.fitWidth/Math.max(span,.004),frame.fitHeight/Math.max(north-south,.004)),1,65536)};
 }
-export function MapCanvas({places,selected,onSelect,route,height,streaming,expanded,renderControls}:{places:Place[];selected:string|null;onSelect:(label:string)=>void;route:boolean | [number,number][];height:number;streaming:boolean;expanded:boolean;renderControls:(camera:SvgMapCamera)=>ReactNode}){
+export function MapCanvas({places,selected,onSelect,route,height,streaming,expanded,renderControls}:{places:Place[];selected:string|null;onSelect:(label:string)=>void;route?: [number,number][];height:number;streaming:boolean;expanded:boolean;renderControls:(camera:SvgMapCamera)=>ReactNode}){
   const [viewport,frame]=useSvgMapFrame(expanded);
-  const routePoints = useMemo(() => Array.isArray(route) ? route.map(([lat,lng])=>({lat,lng})) : places, [route, places]);
-  const initial=useMemo(() => fit(Array.isArray(route) ? [...places,...routePoints] : places, frame), [places, routePoints, route, frame]);
+  const routePoints = useMemo(() => route?.map(([lat,lng])=>({lat,lng})) ?? [], [route]);
+  const initial=useMemo(() => fit([...places,...routePoints], frame), [places, routePoints, frame]);
   const maxScale=Math.max(65536, initial.s*16);
   const [manual,setManual]=useState<View|null>(null);
   const cam=manual??initial,landId=useId();
@@ -78,7 +78,7 @@ export function MapCanvas({places,selected,onSelect,route,height,streaming,expan
       <g transform={'translate('+frame.x+' '+frame.y+') scale('+cam.s+') translate('+(-cam.x)+' '+(-cam.y)+')'} className="agy-openui-map-land">
         {[-360,0,360].map(x=><use key={x} href={'#'+landId} x={x}/>)}
       </g>
-      {routePath && <path d={routePath} fill="none" stroke="currentColor" strokeDasharray={Array.isArray(route) ? undefined : "4 3"}/>}
+      {routePath && <path d={routePath} fill="none" stroke="currentColor"/>}
       {points.map(({p,x,y})=><g key={p.key} transform={'translate('+x+' '+y+')'} role="button" tabIndex={streaming ? -1 : 0} aria-label={p.label} aria-pressed={selected===p.label} aria-disabled={streaming}
         onKeyDown={e=>{if(!streaming&&(e.key==='Enter'||e.key===' ')){e.preventDefault();onSelect(p.label);}}}
         onClick={()=>{if(!streaming&&!suppressClick.current)onSelect(p.label);}}>
@@ -87,6 +87,6 @@ export function MapCanvas({places,selected,onSelect,route,height,streaming,expan
         <text className="agy-map-pin-name" textAnchor={x>frame.x?'end':'start'} x={x>frame.x?-16:16} dy=".35em">{p.label}</text></g>)}
     </svg>
     {renderControls({scale:cam.s,maxScale,zoom,fit:()=>setManual(null)})}
-    <SvgMapCredits walked={Array.isArray(route)} />
+    <SvgMapCredits walked={!!route?.length} />
   </>;
 }

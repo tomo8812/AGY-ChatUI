@@ -36,7 +36,6 @@ export const useMapResults: (...args: any[]) => any;
 export const MapOpenNowFilter: React.ComponentType<any>;
 export const ExpandedMapResults: React.ComponentType<any>;
 export const RouteDetails: React.ComponentType<any>;
-export const RouteLookup: React.ComponentType<any>;
 export const SvgMapCredits: React.ComponentType<any>;
 export const useTravelRoute: (...args: any[]) => any;
 export const useSvgMapFrame: (...args: any[]) => any;

@@ -1,3 +1,9 @@
+/* Top-level native answer pieces are siblings of Markdown blocks. Like the
+ * default column, the containing flow owns their spacing; the renderer's
+ * nested components (including explicit gap=0) keep their own layout. */
+.md-body > [data-native-openui] + [data-native-openui] {
+  margin-block-start: var(--answer-flow-gap);
+}
 .md-body .answer-inline {
   display: inline-flex;
   max-width: 100%;

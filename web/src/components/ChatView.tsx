@@ -1129,7 +1129,12 @@ const MessageRow: React.FC<{
     const { blocks, answer, hasCurrentAnswer } = useMemo(() => getMessageActivity(msg), [msg]);
     const current = currentActivity(blocks, msg.status, hasCurrentAnswer);
     const activityLabel = syncNotice ? '作業の履歴' : current ?? historyLabel(msg);
-    const [activityOpen, setActivityOpen] = useState(false);
+    // Ordered public activity remains visible when a provisional answer
+    // becomes commentary on the next tool event. Only a deliberate user
+    // disclosure choice can override that default, including after completion.
+    // Legacy messages have no timeline ordering and retain their old disclosure.
+    const [activityChoice, setActivityChoice] = useState<boolean|null>(null);
+    const activityOpen=activityChoice??Boolean(msg.activity?.length&&blocks.some(block=>block.kind!=='tools'));
     const [activityWasOpened, setActivityWasOpened] = useState(false);
     const captureActivityAnchor = useTranscriptAnchor(onActivityToggle);
 
@@ -1285,13 +1290,13 @@ const MessageRow: React.FC<{
               <summary className="activity-summary" onClick={(event) => {
                 event.preventDefault();
                 captureActivityAnchor(event.currentTarget);
-                setActivityOpen(!activityOpen);
-                if (!activityOpen) setActivityWasOpened(true);
+                setActivityChoice(!activityOpen);
+                setActivityWasOpened(true);
               }}>
                 <span dir="auto">{activityLabel}</span>
                 <ChevronIcon size={13} dir="right" className="activity-chevron" />
               </summary>
-              {activityWasOpened && <div className="activity-timeline">
+              {(activityOpen||activityWasOpened) && <div className="activity-timeline">
                 {blocks.map((block) => {
                   if (block.kind === 'tools') {
                     return (

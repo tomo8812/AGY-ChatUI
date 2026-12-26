@@ -1454,10 +1454,10 @@ it('binds a PDF page to the catalog optional-content configuration', () => {
 it('binds a DOCX paragraph to external link destinations and embedded media bytes', () => {
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  const packageBytes = (target: string, contents: string) => Buffer.from(zipSync({
+  const packageBytes = (target: string, contents: string, imageTarget = 'media/team%20photo.png', imagePart = 'word/media/team%20photo.png') => Buffer.from(zipSync({
     'word/document.xml': strToU8(`<w:document xmlns:w="${word}" xmlns:r="${rel}"><w:body><w:p><w:hyperlink r:id="hyper"><w:r><w:t>Open</w:t></w:r></w:hyperlink><w:r><w:drawing r:embed="image"/></w:r></w:p></w:body></w:document>`),
-    'word/_rels/document.xml.rels': strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="hyper" Type="${rel}/hyperlink" Target="${target}" TargetMode="External"/><Relationship Id="image" Type="${rel}/image" Target="media/image.png"/></Relationships>`),
-    'word/media/image.png': strToU8(contents),
+    'word/_rels/document.xml.rels': strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="hyper" Type="${rel}/hyperlink" Target="${target}" TargetMode="External"/><Relationship Id="image" Type="${rel}/image" Target="${imageTarget}"/></Relationships>`),
+    [imagePart]: strToU8(contents),
   }));
   const initial = packageBytes('https://example.test/before', 'image before');
   const target = readDocxAllParagraphTargets(initial).paragraphs[0];
@@ -1470,6 +1470,11 @@ it('binds a DOCX paragraph to external link destinations and embedded media byte
   expect(adapter.resolveTarget(initial, selector, meta).status).toBe('resolved');
   expect(adapter.resolveTarget(packageBytes('https://example.test/after', 'image before'), selector, meta).status).toBe('needs_review');
   expect(adapter.resolveTarget(packageBytes('https://example.test/before', 'image after'), selector, meta).status).toBe('needs_review');
+  // Older archives with only the decoded ZIP member remain readable, but
+  // neither an escaping URI nor an unresolved part may produce a target.
+  expect(readDocxAllParagraphTargets(packageBytes('https://example.test/before','bytes','media/team%20photo.png','word/media/team photo.png')).paragraphs).toHaveLength(1);
+  expect(readDocxAllParagraphTargets(packageBytes('https://example.test/before','bytes','media/%2e%2e/%2e%2e/%2e%2e/out.png')).paragraphs).toHaveLength(0);
+  expect(readDocxAllParagraphTargets(packageBytes('https://example.test/before','bytes','media/missing.png')).paragraphs).toHaveLength(0);
 });
 
 

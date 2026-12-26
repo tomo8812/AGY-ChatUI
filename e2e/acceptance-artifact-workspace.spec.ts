@@ -1,3 +1,4 @@
+import {downloadArtifact} from './helpers/downloadArtifact.js';
 import {assertCurrentViewerRevision,assertViewerDetail} from './helpers/viewerMetadata.js';
 import { sidebarAction } from './helpers/sidebarActions.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -97,14 +98,7 @@ async function close(workspace: Locator) {
 }
 
 async function download(page: Page, workspace: Locator, name: string) {
-  const [result] = await Promise.all([
-    page.waitForEvent('download'),
-    workspace.getByRole('link', { name: 'ダウンロード', exact: true }).click(),
-  ]);
-  expect(result.suggestedFilename()).toBe(name);
-  const location = await result.path();
-  expect(location).toBeTruthy();
-  return readFile(location!);
+  return downloadArtifact(page,workspace.getByRole('link',{name:'ダウンロード',exact:true}),name);
 }
 
 test('[A01] source and grid: view an external revision, reopen, and download the same bytes', async ({ page }) => {

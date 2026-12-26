@@ -180,7 +180,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {
   @media (hover: hover) and (pointer: fine) {
     .SliderWrap:hover .Reset[data-hide="false"] {
@@ -403,7 +403,7 @@
 @media (forced-colors:active) { .DetentTray .DetentRange,.DetentMarks span { background:Highlight; } .DetentTray .DetentThumb { background:HighlightText; border:2px solid ButtonText; } }
 
 }}
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 
 .DetentTray {
   --detent-inset:36px;

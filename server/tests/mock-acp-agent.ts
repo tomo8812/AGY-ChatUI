@@ -712,7 +712,7 @@ function runAcpServer(): void {
 
       // R01: ordinary ACP response chunks. Per-chat test gates let Playwright
       // verify the incomplete and rendered streaming states deterministically.
-      if (['[ACCEPTANCE_RICH_STREAM]', '[ACCEPTANCE_CHART_STREAM]', OPENUI_ACP_STREAM_PROMPT, OPENUI_HEAVY_STREAM_PROMPT].includes(promptText)) {
+      if (['[ACCEPTANCE_RICH_STREAM]', '[ACCEPTANCE_CHART_STREAM]', '[ACCEPTANCE_ACTIVITY_VISIBILITY]', OPENUI_ACP_STREAM_PROMPT, OPENUI_HEAVY_STREAM_PROMPT].includes(promptText)) {
         const sendText = (text: string) => sendUpdate({
           sessionId: state.id,
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
@@ -728,6 +728,25 @@ function runAcpServer(): void {
           }
           return false;
         };
+        if (promptText === '[ACCEPTANCE_ACTIVITY_VISIBILITY]') {
+          const thought=(text:string)=>sendUpdate({sessionId:state.id,update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text}}});
+          const tool=(toolCallId:string,title:string)=>sendUpdate({sessionId:state.id,update:{sessionUpdate:'tool_call',toolCallId,kind:'execute',title,status:'in_progress',rawInput:{command:'fixture'}}});
+          const complete=(toolCallId:string)=>sendUpdate({sessionId:state.id,update:{sessionUpdate:'tool_call_update',toolCallId,status:'completed',rawOutput:{result:'fixture output'}}});
+          await thought('公開思考甲。');
+          await sendText('公開進捗一。');
+          if(!await waitForGate('.activity-tool-start'))return {stopReason:'cancelled' as const};
+          await tool('visible-tool-one','確認ツール一');
+          if(!await waitForGate('.activity-tool-complete'))return {stopReason:'cancelled' as const};
+          await complete('visible-tool-one');
+          await thought('公開思考乙。');
+          await sendText('公開進捗二。');
+          if(!await waitForGate('.activity-second-tool'))return {stopReason:'cancelled' as const};
+          await tool('visible-tool-two','確認ツール二');
+          if(!await waitForGate('.activity-finish'))return {stopReason:'cancelled' as const};
+          await complete('visible-tool-two');
+          await sendText('最終回答。');
+          return {stopReason:'end_turn' as const};
+        }
         if (promptText === OPENUI_ACP_STREAM_PROMPT || promptText === OPENUI_HEAVY_STREAM_PROMPT) {
           const heavy = promptText === OPENUI_HEAVY_STREAM_PROMPT;
           const chunks = heavy ? OPENUI_HEAVY_STREAM_CHUNKS : OPENUI_ACP_STREAM_CHUNKS;

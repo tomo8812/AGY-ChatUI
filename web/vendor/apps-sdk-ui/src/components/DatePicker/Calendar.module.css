@@ -196,7 +196,7 @@ background-color: var(--alpha-08);
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.CalendarContainer {
   position: relative;
   width: 210px;

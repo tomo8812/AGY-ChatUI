@@ -91,7 +91,7 @@ function WorkbookPages(props:WorkspaceModuleProps & {navigation:WorkbookNavigati
     const result=await workspaceApi.structure<{sheets:Sheet[]}>(artifact.id,signal);
     assertRevision(artifact,result);return result;
   });
-  if(structure.error)return <PreviewUnavailableFallback reason={structure.error} downloadUrl={buildArtifactContentUrl(artifact)} filename={artifact.filename} onRetry={structure.retry}/>;
+  if(structure.error)return <PreviewUnavailableFallback mimeType={artifact.mimeType} reason={structure.error} downloadUrl={buildArtifactContentUrl(artifact,{download:true})} filename={artifact.filename} onRetry={structure.retry}/>;
   if(!structure.ready)return <div className="workspace-loading" role="status">読み込み中…</div>;
   return <UnifiedViewerZoomShell resetKey={artifact.id+':workbook'}><PagedViewportList location={props.navigation.location} restoreId={props.navigation.activeSheetId} onActive={id=>{props.navigation.activeSheetId=id;}}>{structure.data!.sheets.map(sheet=>
     <section key={sheet.id} data-workspace-page-id={sheet.id} className="workspace-sheet-page" aria-label={sheet.name}><h3>{sheet.name}</h3>
@@ -801,7 +801,7 @@ function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet;navigation:Wo
     <ShellButton mobileVariant="secondary" mobileSize="small" type="submit" className="btn btn-secondary btn-xs">絞り込む</ShellButton>
     {filter&&<ShellButton mobileSize="small" type="button" className="btn btn-ghost btn-xs" onClick={()=>{setFilterInput('');setAppliedFilter('');move(0,0)}}>絞り込み解除</ShellButton>}
   </form>;
-  const downloadUrl=buildArtifactContentUrl(artifact);
+  const downloadUrl=buildArtifactContentUrl(artifact,{download:true});
   const content=<>
     {sheet&&(structure.error||rangeError||pinState.pinError)&&<TargetInspectionErrorBanner
       message={pinState.pinError||rangeError||structure.error||''}
@@ -829,7 +829,7 @@ function GridSheet(props:WorkspaceModuleProps & {fixedSheet?:Sheet;navigation:Wo
     {filter&&structure.ready&&csvRows===0&&<p role="status">一致する行がありません。</p>}
     {!sheet?(
       structure.error?(
-        <PreviewUnavailableFallback
+        <PreviewUnavailableFallback mimeType={artifact.mimeType}
           reason={structure.error}
           downloadUrl={downloadUrl}
           filename={artifact.filename}

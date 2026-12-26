@@ -45,6 +45,10 @@ Google の公式 CLI（[`agy`](https://antigravity.google)）を **無改変の�
   - **`Full Runtime`**（`auto` RAM `≥ 3.5 GiB`、または `INSTALL_DOC_RUNTIME=full`）: 上記に加え HTML / Mermaid / Markdown の隔離ヘッドレス PNG 描画・検証。 実効RAMが3.5 GiB以上のFull環境では、Chromiumの処理木RSS上限は768 MiBです。開始前に子のRSS枠と最大512 MiBの結果受け取り枠を予約し、他の処理に少なくとも512 MiB（設定値がそれより大きければ設定値）の空きを残せない場合、処理を開始せず再試行できるエラーを返します。Base・Compact・他のワーカーの上限や隔離条件は変わりません。
 - 詳しい運用ノート（Tailscale Serve による HTTPS 公開と Ubuntu `iptables` 回避、7日間アイドル回収ルール、コンシューマ版 `oauth-personal` 利用規約上の注意）は [docs/architecture.md](docs/architecture.md) を参照してください。
 
+### 地図の道路経路
+
+回答内の地図に経路が指定されている場合、回答の生成が終わり、地図が表示されると、ブラウザーが対象地点の座標を FOSSGIS の OSRM サービス（routing.openstreetmap.de）へ送ります。メッセージ本文や現在地は送りません。既定は徒歩で、自転車・自動車に切り替えるとそのモードで再検索します。鉄道・バスの経路は対象外です。取得できない場合は地点だけを表示し、推測の線は引きません。
+
 ## セットアップ ＆ ビルド
 
 必要環境: **Node.js >= 24.0.0**, **Python 3**（PTY ログインブリッジ用・追加 pip パッケージ不要）, 公式 **`agy` CLI**（ローカル動作テスト時は `AGY_MODE=mock` 利用可）

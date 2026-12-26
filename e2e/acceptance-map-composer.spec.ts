@@ -16,6 +16,7 @@ test('the expanded answer map keeps its composer menu in the viewer and returns 
       thoughtsText: '', toolCalls: [], attachments: [], artifactIds: [], status: 'completed',
       runId: null, errorMessage: null, createdAt: now, updatedAt: now,
     });
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost).*/, route=>route.abort());
     await page.goto(server.baseUrl + '/?chatId=' + chatId);
     await page.getByLabel('ユーザー名').fill(username);
     await page.getByLabel('パスワード').fill('password123');
@@ -26,10 +27,28 @@ test('the expanded answer map keeps its composer menu in the viewer and returns 
     const homeHeight = () => page.locator('.chat-view').evaluate(view =>
       parseFloat((view as HTMLElement).style.getPropertyValue('--chat-composer-height')));
     await expect.poll(homeHeight).toBeGreaterThan(0);
+    const send = page.locator('.composer-box .send-btn');
+    const appearance = () => send.evaluate(el => {
+      const icon = el.querySelector('svg')!;
+      const css = getComputedStyle(icon);
+      const box = el.closest('form')!.getBoundingClientRect();
+      return {iconW:css.width, iconH:css.height, iconColor:css.color,
+        disc:getComputedStyle(el,'::before').width, width:el.getBoundingClientRect().width,
+        bottom:Math.round(window.innerHeight - box.bottom)};
+    });
+    await draft.blur();
+    const before = await appearance();
     await page.getByRole('button', { name: '地図を全画面表示' }).click();
     const viewer = page.locator('.iui-map.is-expanded');
     await expect(viewer.getByRole('textbox', { name: 'メッセージ' })).toHaveValue('まだ送らない');
     await expect.poll(homeHeight).toBe(0);
+    const after = await appearance();
+    expect(Math.abs(after.bottom-before.bottom)).toBeLessThanOrEqual(2);
+    expect({...after,bottom:before.bottom}).toEqual(before);
+    await viewer.locator('.effort-trigger-btn').click();
+    await expect(viewer.locator('.effort-trigger-btn')).toHaveAttribute('aria-expanded','true');
+    await page.locator('dialog.reasoning-dialog[open] .reasoning-close').click();
+    await expect(page.locator('dialog.reasoning-dialog[open]')).toHaveCount(0);
     await viewer.getByRole('button', { name: '追加', exact: true }).click();
     // A body portal can be visible to the DOM yet unreachable behind the map's native top layer.
     const item = viewer.getByRole('menuitem', { name: 'プラグイン', exact: true });
@@ -41,7 +60,14 @@ test('the expanded answer map keeps its composer menu in the viewer and returns 
     await expect(draft).toHaveValue('まだ送らない');
     await expect.poll(homeHeight).toBeGreaterThan(0);
     await page.getByRole('button', { name: '追加', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'プラグイン', exact: true })).toBeVisible();
+    const homeMenu = page.getByRole('menuitem', { name: 'プラグイン', exact: true });
+    await expect(homeMenu).toBeVisible();
+    await homeMenu.press('Escape');
+    await page.getByRole('button', { name: '地図を全画面表示' }).click();
+    await viewer.getByRole('textbox', { name:'メッセージ' }).fill('地図について質問');
+    await viewer.getByRole('button',{name:'送信',exact:true}).click();
+    await expect.poll(()=>server.ctx.db.listMessages(userId,chatId)
+      .filter(m=>m.role==='user' && m.contentText==='地図について質問').length).toBe(1);
   } finally {
     await server.cleanup();
   }

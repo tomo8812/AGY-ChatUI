@@ -4,7 +4,7 @@ import {useLayoutEffect, useRef, useState} from "react";
 // display the fixed 360x184 viewBox used to magnify text and pins 4–5 times.
 import {fallback,measuredFrame} from "./map-frame.mjs";
 const top=".oi-map-open,.oi-map-controls:not(.oi-map-rail),.oi-route-inline,.oi-route-expanded,.iui-map-open-filter,.oi-map-extras";
-const bottom=".iui-map-results,.map-chat-composer-slot,.oi-map-inline-zoom,.oi-svg-credits";
+const bottom=".iui-map-results,.map-chat-composer-slot,.oi-map-inline-zoom,.oi-svg-credits,.maplibregl-ctrl-attrib";
 function visible(root,selector){
   return [...root.querySelectorAll(selector)].map(n=>n.getBoundingClientRect()).filter(r=>r.width&&r.height);
 }

@@ -29,55 +29,121 @@ export function decodeRoute(mode, route) {
   const length = distance < 1000 ? Math.round(distance) + ' m' : (distance / 1000).toFixed(2) + ' km';
   return {state:'', durationText, label:`${TRAVEL_MODES[mode].label} 約${durationText} · ${length}`, points:line.map(([x,y]) => [y,x])};
 }
-const direct = state => Object.freeze({state, label:'地点間の直線'});
-const idle = direct(''), loading = direct('loading'), error = direct('error'), wait = direct('wait');
+const idle = Object.freeze({state:'idle', label:'経路未確認'});
+const loading = Object.freeze({state:'loading', label:'経路を検索中…'});
+const failed = Object.freeze({state:'error', label:'経路を取得できませんでした'});
 const unavailable = Object.freeze({state:''});
-export function createRouteStore(samples, {fetcher = (...args) => fetch(...args), now = Date.now} = {}) {
-  const pinned = new Map(), entries = new Map(), listeners = new Map();
-  let pending, nextStart = -Infinity;
-  for (const {mode, key, route} of samples) pinned.set(`${mode}|${key}`, decodeRoute(mode, route));
-  const current = id => !id ? unavailable : pinned.get(id) || entries.get(id) || idle;
-  function publish(id, state) {
-    if (current(id) === state) return;
+
+// Consumers own demand, not fetches. The visible maps share one FIFO, one
+// request at a time and a bounded result cache; changing mode releases demand.
+export function createRouteStore({fetcher = (...args) => fetch(...args), now = Date.now} = {}) {
+  const entries = new Map(), listeners = new Map(), consumers = new Map(), queue = new Map();
+  let active, timer, nextStart = 0;
+  const current = id => id ? entries.get(id)?.value ?? idle : unavailable;
+  function publish(id, value, retryable = false) {
     entries.delete(id);
-    entries.set(id, state);
-    // Never evict an in-flight entry. Fixtures are separate and always usable offline.
-    let dropped;
-    if (entries.size > 24) {
-      dropped = [...entries.keys()].find(k => k !== pending?.id && k !== id);
-      entries.delete(dropped);
+    if (value !== idle) entries.set(id, {value, at:now(), retryable});
+    for (const cb of listeners.get(id) || []) cb();
+    // Never evict a result with visible consumers.
+    trim();
+  }
+  function trim() {
+    for (const key of entries.keys()) {
+      if (entries.size <= 24) break;
+      if (!consumers.has(key)) {
+        entries.delete(key);
+        for (const cb of listeners.get(key) || []) cb();
+      }
     }
-    for (const key of [id, dropped]) for (const callback of listeners.get(key) || []) callback();
+  }
+  function schedule() {
+    if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    if (active || !queue.size) return;
+    // Waiting retries cannot block unrelated ready jobs. The global rate
+    // limit still applies to every request, including retry attempts.
+    const earliest = Math.min(...Array.from(queue.values(), job => job.readyAt));
+    timer = setTimeout(start, Math.min(2147483647, Math.max(0, Math.max(nextStart, earliest) - now())));
+  }
+  async function start() {
+    timer = undefined;
+    if (active || !queue.size) return;
+    if (now() < nextStart) { schedule(); return; }
+    const ready = Array.from(queue).find(([,job]) => job.readyAt <= now());
+    if (!ready) { schedule(); return; }
+    const [id, {mode, key, attempt}] = ready;
+    queue.delete(id);
+    const controller = new AbortController();
+    const task = {id, controller, cancelled:false, timedOut:false};
+    active = task;
+    nextStart = now() + 1100;
+    publish(id, loading);
+    const timeout = setTimeout(() => { task.timedOut = true; controller.abort(); }, 10000);
+    let retryable = true; // transport/network failure before receiving a response
+    try {
+      const res = await fetcher(routeURL(mode,key), {credentials:'omit', redirect:'error', referrerPolicy:'origin', signal:controller.signal});
+      if (!res.ok) {
+        retryable = res.status === 408 || res.status === 425 || res.status === 429 || res.status >= 500;
+        if (res.status === 429 || res.status === 503 && res.headers?.has?.('retry-after')) {
+          const after = res.headers?.get('retry-after');
+          const retryAt = after && /^\d+$/.test(after) ? now() + Number(after) * 1000 : Date.parse(after || '');
+          nextStart = Math.max(nextStart, Number.isFinite(retryAt) ? retryAt : now() + 60000);
+        }
+        throw Error('Route search failed');
+      }
+      retryable = false; // syntactically invalid payloads or NoRoute are not transient
+      const data = await res.json();
+      if (controller.signal.aborted || data?.code !== 'Ok') throw Error('No route');
+      if (!task.cancelled && consumers.has(id)) publish(id, decodeRoute(mode, data.routes?.[0]));
+    } catch {
+      if (!task.cancelled && consumers.has(id) && !queue.has(id)) {
+        const transient = retryable || task.timedOut;
+        // A still-visible map may recover automatically, but only twice
+        // after its first transient failure. Respect shared Retry-After.
+        if (transient && attempt < 2) {
+          const delay = attempt === 0 ? 3000 : 15000;
+          queue.set(id, {mode,key,attempt:attempt+1,readyAt:now()+delay});
+        }
+        publish(id, failed, transient);
+      }
+    } finally {
+      clearTimeout(timeout);
+      active = undefined;
+      schedule();
+    }
   }
   return {
     current,
     subscribe(id, cb) {
       if (!id) return () => {};
-      if (!listeners.has(id)) listeners.set(id, new Set());
-      const set = listeners.get(id);
-      set.add(cb);
-      return () => { set.delete(cb); if (!set.size) listeners.delete(id); };
+      if (!listeners.has(id)) listeners.set(id,new Set());
+      const callbacks = listeners.get(id);
+      callbacks.add(cb);
+      return () => { callbacks.delete(cb); if (!callbacks.size) listeners.delete(id); trim(); };
     },
-    load(mode, key) {
-      if (!isTravelMode(mode) || !validRouteKey(key)) return;
-      const id = `${mode}|${key}`;
-      if (current(id).points) return;
-      if (pending?.id === id) return pending.promise;
-      if (pending || now() < nextStart) { publish(id, wait); return; }
-      nextStart = now() + 1100;
-      const task = { id }; pending = task;
-      publish(id, loading);
-      task.promise = (async () => {
-        try {
-          const res = await fetcher(routeURL(mode, key), {credentials:'omit', redirect:'error', referrerPolicy:'origin', signal:AbortSignal.timeout(10000)});
-          if (!res.ok) throw Error('Route search failed');
-          const result = await res.json();
-          if (result?.code !== 'Ok') throw Error('No route');
-          publish(id, decodeRoute(mode, result.routes?.[0]));
-        } catch { publish(id, error); }
-        finally { pending = undefined; }
-      })();
-      return task.promise;
+    acquire(mode, key) {
+      if (!isTravelMode(mode) || !validRouteKey(key)) return () => {};
+      const id = mode + '|' + key;
+      consumers.set(id, (consumers.get(id) || 0) + 1);
+      const snapshot = current(id);
+      const recorded = entries.get(id);
+      if (!queue.has(id) && (snapshot === idle || snapshot === failed && recorded?.retryable && now() - recorded.at >= 30000)) {
+        queue.set(id,{mode,key,attempt:0,readyAt:now()});
+        publish(id, loading);
+        schedule();
+      }
+      return () => {
+        const left = (consumers.get(id) || 0) - 1;
+        if (left > 0) { consumers.set(id,left); return; }
+        consumers.delete(id);
+        const queued = queue.delete(id);
+        if (active?.id === id) {
+          active.cancelled = true;
+          active.controller.abort();
+        }
+        if (current(id) === loading || queued && current(id) === failed) publish(id,idle);
+        trim();
+        schedule();
+      };
     },
   };
 }

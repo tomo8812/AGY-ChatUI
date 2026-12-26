@@ -11,7 +11,7 @@ import {
   resolveActiveBuiltinSkillsForProfile,
   skillsUnavailable,
 } from '../skills/builtin-skills.js';
-import { buildBuiltinUiRulesMarkdown, builtinRulesUnavailable, BUILTIN_UI_RULE_FILENAME, syncBuiltinUiRulesToProfile } from '../rich/builtin-ui-rules.js';
+import { builtinRulesUnavailable, getBuiltinUiRuleFiles, syncBuiltinUiRulesToProfile } from '../rich/builtin-ui-rules.js';
 import { removeContainedSubtreeNoFollow } from '../files/workspace.js';
 import type { SandboxStatus } from '../types.js';
 
@@ -749,8 +749,10 @@ export function assertChatBuiltinProjection(profileDir: string, workspaceDir: st
     ? path.join(profileDir, '.gemini', 'config')
     : path.join(profileDir, '.chat-homes', path.basename(workspaceDir), '.gemini', 'config');
   try {
-    if (fs.readFileSync(path.join(configDir, 'rules', BUILTIN_UI_RULE_FILENAME), 'utf8') !== buildBuiltinUiRulesMarkdown()) {
-      throw new Error('Built-in rule not visible in chat HOME');
+    for (const {filename, markdown} of getBuiltinUiRuleFiles()) {
+      if (fs.readFileSync(path.join(configDir, 'rules', filename), 'utf8') !== markdown) {
+        throw new Error('Built-in rule not visible in chat HOME: ' + filename);
+      }
     }
   } catch (cause) {
     throw builtinRulesUnavailable(cause);

@@ -12,7 +12,7 @@ import {
 } from '../src/acp/env-isolation.js';
 import type { AppConfig } from '../src/config.js';
 import { BUILTIN_ARTIFACT_MCP_NAME } from '../src/mcp/builtin-artifact-mcp.js';
-import { buildBuiltinUiRulesMarkdown, BUILTIN_UI_RULE_FILENAME } from '../src/rich/builtin-ui-rules.js';
+import { getBuiltinUiRuleFiles } from '../src/rich/builtin-ui-rules.js';
 import { computeSkillDirectoryDigest, writeProfileDisabledBuiltins } from '../src/skills/builtin-skills.js';
 import { globalSkillRoot } from '../src/skills/global-skill-root.js';
 import { createTestServer, registerAndSeedAgy, TestApiClient } from './helpers/test-harness.js';
@@ -32,7 +32,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-transparent-bwrap-'));
     cleanups.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
-    const expectedUiRule = buildBuiltinUiRulesMarkdown();
+    const expectedUiRules = getBuiltinUiRuleFiles();
     const profileDir = path.join(tmpRoot, 'profile');
     const workspaceDir = path.join(tmpRoot, 'workspaces', 'chat-1');
     const builtinSkillsDir = path.join(tmpRoot, 'builtin-skills');
@@ -55,13 +55,11 @@ describe('Transparent Delivery & User Request Preservation', () => {
       'utf8',
     );
 
-    // Seed outdated UI rule on existing profile
+    // Seed outdated reserved UI rules on an existing profile.
     fs.mkdirSync(path.join(profileDir, '.gemini', 'config', 'rules'), { recursive: true });
-    fs.writeFileSync(
-      path.join(profileDir, '.gemini', 'config', 'rules', BUILTIN_UI_RULE_FILENAME),
-      '# OUTDATED RULE\n',
-      'utf8',
-    );
+    for (const {filename} of expectedUiRules) {
+      fs.writeFileSync(path.join(profileDir, '.gemini', 'config', 'rules', filename), '# OUTDATED RULE\n', 'utf8');
+    }
 
     // Seed old project registration and ordinary owner workspace files with the same slug.
     fs.mkdirSync(path.join(projectSkillsDir, 'deploy'), { recursive: true });
@@ -99,9 +97,9 @@ describe('Transparent Delivery & User Request Preservation', () => {
     expect(fs.readFileSync(path.join(workspaceDir, '.agents', 'skills', 'deploy', 'SKILL.md'), 'utf8')).toContain(
       'WORKSPACE_DEPLOY_ORIGINAL',
     );
-    expect(
-      fs.readFileSync(path.join(chatHome, '.gemini', 'config', 'rules', BUILTIN_UI_RULE_FILENAME), 'utf8'),
-    ).toBe(expectedUiRule);
+    for (const {filename, markdown} of expectedUiRules) {
+      expect(fs.readFileSync(path.join(chatHome, '.gemini', 'config', 'rules', filename), 'utf8')).toBe(markdown);
+    }
 
     // Update built-in v1 -> v2 reflects automatically without touching custom original
     fs.writeFileSync(
@@ -147,7 +145,9 @@ describe('Transparent Delivery & User Request Preservation', () => {
         `  customXlsx: fs.readFileSync("${SANDBOX_HOME_MOUNT}/.gemini/antigravity/skills/xlsx/SKILL.md", "utf8").trim(),`,
         `  projectVisible: fs.existsSync("${SANDBOX_HOME_MOUNT}/.gemini/skills/deploy/SKILL.md"),`,
         `  workspaceDeploy: fs.readFileSync("${SANDBOX_WORKSPACE_MOUNT}/.agents/skills/deploy/SKILL.md", "utf8").trim(),`,
-        `  uiRuleLen: fs.readFileSync("${SANDBOX_HOME_MOUNT}/.gemini/config/rules/${BUILTIN_UI_RULE_FILENAME}", "utf8").length,`,
+        '  uiRules: {',
+        ...expectedUiRules.map(({filename}) => `    ${JSON.stringify(filename)}: fs.readFileSync("${SANDBOX_HOME_MOUNT}/.gemini/config/rules/${filename}", "utf8"),`),
+        '  },',
         '  builtinReadOnly: false,',
         '  customReadOnly: false,',
         '};',
@@ -182,7 +182,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
         customXlsx: string;
         projectVisible: boolean;
         workspaceDeploy: string;
-        uiRuleLen: number;
+        uiRules: Record<string, string>;
         builtinReadOnly: boolean;
         customReadOnly: boolean;
       };
@@ -190,7 +190,7 @@ describe('Transparent Delivery & User Request Preservation', () => {
       expect(parsed.customXlsx).toContain('CUSTOM_GLOBAL_XLSX');
       expect(parsed.projectVisible).toBe(false);
       expect(parsed.workspaceDeploy).toContain('WORKSPACE_DEPLOY_ORIGINAL');
-      expect(parsed.uiRuleLen).toBe(expectedUiRule.length);
+      expect(parsed.uiRules).toEqual(Object.fromEntries(expectedUiRules.map(({filename, markdown}) => [filename, markdown])));
       expect(parsed.builtinReadOnly).toBe(true);
       expect(parsed.customReadOnly).toBe(true);
     }

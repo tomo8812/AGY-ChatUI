@@ -4,8 +4,7 @@ import { SegmentedControl } from "@openai/apps-sdk-ui/components/SegmentedContro
 import { TRAVEL_MODES } from "./route-profiles.mjs";
 import "./map-modes.css";
 
-// Reserve space below the real fullscreen composer as the native disclosure
-// opens and wraps. The map, its source metadata and the composer stay put.
+// Keep the map results clear of the attribution as its disclosure wraps.
 function measureCredits(panel) {
   const box = panel.closest(".iui-map");
   if (!box) return () => {};
@@ -95,27 +94,6 @@ export function SvgMapCredits({ walked }) {
     </details>
   );
 }
-export function RouteLookup({ route }) {
-  if (!route.available || route.points) return null;
-  const loading = route.state === "loading";
-  return (
-    <div className="oi-route-lookup">
-        <Button type="button" color="primary" variant="outline"
-          size="lg" disabled={loading} onClick={route.load}>
-          {loading ? "検索中…" : "経路を検索"}
-        </Button>
-        <small role="status">
-          {route.state === "error"
-            ? "経路を取得できませんでした。"
-            : route.state === "wait"
-              ? "少し待ってからお試しください。"
-              : loading
-                ? "選んだ移動手段の経路を検索しています。"
-                : "検索時に各地点の座標をOSRM（FOSSGIS）に送信します。"}
-        </small>
-      </div>
-  );
-}
 export function RouteDetails({ route, expanded = false, category }) {
   if (!route.available) return null;
   return (
@@ -129,7 +107,7 @@ export function RouteDetails({ route, expanded = false, category }) {
       </SegmentedControl>
       {category && <label className="oi-route-category">{category}</label>}
       {expanded && route.label && <small>{route.label}</small>}
-      {expanded && <RouteLookup route={route} />}
+
     </div>
   );
 }

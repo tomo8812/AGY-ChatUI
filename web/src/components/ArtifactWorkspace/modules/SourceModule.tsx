@@ -118,13 +118,13 @@ export function SourceModule({artifact,capabilities,mode,draft,editingLocked,onD
         onClick={()=>editor.current?.wrapSelection(a,b)}>{label}</ShellButton>)
     :null;
   const tools=<ResponsiveCommandBar primary={primary} secondary={secondary} minInlineWidth={640}/>;
-  const downloadUrl=buildArtifactContentUrl(artifact);
+  const downloadUrl=buildArtifactContentUrl(artifact,{download:true});
   return <UnifiedViewerZoomShell resetKey={artifact.id+':source'} controlsTop={mode === 'view' ? undefined : <>{tools}{outlineOpen&&markdown&&mode==='edit'&&<nav className="workspace-source-outline" aria-label="文書目次">{outline.length?outline.map((item,index)=><ShellButton key={index} type="button" style={{paddingInlineStart:8+(item.level-1)*10}} onClick={()=>jumpHeading(index)}>{item.label}</ShellButton>):<span className="muted-xs">見出しがありません。</span>}</nav>}</>}>
     {resource.data!==null&&resource.error&&<TargetInspectionErrorBanner message={resource.error} onRetry={resource.retry}/>}
     {pin.pinError&&<TargetInspectionErrorBanner message={pin.pinError} onDismiss={pin.clearPinError}/>}
     {resource.loading&&<p className="muted-xs">読み込み中…</p>}
     {resource.data===null&&!resource.loading&&resource.error&&(
-      <PreviewUnavailableFallback
+      <PreviewUnavailableFallback mimeType={artifact.mimeType}
         reason={resource.error}
         downloadUrl={downloadUrl}
         filename={artifact.filename}

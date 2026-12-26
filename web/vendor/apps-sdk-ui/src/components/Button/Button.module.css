@@ -845,7 +845,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.Button {
   position: relative;
   /* The pseudo-element paints the SDK surface. Reset the browser control

@@ -82,7 +82,7 @@
 
 }
 
-@scope (:global(.oi-sdk)) {
+@scope (:global(.oi-sdk)) to (:global([data-host-ui])) {
 @media all {.EmptyMessage {
   display: flex;
   flex-direction: column;

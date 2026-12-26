@@ -4,70 +4,59 @@ import { webUrl } from "../../shared/url";
 import { names as linkNames, linkStyles } from "../Link/link.styles";
 import { markdownStyles, names } from "./markdown.styles";
 
-// A small Markdown renderer that builds React elements and never injects HTML.
-// Inline: **bold**, *italic*, ~~strike~~, `code`, [text](https://...).
-// Blocks: paragraphs, # headings, - and 1. lists, > quotes, ``` code, ---, | tables |.
+import {fromMarkdown} from "mdast-util-from-markdown";
+import {gfmStrikethrough} from "micromark-extension-gfm-strikethrough";
+import {gfmStrikethroughFromMarkdown} from "mdast-util-gfm-strikethrough";
+import {math} from "micromark-extension-math";
+import {mathFromMarkdown} from "mdast-util-math";
+import {markdownAttentionExtension} from "../../../../../../shared/markdown-attention";
+import {MathBlock} from "../Math/Math";
 
-const INLINE =
-  /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(~~[^~\n]+?~~)|(\*[^*\s][^*\n]*?\*|_[^_\s][^_\n]*?_)|(\[[^\]\n]+\]\([^)\s]+\))/;
-
-export function inline(text: string, key = "i"): ReactNode {
-  const out: ReactNode[] = [];
-  let rest = text;
-  let n = 0;
-  while (rest) {
-    const m = INLINE.exec(rest);
-    if (!m) {
-      out.push(rest);
-      break;
+// Parse phrasing content using the same CommonMark syntax as the surrounding
+// answer. A component string is not itself a Markdown document: preserve
+// leading/trailing spaces, plain list/heading characters and line breaks.
+const phrasingOptions={extensions:[gfmStrikethrough({singleTilde:false}),math(),markdownAttentionExtension],mdastExtensions:[gfmStrikethroughFromMarkdown(),mathFromMarkdown()]};
+function inlineLine(text:string,key:string):ReactNode {
+  if(!text.trim())return text;
+  const prefix="\uE000 ",suffix=" \uE001",source=prefix+text+suffix;
+  const tree=fromMarkdown(source,phrasingOptions);
+  const paragraph=tree.children[0];
+  if(tree.children.length!==1||paragraph?.type!=="paragraph")return text;
+  const children=paragraph.children;
+  const first=children[0],last=children.at(-1);
+  if(first?.type!=="text"||last?.type!=="text"||!first.value.startsWith(prefix)||!last.value.endsWith(suffix))return text;
+  first.value=first.value.slice(prefix.length);
+  last.value=last.value.slice(0,-suffix.length);
+  type Phrasing=(typeof children)[number];
+  function render(node:Phrasing,k:string):ReactNode {
+    const nested=(nodes:Phrasing[])=>nodes.map((child,i)=>render(child,`${k}-${i}`));
+    switch(node.type){
+      case "text":return node.value;
+      case "inlineCode":return <code key={k} className={clsx(markdownStyles.code,names.code)}>{node.value}</code>;
+      case "strong":return <strong key={k} className={clsx(markdownStyles.strong,names.strong)}>{nested(node.children)}</strong>;
+      case "emphasis":return <em key={k}>{nested(node.children)}</em>;
+      case "delete":return <s key={k}>{nested(node.children)}</s>;
+      case "inlineMath":return <MathBlock key={k} tex={node.value} inline/>;
+      case "link":{
+        const href=webUrl(node.url);
+        return href?<a key={k} className={clsx(linkStyles.root,linkNames.root)} href={href} target="_blank" rel="noopener noreferrer">{nested(node.children)}</a>:<Fragment key={k}>{nested(node.children)}</Fragment>;
+      }
+      // Never turn raw HTML, references or images into executable DOM here.
+      default:{const a=node.position?.start.offset,b=node.position?.end.offset;return typeof a==="number"&&typeof b==="number"?source.slice(a,b):"";}
     }
-    if (m.index) out.push(rest.slice(0, m.index));
-    const token = m[0];
-    const k = `${key}-${n++}`;
-    if (m[1])
-      out.push(
-        <code key={k} className={clsx(markdownStyles.code, names.code)}>
-          {token.slice(1, -1)}
-        </code>,
-      );
-    else if (m[2])
-      out.push(
-        <strong key={k} className={clsx(markdownStyles.strong, names.strong)}>
-          {inline(token.slice(2, -2), k)}
-        </strong>,
-      );
-    else if (m[3]) out.push(<s key={k}>{inline(token.slice(2, -2), k)}</s>);
-    else if (m[4]) out.push(<em key={k}>{inline(token.slice(1, -1), k)}</em>);
-    else {
-      const close = token.indexOf("](");
-      const label = token.slice(1, close);
-      const href = webUrl(token.slice(close + 2, -1));
-      out.push(
-        href ? (
-          <a
-            key={k}
-            className={clsx(linkStyles.root, linkNames.root)}
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {inline(label, k)}
-          </a>
-        ) : (
-          <Fragment key={k}>{inline(label, k)}</Fragment>
-        ),
-      );
-    }
-    rest = rest.slice(m.index + token.length);
   }
-  return out.length === 1 ? out[0] : out;
+  return children.map((child,i)=>render(child,`${key}-${i}`));
+}
+export function inline(text:string,key="i"):ReactNode {
+  const lines=text.split(/(\r\n|\r|\n)/);
+  return lines.length===1?inlineLine(text,key):lines.map((line,i)=>i%2?line:<Fragment key={`${key}-${i}`}>{inlineLine(line,`${key}-${i}`)}</Fragment>);
 }
 
 type Block =
   | { kind: "p" | "quote"; text: string }
   | { kind: "h"; level: number; text: string }
   | { kind: "list"; ordered: boolean; start: number; items: string[] }
-  | { kind: "code"; text: string }
+  | { kind: "code" | "math"; text: string }
   | { kind: "hr" }
   | { kind: "table"; head: string[]; rows: string[][] };
 
@@ -88,6 +77,10 @@ function blocks(source: string): Block[] {
     if (!line.trim()) {
       i++;
       continue;
+    }
+    if (/^\s*\$\$\s*$/.test(line)) {
+      let end=i+1;while(end<lines.length&&!/^\s*\$\$\s*$/.test(lines[end]))end++;
+      if(end<lines.length){out.push({kind:"math",text:lines.slice(i+1,end).join("\n")});i=end+1;continue;}
     }
     if (/^\s*```/.test(line)) {
       const body: string[] = [];
@@ -146,7 +139,8 @@ function blocks(source: string): Block[] {
       i < lines.length &&
       lines[i].trim() &&
       !LIST_ITEM.test(lines[i]) &&
-      !/^(#{1,4})\s|^\s*```|^\s*>/.test(lines[i]);
+      !/^(#{1,4})\s|^\s*```|^\s*>/.test(lines[i]) &&
+      !(i>0&&body.length&&/^\s*\$\$\s*$/.test(lines[i])&&lines.slice(i+1).some(candidate=>/^\s*\$\$\s*$/.test(candidate)));
       i++
     )
       body.push(lines[i].trim());
@@ -205,6 +199,7 @@ export function MarkdownBlocks({ text }: { text: string }) {
               </div>
             );
           }
+          case "math":return <div key={k} className={block}><MathBlock tex={b.text}/></div>;
           case "code":
             return (
               <pre key={k} className={clsx(block, markdownStyles.codeBlock, names.codeBlock)}>

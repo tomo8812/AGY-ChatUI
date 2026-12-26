@@ -1,40 +1,28 @@
 import { BuiltinReadinessError } from '../acp/builtin-readiness.js';
 import { INTELLIGENT_UI_GUIDELINE } from './intelligent-ui-guideline.js';
+import { buildUiPracticeMarkdown } from './intelligent-ui-practice.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { props as COMPONENT_PROPS } from '../../../shared/component-props.js';
+import { COMPONENT_EXAMPLES, componentGuideMarkdown } from './intelligent-ui-components.js';
 
 export const BUILTIN_UI_RULE_FILENAME = 'agy-chatui-ui.md';
+export const BUILTIN_UI_COMPONENT_RULE_FILENAME = 'agy-chatui-ui-component-contract.md';
+export const BUILTIN_UI_COMPONENT_RULE_REL_PATH = `.gemini/config/rules/${BUILTIN_UI_COMPONENT_RULE_FILENAME}`;
 export const BUILTIN_UI_RULE_REL_PATH = `.gemini/config/rules/${BUILTIN_UI_RULE_FILENAME}`;
 
 let cachedRulesMarkdown: string | null = null;
-
-function toTagName(componentName: string): string {
-  return componentName.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
-}
-
-function formatComponentCatalogLines(): string[] {
-  const entries = Object.entries(COMPONENT_PROPS).sort(([a], [b]) => a.localeCompare(b));
-  return entries.map(([name, attrList]) => {
-    const tag = toTagName(name);
-    const attrs = attrList.trim().split(/\s+/).filter(Boolean).join(', ');
-    return `- \`<${tag}>\` (${name}): ${attrs}`;
-  });
-}
+let cachedComponentRulesMarkdown: string | null = null;
 
 /**
  * Generates the built-in Antigravity Global Rule (`trigger: always_on`) for
  * AGY-ChatUI declarative UI components.
  *
- * Derived directly from `shared/component-props.js` (single source of truth)
- * so every admitted tag and attribute stays in sync with the parser/renderer.
+ * Public tag names come from the shared parser catalog. The authoring guide
+ * documents the host-specific features, field shapes and executable examples.
  */
 export function buildBuiltinUiRulesMarkdown(): string {
   if (cachedRulesMarkdown !== null) return cachedRulesMarkdown;
-
-  const catalogLines = formatComponentCatalogLines();
-  const componentCount = catalogLines.length;
 
   cachedRulesMarkdown = [
     '---',
@@ -48,28 +36,33 @@ export function buildBuiltinUiRulesMarkdown(): string {
     '- Keep field names, tool names, URLs, paths, commands, and other literals unchanged. Do not add fields the tool schema does not define.',
     '',
     '## AGY-ChatUI のホスト・部品仕様',
-    '- 外部リンク・外部操作はホストのユーザー確認に従う。画像は許可済みの実リソースだけ、YouTube は既知の動画だけを指定する。検索・地図経路は実データが必要で、HTML は安全なローカルプレビューに限る。',
+    '- UI の生成で任意ツール実行、チャット送信、ファイル更新は行われない。ローカル状態と外部操作を区別し、各部品の専用機能・ユーザー操作・ホスト確認の範囲で使う。',
     '- Row・Col・Grid の数値 gap、Card・Box の数値 gap/padding、Badge・Pressable の数値 padding、Carousel の数値 gap は 4px 単位（例: padding="16" は 64px）。ピクセル値を渡す場合は `padding="16px"`、`gap="8px"` のように指定する。',
     '- Flow・List・Form の数値 gap は px、Grid の minChildWidth は単位なしの数値 px、columns は整数。Slider の min/max/step・Timer の秒数は数値。',
     '- Card の `variant="soft"` は枠なし、`variant="outline"` は枠付き。',
     '- CodeBlock は言語名だけを指定し、独自の名称・ファイル名・title は付けない。Timer の残秒は `<col><define name="$left" value="60" /><timer :seconds="$left" label="残り時間" /></col>` のように状態を参照する。',
     '',
     '## 構文とリアクティブ状態',
-    '- 装飾タグは **Markdown 本文の中に直接記述**する（コードフェンスやバッククォートで囲まない）。ブロック部品の前後に空行を置き、Markdown の段落・見出し・リストを途中で分断しない。文中に置けるのは Badge / Label / Icon / Bold / Italic / Underline / Strikethrough / Link のインライン部品だけ。',
+    '- 装飾タグは **Markdown 本文の中に直接記述**する（コードフェンスやバッククォートで囲まない）。ブロック部品の前後に空行を置き、Markdown の段落・見出し・リストを途中で分断しない。文中に置けるのは Badge / Label / Icon / Bold / Italic / Underline / Strikethrough / Link / Math（`inline="true"`）のインライン部品だけ。',
     '- タグ名は kebab-case（例：`<code-block>`, `<segmented-control>`, `<list-item>`）でも PascalCase でも可。実在するタグ・属性だけを使い、開始/終了を正しく閉じる。値は二重引用符または単一引用符で囲む。真偽属性は `timeline` や `editable` のように省略記法可。値内の引用符・特殊文字は `&quot;` / `&amp;` / `&lt;` 等でエスケープする。JSON 配列・オブジェクトは `options=\'["A","B"]\'` のように記述する。',
     '- Markdown の記号は Markdown 段落の中で完結させる。コンポーネントの開始/終了をまたぐ Markdown 強調は避ける。タグ内部の箇条書き・見出しは対応するタグを使い、Markdown そのものを表示する必要がある場合だけ `<markdown>...</markdown>` を利用する。',
     '- 子要素や本文はコンポーネントのスロットに従う。List は ListItem、Map は MapMarker、Table の構造型は TableSection/TableRow/TableCell、Carousel の通常項目は CarouselItem を用いる（暗記カードは Flashcard を直接並べられる）。属性と本文の両方で同じスロットを指定しない。',
-    '- **日本語の太字**: Markdown の `**` は前後の空白・句読点で開閉条件が変わる。例えば `**「方法を比較した」**という結果` は強調にならない場合がある。括弧は強調の外に置く（`「**方法を比較した**」という結果`）。括弧ごと強調したい場合は `<bold>「方法を比較した」</bold>という結果` とし、装飾記号を本文に露出させない。',
+    '- **太字と数式**: Markdown の `**「方法を比較した」**という結果` のような句読点隣接も強調可能。通常文中の数式は `$x^2$` または `<math inline="true">x^2</math>` を用い、独立した数式だけを `$$` のブロックまたは `<math>x^2</math>` で表示する。',
     '- **ローカル状態と式バインディング**:',
     '  - 状態定義: `<define name="$copies" value="100" />`',
     '  - 定義と参照を同じルート部品内に置く。変数は一意に定義し、別々の Markdown/UI ブロックで状態を共有しない。',
     '  - 動的評価: 属性名の先頭に `:` を付ける（例：`:text="$copies * 120 + &quot;円&quot;"`, `:value="$copies"`）。通常の属性にはリテラルを渡す。',
     '  - 状態更新アクション: `<button :action="Action([@Set($copies, $copies + 1)])">追加</button>`。',
     '  - チャットへの送信アクション（ユーザー確認付き）: `<button :action="Action([@ToAssistant(&quot;送信する本文&quot;)])">確認する</button>`。ローカル値を変更する処理と、チャット送信・リンク等の外部操作を混同しない。',
-    '- 名前付きスロットは `<slot name="trigger">...</slot>` 等を使う。例：Popover の trigger/content。',
+    '- 名前付きスロットは `<slot name="trigger">...</slot>` 等を使う。Popover の trigger/content と Flashcard の front/back はそれぞれ別名。スロット内の文字は Text 等の子要素に入れる。',
     '',
-    `## 利用可能なコンポーネント一覧（全 ${componentCount} 種）`,
-    ...catalogLines,
+    '- Input / TextArea / Select / Radio / RadioGroup / SegmentedControl / Slider / DatePicker の value、Checkbox の checked、Timer の seconds は型が合う状態への参照が必須。ラベルやリテラルを状態の代わりにしない。',
+    '- Rules は Form 内だけで使う JSON オブジェクト。required/email/url/numeric は bool、min/max は数値、minLength/maxLength は非負整数。pattern は短い固定文字/文字クラス中心の限定正規表現だけ。Checkbox/選択/日付は基本的に required を使う。',
+    '- Form 内の送信は検証を通る必要がある。チャットには @ToAssistant の第1引数で作った本文だけが送られる。フォームの全入力や context が自動で送られるとはみなさない。',
+    '- Options は ["A","B"] または [{"value":"a","label":"表示A"}] の JSON 配列。value は重複させない。切り替える表示も同じ状態を参照させる。',
+    '- 各部品の必須属性・型・子要素・例は、別の内蔵ルール ' + BUILTIN_UI_COMPONENT_RULE_FILENAME + ' を参照する。',
+    '',
+    buildUiPracticeMarkdown(),
     '',
   ].join('\n');
 
@@ -77,15 +70,55 @@ export function buildBuiltinUiRulesMarkdown(): string {
 }
 
 /**
- * Syncs the built-in AGY-ChatUI Global Rule file into `<profileDir>/.gemini/config/rules/agy-chatui-ui.md`.
+ * Antigravity truncates a single rule over 24,000 UTF-8 bytes. Keeping the
+ * exact usage guideline and the component contract in separate always-on
+ * files also lets Antigravity point to the detailed file when over budget.
+ * See https://antigravity.google/docs/rules/.
+ */
+export function buildBuiltinUiComponentRulesMarkdown(): string {
+  if (cachedComponentRulesMarkdown !== null) return cachedComponentRulesMarkdown;
+  const catalogLines = componentGuideMarkdown();
+  const componentCount = catalogLines.length;
+  cachedComponentRulesMarkdown = [
+    '---',
+    'trigger: always_on',
+    'description: "AGY-ChatUI declarative component contract: use this when writing a component tag, its attributes, children, data, or actions."',
+    '---',
+    '',
+    `## 利用可能なコンポーネント一覧（全 ${componentCount} 種）`,
+    ...catalogLines,
+    '',
+    '## 部品の入力例',
+    '- 以下は構文と用途の例。回答ではラベルやデータを質問に合わせ、仮のID・座標・数値を実データとして使わない。',
+    ...COMPONENT_EXAMPLES.map(([label, body]) => ['- ' + label, '```text', body, '```'].join('\n')),
+    '',
+  ].join('\n');
+  return cachedComponentRulesMarkdown;
+}
+
+export function getBuiltinUiRuleFiles() {
+  return [
+    {filename: BUILTIN_UI_RULE_FILENAME, markdown: buildBuiltinUiRulesMarkdown()},
+    {filename: BUILTIN_UI_COMPONENT_RULE_FILENAME, markdown: buildBuiltinUiComponentRulesMarkdown()},
+  ];
+}
+
+/**
+ * Syncs both reserved AGY-ChatUI Global Rule files into the profile rules directory.
  *
  * - Creates `.gemini/config/rules` if absent.
- * - Writes `agy-chatui-ui.md` atomically only when missing or content differs.
+ * - Atomically writes each reserved file only when missing or content differs.
  * - Never overwrites, deletes, merges, or modifies any user-authored rule files.
  */
 export function syncBuiltinUiRulesToProfile(profileDir: string): { updated: boolean; filePath: string } {
   try {
-    return writeBuiltinUiRules(profileDir);
+    const rulesDir = path.join(profileDir, '.gemini', 'config', 'rules');
+    fs.mkdirSync(rulesDir, { recursive: true, mode: 0o700 });
+    let updated = false;
+    for (const rule of getBuiltinUiRuleFiles()) {
+      if (writeBuiltinUiRule(rulesDir, rule.filename, rule.markdown)) updated = true;
+    }
+    return {updated, filePath: path.join(rulesDir, BUILTIN_UI_RULE_FILENAME)};
   } catch (cause) {
     throw builtinRulesUnavailable(cause);
   }
@@ -99,17 +132,13 @@ export function builtinRulesUnavailable(cause?: unknown): BuiltinReadinessError 
   );
 }
 
-function writeBuiltinUiRules(profileDir: string): { updated: boolean; filePath: string } {
-  const rulesDir = path.join(profileDir, '.gemini', 'config', 'rules');
-  fs.mkdirSync(rulesDir, { recursive: true, mode: 0o700 });
-
-  const targetPath = path.join(rulesDir, BUILTIN_UI_RULE_FILENAME);
-  const desired = buildBuiltinUiRulesMarkdown();
+function writeBuiltinUiRule(rulesDir: string, filename: string, desired: string): boolean {
+  const targetPath = path.join(rulesDir, filename);
 
   try {
     const existing = fs.readFileSync(targetPath, 'utf8');
     if (existing === desired) {
-      return { updated: false, filePath: targetPath };
+      return false;
     }
   } catch {
     // Missing or unreadable -> write fresh copy
@@ -130,5 +159,5 @@ function writeBuiltinUiRules(profileDir: string): { updated: boolean; filePath: 
     }
     throw err;
   }
-  return { updated: true, filePath: targetPath };
+  return true;
 }
