@@ -106,7 +106,7 @@ describe('viewerCache client caching & LRU utilities', () => {
     );
 
     const html = makeArtifact({ id: 'a3', previewKind: 'html', sha256: 'abc123def4560000' });
-    expect(buildArtifactSandboxUrl(html)).toBe('/api/files/a3/sandbox?v=abc123def456&bridge=3');
+    expect(buildArtifactSandboxUrl(html)).toBe('/api/files/a3/sandbox?v=abc123def456&bridge=4');
     const pinned = { ...pptx, revision: 7, dependencyManifestHash: '12345678abcdefgh' };
     expect(buildArtifactContentUrl(pinned, { convertedPdf: true })).toBe('/api/files/a2/content?rev=7&v=fedcba987654&d=12345678&converted=pdf');
     expect(buildArtifactContentUrl(pinned, { download: true })).toBe('/api/files/a2/content?rev=7&v=fedcba987654&d=12345678&download=1');

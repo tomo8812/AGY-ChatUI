@@ -21,26 +21,39 @@ export const SANDBOX_ZOOM_BRIDGE_SCRIPT = `<script>(function(){
   // A body's ordinary tap may toggle only the parent's existing viewer
   // input chrome. Do not export content or relay activation of controls.
   // This is a hint from an untrusted opaque-origin frame, not authorization.
-  var tap=null,pointers=new Set();
+  var tap=null,tapCommit=null,pointers=new Set();
   var interactive='a,button,input,textarea,select,label,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="slider"],[role="combobox"],[role="listbox"],[role="menuitem"],[contenteditable]:not([contenteditable="false"]),[draggable="true"],[onclick],[tabindex]:not([tabindex="-1"]),video,audio,iframe,object,embed';
   var control=function(e){
     return e.composedPath().some(function(node){return node instanceof Element&&(node.matches(interactive)||node.isContentEditable);});
   };
   var moved=function(e,t){return Math.hypot(e.clientX-t.x,e.clientY-t.y)>8;};
-  var resetTap=function(){tap=null;};
+  var resetTap=function(){tap=null;if(tapCommit!==null){cancelAnimationFrame(tapCommit);tapCommit=null;}};
   var modifiers=function(e){return e.ctrlKey||e.metaKey||e.altKey||e.shiftKey;};
   var finishTap=function(e){
     var t=tap;
-    resetTap();
+    // Touch can produce a subsequent click for the same consumed pointer.
+    // Do not cancel or duplicate the already admitted candidate.
+    if(!t)return;
+    tap=null;
     var selection=window.getSelection();
-    if(!t||!t.released||!e.isTrusted||modifiers(e)||active||pointers.size||moved(e,t)||control(e)||
+    if(!t.released||!e.isTrusted||modifiers(e)||active||pointers.size||moved(e,t)||control(e)||
       performance.now()-t.time>600||(selection&&!selection.isCollapsed))return;
-    post({type:"${HTML_SANDBOX_CONTENT_TAP}"});
+    // A scroll position can change before its scroll event is delivered.
+    // Commit after the next rendering update's scroll steps, so a scroll
+    // queued during this gesture cancels the tap even if click arrived first.
+    var candidate=requestAnimationFrame(function(){
+      if(tapCommit!==candidate)return;
+      tapCommit=null;
+      var currentSelection=window.getSelection();
+      if(active||pointers.size||(currentSelection&&!currentSelection.isCollapsed))return;
+      post({type:"${HTML_SANDBOX_CONTENT_TAP}"});
+    });
+    tapCommit=candidate;
   };
   window.addEventListener("pointerdown",function(e){
     if(!e.isTrusted)return;
     pointers.add(e.pointerId);
-    tap=null;
+    resetTap();
     var selection=window.getSelection();
     if(active||pointers.size!==1||!e.isPrimary||e.button!==0||modifiers(e)||control(e)||(selection&&!selection.isCollapsed))return;
     tap={id:e.pointerId,x:e.clientX,y:e.clientY,time:performance.now(),released:false};

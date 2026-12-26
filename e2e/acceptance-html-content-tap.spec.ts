@@ -31,7 +31,7 @@ test('sandbox HTML body taps share the viewer chrome toggle without taking nativ
     await expect(viewer).not.toHaveAttribute('data-viewer-motion','settling');
     const iframe=viewer.locator('iframe.html-sandbox-frame');
     await expect(iframe).toHaveAttribute('sandbox','allow-scripts');
-    await expect(iframe).toHaveAttribute('src',/bridge=3/);
+    await expect(iframe).toHaveAttribute('src',/bridge=4/);
     const frame=viewer.frameLocator('iframe.html-sandbox-frame'),plain=frame.locator('#plain');
     const dock=viewer.locator('.request-dock'),position=viewer.getByRole('button',{name:'位置指定',exact:true});
     await expect(plain).toBeVisible();
