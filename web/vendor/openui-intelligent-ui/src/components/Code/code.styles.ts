@@ -39,7 +39,7 @@ export const codeStyles = {
       background: none;
       color: inherit;
       font: inherit;
-      &:hover {
+      &:hover:where(:root[data-pointer-hover="true"] *) {
         background: ${tokens.hover};
         color: ${tokens.ink};
       }

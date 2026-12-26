@@ -14,17 +14,17 @@
   transition-timing-function: var(--transition-ease-basic);
 }
 
-  @media (hover: hover) and (pointer: fine) {.TextLink:hover {
+  @media (hover: hover) and (pointer: fine) {.TextLink:hover:where(:root[data-pointer-hover="true"] *) {
     color: color-mix(in oklab, currentcolor 80%, transparent);
 }
 
     /* stylelint-disable-next-line */
-    :global(.text-secondary) .TextLink:hover {
+    :global(.text-secondary) .TextLink:hover:where(:root[data-pointer-hover="true"] *) {
       color: var(--color-text);
     }
 
     /* stylelint-disable-next-line */
-    :global(.text-tertiary) .TextLink:hover {
+    :global(.text-tertiary) .TextLink:hover:where(:root[data-pointer-hover="true"] *) {
       color: var(--color-text-secondary);
     }
 }
@@ -44,7 +44,7 @@
     color: var(--link-primary-text-color);
   }
 
-    @media (hover: hover) and (pointer: fine) {.TextLink[data-primary]:hover {
+    @media (hover: hover) and (pointer: fine) {.TextLink[data-primary]:hover:where(:root[data-pointer-hover="true"] *) {
       color: var(--link-primary-text-color-hover);
 }
 }
@@ -68,17 +68,17 @@
   transition-timing-function: var(--transition-ease-basic);
 }
 
-  @media (hover: hover) and (pointer: fine) {.TextLink:hover {
+  @media (hover: hover) and (pointer: fine) {.TextLink:hover:where(:root[data-pointer-hover="true"] *) {
     color: color-mix(in oklab, currentcolor 80%, transparent);
 }
 
     /* stylelint-disable-next-line */
-    :global(.text-secondary) .TextLink:hover {
+    :global(.text-secondary) .TextLink:hover:where(:root[data-pointer-hover="true"] *) {
       color: var(--color-text);
     }
 
     /* stylelint-disable-next-line */
-    :global(.text-tertiary) .TextLink:hover {
+    :global(.text-tertiary) .TextLink:hover:where(:root[data-pointer-hover="true"] *) {
       color: var(--color-text-secondary);
     }
 }
@@ -98,7 +98,7 @@
     color: var(--link-primary-text-color);
   }
 
-    @media (hover: hover) and (pointer: fine) {.TextLink[data-primary]:hover {
+    @media (hover: hover) and (pointer: fine) {.TextLink[data-primary]:hover:where(:root[data-pointer-hover="true"] *) {
       color: var(--link-primary-text-color-hover);
 }
 }

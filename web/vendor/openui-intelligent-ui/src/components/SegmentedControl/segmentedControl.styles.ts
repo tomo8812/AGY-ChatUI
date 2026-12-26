@@ -41,7 +41,7 @@ export const segmentedControlStyles = {
       color: ${tokens.muted};
       --openui-highlight: transparent;
     }
-    &.openui-button:hover {
+    &.openui-button:hover:where(:root[data-pointer-hover="true"] *) {
       color: ${tokens.ink};
     }
     &.openui-button[aria-checked="true"] {

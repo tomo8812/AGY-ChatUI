@@ -77,7 +77,7 @@ html[data-keyboard-owner='auxiliary'][data-visual-keyboard-rect='true'] .app-she
   background: var(--disc);
   z-index: -1;
 }
-:root .composer-box .composer-toolbar-right :is(.send-btn, .stop-btn):hover:not(:disabled) {
+:root .composer-box .composer-toolbar-right :is(.send-btn, .stop-btn):hover:where(:root[data-pointer-hover="true"] *):not(:disabled) {
   --disc: var(--accent-hover);
   background: transparent;
 }
@@ -142,7 +142,7 @@ html[data-keyboard-owner='auxiliary'][data-visual-keyboard-rect='true'] .app-she
   border: 0;
 }
 .composer-add-menu > button { background: transparent; }
-.composer-add-menu > button:hover:not(:disabled),
+.composer-add-menu > button:hover:where(:root[data-pointer-hover="true"] *):not(:disabled),
 .composer-add-menu > button:focus-visible { background: var(--bg-subtle); }
 .composer-add-menu > button:disabled { opacity: .5; cursor: not-allowed; }
 .composer-add-menu .composer-mobile-action { display: none; }

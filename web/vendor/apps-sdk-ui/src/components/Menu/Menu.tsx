@@ -1,6 +1,7 @@
 "use client"
 
 import { DropdownMenu } from "radix-ui"
+import { isMouseHoverMovement } from "../../../../../../shared/pointer-hover"
 import React, {
   type ComponentProps,
   type ComponentType,
@@ -128,7 +129,7 @@ const Item = ({ className, children, disabled, onSelect, onClick }: MenuItemProp
         onSelect={onSelect}
         onClick={onClick}
         disabled={disabled}
-        onPointerMove={handlePreventAfterClose}
+        onPointerMove={evt => { if (!isMouseHoverMovement(evt)) evt.preventDefault(); else handlePreventAfterClose(evt); }}
         onPointerLeave={handlePreventAfterClose}
       >
         <div className={s.PressableInner}>{children}</div>
@@ -226,7 +227,7 @@ const Link = ((
       asChild
       className={clsx(s.MenuItem, className)}
       disabled={disabled}
-      onPointerMove={isExternal ? undefined : handlePreventAfterClose}
+      onPointerMove={evt => { if (!isMouseHoverMovement(evt)) evt.preventDefault(); else if (!isExternal) handlePreventAfterClose(evt); }}
       onPointerLeave={isExternal ? undefined : handlePreventAfterClose}
     >
       <Component {...linkProps} {...restProps}>
@@ -425,7 +426,7 @@ const SubTrigger = ({
       ref={triggerRef}
       className={clsx(s.MenuItem, s.SubMenuItem, className)}
       disabled={disabled}
-      onPointerMove={handlePreventAfterClose}
+      onPointerMove={evt => { if (!isMouseHoverMovement(evt)) evt.preventDefault(); else handlePreventAfterClose(evt); }}
       onPointerLeave={handlePreventAfterClose}
     >
       <div className={s.PressableInner}>
@@ -523,7 +524,7 @@ export type MenuRadioItemProps<T extends string> = {
 }
 
 const RadioItem = <T extends string>({ className, children, ...props }: MenuRadioItemProps<T>) => (
-  <DropdownMenu.RadioItem className={clsx(s.MenuItem, s.RadioItem, className)} {...props}>
+  <DropdownMenu.RadioItem className={clsx(s.MenuItem, s.RadioItem, className)} {...props} onPointerMove={evt => { if (!isMouseHoverMovement(evt)) evt.preventDefault(); }}>
     <div className={s.PressableInner}>
       <div className={s.RadioIndicator}>
         <DropdownMenu.ItemIndicator className={s.RadioIndicatorActive} />

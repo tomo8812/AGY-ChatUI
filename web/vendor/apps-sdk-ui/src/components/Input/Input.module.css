@@ -30,7 +30,7 @@
     /* NOTE: Don't add box-model size here, as the <input> defines all height sizing */
     box-shadow: 0 0 0 1px var(--input-outline-border-color) inset;
   }
-      @media (hover: hover) and (pointer: fine) {.Container:where([data-variant="outline"]):not([data-disabled]):hover {
+      @media (hover: hover) and (pointer: fine) {.Container:where([data-variant="outline"]):not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) {
         box-shadow: 0 0 0 1px var(--input-outline-border-color-hover) inset;
 }
 }
@@ -377,7 +377,7 @@
     /* NOTE: Don't add box-model size here, as the <input> defines all height sizing */
     box-shadow: 0 0 0 1px var(--input-outline-border-color) inset;
   }
-      @media (hover: hover) and (pointer: fine) {.Container:where([data-variant="outline"]):not([data-disabled]):hover {
+      @media (hover: hover) and (pointer: fine) {.Container:where([data-variant="outline"]):not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) {
         box-shadow: 0 0 0 1px var(--input-outline-border-color-hover) inset;
 }
 }

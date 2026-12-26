@@ -151,8 +151,14 @@ test('continuous PPTX and virtual workbook pages share their active location wit
     await expect(slides).toHaveCount(4);
     const third=slides.nth(2);await revealPage(third);
     await expect(third.getByRole('img',{name:'スライド 3'})).toBeVisible();
+    // Do not confuse a rendered, offscreen page with the scroll location.
+    // Let the first-frame restore opportunity pass without re-scrolling it,
+    // then require that the actual viewport remains on the requested slide.
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await expect(third).toBeInViewport();
     const slideId=await third.getAttribute('data-workspace-page-id');
     const scroller=deck.locator('.viewer-zoom-scroll');
+    await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
     const before=await scroller.evaluate(el=>el.scrollTop);
     expect(before).toBeGreaterThan(0);
     await deck.getByRole('button',{name:'位置指定',exact:true}).click();

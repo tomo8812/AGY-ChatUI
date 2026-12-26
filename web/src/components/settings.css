@@ -57,8 +57,8 @@
   font-size: inherit;
   text-align: left;
 }
-.settings-nav button[aria-current], .settings-nav button:hover:not(:disabled),
-.catalog-item:hover { background: var(--bg-hover); }
+.settings-nav button[aria-current], .settings-nav button:hover:where(:root[data-pointer-hover="true"] *):not(:disabled),
+.catalog-item:hover:where(:root[data-pointer-hover="true"] *) { background: var(--bg-hover); }
 .settings-nav button[aria-current] { font-weight: 600; }
 .settings-nav button + button { margin-top: 2px; }
 .settings-content {
@@ -112,7 +112,7 @@
 /* Settings uses a transparent secondary surface in the SDK outline variant. */
 .settings-content .chat-action.btn-secondary { --button-outline-surface: transparent; }
 .settings-content .btn-secondary:not(.chat-action) { background: transparent; }
-.settings-content .btn-secondary:not(.chat-action):hover:not(:disabled) { background: var(--bg-hover); }
+.settings-content .btn-secondary:not(.chat-action):hover:where(:root[data-pointer-hover="true"] *):not(:disabled) { background: var(--bg-hover); }
 .settings-content :is(input, textarea, select) { min-width: 0; max-width: 100%; }
 .settings-content .row-between { flex-wrap: wrap; }
 .settings-signup {

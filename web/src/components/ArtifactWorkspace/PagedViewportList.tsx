@@ -2,6 +2,15 @@ import {useEffect,useRef,type ReactNode,type RefObject} from 'react';
 
 export type PageViewportLocation={id:string;offsetRatio:number};
 
+/** A fresh list already starts on page one. Only restore a real saved or
+ * non-default location, and never over an actual scroll that won the race
+ * against the deferred first-render restoration. */
+export function shouldRestorePageViewport({saved,targetIsFirst,initialTop,currentTop,earlyScroll}:{
+  saved:boolean;targetIsFirst:boolean;initialTop:number;currentTop:number;earlyScroll:boolean;
+}):boolean {
+  return (saved||!targetIsFirst)&&!earlyScroll&&initialTop===0&&currentTop===0;
+}
+
 /** Tracks the real scroll location of a continuous, lazily mounted page list.
  * Stable outer page elements own location even while their costly contents
  * are unmounted. The viewport center breaks ties between equally visible
@@ -18,7 +27,8 @@ export function PagedViewportList({children,location,restoreId,onActive}:{
   useEffect(()=>{
     const list=root.current,scroller=list?.closest<HTMLElement>('.viewer-zoom-scroll');
     if(!list||!scroller)return;
-    let ready=false;
+    let ready=false,earlyScroll=false;
+    const initialTop=scroller.scrollTop;
     const pages=()=>list.children;
     const update=()=>{
       if(!ready)return;
@@ -54,8 +64,10 @@ export function PagedViewportList({children,location,restoreId,onActive}:{
     // afterwards, before recording any of those transient top-of-list poses.
     const frame=requestAnimationFrame(()=>{
       const stored=location.current,id=initial.current||stored?.id;
-      const target=id?Array.from(pages()).find(node=>node.getAttribute('data-workspace-page-id')===id):undefined;
-      if(target){
+      const nodes=pages();
+      const target=id?Array.from(nodes).find(node=>node.getAttribute('data-workspace-page-id')===id):undefined;
+      if(target&&shouldRestorePageViewport({saved:Boolean(stored),targetIsFirst:target===nodes[0],
+        initialTop,currentTop:scroller.scrollTop,earlyScroll})){
         const viewport=scroller.getBoundingClientRect(),rect=target.getBoundingClientRect();
         const scale=viewport.height/Math.max(1,scroller.clientHeight);
         const offset=stored&&stored.id===id?stored.offsetRatio:0;
@@ -63,8 +75,17 @@ export function PagedViewportList({children,location,restoreId,onActive}:{
       }
       ready=true;update();
     });
-    scroller.addEventListener('scroll',update,{passive:true});
-    return()=>{cancelAnimationFrame(frame);scroller.removeEventListener('scroll',update)};
+    const onScroll=()=>{
+      if(!ready){
+        // The shell's mount reset is already complete. A delayed event
+        // from that same position is not a new scroll; changed offset is.
+        if(scroller.scrollTop!==initialTop)earlyScroll=true;
+        return;
+      }
+      update();
+    };
+    scroller.addEventListener('scroll',onScroll,{passive:true});
+    return()=>{cancelAnimationFrame(frame);scroller.removeEventListener('scroll',onScroll)};
   },[location]);
   return <div ref={root}>{children}</div>;
 }

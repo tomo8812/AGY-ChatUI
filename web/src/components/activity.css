@@ -7,7 +7,7 @@
   overflow-wrap: anywhere;
 }
 html[data-theme="dark"] .message-activity > .activity-summary { color: #aaaab0; }
-.message-activity > .activity-summary:hover { color: var(--text-primary); }
+.message-activity > .activity-summary:hover:where(:root[data-pointer-hover="true"] *) { color: var(--text-primary); }
 .activity-timeline > .md-body {
   min-width: 0;
   overflow-wrap: anywhere;

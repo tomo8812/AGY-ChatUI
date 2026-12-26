@@ -1,3 +1,4 @@
+import { isMouseHoverMovement } from '../utils/pointerHover';
 import { releaseOwnedFocus } from '../utils/showAppModal';
 import * as V87ChatKit from '../v87/chat.jsx';
 import './activity.css';
@@ -2435,7 +2436,7 @@ const ChatComposer = React.memo(
                           aria-label={`${kind} ${label}`} aria-selected={idx === activeChoiceIndex}
                           className={`slash-palette-item ${idx === activeChoiceIndex ? 'active' : ''}`}
                           onFocus={() => setActiveChoiceKey(choiceKey(choice))}
-                          onMouseEnter={() => setActiveChoiceKey(choiceKey(choice))}
+                          onPointerMove={event => { if (isMouseHoverMovement(event.nativeEvent)) setActiveChoiceKey(choiceKey(choice)); }}
                           onPointerDown={keepInputFocus}
                           onClick={() => acceptChoice(choice)}>
                           <Icon size={21} />
@@ -3127,18 +3128,23 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       align: renderedMenu.alignEnd ? 'end' : 'start',
       boundary: scroller,
     });
+    return release;
+  }, [renderedMenu]);
+
+  // The retained geometry may outlive the active menu solely for its exit
+  // animation. It must not consume Escape meant for a newly opened dialog.
+  useLayoutEffect(() => {
+    if (!activeMenu) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setLongPressMenu(null);
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing ||
+          !activeMenu.source.isConnected || !copyMenuRef.current?.isConnected ||
+          document.querySelector('dialog:modal')) return;
+      e.preventDefault();
+      setLongPressMenu(null);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      release();
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [renderedMenu]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeMenu]);
 
   const handleOpenLongPressMenu = useCallback((menu: LongPressMenuState) => {
     menuPointerDownRef.current = false;

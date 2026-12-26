@@ -24,9 +24,9 @@
   .Container[data-disabled] {
     pointer-events: none;
   }
-    @media (hover: hover) and (pointer: fine) {.Container:not([data-disabled]):hover, :where(:scope[data-theme="light"]) .Container:not([data-disabled]):hover {
+    @media (hover: hover) and (pointer: fine) {.Container:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *), :where(:scope[data-theme="light"]) .Container:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) {
 box-shadow: 0 0 0 1px var(--gray-300) inset;
-}:where(:scope[data-theme="dark"]) .Container:not([data-disabled]):hover {
+}:where(:scope[data-theme="dark"]) .Container:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) {
 box-shadow: 0 0 0 1px var(--gray-500) inset;
 }
 }
@@ -95,9 +95,9 @@ background-color: var(--color-background-secondary-solid);
 color: var(--color-text-secondary-solid);
 }
 
-  @media (hover: hover) and (pointer: fine) {.Tag:hover, :where(:scope[data-theme="light"]) .Tag:hover {
+  @media (hover: hover) and (pointer: fine) {.Tag:hover:where(:root[data-pointer-hover="true"] *), :where(:scope[data-theme="light"]) .Tag:hover:where(:root[data-pointer-hover="true"] *) {
 background-color: var(--color-background-secondary-soft-hover);
-}:where(:scope[data-theme="dark"]) .Tag:hover {
+}:where(:scope[data-theme="dark"]) .Tag:hover:where(:root[data-pointer-hover="true"] *) {
 background-color: var(--color-background-secondary-solid-hover);
 }
 }
@@ -119,7 +119,7 @@ background-color: var(--color-background-secondary-solid-hover);
     color: var(--color-text-danger-soft);
   }
 
-    @media (hover: hover) and (pointer: fine) {.Tag[data-invalid]:hover {
+    @media (hover: hover) and (pointer: fine) {.Tag[data-invalid]:hover:where(:root[data-pointer-hover="true"] *) {
       background-color: var(--color-background-danger-soft-hover);
 }
 }
@@ -142,7 +142,7 @@ background-color: var(--color-background-secondary-solid-hover);
     transition: opacity 0.15s ease;
   }
 
-    @media (hover: hover) and (pointer: fine) {.Tag .TagRemove:hover {
+    @media (hover: hover) and (pointer: fine) {.Tag .TagRemove:hover:where(:root[data-pointer-hover="true"] *) {
       opacity: 1;
 }
 }.TagValue {
@@ -280,9 +280,9 @@ background-color: var(--color-background-secondary-solid-hover);
   .Container[data-disabled] {
     pointer-events: none;
   }
-    @media (hover: hover) and (pointer: fine) {.Container:not([data-disabled]):hover, :where(:scope[data-theme="light"]) .Container:not([data-disabled]):hover {
+    @media (hover: hover) and (pointer: fine) {.Container:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *), :where(:scope[data-theme="light"]) .Container:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) {
 box-shadow: 0 0 0 1px var(--gray-300) inset;
-}:where(:scope[data-theme="dark"]) .Container:not([data-disabled]):hover {
+}:where(:scope[data-theme="dark"]) .Container:not([data-disabled]):hover:where(:root[data-pointer-hover="true"] *) {
 box-shadow: 0 0 0 1px var(--gray-500) inset;
 }
 }
@@ -351,9 +351,9 @@ background-color: var(--color-background-secondary-solid);
 color: var(--color-text-secondary-solid);
 }
 
-  @media (hover: hover) and (pointer: fine) {.Tag:hover, :where(:scope[data-theme="light"]) .Tag:hover {
+  @media (hover: hover) and (pointer: fine) {.Tag:hover:where(:root[data-pointer-hover="true"] *), :where(:scope[data-theme="light"]) .Tag:hover:where(:root[data-pointer-hover="true"] *) {
 background-color: var(--color-background-secondary-soft-hover);
-}:where(:scope[data-theme="dark"]) .Tag:hover {
+}:where(:scope[data-theme="dark"]) .Tag:hover:where(:root[data-pointer-hover="true"] *) {
 background-color: var(--color-background-secondary-solid-hover);
 }
 }
@@ -375,7 +375,7 @@ background-color: var(--color-background-secondary-solid-hover);
     color: var(--color-text-danger-soft);
   }
 
-    @media (hover: hover) and (pointer: fine) {.Tag[data-invalid]:hover {
+    @media (hover: hover) and (pointer: fine) {.Tag[data-invalid]:hover:where(:root[data-pointer-hover="true"] *) {
       background-color: var(--color-background-danger-soft-hover);
 }
 }
@@ -398,7 +398,7 @@ background-color: var(--color-background-secondary-solid-hover);
     transition: opacity 0.15s ease;
   }
 
-    @media (hover: hover) and (pointer: fine) {.Tag .TagRemove:hover {
+    @media (hover: hover) and (pointer: fine) {.Tag .TagRemove:hover:where(:root[data-pointer-hover="true"] *) {
       opacity: 1;
 }
 }.TagValue {

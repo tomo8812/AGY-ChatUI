@@ -46,9 +46,9 @@ border: 1px solid var(--gray-500);
     /* Adjust downward for label line-height - not using center to account for long labels than can wrap. */
     top: 1px;
   }
-    @media (hover: hover) and (pointer: fine) {.Checkbox:where(:not([data-disabled], [data-state="checked"])):hover, :where(:scope[data-theme="light"]) .Checkbox:where(:not([data-disabled], [data-state="checked"])):hover {
+    @media (hover: hover) and (pointer: fine) {.Checkbox:where(:not([data-disabled], [data-state="checked"])):hover:where(:root[data-pointer-hover="true"] *), :where(:scope[data-theme="light"]) .Checkbox:where(:not([data-disabled], [data-state="checked"])):hover:where(:root[data-pointer-hover="true"] *) {
 border-color: var(--gray-300);
-}:where(:scope[data-theme="dark"]) .Checkbox:where(:not([data-disabled], [data-state="checked"])):hover {
+}:where(:scope[data-theme="dark"]) .Checkbox:where(:not([data-disabled], [data-state="checked"])):hover:where(:root[data-pointer-hover="true"] *) {
 border-color: var(--gray-600);
 }
 }
@@ -232,9 +232,9 @@ border: 1px solid var(--gray-500);
     /* Adjust downward for label line-height - not using center to account for long labels than can wrap. */
     top: 1px;
   }
-    @media (hover: hover) and (pointer: fine) {.Checkbox:where(:not([data-disabled], [data-state="checked"])):hover, :where(:scope[data-theme="light"]) .Checkbox:where(:not([data-disabled], [data-state="checked"])):hover {
+    @media (hover: hover) and (pointer: fine) {.Checkbox:where(:not([data-disabled], [data-state="checked"])):hover:where(:root[data-pointer-hover="true"] *), :where(:scope[data-theme="light"]) .Checkbox:where(:not([data-disabled], [data-state="checked"])):hover:where(:root[data-pointer-hover="true"] *) {
 border-color: var(--gray-300);
-}:where(:scope[data-theme="dark"]) .Checkbox:where(:not([data-disabled], [data-state="checked"])):hover {
+}:where(:scope[data-theme="dark"]) .Checkbox:where(:not([data-disabled], [data-state="checked"])):hover:where(:root[data-pointer-hover="true"] *) {
 border-color: var(--gray-600);
 }
 }

@@ -48,7 +48,7 @@ export const carouselStyles = {
         background-color 120ms ease-out,
         box-shadow 120ms ease-out;
     }
-    & .openui-carousel-button .openui-icon-button:hover {
+    & .openui-carousel-button .openui-icon-button:hover:where(:root[data-pointer-hover="true"] *) {
       background: ${tokens.glassHover};
       box-shadow:
         inset 0 0 0 1px ${tokens.glassRingHover},

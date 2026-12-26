@@ -303,7 +303,6 @@ const StandardSlider = memo((props: SliderProps) => {
             onClick={(e) => e.stopPropagation()}
             onBlur={handleInputBlur}
             onFocus={(e) => {
-              e.currentTarget.setSelectionRange(0, e.currentTarget.value.length)
               onFocus?.(e)
             }}
             onChange={handleInputChange}

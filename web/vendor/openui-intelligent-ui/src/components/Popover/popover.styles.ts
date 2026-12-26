@@ -18,7 +18,7 @@ export const popoverStyles = {
     font: inherit;
     text-align: left;
     cursor: pointer;
-    &:hover {
+    &:hover:where(:root[data-pointer-hover="true"] *) {
       color: ${tokens.muted};
     }
   `,

@@ -170,7 +170,7 @@ body .header-bar :is(.circle-icon-btn, .pill-btn) {
   body
   .composer-box
   .composer-toolbar-right
-  :is(.send-btn, .stop-btn):hover:enabled {
+  :is(.send-btn, .stop-btn):hover:where(:root[data-pointer-hover="true"] *):enabled {
   --disc: var(--accent-hover);
 }
 :root body .composer-box .composer-toolbar-right .send-btn:disabled {
@@ -191,7 +191,7 @@ body
     .composer-icon-btn,
     .msg-context-item,
     .slash-palette-item
-  ):is(:hover:enabled, .active) {
+  ):is(:hover:where(:root[data-pointer-hover="true"] *):enabled, .active) {
   background: var(--alpha-06);
 }
 body
@@ -387,6 +387,6 @@ body .media-zoom-img {
 .oi-sdk .Checkbox_Checkbox[data-state="unchecked"]:not(:disabled) {
   border-color: var(--control-outline);
 }
-.oi-sdk .Checkbox_Checkbox[data-state="unchecked"]:hover:not(:disabled) {
+.oi-sdk .Checkbox_Checkbox[data-state="unchecked"]:hover:where(:root[data-pointer-hover="true"] *):not(:disabled) {
   border-color: var(--color-text);
 }

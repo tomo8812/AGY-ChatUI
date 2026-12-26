@@ -1,5 +1,7 @@
 "use client"
 
+import { isMouseHoverMovement } from "../../../../../../shared/pointer-hover"
+
 import { DateTime, Interval } from "luxon"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useBreakpoint } from "../../hooks/useBreakpoints"
@@ -384,7 +386,7 @@ const CalendarView = ({
                   className={s.InteractiveDay}
                   disabled={!enabled}
                   onClick={() => d && onDateSelect?.(d)}
-                  onMouseEnter={() => d && onDateMouseEnter?.(d)}
+                  onPointerMove={event => { if (isMouseHoverMovement(event) && d) onDateMouseEnter?.(d); }}
                 >
                   {d.day}
                   {dayIsToday && <span className={s.TodayDot} />}

@@ -123,7 +123,7 @@
 .rich-table-scroll table{border-collapse:collapse;width:100%;font-size:13px}
 .rich-table-scroll th,.rich-table-scroll td{border-bottom:1px solid var(--border);padding:8px 10px;min-width:75px;vertical-align:top}
 .rich-table-scroll th{position:sticky;top:0;background:var(--bg-subtle);z-index:1;text-align:left}
-.rich-table-scroll tr[tabindex]{cursor:pointer}.rich-table-scroll tr[tabindex]:hover{background:var(--bg-hover)}
+.rich-table-scroll tr[tabindex]{cursor:pointer}.rich-table-scroll tr[tabindex]:hover:where(:root[data-pointer-hover="true"] *){background:var(--bg-hover)}
 .rich-table-page{display:flex;align-items:center;gap:10px;margin-top:8px;justify-content:flex-end;color:var(--text-secondary);font-size:12px}
 .rich-sources{display:grid;gap:6px;border-top:1px solid var(--border);padding-top:8px}
 .rich-source{font-size:12px;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}.rich-source-id{font-weight:600}.rich-source a{color:var(--link-color)}.rich-source small{color:var(--text-muted)}

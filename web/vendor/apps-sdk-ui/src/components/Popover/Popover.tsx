@@ -1,5 +1,7 @@
 "use client"
 
+import { isMouseHoverMovement } from "../../../../../../shared/pointer-hover"
+
 import clsx from "clsx"
 import { PortalHost } from "../../lib/portalHost"
 import { Popover as RadixPopover } from "radix-ui"
@@ -170,7 +172,7 @@ const Trigger = ({
   }
 
   const handlePointerMove = (evt: React.PointerEvent) => {
-    if (evt.pointerType === "touch") {
+    if (!isMouseHoverMovement(evt)) {
       return
     }
 
@@ -203,7 +205,7 @@ const Trigger = ({
       }}
       onPointerMove={showOnHover ? handlePointerMove : undefined}
       onPointerLeave={showOnHover ? handlePointerLeave : undefined}
-      onFocus={showOnHover ? () => setOpen(true) : undefined}
+      onFocus={showOnHover ? event => { if (event.currentTarget.matches(":focus-visible")) setOpen(true) } : undefined}
       onBlur={
         showOnHover
           ? () => {
@@ -279,7 +281,7 @@ export type PopoverContentProps = {
   className?: string
   /**
    * Auto focus the popover content when it is opened.
-   * @default true
+   * @default false
    */
   autoFocus?: boolean
   /** A declarative, nonmodal preview does not own keyboard focus or Escape. */
@@ -299,10 +301,10 @@ const ContentImpl = ({
   alignOffset,
   translucent,
   className,
-  autoFocus = true,
+  autoFocus = false,
   passive = false,
 }: PopoverContentProps) => {
-  const { showOnHover, shake, contentRef } = usePopoverContext()
+  const { open, showOnHover, shake, contentRef, triggerRef } = usePopoverContext()
 
   const handleKeyDown: KeyboardEventHandler<HTMLDivElement> = (evt) => {
     const contentElement = contentRef.current
@@ -326,9 +328,29 @@ const ContentImpl = ({
     }
   }
 
-  // Important that we send initial focus into the popover, placing it onto the container.
-  // This allows focus looping to begin, as well as capturing scoped key presses.
-  // We prevent Radix's default behavior of focusing an element, because this can have adverse side-effects.
+  // A nonmodal popup leaves focus where the user placed it. An explicit Tab
+  // from its own trigger enters its controls, even for a passive preview
+  // (never an unrelated input).
+  useEffect(() => {
+    if (!open) return
+    const enter = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Tab" || event.shiftKey ||
+          !triggerRef.current?.contains(document.activeElement) || !contentRef.current) return
+      for (const first of focusableElements(contentRef.current)) {
+        if (first.tabIndex < 0 || first.closest("[inert]") || !first.getClientRects().length) continue
+        first.focus()
+        if (document.activeElement === first) {
+          event.preventDefault()
+          break
+        }
+      }
+    }
+    document.addEventListener("keydown", enter)
+    return () => document.removeEventListener("keydown", enter)
+  }, [open, triggerRef, contentRef])
+
+  // An explicit API opt-in can focus the neutral content surface, but no
+  // normal opening automatically chooses an item or steals focus.
   useEffect(() => {
     const contentElement = contentRef.current
 
@@ -447,32 +469,6 @@ const ContentHoverable = (props: PopoverContentProps) => {
     document.addEventListener("pointermove", handleTrackPointerGrace)
     return () => document.removeEventListener("pointermove", handleTrackPointerGrace)
   }, [pointerGraceArea, setOpen, handleRemoveGraceArea, triggerRef, contentRef])
-
-  // Hoverable doesn't place focus in the popover by default
-  // If this is open, and tab is pressed, and focusableElements() has an element, prevent default behavior and focus it
-
-  useEffect(() => {
-    const handleKeyDown = (evt: KeyboardEvent) => {
-      if (!contentRef.current) {
-        return
-      }
-
-      // Tab enters a hover popup only when its own trigger is focused.
-      // A passive popup must not redirect the keyboard from an unrelated field.
-      if (evt.key === "Tab" && !evt.shiftKey && triggerRef.current?.contains(document.activeElement)) {
-        const [firstFocusable] = focusableElements(contentRef.current)
-        if (firstFocusable) {
-          evt.preventDefault()
-          firstFocusable.focus()
-          document.removeEventListener("keydown", handleKeyDown)
-        }
-      }
-    }
-    document.addEventListener("keydown", handleKeyDown)
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown)
-    }
-  }, [contentRef, triggerRef])
 
   return <ContentImpl {...props} />
 }

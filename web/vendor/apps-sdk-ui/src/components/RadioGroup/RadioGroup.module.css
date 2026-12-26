@@ -59,7 +59,7 @@
   transition-property: box-shadow;
   transition-timing-function: var(--transition-ease-basic);
 }
-    @media (hover: hover) and (pointer: fine) {.RadioItem:where(:not([data-disabled])):hover {
+    @media (hover: hover) and (pointer: fine) {.RadioItem:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *) {
       box-shadow: 0 0 0 1px var(--radio-group-indicator-border-color-hover) inset;
 }
 }
@@ -192,7 +192,7 @@
   transition-property: box-shadow;
   transition-timing-function: var(--transition-ease-basic);
 }
-    @media (hover: hover) and (pointer: fine) {.RadioItem:where(:not([data-disabled])):hover {
+    @media (hover: hover) and (pointer: fine) {.RadioItem:where(:not([data-disabled])):hover:where(:root[data-pointer-hover="true"] *) {
       box-shadow: 0 0 0 1px var(--radio-group-indicator-border-color-hover) inset;
 }
 }

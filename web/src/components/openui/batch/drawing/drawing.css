@@ -22,7 +22,7 @@
   cursor: pointer;
 }
 
-.dil-writing-block-copy:hover {
+.dil-writing-block-copy:hover:where(:root[data-pointer-hover="true"] *) {
   color: var(--color-text-primary);
   background-color: var(--color-background-secondary-soft-alpha);
 }
@@ -75,7 +75,7 @@
   cursor: pointer;
 }
 
-.dil-link:hover {
+.dil-link:hover:where(:root[data-pointer-hover="true"] *) {
   opacity: 0.82;
 }
 

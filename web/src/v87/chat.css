@@ -79,7 +79,7 @@ body
 body
   .chat-action:not(.btn):not(.send-btn):not(.stop-btn):not(
     .sidebar-new-chat-pill
-  ):hover:enabled:before {
+  ):hover:where(:root[data-pointer-hover="true"] *):enabled:before {
   background: var(--alpha-06);
 }
 body
