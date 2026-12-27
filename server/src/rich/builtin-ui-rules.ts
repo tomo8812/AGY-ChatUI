@@ -251,6 +251,7 @@ function cleanupRecovery(recoveryDir: string): void {
   // Never recursively remove unexpected content in a recovery directory.
   try { fs.rmSync(path.join(recoveryDir, 'original'), {force:true}); } catch { return; }
   try { fs.rmSync(path.join(recoveryDir, 'retained'), {force:true}); } catch { return; }
+  try { fs.rmSync(path.join(recoveryDir, 'published-sha256'), {force:true}); } catch { return; }
   try { fs.rmdirSync(recoveryDir); } catch { /* cleanup does not invalidate publication */ }
 }
 
@@ -276,6 +277,62 @@ function isRecoveryOwnerAlive(pid: number, expectedStart: string): boolean {
   }
 }
 
+function payloadDigest(markdown: string): string {
+  return crypto.createHash('sha256').update(markdown,'utf8').digest('hex');
+}
+
+function recoveryWasResolved(previous: string): boolean {
+  try { fs.lstatSync(previous); return false; }
+  catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    throw cause;
+  }
+}
+
+function restoreInterruptedRule(rulesDir: string, dir: string, rule: BuiltinRuleFile): void {
+  const previous=path.join(dir,'original');
+  const target=path.join(rulesDir,rule.filename);
+  for (let attempt=0; attempt<2; attempt++) {
+    let moved: fs.Stats;
+    try { moved=fs.lstatSync(previous); }
+    catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw recoveryError(rulesDir, previous, rule, cause);
+      cleanupRecovery(dir); return;
+    }
+    try {
+      fs.linkSync(previous,target);
+      cleanupRecovery(dir); return;
+    } catch (cause) {
+      // A second sync may have already restored and cleaned this journal.
+      if (recoveryWasResolved(previous)) return;
+      if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw recoveryError(rulesDir, previous, rule, cause);
+      try {
+        const current=fs.lstatSync(target);
+        if (current.dev===moved.dev && current.ino===moved.ino) {
+          cleanupRecovery(dir); return;
+        }
+        const old=fs.readFileSync(previous,'utf8');
+        // Compare against the *interrupted publisher's* expected version,
+        // not today's rule. A successful B publication can precede C startup.
+        const publishedHash=fs.readFileSync(path.join(dir,'published-sha256'),'utf8').trim();
+        if (rule.ownershipMarker && old.split(/\r?\n/).includes(rule.ownershipMarker) &&
+            /^[a-f0-9]{64}$/.test(publishedHash) &&
+            payloadDigest(fs.readFileSync(target,'utf8'))===publishedHash) {
+          cleanupRecovery(dir); return;
+        }
+      } catch (readError) {
+        if (recoveryWasResolved(previous)) return;
+        // A concurrent publisher may temporarily remove the target to update
+        // it. Retry the non-overwriting restore; do not interpret a missing
+        // journal digest as a successful publication.
+        if ((readError as NodeJS.ErrnoException).code==='ENOENT' && attempt===0 && !fs.existsSync(target)) continue;
+        throw recoveryError(rulesDir, previous, rule, readError);
+      }
+      throw recoveryError(rulesDir, previous, rule, cause);
+    }
+  }
+}
+
 function recoverInterruptedRuleWrites(rulesDir: string, rules: BuiltinRuleFile[]): void {
   const root = recoveryRoot(rulesDir);
   try { assertPrivateRecoveryRoot(root); }
@@ -292,38 +349,10 @@ function recoverInterruptedRuleWrites(rulesDir: string, rules: BuiltinRuleFile[]
     if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff ||
         (start !== 'unknown' && !/^\d+$/.test(start ?? ''))) continue;
     const dir = path.join(root, entry.name);
-    const previous = path.join(dir, 'original');
     // An active publisher owns its recovery path. A failed restoration
     // marks it retained so subsequent sync reports it even in that process.
     if (!fs.existsSync(path.join(dir,'retained')) && isRecoveryOwnerAlive(pid,start)) continue;
-    let moved: fs.Stats;
-    try { moved=fs.lstatSync(previous); }
-    catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw recoveryError(rulesDir, previous, rule, cause);
-      cleanupRecovery(dir); continue;
-    }
-    const target=path.join(rulesDir, rule.filename);
-    try {
-      // Recover the exact prior inode without clobbering a newer file.
-      fs.linkSync(previous,target);
-      cleanupRecovery(dir);
-    } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw recoveryError(rulesDir, previous, rule, cause);
-      try {
-        const current=fs.lstatSync(target);
-        if (current.dev===moved.dev && current.ino===moved.ino) {
-          cleanupRecovery(dir); // interrupted after a successful restoration
-          continue;
-        }
-        const old=fs.readFileSync(previous,'utf8');
-        if (rule.ownershipMarker && old.split(/\r?\n/).includes(rule.ownershipMarker) &&
-            fs.readFileSync(target,'utf8')===rule.markdown) {
-          cleanupRecovery(dir); // interrupted after publishing the same managed rule
-          continue;
-        }
-      } catch (readError) { throw recoveryError(rulesDir, previous, rule, readError); }
-      throw recoveryError(rulesDir, previous, rule, cause);
-    }
+    restoreInterruptedRule(rulesDir,dir,rule);
   }
 }
 
@@ -338,6 +367,9 @@ function replaceOwnedRule(tmpPath: string, targetPath: string, rulesDir: string,
   const previous = path.join(recoveryDir, 'original');
   let keepRecovery = false;
   try {
+    // Journal the payload actually about to be published before moving the
+    // prior file, so interrupted cleaning remains safe across upgrades.
+    fs.writeFileSync(path.join(recoveryDir,'published-sha256'),payloadDigest(rule.markdown),{flag:'wx', mode:0o600});
     try {
       fs.renameSync(targetPath, previous);
       keepRecovery = true;

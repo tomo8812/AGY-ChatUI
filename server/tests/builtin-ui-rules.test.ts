@@ -395,8 +395,55 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       fs.writeFileSync(target,expected.markdown);
       const ownedDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
       fs.writeFileSync(path.join(ownedDir,'original'),expected.markdown+'\nstale version');
+      fs.writeFileSync(path.join(ownedDir,'published-sha256'),createHash('sha256').update(expected.markdown).digest('hex'));
       expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false);
       expect(fs.existsSync(ownedDir)).toBe(false);
+
+      // A -> B publication completed, but cleanup was interrupted; C starts
+      // with a different expected payload. The journal proves B was the
+      // previously published managed version, so ordinary C update proceeds.
+      const rolledDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      const versionB=expected.markdown+'\nprevious release B';
+      fs.writeFileSync(path.join(rolledDir,'original'),expected.markdown+'\nrelease A');
+      fs.writeFileSync(path.join(rolledDir,'published-sha256'),createHash('sha256').update(versionB).digest('hex'));
+      fs.writeFileSync(target,versionB);
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(true);
+      expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+      expect(fs.existsSync(rolledDir)).toBe(false);
+
+      // Two recovering processes scan the same interrupted journal. The
+      // first restores and cleans it just before the second attempts link.
+      const concurrentDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      const concurrentOriginal=path.join(concurrentDir,'original');
+      fs.writeFileSync(concurrentOriginal,expected.markdown);
+      fs.unlinkSync(target);
+      spy.mockImplementationOnce((source,dest)=>{
+        expect(String(source)).toBe(concurrentOriginal);
+        originalLink(source,dest); // first process completed the restoration
+        fs.rmSync(concurrentDir,{recursive:true,force:true});
+        originalLink(source,dest); // second process observes the missing original
+      });
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false);
+      expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+      expect(fs.existsSync(concurrentDir)).toBe(false);
+
+      // Also cover a successful publication whose recovery is removed by
+      // another process between the second link's EEXIST and journal reads.
+      const cleanedDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      const cleanedOriginal=path.join(cleanedDir,'original');
+      fs.writeFileSync(cleanedOriginal,expected.markdown+'\nstale version');
+      fs.writeFileSync(path.join(cleanedDir,'published-sha256'),createHash('sha256').update(expected.markdown).digest('hex'));
+      const originalLstat=fs.lstatSync.bind(fs);
+      const lstatSpy=vi.spyOn(fs,'lstatSync').mockImplementation(((file:fs.PathLike, options?: unknown)=>{
+        if(String(file)===target && fs.existsSync(cleanedOriginal)) {
+          fs.rmSync(cleanedDir,{recursive:true,force:true});
+        }
+        return originalLstat(file,options as never);
+      }) as typeof fs.lstatSync);
+      try { expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false); }
+      finally { lstatSpy.mockRestore(); }
+      expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+      expect(fs.existsSync(cleanedDir)).toBe(false);
 
       if(process.platform==='linux') {
         const stat=fs.readFileSync('/proc/'+process.pid+'/stat','utf8');
