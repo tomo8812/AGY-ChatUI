@@ -223,13 +223,13 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     const actionDemo = [
       '<col><define name="$copies" value="100" />',
       '<button :action="Action([@Set($copies, $copies + 1)])">追加</button>',
-      '<button :action="Action([@ToAssistant(&quot;送信する本文&quot;)])">確認する</button>',
+      '<button :action="Action([@ToAssistant(&quot;送信する本文&quot;)])">送信</button>',
       '<text :text="$copies * 120 + &quot;円&quot;" />',
       '</col>',
     ].join('');
     for(const fragment of [
       '<button :action="Action([@Set($copies, $copies + 1)])">追加</button>',
-      '<button :action="Action([@ToAssistant(&quot;送信する本文&quot;)])">確認する</button>',
+      '<button :action="Action([@ToAssistant(&quot;送信する本文&quot;)])">送信</button>',
       ':text="$copies * 120 + &quot;円&quot;"',
     ]) expect(rules).toContain(fragment);
     const actionProgram = readComponent(actionDemo,0)?.text;

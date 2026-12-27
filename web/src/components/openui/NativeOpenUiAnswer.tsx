@@ -21,15 +21,35 @@ function exceedsSourceBudget(source:string) {
  * sees a display-only copy, never the message writer or session callbacks. */
 export function NativeOpenUiAnswer({source,status,host}: {source:string;host?:NativeAnswerHost;status?:MessageRecord['status']}) {
   const mode = useRichTheme();
-  const [pending,setPending]=useState<{source:string;scope:string;kind:'send'|'link'|'copy'|'notice';value:string}|null>(null);
+  const [pending,setPending]=useState<{source:string;scope:string;kind:'link'|'copy'|'notice';value:string}|null>(null);
   const inFlight=React.useRef(false);
+  // Native action plans may await a local mutation before returning an event.
+  // A callback captured by an old source/status/account/chat must not send.
+  const actionLifetime=React.useMemo(()=>({source,status,scope:host?.scope}),[source,status,host?.scope]);
+  const currentActionLifetime=React.useRef<typeof actionLifetime|null>(null);
+  React.useLayoutEffect(()=>{
+    currentActionLifetime.current=actionLifetime;
+    return ()=>{currentActionLifetime.current=null;};
+  },[actionLifetime]);
   const stageAction=React.useCallback((event:ActionEvent)=>{
-    if(status!=='completed'||!host)return;
-    const stage=(kind:'send'|'link'|'copy'|'notice',value:string)=>setPending({source,scope:host.scope,kind,value});
+    if(currentActionLifetime.current!==actionLifetime||status!=='completed'||!host)return;
+    const stage=(kind:'link'|'copy'|'notice',value:string)=>setPending({source,scope:host.scope,kind,value});
     if(event.type==='continue_conversation'){
       const text=event.humanFriendlyMessage;
-      if(typeof text==='string'&&text.trim()&&text.length<=RICH_LIMITS.maxExprLength)stage('send',text);
-      else stage('notice','送信できる本文がありません。');
+      if(typeof text!=='string'||!text.trim()||text.length>RICH_LIMITS.maxExprLength){
+        stage('notice','送信できる本文がありません。');return;
+      }
+      // A Button/IconButton/Pressable activation has already expressed the
+      // user's intent to send to this chat. The renderer cannot call the host
+      // during a render; form validation and the completed/scope guards remain.
+      if(inFlight.current)return;
+      inFlight.current=true;
+      setPending(null);
+      void (async()=>{
+        try{await host.send(text);}
+        catch{if(currentActionLifetime.current===actionLifetime)stage('notice','送信できませんでした。');}
+        finally{inFlight.current=false;}
+      })();
     } else if(event.type==='CopyToClipboard'){
       const text=event.params.text;
       if(typeof text==='string'&&text.length<=RICH_LIMITS.maxExprLength)stage('copy',text);
@@ -43,16 +63,8 @@ export function NativeOpenUiAnswer({source,status,host}: {source:string;host?:Na
         stage('link',url.href);
       } catch {stage('notice','このリンクは開けません。');}
     } else {stage('notice','この操作には対応していません。');}
-  },[source,status,host]);
+  },[source,status,host,actionLifetime]);
   const active=status==='completed'&&pending&&pending.source===source&&pending.scope===host?.scope?pending:null;
-  const confirmSend=async ()=>{
-    if(!host||active?.kind!=='send'||inFlight.current)return;
-    inFlight.current=true;
-    setPending(null);
-    try{await host.send(active.value);}
-    catch{setPending({source:active.source,scope:active.scope,kind:'notice',value:'送信できませんでした。'});}
-    finally{inFlight.current=false;}
-  };
   const [recording,setRecording]=useState<{scope?:string;source:string;data:QueryData;revision:number}|null>(null);
   const [error,setError]=useState('');
   const epoch=React.useRef(0);
@@ -103,10 +115,7 @@ export function NativeOpenUiAnswer({source,status,host}: {source:string;host?:Na
       {error&&<p role="alert">{error}</p>}
     </details>}
     {active&&<div role="group" aria-label="操作の確認">
-      {active.kind==='send'?<>
-        <p>この本文だけをチャットに送信しますか？</p><pre>{active.value}</pre>
-        <button type="button" onClick={confirmSend}>この本文を送信</button>
-      </>:active.kind==='link'?<>
+      {active.kind==='link'?<>
         <p>このリンクを開きますか？</p>
         <a href={active.value} target="_blank" rel="noopener noreferrer" onClick={()=>setPending(null)}>{active.value}</a>
       </>:active.kind==='copy'?<>

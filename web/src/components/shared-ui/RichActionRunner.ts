@@ -22,6 +22,7 @@ export async function runExplicitRichActions(actions:readonly RichAction[],store
   // An async host operation must not authorize later actions after the block,
   // account, or chat has changed. A dismissed confirmation cancels the chain.
   const active=()=>!signal?.aborted;
+  if(actions.filter(action=>action.type==='submit_to_chat').length>1)throw Error('1回の操作で送れるメッセージは1件です。');
   const budget=createRichEvalBudget();
   const current=()=>store.context(local.item,local.index,local.aliases);
   const val=(expr:string)=>evaluateRichExpr(expr,current(),budget);
@@ -59,7 +60,7 @@ export async function runExplicitRichActions(actions:readonly RichAction[],store
       case 'submit_to_chat': {
         const message=boundedText(val(action.textExpr),50000);
         if(!message.trim()||!host.submitToChat)throw Error('メッセージを送信できません。');
-        if(!window.confirm('この内容を送信しますか？\n'+message.slice(0,500))||!active())return;
+        if(!active())return;
         await host.submitToChat(message);
         break;
       }

@@ -444,6 +444,7 @@ export function nativeProgramBudget(source:string,isStreaming=false,guard?:{snap
           }
           if(n.name==='Action'){
             const steps=args[0];if(args.length!==1||steps.k!=='Arr'||!steps.els.every(x=>x.k==='Comp'&&['Set','Reset','ToAssistant','OpenUrl','CopyToClipboard','Run'].includes(x.name)))reject();
+            if(steps.els.filter(x=>x.k==='Comp'&&x.name==='ToAssistant').length>1)reject();
             walk(steps);return scalar('other');
           }
           const bind=(v:ASTNode|undefined,kind:Kind)=>{if(!v||v.k!=='StateRef'||getStateKind(v.n)!==kind)reject();};

@@ -57,12 +57,13 @@ test('the published UI contract renders and connects local operations using actu
     await expect(answer.getByText('詳細', { exact:true })).toBeVisible();
     const form = answer.locator('form');
     await form.getByRole('textbox', { name:/冊数/ }).fill('4');
-    await form.getByRole('button', { name:'入力内容を確認' }).click();
-    const confirmation = answer.getByRole('group', { name:'操作の確認' });
-    await expect(confirmation.getByText('冊数: 4', { exact:true })).toBeVisible();
-    await expect(answer.locator('.agy-openui-diagnostic')).toHaveCount(0);
-    // Merely opening the confirmation does not send a user message.
     expect(server.ctx.db.listMessages(userId, chatId).filter(m => m.role === 'user')).toHaveLength(0);
+    await expect(answer.locator('.agy-openui-diagnostic')).toHaveCount(0);
+    const submitted=page.waitForResponse(res=>new URL(res.url()).pathname==='/api/chats/'+chatId+'/messages'&&res.request().method()==='POST');
+    await form.getByRole('button', { name:'入力内容を送信' }).click();
+    expect((await submitted).ok()).toBe(true);
+    await expect(answer.getByRole('group', { name:'操作の確認' })).toHaveCount(0);
+    expect(server.ctx.db.listMessages(userId, chatId).filter(m=>m.role==='user').map(m=>m.contentText)).toEqual(['冊数: 4']);
   } finally {
     await page.close();
     await server.cleanup();

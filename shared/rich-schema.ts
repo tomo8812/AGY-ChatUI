@@ -564,7 +564,7 @@ export type RichSideEffectAction =
       format: 'svg' | 'md' | 'txt' | 'csv' | 'json' | 'code';
       contentExpr: string;
     }
-  | { type: 'submit_to_chat'; textExpr: string; requireConfirm?: boolean };
+  | { type: 'submit_to_chat'; textExpr: string; /** Legacy compatibility; explicit chat send needs no second confirmation. */ requireConfirm?: boolean };
 
 export type RichAction = RichStateAction | RichSideEffectAction;
 

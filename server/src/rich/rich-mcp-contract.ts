@@ -273,7 +273,7 @@ export const RICH_ACTION_SPECS = {
     kind: 'sideEffect',
     fields: { filenameExpr: 'str', format: enumUnion(RICH_ENUMS.saveFormat), contentExpr: 'str' },
   },
-  submit_to_chat: { kind: 'sideEffect', fields: { textExpr: 'str(confirmed)', requireConfirm: 'bool?' } },
+  submit_to_chat: { kind: 'sideEffect', fields: { textExpr: 'str(explicit click sends to chat)', requireConfirm: 'bool?(legacy ignored)' } },
 } as const satisfies Record<RichAction['type'], RichActionSpec>;
 
 // ── 4. Derived node/action lists (shared with Global Rules and tests) ─────────

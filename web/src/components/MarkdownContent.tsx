@@ -636,7 +636,7 @@ const WorkspaceImage: React.FC<{
 
 export interface InteractiveUiContext {
   nativeActionHost?: NativeAnswerHost;
-  renderDocument: (document: RichDocumentV1, chartRevisions?: readonly RichDocumentV1[]) => React.ReactNode;
+  renderDocument: (document: RichDocumentV1, chartRevisions?: readonly RichDocumentV1[], canSend?: boolean) => React.ReactNode;
 }
 
 interface MarkdownRenderContextValue {
@@ -983,7 +983,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
             }
             return (
               <React.Fragment key={seg.key}>
-                {interactiveUi!.renderDocument(seg.document, seg.chartRevisions)}
+                {interactiveUi!.renderDocument(seg.document, seg.chartRevisions, messageStatus==='completed')}
               </React.Fragment>
             );
           })}

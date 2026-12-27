@@ -9,7 +9,8 @@ describe('Explicit rich actions',()=>{
     const store=makeStore();
     const copy=vi.fn(async()=>{}),open=vi.fn(),save=vi.fn(),send=vi.fn();
     vi.stubGlobal('navigator',{clipboard:{writeText:copy}});
-    vi.stubGlobal('window',{confirm:vi.fn(()=>true),open});
+    const confirm=vi.fn(()=>true);
+    vi.stubGlobal('window',{confirm,open});
     const host:RichActionHost={authorizeArtifact:id=>id==='allowed',openArtifact:open,saveArtifact:save,submitToChat:send};
     await runExplicitRichActions([{type:'increment_state',key:'value',deltaExpr:'2'},{type:'copy_text',textExpr:'concat("Value ", $state.value)'},{type:'open_external_url',urlExpr:'"https://example.com/"'},{type:'open_artifact',artifactIdExpr:'"allowed"'},{type:'save_to_artifact',filenameExpr:'"notes.md"',format:'md',contentExpr:'"test"'},{type:'submit_to_chat',textExpr:'"test"'}],store,store.context(),host);
     expect(copy).toHaveBeenCalledWith('Value 2');
@@ -17,7 +18,25 @@ describe('Explicit rich actions',()=>{
     expect(open).toHaveBeenCalledWith('allowed');
     expect(save).toHaveBeenCalledWith('notes.md','md','test');
     expect(send).toHaveBeenCalledWith('test');
+    expect(confirm).toHaveBeenCalledTimes(2); // external URL and file save only
     await expect(runExplicitRichActions([{type:'start_pin_edit',targetNodeId:'text'} as unknown as never],store,store.context(),host)).rejects.toThrow();
+  });
+  it('sends exactly one explicit same-chat message without confirming, including legacy flag values',async()=>{
+    const store=makeStore(),send=vi.fn(),confirm=vi.fn(()=>false);
+    vi.stubGlobal('window',{confirm});
+    const host:RichActionHost={authorizeArtifact:()=>false,submitToChat:send};
+    for (const requireConfirm of [undefined,false,true]) {
+      send.mockClear();
+      await runExplicitRichActions([{type:'submit_to_chat',textExpr:'"body"',requireConfirm}],store,store.context(),host);
+      expect(send).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledWith('body');
+    }
+    expect(confirm).not.toHaveBeenCalled();
+    send.mockClear();
+    await expect(runExplicitRichActions([
+      {type:'submit_to_chat',textExpr:'"first"'},{type:'submit_to_chat',textExpr:'"second"'}
+    ],store,store.context(),host)).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
   });
   it('cancels a chain when confirmation is denied',async()=>{
     const store=makeStore(),send=vi.fn(),save=vi.fn(),confirm=vi.fn(()=>false);
