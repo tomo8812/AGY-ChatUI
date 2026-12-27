@@ -73,12 +73,3 @@ export const UI_PRACTICE_EXAMPLES = [
 export function buildUiPracticeMarkdown(): string {
   return ['## UI の使い分け', ...INTELLIGENT_UI_PRACTICE].join('\n');
 }
-
-export function buildUiPracticeExamplesMarkdown(): string {
-  return [
-    '## UI の実践例',
-    '- 設計ガイドの判断基準を実際の部品の組み合わせにした例。題材・座標・色・配置を固定しない。値や条件は依頼に合わせる。',
-    ...UI_PRACTICE_EXAMPLES.map(([title, description, markup]) =>
-      ['### ' + title, description, '```text', markup, '```'].join('\n')),
-  ].join('\n');
-}

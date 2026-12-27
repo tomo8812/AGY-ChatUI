@@ -1,3 +1,4 @@
+import { UI_SPEC_DESCRIPTION, UI_SPEC_TAGS } from '../src/rich/ui-spec-lookup.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -248,7 +249,7 @@ describe('Artifact Platform Final Review Regressions (A02, A03, A04, A08, A15, A
     ).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSE_MISMATCH', statusCode: 409 });
   });
 
-  it('A16: built-in MCP exposes exactly 16 artifact & edit-request tools within compact budget and no deprecated rich_* tools', async () => {
+  it('A16: built-in MCP exposes exactly 17 artifact, edit-request & reference tools within compact budget and no deprecated rich_* tools', async () => {
     const srv = await createTestServer({ sandboxMode: 'off', installDocRuntime: '0' });
     cleanups.push(srv.cleanup);
     const { client, userId } = await registerAndSeedAgy(srv, 'mcp_contract_user', 'mcp-code');
@@ -272,22 +273,28 @@ describe('Artifact Platform Final Review Regressions (A02, A03, A04, A08, A15, A
       await mcpClient.close();
     });
 
-    // Server instructions focus solely on artifacts & target-pinned editing
+    // MCP instructions cover artifact operations and documentation lookup, not rendering
     const instructions = mcpClient.getInstructions() ?? '';
     expect(instructions).toContain('artifact_');
     expect(instructions).toContain('edit_request_');
+    expect(instructions).toContain('ui_component_spec');
     expect(instructions).not.toContain('rich_create');
 
     const listed = await mcpClient.listTools();
     const names = listed.tools.map((t) => t.name).sort();
     expect(names).toEqual(Object.keys(BUILTIN_ARTIFACT_TOOLS).sort());
-    expect(names.length).toBe(16);
+    expect(names.length).toBe(17);
     for (const removed of ['rich_capabilities', 'rich_validate', 'rich_create', 'rich_get', 'rich_save_as_artifact']) {
       expect(names).not.toContain(removed);
     }
 
+    const spec = listed.tools.find(t => t.name === 'ui_component_spec')!;
+    expect(spec.description).toBe(UI_SPEC_DESCRIPTION);
+    expect(spec.inputSchema.properties?.key).toMatchObject({enum:UI_SPEC_TAGS});
+
     // Total tools/list payload stays compact
     const totalToolJsonBytes = Buffer.byteLength(JSON.stringify(listed.tools), 'utf8');
+
     expect(totalToolJsonBytes).toBeLessThan(20_000);
   });
 

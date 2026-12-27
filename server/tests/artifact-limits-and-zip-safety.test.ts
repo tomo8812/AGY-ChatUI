@@ -55,7 +55,7 @@ describe('Revised design conformance: simplified rich answers & relaxed limits',
       maxStateBytes: 2 * 1024 * 1024,
     });
 
-    expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(16);
+    expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(17);
     expect('rich_create' in BUILTIN_ARTIFACT_TOOLS).toBe(false);
     expect(TARGET_SELECTOR_REGISTRY).toHaveLength(24);
   });
