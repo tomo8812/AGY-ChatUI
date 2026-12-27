@@ -1,3 +1,4 @@
+import { UI_SPEC_DESCRIPTION, UI_SPEC_TAGS } from '../src/rich/ui-spec-lookup.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -287,8 +288,13 @@ describe('Artifact Platform Final Review Regressions (A02, A03, A04, A08, A15, A
       expect(names).not.toContain(removed);
     }
 
+    const spec = listed.tools.find(t => t.name === 'ui_component_spec')!;
+    expect(spec.description).toBe(UI_SPEC_DESCRIPTION);
+    expect(spec.inputSchema.properties?.key).toMatchObject({enum:UI_SPEC_TAGS});
+
     // Total tools/list payload stays compact
     const totalToolJsonBytes = Buffer.byteLength(JSON.stringify(listed.tools), 'utf8');
+
     expect(totalToolJsonBytes).toBeLessThan(20_000);
   });
 

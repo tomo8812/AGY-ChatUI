@@ -10,7 +10,7 @@ import { ArtifactError } from '../artifacts/errors.js';
 import type { AppDatabase } from '../db/database.js';
 import type { EditRequestService } from '../edit-requests/edit-request-service.js';
 import { BUILTIN_MCP_INSTRUCTIONS } from '../rich/rich-mcp-contract.js';
-import { lookupUiSpec, UI_SPEC_TOOL } from '../rich/ui-spec-lookup.js';
+import { lookupUiSpec, UI_SPEC_TOOL, UI_SPEC_DESCRIPTION, UI_SPEC_TAGS } from '../rich/ui-spec-lookup.js';
 
 export const BUILTIN_ARTIFACT_MCP_NAME = 'agy_artifact';
 
@@ -204,8 +204,8 @@ export class BuiltinArtifactMcpServer {
     };
 
     server.registerTool(UI_SPEC_TOOL, {
-      description: 'Look up AGY answer markup, not an artifact. Pass one component tag/name for its purpose and fields (! = required), catalog for tags, guide or examples for an index, or one indexed key.',
-      inputSchema: { key: z.string().min(1).max(64) },
+      description: UI_SPEC_DESCRIPTION,
+      inputSchema: { key: z.enum(UI_SPEC_TAGS) },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     }, ({key}) => {
       assertToolAuthorized();

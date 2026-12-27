@@ -111,7 +111,7 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ## 6. ネイティブ宣言型インタラクティブ UI 基盤
 
-- **回答用UI仕様の提供**: 常時ルールは薄い記法と設計判断に限定する。詳細は同じACP内蔵サーバーの読み取り専用 `ui_component_spec` が現行タグの正本から1件ずつ返す。成果物13・編集依頼3の操作経路は不変。回答内UIを生成・描画するMCPではない。[配布契約とサイズ制約](intelligent-ui-answer-evaluation.md)を参照。
+- **回答用UI仕様の提供**: 設計方針・使い方・コツ・実例はネイティブルールに置く。現行タグの属性定義は同じACP内蔵サーバーの読み取り専用 `ui_component_spec` の実ツール宣言に全件含め、必要時は正本から1件だけ読み直せる。成果物13・編集依頼3の操作経路は不変。回答内UIを生成・描画するMCPではない。[配布契約とサイズ制約](intelligent-ui-answer-evaluation.md)を参照。
 - **宣言構文・ストリーミング解析 (`shared/rich-declarative-parser.ts`, `web/src/components/MarkdownContent.tsx`, `web/src/components/shared-ui/RichInlineBlock.tsx`)**: 通常のアシスタント Markdown 回答内に `<ui:...>`（単独コンポーネント）および `<ui state={...} computed={...} sources={...}>...</ui>`（状態スコープ）を直接混在でき、ストリーミング中は成立した範囲から順次描画し、未完成の末尾タグのみ描画を保留する。コードフェンス・インラインコード・数式ブロック・ユーザー入力・ツールログ内のタグは UI として解釈しない。固定の外枠カードで囲まず文章と自然に混在させ、不正構文は該当箇所のみ局所フォールバックする。
 - **通常のチャット回答としての保存・復元**: UI 宣言は通常文章と同じ `messages` テーブルで保存・復元され、専用 DB テーブル・専用 REST API・`agy-rich://` 参照 URL を持たない。操作中の状態はブラウザ内（`RichStateStore`）で保持し、再表示時は宣言の初期状態から描画する。
 - **宣言的スキーマと Pure-TS AST 評価 (`shared/rich-schema.ts`, `server/src/rich/rich-validator.ts`, `web/src/components/shared-ui/RichExprEvaluator.ts`)**: 全 56 コンポーネント・9 アクションを維持し、`eval` / `new Function` / 任意 `<script>` / 外部画像 URL 取得を完全遮断する。

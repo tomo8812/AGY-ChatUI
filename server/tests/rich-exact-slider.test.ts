@@ -25,10 +25,10 @@ describe('explicit slider exact input contract', () => {
     // by the native answer parser. The latter's authoring contract lives in
     // the on-demand component reference, not the design guideline.
     const [purpose, fields] = COMPONENT_GUIDE.Slider;
-    const nativeFields = fields.split('; ').flatMap(field =>
-      field.split(':', 1)[0].split('/').map(key => key.replace(/!$/, '')));
+    const nativeFields = fields.split(';').flatMap(field =>
+      field.trim() === 'D' ? ['disabled'] : field.trim().split(':', 1)[0].split('/').map(key => key.replace(/!$/, '')));
     expect(nativeFields).toEqual(['value', 'min', 'max', 'step', 'label', 'unit', 'marks', 'disabled']);
-    expect(JSON.parse(lookupUiSpec('slider').text)).toMatchObject({purpose,fields});
+    expect(JSON.parse(lookupUiSpec('slider').text)).toMatchObject({fields});
     expect(fields).not.toContain('exactInput');
     expect(buildBuiltinUiRulesMarkdown()).not.toContain('`<slider>` (Slider)');
     const nativeSlider = '<col><define name="$v" value="2" /><slider :value="$v" min="0" max="10" /></col>';

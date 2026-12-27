@@ -95,7 +95,9 @@ it('enforces loopback headers, token revocation and boundaries over HTTP', async
       const declared = (await mcp.listTools()).tools;
       const spec = declared.find(t => t.name === 'ui_component_spec');
       expect(spec?.annotations).toMatchObject({readOnlyHint:true, destructiveHint:false, idempotentHint:true, openWorldHint:false});
-      expect(Buffer.byteLength(JSON.stringify(spec))).toBeLessThan(1024);
+      expect(spec?.description).toContain('grid:');
+      expect(spec?.description).toContain('columns:int(1..12,3)');
+      expect(spec?.inputSchema.properties?.key).toMatchObject({type:'string',enum:expect.arrayContaining(['grid','map-marker'])});
       expect(declared.find(t => t.name === 'artifact_edit')?.annotations?.readOnlyHint).not.toBe(true);
       const changes = () => srv.ctx.db.db.prepare('SELECT total_changes() AS n').get()?.n;
       const writesBefore = changes();
@@ -103,9 +105,9 @@ it('enforces loopback headers, token revocation and boundaries over HTTP', async
       const call = (key: string) => mcp.callTool({name:'ui_component_spec', arguments:{key}});
       const result = await call('grid');
       expect(result.isError).not.toBe(true);
-      expect(result.content).toEqual([{type:'text', text:expect.stringContaining('1〜12')}]);
-      expect((await call('Grid')).content).toEqual(result.content);
-      for (const key of ['../other.md','unknown','a'.repeat(65)]) expect((await call(key)).isError).toBe(true);
+      expect(result.content).toEqual([{type:'text', text:expect.stringContaining('1..12')}]);
+      expect((await call('grid')).content).toEqual(result.content);
+      for (const key of ['../other.md','unknown','a'.repeat(65),'guide','examples','Grid']) expect((await call(key)).isError).toBe(true);
       expect(changes()).toBe(writesBefore);
       expect(srv.ctx.db.listArtifactsForChat(userId, chat.id)).toEqual(initial);
       const errors = [];

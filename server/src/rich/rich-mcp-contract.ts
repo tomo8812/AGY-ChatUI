@@ -16,7 +16,7 @@ import { RICH_LIMITS } from './rich-validator.js';
 export const BUILTIN_MCP_INSTRUCTIONS = [
   'Built-in workspace artifact and target-pinned editing tools.',
   'Use artifact_* tools to create, read, edit, export, and manage workspace/chat/project artifacts.',
-  'Use ui_component_spec to read packaged answer-component definitions; render markup in the answer, not via tool calls.',
+  'Answer-component definitions are in the ui_component_spec tool declaration; read back one tag if needed, render markup in the answer.',
   'Use edit_request_* tools to inspect and resolve user-pinned target edit requests.',
 ].join('\n');
 

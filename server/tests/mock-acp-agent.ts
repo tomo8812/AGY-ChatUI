@@ -809,7 +809,11 @@ function runAcpServer(): void {
         try {
           const { tools } = await mcp.listTools();
           if (tools.length !== 17) throw new Error(`Expected 17 built-in tools, got ${tools.length}`);
-          // Exercise lookup through the same server received in the ACP session.
+          // Verify the definition is present before the lookup; then exercise
+          // read-back through the same server received in the ACP session.
+          const declared = tools.find(t => t.name === 'ui_component_spec');
+          if (!declared?.description?.includes('map-marker:') || !declared.description.includes('grid:'))
+            throw new Error('Answer markup definitions not present in the MCP declaration');
           const reference = await mcp.callTool({name:'ui_component_spec', arguments:{key:'map-marker'}});
           const content = reference.content as Array<{type:string; text?:string}>;
           if (reference.isError || JSON.parse(content[0]?.text ?? '{}').tag !== 'map-marker')
