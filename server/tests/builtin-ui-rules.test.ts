@@ -89,6 +89,9 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       expect(markdown, filename).toMatch(/^---\r?\ntrigger:\s*(always_on|model_decision)\r?\n/);
       expect(Buffer.byteLength(markdown, 'utf8'), filename).toBeLessThanOrEqual(24000);
     }
+    expect(spec('box').fields).toContain('aspectRatio:num>0|positive decimal str|"n/d"(n,d>0)');
+    expect(spec('svg-text').fields).toContain('size:num(12);fill:color(currentColor);anchor:start|middle|end(start);weight:normal|medium|semibold(normal)');
+    expect(spec('html-view').fields).toContain('height:num px>0(clamp1600,omit=content fit)');
     expect(md).not.toContain('Intelligent UI デザイン・回答生成ガイドライン');
     expect(buildBuiltinUiRulesMarkdown()).toContain(BUILTIN_UI_COMPONENT_RULE_FILENAME);
   });
