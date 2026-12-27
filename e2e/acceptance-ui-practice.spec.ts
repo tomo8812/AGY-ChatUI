@@ -60,5 +60,50 @@ test('published usage examples work in the real chat answer across screen sizes'
     expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user')).toHaveLength(0);
     await group.getByRole('button',{name:'キャンセル'}).click(); await expect(group).toHaveCount(0);
     expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user')).toHaveLength(0);
+
+    // The new examples are design references, not outputs from a live model.
+    // Confirm role associations, exact-value alignment and the graph's actual
+    // CSS-pixel text size instead of just counting successfully parsed roots.
+    const roleSurface=root.locator('[data-native-openui]').filter({hasText:'被写界深度'});
+    await expect(roleSurface.getByText('絞り',{exact:true})).toBeVisible();
+    await expect(roleSurface.getByText('取り込む光と被写界深度')).toBeVisible();
+    await expect(roleSurface.locator('[data-d-component=badge]')).toHaveCount(3);
+    const diagram=root.getByRole('img',{name:'変換と検証の両方が完了してから公開'});
+    await expect(diagram).toBeVisible();
+    const measured=async()=>diagram.evaluate(node=>{
+      const svg=node as unknown as SVGSVGElement;
+      const bounds=svg.getBoundingClientRect();
+      const labels=Array.from(svg.querySelectorAll('text'));
+      return {
+        width:bounds.width, parent:svg.parentElement!.clientWidth,
+        texts:labels.map(t=>t.textContent),
+        sizes:labels.map(t=>{const m=t.getScreenCTM()!;return parseFloat(getComputedStyle(t).fontSize)*Math.hypot(m.a,m.b)}),
+        contained:labels.every(t=>{const b=t.getBoundingClientRect();return b.left>=bounds.left-1&&b.right<=bounds.right+1&&b.top>=bounds.top-1&&b.bottom<=bounds.bottom+1}),
+        paths:Array.from(svg.querySelectorAll('path')).filter(p=>Boolean(p.getAttribute('d'))).length,
+        polygons:svg.querySelectorAll('polygon').length,
+      };
+    });
+    async function checkDiagram(){
+      const m=await measured();
+      expect(m.texts).toEqual(['受取','変換','検証','両方完了→公開']);
+      expect(m.width).toBeLessThanOrEqual(m.parent+1);
+      expect(Math.min(...m.sizes)).toBeGreaterThanOrEqual(12);
+      expect(m.contained).toBe(true);
+      expect(m.paths).toBe(2);expect(m.polygons).toBe(3);
+    }
+    await checkDiagram();
+    const comparison=root.getByRole('table').filter({hasText:'時間(s)'});
+    await expect(comparison.getByRole('columnheader',{name:'時間(s)'})).toBeVisible();
+    await expect(comparison.getByRole('rowheader',{name:'A'})).toBeVisible();
+    await expect(comparison.getByRole('cell',{name:'3.2',exact:true})).toHaveCSS('text-align',/right|end/);
+    await expect(comparison.getByRole('cell',{name:'4.8',exact:true})).toHaveCSS('text-align',/right|end/);
+    await expect(comparison.getByText('不合格',{exact:true})).toBeVisible();
+    await expect(comparison.getByText('合格',{exact:true})).toBeVisible();
+    if(testInfo.project.name==='iphone-webkit') {
+      await page.setViewportSize({width:320,height:844});
+      await expect.poll(async()=>(await measured()).width).toBeLessThan(320);
+      await checkDiagram();
+      await expect(comparison.getByRole('cell',{name:'4.8',exact:true})).toBeVisible();
+    }
   } finally {await page.close(); await server.cleanup();}
 });

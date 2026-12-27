@@ -57,8 +57,11 @@ describe('Transparent Delivery & User Request Preservation', () => {
 
     // Seed outdated reserved UI rules on an existing profile.
     fs.mkdirSync(path.join(profileDir, '.gemini', 'config', 'rules'), { recursive: true });
-    for (const {filename} of expectedUiRules) {
-      fs.writeFileSync(path.join(profileDir, '.gemini', 'config', 'rules', filename), '# OUTDATED RULE\n', 'utf8');
+    for (const {filename, ownershipMarker} of expectedUiRules) {
+      // Mark newer built-ins as owned, so this tests updating an old managed
+      // version rather than clobbering an unrelated user rule of the same name.
+      fs.writeFileSync(path.join(profileDir, '.gemini', 'config', 'rules', filename),
+        (ownershipMarker ? ownershipMarker + '\n' : '') + '# OUTDATED RULE\n', 'utf8');
     }
 
     // Seed old project registration and ordinary owner workspace files with the same slug.

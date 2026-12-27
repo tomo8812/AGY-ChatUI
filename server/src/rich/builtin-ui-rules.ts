@@ -1,6 +1,7 @@
 import { BuiltinReadinessError } from '../acp/builtin-readiness.js';
 import { INTELLIGENT_UI_GUIDELINE } from './intelligent-ui-guideline.js';
-import { buildUiPracticeMarkdown } from './intelligent-ui-practice.js';
+import { buildUiPracticeMarkdown, buildUiPracticeExamplesMarkdown } from './intelligent-ui-practice.js';
+import { BASIC_ANSWER_STYLE } from './basic-answer-style.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,8 +9,15 @@ import { COMPONENT_EXAMPLES, componentGuideMarkdown } from './intelligent-ui-com
 
 export const BUILTIN_UI_RULE_FILENAME = 'agy-chatui-ui.md';
 export const BUILTIN_UI_COMPONENT_RULE_FILENAME = 'agy-chatui-ui-component-contract.md';
+export const BUILTIN_ANSWER_STYLE_RULE_FILENAME = 'agy-chatui-answer-style.md';
+export const BUILTIN_UI_EXAMPLES_RULE_FILENAME = 'agy-chatui-ui-examples.md';
+export const BUILTIN_ANSWER_STYLE_RULE_REL_PATH = `.gemini/config/rules/${BUILTIN_ANSWER_STYLE_RULE_FILENAME}`;
+export const BUILTIN_UI_EXAMPLES_RULE_REL_PATH = `.gemini/config/rules/${BUILTIN_UI_EXAMPLES_RULE_FILENAME}`;
 export const BUILTIN_UI_COMPONENT_RULE_REL_PATH = `.gemini/config/rules/${BUILTIN_UI_COMPONENT_RULE_FILENAME}`;
 export const BUILTIN_UI_RULE_REL_PATH = `.gemini/config/rules/${BUILTIN_UI_RULE_FILENAME}`;
+
+const managedRuleMarker = (filename: string) => '<!-- AGY-ChatUI managed: ' + filename + ' -->';
+type BuiltinRuleFile = { filename: string; markdown: string; ownershipMarker?: string };
 
 let cachedRulesMarkdown: string | null = null;
 let cachedComponentRulesMarkdown: string | null = null;
@@ -64,6 +72,8 @@ export function buildBuiltinUiRulesMarkdown(): string {
     '',
     buildUiPracticeMarkdown(),
     '',
+    '部品を使う判断と組み合わせの具体例は ' + BUILTIN_UI_EXAMPLES_RULE_FILENAME + ' を参照する。',
+    '',
   ].join('\n');
 
   return cachedRulesMarkdown;
@@ -71,8 +81,8 @@ export function buildBuiltinUiRulesMarkdown(): string {
 
 /**
  * Antigravity truncates a single rule over 24,000 UTF-8 bytes. Keeping the
- * exact usage guideline and the component contract in separate always-on
- * files also lets Antigravity point to the detailed file when over budget.
+ * design guide, examples and component contract in separate always-on files
+ * avoids truncating either a design instruction or an executable example.
  * See https://antigravity.google/docs/rules/.
  */
 export function buildBuiltinUiComponentRulesMarkdown(): string {
@@ -96,15 +106,35 @@ export function buildBuiltinUiComponentRulesMarkdown(): string {
   return cachedComponentRulesMarkdown;
 }
 
-export function getBuiltinUiRuleFiles() {
+export function buildBuiltinAnswerStyleMarkdown(): string {
+  return [
+    '---', 'trigger: always_on', '---', '',
+    managedRuleMarker(BUILTIN_ANSWER_STYLE_RULE_FILENAME), '',
+    BASIC_ANSWER_STYLE, '',
+  ].join('\n');
+}
+
+export function buildBuiltinUiExamplesMarkdown(): string {
+  return [
+    '---', 'trigger: always_on', '---', '',
+    managedRuleMarker(BUILTIN_UI_EXAMPLES_RULE_FILENAME), '',
+    buildUiPracticeExamplesMarkdown(), '',
+  ].join('\n');
+}
+
+export function getBuiltinUiRuleFiles(): BuiltinRuleFile[] {
   return [
     {filename: BUILTIN_UI_RULE_FILENAME, markdown: buildBuiltinUiRulesMarkdown()},
     {filename: BUILTIN_UI_COMPONENT_RULE_FILENAME, markdown: buildBuiltinUiComponentRulesMarkdown()},
+    {filename: BUILTIN_ANSWER_STYLE_RULE_FILENAME, markdown: buildBuiltinAnswerStyleMarkdown(),
+      ownershipMarker: managedRuleMarker(BUILTIN_ANSWER_STYLE_RULE_FILENAME)},
+    {filename: BUILTIN_UI_EXAMPLES_RULE_FILENAME, markdown: buildBuiltinUiExamplesMarkdown(),
+      ownershipMarker: managedRuleMarker(BUILTIN_UI_EXAMPLES_RULE_FILENAME)},
   ];
 }
 
 /**
- * Syncs both reserved AGY-ChatUI Global Rule files into the profile rules directory.
+ * Syncs the reserved AGY-ChatUI Global Rule files into the profile rules directory.
  *
  * - Creates `.gemini/config/rules` if absent.
  * - Atomically writes each reserved file only when missing or content differs.
@@ -114,12 +144,14 @@ export function syncBuiltinUiRulesToProfile(profileDir: string): { updated: bool
   try {
     const rulesDir = path.join(profileDir, '.gemini', 'config', 'rules');
     fs.mkdirSync(rulesDir, { recursive: true, mode: 0o700 });
-    let updated = false;
-    for (const rule of getBuiltinUiRuleFiles()) {
-      if (writeBuiltinUiRule(rulesDir, rule.filename, rule.markdown)) updated = true;
-    }
-    return {updated, filePath: path.join(rulesDir, BUILTIN_UI_RULE_FILENAME)};
+    // Preflight all names before replacing any existing rule. The two original
+    // names predate ownership markers and retain their existing reservation.
+    // For new names, an unmarked file could be a user's own rule.
+    const changed = getBuiltinUiRuleFiles().filter(rule => needsBuiltinUiRuleWrite(rulesDir, rule));
+    for (const rule of changed) writeBuiltinUiRule(rulesDir, rule.filename, rule.markdown);
+    return {updated: changed.length > 0, filePath: path.join(rulesDir, BUILTIN_UI_RULE_FILENAME)};
   } catch (cause) {
+    if (cause instanceof BuiltinReadinessError) throw cause;
     throw builtinRulesUnavailable(cause);
   }
 }
@@ -132,21 +164,43 @@ export function builtinRulesUnavailable(cause?: unknown): BuiltinReadinessError 
   );
 }
 
-function writeBuiltinUiRule(rulesDir: string, filename: string, desired: string): boolean {
-  const targetPath = path.join(rulesDir, filename);
-
+function needsBuiltinUiRuleWrite(rulesDir: string, rule: BuiltinRuleFile): boolean {
+  const targetPath = path.join(rulesDir, rule.filename);
+  let existing: string;
   try {
-    const existing = fs.readFileSync(targetPath, 'utf8');
-    if (existing === desired) {
-      return false;
+    existing = fs.readFileSync(targetPath, 'utf8');
+  } catch (cause) {
+    // Legacy reserved names keep the original missing/unreadable behavior.
+    if (!rule.ownershipMarker) return true;
+    if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+    // A broken symlink can report ENOENT on read but still occupies the name.
+    try {
+      fs.lstatSync(targetPath);
+    } catch (statError) {
+      if ((statError as NodeJS.ErrnoException).code === 'ENOENT') return true;
+      throw statError;
     }
-  } catch {
-    // Missing or unreadable -> write fresh copy
+    throw builtinRuleNameConflict(rule.filename);
   }
+  if (existing === rule.markdown) return false;
+  if (rule.ownershipMarker && !existing.split(/\r?\n/).includes(rule.ownershipMarker)) {
+    throw builtinRuleNameConflict(rule.filename);
+  }
+  return true;
+}
 
+function builtinRuleNameConflict(filename: string): BuiltinReadinessError {
+  return new BuiltinReadinessError(
+    'BUILTIN_RULES_UNAVAILABLE',
+    '内蔵ルール「' + filename + '」と同名の既存ルールがあるため、上書きせずに停止しました。管理者にファイル名を確認してもらい、同じチャットで再試行してください。'
+  );
+}
+
+function writeBuiltinUiRule(rulesDir: string, filename: string, desired: string): void {
+  const targetPath = path.join(rulesDir, filename);
   const tmpPath = path.join(
     rulesDir,
-    `.${BUILTIN_UI_RULE_FILENAME}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+    `.${filename}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
   );
   try {
     fs.writeFileSync(tmpPath, desired, { encoding: 'utf8', mode: 0o600 });
@@ -159,5 +213,4 @@ function writeBuiltinUiRule(rulesDir: string, filename: string, desired: string)
     }
     throw err;
   }
-  return true;
 }

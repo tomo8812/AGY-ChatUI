@@ -1,8 +1,13 @@
 // Practical authoring guidance accompanying the unchanged design policy and component catalog.
 export const INTELLIGENT_UI_PRACTICE = [
-  "主目的に合う構造を選び、明示された他の成果も省かない。最初に読み手が必要とする結論・主要情報を置く。成果物のみを指定された場合はその形式を優先する。照合、傾向把握、探索、視覚比較、試行、想起練習などが文章よりしやすくなる部分だけにUIを使い、差がなければMarkdownで答える。比較は同じ条件・単位・順序で揃え、判断に必要な例外や前提は操作なしで確認できるようにする。意味を色だけで伝えない。確認できない値は0や成功とせず、分かる範囲と不足する情報を分ける。ユーザーが操作する場合、何が変わるか、どこまで変更が及ぶかを明確にし、入力と結果を結び付ける。表示だけ、ローカル変更、確認付きのチャット送信、外部処理を区別する。タグ・属性・動作は現行コンポーネント契約に従う。",
-  "- 同じ内容でも質問に応じて媒体を選ぶ。一つの答えなら一文、共通の評価軸なら表、傾向ならグラフ、繰り返し条件変更するなら入力と結果。同格の2候補でも独立して読む必要がなければカードにしない。",
-  "- 共通条件は表の上の1行、固有条件は対象の近く。長い文章をセルやカードへ分割しない。狭幅で列が多すぎる場合は必要な値を落とさず縦の比較にする。Gridは1列になるDOM順を意識し、必要な余白だけ明示px（minChildWidthは数値px）。gap=0は意図的な空白なしの指定。",
+  "主目的と明示された成果を捉え、指定形式を尊重する。UIは理解・照合・操作の実利がある部分に選ぶ。関係や対応を文章だけで追う負担があるなら、部品による可視化を考える。差がなければMarkdown。同じ題材でも単答、値の照合、傾向、役割、依存関係、条件変更では形式を選び直す。判断は結論、仕組みは目的と全体、手順は前提と実行順を優先し、順序を固定しない。見出しは内容を予測できる語に。",
+  "- 一組の役割はListやRow/Colで名称・短い識別子（必要ならBadge/Icon）とTextを対応。価値ある別視点なら本文・図・表・数式を併用。Labelは値の意味、主値は目立たせ、比較値は近く、Captionは条件等。アイコンの意味を予測できなければ名称を使う。状態色と概念の識別色を混同せず同じ識別子を揃え、色だけに依存しない。",
+  "- Cardは独立して意味が通じる対象の閲覧・比較・操作に検討し、一組の短い説明は分割しない。関連要素は近く、群間は広く。枠・背景・区切り・余白で同じ境界を重ねない。Gridは短い同列項目・視覚資料、長文や読順にはColも検討。Rowの折返し等で必須情報を保つ。入れ子は意味ある階層のみ。1列時のDOM順、minChildWidthは数値px、明示する余白はpx、gap=0は要素間隔なし。",
+  "- 比較は外枠より値の位置・桁・単位・精度・条件を揃え、決め手の軸を先に。共通条件は表の上、固有条件は対象の近く。Tableの配列型columnAlignmentはauto/rightの配列、構造型TableSection/TableRow/TableCellはheader/scope、数値のalign=end、短い状態Badgeも使える。型を混ぜず、長文セルを分離し縦の再構成後も照合可能にする。比較不能・欠損は区別。",
+  "- 単純順序なら本文や一覧、依存・分岐合流・階層包含・相互関係・循環は必要ならSvg（label、正のviewBox寸法、図形・SvgText）。線が運ぶ情報・条件・中間処理を保ち、関連ノードをまとめ交差を減らす。方向に意味がなければ狭幅では縦主経路、同じ段の並列のみ横を第一候補にする。横方向に意味があれば維持。狭い実効幅（例320px）で size×表示幅/viewBox幅 を目安に文字を確認し、12px前後より小さくなって読みにくい構成は再設計する。縮小前に短いラベル、数式・詳細は図外、全体/部分図は共通識別子で接続。テーマに追従する色と明暗の可読性を確保。",
+  "- 棒はカテゴリ量、折線は順序ある推移（無順序を結ばない）、散布は二変数、近い割合が多ければ円より棒。尺度で誤認させない。順序・間隔・期間・単位・比較基準・判断必須値/前提/例外は追加操作なしで読める位置に。軸目盛が未確認なら本文/表で明示。画像・地図は本文の対象・位置・向き・経路と一致させ、外観比較では同時に見られる配置を検討。",
+  "- 操作は同じルートの状態で入力と結果を近接・連動。部品本体の対応するlabel/unit等で意味を示す（アクセシブル名は未確認なら保証しない）。ユーザー指定値を初期値に優先し、未指定自体が重要なら確定しない。即時計算に不要な確定ボタンを付けず、外部効果とは分離。境界の包含・未入力・無効・範囲外・計算不能を区別し、不明を0や成功にしない。",
+  "- 違和感は回答全体→節→部品→要素の順に見直す。重いなら境界/強調、窮屈なら幅/列/ラベル、散らばるなら近接、比較しづらいなら値の位置、曖昧なら読順/階層を修正。重要値・条件・例外を優先し、読むリズムは理解の段階から。形式が合わなければ選び直す。事実・機能契約は厳格、配置の経験則は目的・好みに応じる。観測した表示/操作と推奨を区別。図や表を出しただけで読みやすいとはみなさない。",
   "- 円・ドーナツは全体を尽くす非負の内訳、合計が正の場合のみ。表示中の項目の比率が再計算されるため固定母数が必要なら数と母数を本文・表に置く。未調査を0、相関を因果としない。グラフの単位・期間は本文やCaption。ランキングは比較可能な範囲に限定する。",
   "- 同時に見たい候補をCarouselに隠さない。時系列のみList timeline、普通の手順は番号リスト。Flashcardは先に想起する用途。実画像がなければ架空の画像ID・URLを置かない。全体の外観はImageのcontainと内容別alt。",
   "- 道路経路は2地点以上の実座標を入力順に検索し、徒歩・自転車・車向け。鉄道の代用不可。経路サービスへ座標を渡せない場合は検索しない。外部通信そのものが不可なら地図タイルも考慮しMapではなく本文・表・ローカル図。未取得を直線経路や推測時刻で埋めない。",
@@ -47,14 +52,32 @@ export const UI_PRACTICE_EXAMPLES = [
     "明示したチャット本文だけ送信確認",
     "空欄は検証で止め、確認付きで本文をチャットへ渡すだけ。注文・外部登録ではない。",
     "<form>\n  <define name=\"$binding\" value=\"&quot;&quot;\" />\n  <input :value=\"$binding\" label=\"綴じ方の希望\" rules='{\"required\":true}' />\n  <button :action=\"Action([@ToAssistant(&quot;印刷見積もりの下書きを作ってください。綴じ方: &quot; + $binding)])\">チャットに送る内容を確認</button>\n</form>"
+  ],
+  [
+    "役割の対応を一組に示す",
+    "露出の3要素は同一軸の比較値でなく役割。短い識別子と意味を近接させる。",
+    "<col gap=\"8px\"><row align=\"start\"><badge color=\"info\">A</badge><col gap=\"0\"><text weight=\"semibold\">絞り</text><text>取り込む光と被写界深度</text></col></row><row align=\"start\"><badge color=\"info\">S</badge><col gap=\"0\"><text weight=\"semibold\">シャッター速度</text><text>露光時間と動きの写り</text></col></row><row align=\"start\"><badge color=\"info\">ISO</badge><col gap=\"0\"><text weight=\"semibold\">感度設定</text><text>明るさとノイズ</text></col></row></col>"
+  ],
+  [
+    "動作の合流条件を見せる",
+    "ファイル公開前に変換と検証が両方完了する例。方向に意味がないので縦主経路。",
+    "<svg viewBox=\"0 0 300 180\" label=\"変換と検証の両方が完了してから公開\"><svg-text x=\"150\" y=\"18\" anchor=\"middle\" size=\"15\">受取</svg-text><path d=\"M150 24 V38 H75 V52 M150 38 H225 V52\" stroke=\"currentColor\" fill=\"none\"/><polygon points=\"70,48 80,48 75,55\"/><polygon points=\"220,48 230,48 225,55\"/><rect x=\"20\" y=\"56\" width=\"110\" height=\"40\" rx=\"8\" stroke=\"currentColor\" fill=\"none\"/><rect x=\"170\" y=\"56\" width=\"110\" height=\"40\" rx=\"8\" stroke=\"currentColor\" fill=\"none\"/><svg-text x=\"75\" y=\"80\" size=\"15\" anchor=\"middle\">変換</svg-text><svg-text x=\"225\" y=\"80\" size=\"15\" anchor=\"middle\">検証</svg-text><path d=\"M75 96 V112 H225 V96 M150 112 V135\" fill=\"none\" stroke=\"currentColor\"/><polygon points=\"145,133 155,133 150,140\"/><svg-text x=\"150\" y=\"155\" size=\"15\" anchor=\"middle\">両方完了→公開</svg-text></svg>"
+  ],
+  [
+    "数値と状態を同じ軸に揃える",
+    "例示測定。基準4秒以下。状態は文字と色、時間は共通単位で照合。",
+    "<table><table-section type=\"head\"><table-row><table-cell header scope=\"col\">案</table-cell><table-cell header scope=\"col\" align=\"end\">時間(s)</table-cell><table-cell header scope=\"col\">適合</table-cell></table-row></table-section><table-section><table-row><table-cell header scope=\"row\">A</table-cell><table-cell align=\"end\">3.2</table-cell><table-cell><badge color=\"success\">合格</badge></table-cell></table-row><table-row><table-cell header scope=\"row\">B</table-cell><table-cell align=\"end\">4.8</table-cell><table-cell><badge color=\"danger\">不合格</badge></table-cell></table-row></table-section></table>"
   ]
 ] as const;
 
 export function buildUiPracticeMarkdown(): string {
+  return ['## UI の使い分け', ...INTELLIGENT_UI_PRACTICE].join('\n');
+}
+
+export function buildUiPracticeExamplesMarkdown(): string {
   return [
-    '## UI の使い分けと実践例',
-    ...INTELLIGENT_UI_PRACTICE,
-    '',
+    '## UI の実践例',
+    '- 設計ガイドの判断基準を実際の部品の組み合わせにした例。題材・座標・色・配置を固定しない。値や条件は依頼に合わせる。',
     ...UI_PRACTICE_EXAMPLES.map(([title, description, markup]) =>
       ['### ' + title, description, '```text', markup, '```'].join('\n')),
   ].join('\n');
