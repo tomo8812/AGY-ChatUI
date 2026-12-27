@@ -102,7 +102,19 @@ test('published usage examples work in the real chat answer across screen sizes'
     await expect(comparison.getByText('不合格',{exact:true})).toBeVisible();
     await expect(comparison.getByText('合格',{exact:true})).toBeVisible();
     const checkComparison=async()=>{
-      const layout=await comparison.evaluate(node=>{
+      // Table geometry is published by its own ResizeObserver. The SVG width
+      // may already be updated at 320px while the table still has its prior
+      // thread-width measurement. Wait for the real comparison layout to
+      // satisfy the same visibility, wrapping and alignment requirements.
+      await expect.poll(()=>comparison.evaluate(node=>{
+        const wrapper=node.closest('.agy-reference-table') as HTMLElement;
+        const parent=wrapper.parentElement!;
+        const style=getComputedStyle(parent);
+        const width=parent.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+        const published=parseFloat(wrapper.style.getPropertyValue('--agy-thread-width'));
+        return Number.isFinite(published)?Math.abs(published-width):Infinity;
+      })).toBeLessThanOrEqual(1);
+      await expect.poll(()=>comparison.evaluate(node=>{
         const table=node as HTMLTableElement;
         const port=table.closest('.agy-table-viewport') as HTMLElement;
         const bounds=port.getBoundingClientRect();
@@ -130,8 +142,7 @@ test('published usage examples work in the real chat answer across screen sizes'
           oneLine, numbers:numbers.map(cell=>cell.textContent?.trim()),
           aligned:right.length===2&&Math.abs(right[0]-right[1])<=1,
         };
-      });
-      expect(layout).toEqual({noHorizontalOverflow:true,allCellsVisible:true,oneLine:true,numbers:['3.2','4.8'],aligned:true});
+      })).toEqual({noHorizontalOverflow:true,allCellsVisible:true,oneLine:true,numbers:['3.2','4.8'],aligned:true});
     };
     await checkComparison();
     if(testInfo.project.name==='iphone-webkit') {
