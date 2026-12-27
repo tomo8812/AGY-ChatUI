@@ -148,7 +148,9 @@ export function syncBuiltinUiRulesToProfile(profileDir: string): { updated: bool
     // Preflight all names before replacing any existing rule. The two original
     // names predate ownership markers and retain their existing reservation.
     // For new names, an unmarked file could be a user's own rule.
-    const changes = getBuiltinUiRuleFiles().flatMap(rule => {
+    const rules = getBuiltinUiRuleFiles();
+    recoverInterruptedRuleWrites(rulesDir, rules);
+    const changes = rules.flatMap(rule => {
       const publication = planBuiltinUiRuleWrite(rulesDir, rule);
       return publication ? [{rule, publication}] : [];
     });
@@ -206,6 +208,172 @@ function builtinRuleNameConflict(filename: string): BuiltinReadinessError {
   );
 }
 
+function publishNewRule(tmpPath: string, targetPath: string, rulesDir: string, rule: BuiltinRuleFile): boolean {
+  try {
+    fs.linkSync(tmpPath, targetPath);
+    return true;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
+    // An identical file installed by another worker is already up to date.
+    // All other collisions must be retried or reported, never overwritten.
+    if (planBuiltinUiRuleWrite(rulesDir, rule) === null) return false;
+    throw builtinRulesUnavailable(cause);
+  }
+}
+
+function recoveryPrefix(filename: string): string {
+  return 'agy-rule-recovery-' + filename + '-';
+}
+
+function recoveryRoot(rulesDir: string): string {
+  // Outside .gemini and the per-chat shared config/rules projection. No
+  // recovered user content participates in native rule or skill discovery.
+  return path.resolve(rulesDir, '..', '..', '..', '.agy-rule-recovery');
+}
+
+function assertPrivateRecoveryRoot(root: string): void {
+  const stat=fs.lstatSync(root);
+  if (!stat.isDirectory() || (process.platform !== 'win32' && (stat.mode & 0o077)!==0)) {
+    throw new Error('Unsafe built-in rule recovery directory');
+  }
+}
+
+function recoveryError(rulesDir: string, previous: string, rule: BuiltinRuleFile, cause?: unknown): BuiltinReadinessError {
+  return new BuiltinReadinessError(
+    'BUILTIN_RULES_UNAVAILABLE',
+    '内蔵ルール「' + rule.filename + '」の更新が競合しました。既存内容を「' +
+      path.relative(path.dirname(recoveryRoot(rulesDir)), previous) + '」に保管しています（プロファイル内）。管理者にルール配置を確認してもらい、同じチャットで再試行してください。',
+    {cause},
+  );
+}
+
+function cleanupRecovery(recoveryDir: string): void {
+  // Never recursively remove unexpected content in a recovery directory.
+  try { fs.rmSync(path.join(recoveryDir, 'original'), {force:true}); } catch { return; }
+  try { fs.rmSync(path.join(recoveryDir, 'retained'), {force:true}); } catch { return; }
+  try { fs.rmdirSync(recoveryDir); } catch { /* cleanup does not invalidate publication */ }
+}
+
+function processStartId(pid: number): string {
+  // Linux starttime distinguishes a reused PID from the interrupted worker.
+  // On other hosts or inaccessible procfs, use conservative PID liveness.
+  if (process.platform !== 'linux') return 'unknown';
+  try {
+    const stat=fs.readFileSync('/proc/' + pid + '/stat','utf8');
+    const start=stat.slice(stat.lastIndexOf(')')+1).trim().split(/\s+/)[19];
+    return /^\d+$/.test(start ?? '') ? start : 'unknown';
+  } catch { return 'unknown'; }
+}
+const processIdentity=processStartId(process.pid);
+
+function isRecoveryOwnerAlive(pid: number, expectedStart: string): boolean {
+  const actualStart=processStartId(pid);
+  if (expectedStart !== 'unknown' && actualStart !== 'unknown') return expectedStart===actualStart;
+  try { process.kill(pid, 0); return true; }
+  catch (cause) {
+    // EPERM and any uncertain result are treated as alive, not abandoned.
+    return (cause as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+function recoverInterruptedRuleWrites(rulesDir: string, rules: BuiltinRuleFile[]): void {
+  const root = recoveryRoot(rulesDir);
+  try { assertPrivateRecoveryRoot(root); }
+  catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw cause;
+  }
+  for (const entry of fs.readdirSync(root, {withFileTypes:true})) {
+    if (!entry.isDirectory()) continue;
+    const rule = rules.find(r => r.ownershipMarker && entry.name.startsWith(recoveryPrefix(r.filename)));
+    if (!rule) continue;
+    const [pidText, start] = entry.name.slice(recoveryPrefix(rule.filename).length).split('-');
+    const pid = Number(pidText);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff ||
+        (start !== 'unknown' && !/^\d+$/.test(start ?? ''))) continue;
+    const dir = path.join(root, entry.name);
+    const previous = path.join(dir, 'original');
+    // An active publisher owns its recovery path. A failed restoration
+    // marks it retained so subsequent sync reports it even in that process.
+    if (!fs.existsSync(path.join(dir,'retained')) && isRecoveryOwnerAlive(pid,start)) continue;
+    let moved: fs.Stats;
+    try { moved=fs.lstatSync(previous); }
+    catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw recoveryError(rulesDir, previous, rule, cause);
+      cleanupRecovery(dir); continue;
+    }
+    const target=path.join(rulesDir, rule.filename);
+    try {
+      // Recover the exact prior inode without clobbering a newer file.
+      fs.linkSync(previous,target);
+      cleanupRecovery(dir);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw recoveryError(rulesDir, previous, rule, cause);
+      try {
+        const current=fs.lstatSync(target);
+        if (current.dev===moved.dev && current.ino===moved.ino) {
+          cleanupRecovery(dir); // interrupted after a successful restoration
+          continue;
+        }
+        const old=fs.readFileSync(previous,'utf8');
+        if (rule.ownershipMarker && old.split(/\r?\n/).includes(rule.ownershipMarker) &&
+            fs.readFileSync(target,'utf8')===rule.markdown) {
+          cleanupRecovery(dir); // interrupted after publishing the same managed rule
+          continue;
+        }
+      } catch (readError) { throw recoveryError(rulesDir, previous, rule, readError); }
+      throw recoveryError(rulesDir, previous, rule, cause);
+    }
+  }
+}
+
+function replaceOwnedRule(tmpPath: string, targetPath: string, rulesDir: string, rule: BuiltinRuleFile): boolean {
+  // Node has no compare-and-replace or rename-exchange primitive. Moving the
+  // actual path to a unique recovery directory first lets us inspect exactly
+  // what would have been replaced, including a user's concurrent edit.
+  const root = recoveryRoot(rulesDir);
+  fs.mkdirSync(root,{ recursive:true, mode:0o700 });
+  assertPrivateRecoveryRoot(root);
+  const recoveryDir = fs.mkdtempSync(path.join(root, recoveryPrefix(rule.filename) + process.pid + '-' + processIdentity + '-'));
+  const previous = path.join(recoveryDir, 'original');
+  let keepRecovery = false;
+  try {
+    try {
+      fs.renameSync(targetPath, previous);
+      keepRecovery = true;
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') {
+        return publishNewRule(tmpPath, targetPath, rulesDir, rule);
+      }
+      throw cause;
+    }
+    try {
+      const moved = fs.readFileSync(previous, 'utf8');
+      if (!rule.ownershipMarker || !moved.split(/\r?\n/).includes(rule.ownershipMarker)) {
+        throw builtinRuleNameConflict(rule.filename);
+      }
+      const updated = publishNewRule(tmpPath, targetPath, rulesDir, rule);
+      keepRecovery = false; // only the confirmed old managed content is retired
+      return updated;
+    } catch (cause) {
+      // Restore the actual prior file, not the preflight snapshot. If an
+      // unrelated file has appeared again, preserve both and tell the user
+      // where recovery content remains rather than clobbering that file.
+      try {
+        fs.linkSync(previous, targetPath);
+        keepRecovery = false;
+      } catch (restoreCause) {
+        try { fs.writeFileSync(path.join(recoveryDir, 'retained'), '', {flag:'wx', mode:0o600}); }
+        catch { /* Still keep the original recovery file. */ }
+        throw recoveryError(rulesDir, previous, rule, restoreCause);
+      }
+      throw cause;
+    }
+  } finally {
+    if (!keepRecovery) cleanupRecovery(recoveryDir);
+  }
+}
+
 function writeBuiltinUiRule(rulesDir: string, rule: BuiltinRuleFile, planned: RulePublication): boolean {
   const targetPath = path.join(rulesDir, rule.filename);
   const tmpPath = path.join(
@@ -214,29 +382,15 @@ function writeBuiltinUiRule(rulesDir: string, rule: BuiltinRuleFile, planned: Ru
   );
   try {
     fs.writeFileSync(tmpPath, rule.markdown, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    // Revalidate owned existing files directly before replacing. An absent
-    // newly reserved path is always published with an atomic no-clobber link.
     const publication = planned === 'create' ? planned : planBuiltinUiRuleWrite(rulesDir, rule);
     if (publication === null) return false;
-    if (publication === 'create') {
-      try {
-        fs.linkSync(tmpPath, targetPath);
-        return true;
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
-        // If another worker installed this same rule, no update is needed.
-        // Otherwise classify the collision, but never replace it here.
-        if (planBuiltinUiRuleWrite(rulesDir, rule) === null) return false;
-        throw builtinRulesUnavailable(cause);
-      }
-    }
+    if (publication === 'create') return publishNewRule(tmpPath, targetPath, rulesDir, rule);
+    if (rule.ownershipMarker) return replaceOwnedRule(tmpPath, targetPath, rulesDir, rule);
+    // The original two reserved names keep their legacy replacement behavior.
     fs.renameSync(tmpPath, targetPath);
     return true;
   } finally {
-    try {
-      fs.rmSync(tmpPath, { force: true });
-    } catch {
-      // Ignore cleanup failures; the rule itself was published atomically.
-    }
+    try { fs.rmSync(tmpPath, { force: true }); }
+    catch { /* Ignore cleanup failures; the rule was published atomically. */ }
   }
 }

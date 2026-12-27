@@ -314,6 +314,115 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     }
   });
 
+  it('preserves the actual file when an owned rule is replaced concurrently during update', () => {
+    const tmpDir=fs.mkdtempSync(path.join(os.tmpdir(),'agy-rule-update-race-'));
+    const expected=getBuiltinUiRuleFiles().find(r=>r.filename===BUILTIN_ANSWER_STYLE_RULE_FILENAME)!;
+    const target=path.join(tmpDir,BUILTIN_ANSWER_STYLE_RULE_REL_PATH);
+    const originalRename=fs.renameSync.bind(fs);
+    const recoveryRoot=path.join(tmpDir,'.agy-rule-recovery');
+    const originalUser='---\ntrigger: always_on\n---\nReplaced by user\n';
+    const newerUser='---\ntrigger: always_on\n---\nSecond user edit\n';
+    const spy=vi.spyOn(fs,'renameSync');
+    try{
+      syncBuiltinUiRulesToProfile(tmpDir);
+      fs.appendFileSync(target,'\nstale owned guide');
+      spy.mockImplementationOnce((source,dest)=>{
+        expect(String(source)).toBe(target);
+        fs.writeFileSync(source,originalUser);
+        originalRename(source,dest);
+      });
+      expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow(BUILTIN_ANSWER_STYLE_RULE_FILENAME);
+      expect(fs.readFileSync(target,'utf8')).toBe(originalUser);
+      expect(fs.readdirSync(recoveryRoot)).toEqual([]);
+
+      // A second user edit claims the name before restoration. Keep both
+      // versions: never overwrite that newer file or lose the one just moved.
+      fs.writeFileSync(target,expected.markdown+'\nstale owned guide');
+      spy.mockImplementationOnce((source,dest)=>{
+        expect(String(source)).toBe(target);
+        fs.writeFileSync(source,originalUser);
+        originalRename(source,dest);
+        fs.writeFileSync(source,newerUser,{flag:'wx'});
+      });
+      expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow('保管しています');
+      expect(fs.readFileSync(target,'utf8')).toBe(newerUser);
+      const recoveries=fs.readdirSync(recoveryRoot);
+      expect(recoveries).toHaveLength(1);
+      expect(fs.readFileSync(path.join(recoveryRoot,recoveries[0],'original'),'utf8')).toBe(originalUser);
+      expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow('保管しています');
+      expect(fs.readFileSync(target,'utf8')).toBe(newerUser);
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(tmpDir,{recursive:true,force:true});
+    }
+  });
+
+  it('recovers an interrupted update and converges with a concurrent identical managed update', () => {
+    const tmpDir=fs.mkdtempSync(path.join(os.tmpdir(),'agy-rule-recovery-'));
+    const expected=getBuiltinUiRuleFiles().find(r=>r.filename===BUILTIN_ANSWER_STYLE_RULE_FILENAME)!;
+    const target=path.join(tmpDir,BUILTIN_ANSWER_STYLE_RULE_REL_PATH);
+    const originalLink=fs.linkSync.bind(fs);
+    const root=path.dirname(target);
+    const recoveryRoot=path.join(tmpDir,'.agy-rule-recovery');
+    const spy=vi.spyOn(fs,'linkSync');
+    try{
+      syncBuiltinUiRulesToProfile(tmpDir);
+      fs.appendFileSync(target,'\nstale version');
+      spy.mockImplementationOnce((source,dest)=>{
+        expect(String(dest)).toBe(target);
+        fs.writeFileSync(dest,expected.markdown,{flag:'wx'});
+        originalLink(source,dest);
+      });
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false);
+      expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+      expect(fs.readdirSync(recoveryRoot)).toEqual([]);
+      if(process.platform!=='win32') expect(fs.statSync(recoveryRoot).mode&0o777).toBe(0o700);
+      expect(fs.readdirSync(root).sort()).toEqual(getBuiltinUiRuleFiles().map(r=>r.filename).sort());
+
+      // A prior process was interrupted after moving a user's replacement.
+      // The recovery must restore the unknown content, not generate over it.
+      const deadDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      const previous=path.join(deadDir,'original');
+      const prior='---\ntrigger: always_on\n---\nInterrupted user content\n';
+      fs.unlinkSync(target);
+      fs.writeFileSync(previous,prior);
+      expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow(expected.filename);
+      expect(fs.readFileSync(target,'utf8')).toBe(prior);
+      expect(fs.existsSync(deadDir)).toBe(false);
+
+      // A crash after publishing an identical managed rule leaves only
+      // an obsolete owned recovery file. It is safe to remove on retry.
+      fs.writeFileSync(target,expected.markdown);
+      const ownedDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      fs.writeFileSync(path.join(ownedDir,'original'),expected.markdown+'\nstale version');
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false);
+      expect(fs.existsSync(ownedDir)).toBe(false);
+
+      if(process.platform==='linux') {
+        const stat=fs.readFileSync('/proc/'+process.pid+'/stat','utf8');
+        const start=stat.slice(stat.lastIndexOf(')')+1).trim().split(/\s+/)[19];
+        // A live worker (including the same host PID) keeps its moved file.
+        const liveDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-'+process.pid+'-'+start+'-'));
+        fs.writeFileSync(path.join(liveDir,'original'),expected.markdown+'\nstale version');
+        fs.unlinkSync(target);
+        expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(true);
+        expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+        expect(fs.existsSync(liveDir)).toBe(true);
+        fs.rmSync(liveDir,{recursive:true,force:true});
+        // Same PID, different start time: actually an interrupted old worker.
+        const reusedDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-'+process.pid+'-0-'));
+        fs.writeFileSync(path.join(reusedDir,'original'),prior);
+        fs.unlinkSync(target);
+        expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow(expected.filename);
+        expect(fs.readFileSync(target,'utf8')).toBe(prior);
+        expect(fs.existsSync(reusedDir)).toBe(false);
+      }
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(tmpDir,{recursive:true,force:true});
+    }
+  });
+
   it('ensureUserDirs automatically installs built-in UI rule in new user profiles', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-user-env-rules-'));
     try {
