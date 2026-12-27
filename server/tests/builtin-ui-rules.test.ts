@@ -17,11 +17,12 @@ import {
   buildBuiltinAnswerStyleMarkdown,
   buildBuiltinUiExamplesMarkdown,
   getBuiltinUiRuleFiles,
+  checkBuiltinUiRuleBudget,
   syncBuiltinUiRulesToProfile,
 } from '../src/rich/builtin-ui-rules.js';
 import { props as COMPONENT_PROPS } from '../../shared/component-props.js';
 import { COMPONENT_EXAMPLES, COMPONENT_GUIDE } from '../src/rich/intelligent-ui-components.js';
-import { buildUiPracticeMarkdown, buildUiPracticeExamplesMarkdown, UI_PRACTICE_EXAMPLES } from '../src/rich/intelligent-ui-practice.js';
+import { buildUiPracticeMarkdown, UI_PRACTICE_EXAMPLES } from '../src/rich/intelligent-ui-practice.js';
 import { readComponent, groupInline } from '../../shared/component-tags.js';
 import { splitMarkdownWithDeclarativeUi } from '../../shared/rich-declarative-parser.js';
 import { nativeProgramBudget } from '../../web/src/components/openui/nativeProgramBudget';
@@ -29,15 +30,28 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { cardPresentation } from '../../web/src/v87/card-style.mjs';
 import { ensureUserDirs } from '../src/files/workspace.js';
 
+import { lookupUiSpec, UI_SPEC_RESULT_BYTES } from '../src/rich/ui-spec-lookup.js';
+import { INTELLIGENT_UI_GUIDELINE } from '../src/rich/intelligent-ui-guideline.js';
+
+function spec(key: string) {
+  const {text, isError} = lookupUiSpec(key);
+  expect(isError, key).toBeUndefined();
+  expect(Buffer.byteLength(text), key).toBeLessThanOrEqual(UI_SPEC_RESULT_BYTES);
+  return JSON.parse(text);
+}
+
 describe('Built-in Global Rules for Declarative Interactive UI', () => {
-  it('has trigger: always_on frontmatter and covers all v87 components from shared/component-props.js', () => {
+  it('has an on-demand catalog covering all v87 components from shared/component-props.js', () => {
     const md = buildBuiltinUiComponentRulesMarkdown();
-    expect(md).toMatch(/^---\r?\ntrigger:\s*always_on\r?\n/);
+    expect(md).toContain('trigger: model_decision');
 
     const componentNames = Object.keys(COMPONENT_PROPS);
     expect(componentNames.length).toBeGreaterThanOrEqual(70);
     for (const componentName of componentNames) {
-      expect(md, `Built-in UI rules must document component "${componentName}"`).toContain(`(${componentName})`);
+      const detail = spec(componentName);
+      expect(detail).toMatchObject({name:componentName, fields:COMPONENT_GUIDE[componentName as keyof typeof COMPONENT_GUIDE][1]});
+      expect(spec(detail.tag)).toEqual(detail);
+      expect(md).toContain(detail.tag);
     }
 
     // Must not reference deprecated MCP-based Rich UI tools, legacy <ui:*> tags, or agy-rich:// URLs
@@ -55,8 +69,8 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       const headers = fields.split('; ').flatMap(field => field.split(':', 1)[0].split('/').map(key => key.replace(/!$/, '')));
       expect(headers.sort(), name).toEqual(COMPONENT_PROPS[name].split(' ').sort());
     }
-    for (const [label, example] of COMPONENT_EXAMPLES) {
-      expect(md).toContain(example);
+    for (const [i, [label, example]] of COMPONENT_EXAMPLES.entries()) {
+      expect(spec('syntax-' + (i + 1))).toMatchObject({title:label, markup:example});
       const parts = splitMarkdownWithDeclarativeUi(example);
       const programs = parts.filter(part => part.kind === 'component');
       expect(programs.length, label).toBeGreaterThan(0);
@@ -66,7 +80,7 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     }
     // The Antigravity per-file UTF-8 limit is 24,000 bytes after includes.
     for (const { filename, markdown } of getBuiltinUiRuleFiles()) {
-      expect(markdown, filename).toMatch(/^---\r?\ntrigger:\s*always_on\r?\n/);
+      expect(markdown, filename).toMatch(/^---\r?\ntrigger:\s*(always_on|model_decision)\r?\n/);
       expect(Buffer.byteLength(markdown, 'utf8'), filename).toBeLessThanOrEqual(24000);
     }
     expect(md).not.toContain('Intelligent UI デザイン・回答生成ガイドライン');
@@ -81,12 +95,11 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     expect(base.split('## UI の使い分け')).toHaveLength(2);
     expect(contract).not.toContain('## UI の使い分け');
     expect(base).toContain(BUILTIN_UI_EXAMPLES_RULE_FILENAME);
-    expect(examples).toContain(buildUiPracticeExamplesMarkdown());
+    expect(examples).toContain('ui_component_spec');
+    expect(spec('examples').length).toBe(COMPONENT_EXAMPLES.length + UI_PRACTICE_EXAMPLES.length);
     expect(UI_PRACTICE_EXAMPLES).toHaveLength(10);
-    for (const [title, description, example] of UI_PRACTICE_EXAMPLES) {
-      expect(examples).toContain(title);
-      expect(examples).toContain(description);
-      expect(examples).toContain(example);
+    for (const [i, [title, description, example]] of UI_PRACTICE_EXAMPLES.entries()) {
+      expect(spec('design-' + (i+1))).toMatchObject({title,description,markup:example});
       expect(base).not.toContain(example);
       expect(contract).not.toContain(example);
       const parsed = splitMarkdownWithDeclarativeUi(example);
@@ -114,13 +127,25 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     expect(new Set(getBuiltinUiRuleFiles().map(r=>r.filename)).size).toBe(4);
   });
 
+  it('bounds all rule files together even when both on-demand references are selected', () => {
+    const files = getBuiltinUiRuleFiles();
+    const bytes = files.reduce((n, f) => n + Buffer.byteLength(f.filename + '\n' + f.markdown), 0);
+    expect(bytes).toBeLessThanOrEqual(16000);
+    const make = (body: string) => ({filename:'r.md', markdown:'---\ntrigger: always_on\n---\n' + body});
+    expect(() => checkBuiltinUiRuleBudget([make('あ'.repeat(8000))])).toThrow(/single-file/);
+    expect(() => checkBuiltinUiRuleBudget([make('a'.repeat(8000)), make('b'.repeat(8000))])).toThrow(/16,000/);
+    expect(() => checkBuiltinUiRuleBudget([make('see @[more](x.md)')])).toThrow(/include/);
+    expect(() => checkBuiltinUiRuleBudget([{filename:'x.md',markdown:'---\ntrigger: model_decision\n---\n'}])).toThrow(/activation/);
+    expect(spec('catalog').length).toBe(Object.keys(COMPONENT_PROPS).length);
+    for (const key of ['unknown', '../settings', 'constructor', '__proto__']) expect(lookupUiSpec(key).isError).toBe(true);
+  });
+
   it('installs the exact replacement design guideline once, without legacy guidance', () => {
     const md = buildBuiltinUiRulesMarkdown();
-    const frontmatter = '---\ntrigger: always_on\n---\n\n';
-    const boundary = '\n\n## Tool-call descriptions\n';
-    const guideline = md.slice(frontmatter.length, md.indexOf(boundary));
-    expect(guideline.startsWith('Intelligent UI デザイン・回答生成ガイドライン\n')).toBe(true);
-    expect(md.split('Intelligent UI デザイン・回答生成ガイドライン')).toHaveLength(2);
+    const index = spec('guide') as Array<{key:string}>;
+    expect(index).toHaveLength(11); // introduction and ten complete chapters
+    const guideline = index.map(row => spec(row.key).body).join('\n\n');
+    expect(guideline).toBe(INTELLIGENT_UI_GUIDELINE);
     // Fingerprint of the supplied text (UTF-8/LF, no trailing newline).
     expect(createHash('sha256').update(guideline).digest('hex'))
       .toBe('f85fd48b41846fea01337776a13a5d5b61a068d9bf9ba5c483c3a234c0cc8310');

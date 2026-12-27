@@ -19,13 +19,13 @@ const wrap = 'bool または nowrap|wrap|wrap-reverse';
 const numericSize = 'xs|sm|md|lg|xl';
 
 export const COMPONENT_GUIDE = {
-  Badge: ['短い状態・分類（本文の代わりにしない）', 'text!:文字（本文可）; color:意味色またはCSS色（secondary）; icon:Lucide名; size:sm|md|lg（sm）; variant:soft|solid|outline（soft）; pill:bool（true）; weight:normal|medium|semibold|bold（medium）; padding:4px単位の数値/CSS長さの1〜4辺; maxWidth:長さ（狭い場合は省略）'],
+  Badge: ['短い状態・分類（本文の代わりにしない）', 'text!:文字（本文可）; color:secondary|success|warning|danger|info|discovery、neutralはsecondaryの別名、または対応CSS色（既定secondary）; icon:Lucide名; size:sm|md|lg（sm）; variant:soft|solid|outline（soft）; pill:bool（true）; weight:normal|medium|semibold|bold（medium）; padding:4px単位の数値/CSS長さの1〜4辺; maxWidth:数値pxまたはpx/pt/rem/%（狭い場合は省略）'],
   Blockquote: ['引用。出典名を別に付けるなら Quote', 'children!:引用文または本文の子要素'],
   Bold: ['文中の太字。通常の文章では Markdown 強調を優先', 'children!:短い文字または文中子要素'],
   Box: ['寸法や背景が必要なコンテナ。見た目を付けない整列なら Row/Col', 'children:部品列; direction:col|row（col）; gap/padding:4px単位の数値/CSS長さ（gap 1〜2値、padding 1〜4辺）; background:色; radius:none|xs|sm|md|lg|xl|full または長さ; border:bool またはCSSの枠指定; width/height:長さまたはauto; flex:非負数; align:' + rowAlign + '; justify:' + justify + '; wrap:' + wrap + '; options:{"minWidth":長さ,"maxWidth":長さ,"minHeight":長さ,"maxHeight":長さ,"aspectRatio":正数または"16/9","clip":bool,"scrollable":bool}（必要なキーだけ）'],
   Button: ['明示的な操作。表示切替は SegmentedControl、単なる状態は Badge', 'label!:文字（本文可）; action:操作式。指定しない場合はラベルの送信確認; variant:solid|outline|soft|ghost（solid）; color:primary|secondary|success|warning|danger|info|discovery（primary）; size:' + numericSize + '（lg）; icon:Lucide名; disabled/loading/block:bool（false、loading中は操作不可）; pill:bool（true）'],
   Caption: ['補助情報・単位・出典。主要結論は入れない', 'text!:文字（本文可）; ' + textStyle + '（既定色 secondary）'],
-  Card: ['一つの比較候補や独立した操作群。各段落を囲わない', 'children!:部品列; variant:soft（枠なし）|outline（枠付き、既定も通常枠）。互換別名はoutlineと同じ表示なので使わない; gap/padding:4px単位の数値/CSS長さ（gap 1〜2値、padding 1〜4辺。paddingはsoft 12px、通常16px）; options:{"size":"sm|md|lg|full","width":長さまたは"auto","height":長さまたは"auto","background":色,"shadow":bool,"theme":"light|dark","justify":"' + justify + '","disableAutoSpacing":bool}（必要なキーだけ）'],
+  Card: ['一つの比較候補や独立した操作群。各段落を囲わない', 'children!:部品列; variant:soft（枠なし）|outline（枠付き、既定も通常枠）。互換別名はoutlineと同じ表示なので使わない; gap/padding:4px単位の数値またはpx/rem/%（gap 1〜2値、padding 1〜4辺。paddingはsoft 12px、通常16px）; options:{"size":"sm|md|lg|full","width":数値px/px/rem/%または"auto","height":数値px/px/rem/%または"auto","background":色,"shadow":bool,"theme":"light|dark","justify":"' + justify + '","disableAutoSpacing":bool}（必要なキーだけ）'],
   Carousel: ['視覚資料や複数の暗記カードを順に見る。比較軸が揃うなら Table', 'children!:CarouselItem の列、または Flashcard だけの列; itemWidth:通常項目の幅px（240、80〜640）; gap:4px単位の数値またはCSS長さ（通常数値は3→12px、CarouselItem使用時は8px。暗記カード専用デッキでは省略）'],
   CarouselItem: ['Carousel の画像・カード1件; 幅は自然に収める', 'children!:内容; width:長さ; snapAlign:' + align + '（start）; variant:none|surface（none）'],
   Celebration: ['同じUI内での達成時だけ。見出しなどの装飾に使わない', 'when!:bool。false から true に変化した時だけ演出'],
@@ -115,12 +115,14 @@ export const COMPONENT_EXAMPLES = [
   ['ローカルのカウントダウン', '<col><define name="$left" value="60" /><timer :seconds="$left" label="残り時間" /></col>'],
 ] as const;
 
-export function componentGuideMarkdown(): string[] {
-  return Object.keys(COMPONENT_PROPS).sort((a, b) => a.localeCompare(b)).map((name) => {
-    const tag = name.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
-    const entry = (COMPONENT_GUIDE as Partial<Record<string, GuideEntry>>)[name];
-    if (!entry) throw new Error(`Missing Intelligent UI component guide: ${name}`);
-    const [purpose, fields] = entry;
-    return '- ' + '\x60<' + tag + '>\x60 (' + name + ') — ' + purpose + '。' + fields;
-  });
+export function componentTag(name: string): string {
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 }
+
+// Derive both the MCP lookup and the complete reference from the parser's allowlist.
+export const componentEntries = Object.keys(COMPONENT_PROPS).sort().map(name => {
+  const entry = (COMPONENT_GUIDE as Partial<Record<string, GuideEntry>>)[name];
+  if (!entry) throw new Error(`Missing Intelligent UI component guide: ${name}`);
+  const [purpose, fields] = entry;
+  return { name, tag: componentTag(name), purpose, fields };
+});

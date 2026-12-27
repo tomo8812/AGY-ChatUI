@@ -1,11 +1,10 @@
 import { BuiltinReadinessError } from '../acp/builtin-readiness.js';
-import { INTELLIGENT_UI_GUIDELINE } from './intelligent-ui-guideline.js';
-import { buildUiPracticeMarkdown, buildUiPracticeExamplesMarkdown } from './intelligent-ui-practice.js';
+import { buildUiPracticeMarkdown } from './intelligent-ui-practice.js';
 import { BASIC_ANSWER_STYLE } from './basic-answer-style.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { COMPONENT_EXAMPLES, componentGuideMarkdown } from './intelligent-ui-components.js';
+import { componentEntries } from './intelligent-ui-components.js';
 
 export const BUILTIN_UI_RULE_FILENAME = 'agy-chatui-ui.md';
 export const BUILTIN_UI_COMPONENT_RULE_FILENAME = 'agy-chatui-ui-component-contract.md';
@@ -21,7 +20,6 @@ type BuiltinRuleFile = { filename: string; markdown: string; ownershipMarker?: s
 type RulePublication = 'create' | 'replace';
 
 let cachedRulesMarkdown: string | null = null;
-let cachedComponentRulesMarkdown: string | null = null;
 
 /**
  * Generates the built-in Antigravity Global Rule (`trigger: always_on`) for
@@ -38,7 +36,7 @@ export function buildBuiltinUiRulesMarkdown(): string {
     'trigger: always_on',
     '---',
     '',
-    INTELLIGENT_UI_GUIDELINE,
+    '回答はMarkdownに直接書く。UIで理解・比較・操作が楽になるときだけ部品を使う。',
     '',
     '## Tool-call descriptions',
     '- When a tool schema defines `toolSummary`, write its value in the user’s language. Briefly describe what the tool will do.',
@@ -69,7 +67,7 @@ export function buildBuiltinUiRulesMarkdown(): string {
     '- Rules は Form 内だけで使う JSON オブジェクト。required/email/url/numeric は bool、min/max は数値、minLength/maxLength は非負整数。pattern は短い固定文字/文字クラス中心の限定正規表現だけ。Checkbox/選択/日付は基本的に required を使う。',
     '- Form 内の送信は検証を通る必要がある。チャットには @ToAssistant の第1引数で作った本文だけが送られる。フォームの全入力や context が自動で送られるとはみなさない。',
     '- Options は ["A","B"] または [{"value":"a","label":"表示A"}] の JSON 配列。value は重複させない。切り替える表示も同じ状態を参照させる。',
-    '- 各部品の必須属性・型・子要素・例は、別の内蔵ルール ' + BUILTIN_UI_COMPONENT_RULE_FILENAME + ' を参照する。',
+    '- 各部品の必須属性（!）、値域・単位・既定値・子要素は推測せず、必要な部品だけ内蔵MCP ui_component_spec に名前（例: grid）を渡して確認する。catalog は部品名一覧、examples は例の索引。照会は描画・送信・保存を行わない。取得できない場合は確認済みの書き方だけを使い、不確かなUIはMarkdownにする。部品名索引: ' + BUILTIN_UI_COMPONENT_RULE_FILENAME + '。',
     '',
     buildUiPracticeMarkdown(),
     '',
@@ -81,30 +79,17 @@ export function buildBuiltinUiRulesMarkdown(): string {
 }
 
 /**
- * Antigravity truncates a single rule over 24,000 UTF-8 bytes. Keeping the
- * design guide, examples and component contract in separate always-on files
- * avoids truncating either a design instruction or an executable example.
+ * Detailed references use native model_decision discovery, not always_on.
+ * Preserve their historical paths so existing profiles update in place.
  * See https://antigravity.google/docs/rules/.
  */
 export function buildBuiltinUiComponentRulesMarkdown(): string {
-  if (cachedComponentRulesMarkdown !== null) return cachedComponentRulesMarkdown;
-  const catalogLines = componentGuideMarkdown();
-  const componentCount = catalogLines.length;
-  cachedComponentRulesMarkdown = [
-    '---',
-    'trigger: always_on',
-    'description: "AGY-ChatUI declarative component contract: use this when writing a component tag, its attributes, children, data, or actions."',
-    '---',
-    '',
-    `## 利用可能なコンポーネント一覧（全 ${componentCount} 種）`,
-    ...catalogLines,
-    '',
-    '## 部品の入力例',
-    '- 以下は構文と用途の例。回答ではラベルやデータを質問に合わせ、仮のID・座標・数値を実データとして使わない。',
-    ...COMPONENT_EXAMPLES.map(([label, body]) => ['- ' + label, '```text', body, '```'].join('\n')),
-    '',
+  return [
+    '---', 'trigger: model_decision',
+    'description: "AGY answer component tag index and lookup instructions."',
+    '---', '', '利用できるタグ: ' + componentEntries.map(c => c.tag).join(', '), '',
+    'ui_component_spec の key にタグ名を渡すと、用途、属性、型、選択肢、制約を取得できる。', '',
   ].join('\n');
-  return cachedComponentRulesMarkdown;
 }
 
 export function buildBuiltinAnswerStyleMarkdown(): string {
@@ -117,14 +102,30 @@ export function buildBuiltinAnswerStyleMarkdown(): string {
 
 export function buildBuiltinUiExamplesMarkdown(): string {
   return [
-    '---', 'trigger: always_on', '---', '',
-    managedRuleMarker(BUILTIN_UI_EXAMPLES_RULE_FILENAME), '',
-    buildUiPracticeExamplesMarkdown(), '',
+    '---', 'trigger: model_decision', 'description: "AGY design guidance and usage example lookup."',
+    '---', '', managedRuleMarker(BUILTIN_UI_EXAMPLES_RULE_FILENAME), '',
+    'ui_component_spec の key に guide（設計指針）または examples（構文・用途例）を指定し、索引から必要なキーを1件ずつ読む。', '',
   ].join('\n');
 }
 
+// Conservative product budgets in UTF-8 bytes, not a model-token measurement.
+// Count all four files in full even if their discovery mode changes.
+export function checkBuiltinUiRuleBudget(rules: readonly BuiltinRuleFile[]): void {
+  let totalBytes = 0;
+  for (const {filename, markdown} of rules) {
+    const front = /^---\ntrigger: (always_on|model_decision)\n(?:description: "[^"\n]+"\n)?---\n/.exec(markdown);
+    if (!front || (front[1] === 'model_decision' && !front[0].includes('description: ')))
+      throw new Error('Invalid built-in rule activation: ' + filename);
+    // Built-ins are self-contained: a native include would invalidate byte accounting.
+    if (/@\[/.test(markdown) || Buffer.byteLength(markdown) > 24000)
+      throw new Error('Built-in rule exceeds the single-file budget or contains an include: ' + filename);
+    totalBytes += Buffer.byteLength(filename + '\n' + markdown);
+  }
+  if (totalBytes > 16000) throw new Error('Built-in rules exceed the 16,000-byte product budget.');
+}
+
 export function getBuiltinUiRuleFiles(): BuiltinRuleFile[] {
-  return [
+  const rules = [
     {filename: BUILTIN_UI_RULE_FILENAME, markdown: buildBuiltinUiRulesMarkdown()},
     {filename: BUILTIN_UI_COMPONENT_RULE_FILENAME, markdown: buildBuiltinUiComponentRulesMarkdown()},
     {filename: BUILTIN_ANSWER_STYLE_RULE_FILENAME, markdown: buildBuiltinAnswerStyleMarkdown(),
@@ -132,6 +133,8 @@ export function getBuiltinUiRuleFiles(): BuiltinRuleFile[] {
     {filename: BUILTIN_UI_EXAMPLES_RULE_FILENAME, markdown: buildBuiltinUiExamplesMarkdown(),
       ownershipMarker: managedRuleMarker(BUILTIN_UI_EXAMPLES_RULE_FILENAME)},
   ];
+  checkBuiltinUiRuleBudget(rules);
+  return rules;
 }
 
 /**

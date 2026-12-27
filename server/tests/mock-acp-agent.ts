@@ -808,7 +808,12 @@ function runAcpServer(): void {
         }));
         try {
           const { tools } = await mcp.listTools();
-          if (tools.length !== 16) throw new Error(`Expected 16 built-in tools, got ${tools.length}`);
+          if (tools.length !== 17) throw new Error(`Expected 17 built-in tools, got ${tools.length}`);
+          // Exercise lookup through the same server received in the ACP session.
+          const reference = await mcp.callTool({name:'ui_component_spec', arguments:{key:'map-marker'}});
+          const content = reference.content as Array<{type:string; text?:string}>;
+          if (reference.isError || JSON.parse(content[0]?.text ?? '{}').tag !== 'map-marker')
+            throw new Error('Answer markup reference not reachable from the bound session');
           const toolCallId = randomUUID();
           const name = 'mcp(agy_artifact/artifact_create)';
           await sendUpdate({

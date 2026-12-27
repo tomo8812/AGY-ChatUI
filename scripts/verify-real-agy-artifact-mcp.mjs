@@ -24,7 +24,7 @@ const csrf = AGY_REAL_TEST_COOKIE.split(';').map(cookie => cookie.trim())
 assert(csrf, 'The session cookie header must include agy_chat_csrf.');
 const chatPath = `/api/chats/${encodeURIComponent(AGY_REAL_TEST_CHAT_ID)}`;
 const tools = [
-  'artifact_list', 'artifact_capabilities', 'artifact_create', 'artifact_get_structure', 'artifact_read_range',
+  'ui_component_spec', 'artifact_list', 'artifact_capabilities', 'artifact_create', 'artifact_get_structure', 'artifact_read_range',
   'artifact_edit', 'artifact_batch_edit', 'artifact_render', 'artifact_verify', 'artifact_export', 'artifact_history',
   'artifact_restore', 'artifact_restore_bundle', 'edit_request_list', 'edit_request_get', 'edit_request_mark_applied',
 ];
@@ -117,38 +117,42 @@ const builtinInfo = await api(`/api/mcp/builtin-artifact?scope=chat&id=${encodeU
 assert.equal(builtinInfo.effective?.enabled, true, 'Built-in artifact MCP server must be enabled for the test chat.');
 const serverExposedTools = [...new Set((builtinInfo.tools ?? []).map((t) => String(t.name)))].sort();
 const normalizedExpected = [...tools].sort();
-assert.equal(normalizedExpected.length, 16);
+assert.equal(normalizedExpected.length, 17);
 assert.deepEqual(
   serverExposedTools,
   normalizedExpected,
-  'Live server /api/mcp/builtin-artifact tool list must match the exact 16-tool contract with no extra or deprecated tools.'
+  'Live server /api/mcp/builtin-artifact tool list must match the exact 17-tool contract with no extra or deprecated tools.'
 );
-report('server-side verified exact 16-tool built-in MCP registration (zero deprecated/extra tools)');
+report('server-side verified exact 17-tool built-in MCP registration (zero deprecated/extra tools)');
 
 const nonce = crypto.randomUUID();
 const plain = `PLAIN-${nonce}`;
 const deprecatedTools = ['rich_capabilities', 'rich_validate', 'rich_create', 'rich_get', 'rich_save_as_artifact', 'rich_update'];
 const { output, state } = await waitForRun(await send([
   'Enumerate the exact names of all tools currently exposed by the built-in artifact MCP server as a JSON array on a single line prefixed with AVAILABLE_TOOLS= (e.g. AVAILABLE_TOOLS=["artifact_list",...]).',
-  'Call artifact_list.',
+  'Call artifact_list and ui_component_spec with key grid.',
   `In your final response include this ordinary text line: ${plain}`,
 ].join('\n')));
 assertToolCall(output, 'artifact_list');
+const referenceOutput = assertToolCall(output, 'ui_component_spec').rawOutput;
+const referenceContent = Array.isArray(referenceOutput) ? referenceOutput : referenceOutput?.content;
+const grid = JSON.parse(referenceContent?.find(x => x.type === 'text')?.text ?? 'null');
+assert(grid?.tag === 'grid' && grid.fields.includes('columns:'), 'Real ACP must return the Grid authoring contract.');
 const inventoryMatch = /AVAILABLE_TOOLS\s*=\s*(\[[^\]]*\])/.exec(output.contentText);
-assert(inventoryMatch, 'The agent must output AVAILABLE_TOOLS=[...] JSON array so exact 16-tool set membership is proven.');
+assert(inventoryMatch, 'The agent must output AVAILABLE_TOOLS=[...] JSON array so exact 17-tool set membership is proven.');
 const reported = JSON.parse(inventoryMatch[1]);
 assert(Array.isArray(reported), 'AVAILABLE_TOOLS must be a JSON array.');
 const normalizedReported = [...new Set(reported.map((t) => String(t).replace(/^[^/]+\//, '')))].sort();
 assert.deepEqual(
   normalizedReported,
   normalizedExpected,
-  'Built-in MCP tool inventory reported by agent must match the exact 16-tool contract with no extra or deprecated tools.'
+  'Built-in MCP tool inventory reported by agent must match the exact 17-tool contract with no extra or deprecated tools.'
 );
 for (const retired of deprecatedTools) {
   assert(!serverExposedTools.includes(retired) && !normalizedReported.includes(retired), `Deprecated tool ${retired} must not be exposed.`);
 }
 assert(output.contentText.includes(plain), 'Ordinary reply text is missing.');
-report('agent-reported exact inventory of all 16 built-in artifact & edit-request tool names');
+report('agent-reported exact inventory of all 17 built-in tool names');
 
 // 2. Real target-pinned edit -> save -> edit_request_mark_applied -> persisted content verification (PIN-05 / MCP-15 / B05)
 const mdTargetOriginal = ['# Real AGY Target Edit', '', `TARGET_BEFORE_${nonce}`, 'Keep this line unchanged.'].join('\n');
