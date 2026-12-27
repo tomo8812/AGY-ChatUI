@@ -1,6 +1,6 @@
 # AGY ChatUI Artifact Platform・対象指定編集・宣言型インタラクティブ UI アーキテクチャ仕様書
 
-本書は、`tomo8812/AGY-ChatUI` における統合 Artifact 管理・対象指定型 AI 編集依頼・宣言型インタラクティブ UI 基盤・内蔵 Artifact MCP サーバー（16 ツール）の最終アーキテクチャを定義する。
+本書は、`tomo8812/AGY-ChatUI` における統合 Artifact 管理・対象指定型 AI 編集依頼・宣言型インタラクティブ UI 基盤・内蔵 Artifact MCP サーバー（17 ツール）の最終アーキテクチャを定義する。
 
 ---
 
@@ -32,7 +32,7 @@ Browser (React + Vite, React.lazy コード分割)
 Server (Node.js / Fastify + WebSocket SyncHub + SQLite WAL/FULL)
  ├─ Profile Init / Env Isolation ──▶ Builtin Global Rules (.gemini/config/rules/agy-chatui-ui.md, always_on)
  ├─ REST Routes (file-routes, project-routes, edit-request-routes)
- ├─ BuiltinArtifactMcpServer (127.0.0.1 Streamable HTTP, Bearer + Origin 403, 16 tools)
+ ├─ BuiltinArtifactMcpServer (127.0.0.1 Streamable HTTP, Bearer + Origin 403, 16 operations + 1 static UI reference)
  │      ▼ すべての永続化・ファイル操作・同期イベントはゲートウェイへ一本化
  ├─ ArtifactService (唯一の Artifact 永続化・版管理・同期ゲートウェイ)
  │   ├─ FormatAdapterRegistry (14 形式アダプター、アダプター間相互依存 0)
@@ -111,7 +111,7 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ## 6. ネイティブ宣言型インタラクティブ UI 基盤
 
-- **内蔵 Global Rules によるモデル仕様提供 (`server/src/rich/builtin-ui-rules.ts`, `server/src/rich/rich-mcp-contract.ts`)**: `shared/rich-schema.ts`・`rich-mcp-contract.ts`・`rich-validator.ts` を単一情報源（SSOT）として `.gemini/config/rules/agy-chatui-ui.md`（YAML frontmatter `trigger: always_on`）を生成し、プロファイル初期化・起動時同期・隔離環境起動時にユーザープロファイルへ原子配置する（ユーザー自身の Rules には一切干渉しない）。プロンプト注入・ターン追加メッセージ・UI 生成専用 MCP ツールは使用せず、利用判断とコンテキスト管理を Antigravity に委任する。
+- **回答用UI仕様の提供**: 設計方針・使い方・コツ・実例はネイティブルールに置く。現行タグの属性定義は同じACP内蔵サーバーの読み取り専用 `ui_component_spec` の実ツール宣言に全件含め、必要時は正本から1件だけ読み直せる。成果物13・編集依頼3の操作経路は不変。回答内UIを生成・描画するMCPではない。[配布契約とサイズ制約](intelligent-ui-answer-evaluation.md)を参照。
 - **宣言構文・ストリーミング解析 (`shared/rich-declarative-parser.ts`, `web/src/components/MarkdownContent.tsx`, `web/src/components/shared-ui/RichInlineBlock.tsx`)**: 通常のアシスタント Markdown 回答内に `<ui:...>`（単独コンポーネント）および `<ui state={...} computed={...} sources={...}>...</ui>`（状態スコープ）を直接混在でき、ストリーミング中は成立した範囲から順次描画し、未完成の末尾タグのみ描画を保留する。コードフェンス・インラインコード・数式ブロック・ユーザー入力・ツールログ内のタグは UI として解釈しない。固定の外枠カードで囲まず文章と自然に混在させ、不正構文は該当箇所のみ局所フォールバックする。
 - **通常のチャット回答としての保存・復元**: UI 宣言は通常文章と同じ `messages` テーブルで保存・復元され、専用 DB テーブル・専用 REST API・`agy-rich://` 参照 URL を持たない。操作中の状態はブラウザ内（`RichStateStore`）で保持し、再表示時は宣言の初期状態から描画する。
 - **宣言的スキーマと Pure-TS AST 評価 (`shared/rich-schema.ts`, `server/src/rich/rich-validator.ts`, `web/src/components/shared-ui/RichExprEvaluator.ts`)**: 全 56 コンポーネント・9 アクションを維持し、`eval` / `new Function` / 任意 `<script>` / 外部画像 URL 取得を完全遮断する。
@@ -131,9 +131,9 @@ SQLite は `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign
 
 ---
 
-## 8. 内蔵 Artifact MCP サーバー（16 ツール）とビルトイン配布方針
+## 8. 内蔵 Artifact MCP サーバー（17 ツール）とビルトイン配布方針
 
-`server/src/mcp/builtin-artifact-mcp.ts` は `127.0.0.1` ループバック限定 Streamable HTTP で 16 ツール（`artifact_*` 13、`edit_request_*` 3）を提供する。
+`server/src/mcp/builtin-artifact-mcp.ts` は `127.0.0.1` ループバック限定 Streamable HTTP で 17 ツール（`artifact_*` 13、`edit_request_*` 3、`ui_component_spec` 1）を提供する。
 
 - **固定名・先頭提供（ビルトイン共通方針）**: ChatUI の責務は、すべてのビルトイン（Skills・MCP・Rules）を配布元の固定名で先に Antigravity（AGY）へ提供することであり、既存プロファイル・既存チャットでも更新版を同じ名前で反映する。同名カスタムが存在する場合も ChatUI 側で優先順位の逆転・除外・別名退避（改名）・追加拒否を行わず、ビルトインを先に提供した上で名前衝突の最終解決は AGY に委ねる。
   - **Skills**: すべての Built-in スキルを配布元の固定スラッグで先に提供する（一覧・取得・チャット別 HOME・strict `bwrap` の全経路）。Built-in は読み取り専用で無効化の対象外とし、カスタム Skill の内容は維持する。

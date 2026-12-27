@@ -16,6 +16,7 @@ import { RICH_LIMITS } from './rich-validator.js';
 export const BUILTIN_MCP_INSTRUCTIONS = [
   'Built-in workspace artifact and target-pinned editing tools.',
   'Use artifact_* tools to create, read, edit, export, and manage workspace/chat/project artifacts.',
+  'Answer-component definitions are in the ui_component_spec tool declaration; read back one tag if needed, render markup in the answer.',
   'Use edit_request_* tools to inspect and resolve user-pinned target edit requests.',
 ].join('\n');
 
@@ -272,7 +273,7 @@ export const RICH_ACTION_SPECS = {
     kind: 'sideEffect',
     fields: { filenameExpr: 'str', format: enumUnion(RICH_ENUMS.saveFormat), contentExpr: 'str' },
   },
-  submit_to_chat: { kind: 'sideEffect', fields: { textExpr: 'str(confirmed)', requireConfirm: 'bool?' } },
+  submit_to_chat: { kind: 'sideEffect', fields: { textExpr: 'str(explicit click sends to chat)', requireConfirm: 'bool?(legacy ignored)' } },
 } as const satisfies Record<RichAction['type'], RichActionSpec>;
 
 // ── 4. Derived node/action lists (shared with Global Rules and tests) ─────────

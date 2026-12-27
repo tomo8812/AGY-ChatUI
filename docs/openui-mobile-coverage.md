@@ -44,7 +44,7 @@
 | 31 | `RadioGroup` | `Inputs/RadioGroup.swift` | 実部品：Konsta Radio＋fieldset | 単一選択、説明、ラベル、キーボード操作。 |
 | 32 | `DatePicker` | `Inputs/DatePicker.swift` | 実部品：Konsta ListInput＋実date | 上下限、必須フォーム状態、ネイティブピッカー。 |
 | 33 | `Timer` | `Inputs/Timer.swift` | 実部品：Konsta Block/Button＋状態処理 | 開始、停止、再開、初期値復元。 |
-| 34 | `Form` | `Inputs/Form.swift` | 実部品：Konsta Block＋上流検証 | 登録と検証、明示確認前の送信なし。 |
+| 34 | `Form` | `Inputs/Form.swift` | 実部品：Konsta Block＋上流検証 | 登録と検証、明示押下前の送信なし。 |
 | 35 | `Image` | `Media/Image.swift` | 対応部品なし（テーマ適用）：AGYの認可済み画像＋iOSテーマ | 同一会話に許可された画像のみ、アスペクト比・収め方とaltを保つ。Konstaに画像レンダラーはない。 |
 | 36 | `Icon` | `Media/Icon.swift` | 実部品：Konsta Icon＋上流グリフ | 上流の名前、安全な色/サイズ、図形を保持。Konstaはアプリのグリフ辞書でなく受け口を提供するため、別の辞書は持たない。 |
 | 37 | `Table` | `Media/Table.swift` | 実部品：Konsta Table / TableHead / TableBody / TableRow / TableCell | ヘッダーとセルの意味、列ごとの数値/通貨/パーセント整列、モデルの入れ子部品、インライン文法、ローカル横スクロールを保持。 |

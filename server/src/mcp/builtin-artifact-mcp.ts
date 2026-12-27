@@ -10,10 +10,12 @@ import { ArtifactError } from '../artifacts/errors.js';
 import type { AppDatabase } from '../db/database.js';
 import type { EditRequestService } from '../edit-requests/edit-request-service.js';
 import { BUILTIN_MCP_INSTRUCTIONS } from '../rich/rich-mcp-contract.js';
+import { lookupUiSpec, UI_SPEC_TOOL, UI_SPEC_DESCRIPTION, UI_SPEC_TAGS } from '../rich/ui-spec-lookup.js';
 
 export const BUILTIN_ARTIFACT_MCP_NAME = 'agy_artifact';
 
 export const BUILTIN_ARTIFACT_TOOLS = {
+  [UI_SPEC_TOOL]: '回答用UI部品の仕様を確認',
   artifact_list: '成果物の一覧',
   artifact_capabilities: '利用できる成果物操作の確認',
   artifact_create: '成果物の作成',
@@ -200,6 +202,16 @@ export class BuiltinArtifactMcpServer {
         }
       });
     };
+
+    server.registerTool(UI_SPEC_TOOL, {
+      description: UI_SPEC_DESCRIPTION,
+      inputSchema: { key: z.enum(UI_SPEC_TAGS) },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    }, ({key}) => {
+      assertToolAuthorized();
+      const {text, isError} = lookupUiSpec(key);
+      return { content: [{type: 'text', text}], ...(isError ? {isError} : {}) };
+    });
 
     tool('artifact_list', 'List artifacts in the current chat.', {}, () => this.db.listArtifactsForChat(userId, chatId));
     tool('artifact_capabilities', 'Get available operations for an artifact.', artifactId, ({ artifactId }) => {

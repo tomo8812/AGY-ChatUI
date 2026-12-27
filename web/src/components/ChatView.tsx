@@ -2703,9 +2703,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
   const sendRichChatMessage = useCallback(
     async (text: string) => {
-      await onSendPrompt(text, []);
+      if (!chat?.id || !userId) throw new Error('会話が切り替わったため、送信しませんでした。');
+      await onSendPrompt(text, [], undefined, undefined, undefined, {userId, chatId:chat.id});
     },
-    [onSendPrompt]
+    [onSendPrompt, chat?.id, userId]
   );
   const [syncingProj, setSyncingProj] = useState(false);
   const [projectSyncError, setProjectSyncError] = useState<{ chatId: string; message: string } | null>(null);
@@ -2905,8 +2906,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     () =>
       chat?.id && userId
         ? {
-            nativeActionHost: {scope: JSON.stringify([userId,chat.id]),send:(text:string)=>onSendPrompt(text,[],undefined,undefined,undefined,{userId,chatId:chat.id}),resolveImage:nativeImageResolver(artifacts,userId,chat.id)},
-            renderDocument: (document, chartRevisions) => (
+            nativeActionHost: {scope: JSON.stringify([userId,chat.id]),send:sendRichChatMessage,resolveImage:nativeImageResolver(artifacts,userId,chat.id)},
+            renderDocument: (document, chartRevisions, canSend) => (
               <RenderBoundary fallback={<div role="note">このインタラクティブUIを読み込めませんでした。</div>}>
                 <Suspense
                   fallback={
@@ -2924,7 +2925,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                       artifacts={artifacts}
                       onOpenArtifact={openArtifactById}
                       onSaveAsArtifact={onSaveUiAsArtifact}
-                      onSendChatMessage={sendRichChatMessage}
+                      onSendChatMessage={canSend?sendRichChatMessage:undefined}
                     />
                   </TranscriptAnchorContext.Provider>
                 </Suspense>

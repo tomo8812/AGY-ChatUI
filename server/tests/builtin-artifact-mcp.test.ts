@@ -40,7 +40,7 @@ async function createStrictRuntimeChat(srv: Awaited<ReturnType<typeof createTest
   return { userId, chat };
 }
 
-it('uses the native ACP HTTP transport with 16 built-in artifact & edit-request tools', async () => {
+it('uses the native ACP HTTP transport with 17 built-in tools', async () => {
   const srv = await createTestServer({ installDocRuntime: '0' });
   try {
     const { client, userId } = await registerAndSeedAgy(srv, 'artmcp', 'user:artmcp');
@@ -89,9 +89,27 @@ it('enforces loopback headers, token revocation and boundaries over HTTP', async
     const mcp = new Client({ name: 'test', version: '1.0.0' });
     await mcp.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: auth } }));
     try {
-      expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(16);
+      expect(Object.keys(BUILTIN_ARTIFACT_TOOLS)).toHaveLength(17);
       expect('rich_create' in BUILTIN_ARTIFACT_TOOLS).toBe(false);
       expect((await mcp.listTools()).tools.map(({ name }) => name).sort()).toEqual(Object.keys(BUILTIN_ARTIFACT_TOOLS).sort());
+      const declared = (await mcp.listTools()).tools;
+      const spec = declared.find(t => t.name === 'ui_component_spec');
+      expect(spec?.annotations).toMatchObject({readOnlyHint:true, destructiveHint:false, idempotentHint:true, openWorldHint:false});
+      expect(spec?.description).toContain('grid:');
+      expect(spec?.description).toContain('columns:int(1..12,3)');
+      expect(spec?.inputSchema.properties?.key).toMatchObject({type:'string',enum:expect.arrayContaining(['grid','map-marker'])});
+      expect(declared.find(t => t.name === 'artifact_edit')?.annotations?.readOnlyHint).not.toBe(true);
+      const changes = () => srv.ctx.db.db.prepare('SELECT total_changes() AS n').get()?.n;
+      const writesBefore = changes();
+      const initial = srv.ctx.db.listArtifactsForChat(userId, chat.id);
+      const call = (key: string) => mcp.callTool({name:'ui_component_spec', arguments:{key}});
+      const result = await call('grid');
+      expect(result.isError).not.toBe(true);
+      expect(result.content).toEqual([{type:'text', text:expect.stringContaining('1..12')}]);
+      expect((await call('grid')).content).toEqual(result.content);
+      for (const key of ['../other.md','unknown','a'.repeat(65),'guide','examples','Grid']) expect((await call(key)).isError).toBe(true);
+      expect(changes()).toBe(writesBefore);
+      expect(srv.ctx.db.listArtifactsForChat(userId, chat.id)).toEqual(initial);
       const errors = [];
       for (const id of [artifact.id, projectFile.artifact.id, privateFile.artifact.id, randomUUID()]) {
         const denied = await mcp.callTool({ name: 'artifact_history', arguments: { artifactId: id } });

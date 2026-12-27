@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createTestServer, seedAuthenticatedMockProfile, TestApiClient } from '../server/tests/helpers/test-harness.js';
 
-test('[R01] renders streamed ACP declarations, requires confirmation for effects, and reopens the saved answer', async ({ page }) => {
+test('[R01] renders streamed ACP declarations, sends directly, confirms saving, and reopens the saved answer', async ({ page }) => {
   const server = await createTestServer({ installDocRuntime: 'off' });
   try {
     const client = new TestApiClient(server.baseUrl);
@@ -95,14 +95,15 @@ test('[R01] renders streamed ACP declarations, requires confirmation for effects
       await click;
       expect(shown).toContain(expected);
     }
-    await decide('Send proposal', false, corrected);
+    // Editing the proposal must not send or save it. A save still requires
+    // confirmation, whereas the explicit Send proposal button sends directly.
     await decide('Save proposal', false, 'proposal.md');
     expect(writes).toEqual([messagePath]);
     expect(messages().filter((m) => m.role === 'user')).toHaveLength(1);
     expect(server.ctx.db.listArtifactsForChat(userId, chatId)).toHaveLength(0);
 
     const sent = page.waitForResponse((res) => new URL(res.url()).pathname === messagePath && res.request().method() === 'POST');
-    await decide('Send proposal', true, corrected);
+    await rich.getByRole('button',{name:'Send proposal',exact:true}).click();
     expect((await sent).ok()).toBe(true);
     await expect.poll(() => messages().filter((m) => m.role === 'user').map((m) => m.contentText)).toEqual(['[ACCEPTANCE_RICH_STREAM]', corrected]);
     expect(writes).toEqual([messagePath, messagePath]);

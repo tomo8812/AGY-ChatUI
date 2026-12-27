@@ -61,7 +61,7 @@ export const requiredSubcases = {
       'recovery swap retains both text and attachments across reload and refuses a denied write',
     ],
     R01: [
-      'renders streamed ACP declarations, requires confirmation for effects, and reopens the saved answer',
+      'renders streamed ACP declarations, sends directly, confirms saving, and reopens the saved answer',
       'progressively updates bar and pie charts without exposing ACP declarations',
     ],
     A01: [

@@ -53,7 +53,7 @@
 |collapsible|同じ非表示fieldset無効化と切替直前のアンカー保存。|
 |popover|必要拡張。ボタンの元actionも実行、Escapeでフォーカス復帰、外部操作/Tabでは復帰しない。|
 |tooltip|必要拡張。読み上げ用記述とhover/focus、対話ポップオーバーとの区別。|
-|form|必要拡張。入れ子formをDOMに作らずinnerだけをvalidate。保存/送信は明示イベント・確認後のみ。|
+|form|必要拡張。入れ子formをDOMに作らずinnerだけをvalidate。保存は明示イベント・確認後、チャット送信は検証と明示押下後。|
 |editable_draft|上流TextAreaと既存CodeDraft/strictRichプレビュー。保存は許可された形式+確認。|
 |code_block|既存CodeBlock。copyable=falseと既存ユーザーのコピー/ハイライト挙動を保つ。|
 |diff_block|上と同じCodeBlockを前/後に使う。一つの原文・一つの変更案。|

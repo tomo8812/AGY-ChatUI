@@ -13,7 +13,7 @@ export const INTELLIGENT_UI_PRACTICE = [
   "- 道路経路は2地点以上の実座標を入力順に検索し、徒歩・自転車・車向け。鉄道の代用不可。経路サービスへ座標を渡せない場合は検索しない。外部通信そのものが不可なら地図タイルも考慮しMapではなく本文・表・ローカル図。未取得を直線経路や推測時刻で埋めない。",
   "- SearchImageは会話内ファイル名による絞り込み、HtmlViewは静的、Timerは通知や予約ではない。Popoverは補足のみ、スロットは各1部品（複数ならCol）。Pressableで複数ボタンを囲まない。",
   "- 選択は独立したYes/NoにCheckbox、少数の排他はRadioGroup、多ければSelect、表示切替はSegmentedControlと共通状態。Sliderで値を試し、厳密な任意値はInput。空の数値Inputを0とみなさない。初期・変更・該当する境界・必要なリセットは生成前後に確認する。",
-  "- ローカル操作・確認付き送信・外部処理完了は別。既定のButtonもラベルの送信確認を始める。Formは全項目を自動送信せず、明示した本文のみ確認付きで送信。取消は無送信。外部処理の結果を確認する前に成功と表示しない。ユーザー入力を式やタグとして扱わず、エスケープしたデータにする。",
+  "- ローカル操作・チャット送信・外部処理完了は別。送信ボタンは明示押下で1回だけ直接送信（既定のButtonはラベルを送信）。Formは検証後、明示した本文だけを送る。外部処理の結果を確認する前に成功と表示しない。ユーザー入力を式やタグとして扱わず、エスケープしたデータにする。",
   "- 次の例は用途判断と構文の見本。実際の値、名前、データは依頼に合わせ、実データと混ぜない。記法を見せる依頼だけコードフェンス、表示する回答では直接記述。"
 ] as const;
 
@@ -49,9 +49,9 @@ export const UI_PRACTICE_EXAMPLES = [
     "<carousel>\n  <flashcard front=\"バリデーション精度は何に使う？\" back=\"最終テストの前に、候補のモデルや設定を選ぶために使う。\" hint=\"設定候補を比べる段階\" />\n  <flashcard front=\"テストデータを最終評価まで使わないのはなぜ？\" back=\"設定選びに使うと、最終評価が独立した確認にならないから。\" />\n</carousel>"
   ],
   [
-    "明示したチャット本文だけ送信確認",
-    "空欄は検証で止め、確認付きで本文をチャットへ渡すだけ。注文・外部登録ではない。",
-    "<form>\n  <define name=\"$binding\" value=\"&quot;&quot;\" />\n  <input :value=\"$binding\" label=\"綴じ方の希望\" rules='{\"required\":true}' />\n  <button :action=\"Action([@ToAssistant(&quot;印刷見積もりの下書きを作ってください。綴じ方: &quot; + $binding)])\">チャットに送る内容を確認</button>\n</form>"
+    "明示したチャット本文だけ直接送信",
+    "空欄は検証で止め、押下で本文をチャットへ直接渡すだけ。注文・外部登録ではない。",
+    "<form>\n  <define name=\"$binding\" value=\"&quot;&quot;\" />\n  <input :value=\"$binding\" label=\"綴じ方の希望\" rules='{\"required\":true}' />\n  <button :action=\"Action([@ToAssistant(&quot;印刷見積もりの下書きを作ってください。綴じ方: &quot; + $binding)])\">チャットに送信</button>\n</form>"
   ],
   [
     "役割の対応を一組に示す",
@@ -72,13 +72,4 @@ export const UI_PRACTICE_EXAMPLES = [
 
 export function buildUiPracticeMarkdown(): string {
   return ['## UI の使い分け', ...INTELLIGENT_UI_PRACTICE].join('\n');
-}
-
-export function buildUiPracticeExamplesMarkdown(): string {
-  return [
-    '## UI の実践例',
-    '- 設計ガイドの判断基準を実際の部品の組み合わせにした例。題材・座標・色・配置を固定しない。値や条件は依頼に合わせる。',
-    ...UI_PRACTICE_EXAMPLES.map(([title, description, markup]) =>
-      ['### ' + title, description, '```text', markup, '```'].join('\n')),
-  ].join('\n');
 }

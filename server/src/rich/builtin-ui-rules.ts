@@ -1,11 +1,11 @@
 import { BuiltinReadinessError } from '../acp/builtin-readiness.js';
-import { INTELLIGENT_UI_GUIDELINE } from './intelligent-ui-guideline.js';
-import { buildUiPracticeMarkdown, buildUiPracticeExamplesMarkdown } from './intelligent-ui-practice.js';
+import { buildUiPracticeMarkdown, UI_PRACTICE_EXAMPLES } from './intelligent-ui-practice.js';
 import { BASIC_ANSWER_STYLE } from './basic-answer-style.js';
+import { INTELLIGENT_UI_GUIDELINE } from './intelligent-ui-guideline.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { COMPONENT_EXAMPLES, componentGuideMarkdown } from './intelligent-ui-components.js';
+import { componentEntries, COMPONENT_EXAMPLES } from './intelligent-ui-components.js';
 
 export const BUILTIN_UI_RULE_FILENAME = 'agy-chatui-ui.md';
 export const BUILTIN_UI_COMPONENT_RULE_FILENAME = 'agy-chatui-ui-component-contract.md';
@@ -21,7 +21,6 @@ type BuiltinRuleFile = { filename: string; markdown: string; ownershipMarker?: s
 type RulePublication = 'create' | 'replace';
 
 let cachedRulesMarkdown: string | null = null;
-let cachedComponentRulesMarkdown: string | null = null;
 
 /**
  * Generates the built-in Antigravity Global Rule (`trigger: always_on`) for
@@ -38,42 +37,24 @@ export function buildBuiltinUiRulesMarkdown(): string {
     'trigger: always_on',
     '---',
     '',
-    INTELLIGENT_UI_GUIDELINE,
+    '回答はMarkdownに直接書く。UIで理解・比較・操作が楽になるときだけ部品を使う。',
     '',
     '## Tool-call descriptions',
     '- When a tool schema defines `toolSummary`, write its value in the user’s language. Briefly describe what the tool will do.',
     '- Keep field names, tool names, URLs, paths, commands, and other literals unchanged. Do not add fields the tool schema does not define.',
     '',
     '## AGY-ChatUI のホスト・部品仕様',
-    '- UI の生成で任意ツール実行、チャット送信、ファイル更新は行われない。ローカル状態と外部操作を区別し、各部品の専用機能・ユーザー操作・ホスト確認の範囲で使う。',
+    '- UI の生成で任意ツール実行、チャット送信、ファイル更新は行われない。ローカル状態、ユーザーが押したチャット送信、確認を要する外部操作を区別する。',
     '- Row・Col・Grid の数値 gap、Card・Box の数値 gap/padding、Badge・Pressable の数値 padding、Carousel の数値 gap は 4px 単位（例: padding="16" は 64px）。ピクセル値を渡す場合は `padding="16px"`、`gap="8px"` のように指定する。',
-    '- Flow・List・Form の数値 gap は px、Grid の minChildWidth は単位なしの数値 px、columns は整数。Slider の min/max/step・Timer の秒数は数値。',
-    '- Card の `variant="soft"` は枠なし、`variant="outline"` は枠付き。',
-    '- CodeBlock は言語名だけを指定し、独自の名称・ファイル名・title は付けない。Timer の残秒は `<col><define name="$left" value="60" /><timer :seconds="$left" label="残り時間" /></col>` のように状態を参照する。',
-    '',
     '## 構文とリアクティブ状態',
     '- 装飾タグは **Markdown 本文の中に直接記述**する（コードフェンスやバッククォートで囲まない）。ブロック部品の前後に空行を置き、Markdown の段落・見出し・リストを途中で分断しない。文中に置けるのは Badge / Label / Icon / Bold / Italic / Underline / Strikethrough / Link / Math（`inline="true"`）のインライン部品だけ。',
-    '- タグ名は kebab-case（例：`<code-block>`, `<segmented-control>`, `<list-item>`）でも PascalCase でも可。実在するタグ・属性だけを使い、開始/終了を正しく閉じる。値は二重引用符または単一引用符で囲む。真偽属性は `timeline` や `editable` のように省略記法可。値内の引用符・特殊文字は `&quot;` / `&amp;` / `&lt;` 等でエスケープする。JSON 配列・オブジェクトは `options=\'["A","B"]\'` のように記述する。',
-    '- Markdown の記号は Markdown 段落の中で完結させる。コンポーネントの開始/終了をまたぐ Markdown 強調は避ける。タグ内部の箇条書き・見出しは対応するタグを使い、Markdown そのものを表示する必要がある場合だけ `<markdown>...</markdown>` を利用する。',
-    '- 子要素や本文はコンポーネントのスロットに従う。List は ListItem、Map は MapMarker、Table の構造型は TableSection/TableRow/TableCell、Carousel の通常項目は CarouselItem を用いる（暗記カードは Flashcard を直接並べられる）。属性と本文の両方で同じスロットを指定しない。',
-    '- **太字と数式**: Markdown の `**「方法を比較した」**という結果` のような句読点隣接も強調可能。通常文中の数式は `$x^2$` または `<math inline="true">x^2</math>` を用い、独立した数式だけを `$$` のブロックまたは `<math>x^2</math>` で表示する。',
-    '- **ローカル状態と式バインディング**:',
-    '  - 状態定義: `<define name="$copies" value="100" />`',
-    '  - 定義と参照を同じルート部品内に置く。変数は一意に定義し、別々の Markdown/UI ブロックで状態を共有しない。',
-    '  - 動的評価: 属性名の先頭に `:` を付ける（例：`:text="$copies * 120 + &quot;円&quot;"`, `:value="$copies"`）。通常の属性にはリテラルを渡す。',
-    '  - 状態更新アクション: `<button :action="Action([@Set($copies, $copies + 1)])">追加</button>`。',
-    '  - チャットへの送信アクション（ユーザー確認付き）: `<button :action="Action([@ToAssistant(&quot;送信する本文&quot;)])">確認する</button>`。ローカル値を変更する処理と、チャット送信・リンク等の外部操作を混同しない。',
-    '- 名前付きスロットは `<slot name="trigger">...</slot>` 等を使う。Popover の trigger/content と Flashcard の front/back はそれぞれ別名。スロット内の文字は Text 等の子要素に入れる。',
+    '- 部品の属性名・必須（!）・値域・単位・既定値・子要素は内蔵MCP ui_component_spec のツール定義を参照する。呼出しは部品1件の仕様の読み直しが必要な時だけ。照会は描画・送信・保存を行わない。不確かな属性や機能を推測せず、必要ならMarkdownを使う。',
     '',
-    '- Input / TextArea / Select / Radio / RadioGroup / SegmentedControl / Slider / DatePicker の value、Checkbox の checked、Timer の seconds は型が合う状態への参照が必須。ラベルやリテラルを状態の代わりにしない。',
-    '- Rules は Form 内だけで使う JSON オブジェクト。required/email/url/numeric は bool、min/max は数値、minLength/maxLength は非負整数。pattern は短い固定文字/文字クラス中心の限定正規表現だけ。Checkbox/選択/日付は基本的に required を使う。',
-    '- Form 内の送信は検証を通る必要がある。チャットには @ToAssistant の第1引数で作った本文だけが送られる。フォームの全入力や context が自動で送られるとはみなさない。',
-    '- Options は ["A","B"] または [{"value":"a","label":"表示A"}] の JSON 配列。value は重複させない。切り替える表示も同じ状態を参照させる。',
-    '- 各部品の必須属性・型・子要素・例は、別の内蔵ルール ' + BUILTIN_UI_COMPONENT_RULE_FILENAME + ' を参照する。',
+    INTELLIGENT_UI_GUIDELINE,
     '',
     buildUiPracticeMarkdown(),
     '',
-    '部品を使う判断と組み合わせの具体例は ' + BUILTIN_UI_EXAMPLES_RULE_FILENAME + ' を参照する。',
+    '詳しい記法・状態・各部品の使いどころは ' + BUILTIN_UI_COMPONENT_RULE_FILENAME + '、組み合わせ・構文の具体例は ' + BUILTIN_UI_EXAMPLES_RULE_FILENAME + ' を参照する。',
     '',
   ].join('\n');
 
@@ -81,30 +62,36 @@ export function buildBuiltinUiRulesMarkdown(): string {
 }
 
 /**
- * Antigravity truncates a single rule over 24,000 UTF-8 bytes. Keeping the
- * design guide, examples and component contract in separate always-on files
- * avoids truncating either a design instruction or an executable example.
- * See https://antigravity.google/docs/rules/.
+ * Keep all design guidance in native rules, including each component purpose.
+ * The historical filename is retained so existing profiles replace old rules.
  */
 export function buildBuiltinUiComponentRulesMarkdown(): string {
-  if (cachedComponentRulesMarkdown !== null) return cachedComponentRulesMarkdown;
-  const catalogLines = componentGuideMarkdown();
-  const componentCount = catalogLines.length;
-  cachedComponentRulesMarkdown = [
-    '---',
-    'trigger: always_on',
-    'description: "AGY-ChatUI declarative component contract: use this when writing a component tag, its attributes, children, data, or actions."',
-    '---',
+  return [
+    '---', 'trigger: model_decision',
+    'description: "Detailed AGY markup authoring, local state and component usage guide; consult when composing structured or interactive answers."',
+    '---', '', '## 詳しい記法・操作のコツ',
+    '- CodeBlock は言語名だけを指定し、独自の名称・ファイル名は使わない。',
     '',
-    `## 利用可能なコンポーネント一覧（全 ${componentCount} 種）`,
-    ...catalogLines,
+    '- タグ名は kebab-case（例：`<code-block>`, `<segmented-control>`, `<list-item>`）でも PascalCase でも可。実在するタグ・属性だけを使い、開始/終了を正しく閉じる。値は二重引用符または単一引用符で囲む。真偽属性は `timeline` や `editable` のように省略記法可。値内の引用符・特殊文字は `&quot;` / `&amp;` / `&lt;` 等でエスケープする。JSON 配列・オブジェクトは `options=\'["A","B"]\'` のように記述する。',
+    '- Markdown の記号は Markdown 段落の中で完結させる。コンポーネントの開始/終了をまたぐ Markdown 強調は避ける。タグ内部の箇条書き・見出しは対応するタグを使い、Markdown そのものを表示する必要がある場合だけ `<markdown>...</markdown>` を利用する。',
+    '- 子要素と本文は各部品のスロットに従う。同じスロットを属性と本文の両方で指定しない。',
+    '- **太字と数式**: Markdown の `**「方法を比較した」**という結果` のような句読点隣接も強調可能。通常文中の数式は `$x^2$` または `<math inline="true">x^2</math>` を用い、独立した数式だけを `$$` のブロックまたは `<math>x^2</math>` で表示する。',
+    '- **ローカル状態と式バインディング**:',
+    '  - 状態定義: `<define name="$copies" value="100" />`',
+    '  - 定義と参照を同じルート部品内に置く。変数は一意に定義し、別々の Markdown/UI ブロックで状態を共有しない。',
+    '  - 動的評価: 属性名の先頭に `:` を付ける（例：`:text="$copies * 120 + &quot;円&quot;"`, `:value="$copies"`）。通常の属性にはリテラルを渡す。',
+    '  - 状態更新アクション: `<button :action="Action([@Set($copies, $copies + 1)])">追加</button>`。',
+    '  - チャットへの直接送信アクション（明示押下で1件）: `<button :action="Action([@ToAssistant(&quot;送信する本文&quot;)])">送信</button>`。ローカル値を変更する処理と、チャット送信・リンク等の外部操作を混同しない。',
+    '- 名前付きスロットは `<slot name="trigger">...</slot>` 等を使う。Popover の trigger/content と Flashcard の front/back はそれぞれ別名。スロット内の文字は Text 等の子要素に入れる。',
     '',
-    '## 部品の入力例',
-    '- 以下は構文と用途の例。回答ではラベルやデータを質問に合わせ、仮のID・座標・数値を実データとして使わない。',
-    ...COMPONENT_EXAMPLES.map(([label, body]) => ['- ' + label, '```text', body, '```'].join('\n')),
+    '- 動的な入力値は部品仕様に従って型が合う状態を参照し、リテラルやラベルで代用しない。',
+    '- Form の検証はRules仕様の範囲だけで使い、必要な条件を指定する。',
+    '- Form 内の送信は検証を通る必要がある。チャットには @ToAssistant の第1引数で作った本文だけが送られる。フォームの全入力や context が自動で送られるとはみなさない。',
+    '- 選択値を重複させず、切り替える表示も同じ状態を参照させる。',
     '',
+    '', '## 部品ごとの使いどころ',
+    ...componentEntries.map(c => '- ' + c.tag + ': ' + c.purpose), '',
   ].join('\n');
-  return cachedComponentRulesMarkdown;
 }
 
 export function buildBuiltinAnswerStyleMarkdown(): string {
@@ -117,14 +104,43 @@ export function buildBuiltinAnswerStyleMarkdown(): string {
 
 export function buildBuiltinUiExamplesMarkdown(): string {
   return [
-    '---', 'trigger: always_on', '---', '',
-    managedRuleMarker(BUILTIN_UI_EXAMPLES_RULE_FILENAME), '',
-    buildUiPracticeExamplesMarkdown(), '',
+    '---', 'trigger: model_decision',
+    'description: "AGY authoring examples and practical patterns for layouts, diagrams, comparison, charts and interactive UI."',
+    '---', '', managedRuleMarker(BUILTIN_UI_EXAMPLES_RULE_FILENAME), '',
+    '## 構文例',
+    ...COMPONENT_EXAMPLES.map(([title, markup]) => '### ' + title + '\n\n```text\n' + markup + '\n```'),
+    '', '## 用途別の実践例',
+    ...UI_PRACTICE_EXAMPLES.map(([title, description, markup]) => '### ' + title + '\n\n' + description + '\n\n```text\n' + markup + '\n```'), '',
   ].join('\n');
 }
 
+// Product-side bounds, not exact native model token measurements. Always-on
+// text has a strict byte bound; all rules, including model_decision content,
+// have separate byte and Unicode-scalar budgets. No native include expansion.
+export const UI_RULE_ALWAYS_BYTES = 19000;
+export const UI_RULE_ALL_BYTES = 40000;
+export const UI_RULE_ALL_CHARS = 19000;
+export function checkBuiltinUiRuleBudget(rules: readonly BuiltinRuleFile[]): void {
+  let totalBytes = 0, alwaysBytes = 0, totalChars = 0;
+  for (const {filename, markdown} of rules) {
+    const front = /^---\ntrigger: (always_on|model_decision)\n(?:description: "[^"\n]+"\n)?---\n/.exec(markdown);
+    if (!front || (front[1] === 'model_decision' && !front[0].includes('description: ')))
+      throw new Error('Invalid built-in rule activation: ' + filename);
+    if (/@\[/.test(markdown) || Buffer.byteLength(markdown) > 24000)
+      throw new Error('Built-in rule exceeds the single-file budget or contains an include: ' + filename);
+    const payload = filename + '\n' + markdown;
+    const bytes = Buffer.byteLength(payload);
+    totalBytes += bytes;
+    totalChars += [...payload].length;
+    if (front[1] === 'always_on') alwaysBytes += bytes;
+  }
+  if (alwaysBytes > UI_RULE_ALWAYS_BYTES) throw new Error('Built-in always-on rules exceed the 19,000-byte product budget.');
+  if (totalBytes > UI_RULE_ALL_BYTES || totalChars > UI_RULE_ALL_CHARS)
+    throw new Error('Built-in rules exceed the 40,000-byte / 19,000-character total product budget.');
+}
+
 export function getBuiltinUiRuleFiles(): BuiltinRuleFile[] {
-  return [
+  const rules = [
     {filename: BUILTIN_UI_RULE_FILENAME, markdown: buildBuiltinUiRulesMarkdown()},
     {filename: BUILTIN_UI_COMPONENT_RULE_FILENAME, markdown: buildBuiltinUiComponentRulesMarkdown()},
     {filename: BUILTIN_ANSWER_STYLE_RULE_FILENAME, markdown: buildBuiltinAnswerStyleMarkdown(),
@@ -132,6 +148,8 @@ export function getBuiltinUiRuleFiles(): BuiltinRuleFile[] {
     {filename: BUILTIN_UI_EXAMPLES_RULE_FILENAME, markdown: buildBuiltinUiExamplesMarkdown(),
       ownershipMarker: managedRuleMarker(BUILTIN_UI_EXAMPLES_RULE_FILENAME)},
   ];
+  checkBuiltinUiRuleBudget(rules);
+  return rules;
 }
 
 /**

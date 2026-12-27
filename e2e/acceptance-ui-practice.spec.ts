@@ -51,16 +51,6 @@ test('published usage examples work in the real chat answer across screen sizes'
     await slider.press('Home'); await check(100,220,'Aが120円安い');
     await slider.press('End'); await check(1000,760,'Bが240円安い');
     await root.getByRole('button',{name:'3冊に戻す'}).click(); await check(300,340,'Aが40円安い');
-    const start=root.getByRole('button',{name:'チャットに送る内容を確認'});
-    const group=root.getByRole('group',{name:'操作の確認'});
-    await start.click(); await expect(group).toHaveCount(0);
-    await root.getByRole('textbox',{name:/綴じ方の希望/}).fill('中綴じ');
-    await start.click();
-    await expect(group.getByText('印刷見積もりの下書きを作ってください。綴じ方: 中綴じ',{exact:true})).toBeVisible();
-    expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user')).toHaveLength(0);
-    await group.getByRole('button',{name:'キャンセル'}).click(); await expect(group).toHaveCount(0);
-    expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user')).toHaveLength(0);
-
     // The new examples are design references, not outputs from a live model.
     // Confirm role associations, exact-value alignment and the graph's actual
     // CSS-pixel text size instead of just counting successfully parsed roots.
@@ -152,5 +142,15 @@ test('published usage examples work in the real chat answer across screen sizes'
       await expect(comparison.getByRole('cell',{name:'4.8',exact:true})).toBeVisible();
       await checkComparison();
     }
+    const start=root.getByRole('button',{name:'チャットに送信'});
+    const group=root.getByRole('group',{name:'操作の確認'});
+    await start.click(); await expect(group).toHaveCount(0);
+    expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user')).toHaveLength(0);
+    await root.getByRole('textbox',{name:/綴じ方の希望/}).fill('中綴じ');
+    const submitted=page.waitForResponse(res=>new URL(res.url()).pathname==='/api/chats/'+chatId+'/messages'&&res.request().method()==='POST');
+    await start.click();
+    expect((await submitted).ok()).toBe(true);
+    await expect(group).toHaveCount(0);
+    expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user').map(m=>m.contentText)).toEqual(['印刷見積もりの下書きを作ってください。綴じ方: 中綴じ']);
   } finally {await page.close(); await server.cleanup();}
 });

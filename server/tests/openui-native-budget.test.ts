@@ -43,6 +43,7 @@ describe('admission of native programs before rendering',()=>{
   });
   it('admits finite form types, before-action length limits and explicit effects',()=>{
     expect(admit('root = Form([Input($name), Button("送信", @ToAssistant("依頼", {name:$name}))])\n$name = ""').ok).toBe(true);
+    expect(admit('root = Button("送信", Action([@ToAssistant("A"), @ToAssistant("B")]))').ok).toBe(false);
     expect(admit('root = Button("移動", @OpenUrl("'+'a'.repeat(2050)+'"))').ok).toBe(false);
   });
   it('charges fixed record members and bounded re-expansion',()=>{
