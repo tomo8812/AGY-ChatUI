@@ -18,6 +18,7 @@ export const BUILTIN_UI_RULE_REL_PATH = `.gemini/config/rules/${BUILTIN_UI_RULE_
 
 const managedRuleMarker = (filename: string) => '<!-- AGY-ChatUI managed: ' + filename + ' -->';
 type BuiltinRuleFile = { filename: string; markdown: string; ownershipMarker?: string };
+type RulePublication = 'create' | 'replace';
 
 let cachedRulesMarkdown: string | null = null;
 let cachedComponentRulesMarkdown: string | null = null;
@@ -147,9 +148,18 @@ export function syncBuiltinUiRulesToProfile(profileDir: string): { updated: bool
     // Preflight all names before replacing any existing rule. The two original
     // names predate ownership markers and retain their existing reservation.
     // For new names, an unmarked file could be a user's own rule.
-    const changed = getBuiltinUiRuleFiles().filter(rule => needsBuiltinUiRuleWrite(rulesDir, rule));
-    for (const rule of changed) writeBuiltinUiRule(rulesDir, rule.filename, rule.markdown);
-    return {updated: changed.length > 0, filePath: path.join(rulesDir, BUILTIN_UI_RULE_FILENAME)};
+    const changes = getBuiltinUiRuleFiles().flatMap(rule => {
+      const publication = planBuiltinUiRuleWrite(rulesDir, rule);
+      return publication ? [{rule, publication}] : [];
+    });
+    // Publish new names before replacing existing rules. A concurrent name
+    // collision must not overwrite the user's file or retire the old guides.
+    changes.sort((a,b) => Number(a.publication === 'replace') - Number(b.publication === 'replace'));
+    let updated = false;
+    for (const {rule, publication} of changes) {
+      if (writeBuiltinUiRule(rulesDir, rule, publication)) updated = true;
+    }
+    return {updated, filePath: path.join(rulesDir, BUILTIN_UI_RULE_FILENAME)};
   } catch (cause) {
     if (cause instanceof BuiltinReadinessError) throw cause;
     throw builtinRulesUnavailable(cause);
@@ -164,29 +174,29 @@ export function builtinRulesUnavailable(cause?: unknown): BuiltinReadinessError 
   );
 }
 
-function needsBuiltinUiRuleWrite(rulesDir: string, rule: BuiltinRuleFile): boolean {
+function planBuiltinUiRuleWrite(rulesDir: string, rule: BuiltinRuleFile): RulePublication | null {
   const targetPath = path.join(rulesDir, rule.filename);
   let existing: string;
   try {
     existing = fs.readFileSync(targetPath, 'utf8');
   } catch (cause) {
     // Legacy reserved names keep the original missing/unreadable behavior.
-    if (!rule.ownershipMarker) return true;
+    if (!rule.ownershipMarker) return 'replace';
     if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
     // A broken symlink can report ENOENT on read but still occupies the name.
     try {
       fs.lstatSync(targetPath);
     } catch (statError) {
-      if ((statError as NodeJS.ErrnoException).code === 'ENOENT') return true;
+      if ((statError as NodeJS.ErrnoException).code === 'ENOENT') return 'create';
       throw statError;
     }
     throw builtinRuleNameConflict(rule.filename);
   }
-  if (existing === rule.markdown) return false;
+  if (existing === rule.markdown) return null;
   if (rule.ownershipMarker && !existing.split(/\r?\n/).includes(rule.ownershipMarker)) {
     throw builtinRuleNameConflict(rule.filename);
   }
-  return true;
+  return 'replace';
 }
 
 function builtinRuleNameConflict(filename: string): BuiltinReadinessError {
@@ -196,21 +206,37 @@ function builtinRuleNameConflict(filename: string): BuiltinReadinessError {
   );
 }
 
-function writeBuiltinUiRule(rulesDir: string, filename: string, desired: string): void {
-  const targetPath = path.join(rulesDir, filename);
+function writeBuiltinUiRule(rulesDir: string, rule: BuiltinRuleFile, planned: RulePublication): boolean {
+  const targetPath = path.join(rulesDir, rule.filename);
   const tmpPath = path.join(
     rulesDir,
-    `.${filename}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+    `.${rule.filename}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
   );
   try {
-    fs.writeFileSync(tmpPath, desired, { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(tmpPath, rule.markdown, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    // Revalidate owned existing files directly before replacing. An absent
+    // newly reserved path is always published with an atomic no-clobber link.
+    const publication = planned === 'create' ? planned : planBuiltinUiRuleWrite(rulesDir, rule);
+    if (publication === null) return false;
+    if (publication === 'create') {
+      try {
+        fs.linkSync(tmpPath, targetPath);
+        return true;
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
+        // If another worker installed this same rule, no update is needed.
+        // Otherwise classify the collision, but never replace it here.
+        if (planBuiltinUiRuleWrite(rulesDir, rule) === null) return false;
+        throw builtinRulesUnavailable(cause);
+      }
+    }
     fs.renameSync(tmpPath, targetPath);
-  } catch (err) {
+    return true;
+  } finally {
     try {
       fs.rmSync(tmpPath, { force: true });
     } catch {
-      // ignore cleanup errors
+      // Ignore cleanup failures; the rule itself was published atomically.
     }
-    throw err;
   }
 }

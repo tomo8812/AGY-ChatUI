@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BUILTIN_ANSWER_STYLE_RULE_FILENAME,
   BUILTIN_ANSWER_STYLE_RULE_REL_PATH,
@@ -275,6 +275,41 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       }
       expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(true);
     } finally {
+      fs.rmSync(tmpDir,{recursive:true,force:true});
+    }
+  });
+
+  it('uses atomic no-clobber publication if a new rule name is created after preflight', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rule-name-race-'));
+    const originalLink = fs.linkSync.bind(fs);
+    const expectedRule = getBuiltinUiRuleFiles().find(r=>r.filename===BUILTIN_ANSWER_STYLE_RULE_FILENAME)!;
+    const targetPath = path.join(tmpDir, BUILTIN_ANSWER_STYLE_RULE_REL_PATH);
+    const legacy = path.join(tmpDir, BUILTIN_UI_RULE_REL_PATH);
+    fs.mkdirSync(path.dirname(legacy), {recursive:true});
+    fs.writeFileSync(legacy, 'old managed guide');
+    const userRule = '---\ntrigger: always_on\n---\nConcurrent user content\n';
+    const spy = vi.spyOn(fs,'linkSync').mockImplementationOnce((source,target)=>{
+      expect(String(target)).toBe(targetPath);
+      fs.writeFileSync(target, userRule, {flag:'wx'});
+      originalLink(source,target);
+    });
+    try{
+      expect(() => syncBuiltinUiRulesToProfile(tmpDir)).toThrow(BUILTIN_ANSWER_STYLE_RULE_FILENAME);
+      expect(fs.readFileSync(targetPath,'utf8')).toBe(userRule);
+      expect(fs.readFileSync(legacy,'utf8')).toBe('old managed guide');
+      // Concurrent publication of an identical managed file is idempotent.
+      fs.unlinkSync(targetPath);
+      spy.mockImplementationOnce((source,target)=>{
+        expect(String(target)).toBe(targetPath);
+        fs.writeFileSync(target, expectedRule.markdown, {flag:'wx'});
+        originalLink(source,target);
+      });
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(true);
+      expect(fs.readFileSync(targetPath,'utf8')).toBe(expectedRule.markdown);
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false);
+      expect(fs.readdirSync(path.dirname(targetPath)).some(name=>name.endsWith('.tmp'))).toBe(false);
+    } finally {
+      spy.mockRestore();
       fs.rmSync(tmpDir,{recursive:true,force:true});
     }
   });

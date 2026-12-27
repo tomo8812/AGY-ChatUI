@@ -87,7 +87,9 @@ test('published usage examples work in the real chat answer across screen sizes'
       const m=await measured();
       expect(m.texts).toEqual(['受取','変換','検証','両方完了→公開']);
       expect(m.width).toBeLessThanOrEqual(m.parent+1);
+      expect(m.width).toBeLessThanOrEqual(361);
       expect(Math.min(...m.sizes)).toBeGreaterThanOrEqual(12);
+      expect(Math.max(...m.sizes)).toBeLessThanOrEqual(18.1);
       expect(m.contained).toBe(true);
       expect(m.paths).toBe(2);expect(m.polygons).toBe(3);
     }
@@ -99,11 +101,45 @@ test('published usage examples work in the real chat answer across screen sizes'
     await expect(comparison.getByRole('cell',{name:'4.8',exact:true})).toHaveCSS('text-align',/right|end/);
     await expect(comparison.getByText('不合格',{exact:true})).toBeVisible();
     await expect(comparison.getByText('合格',{exact:true})).toBeVisible();
+    const checkComparison=async()=>{
+      const layout=await comparison.evaluate(node=>{
+        const table=node as HTMLTableElement;
+        const port=table.closest('.agy-table-viewport') as HTMLElement;
+        const bounds=port.getBoundingClientRect();
+        const cells=Array.from(table.querySelectorAll('th,td'));
+        const labels=Array.from(table.querySelectorAll('thead th'));
+        const textRects=(cell:Element)=>{
+          const walker=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
+          const rects:DOMRect[]=[];
+          for(let text=walker.nextNode();text;text=walker.nextNode()){
+            if(!text.textContent?.trim())continue;
+            const range=document.createRange();range.selectNodeContents(text);
+            rects.push(...Array.from(range.getClientRects()).filter(r=>r.width>0&&r.height>0));
+          }
+          return rects;
+        };
+        const oneLine=labels.every(label=>{
+          const rects=textRects(label);
+          return rects.length>0 && rects.every(r=>Math.abs(r.top-rects[0].top)<1);
+        });
+        const numbers=Array.from(table.querySelectorAll('tbody td:nth-child(2)'));
+        const right=numbers.map(cell=>Math.max(...textRects(cell).map(r=>r.right)));
+        return {
+          noHorizontalOverflow:port.scrollWidth<=port.clientWidth+1,
+          allCellsVisible:cells.every(cell=>{const r=cell.getBoundingClientRect();return r.left>=bounds.left-1&&r.right<=bounds.right+1}),
+          oneLine, numbers:numbers.map(cell=>cell.textContent?.trim()),
+          aligned:right.length===2&&Math.abs(right[0]-right[1])<=1,
+        };
+      });
+      expect(layout).toEqual({noHorizontalOverflow:true,allCellsVisible:true,oneLine:true,numbers:['3.2','4.8'],aligned:true});
+    };
+    await checkComparison();
     if(testInfo.project.name==='iphone-webkit') {
       await page.setViewportSize({width:320,height:844});
       await expect.poll(async()=>(await measured()).width).toBeLessThan(320);
       await checkDiagram();
       await expect(comparison.getByRole('cell',{name:'4.8',exact:true})).toBeVisible();
+      await checkComparison();
     }
   } finally {await page.close(); await server.cleanup();}
 });
