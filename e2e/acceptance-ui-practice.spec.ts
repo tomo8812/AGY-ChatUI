@@ -60,5 +60,97 @@ test('published usage examples work in the real chat answer across screen sizes'
     expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user')).toHaveLength(0);
     await group.getByRole('button',{name:'キャンセル'}).click(); await expect(group).toHaveCount(0);
     expect(server.ctx.db.listMessages(userId,chatId).filter(m=>m.role==='user')).toHaveLength(0);
+
+    // The new examples are design references, not outputs from a live model.
+    // Confirm role associations, exact-value alignment and the graph's actual
+    // CSS-pixel text size instead of just counting successfully parsed roots.
+    const roleSurface=root.locator('[data-native-openui]').filter({hasText:'被写界深度'});
+    await expect(roleSurface.getByText('絞り',{exact:true})).toBeVisible();
+    await expect(roleSurface.getByText('取り込む光と被写界深度')).toBeVisible();
+    await expect(roleSurface.locator('[data-d-component=badge]')).toHaveCount(3);
+    const diagram=root.getByRole('img',{name:'変換と検証の両方が完了してから公開'});
+    await expect(diagram).toBeVisible();
+    const measured=async()=>diagram.evaluate(node=>{
+      const svg=node as unknown as SVGSVGElement;
+      const bounds=svg.getBoundingClientRect();
+      const labels=Array.from(svg.querySelectorAll('text'));
+      return {
+        width:bounds.width, parent:svg.parentElement!.clientWidth,
+        texts:labels.map(t=>t.textContent),
+        sizes:labels.map(t=>{const m=t.getScreenCTM()!;return parseFloat(getComputedStyle(t).fontSize)*Math.hypot(m.a,m.b)}),
+        contained:labels.every(t=>{const b=t.getBoundingClientRect();return b.left>=bounds.left-1&&b.right<=bounds.right+1&&b.top>=bounds.top-1&&b.bottom<=bounds.bottom+1}),
+        paths:Array.from(svg.querySelectorAll('path')).filter(p=>Boolean(p.getAttribute('d'))).length,
+        polygons:svg.querySelectorAll('polygon').length,
+      };
+    });
+    async function checkDiagram(){
+      const m=await measured();
+      expect(m.texts).toEqual(['受取','変換','検証','両方完了→公開']);
+      expect(m.width).toBeLessThanOrEqual(m.parent+1);
+      expect(m.width).toBeLessThanOrEqual(361);
+      expect(Math.min(...m.sizes)).toBeGreaterThanOrEqual(12);
+      expect(Math.max(...m.sizes)).toBeLessThanOrEqual(18.1);
+      expect(m.contained).toBe(true);
+      expect(m.paths).toBe(2);expect(m.polygons).toBe(3);
+    }
+    await checkDiagram();
+    const comparison=root.getByRole('table').filter({hasText:'時間(s)'});
+    await expect(comparison.getByRole('columnheader',{name:'時間(s)'})).toBeVisible();
+    await expect(comparison.getByRole('rowheader',{name:'A'})).toBeVisible();
+    await expect(comparison.getByRole('cell',{name:'3.2',exact:true})).toHaveCSS('text-align',/right|end/);
+    await expect(comparison.getByRole('cell',{name:'4.8',exact:true})).toHaveCSS('text-align',/right|end/);
+    await expect(comparison.getByText('不合格',{exact:true})).toBeVisible();
+    await expect(comparison.getByText('合格',{exact:true})).toBeVisible();
+    const checkComparison=async()=>{
+      // Table geometry is published by its own ResizeObserver. The SVG width
+      // may already be updated at 320px while the table still has its prior
+      // thread-width measurement. Wait for the real comparison layout to
+      // satisfy the same visibility, wrapping and alignment requirements.
+      await expect.poll(()=>comparison.evaluate(node=>{
+        const wrapper=node.closest('.agy-reference-table') as HTMLElement;
+        const parent=wrapper.parentElement!;
+        const style=getComputedStyle(parent);
+        const width=parent.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+        const published=parseFloat(wrapper.style.getPropertyValue('--agy-thread-width'));
+        return Number.isFinite(published)?Math.abs(published-width):Infinity;
+      })).toBeLessThanOrEqual(1);
+      await expect.poll(()=>comparison.evaluate(node=>{
+        const table=node as HTMLTableElement;
+        const port=table.closest('.agy-table-viewport') as HTMLElement;
+        const bounds=port.getBoundingClientRect();
+        const cells=Array.from(table.querySelectorAll('th,td'));
+        const labels=Array.from(table.querySelectorAll('thead th'));
+        const textRects=(cell:Element)=>{
+          const walker=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
+          const rects:DOMRect[]=[];
+          for(let text=walker.nextNode();text;text=walker.nextNode()){
+            if(!text.textContent?.trim())continue;
+            const range=document.createRange();range.selectNodeContents(text);
+            rects.push(...Array.from(range.getClientRects()).filter(r=>r.width>0&&r.height>0));
+          }
+          return rects;
+        };
+        const oneLine=labels.every(label=>{
+          const rects=textRects(label);
+          return rects.length>0 && rects.every(r=>Math.abs(r.top-rects[0].top)<1);
+        });
+        const numbers=Array.from(table.querySelectorAll('tbody td:nth-child(2)'));
+        const right=numbers.map(cell=>Math.max(...textRects(cell).map(r=>r.right)));
+        return {
+          noHorizontalOverflow:port.scrollWidth<=port.clientWidth+1,
+          allCellsVisible:cells.every(cell=>{const r=cell.getBoundingClientRect();return r.left>=bounds.left-1&&r.right<=bounds.right+1}),
+          oneLine, numbers:numbers.map(cell=>cell.textContent?.trim()),
+          aligned:right.length===2&&Math.abs(right[0]-right[1])<=1,
+        };
+      })).toEqual({noHorizontalOverflow:true,allCellsVisible:true,oneLine:true,numbers:['3.2','4.8'],aligned:true});
+    };
+    await checkComparison();
+    if(testInfo.project.name==='iphone-webkit') {
+      await page.setViewportSize({width:320,height:844});
+      await expect.poll(async()=>(await measured()).width).toBeLessThan(320);
+      await checkDiagram();
+      await expect(comparison.getByRole('cell',{name:'4.8',exact:true})).toBeVisible();
+      await checkComparison();
+    }
   } finally {await page.close(); await server.cleanup();}
 });

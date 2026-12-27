@@ -2,19 +2,26 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  BUILTIN_ANSWER_STYLE_RULE_FILENAME,
+  BUILTIN_ANSWER_STYLE_RULE_REL_PATH,
+  BUILTIN_UI_EXAMPLES_RULE_FILENAME,
+  BUILTIN_UI_EXAMPLES_RULE_REL_PATH,
   BUILTIN_UI_COMPONENT_RULE_FILENAME,
   BUILTIN_UI_COMPONENT_RULE_REL_PATH,
   BUILTIN_UI_RULE_FILENAME,
   BUILTIN_UI_RULE_REL_PATH,
   buildBuiltinUiRulesMarkdown,
   buildBuiltinUiComponentRulesMarkdown,
+  buildBuiltinAnswerStyleMarkdown,
+  buildBuiltinUiExamplesMarkdown,
+  getBuiltinUiRuleFiles,
   syncBuiltinUiRulesToProfile,
 } from '../src/rich/builtin-ui-rules.js';
 import { props as COMPONENT_PROPS } from '../../shared/component-props.js';
 import { COMPONENT_EXAMPLES, COMPONENT_GUIDE } from '../src/rich/intelligent-ui-components.js';
-import { buildUiPracticeMarkdown, UI_PRACTICE_EXAMPLES } from '../src/rich/intelligent-ui-practice.js';
+import { buildUiPracticeMarkdown, buildUiPracticeExamplesMarkdown, UI_PRACTICE_EXAMPLES } from '../src/rich/intelligent-ui-practice.js';
 import { readComponent, groupInline } from '../../shared/component-tags.js';
 import { splitMarkdownWithDeclarativeUi } from '../../shared/rich-declarative-parser.js';
 import { nativeProgramBudget } from '../../web/src/components/openui/nativeProgramBudget';
@@ -58,8 +65,9 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       }
     }
     // The Antigravity per-file UTF-8 limit is 24,000 bytes after includes.
-    for (const rule of [md, buildBuiltinUiRulesMarkdown()]) {
-      expect(Buffer.byteLength(rule, 'utf8')).toBeLessThanOrEqual(24000);
+    for (const { filename, markdown } of getBuiltinUiRuleFiles()) {
+      expect(markdown, filename).toMatch(/^---\r?\ntrigger:\s*always_on\r?\n/);
+      expect(Buffer.byteLength(markdown, 'utf8'), filename).toBeLessThanOrEqual(24000);
     }
     expect(md).not.toContain('Intelligent UI デザイン・回答生成ガイドライン');
     expect(buildBuiltinUiRulesMarkdown()).toContain(BUILTIN_UI_COMPONENT_RULE_FILENAME);
@@ -69,19 +77,41 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
     const base = buildBuiltinUiRulesMarkdown();
     const contract = buildBuiltinUiComponentRulesMarkdown();
     expect(base).toContain(buildUiPracticeMarkdown());
-    expect(base.split('## UI の使い分けと実践例')).toHaveLength(2);
-    expect(contract).not.toContain('## UI の使い分けと実践例');
-    expect(UI_PRACTICE_EXAMPLES).toHaveLength(7);
+    const examples = buildBuiltinUiExamplesMarkdown();
+    expect(base.split('## UI の使い分け')).toHaveLength(2);
+    expect(contract).not.toContain('## UI の使い分け');
+    expect(base).toContain(BUILTIN_UI_EXAMPLES_RULE_FILENAME);
+    expect(examples).toContain(buildUiPracticeExamplesMarkdown());
+    expect(UI_PRACTICE_EXAMPLES).toHaveLength(10);
     for (const [title, description, example] of UI_PRACTICE_EXAMPLES) {
-      expect(base).toContain(title);
-      expect(base).toContain(description);
-      expect(base).toContain(example);
+      expect(examples).toContain(title);
+      expect(examples).toContain(description);
+      expect(examples).toContain(example);
+      expect(base).not.toContain(example);
+      expect(contract).not.toContain(example);
       const parsed = splitMarkdownWithDeclarativeUi(example);
       expect(parsed, title).toHaveLength(1);
       expect(parsed[0], title).toMatchObject({kind:'component'});
       expect(nativeProgramBudget(parsed[0].text, false, {snapshot:{}}), title).toMatchObject({ok:true});
     }
     expect(Buffer.byteLength(base, 'utf8')).toBeLessThanOrEqual(24000);
+  });
+
+  it('keeps answer writing separate and gives content design positive, conditional UI guidance', () => {
+    const answer = buildBuiltinAnswerStyleMarkdown();
+    const ui = buildBuiltinUiRulesMarkdown();
+    expect(answer).toContain('段落全体・定義文全体を太字にしない');
+    expect(answer).toContain('重要な関係・理由・例外を落とさない');
+    expect(answer).not.toContain('UI の使い分け');
+    expect(answer).not.toContain('Svg');
+    expect(ui).not.toContain('回答の組み立てと文章');
+    expect(ui).toContain('関係や対応を文章だけで追う負担があるなら');
+    expect(ui).toContain('狭幅では縦主経路、同じ段の並列のみ横');
+    expect(ui).toContain('size×表示幅/viewBox幅');
+    expect(ui).toContain('横方向に意味があれば維持');
+    expect(ui).toContain('図や表を出しただけで読みやすいとはみなさない');
+    expect(ui).not.toContain('主目的に合う構造を選び、明示された他の成果も省かない');
+    expect(new Set(getBuiltinUiRuleFiles().map(r=>r.filename)).size).toBe(4);
   });
 
   it('installs the exact replacement design guideline once, without legacy guidance', () => {
@@ -186,6 +216,10 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
 
       const componentFile = path.join(profileDir, BUILTIN_UI_COMPONENT_RULE_REL_PATH);
       expect(fs.readFileSync(componentFile, 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
+      const answerFile = path.join(profileDir, BUILTIN_ANSWER_STYLE_RULE_REL_PATH);
+      const exampleFile = path.join(profileDir, BUILTIN_UI_EXAMPLES_RULE_REL_PATH);
+      expect(fs.readFileSync(answerFile, 'utf8')).toBe(buildBuiltinAnswerStyleMarkdown());
+      expect(fs.readFileSync(exampleFile, 'utf8')).toBe(buildBuiltinUiExamplesMarkdown());
 
       // Second sync is a no-op
       const second = syncBuiltinUiRulesToProfile(profileDir);
@@ -204,14 +238,235 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       expect(fs.readFileSync(first.filePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
       expect(fs.readFileSync(componentFile, 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
 
+      // Each new sibling can also be repaired without mutating any other file.
+      for (const ruleFile of [answerFile, exampleFile]) {
+        fs.appendFileSync(ruleFile, '\nstale version', 'utf8');
+        expect(syncBuiltinUiRulesToProfile(profileDir).updated).toBe(true);
+        for (const { filename, markdown } of getBuiltinUiRuleFiles()) {
+          expect(fs.readFileSync(path.join(profileDir, '.gemini', 'config', 'rules', filename), 'utf8')).toBe(markdown);
+        }
+      }
+      expect(syncBuiltinUiRulesToProfile(profileDir).updated).toBe(false);
       // User's own rule file is completely untouched
       expect(fs.readFileSync(userRulePath, 'utf8')).toBe(
         '---\ntrigger: always_on\n---\nUser custom rule content\n'
       );
       const ruleFiles = fs.readdirSync(path.join(profileDir, '.gemini', 'config', 'rules')).sort();
-      expect(ruleFiles).toEqual([BUILTIN_UI_COMPONENT_RULE_FILENAME, BUILTIN_UI_RULE_FILENAME, 'my-custom-rule.md']);
+      expect(ruleFiles).toEqual([BUILTIN_ANSWER_STYLE_RULE_FILENAME, BUILTIN_UI_COMPONENT_RULE_FILENAME, BUILTIN_UI_EXAMPLES_RULE_FILENAME, BUILTIN_UI_RULE_FILENAME, 'my-custom-rule.md'].sort());
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not replace a user rule or any old rule if a new reserved name collides', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rule-name-conflict-'));
+    try {
+      const rulesDir = path.join(tmpDir, '.gemini', 'config', 'rules');
+      fs.mkdirSync(rulesDir, {recursive:true});
+      const legacyPath=path.join(tmpDir, BUILTIN_UI_RULE_REL_PATH);
+      fs.writeFileSync(legacyPath,'unchanged old rule');
+      for (const name of [BUILTIN_ANSWER_STYLE_RULE_FILENAME, BUILTIN_UI_EXAMPLES_RULE_FILENAME]) {
+        const userFile = path.join(rulesDir, name);
+        fs.writeFileSync(userFile, '---\ntrigger: always_on\n---\nUser-written guidance\n');
+        expect(() => syncBuiltinUiRulesToProfile(tmpDir)).toThrow(name);
+        expect(fs.readFileSync(userFile,'utf8')).toContain('User-written guidance');
+        expect(fs.readFileSync(legacyPath,'utf8')).toBe('unchanged old rule');
+        fs.unlinkSync(userFile);
+      }
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir,{recursive:true,force:true});
+    }
+  });
+
+  it('uses atomic no-clobber publication if a new rule name is created after preflight', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rule-name-race-'));
+    const originalLink = fs.linkSync.bind(fs);
+    const expectedRule = getBuiltinUiRuleFiles().find(r=>r.filename===BUILTIN_ANSWER_STYLE_RULE_FILENAME)!;
+    const targetPath = path.join(tmpDir, BUILTIN_ANSWER_STYLE_RULE_REL_PATH);
+    const legacy = path.join(tmpDir, BUILTIN_UI_RULE_REL_PATH);
+    fs.mkdirSync(path.dirname(legacy), {recursive:true});
+    fs.writeFileSync(legacy, 'old managed guide');
+    const userRule = '---\ntrigger: always_on\n---\nConcurrent user content\n';
+    const spy = vi.spyOn(fs,'linkSync').mockImplementationOnce((source,target)=>{
+      expect(String(target)).toBe(targetPath);
+      fs.writeFileSync(target, userRule, {flag:'wx'});
+      originalLink(source,target);
+    });
+    try{
+      expect(() => syncBuiltinUiRulesToProfile(tmpDir)).toThrow(BUILTIN_ANSWER_STYLE_RULE_FILENAME);
+      expect(fs.readFileSync(targetPath,'utf8')).toBe(userRule);
+      expect(fs.readFileSync(legacy,'utf8')).toBe('old managed guide');
+      // Concurrent publication of an identical managed file is idempotent.
+      fs.unlinkSync(targetPath);
+      spy.mockImplementationOnce((source,target)=>{
+        expect(String(target)).toBe(targetPath);
+        fs.writeFileSync(target, expectedRule.markdown, {flag:'wx'});
+        originalLink(source,target);
+      });
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(true);
+      expect(fs.readFileSync(targetPath,'utf8')).toBe(expectedRule.markdown);
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false);
+      expect(fs.readdirSync(path.dirname(targetPath)).some(name=>name.endsWith('.tmp'))).toBe(false);
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(tmpDir,{recursive:true,force:true});
+    }
+  });
+
+  it('preserves the actual file when an owned rule is replaced concurrently during update', () => {
+    const tmpDir=fs.mkdtempSync(path.join(os.tmpdir(),'agy-rule-update-race-'));
+    const expected=getBuiltinUiRuleFiles().find(r=>r.filename===BUILTIN_ANSWER_STYLE_RULE_FILENAME)!;
+    const target=path.join(tmpDir,BUILTIN_ANSWER_STYLE_RULE_REL_PATH);
+    const originalRename=fs.renameSync.bind(fs);
+    const recoveryRoot=path.join(tmpDir,'.agy-rule-recovery');
+    const originalUser='---\ntrigger: always_on\n---\nReplaced by user\n';
+    const newerUser='---\ntrigger: always_on\n---\nSecond user edit\n';
+    const spy=vi.spyOn(fs,'renameSync');
+    try{
+      syncBuiltinUiRulesToProfile(tmpDir);
+      fs.appendFileSync(target,'\nstale owned guide');
+      spy.mockImplementationOnce((source,dest)=>{
+        expect(String(source)).toBe(target);
+        fs.writeFileSync(source,originalUser);
+        originalRename(source,dest);
+      });
+      expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow(BUILTIN_ANSWER_STYLE_RULE_FILENAME);
+      expect(fs.readFileSync(target,'utf8')).toBe(originalUser);
+      expect(fs.readdirSync(recoveryRoot)).toEqual([]);
+
+      // A second user edit claims the name before restoration. Keep both
+      // versions: never overwrite that newer file or lose the one just moved.
+      fs.writeFileSync(target,expected.markdown+'\nstale owned guide');
+      spy.mockImplementationOnce((source,dest)=>{
+        expect(String(source)).toBe(target);
+        fs.writeFileSync(source,originalUser);
+        originalRename(source,dest);
+        fs.writeFileSync(source,newerUser,{flag:'wx'});
+      });
+      expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow('保管しています');
+      expect(fs.readFileSync(target,'utf8')).toBe(newerUser);
+      const recoveries=fs.readdirSync(recoveryRoot);
+      expect(recoveries).toHaveLength(1);
+      expect(fs.readFileSync(path.join(recoveryRoot,recoveries[0],'original'),'utf8')).toBe(originalUser);
+      expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow('保管しています');
+      expect(fs.readFileSync(target,'utf8')).toBe(newerUser);
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(tmpDir,{recursive:true,force:true});
+    }
+  });
+
+  it('recovers an interrupted update and converges with a concurrent identical managed update', () => {
+    const tmpDir=fs.mkdtempSync(path.join(os.tmpdir(),'agy-rule-recovery-'));
+    const expected=getBuiltinUiRuleFiles().find(r=>r.filename===BUILTIN_ANSWER_STYLE_RULE_FILENAME)!;
+    const target=path.join(tmpDir,BUILTIN_ANSWER_STYLE_RULE_REL_PATH);
+    const originalLink=fs.linkSync.bind(fs);
+    const root=path.dirname(target);
+    const recoveryRoot=path.join(tmpDir,'.agy-rule-recovery');
+    const spy=vi.spyOn(fs,'linkSync');
+    try{
+      syncBuiltinUiRulesToProfile(tmpDir);
+      fs.appendFileSync(target,'\nstale version');
+      spy.mockImplementationOnce((source,dest)=>{
+        expect(String(dest)).toBe(target);
+        fs.writeFileSync(dest,expected.markdown,{flag:'wx'});
+        originalLink(source,dest);
+      });
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false);
+      expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+      expect(fs.readdirSync(recoveryRoot)).toEqual([]);
+      if(process.platform!=='win32') expect(fs.statSync(recoveryRoot).mode&0o777).toBe(0o700);
+      expect(fs.readdirSync(root).sort()).toEqual(getBuiltinUiRuleFiles().map(r=>r.filename).sort());
+
+      // A prior process was interrupted after moving a user's replacement.
+      // The recovery must restore the unknown content, not generate over it.
+      const deadDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      const previous=path.join(deadDir,'original');
+      const prior='---\ntrigger: always_on\n---\nInterrupted user content\n';
+      fs.unlinkSync(target);
+      fs.writeFileSync(previous,prior);
+      expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow(expected.filename);
+      expect(fs.readFileSync(target,'utf8')).toBe(prior);
+      expect(fs.existsSync(deadDir)).toBe(false);
+
+      // A crash after publishing an identical managed rule leaves only
+      // an obsolete owned recovery file. It is safe to remove on retry.
+      fs.writeFileSync(target,expected.markdown);
+      const ownedDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      fs.writeFileSync(path.join(ownedDir,'original'),expected.markdown+'\nstale version');
+      fs.writeFileSync(path.join(ownedDir,'published-sha256'),createHash('sha256').update(expected.markdown).digest('hex'));
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false);
+      expect(fs.existsSync(ownedDir)).toBe(false);
+
+      // A -> B publication completed, but cleanup was interrupted; C starts
+      // with a different expected payload. The journal proves B was the
+      // previously published managed version, so ordinary C update proceeds.
+      const rolledDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      const versionB=expected.markdown+'\nprevious release B';
+      fs.writeFileSync(path.join(rolledDir,'original'),expected.markdown+'\nrelease A');
+      fs.writeFileSync(path.join(rolledDir,'published-sha256'),createHash('sha256').update(versionB).digest('hex'));
+      fs.writeFileSync(target,versionB);
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(true);
+      expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+      expect(fs.existsSync(rolledDir)).toBe(false);
+
+      // Two recovering processes scan the same interrupted journal. The
+      // first restores and cleans it just before the second attempts link.
+      const concurrentDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      const concurrentOriginal=path.join(concurrentDir,'original');
+      fs.writeFileSync(concurrentOriginal,expected.markdown);
+      fs.unlinkSync(target);
+      spy.mockImplementationOnce((source,dest)=>{
+        expect(String(source)).toBe(concurrentOriginal);
+        originalLink(source,dest); // first process completed the restoration
+        fs.rmSync(concurrentDir,{recursive:true,force:true});
+        originalLink(source,dest); // second process observes the missing original
+      });
+      expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false);
+      expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+      expect(fs.existsSync(concurrentDir)).toBe(false);
+
+      // Also cover a successful publication whose recovery is removed by
+      // another process between the second link's EEXIST and journal reads.
+      const cleanedDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-2147483647-unknown-'));
+      const cleanedOriginal=path.join(cleanedDir,'original');
+      fs.writeFileSync(cleanedOriginal,expected.markdown+'\nstale version');
+      fs.writeFileSync(path.join(cleanedDir,'published-sha256'),createHash('sha256').update(expected.markdown).digest('hex'));
+      const originalLstat=fs.lstatSync.bind(fs);
+      const lstatSpy=vi.spyOn(fs,'lstatSync').mockImplementation(((file:fs.PathLike, options?: unknown)=>{
+        if(String(file)===target && fs.existsSync(cleanedOriginal)) {
+          fs.rmSync(cleanedDir,{recursive:true,force:true});
+        }
+        return originalLstat(file,options as never);
+      }) as typeof fs.lstatSync);
+      try { expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(false); }
+      finally { lstatSpy.mockRestore(); }
+      expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+      expect(fs.existsSync(cleanedDir)).toBe(false);
+
+      if(process.platform==='linux') {
+        const stat=fs.readFileSync('/proc/'+process.pid+'/stat','utf8');
+        const start=stat.slice(stat.lastIndexOf(')')+1).trim().split(/\s+/)[19];
+        // A live worker (including the same host PID) keeps its moved file.
+        const liveDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-'+process.pid+'-'+start+'-'));
+        fs.writeFileSync(path.join(liveDir,'original'),expected.markdown+'\nstale version');
+        fs.unlinkSync(target);
+        expect(syncBuiltinUiRulesToProfile(tmpDir).updated).toBe(true);
+        expect(fs.readFileSync(target,'utf8')).toBe(expected.markdown);
+        expect(fs.existsSync(liveDir)).toBe(true);
+        fs.rmSync(liveDir,{recursive:true,force:true});
+        // Same PID, different start time: actually an interrupted old worker.
+        const reusedDir=fs.mkdtempSync(path.join(recoveryRoot,'agy-rule-recovery-'+expected.filename+'-'+process.pid+'-0-'));
+        fs.writeFileSync(path.join(reusedDir,'original'),prior);
+        fs.unlinkSync(target);
+        expect(()=>syncBuiltinUiRulesToProfile(tmpDir)).toThrow(expected.filename);
+        expect(fs.readFileSync(target,'utf8')).toBe(prior);
+        expect(fs.existsSync(reusedDir)).toBe(false);
+      }
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(tmpDir,{recursive:true,force:true});
     }
   });
 
@@ -228,6 +483,8 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       expect(fs.existsSync(rulePath)).toBe(true);
       expect(fs.readFileSync(path.join(profileDir, BUILTIN_UI_COMPONENT_RULE_REL_PATH), 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
       expect(fs.readFileSync(rulePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
+      expect(fs.readFileSync(path.join(profileDir, BUILTIN_ANSWER_STYLE_RULE_REL_PATH), 'utf8')).toBe(buildBuiltinAnswerStyleMarkdown());
+      expect(fs.readFileSync(path.join(profileDir, BUILTIN_UI_EXAMPLES_RULE_REL_PATH), 'utf8')).toBe(buildBuiltinUiExamplesMarkdown());
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -265,6 +522,15 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       const installedRule = fs.readFileSync(chatRulePath, 'utf8');
       const componentRulePath = path.join(chatHome, BUILTIN_UI_COMPONENT_RULE_REL_PATH);
       expect(fs.readFileSync(componentRulePath, 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
+      const answerRulePath = path.join(chatHome, BUILTIN_ANSWER_STYLE_RULE_REL_PATH);
+      const exampleRulePath = path.join(chatHome, BUILTIN_UI_EXAMPLES_RULE_REL_PATH);
+      expect(fs.readFileSync(answerRulePath, 'utf8')).toBe(buildBuiltinAnswerStyleMarkdown());
+      expect(fs.readFileSync(exampleRulePath, 'utf8')).toBe(buildBuiltinUiExamplesMarkdown());
+      for (const ruleFile of [answerRulePath, exampleRulePath]) {
+        fs.appendFileSync(ruleFile, '\nstale sibling', 'utf8');
+        expect(() => assertChatBuiltinProjection(profileDir, workspaceDir, tmpDir, true)).toThrow();
+        syncBuiltinUiRulesToProfile(profileDir);
+      }
       expect(() => assertChatBuiltinProjection(profileDir, workspaceDir, tmpDir, true)).not.toThrow();
       fs.writeFileSync(componentRulePath, 'stale component contract', 'utf8');
       expect(() => assertChatBuiltinProjection(profileDir, workspaceDir, tmpDir, true)).toThrow();
@@ -312,6 +578,9 @@ describe('Built-in Global Rules for Declarative Interactive UI', () => {
       expect(spec.sandboxed).toBe(true);
       expect(fs.readFileSync(builtinRulePath, 'utf8')).toBe(buildBuiltinUiRulesMarkdown());
       expect(fs.readFileSync(path.join(profileDir, BUILTIN_UI_COMPONENT_RULE_REL_PATH), 'utf8')).toBe(buildBuiltinUiComponentRulesMarkdown());
+      for (const { filename, markdown } of getBuiltinUiRuleFiles()) {
+        expect(fs.readFileSync(path.join(profileDir, '.gemini', 'config', 'rules', filename), 'utf8')).toBe(markdown);
+      }
       const argsStr = spec.args.join('\n');
       expect(argsStr).toContain(
         `--bind\n${fs.realpathSync(path.join(profileDir, '.gemini', 'config', 'rules'))}\n${SANDBOX_HOME_MOUNT}/.gemini/config/rules`
